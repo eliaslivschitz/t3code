@@ -20,6 +20,9 @@ export type ThreadActionMenuId =
   | "opens-on"
   | "opens-on:chat"
   | "opens-on:page"
+  | "gortex"
+  | "gortex:off"
+  | "gortex:on"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -123,6 +126,10 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
+  /** Attaches the Gortex code-map MCP server to this thread's sessions. */
+  readonly gortexEnabled?: boolean;
+  /** Whether the Gortex executable is installed on the thread's environment. */
+  readonly gortexAvailable?: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -134,6 +141,7 @@ export interface ThreadActionMenuState {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
     readonly opensOnPage?: boolean;
+    readonly gortex?: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
@@ -704,6 +712,34 @@ export function buildThreadActionMenuItems(
                 id: "opens-on:page" as const,
                 label: resolve(msg("Thread page")),
                 checked: state.opensOnPage === true,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.supports.gortex
+      ? [
+          {
+            id: "gortex" as const,
+            label: resolve(msg("Gortex code map")),
+            icon: "map",
+            children: [
+              {
+                id: "gortex:off" as const,
+                label: resolve(msg({ context: "gortex code map disabled" })`Off`),
+                checked: state.gortexEnabled !== true,
+                disabled: !state.canOperate,
+              },
+              {
+                id: "gortex:on" as const,
+                label: resolve(msg({ context: "gortex code map enabled" })`On`),
+                checked: state.gortexEnabled === true,
+                disabled:
+                  !state.canOperate ||
+                  (state.gortexAvailable === false && state.gortexEnabled !== true),
+                ...(state.gortexAvailable === false
+                  ? { detail: resolve(msg("Not installed on this environment")) }
+                  : {}),
               },
             ],
           },

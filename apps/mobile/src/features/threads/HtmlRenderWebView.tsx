@@ -30,6 +30,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { checkRecentAndroidUserInteraction } from "../../lib/native/android-control";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -183,8 +184,8 @@ export function HtmlRenderWebView(props: {
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
-      onTouchStart={touched}
-      onTouchEnd={touched}
+      onTouchStartCapture={touched}
+      onTouchEndCapture={touched}
       style={
         props.nested
           ? { flex: 1 }
@@ -208,9 +209,9 @@ export function HtmlRenderWebView(props: {
         showsHorizontalScrollIndicator={!props.nested}
         scrollEnabled={scrollable}
         decelerationRate={webViewDecelerationRate}
-        // Android's patched WebView always keeps horizontal drags. Only pages
-        // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
+        // Android's patched WebView always keeps horizontal drags. Full-screen pages always keep
+        // vertical drags until an edge; nested pages only do so when they overflow vertically.
+        nestedScrollEnabled={!props.nested || overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
           request.isTopFrame === false ||
@@ -241,19 +242,28 @@ export function HtmlRenderWebView(props: {
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
-          // Opening the trusted view never starts capture or sends audio back to the document.
+          // Opening the trusted view only reads engine and profile status; it never starts capture
+          // or sends audio back to the document. Every other action needs a touch this view saw.
           if (props.timeline && event.nativeEvent.data.startsWith("t3:voice-timeline:")) {
-            if (Date.now() - touchedAt.current < 1000) {
-              touchedAt.current = Number.NEGATIVE_INFINITY;
-              const action = event.nativeEvent.data.slice("t3:voice-timeline:".length);
-              if (action === "open") props.timeline.open();
-              else if (action === "close") props.timeline.close();
-              else if (
-                /^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview(?:-clear)?:[01]{1,300}|play-clear:\d{1,3}:\d{1,3}|chain:[01]{4}:(?:podcasts|spotify|youtube|broadcast|bypass):(?:40|70|100):[01]:(?:balanced|precision|recall)|start-live:[0-4]:0\.[0-8][0-9]|stop-live|clear-audio|cancel-chain|stop-play)$/.test(
-                  action,
+            const action = event.nativeEvent.data.slice("t3:voice-timeline:".length);
+            if (action === "open") {
+              props.timeline.open();
+            } else {
+              // Stopping playback right before starting a recording shares one tap.
+              const consume = action !== "stop-play" && action !== "cancel-chain";
+              // The OS-level touch covers Android Fabric, where this view can miss the gesture.
+              const localTouch = Date.now() - touchedAt.current < 2500;
+              const nativeTouch = checkRecentAndroidUserInteraction(2500, consume);
+              if (localTouch || nativeTouch) {
+                if (consume) touchedAt.current = Number.NEGATIVE_INFINITY;
+                if (action === "close") props.timeline.close();
+                else if (
+                  /^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview(?:-clear)?:[01]{1,300}|play-clear:\d{1,3}:\d{1,3}|chain:[01]{4}:(?:podcasts|spotify|youtube|broadcast|bypass):(?:40|70|100):[01]:(?:balanced|precision|recall)|start-live:[0-4]:0\.[0-8][0-9]|stop-live|clear-audio|cancel-chain|stop-play|enroll|enroll-mask:[01]{1,300}|reset-profile|set-learning:[01]|set-auto-who:[01]|undo-learning|set-model:(?:base|v2|large)|export-timeline)$/.test(
+                    action,
+                  )
                 )
-              )
-                props.timeline.action(action);
+                  props.timeline.action(action);
+              }
             }
             return;
           }

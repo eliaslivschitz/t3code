@@ -44,6 +44,7 @@ import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  LIFECYCLE_HOOK_REVIEWER_ID_PREFIX,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -818,6 +819,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unsnooze":
     case "thread.auto-settle.set":
     case "thread.opens-on-page.set":
+    case "thread.gortex.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -4794,11 +4796,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.hookRun === undefined ? {} : { hookRun: command.hookRun }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+        // A hook's reviewer is reached from its hook run, so it stays out of thread lists too.
+        ...(command.workflowRun === undefined && command.hookRun === undefined
+          ? {}
+          : { workflowStep: true }),
       },
       forkedFrom: null,
       createdAt: now,
@@ -5144,6 +5150,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unsnooze"
           | "thread.auto-settle.set"
           | "thread.opens-on-page.set"
+          | "thread.gortex.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -5620,8 +5627,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const gortexChanged =
+      command.type === "thread.gortex.set" &&
+      (command.enabled === true) !== (thread.gortexEnabled === true);
     const needsProviderState =
       toolOverridesChanged ||
+      gortexChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
@@ -5683,7 +5694,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : toolOverridesChanged || gortexChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5746,7 +5757,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (toolOverridesChanged || gortexChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -6038,6 +6049,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.opens-on-page.set":
           return { ...thread, opensOnPage: command.enabled };
+        case "thread.gortex.set":
+          return { ...thread, gortexEnabled: command.enabled };
         case "thread.group.set":
           return groupSnoozedUntil === null
             ? { ...thread, group: command.group }
@@ -6593,6 +6606,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.auto-settle-set" as const;
         case "thread.opens-on-page.set":
           return "thread.opens-on-page-set" as const;
+        case "thread.gortex.set":
+          return "thread.gortex-set" as const;
         case "thread.pin":
           return "thread.pinned" as const;
         case "thread.unpin":
@@ -6894,7 +6909,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.gortex.set"
+                              ? "Gortex changed."
+                              : "Provider or model selection changed.",
               },
             });
             const pendingEffect = {
@@ -6915,7 +6932,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.gortex.set"
+                              ? "Gortex changed."
+                              : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },
@@ -18656,6 +18675,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unsnooze":
       case "thread.auto-settle.set":
       case "thread.opens-on-page.set":
+      case "thread.gortex.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":
@@ -19737,6 +19757,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // The one durable signal lifecycle hooks consume. The effect id makes the repeats of a
+  // settled run's update (after capture, after a failed capture) enqueue it only once.
+  const enqueueLifecycleHooks = Effect.fn("Orchestrator.enqueueLifecycleHooks")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const settings = yield* serverSettings.getSettings;
+    const hasRule = settings.lifecycleHooks.rules.some(
+      (rule) => rule.enabled && rule.action !== "off",
+    );
+    // A reviewer's settled run still reports back after its rule is gone. Its id says so with no read.
+    if (!hasRule && !threadId.startsWith(LIFECYCLE_HOOK_REVIEWER_ID_PREFIX)) return;
+    yield* effectOutbox.enqueue([
+      {
+        id: `effect:lifecycle-hooks.dispatch:${runId}`,
+        commandId: CommandId.make(`command:lifecycle-hooks.dispatch:${runId}`),
+        threadId,
+        request: { type: "lifecycle-hooks.dispatch", runId },
+      },
+    ]);
+    yield* effectOutbox.notifyAvailable(["housekeeping"]);
+  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -19768,6 +19810,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // The retry takes over what the run's load kept running.
           if (!retries) yield* endRestartLoad(threadId, run.id);
         }
+        // After the continuation above is queued: a reviewer's collection reads whether one is owed.
+        yield* enqueueLifecycleHooks(threadId, run.id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to enqueue lifecycle hooks for a settled run", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
         yield* threadDispatch
           .withLock(
             threadId,

@@ -66,6 +66,12 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  buildGortexMcpServer,
+  findGortexExecutable,
+  GORTEX_MCP_SERVER_NAME,
+  prepareGortex,
+} from "../mcp/gortex.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -568,8 +574,38 @@ export const layerWithOptions = (
           threadId: ThreadId,
           projectId: ProjectId | null,
           tools: McpProviderSessionTools,
+          gortexCwd: string | null,
         ) {
-          const expanded = yield* withEnvironmentReferences(threadId, tools);
+          const withGortex = yield* Effect.gen(function* () {
+            if (!gortexCwd || Option.isNone(spawner)) return tools;
+            if (tools.servers.some((server) => server.name === GORTEX_MCP_SERVER_NAME)) {
+              return tools;
+            }
+            const executable = yield* findGortexExecutable();
+            if (executable === undefined) {
+              yield* Effect.logWarning(
+                "Gortex is enabled for this thread, but no gortex executable was found.",
+                { threadId },
+              );
+              return tools;
+            }
+            yield* prepareGortex(executable, gortexCwd, layerScope).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not prepare Gortex", { threadId, cause }),
+              ),
+            );
+            const servers = [...tools.servers, buildGortexMcpServer(executable)].toSorted(
+              (left, right) => left.name.localeCompare(right.name),
+            );
+            return agentTools(
+              servers,
+              tools.disabledSkills,
+              tools.disabledAgentMcpServers,
+              tools.allSkillsOff,
+            );
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          const expanded = yield* withEnvironmentReferences(threadId, withGortex);
           if (Option.isNone(mcpServerOAuth) || expanded.servers.length === 0) return expanded;
           const injected = yield* mcpServerOAuth.value.injectTokens(expanded.servers, projectId);
           return agentTools(injected, expanded.disabledSkills, [], expanded.allSkillsOff);
@@ -617,7 +653,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, cwd: string | null) {
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
@@ -630,6 +666,11 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            let gortexCwd = thread.gortexEnabled ? (cwd ?? thread.worktreePath) : null;
+            if (thread.gortexEnabled && !gortexCwd && Option.isSome(projectService)) {
+              const project = yield* projectService.value.getById(thread.projectId);
+              if (Option.isSome(project)) gortexCwd = project.value.workspaceRoot;
+            }
             const mcpProject = {
               id: thread.projectId,
               servers: new Set(
@@ -662,6 +703,7 @@ export const layerWithOptions = (
                     threadId,
                     thread.projectId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    gortexCwd,
                   ),
                 };
             }
@@ -674,6 +716,7 @@ export const layerWithOptions = (
                 threadId,
                 thread.projectId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                gortexCwd,
               ),
             };
           }).pipe(
@@ -872,6 +915,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        cwd: string | null = null,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
@@ -882,7 +926,7 @@ export const layerWithOptions = (
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(threadId, cwd);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -3948,6 +3992,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                input.runtimePolicy.cwd,
               );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;

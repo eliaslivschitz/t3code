@@ -14,6 +14,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
@@ -100,6 +101,7 @@ import {
 import * as Statement from "effect/sql/Statement";
 
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as MagicComposer from "./magicComposer/MagicComposer.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
@@ -5282,4 +5284,48 @@ it.effect(
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect("rejects agent source on the user Magic Composer WebSocket before assessment", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationOperateScope];
+    const client = yield* RpcTest.makeClient(Ws.MagicComposerWsRpcGroup).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Ws.layerMagicComposerWsRpc({
+            sessionId: AuthSessionId.make("magic-composer-agent-source"),
+            subject: "magic-composer-agent-source",
+            method: "browser-session-cookie",
+            scopes,
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(MagicComposer.MagicComposer)({}),
+                Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+              ),
+            ),
+          ),
+          RpcAuthorization.layer(scopes),
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: undefined,
+            surface: undefined,
+          }),
+        ),
+      ),
+    );
+    const error = yield* Effect.flip(
+      client[WS_METHODS.magicComposerAssess]({
+        text: "Continue this task",
+        target: { kind: "existing", threadId: ThreadId.make("thread") },
+        intent: {
+          actionId: "action-1",
+          revision: 0,
+          environmentId: EnvironmentId.make("ws-test"),
+          source: "agent",
+        },
+      }),
+    );
+    assert.equal(error._tag, "MagicComposerOperationError");
+    assert.equal(error.message, "Agent proposals must be prepared by their calling thread.");
+  }).pipe(Effect.scoped),
 );

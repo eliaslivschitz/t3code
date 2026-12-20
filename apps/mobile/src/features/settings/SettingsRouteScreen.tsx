@@ -1,4 +1,7 @@
-import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
+import {
+  WORKSPACE_DOCK_TABS,
+  enabledNavigationTabs,
+} from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
@@ -40,11 +43,7 @@ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import {
-  useAdaptiveWorkspaceLayout,
-  useProjectsPaneBesideList,
-} from "../layout/adaptive-workspace-context";
-import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
+import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -334,6 +333,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         ...(hasStallWatchdog
           ? [serverPage("SettingsStallWatchdog", "stethoscope", gt`Stall watchdog`)]
           : []),
+        serverPage("SettingsHooks", "arrow.triangle.branch", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
@@ -434,22 +434,23 @@ function useAndroidIntegrationRow(): SettingsListRow | null {
   };
 }
 
+const DOCK_AND_APPS_TABS: ReadonlySet<string> = new Set([
+  ...WORKSPACE_DOCK_TABS,
+  "whatsapp",
+  "beads",
+  "usage",
+]);
+
 function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const { layout } = useAdaptiveWorkspaceLayout();
-  const floatingTabs = useAndroidFloatingTabs();
-  // The side rail shows 5 tabs beside Settings; anything past that overflows here.
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView && !floatingTabs
-      ? overflowNavigationTabs(order, hidden, 5)
-      : overflowNavigationTabs(order, hidden);
+  const tabs = enabledNavigationTabs(order, hidden).filter((tab) => !DOCK_AND_APPS_TABS.has(tab));
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,
     icon: NAVIGATION_TAB_ICONS[tab],
     label: m(WORKSPACE_TAB_LABELS[tab]),
-    onPress: tab === "apps" ? undefined : () => selectTab(tab),
+    onPress: () => selectTab(tab),
   }));
 }

@@ -613,6 +613,14 @@ export interface ChatComposerProps {
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
   ) => void;
+  magicComposerEnabled?: boolean | undefined;
+  magicComposerAvailable?: boolean | undefined;
+  magicComposerCanRank?: boolean | undefined;
+  magicComposerRankingDryRun?: boolean | undefined;
+  magicComposerPickerStatus?: string | undefined;
+  onToggleMagicComposerOverride?: () => void;
+  onMagicComposerDetails?: () => void;
+  onMagicComposerDraftChange?: (text: string) => void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -802,6 +810,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onLiveStop,
     liveThreadFeed,
     onSend,
+    onMagicComposerDraftChange,
     onSteerNextQueuedMessage,
     captureDetachedSend,
     onResume,
@@ -2062,6 +2071,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
     setPrompt(nextPrompt);
+    if (textChanged) onMagicComposerDraftChange?.(nextPrompt);
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
       promptHistoryPositionRef.current = null;
     }
@@ -3442,6 +3452,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        magicComposerPickerStatus={props.magicComposerPickerStatus}
+        magicComposerCanRank={props.magicComposerCanRank === true}
+        magicComposerRankingDryRun={props.magicComposerRankingDryRun === true}
       />
     </RuntimeModeLimitsTargetContext>
   );
@@ -5335,6 +5348,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
+            {speechInput.correctionPreview ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mx-3 mb-2 space-y-1 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs sm:mx-4"
+              >
+                <p className="font-medium">
+                  {speechInput.correctionPreview.state === "correcting"
+                    ? gt`Reviewing dictated text…`
+                    : speechInput.correctionPreview.state === "applied"
+                      ? gt`Dictation correction applied`
+                      : speechInput.correctionPreview.state === "failed"
+                        ? gt`Dictation correction failed. Your draft is unchanged.`
+                        : speechInput.correctionPreview.state === "cancelled"
+                          ? gt`Dictation correction was cancelled. Your draft is unchanged.`
+                          : gt`Dictation correction skipped`}
+                </p>
+                {speechInput.correctionPreview.before ? (
+                  <details>
+                    <summary className="cursor-pointer text-muted-foreground">
+                      {gt`Review the change`}
+                    </summary>
+                    <div className="mt-1 grid gap-1">
+                      <p className="break-words whitespace-pre-wrap" dir="auto">
+                        {gt`Before:`} {speechInput.correctionPreview.before}
+                      </p>
+                      {speechInput.correctionPreview.after ? (
+                        <p className="break-words whitespace-pre-wrap" dir="auto">
+                          {gt`After:`} {speechInput.correctionPreview.after}
+                        </p>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            ) : null}
+
             {speechInput.hexUnrecoveredText ? (
               <div
                 role="status"
@@ -5460,6 +5510,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                    magicComposerEnabled={props.magicComposerEnabled ?? false}
+                    magicComposerAvailable={props.magicComposerAvailable ?? false}
+                    onToggleMagicComposerOverride={
+                      props.onToggleMagicComposerOverride ?? (() => {})
+                    }
+                    onMagicComposerDetails={props.onMagicComposerDetails ?? (() => {})}
                   >
                     {speechControls}
                     <VoiceInputSetup

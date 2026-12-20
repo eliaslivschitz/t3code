@@ -171,6 +171,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as MagicComposer from "../magicComposer/MagicComposer.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -1607,6 +1608,9 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const magicComposer = Option.getOrUndefined(
+    yield* Effect.serviceOption(MagicComposer.MagicComposer),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3386,10 +3390,47 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      let resolvedTarget = target;
+      if (
+        magicComposer !== undefined &&
+        callerScope.magicComposer === true &&
+        callerScope.client === undefined &&
+        callerScope.thread?.threadId === parent.thread.id &&
+        callerScope.thread.subagent !== true &&
+        parent.thread.lineage.relationshipToParent !== "subagent" &&
+        input.target?.environmentId === undefined &&
+        input.target?.driverKind !== undefined &&
+        input.target.providerInstanceId === undefined &&
+        input.target.model === undefined &&
+        input.target.options === undefined &&
+        target.modelSelection.instanceId !== parent.thread.modelSelection.instanceId &&
+        !isRetryOfAcceptedDelegation
+      ) {
+        const suggestion = yield* magicComposer.suggestAgentModel({
+          projectId: parent.thread.projectId,
+          text: taskPrompt(input),
+          providerInstanceId: target.modelSelection.instanceId,
+          driverKind: input.target.driverKind,
+        });
+        if (suggestion?.instanceId === target.modelSelection.instanceId) {
+          const validated = yield* resolveTargetRechecking({
+            parent,
+            target: {
+              ...input.target,
+              providerInstanceId: target.modelSelection.instanceId,
+              model: suggestion.model,
+              ...(suggestion.options === undefined ? {} : { options: suggestion.options }),
+            },
+            providers,
+            cwd: yield* parentWorkspaceCwd(parent),
+          }).pipe(Effect.catchTags({ OrchestratorMcpFailure: () => Effect.undefined }));
+          if (validated !== undefined) resolvedTarget = validated;
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
-        target,
+        resolvedTarget,
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
@@ -3496,7 +3537,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
-              modelSelection: target.modelSelection,
+              modelSelection: resolvedTarget.modelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),

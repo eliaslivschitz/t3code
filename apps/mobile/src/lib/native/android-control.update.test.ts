@@ -5,6 +5,7 @@ vi.mock("react-native", () => ({
   NativeModules: { T3PlusAndroidControl: api },
   Platform: { OS: "android" },
 }));
+vi.mock("../../features/image-gen/nativeImageGen", () => ({ nativeImageGen: null }));
 
 import { ANDROID_BRIDGE_CAPABILITIES, dispatchAndroidBridge } from "./android-control";
 

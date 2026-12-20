@@ -308,6 +308,7 @@ it("tests the selected model after download and preserves its transcript across 
           hexLiveMode: false,
           hexQuickMenu: null,
           hexUnrecoveredText: null,
+          correctionPreview: null,
           resolveHexUnrecovered: () => {},
           statusMessage: null,
           setup: {
@@ -478,6 +479,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             hexLiveMode: false,
             hexQuickMenu: null,
             hexUnrecoveredText: null,
+            correctionPreview: null,
             resolveHexUnrecovered: () => {},
             statusMessage: null,
             setup: {

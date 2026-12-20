@@ -89,6 +89,9 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  magicComposerCanRank: boolean;
+  magicComposerRankingDryRun: boolean;
+  magicComposerPickerStatus?: string | undefined;
 }) {
   const {
     environmentId,
@@ -169,10 +172,22 @@ export function ComposerControlsBar(props: {
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
   const magicRanking: MagicRankingSource | undefined =
-    routeKind === "server"
-      ? { environmentId, composerTarget: routeThreadRef, threadId: routeThreadRef.threadId }
-      : draftId
-        ? { environmentId, composerTarget: draftId, threadId: null }
+    props.magicComposerCanRank && routeKind === "server"
+      ? {
+          environmentId,
+          composerTarget: routeThreadRef,
+          threadId: routeThreadRef.threadId,
+          enabled: true,
+          dryRun: props.magicComposerRankingDryRun,
+        }
+      : props.magicComposerCanRank && draftId
+        ? {
+            environmentId,
+            composerTarget: draftId,
+            threadId: null,
+            enabled: true,
+            dryRun: props.magicComposerRankingDryRun,
+          }
         : undefined;
   const restingBlockDefs = showModeBlock
     ? [
@@ -257,6 +272,9 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}
       {...(magicRanking ? { magicRanking } : {})}
+      {...(props.magicComposerPickerStatus
+        ? { magicComposerStatus: props.magicComposerPickerStatus }
+        : {})}
     />
   );
   return showProviderUnavailable ? (

@@ -1,16 +1,31 @@
 import { Button } from "../../components/ui/Button";
-import { MagicRouteCard, useMagicRoute, type MagicDraftRoute } from "./MagicRouteCard";
+import { MagicRouteCard } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  MAGIC_ROUTE_UNDO_MS,
+  magicComposerFinalSendContextKey,
+} from "@t3tools/client-runtime/state/magic-composer";
 import { serverEnvironment } from "../../state/server";
-import { magicComposerEnvironment } from "../../state/magicComposer";
-import { routeTasksToApply } from "@t3tools/client-runtime/state/magic-composer";
-import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import {
+  createMagicComposerSession,
+  magicComposerSessionDisplay,
+  magicComposerEnvironment,
+  type MagicComposerDeliveryOutcome,
+  type MagicComposerSessionIdentity,
+  type MagicComposerSessionInput,
+} from "../../state/magicComposer";
+import type {
+  MagicComposerCandidateInput,
+  MagicComposerDeliverInput,
+  MagicComposerPrepareNewInput,
+} from "@t3tools/contracts";
+import { magicComposerRemainingDraft } from "@t3tools/client-runtime/state/magic-composer-session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
@@ -42,11 +57,13 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -163,6 +180,7 @@ import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
   useThreadSettingsSheetPresentation,
@@ -176,7 +194,16 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
-  readonly takeDraftMagicRoute?: ((text: string) => MagicDraftRoute | null) | undefined;
+  readonly magicComposerChoices?: {
+    readonly project: boolean;
+    readonly environment: boolean;
+    readonly model: boolean;
+    readonly effort: boolean;
+    readonly effortValue?: string;
+    readonly workspace: boolean;
+    readonly wandOverride?: boolean;
+  };
+  readonly onMagicWandOverrideChange?: (enabled: boolean) => void;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
@@ -247,6 +274,9 @@ export interface ThreadComposerProps {
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
+  readonly onOpenThread?:
+    | ((thread: { readonly environmentId: string; readonly threadId: string }) => void)
+    | undefined;
 }
 
 const COMPOSER_ATTACHMENT_ENTERING =
@@ -319,7 +349,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
-  const foregroundColor = useUniwindTheme()["--color-foreground"];
+  const openLinkedThread = useOpenLinkedThread();
+  const colors = useUniwindTheme();
+  const foregroundColor = colors["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
@@ -340,6 +372,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
               draftKey: composerDraftKey,
+              ...(wandOverride !== undefined ? { wandOverride } : {}),
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -403,6 +436,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   const currentModelSelection = props.selectedThread.modelSelection;
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
+  const [initialModelOwner] = useState({
+    draftKey: composerDraftKey,
+    selection: currentModelSelection,
+  });
+  const initialModelSelection =
+    initialModelOwner.draftKey === composerDraftKey
+      ? initialModelOwner.selection
+      : currentModelSelection;
+  const existingModelChanged =
+    !props.isDraft &&
+    JSON.stringify(currentModelSelection) !== JSON.stringify(initialModelSelection);
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
@@ -425,38 +469,347 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       draftKey: composerDraftKey,
     });
   };
-  const { onSendMessage, onChangeDraftMessage, onShowUsageLimits } = props;
+  const { onChangeDraftMessage, onShowUsageLimits } = props;
+  const magicRevisionRef = useRef(0);
+  const lastMagicContextKeyRef = useRef<string | null>(null);
+  const changeDraftMessage = (text: string) => {
+    if (getComposerDraftSnapshot(composerDraftKey).text !== text) {
+      magicRevisionRef.current += 1;
+    }
+    onChangeDraftMessage(text);
+  };
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
+  });
+  const magicLatestRef = useRef({
+    props,
+    currentModelSelection,
+    refreshProviders,
+    sendBlockedReason: null as string | null,
+    currentInputRevision: null as number | null,
+    isPastePending: (() => false) as () => boolean,
   });
   const canMagicAssess = useAtomValue(
     magicComposerEnvironment.assess.permissionAtom(props.environmentId),
   );
   const runMagicAssess = useAtomCommand(magicComposerEnvironment.assess);
+  const runMagicCandidate = useAtomCommand(magicComposerEnvironment.candidate, {
+    reportFailure: false,
+  });
+  const runMagicPrepareNew = useAtomCommand(magicComposerEnvironment.prepareNew, {
+    reportFailure: false,
+  });
+  const runMagicDeliver = useAtomCommand(magicComposerEnvironment.deliver, {
+    reportFailure: false,
+  });
+  const magicCommandsRef = useRef({ runMagicCandidate, runMagicPrepareNew, runMagicDeliver });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps session transport callbacks on the current guarded atom commands.
+  useEffect(() => {
+    magicCommandsRef.current = { runMagicCandidate, runMagicPrepareNew, runMagicDeliver };
+  }, [runMagicCandidate, runMagicPrepareNew, runMagicDeliver]);
+  const magicSendRef = useRef<{
+    readonly identity: MagicComposerSessionIdentity;
+    readonly attachmentIds: ReadonlyArray<string>;
+    readonly followUp?: ActiveTurnComposerAction;
+  } | null>(null);
+  const sendMagicHere = useEffectEvent(async (identity: MagicComposerSessionIdentity) => {
+    const pending = magicSendRef.current;
+    const draft = getComposerDraftSnapshot(identity.draftKey);
+    const latest = magicLatestRef.current;
+    if (
+      !pending ||
+      pending.identity.draftKey !== identity.draftKey ||
+      pending.identity.revision !== identity.revision ||
+      pending.identity.text !== identity.text ||
+      pending.identity.environmentId !== identity.environmentId ||
+      latest.currentInputRevision !== identity.revision ||
+      latest.props.environmentId !== identity.environmentId ||
+      draft.text !== identity.text ||
+      draft.attachments.map((attachment) => attachment.id).join("\0") !==
+        pending.attachmentIds.join("\0") ||
+      latest.sendBlockedReason != null
+    )
+      throw new Error("The draft changed before it could be sent.");
+    const sent = await settlePromise(() =>
+      latest.props.onSendMessage(pending.followUp, () => {
+        const current = getComposerDraftSnapshot(identity.draftKey);
+        return (
+          magicLatestRef.current.currentInputRevision === identity.revision &&
+          magicLatestRef.current.props.environmentId === identity.environmentId &&
+          current.text === identity.text &&
+          current.attachments.map((attachment) => attachment.id).join("\0") ===
+            pending.attachmentIds.join("\0") &&
+          !magicLatestRef.current.isPastePending()
+        );
+      }),
+    );
+    if (AsyncResult.isFailure(sent) || sent.value === null) {
+      throw new Error("The message was not accepted.");
+    }
+    if (isSkillReloadCommand(identity.text) && latest.props.projectCwd) {
+      void latest.refreshProviders({
+        environmentId: latest.props.environmentId,
+        input: {
+          instanceId: latest.currentModelSelection.instanceId,
+          cwd: latest.props.projectCwd,
+          fresh: true,
+        },
+      });
+    }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: latest.props.environmentId,
+      threadTitle: latest.props.selectedThread.title,
+      projectTitle: latest.props.environmentLabel ?? "T3 Code",
+    });
+    return "accepted" as const;
+  });
+  const candidateMagic = useEffectEvent(
+    async (environmentId: EnvironmentId, input: MagicComposerCandidateInput) => {
+      const outcome = await magicCommandsRef.current.runMagicCandidate({ environmentId, input });
+      if (outcome._tag !== "Success") throw new Error("Magic Composer request failed.");
+      return outcome.value;
+    },
+  );
+  const prepareMagicNew = useEffectEvent(
+    async (environmentId: EnvironmentId, input: MagicComposerPrepareNewInput) => {
+      const outcome = await magicCommandsRef.current.runMagicPrepareNew({ environmentId, input });
+      if (outcome._tag !== "Success") throw new Error("Magic Composer request failed.");
+      return outcome.value;
+    },
+  );
+  const deliverMagic = useEffectEvent(
+    async (environmentId: EnvironmentId, input: MagicComposerDeliverInput) => {
+      const outcome = await magicCommandsRef.current.runMagicDeliver({ environmentId, input });
+      if (outcome._tag !== "Success") throw new Error("Magic Composer request failed.");
+      return outcome.value;
+    },
+  );
+  const [magicSession] = useState(() =>
+    createMagicComposerSession({
+      sendHere: (_outcome, identity) => sendMagicHere(identity),
+      transport: {
+        candidate: (environmentId, input) => candidateMagic(environmentId, input),
+        prepareNew: (environmentId, input) => prepareMagicNew(environmentId, input),
+        deliver: (environmentId, input) => deliverMagic(environmentId, input),
+      },
+    }),
+  );
+  const magicSnapshot = useSyncExternalStore(magicSession.subscribe, magicSession.getSnapshot);
+  const magicDisplay = magicComposerSessionDisplay(magicSnapshot);
+  const hasCurrentMagicOutcome = magicSnapshot.outcome !== undefined;
+  const currentMagicSendReceipt =
+    magicSnapshot.outcome === undefined || magicSnapshot.outcome._tag === "send-here"
+      ? (magicSnapshot.sendReceipt ?? magicSnapshot.detachedSendReceipt)
+      : undefined;
+  const magicKeptHere =
+    magicSnapshot.outcome?._tag === "send-here" ||
+    (!hasCurrentMagicOutcome && currentMagicSendReceipt?.reason === "engine-send");
+  const sameDraftDetachedDelivery =
+    magicSnapshot.detachedDelivery?.review.draftKey === composerDraftKey &&
+    magicSnapshot.detachedDelivery.review.environmentId === props.environmentId
+      ? magicSnapshot.detachedDelivery
+      : undefined;
   const magicComposerSettings =
     props.serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
-  const magicRoute = useMagicRoute<ActiveTurnComposerAction | undefined>({
-    environmentId: props.environmentId,
-    threadId: props.selectedThread.id,
-    modelSelection: currentModelSelection,
-    runtimeMode: props.selectedThread.runtimeMode,
-    interactionMode: props.selectedThread.interactionMode,
-    readText: () => getComposerDraftSnapshot(composerDraftKey).text,
-    onDone: (unsentText, sendHere, followUp, soleDestinationThreadId) => {
-      setComposerDraftText(composerDraftKey, unsentText);
-      onChangeDraftMessage(unsentText);
-      if (sendHere) void handleSend(followUp, { skipMagicGate: true });
-      // The whole prompt went to one thread, so show it there instead of an empty composer.
-      if (soleDestinationThreadId !== null && unsentText.length === 0) {
-        navigation.dispatch(
-          StackActions.push("Thread", {
-            environmentId: props.environmentId,
-            threadId: soleDestinationThreadId,
-          }),
+  const [magicNow, setMagicNow] = useState(0);
+  const detailsDisplay = magicDisplay;
+  const configuredUndoMs =
+    magicSnapshot.outcome?._tag === "review"
+      ? (magicSnapshot.outcome.undoMs ?? MAGIC_ROUTE_UNDO_MS)
+      : MAGIC_ROUTE_UNDO_MS;
+  const undoSeconds =
+    magicSnapshot.undoUntil === undefined
+      ? 0
+      : Math.min(
+          Math.ceil(configuredUndoMs / 1000),
+          Math.max(0, Math.ceil((magicSnapshot.undoUntil - magicNow) / 1000)),
         );
+  const [magicDetailsOverride, setMagicDetailsOverride] = useState<boolean | null>(null);
+  const magicDetailsOpen =
+    magicDetailsOverride ??
+    (magicDisplay.showStatus && magicComposerSettings.detailLevel === "expanded");
+  const idleMagicPreview = magicSnapshot.status === "idle" ? magicDisplay.preview : undefined;
+  const idleMagicPreviewResult =
+    idleMagicPreview?.status === "ready" ? idleMagicPreview.result : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates the visible undo countdown only while the shared session's one-shot hold is active.
+  useEffect(() => {
+    if (magicSnapshot.status !== "holding" || magicSnapshot.undoUntil === undefined) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      setMagicNow(Date.now());
+      if (magicSnapshot.undoUntil !== undefined && magicSnapshot.undoUntil > Date.now()) {
+        timer = setTimeout(tick, 1000);
       }
-    },
+    };
+    timer = setTimeout(tick, 1000);
+    return () => clearTimeout(timer);
+  }, [magicSnapshot.status, magicSnapshot.undoUntil]);
+  const magicUnmountGeneration = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the shared session aligned with the external draft store after native editor commits.
+  useEffect(() => {
+    const generation = ++magicUnmountGeneration.current;
+    return () => {
+      void Promise.resolve().then(() => {
+        if (magicUnmountGeneration.current === generation) magicSession.dispose();
+      });
+    };
+  }, [magicSession]);
+  const magicSettingsKey = useMemo(
+    () => JSON.stringify(magicComposerSettings),
+    [magicComposerSettings],
+  );
+  const [wandOverrideState, setWandOverrideState] = useState<{
+    readonly draftKey: string;
+    readonly value: boolean | undefined;
+  }>({ draftKey: composerDraftKey, value: undefined });
+  const wandOverride =
+    wandOverrideState.draftKey === composerDraftKey ? wandOverrideState.value : undefined;
+  const makeMagicInput = (draft: ReturnType<typeof getComposerDraftSnapshot>) => {
+    const settingsKey = magicSettingsKey;
+    const target = props.isDraft
+      ? { kind: "new" as const, projectId: props.selectedThread.projectId }
+      : { kind: "existing" as const, threadId: props.selectedThread.id };
+    const choices = props.magicComposerChoices;
+    const draftWandOverride = props.isDraft ? choices?.wandOverride : wandOverride;
+    const explicitProject = props.isDraft && choices?.project === true;
+    const explicitModel = props.isDraft ? choices?.model === true : existingModelChanged;
+    const explicitEffort = props.isDraft ? choices?.effort === true : existingModelChanged;
+    const explicitEnvironment = props.isDraft ? choices?.environment === true : true;
+    const explicitWorkspace = props.isDraft && choices?.workspace === true;
+    const draftInput: Omit<MagicComposerSessionInput, "revision"> = {
+      draftKey: composerDraftKey,
+      text: draft.text,
+      environmentId: props.environmentId,
+      target,
+      settingsKey,
+      enabled: props.isDraft
+        ? magicComposerSettings.newThreadEnabled
+        : magicComposerSettings.enabled,
+      ...(draftWandOverride !== undefined ? { wandOverride: draftWandOverride } : {}),
+      canAssess: canMagicAssess,
+      hasAttachments: draft.attachments.length > 0,
+      unsupportedTarget:
+        props.interactionLocked === true || props.redirectsApproval || queuedEdit !== null,
+      projectId: props.isDraft ? props.selectedThread.projectId : undefined,
+      modelSelection: currentModelSelection,
+      explicitProject,
+      explicitModel,
+      explicitEffort,
+      explicitEnvironment,
+      explicitWorkspace,
+      ...(choices?.effortValue ? { effort: choices.effortValue } : {}),
+      runtimeMode: props.selectedThread.runtimeMode,
+      interactionMode: props.selectedThread.interactionMode,
+      creationSource: "mobile",
+      assess: runMagicAssess,
+      detailLevel: magicComposerSettings.detailLevel,
+      previewEnabled: magicDetailsOpen,
+    };
+    const contextKey = magicComposerFinalSendContextKey({
+      ...draftInput,
+      revision: 0,
+      source: "user",
+    });
+    if (lastMagicContextKeyRef.current !== contextKey) {
+      lastMagicContextKeyRef.current = contextKey;
+      magicRevisionRef.current += 1;
+    }
+    const input: MagicComposerSessionInput = {
+      ...draftInput,
+      revision: magicRevisionRef.current,
+    };
+    magicLatestRef.current = { ...magicLatestRef.current, currentInputRevision: input.revision };
+    return input;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the shared session aligned with committed native editor text and Details preview.
+  useEffect(() => {
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    const input = makeMagicInput(draft);
+    magicSession.sync(input);
   });
+  const consumeAcceptedMagicText = (outcome: MagicComposerDeliveryOutcome) => {
+    const remaining = magicComposerRemainingDraft(outcome);
+    if (remaining === undefined) return;
+    const identity = {
+      draftKey: outcome.review.draftKey,
+      revision: outcome.review.revision,
+      text: outcome.review.text,
+      environmentId: outcome.review.environmentId,
+    };
+    if (
+      magicLatestRef.current.currentInputRevision !== identity.revision ||
+      props.environmentId !== identity.environmentId
+    )
+      return;
+    const draft = getComposerDraftSnapshot(identity.draftKey);
+    if (draft.text !== identity.text || draft.attachments.length > 0) return;
+    setComposerDraftText(identity.draftKey, remaining);
+    changeDraftMessage(remaining);
+    if (remaining !== "" || outcome.review.assessment?.openDestination !== true) return;
+    const destinations = new Map<string, { environmentId: string; threadId: string }>();
+    for (const receipt of outcome.receipts) {
+      if (receipt.status !== "accepted") continue;
+      const threadId = receipt.delivery?.threadId;
+      if (threadId === undefined) continue;
+      const environmentId = String(receipt.delivery?.environmentId ?? outcome.review.environmentId);
+      if (
+        environmentId === String(props.environmentId) &&
+        String(threadId) === String(props.selectedThread.id)
+      )
+        continue;
+      destinations.set(`${environmentId}:${threadId}`, {
+        environmentId,
+        threadId: String(threadId),
+      });
+    }
+    if (destinations.size !== 1) return;
+    const target = [...destinations.values()][0];
+    if (target === undefined) return;
+    if (props.onOpenThread) props.onOpenThread(target);
+    else openLinkedThread(target);
+  };
+  const consumeAcceptedMagicTextEvent = useEffectEvent(consumeAcceptedMagicText);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shared session reports accepted receipts asynchronously; consume only a matching, fully accepted draft.
+  useEffect(() => {
+    if (magicSnapshot.delivery) consumeAcceptedMagicTextEvent(magicSnapshot.delivery);
+  }, [magicSnapshot.delivery]);
+  const retryMagicAssessment = () => {
+    const snapshot = magicSession.getSnapshot();
+    if (
+      !magicComposerSessionDisplay(snapshot).actions.retryAssessment ||
+      snapshot.finalState._tag !== "retry" ||
+      snapshot.finalState.draftKey !== composerDraftKey ||
+      snapshot.outcome?._tag !== "retry" ||
+      snapshot.owner?.environmentId !== props.environmentId
+    )
+      return;
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    const input = makeMagicInput(draft);
+    if (
+      input.revision !== snapshot.finalState.revision ||
+      input.text !== snapshot.outcome.text ||
+      input.environmentId !== props.environmentId
+    )
+      return;
+    void magicSession.submit(input);
+  };
+  const sendPendingAssessmentHere = () => {
+    const snapshot = magicSession.getSnapshot();
+    const identity = magicSendRef.current?.identity;
+    if (
+      !magicComposerSessionDisplay(snapshot).actions.sendHere ||
+      snapshot.finalState._tag !== "assessing" ||
+      snapshot.finalState.draftKey !== composerDraftKey ||
+      snapshot.owner?.environmentId !== props.environmentId ||
+      !identity ||
+      identity.draftKey !== snapshot.finalState.draftKey ||
+      identity.revision !== snapshot.finalState.revision ||
+      identity.environmentId !== props.environmentId ||
+      getComposerDraftSnapshot(composerDraftKey).text !== identity.text
+    )
+      return;
+    void magicSession.sendHere(identity);
+  };
   // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered =
     queuedEdit === null &&
@@ -534,7 +887,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     selectedProviderStatus,
     hasThread: !props.isDraft,
     hasCompactableConversation: props.hasCompactableConversation,
-    onChangeDraftMessage: props.onChangeDraftMessage,
+    onChangeDraftMessage: changeDraftMessage,
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
@@ -588,6 +941,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readSelection: () => captureComposerDraftInsertion(composerDraftKey),
     hidden: props.hidden,
     onChangeDraftMessage: (text, selection) => {
+      if (getComposerDraftSnapshot(composerDraftKey).text !== text) {
+        magicRevisionRef.current += 1;
+      }
       setComposerDraftText(composerDraftKey, text);
       rememberComposerDraftSelection(composerDraftKey, text, selection);
     },
@@ -685,12 +1041,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
   );
+  const dictationSendPendingRef = useRef(false);
   const nativePasteSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
     readResetGeneration,
     blocked: voiceInput.blocksSubmission,
     onPasteImages: props.onNativePasteImages,
     onSubmit: (followUp) => {
+      dictationSendPendingRef.current = false;
       if (canSend) void handleSend(followUp);
     },
   });
@@ -715,6 +1073,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps callbacks held by the session on the current composer owner and send guard.
+  useEffect(() => {
+    magicLatestRef.current = {
+      props,
+      currentModelSelection,
+      refreshProviders,
+      sendBlockedReason,
+      currentInputRevision: magicLatestRef.current.currentInputRevision,
+      isPastePending: () => nativePasteSubmit.isPending(),
+    };
+  }, [props, currentModelSelection, refreshProviders, sendBlockedReason, nativePasteSubmit]);
   // Dictation adds the content and lifts its own lock before the queued send runs.
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
@@ -772,156 +1141,155 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (
-    followUp?: ActiveTurnComposerAction,
-    options?: { readonly skipMagicGate?: boolean },
-  ) => {
-    if (isSubmissionLocked || sendBlockedReason !== null || magicRoute.routing) return;
-    // A send while the card shows replaces its plan with one for the current text.
-    if (!options?.skipMagicGate && magicRoute.proposal !== null) magicRoute.cancel();
+  const handleSend = (followUp?: ActiveTurnComposerAction) => {
+    if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Atomic Send during Hex Live: drain mic + final Hex phrase before submitting.
     if (
       voiceInput.isLiveMode &&
       voiceInput.isBusy &&
-      voiceInput.queueSubmission(() => void handleSend(followUp, options))
+      voiceInput.queueSubmission(() => void handleSend(followUp))
     ) {
       return;
     }
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
-      if (openUsageLimits()) onChangeDraftMessage("");
+      if (openUsageLimits()) changeDraftMessage("");
       return;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
     const stillOnSourcePage = watchShownPage();
-    const flushed = await inputRef.current?.flushPendingInput();
-    if (
-      !flushed ||
-      !ownsActiveDraft() ||
-      nativePasteSubmit.deferSend(followUp) ||
-      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
-    ) {
-      inFlightThreadIdsRef.current.delete(threadKey);
-      return;
-    }
-    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    if (
-      handlesFork &&
-      draftAtSend.attachments.length === 0 &&
-      draftAtSend.context === undefined &&
-      isForkComposerCommand(draftAtSend.text)
-    ) {
-      inFlightThreadIdsRef.current.delete(threadKey);
-      if (!stillOnSourcePage()) return;
-      if (!props.onForkLatest) {
-        Dialog.alert(messages(FORK_UNAVAILABLE));
+    const submit = async () => {
+      const flushed = await inputRef.current?.flushPendingInput();
+      if (
+        !flushed ||
+        !ownsActiveDraft() ||
+        nativePasteSubmit.deferSend(followUp) ||
+        appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+      ) {
         return;
       }
-      await props.onForkLatest(() => {
-        const draft = getComposerDraftSnapshot(composerDraftKey);
-        if (
-          !ownsActiveDraft() ||
-          nativePasteSubmit.isPending() ||
-          appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
-          draft.text !== draftAtSend.text ||
-          draft.attachments.length > 0 ||
-          draft.context !== undefined
-        )
-          return false;
-        onChangeDraftMessage("");
-        return true;
-      });
-      return;
-    }
-    const draftRoute =
-      !options?.skipMagicGate && props.isDraft && draftAtSend.attachments.length === 0
-        ? (props.takeDraftMagicRoute?.(draftAtSend.text) ?? null)
-        : null;
-    if (draftRoute !== null) {
-      inFlightThreadIdsRef.current.delete(threadKey);
-      magicRoute.propose({
-        ...draftRoute,
-        threadId: props.selectedThread.id,
-        text: draftAtSend.text,
-        followUp,
-      });
-      return;
-    }
-    if (
-      !options?.skipMagicGate &&
-      !props.isDraft &&
-      draftAtSend.attachments.length === 0 &&
-      magicComposerSettings.enabled &&
-      canMagicAssess &&
-      !shouldSkipMagicAssess(draftAtSend.text, "existing")
-    ) {
-      const assessOutcome = await runMagicAssess({
-        environmentId: props.environmentId,
-        input: {
-          text: draftAtSend.text,
-          target: { kind: "existing", threadId: props.selectedThread.id },
-        },
-      });
-      const assessed = assessOutcome._tag === "Success" ? assessOutcome.value : null;
-      const routeTasks =
-        assessed?.outcome === "propose" ? routeTasksToApply(assessed.tasks, null) : null;
-      if (assessed !== null && routeTasks !== null) {
-        inFlightThreadIdsRef.current.delete(threadKey);
-        magicRoute.propose({
-          threadId: props.selectedThread.id,
-          text: draftAtSend.text,
-          tasks: routeTasks,
-          auto: assessed.autoApply === true,
-          followUp,
+      const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+      if (
+        handlesFork &&
+        draftAtSend.attachments.length === 0 &&
+        draftAtSend.context === undefined &&
+        isForkComposerCommand(draftAtSend.text)
+      ) {
+        if (!stillOnSourcePage()) return;
+        if (!props.onForkLatest) {
+          Dialog.alert(messages(FORK_UNAVAILABLE));
+          return;
+        }
+        await props.onForkLatest(() => {
+          const draft = getComposerDraftSnapshot(composerDraftKey);
+          if (
+            !ownsActiveDraft() ||
+            nativePasteSubmit.isPending() ||
+            appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+            draft.text !== draftAtSend.text ||
+            draft.attachments.length > 0 ||
+            draft.context !== undefined
+          )
+            return false;
+          changeDraftMessage("");
+          return true;
         });
         return;
       }
-    }
-    const stillSendable = () => {
-      const draft = getComposerDraftSnapshot(composerDraftKey);
-      return (
-        !nativePasteSubmit.isPending() &&
-        draft.text === draftAtSend.text &&
-        draft.attachments.length === draftAtSend.attachments.length &&
-        draft.attachments.every(
-          (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
-        )
-      );
-    };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
-    inFlightThreadIdsRef.current.delete(threadKey);
-    if (AsyncResult.isFailure(sent)) {
-      console.error("[composer] send failed", squashAtomCommandFailure(sent));
-      return;
-    }
-    if (sent.value === null) return;
-    if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
-      void refreshProviders({
-        environmentId: props.environmentId,
-        input: {
-          instanceId: currentModelSelection.instanceId,
-          cwd: props.projectCwd,
-          fresh: true,
+      const input = makeMagicInput(draftAtSend);
+      const currentMagicSnapshot = magicSession.getSnapshot();
+      const activeReview =
+        currentMagicSnapshot.delivery?.review ??
+        (currentMagicSnapshot.outcome?._tag === "review"
+          ? currentMagicSnapshot.outcome
+          : undefined);
+      const matchesInput = (owner: { readonly draftKey: string; readonly revision: number }) =>
+        owner.draftKey === input.draftKey && owner.revision === input.revision;
+      const currentOutcomeOwnsInput =
+        (currentMagicSnapshot.finalState._tag !== "idle" &&
+          matchesInput(currentMagicSnapshot.finalState)) ||
+        (activeReview !== undefined &&
+          matchesInput(activeReview) &&
+          activeReview.text === input.text &&
+          activeReview.environmentId === input.environmentId) ||
+        (currentMagicSnapshot.sendReceipt !== undefined &&
+          matchesInput(currentMagicSnapshot.sendReceipt));
+      if (
+        currentOutcomeOwnsInput &&
+        [
+          "review",
+          "holding",
+          "sending",
+          "retry",
+          "unknown",
+          "not-sent",
+          "accepted",
+          "handed-off",
+        ].includes(currentMagicSnapshot.status)
+      ) {
+        if (
+          currentMagicSnapshot.status === "retry" ||
+          currentMagicSnapshot.status === "unknown" ||
+          currentMagicSnapshot.status === "not-sent"
+        ) {
+          setMagicDetailsOverride(true);
+        }
+        return;
+      }
+      magicSendRef.current = {
+        identity: {
+          draftKey: input.draftKey,
+          revision: input.revision,
+          text: input.text,
+          environmentId: input.environmentId,
         },
-      });
-    }
-    // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
-    armAgentAwarenessLiveActivityForLocalWork({
-      environmentId: props.environmentId,
-      threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
-    });
+        attachmentIds: draftAtSend.attachments.map((attachment) => attachment.id),
+        followUp,
+      };
+      await magicSession.submit(input);
+    };
+    void submit()
+      .catch(() => {
+        Dialog.alert(
+          gt`Send could not be completed`,
+          gt`Your draft is still available. Review it and try again.`,
+        );
+      })
+      .finally(() => inFlightThreadIdsRef.current.delete(threadKey));
   };
 
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    const releaseAfterDictation = nativePasteSubmit.afterDictation(followUp);
+    voiceInput.queueSend(() => {
+      dictationSendPendingRef.current = true;
+      releaseAfterDictation();
+    });
   };
   const submitDraft = dictationQueuesSend ? handleDictationSend : handleSend;
+
+  const effectiveMagicEnabled =
+    (props.isDraft ? props.magicComposerChoices?.wandOverride : wandOverride) ??
+    (props.isDraft ? magicComposerSettings.newThreadEnabled : magicComposerSettings.enabled);
+  const suppressMagicPressRef = useRef(false);
+  const openMagicDetails = () => setMagicDetailsOverride(true);
+  const showMagicDetails = () => {
+    suppressMagicPressRef.current = true;
+    openMagicDetails();
+  };
+  const toggleMagicWand = () => {
+    if (suppressMagicPressRef.current) {
+      suppressMagicPressRef.current = false;
+      return;
+    }
+    const next = !effectiveMagicEnabled;
+    if (props.isDraft) props.onMagicWandOverrideChange?.(next);
+    else setWandOverrideState({ draftKey: composerDraftKey, value: next });
+  };
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -1184,18 +1552,418 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               </Text>
             </View>
           ) : null}
-          {magicRoute.proposal ? (
-            <MagicRouteCard
-              tasks={magicRoute.proposal.tasks}
-              auto={magicRoute.proposal.auto}
-              busy={magicRoute.routing}
-              onRoute={magicRoute.route}
-              onSendHere={() => {
-                const current = magicRoute.keepHere();
-                if (current) void handleSend(current.followUp, { skipMagicGate: true });
-              }}
-              onCancel={magicRoute.cancel}
-            />
+          {(() => {
+            const review =
+              magicSnapshot.delivery?.review ??
+              (magicSnapshot.outcome?._tag === "review" ? magicSnapshot.outcome : undefined);
+            const actions = magicDisplay.actions;
+            const currentText = draftMessage;
+            const sendOutcome =
+              magicSnapshot.outcome?._tag === "send-here" ? magicSnapshot.outcome : undefined;
+            const receipt = magicSnapshot.sendReceipt;
+            const pendingAssessment =
+              magicSnapshot.finalState._tag === "assessing" &&
+              magicSnapshot.finalState.draftKey === composerDraftKey &&
+              magicSnapshot.owner?.environmentId === props.environmentId;
+            const retryOutcome =
+              magicSnapshot.outcome?._tag === "retry" ? magicSnapshot.outcome : undefined;
+            let identity: MagicComposerSessionIdentity | undefined;
+            if (review) {
+              identity = {
+                draftKey: review.draftKey,
+                revision: review.revision,
+                text: review.text,
+                environmentId: review.environmentId,
+              };
+            } else if (
+              receipt &&
+              receipt.draftKey === composerDraftKey &&
+              receipt.environmentId === props.environmentId &&
+              receipt.status === "retry" &&
+              sendOutcome?.text === currentText
+            ) {
+              identity = {
+                draftKey: receipt.draftKey,
+                revision: receipt.revision,
+                text: sendOutcome.text,
+                environmentId: receipt.environmentId,
+              };
+            } else if (
+              retryOutcome &&
+              magicSnapshot.finalState._tag === "retry" &&
+              magicSnapshot.finalState.draftKey === composerDraftKey &&
+              magicSnapshot.owner?.environmentId === props.environmentId &&
+              retryOutcome.text === currentText
+            ) {
+              identity = {
+                draftKey: magicSnapshot.finalState.draftKey,
+                revision: magicSnapshot.finalState.revision,
+                text: retryOutcome.text,
+                environmentId: props.environmentId,
+              };
+            }
+            if (
+              !review &&
+              !pendingAssessment &&
+              !actions.retryAssessment &&
+              !actions.retrySendHere &&
+              !actions.retryNotSent &&
+              !actions.refreshStatus &&
+              !actions.sendHere &&
+              !actions.undo &&
+              !actions.cancel
+            )
+              return null;
+            const mixed =
+              review !== undefined &&
+              review.tasks.some((task) => task.relation === "independent") &&
+              review.tasks.some((task) => task.relation !== "independent");
+            const autoHolding =
+              magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined;
+            return (
+              <MagicRouteCard
+                tasks={review?.tasks ?? []}
+                auto={autoHolding}
+                needsConfirmation={review?.needsConfirmation ?? true}
+                canRoute={
+                  review !== undefined &&
+                  magicSnapshot.status === "review" &&
+                  review.assessment?.prepared !== undefined &&
+                  review.tasks.length > 0
+                }
+                status={magicSnapshot.status}
+                reason={magicDisplay.reason}
+                busy={magicSnapshot.status === "sending" || magicSnapshot.status === "assessing"}
+                hasRemainder={
+                  magicSnapshot.remainingText.length > 0 ||
+                  (magicSnapshot.delivery?.unsentText.length ?? 0) > 0 ||
+                  (magicSnapshot.delivery?.unresolvedText.length ?? 0) > 0
+                }
+                onRoute={() => {
+                  if (review) {
+                    void magicSession.confirm().then((outcome) => {
+                      if (outcome) consumeAcceptedMagicText(outcome);
+                    });
+                  }
+                }}
+                onIndependent={
+                  mixed
+                    ? () => {
+                        void magicSession.confirmIndependent().then((outcome) => {
+                          if (outcome) consumeAcceptedMagicText(outcome);
+                        });
+                      }
+                    : undefined
+                }
+                onUndo={
+                  actions.undo && identity
+                    ? () => {
+                        void magicSession.undo(identity);
+                      }
+                    : undefined
+                }
+                undoAction={magicDisplay.undoAction}
+                onSendHere={
+                  actions.sendHere && (identity || pendingAssessment)
+                    ? () => {
+                        if (identity) {
+                          void magicSession.sendHere(identity);
+                        } else {
+                          sendPendingAssessmentHere();
+                        }
+                      }
+                    : undefined
+                }
+                onCancel={actions.cancel ? () => magicSession.cancel() : undefined}
+                onRetryAssessment={actions.retryAssessment ? retryMagicAssessment : undefined}
+                onRetrySendHere={
+                  actions.retrySendHere && identity
+                    ? () => void magicSession.retrySendHere(identity)
+                    : undefined
+                }
+                onRetry={
+                  actions.retryNotSent
+                    ? () => {
+                        void magicSession.retry().then((outcome) => {
+                          if (outcome) consumeAcceptedMagicText(outcome);
+                        });
+                      }
+                    : undefined
+                }
+                onRefresh={
+                  actions.refreshStatus ? () => void magicSession.refreshStatus() : undefined
+                }
+              />
+            );
+          })()}
+          {magicDetailsOpen ? (
+            <View className="mx-4 mb-2 rounded-xl bg-grouped-card px-4 py-3">
+              <View className="mb-2 flex-row items-center justify-between">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  <T>Magic Composer details</T>
+                </Text>
+                <Button
+                  label={gt`Close details`}
+                  size="compact"
+                  tone="text"
+                  onPress={() => setMagicDetailsOverride(false)}
+                />
+              </View>
+              <ScrollView className="max-h-56" nestedScrollEnabled>
+                <Text className="mb-2 text-xs text-foreground-muted">
+                  {gt`Current status: ${magicDisplay.status}`}
+                  {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
+                    ? ` · ${gt`Undo available for ${{ seconds: undoSeconds }} seconds`}`
+                    : ""}
+                </Text>
+                {idleMagicPreview?.status === "checking" ? (
+                  <Text className="mb-2 text-xs text-foreground-muted">
+                    {gt`Checking draft preview…`}
+                  </Text>
+                ) : null}
+                {idleMagicPreview?.status === "error" ? (
+                  <>
+                    <Text className="mb-1 text-xs text-foreground-muted">
+                      {gt`Preview unavailable`}
+                    </Text>
+                    {idleMagicPreview.error ? (
+                      <Text className="mb-2 text-xs text-foreground-muted">
+                        {idleMagicPreview.error}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : null}
+                {idleMagicPreviewResult ? (
+                  <View className="mb-2 gap-1">
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {gt`Live preview: nothing has been sent yet`}
+                    </Text>
+                    {idleMagicPreviewResult.disposition ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`Disposition: ${{ disposition: idleMagicPreviewResult.disposition }}`}
+                      </Text>
+                    ) : null}
+                    {idleMagicPreviewResult.reason ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`Reason: ${{ reason: idleMagicPreviewResult.reason }}`}
+                      </Text>
+                    ) : null}
+                    {idleMagicPreviewResult.confidence !== undefined ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`Confidence: ${{ confidence: idleMagicPreviewResult.confidence }}`}
+                      </Text>
+                    ) : null}
+                    <Text className="text-xs text-foreground-muted">
+                      {gt`${{ latency: idleMagicPreviewResult.latencyMs }} ms`}
+                    </Text>
+                    {idleMagicPreviewResult.rulesRevision ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`Rules: ${{ revision: idleMagicPreviewResult.rulesRevision.length <= 8 ? idleMagicPreviewResult.rulesRevision : idleMagicPreviewResult.rulesRevision.slice(0, 8) }}`}
+                      </Text>
+                    ) : null}
+                    {(idleMagicPreviewResult.decisions ?? []).map((decision) => (
+                      <View
+                        key={`${decision.stage}:${decision.participant ?? "engine"}:${decision.model ?? decision.engine ?? "engine"}:${decision.latencyMs}`}
+                        className="gap-0.5"
+                      >
+                        <Text className="text-xs text-foreground-muted">
+                          {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} · ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
+                        </Text>
+                        {(decision.choices ?? []).map((choice) => (
+                          <Text
+                            key={`${decision.stage}:${choice.question}:${choice.selected}:${choice.options.join("|")}`}
+                            className="text-2xs text-foreground-muted"
+                          >
+                            {gt`${{ question: choice.question }}: ${{ selected: choice.selected }} (${{ options: choice.options.join(", ") }})`}
+                          </Text>
+                        ))}
+                      </View>
+                    ))}
+                    {(idleMagicPreviewResult.tasks ?? []).map((task) => {
+                      const destination = task.destination;
+                      const where =
+                        destination._tag === "here"
+                          ? gt`Stays here`
+                          : destination._tag === "thread"
+                            ? destination.title
+                              ? gt`To "${{ title: destination.title }}"`
+                              : gt`To existing thread`
+                            : destination._tag === "fork"
+                              ? gt`Fork of this thread`
+                              : gt`New thread`;
+                      return (
+                        <View key={task.id} className="gap-0.5">
+                          <Text className="text-xs text-foreground-muted">
+                            {where}
+                            {` · ${task.title}`}
+                            {task.modelSelection ? ` · ${task.modelSelection.model}` : ""}
+                          </Text>
+                          {task.workspaceStrategy !== undefined ||
+                          (task.dependsOn !== undefined && task.dependsOn.length > 0) ? (
+                            <Text className="text-2xs text-foreground-muted">
+                              {task.workspaceStrategy !== undefined
+                                ? task.workspaceStrategy.type
+                                : ""}
+                              {task.workspaceStrategy !== undefined &&
+                              task.dependsOn !== undefined &&
+                              task.dependsOn.length > 0
+                                ? " · "
+                                : ""}
+                              {task.dependsOn !== undefined && task.dependsOn.length > 0
+                                ? gt`Depends on ${{ ids: task.dependsOn.join(", ") }}`
+                                : ""}
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                {magicSnapshot.status === "idle" &&
+                idleMagicPreview === undefined &&
+                draftMessage.trim().length === 0 ? (
+                  <Text className="mb-2 text-xs text-foreground-muted">
+                    {gt`Type a prompt to see where Magic Composer would send it.`}
+                  </Text>
+                ) : null}
+                {idleMagicPreviewResult
+                  ? null
+                  : (() => {
+                      const holdAssessment =
+                        magicSnapshot.outcome?._tag === "retry"
+                          ? magicSnapshot.outcome.assessment
+                          : undefined;
+                      const disposition = magicDisplay.disposition ?? holdAssessment?.disposition;
+                      const rulesRevision =
+                        magicDisplay.rulesRevision ?? holdAssessment?.rulesRevision;
+                      const decisions =
+                        magicDisplay.decisions.length > 0
+                          ? magicDisplay.decisions
+                          : (holdAssessment?.decisions ?? []);
+                      return (
+                        <>
+                          {disposition ? (
+                            <Text className="mb-1 text-xs text-foreground-muted">
+                              {gt`Disposition: ${{ disposition }}`}
+                            </Text>
+                          ) : null}
+                          {rulesRevision ? (
+                            <Text className="mb-1 text-xs text-foreground-muted">
+                              {gt`Rules: ${{ revision: rulesRevision.length <= 8 ? rulesRevision : rulesRevision.slice(0, 8) }}`}
+                            </Text>
+                          ) : null}
+                          {(() => {
+                            const stageCounts = new Map<string, number>();
+                            return decisions.map((decision) => {
+                              const occurrence = (stageCounts.get(decision.stage) ?? 0) + 1;
+                              stageCounts.set(decision.stage, occurrence);
+                              return (
+                                <View
+                                  key={`${decision.stage}:${occurrence}`}
+                                  className="mb-1 gap-0.5"
+                                >
+                                  <Text className="text-xs text-foreground-muted">
+                                    {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} · ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
+                                    {decision.latencyMs !== undefined
+                                      ? ` · ${gt`${{ latency: decision.latencyMs }} ms`}`
+                                      : ""}
+                                    {` · ${gt`${{ questions: decision.questionCount }} questions, ${{ options: decision.optionCount }} options`}`}
+                                  </Text>
+                                  {(decision.choices ?? []).map((choice) => (
+                                    <Text
+                                      key={`${decision.stage}:${choice.question}:${choice.selected}:${choice.options.join("|")}`}
+                                      className="text-2xs text-foreground-muted"
+                                    >
+                                      {gt`${{ question: choice.question }}: ${{ selected: choice.selected }} (${{ options: choice.options.join(", ") }})`}
+                                    </Text>
+                                  ))}
+                                </View>
+                              );
+                            });
+                          })()}
+                        </>
+                      );
+                    })()}
+                {magicKeptHere ? (
+                  <Text className="mb-2 text-xs text-foreground-muted">
+                    {gt`The decision kept this request here as one message`}
+                  </Text>
+                ) : null}
+                {currentMagicSendReceipt
+                  ? (() => {
+                      const receipt = currentMagicSendReceipt;
+                      return (
+                        <Text className="mb-2 text-xs text-foreground-muted">
+                          {receipt.status === "handed-off"
+                            ? gt`Handed off; the provider may still be working`
+                            : gt`Send status: ${receipt.status}`}
+                        </Text>
+                      );
+                    })()
+                  : null}
+                {detailsDisplay.alternatives.map((alternative, index) => (
+                  <Text
+                    key={`${alternative.modelSelection.instanceId}:${alternative.modelSelection.model}`}
+                    className="mb-1 text-xs text-foreground-muted"
+                  >
+                    {gt`Alternative ${{ number: index + 1 }}: ${alternative.modelSelection.model} (${{ percent: Math.round(alternative.probability * 100) }}%)`}
+                  </Text>
+                ))}
+                {magicSnapshot.events.map((event) => (
+                  <Text
+                    key={`${event.stage}:${event.receivedAt}`}
+                    className="mb-1 text-xs text-foreground-muted"
+                  >
+                    {gt`${{ stage: event.stage }}: ${{ state: event.state }}`}
+                    {event.elapsedMs !== undefined
+                      ? gt`${{ latency: Math.round(event.elapsedMs) }} ms`
+                      : ""}
+                  </Text>
+                ))}
+                {magicSnapshot.delivery?.receipts.map((receipt) => (
+                  <Text
+                    key={`receipt:${receipt.taskId}`}
+                    className="mb-1 text-xs text-foreground-muted"
+                  >
+                    {gt`Task ${{ id: receipt.taskId }}: ${receipt.status}`}
+                    {receipt.reason ? ` · ${gt`The server returned a reason`}` : ""}
+                  </Text>
+                ))}
+                {sameDraftDetachedDelivery?.receipts.map((receipt) => (
+                  <Text
+                    key={`detached:${receipt.taskId}`}
+                    className="mb-1 text-xs text-foreground-muted"
+                  >
+                    {gt`Previous task ${{ id: receipt.taskId }}: ${receipt.status}`}
+                  </Text>
+                ))}
+                {sameDraftDetachedDelivery?.unsentText.length ? (
+                  <Text className="mb-1 text-xs text-foreground-muted">
+                    {gt`${{ count: sameDraftDetachedDelivery.unsentText.length }} previous parts were not sent`}
+                  </Text>
+                ) : null}
+                {magicSnapshot.detachedRemainingText.length > 0 ? (
+                  <Text className="mb-1 text-xs text-foreground-muted">
+                    {gt`${{ count: magicSnapshot.detachedRemainingText.length }} previous parts are still held`}
+                  </Text>
+                ) : null}
+                {sameDraftDetachedDelivery?.receipts.some(
+                  (receipt) => receipt.status === "unresolved",
+                ) ? (
+                  <View className="mt-2">
+                    <Text className="mb-1 text-xs text-foreground-muted">
+                      <T>A previous send still has an unknown status.</T>
+                    </Text>
+                    <Button
+                      label={gt`Check previous send status`}
+                      size="compact"
+                      tone="text"
+                      onPress={() => void magicSession.refreshDetachedStatus()}
+                    />
+                  </View>
+                ) : null}
+              </ScrollView>
+            </View>
           ) : null}
           <View
             onLayout={(event) => {
@@ -1272,7 +2040,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && text === " ") {
                       const end = offeredPromptSuggestion.length;
-                      props.onChangeDraftMessage(offeredPromptSuggestion);
+                      changeDraftMessage(offeredPromptSuggestion);
                       // The typed space's caret is reported next and would be paired with the suggestion.
                       acceptedSuggestionRef.current = offeredPromptSuggestion;
                       // UIKit places its caret after the typed space once this edit returns.
@@ -1281,7 +2049,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       );
                       return;
                     }
-                    props.onChangeDraftMessage(text);
+                    changeDraftMessage(text);
                   }}
                   onSelectionChange={(selection) => {
                     const accepted = acceptedSuggestionRef.current;
@@ -1308,7 +2076,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         text: paste.text,
                       });
                       const selection = { start: insertion.cursor, end: insertion.cursor };
-                      props.onChangeDraftMessage(insertion.value);
+                      changeDraftMessage(insertion.value);
                       composerMenu.onSelectionChange(selection);
                     };
                     const capabilities = props.serverConfig?.environment.capabilities;
@@ -1460,13 +2228,43 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onPress={() => void handleResumeQueue()}
                   />
                 ) : (
-                  <SendActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={sendBlockedReason ?? sendLabel}
-                    presentation={sendPresentation}
-                    disabled={!canTapSend}
-                    onSend={submitDraft}
-                  />
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        effectiveMagicEnabled ? gt`Magic Composer on` : gt`Magic Composer off`
+                      }
+                      accessibilityHint={gt`Tap to switch for this draft. Hold or use accessibility actions for details.`}
+                      accessibilityState={{ selected: effectiveMagicEnabled }}
+                      accessibilityActions={[
+                        { name: "magicDetails", label: gt`Show Magic Composer details` },
+                      ]}
+                      className="size-11 items-center justify-center rounded-full active:opacity-70"
+                      onAccessibilityAction={(event) => {
+                        if (event.nativeEvent.actionName === "magicDetails") openMagicDetails();
+                      }}
+                      onLongPress={showMagicDetails}
+                      onPress={toggleMagicWand}
+                      onPressOut={() => {
+                        suppressMagicPressRef.current = false;
+                      }}
+                    >
+                      <SymbolView
+                        name="wand.and.stars"
+                        size={20}
+                        tintColor={
+                          effectiveMagicEnabled ? colors["--color-primary"] : foregroundColor
+                        }
+                      />
+                    </Pressable>
+                    <SendActionButton
+                      size={usesLargeControls ? "large" : "regular"}
+                      accessibilityLabel={sendBlockedReason ?? sendLabel}
+                      presentation={sendPresentation}
+                      disabled={!canTapSend}
+                      onSend={submitDraft}
+                    />
+                  </>
                 )}
               </View>
             </View>

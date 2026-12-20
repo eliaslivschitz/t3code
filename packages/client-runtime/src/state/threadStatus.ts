@@ -1,5 +1,6 @@
+import * as DateTime from "effect/DateTime";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenRunFailure } from "./threadSettled.ts";
+import { effectiveSnoozed, hasUnseenRunFailure, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -37,6 +38,10 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+
+export type ThreadDoneBadgeInput = ThreadListRowStatusInput &
+  ThreadSnoozeShell &
+  Pick<EnvironmentThreadShell, "archivedAt" | "settledOverride">;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
@@ -115,6 +120,39 @@ export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): Th
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+export function isThreadDoneForBadge(
+  thread: ThreadDoneBadgeInput,
+  options: { readonly now: string },
+): boolean {
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
+  if (effectiveSnoozed(thread, options)) return false;
+  return resolveThreadListRowStatus(thread) === "ready" && hasUnseenCompletion(thread);
+}
+
+export function summarizeDoneThreadsForBadge<T extends ThreadDoneBadgeInput>(
+  threads: ReadonlyArray<T>,
+  nowMs: number,
+  onDone?: (thread: T) => void,
+): { readonly count: number; readonly nextSnoozeWakeMs: number | null } {
+  const now = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+  let count = 0;
+  let nextSnoozeWakeMs: number | null = null;
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.settledOverride === "settled") continue;
+    if (resolveThreadListRowStatus(thread) !== "ready" || !hasUnseenCompletion(thread)) continue;
+    if (effectiveSnoozed(thread, { now })) {
+      const wakeMs = thread.snoozedUntil != null ? Date.parse(thread.snoozedUntil) : NaN;
+      if (Number.isFinite(wakeMs) && wakeMs > nowMs) {
+        nextSnoozeWakeMs = nextSnoozeWakeMs === null ? wakeMs : Math.min(nextSnoozeWakeMs, wakeMs);
+      }
+      continue;
+    }
+    count += 1;
+    onDone?.(thread);
+  }
+  return { count, nextSnoozeWakeMs };
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

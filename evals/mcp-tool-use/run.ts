@@ -69,6 +69,7 @@ import {
 import { AndroidToolkit } from "../../apps/server/src/mcp/toolkits/android/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { BeadsToolkit } from "../../apps/server/src/mcp/toolkits/beads/tools.ts";
+import { HooksToolkit } from "../../apps/server/src/mcp/toolkits/hooks/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -82,6 +83,7 @@ import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
+import { MagicComposerToolkit } from "../../apps/server/src/mcp/toolkits/magicComposer/tools.ts";
 import { WhatsAppToolkit } from "../../apps/server/src/mcp/toolkits/whatsapp/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
@@ -397,6 +399,8 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
+    /** Enables the Magic Composer toolkit in this fake thread; omitted means off. */
+    magicComposer: Schema.optional(Schema.Boolean),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
     remoteQuestion: Schema.optional(
@@ -563,11 +567,13 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   PullRequestsToolkit,
   PreviewToolkit,
   IssuesToolkit,
+  MagicComposerToolkit,
   WhatsAppToolkit,
   DeviceToolkit,
   HtmlToolkit,
   MessageToolkit,
   BeadsToolkit,
+  HooksToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
@@ -626,6 +632,7 @@ const defaultAgentFeedback = Contracts.DEFAULT_SERVER_SETTINGS.agentFeedback.mod
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // Beads starts off, which leaves only `beads_setup` listed.
 const hiddenWhileBeadsOff = enabledWhen(McpInvocationContext.hiddenWhileBeadsOff);
+const hiddenWhileMagicComposerOff = enabledWhen(McpInvocationContext.hiddenWhileMagicComposerOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 /**
@@ -646,6 +653,7 @@ const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
+  readonly magicComposer?: boolean;
   readonly arm?: Arm;
 }) =>
   t3Tools.filter(
@@ -654,7 +662,9 @@ const visibleT3Tools = (options: {
       ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
         !hiddenWhileFeedbackOff.has(tool.name)) &&
       !hiddenWhileBeadsOff.has(tool.name) &&
+      (options.magicComposer === true || !hiddenWhileMagicComposerOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
+      !(options.subagent === true && hiddenWhileMagicComposerOff.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
@@ -786,6 +796,7 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly magicComposer?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -886,6 +897,7 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly magicComposer?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -3628,6 +3640,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
+    magicComposer = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3641,6 +3654,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              magicComposer,
               arm: flags.arm,
             }),
           ),
@@ -3656,6 +3670,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              magicComposer,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3667,14 +3682,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.magicComposer === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}:false`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback, magicComposer] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3688,6 +3704,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        magicComposer === "true",
       ),
     );
   }

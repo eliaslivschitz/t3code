@@ -99,18 +99,38 @@ function enc(a) {
   return btoa(s);
 }
 let engine = "CPU",
+  activeModelId = "base",
+  modelsCatalog = null,
   logs = [],
   detect,
   embed,
   resetVad,
-  threshold = 0.3;
+  threshold = 0.3,
+  autoWho = true;
 function diag(s) {
   logs.push(s);
   $("diag").textContent = logs.join("\n");
 }
-function statusText(s, err = false) {
+let lastStatus = "";
+function statusText(s, err = false, publish = true) {
   $("status").textContent = s;
   $("status").className = err ? "err" : "";
+  const key = (err ? "!" : "") + s;
+  if (publish && key !== lastStatus) {
+    lastStatus = key;
+    emit("status", { message: String(s).slice(0, 160), err });
+  }
+}
+function emitProfileState() {
+  emit("profileState", {
+    hasProfile: Boolean(profile),
+    learning,
+    autoWho,
+    updates,
+    sourceCount,
+    modelId: activeModelId,
+    models: modelsCatalog,
+  });
 }
 function desertAntState() {
   try {
@@ -135,6 +155,8 @@ async function boot() {
     diag("T3+ · Android AudioRecord · 16 kHz");
     if (!state.ready) throw Error(state.info);
     engine = state.npu ? "NPU + CPU" : "CPU";
+    activeModelId = state.modelId || "base";
+    modelsCatalog = state.models || null;
     const pack = (a) => enc(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
     detect = async (a) => {
       const v = native.vad(pack(a));
@@ -164,19 +186,23 @@ async function boot() {
     emit("ready", {
       hasProfile: Boolean(profile),
       supportsLiveControl: true,
+      autoWho,
+      modelId: activeModelId,
       desertAnt: { available: Boolean(daModels), models: daModels },
     });
+    emitProfileState();
     if (!profile) statusText("מוכן ליצירת טביעת קול");
     $("restart").hidden = true;
     idle();
   } catch (e) {
     diag(String(e).slice(0, 400));
-    emit("unavailable");
+    const detail = String(e?.message || e).slice(0, 240);
+    emit("unavailable", { message: detail });
     $("chip").textContent = "!";
     $("restart").hidden = false;
     $("go").disabled = true;
     $("go").textContent = "המנוע לא זמין";
-    statusText("יש לבדוק את קובצי VoiceLabF8 בהורדות ואת הרשאות הגישה לקבצים", true);
+    statusText("מנוע הקול לא זמין: " + detail.slice(0, 140), true);
   }
 }
 
@@ -193,11 +219,12 @@ function emit(type, data = {}) {
 function rows(offset, end) {
   return ledger
     .slice(offset, end)
-    .map(({ kind, score, peaks, tag }) => [
+    .map(({ kind, score, peaks, tag, speakerId }) => [
       kind,
       score == null ? null : Number(score.toFixed(4)),
       ...peaks.map((value) => Number(value.toFixed(4))),
       tag || 0,
+      typeof speakerId === "number" ? speakerId : -1,
     ]);
 }
 function timelineReset() {
@@ -241,88 +268,134 @@ window.onNativePlayback = (sourceId, index, ended) => {
   if (review) emit("position", { source: sourceId, index });
 };
 window.onTimelineAction = (command) => {
-  const sep = command.indexOf(":");
-  if (sep < 0) return;
-  const body = command.slice(sep + 1);
-  if (body === "stop-play") {
-    silencePlayer();
-    return;
-  }
-  if (body === "cancel-chain") {
-    native.cancelChain?.();
-    return;
-  }
-  if (body === "stop-live") {
-    if (run) void finish();
-    return;
-  }
-  if (body === "clear-audio") {
-    if (run || busy) return;
-    silencePlayer();
-    raw = clean = null;
-    native.clearRecording?.();
-    $("clearAudio").hidden = $("listen").hidden = true;
-    clearStats();
-    statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
-    return;
-  }
-  if (body.startsWith("start-live:")) {
-    if (!ready || run || busy) return;
-    const [, caseRaw, thRaw] = body.split(":");
-    const caseId = Number(caseRaw);
-    const th = Number(thRaw);
-    if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
-      scenario.selectedIndex = caseId;
+  try {
+    const sep = command.indexOf(":");
+    if (sep < 0) return;
+    const body = command.slice(sep + 1);
+    if (body === "stop-play") {
+      silencePlayer();
+      return;
     }
-    if (Number.isFinite(th) && th >= 0 && th < 0.9) {
-      threshold = th;
-      $("threshold").value = th.toFixed(2);
-      $("value").textContent = th.toFixed(2);
+    if (body === "cancel-chain") {
+      native.cancelChain?.();
+      return;
     }
-    void start(profile ? "test" : "enroll");
-    return;
-  }
-  if (!review || run || busy || !raw) return;
-  if (body.startsWith("chain:")) {
-    silencePlayer();
-    if (!native.runChain?.(body)) statusText("לא ניתן להפעיל את השרשור.", true);
-    return;
-  }
-  const [, type, start, stop, tag] = command.split(":");
-  if (type === "preview") {
-    if (start.length === ledger.length && /^[01]+$/.test(start))
-      void play(
-        "preview",
-        projectedAudio(raw, (i) => start[i] === "1"),
-      );
-    return;
-  }
-  if (type === "preview-clear") {
-    if (!hasClear || start.length !== ledger.length || !/^[01]+$/.test(start)) return;
-    const prev = nativePlaying;
-    silencePlayer();
-    if (prev !== "preview-clear")
-      native.playNative?.("preview-clear", true, 0, ledger.length, start);
-    return;
-  }
-  const a = Number(start),
-    b = Number(stop);
-  if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
-    return;
-  if (type === "play-clear") {
-    if (!hasClear) return;
-    const sourceId = a === 0 && b === ledger.length ? "clear" : "clear-clip";
-    const prev = nativePlaying;
-    silencePlayer();
-    if (prev !== sourceId) native.playNative?.(sourceId, true, a, b, "");
-    return;
-  }
-  if (type === "clip") {
-    const sourceId = a === 0 && b === ledger.length ? "raw" : "clip";
-    void play(sourceId, raw.slice(a * 1600, b * 1600), a);
-  }
-  if (type === "tag" && /^[0-3]$/.test(tag)) {
-    for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
+    if (body === "stop-live") {
+      if (run) void finish();
+      return;
+    }
+    if (body === "clear-audio") {
+      if (run || busy) return;
+      silencePlayer();
+      raw = clean = null;
+      native.clearRecording?.();
+      $("clearAudio").hidden = $("listen").hidden = true;
+      clearStats();
+      statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
+      return;
+    }
+    if (body === "enroll") {
+      if (ready && !run && !busy) void start("enroll");
+      return;
+    }
+    if (body === "reset-profile") {
+      resetProfile();
+      return;
+    }
+    if (body === "set-learning:0" || body === "set-learning:1") {
+      setLearning(body.endsWith("1"));
+      return;
+    }
+    if (body === "undo-learning") {
+      undoLearning();
+      return;
+    }
+    if (body === "set-auto-who:0" || body === "set-auto-who:1") {
+      autoWho = body.endsWith("1");
+      emitProfileState();
+      return;
+    }
+    if (body.startsWith("set-model:")) {
+      void switchModel(body.slice("set-model:".length));
+      return;
+    }
+    if (body === "export-timeline") {
+      exportTimeline();
+      return;
+    }
+    if (body.startsWith("start-live:")) {
+      if (!ready) {
+        statusText("מנוע הקול עדיין נטען — נסה שוב בעוד רגע", false);
+        return;
+      }
+      if (busy) {
+        statusText("מנוע הקול עסוק בעיבוד — המתן רגע", false);
+        return;
+      }
+      if (run) return;
+      const [, caseRaw, thRaw] = body.split(":");
+      const caseId = Number(caseRaw);
+      const th = Number(thRaw);
+      if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
+        scenario.selectedIndex = caseId;
+      }
+      if (Number.isFinite(th) && th >= 0 && th < 0.9) {
+        threshold = th;
+        $("threshold").value = th.toFixed(2);
+        $("value").textContent = th.toFixed(2);
+      }
+      void start("test");
+      return;
+    }
+    if (!review || run || busy || !raw) return;
+    if (body.startsWith("chain:")) {
+      silencePlayer();
+      if (!native.runChain?.(body)) statusText("לא ניתן להפעיל את השרשור.", true);
+      return;
+    }
+    if (body.startsWith("enroll-mask:")) {
+      const bits = body.slice("enroll-mask:".length);
+      if (bits.length === ledger.length && /^[01]+$/.test(bits)) void enrollFromMask(bits);
+      return;
+    }
+    const [, type, rangeStart, rangeStop, tag] = command.split(":");
+    if (type === "preview") {
+      if (rangeStart.length === ledger.length && /^[01]+$/.test(rangeStart))
+        void play(
+          "preview",
+          projectedAudio(raw, (i) => rangeStart[i] === "1"),
+        );
+      return;
+    }
+    if (type === "preview-clear") {
+      if (!hasClear || rangeStart.length !== ledger.length || !/^[01]+$/.test(rangeStart)) return;
+      const prev = nativePlaying;
+      silencePlayer();
+      if (prev !== "preview-clear")
+        native.playNative?.("preview-clear", true, 0, ledger.length, rangeStart);
+      return;
+    }
+    const a = Number(rangeStart),
+      b = Number(rangeStop);
+    if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
+      return;
+    if (type === "play-clear") {
+      if (!hasClear) return;
+      const sourceId = a === 0 && b === ledger.length ? "clear" : "clear-clip";
+      const prev = nativePlaying;
+      silencePlayer();
+      if (prev !== sourceId) native.playNative?.(sourceId, true, a, b, "");
+      return;
+    }
+    if (type === "clip") {
+      const sourceId = a === 0 && b === ledger.length ? "raw" : "clip";
+      void play(sourceId, raw.slice(a * 1600, b * 1600), a);
+    }
+    if (type === "tag" && /^[0-3]$/.test(tag)) {
+      for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
+    }
+  } catch (e) {
+    statusText("שגיאת פעולה: " + String(e?.message || e).slice(0, 120), true);
   }
 };
 let anchor = null,
@@ -336,8 +409,8 @@ function blend(a, b, k) {
   return norm(a.map((v, i) => v * (1 - k) + b[i] * k));
 }
 function average(rows) {
-  const sum = new Float32Array(512);
-  for (const v of rows) for (let j = 0; j < 512; j++) sum[j] += v[j];
+  const sum = new Float32Array(rows[0].length);
+  for (const v of rows) for (let j = 0; j < sum.length; j++) sum[j] += v[j];
   return norm(sum);
 }
 function stateData() {
@@ -361,6 +434,9 @@ function applyProfile(data) {
     : "טרם נוצרה טביעה";
   $("undo").hidden = !updates;
 }
+function profileKey() {
+  return activeModelId === "base" ? "mine" : "mine:" + activeModelId;
+}
 function requestIdb(req) {
   return new Promise((ok, bad) => {
     req.onsuccess = () => ok(req.result);
@@ -377,7 +453,7 @@ async function db() {
 }
 async function restore() {
   const record = await requestIdb(
-    (await db()).transaction("profile").objectStore("profile").get("mine"),
+    (await db()).transaction("profile").objectStore("profile").get(profileKey()),
   );
   revision = record?.id || "";
   if (!record) {
@@ -398,10 +474,11 @@ function packVector(v) {
 }
 function unpackVector(s) {
   const v = new Float32Array(decode(s).buffer);
-  if (v.length !== 512) throw Error("Invalid dimensions");
+  if (v.length < 64 || v.length > 2048) throw Error("Invalid dimensions");
   return norm(v);
 }
 async function saveData(d) {
+  const slot = profileKey();
   let record;
   if (d) {
     const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
@@ -420,14 +497,14 @@ async function saveData(d) {
   await new Promise((ok, bad) => {
     tx.oncomplete = ok;
     tx.onabort = () => bad(Error("הטביעה השתנתה. יש לטעון מחדש."));
-    const q = table.get("mine");
+    const q = table.get(slot);
     q.onsuccess = () => {
       if ((q.result?.id || "") !== revision) {
         tx.abort();
         return;
       }
-      if (d) table.put(record, "mine");
-      else table.delete("mine");
+      if (d) table.put(record, slot);
+      else table.delete(slot);
     };
   });
   revision = record?.id || "";
@@ -453,27 +530,36 @@ async function changeProfile(fn) {
     idle();
   }
 }
-$("learning").onchange = () =>
-  changeProfile(async () => {
-    const on = $("learning").checked;
+function setLearning(on) {
+  return changeProfile(async () => {
     if (anchor) await saveData({ ...stateData(), learning: on });
-    else learning = on;
+    else {
+      learning = on;
+      $("learning").checked = on;
+    }
     statusText(on ? "למידה פעילה בבדיקות ״רק אני״" : "הלמידה נעצרה");
+    emitProfileState();
   });
-$("undo").onclick = () =>
-  changeProfile(async () => {
+}
+function undoLearning() {
+  return changeProfile(async () => {
+    if (!anchor) return;
     await enroll(anchor, sourceCount);
     statusText("חזרת לטביעה המקורית");
+    emitProfileState();
   });
+}
+$("learning").onchange = () => setLearning($("learning").checked);
+$("undo").onclick = undoLearning;
 async function adapt(r) {
   if (
     !learning ||
     !anchor ||
     r.mode !== "test" ||
-    r.caseId !== 0 ||
+    r.caseId < 0 ||
     r.errors ||
     ledger.some((row) => row.kind === 4) ||
-    !r.scores.length ||
+    r.scores.length < 4 ||
     r.scores.some((s) => s <= threshold) ||
     r.voiced < 40
   )
@@ -490,6 +576,74 @@ async function adapt(r) {
   if (dot(anchor, candidate) < 0.85) return;
   await saveData({ ...stateData(), learned: candidate, updates: updates + 1 });
   statusText("הבדיקה הסתיימה וטביעת הקול עודכנה");
+  emitProfileState();
+}
+async function enrollFromMask(bits) {
+  busy = true;
+  silencePlayer();
+  go.disabled = mic.disabled = reset.disabled = true;
+  lockLearning(true);
+  try {
+    const parts = [];
+    for (let i = 0; i < ledger.length; i++)
+      if (bits[i] === "1") parts.push(raw.subarray(i * 1600, (i + 1) * 1600));
+    const selected = concat(parts);
+    if (selected.length < 9600) {
+      statusText("הקטע של הדובר קצר מדי לזיהוי (נדרשת לפחות חצי שנייה של דיבור נקי)", true);
+      return;
+    }
+    let v;
+    if (selected.length >= 32000) {
+      const starts = [];
+      for (let s = 0; s + 32000 <= selected.length; s += 16000) starts.push(s);
+      const picked =
+        starts.length > 12
+          ? Array.from({ length: 12 }, (_, k) => starts[Math.round((k * (starts.length - 1)) / 11)])
+          : starts;
+      const vectors = [];
+      for (const s of picked) vectors.push(await embed(selected.slice(s, s + 32000)));
+      v = average(vectors);
+    } else v = await embed(selected);
+    if (v.length < 64 || v.length > 2048) throw Error("invalid embedding");
+    await enroll(v);
+    // Re-score the recorded speech against the new profile in 0.5 s chunks.
+    const voiced = (i) => ledger[i].kind !== 0 && ledger[i].kind !== 3;
+    for (let a = 0; a < ledger.length;) {
+      if (!voiced(a)) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < ledger.length && voiced(b)) b++;
+      for (let c = a; c < b;) {
+        const end = b - (c + 5) === 1 ? b : Math.min(c + 5, b);
+        if (end - c >= 2) {
+          try {
+            const score = dot(await embed(raw.slice(c * 1600, end * 1600)), profile);
+            if (!Number.isFinite(score)) throw Error("invalid score");
+            for (let i = c; i < end; i++) {
+              const row = ledger[i];
+              row.kind = score > threshold ? 1 : 2;
+              row.score = score;
+              row.speakerId = score > threshold ? 0 : row.speakerId > 0 ? row.speakerId : 1;
+            }
+          } catch {}
+        }
+        c = end;
+      }
+      a = b;
+    }
+    clean = projectedAudio(raw, (i) => ledger[i]?.kind === 1);
+    $("filtered").disabled = !clean.length;
+    emit("profileReady", { hasProfile: true });
+    emitProfileState();
+    emit("complete", { entries: rows(0, ledger.length), latency: null, threshold });
+    statusText("טביעת הקול נשמרה מהדובר שבחרת והגלים עודכנו!");
+  } catch (e) {
+    statusText(String(e.message || e).slice(0, 130), true);
+  } finally {
+    idle();
+  }
 }
 async function initializeProfile() {
   try {
@@ -576,12 +730,14 @@ async function play(id, data, offset = 0) {
   }, 100);
   if (id === "raw" || id === "filtered") $(id).textContent = "■ עצירה";
 }
-$("saveGraph").onclick = () => {
+function exportTimeline() {
   if (!review || run || busy) return;
   const entries = rows(0, ledger.length);
   const name = native.saveTimeline(JSON.stringify({ version: 1, entries }));
   statusText(name ? "נשמר בהורדות · " + name : "שמירת הציר נכשלה", !name);
-};
+  emit("exportDone", { ok: Boolean(name), name: name || "" });
+}
+$("saveGraph").onclick = exportTimeline;
 $("clearAudio").onclick = () => {
   if (run || busy) return;
   silencePlayer();
@@ -604,8 +760,8 @@ function clearStats() {
   for (const id of ["score", "sent", "latency"]) $(id).textContent = "—";
   $("verdict").textContent = "ממתין לדגימה";
 }
-reset.onclick = () =>
-  changeProfile(async () => {
+function resetProfile() {
+  return changeProfile(async () => {
     silencePlayer();
     await saveData(null);
     raw = clean = null;
@@ -615,7 +771,64 @@ reset.onclick = () =>
     clearStats();
     emit("profileReady", { hasProfile: false });
     statusText("הטביעה והדגימות נמחקו");
+    emitProfileState();
   });
+}
+reset.onclick = resetProfile;
+
+async function switchModel(id) {
+  if (!ready || !["base", "v2", "large"].includes(id)) return;
+  if (run) await finish();
+  if (busy) return;
+  if (id === activeModelId) {
+    emitProfileState();
+    return;
+  }
+  if (!native.selectModel) return;
+  busy = true;
+  go.disabled = mic.disabled = reset.disabled = true;
+  lockLearning(true);
+  silencePlayer();
+  native.selectModel(id);
+}
+window.onModelEvent = async (rawJson) => {
+  let msg;
+  try {
+    msg = JSON.parse(rawJson);
+  } catch {
+    return;
+  }
+  if (msg.type === "modelStatus") {
+    statusText(msg.message || "");
+    emit("modelStatus", { modelId: msg.modelId, message: msg.message || "" });
+  } else if (msg.type === "modelError") {
+    statusText("שגיאת מודל: " + String(msg.message || "").slice(0, 100), true);
+    emit("modelError", { modelId: msg.modelId, message: msg.message || "" });
+    idle();
+  } else if (msg.type === "modelReady") {
+    activeModelId = msg.modelId;
+    engine = msg.npu ? "NPU + CPU" : "CPU";
+    modelsCatalog = msg.models || modelsCatalog;
+    $("chip").textContent = engine;
+    if (msg.info) diag(msg.info);
+    try {
+      await restore();
+    } catch (e) {
+      applyProfile(null);
+      diag("Profile: " + e.name);
+      statusText("טעינת הטביעה נכשלה. נסה לטעון מחדש.", true);
+    }
+    emit("modelReady", {
+      modelId: activeModelId,
+      npu: Boolean(msg.npu),
+      models: modelsCatalog,
+      info: msg.info || "",
+    });
+    emitProfileState();
+    idle();
+    if (!profile) statusText("מוכן ליצירת טביעת קול");
+  }
+};
 function floats(b) {
   return Float32Array.from(
     new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2),
@@ -638,32 +851,68 @@ function newRun(mode) {
     queue: Promise.resolve(),
     scores: [],
     pending: [],
+    clusters: [],
   };
+}
+// Online speaker clustering: ids first..first+slots-1, centroids are running normalized means.
+function assignSpeaker(r, v, first, slots, minCos) {
+  let best = null,
+    bestCos = -2;
+  for (const c of r.clusters) {
+    const s = dot(v, c.vec);
+    if (s > bestCos) {
+      best = c;
+      bestCos = s;
+    }
+  }
+  if (best && (bestCos >= minCos || r.clusters.length >= slots)) {
+    if (bestCos >= minCos) {
+      best.vec = norm(best.vec.map((x, i) => x * best.count + v[i]));
+      best.count++;
+    }
+    return best.id;
+  }
+  const c = { id: first + r.clusters.length, vec: v, count: 1 };
+  r.clusters.push(c);
+  return c.id;
 }
 async function classify(r) {
   const indices = r.pending;
   r.pending = [];
   if (!indices.length) return;
-  let score = null;
+  let score = null,
+    kind = 4,
+    speakerId = -1;
   if (indices.length >= 2) {
     try {
       const v = await embed(concat(indices.map((i) => r.frames[i])));
-      score = dot(v, profile);
-      if (!Number.isFinite(score)) throw Error("invalid score");
-      r.scores.push(score);
+      if (profile) {
+        score = dot(v, profile);
+        if (!Number.isFinite(score)) throw Error("invalid score");
+        r.scores.push(score);
+        if (score > threshold) {
+          kind = 1;
+          speakerId = 0;
+        } else {
+          kind = 2;
+          speakerId = assignSpeaker(r, v, 1, 3, 0.48);
+        }
+      } else speakerId = assignSpeaker(r, v, 0, 4, 0.5);
       if (r.lat === null) {
         r.lat = Math.round(performance.now() - ledger[indices[0]].stamp);
         $("latency").textContent = String(r.lat);
       }
     } catch {
       score = null;
+      kind = 4;
+      speakerId = -1;
       r.errors++;
     }
   }
-  const kind = score === null ? 4 : score > threshold ? 1 : 2;
   for (const i of indices) {
     ledger[i].kind = kind;
     ledger[i].score = score;
+    ledger[i].speakerId = speakerId;
   }
   if (kind === 1) r.passed += indices.length;
   $("score").textContent = score === null ? "—" : score.toFixed(2);
@@ -692,11 +941,16 @@ async function processFrame(r, a, index) {
   if (!voiced) row.kind = 0;
   if (voiced) {
     r.voiced++;
-    if (r.mode === "enroll" || (r.mode === "test" && learning && r.caseId === 0)) r.speech.push(a);
+    if (r.mode === "enroll" || (r.mode === "test" && learning && anchor)) r.speech.push(a);
   }
   if (r.mode === "enroll") {
     if (voiced) row.kind = 4;
-    statusText("זוהו " + (r.voiced / 10).toFixed(1) + " שניות דיבור · נדרשות לפחות 8");
+    statusText(
+      "זוהו " + (r.voiced / 10).toFixed(1) + " שניות דיבור · נדרשות לפחות 8",
+      false,
+      false,
+    );
+    if (voiced) emit("enrollProgress", { voicedSec: r.voiced / 10, targetSec: 8 });
   } else {
     if (voiced) r.pending.push(index);
     if (r.pending.length >= 5 || (!voiced && r.pending.length && index - r.pending.at(-1) >= 2))
@@ -743,14 +997,17 @@ async function finish() {
     }
     if (r.mode === "enroll") {
       if (r.voiced < 80) throw Error("זוהו פחות מ־8 שניות דיבור. נסה שוב במקום שקט.");
-      const a = concat(r.speech),
-        mean = new Float32Array(512);
+      const a = concat(r.speech);
+      let mean = null;
       for (let i = 0; i + 32000 <= a.length; i += 16000) {
         const v = await embed(a.slice(i, i + 32000));
-        for (let k = 0; k < 512; k++) mean[k] += v[k];
+        mean ??= new Float32Array(v.length);
+        for (let k = 0; k < mean.length; k++) mean[k] += v[k];
       }
+      if (!mean || mean.length < 64 || mean.length > 2048) throw Error("invalid embedding");
       await enroll(norm(mean));
       emit("profileReady", { hasProfile: Boolean(profile) });
+      emitProfileState();
       statusText("טביעת הקול מוכנה. אפשר להתחיל לבדוק.");
       raw = null;
     } else if (r.mode === "test") {
@@ -760,6 +1017,12 @@ async function finish() {
       $("saveGraph").hidden = false;
       native.finalizeRecording?.(r.frames.length);
       emit("complete", { entries: rows(0, ledger.length), latency: r.lat, threshold });
+      // Desert Ant "Who" (10 ms multi-speaker + overlap diarization) runs right after capture.
+      if (autoWho && r.voiced >= 5 && native.runChain) {
+        try {
+          native.runChain("chain:0100:podcasts:100:0:balanced");
+        } catch {}
+      }
       const label = scenario.value,
         el = document.createElement("div");
       el.textContent =
@@ -785,11 +1048,13 @@ async function finish() {
       statusText(
         r.errors
           ? "קטעים ללא זיהוי הושתקו"
-          : r.passed
-            ? "הבדיקה הסתיימה. אפשר להשוות."
-            : r.voiced
-              ? "כל הדיבור סונן"
-              : "לא זוהה דיבור",
+          : !profile && r.voiced
+            ? "ההקלטה הסתיימה. סמנו את הדובר שלכם עם ״זה אני״"
+            : r.passed
+              ? "הבדיקה הסתיימה. אפשר להשוות."
+              : r.voiced
+                ? "כל הדיבור סונן"
+                : "לא זוהה דיבור",
         !!r.errors,
       );
       try {
@@ -823,7 +1088,7 @@ function acceptAudio(r, a) {
     for (let j = start; j < start + 400; j++) value += a[j] * a[j];
     return Math.sqrt(value / 400);
   });
-  ledger.push({ kind: 3, peaks, stamp });
+  ledger.push({ kind: 3, peaks, stamp, speakerId: -1 });
 
   $("timer").textContent =
     "00:" + String(Math.ceil((r.limit - r.frames.length) / 10)).padStart(2, "0");
@@ -873,9 +1138,9 @@ async function start(mode) {
   try {
     r = newRun(mode);
     openNative(r);
-    if (document.hidden) throw Error("יש להישאר במסך הבדיקה");
     run = r;
     if (mode === "test") emit("start", { threshold });
+    if (mode === "enroll") emit("enrollProgress", { voicedSec: 0, targetSec: 8 });
     busy = false;
     go.className = "record";
     go.textContent = "■ עצירת ההקלטה";
@@ -907,15 +1172,6 @@ mic.onclick = () => start("probe");
 $("restart").onclick = () => {
   if (!run && !busy && !ready) void boot();
 };
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    silencePlayer();
-    if (run) {
-      run.caseId = -1;
-      void finish();
-    }
-  }
-});
 window.addEventListener("pagehide", () => {
   silencePlayer();
   if (run) {

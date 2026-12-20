@@ -31,6 +31,7 @@ import { installIncomingShareRuntime } from "./features/sharing/incomingShareRun
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
+import { installDoneThreadAppBadge } from "./features/notifications/appBadgeSync.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
@@ -178,7 +179,9 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
+    const stopDoneThreadBadge = installDoneThreadAppBadge();
     return () => {
+      stopDoneThreadBadge();
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopDraftFlush();

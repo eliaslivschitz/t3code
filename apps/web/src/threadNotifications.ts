@@ -77,6 +77,12 @@ export function setNotificationBadge(count: number) {
       if (originalFavicon) document.head.append(originalFavicon);
       originalFavicon = undefined;
     }
+    try {
+      const result = count > 0 ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.();
+      void result?.catch(() => undefined);
+    } catch {
+      // Ignore unsupported or disallowed Badging API calls.
+    }
   }
   void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
 }

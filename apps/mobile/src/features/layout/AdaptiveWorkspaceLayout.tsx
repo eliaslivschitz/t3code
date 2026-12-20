@@ -54,9 +54,7 @@ import {
   sidebarWidthBounds,
   sidebarWidthFraction,
 } from "../../lib/sidebar-width";
-import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -131,6 +129,7 @@ import {
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+import { useProjectPane } from "./useProjectPane";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 export { Inspector } from "./WorkspaceInspector";
@@ -172,20 +171,28 @@ export function AdaptiveWorkspaceLayout(props: {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferencesResult)) {
     return AsyncResult.isFailure(preferencesResult) ? (
-      <AdaptiveWorkspaceLayoutContent
-        {...props}
+      <HomeListOptionsProvider
         projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
-      />
+      >
+        <AdaptiveWorkspaceLayoutContent
+          {...props}
+          projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
+        />
+      </HomeListOptionsProvider>
     ) : null;
   }
   const groupingSettings = resolveMobileProjectGroupingSettings(preferencesResult.value);
   return (
-    <AdaptiveWorkspaceLayoutContent
-      {...props}
+    <HomeListOptionsProvider
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
-      savedThreadListFilters={preferencesResult.value.threadListFilters}
-      savedSidebarWidths={preferencesResult.value.sidebarWidths}
-    />
+      savedFilters={preferencesResult.value.threadListFilters}
+    >
+      <AdaptiveWorkspaceLayoutContent
+        {...props}
+        projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
+        savedSidebarWidths={preferencesResult.value.sidebarWidths}
+      />
+    </HomeListOptionsProvider>
   );
 }
 
@@ -197,7 +204,6 @@ function AdaptiveWorkspaceLayoutContent(
     readonly workspaceRouteName: string | undefined;
   } & {
     readonly projectGroupingMode: SidebarProjectGroupingMode;
-    readonly savedThreadListFilters?: ThreadListFilters | undefined;
     readonly savedSidebarWidths?: Readonly<Record<string, number>> | undefined;
   },
 ) {
@@ -303,6 +309,7 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
+  const { projects, groups, drilled } = useProjectPane();
   const alignedLayout = useMemo(
     () =>
       alignListPaneToHinge({
@@ -313,6 +320,14 @@ function AdaptiveWorkspaceLayoutContent(
       }),
     [baseLayout, hinge, navigationRailWidth, viewportWidth],
   );
+  const projectPaneOpen =
+    Platform.OS === "android" &&
+    alignedLayout.usesSplitView &&
+    pathname === "/" &&
+    threadsTabSelected === true &&
+    !androidSettingsOpen;
+  const projectDashboardOpen = projectPaneOpen && drilled !== undefined;
+  const compactDirectoryContent = projectPaneOpen && groups.length > 0 && drilled === undefined;
   // The user sizes the Android sidebar, except beside a hinge (the crease places it) and under a
   // workspace page (Settings lays its own list out at this width).
   const sidebarPosture = {
@@ -320,7 +335,9 @@ function AdaptiveWorkspaceLayoutContent(
     height,
     variant: baseLayout.variant,
     detailOpen: !primarySidebarPinned,
+    projectOpen: projectDashboardOpen,
     floating: sidebarFloats,
+    compactContent: compactDirectoryContent,
   };
   const sidebarWidthKey = sidebarPostureKey(sidebarPosture);
   const sidebarBounds = sidebarWidthBounds(sidebarPosture);
@@ -343,7 +360,9 @@ function AdaptiveWorkspaceLayoutContent(
                 height,
                 variant: baseLayout.variant,
                 detailOpen: !primarySidebarPinned,
+                projectOpen: projectDashboardOpen,
                 floating: sidebarFloats,
+                compactContent: compactDirectoryContent,
               },
               alignedLayout.listPaneWidth,
               savedSidebarFraction,
@@ -353,9 +372,11 @@ function AdaptiveWorkspaceLayoutContent(
     [
       alignedLayout,
       baseLayout.variant,
+      compactDirectoryContent,
       height,
       navigationRailWidth,
       primarySidebarPinned,
+      projectDashboardOpen,
       savedSidebarFraction,
       sidebarFloats,
       sidebarResizable,
@@ -371,7 +392,8 @@ function AdaptiveWorkspaceLayoutContent(
     snapSidebarWidth.current = Math.round(target) !== layout.listPaneWidth;
     void savePreferences({
       transform: (current) => {
-        const { [sidebarWidthKey]: _previous, ...others } = current.sidebarWidths ?? {};
+        const others = { ...current.sidebarWidths };
+        delete others[sidebarWidthKey];
         return {
           sidebarWidths:
             nextWidth === null
@@ -605,7 +627,6 @@ function AdaptiveWorkspaceLayoutContent(
   const handleSelectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     handleSelectDetail({ name: "Thread", params });
 
-  const projects = useProjects();
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
@@ -998,25 +1019,20 @@ function AdaptiveWorkspaceLayoutContent(
   );
   if (nativeWorkspace) {
     return (
-      <HomeListOptionsProvider
-        projectGroupingMode={projectGroupingMode}
-        savedFilters={props.savedThreadListFilters}
-      >
-        <AdaptiveWorkspaceContext value={contextValue}>
-          <WorkspacePaneStateContext value={paneState}>
-            <NativeWorkspaceInspectorContext
-              value={{
-                // Without a column the sheet shows it; the hidden native column must not mount it too.
-                content: fileInspector.supported ? workspaceInspector?.content : undefined,
-                visible: inspectorColumnTargetWidth > 0,
-              }}
-            >
-              {props.children}
-              {inspectorSheet}
-            </NativeWorkspaceInspectorContext>
-          </WorkspacePaneStateContext>
-        </AdaptiveWorkspaceContext>
-      </HomeListOptionsProvider>
+      <AdaptiveWorkspaceContext value={contextValue}>
+        <WorkspacePaneStateContext value={paneState}>
+          <NativeWorkspaceInspectorContext
+            value={{
+              // Without a column the sheet shows it; the hidden native column must not mount it too.
+              content: fileInspector.supported ? workspaceInspector?.content : undefined,
+              visible: inspectorColumnTargetWidth > 0,
+            }}
+          >
+            {props.children}
+            {inspectorSheet}
+          </NativeWorkspaceInspectorContext>
+        </WorkspacePaneStateContext>
+      </AdaptiveWorkspaceContext>
     );
   }
   const reservesBottomDock =
@@ -1210,23 +1226,18 @@ function AdaptiveWorkspaceLayoutContent(
   );
 
   return (
-    <HomeListOptionsProvider
-      projectGroupingMode={projectGroupingMode}
-      savedFilters={props.savedThreadListFilters}
-    >
-      <AdaptiveWorkspaceContext value={contextValue}>
-        <WorkspacePaneStateContext value={paneState}>
-          <WindowHingeContext value={windowHinge}>
-            {usesPresentationHost ? (
-              <WorkspaceColumnsRendererContext value={renderColumns}>
-                {props.children}
-              </WorkspaceColumnsRendererContext>
-            ) : (
-              renderColumns(props.children)
-            )}
-          </WindowHingeContext>
-        </WorkspacePaneStateContext>
-      </AdaptiveWorkspaceContext>
-    </HomeListOptionsProvider>
+    <AdaptiveWorkspaceContext value={contextValue}>
+      <WorkspacePaneStateContext value={paneState}>
+        <WindowHingeContext value={windowHinge}>
+          {usesPresentationHost ? (
+            <WorkspaceColumnsRendererContext value={renderColumns}>
+              {props.children}
+            </WorkspaceColumnsRendererContext>
+          ) : (
+            renderColumns(props.children)
+          )}
+        </WindowHingeContext>
+      </WorkspacePaneStateContext>
+    </AdaptiveWorkspaceContext>
   );
 }

@@ -549,9 +549,14 @@ const config: ExpoConfig = {
           minSdkVersion: isPlusVariant || isLiteVariant ? 29 : 24,
           ...(isPlusVariant ? { targetSdkVersion: 36 } : {}),
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
+          extraMavenRepos: ["https://jitpack.io"],
+          packagingOptions: {
+            pickFirst: ["**/libc++_shared.so"],
+          },
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
             "-keep class * extends androidx.work.InputMerger { <init>(); }",
+            "-keep class com.k2fsa.sherpa.onnx.** { *; }",
           ].join("\n"),
         },
         ios: {

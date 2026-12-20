@@ -42,6 +42,38 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
   }
 });
 
+it("takes the pulse, open-only and scheduled-task actions only when strictly shaped", () => {
+  const parse = (action: object) => parseProjectPageAction(JSON.stringify(action));
+  expect(parse({ kind: "open-only", openOnly: true })).toEqual({
+    kind: "open-only",
+    openOnly: true,
+  });
+  expect(parse({ kind: "open-only", openOnly: false })).toEqual({
+    kind: "open-only",
+    openOnly: false,
+  });
+  for (const filter of [null, "needsYou", "running", "prs", "history"]) {
+    expect(parse({ kind: "pulse-filter", filter })).toEqual({ kind: "pulse-filter", filter });
+  }
+  expect(parse({ kind: "open-scheduled-task", taskId: "task-1" })).toEqual({
+    kind: "open-scheduled-task",
+    taskId: "task-1",
+  });
+  for (const action of [
+    { kind: "open-only" },
+    { kind: "open-only", openOnly: "true" },
+    { kind: "open-only", openOnly: 1 },
+    { kind: "pulse-filter" },
+    { kind: "pulse-filter", filter: "everything" },
+    { kind: "pulse-filter", filter: 3 },
+    { kind: "open-scheduled-task" },
+    { kind: "open-scheduled-task", taskId: "" },
+    { kind: "open-scheduled-task", taskId: 7 },
+  ]) {
+    expect(parse(action)).toBe(null);
+  }
+});
+
 it("drops the actions the single-column dashboard no longer has", () => {
   for (const kind of [
     "refresh",

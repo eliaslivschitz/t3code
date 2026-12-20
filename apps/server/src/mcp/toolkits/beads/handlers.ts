@@ -227,9 +227,18 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
       Effect.gen(function* () {
         const caller = yield* callerOf(true);
         const sourceMessageId = yield* caller.sourceMessage;
+        const dedupeMessageCreate =
+          sourceMessageId !== undefined &&
+          description === undefined &&
+          type === undefined &&
+          priority === undefined &&
+          labels === undefined &&
+          parentId === undefined &&
+          dependsOn === undefined;
         return yield* send(caller, {
           method: "POST",
           path: "/issues",
+          ...(dedupeMessageCreate ? { dedupeMessageCreate: true } : {}),
           body: defined({
             actor: caller.actor,
             title,

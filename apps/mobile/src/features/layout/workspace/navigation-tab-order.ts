@@ -11,9 +11,19 @@ export const NAVIGATION_TAB_ORDER = [
 ] as const;
 /** Settings is the last button. Three sections beside it is what the bar was drawn for. */
 export const NAVIGATION_DOCK_CAPACITY = 3;
+/** Fixed workspace dock buttons shown beside New thread; other destinations live in Apps. */
+export const WORKSPACE_DOCK_TABS = ["threads", "apps"] as const;
+export type WorkspaceDockTab = (typeof WORKSPACE_DOCK_TABS)[number];
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
+
+export function selectedWorkspaceDockTab(
+  selected: NavigationTab,
+  settingsOpen: boolean,
+): WorkspaceDockTab {
+  return !settingsOpen && selected === "threads" ? "threads" : "apps";
+}
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];

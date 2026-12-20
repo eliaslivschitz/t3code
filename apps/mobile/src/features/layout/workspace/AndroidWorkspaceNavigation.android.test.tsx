@@ -1,7 +1,6 @@
 import { act, createContext, forwardRef, useImperativeHandle, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { MenuPopupProps } from "../../../components/ui/MenuPopup";
 
 const mocks = vi.hoisted(() => ({
   selectedTab: "threads" as
@@ -13,28 +12,30 @@ const mocks = vi.hoisted(() => ({
     | "whatsapp"
     | "beads",
   settingsOpen: false,
-  tabOrder: ["threads", "pullRequests", "apps", "usage", "whatsapp", "issues"] as const,
-  hiddenTabs: ["issues"] as const,
   windowDimensions: { width: 412, height: 915 },
-  navFrame: { x: 8, y: 780, width: 296, height: 72 },
+  navFrame: { x: 8, y: 780, width: 196, height: 72 },
   overlayFrame: { x: 0, y: 0, width: 412, height: 915 },
   dispatchTab: vi.fn(),
   dispatchNavigation: vi.fn(),
   navigate: vi.fn(),
   openSettings: vi.fn(),
   onSelect: vi.fn(),
+  backHandler: null as null | (() => boolean),
   lastNativeNavProps: null as null | {
+    readonly tabs: readonly string[];
     readonly selectedTab: string;
+    readonly style?: { readonly width?: number; readonly height?: number };
     readonly onTabSelected: (event: { readonly nativeEvent: { readonly tab: string } }) => void;
   },
-  lastMenuPopupProps: null as null | MenuPopupProps,
 }));
 
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => null,
   requireNativeView: () =>
     function MockNativeNavigation(props: {
+      readonly tabs: readonly string[];
       readonly selectedTab: string;
+      readonly style?: { readonly width?: number; readonly height?: number };
       readonly onTabSelected: (event: { readonly nativeEvent: { readonly tab: string } }) => void;
     }) {
       mocks.lastNativeNavProps = props;
@@ -45,12 +46,15 @@ vi.mock("expo", () => ({
 vi.mock("react-native", () => ({
   I18nManager: { isRTL: false },
   Keyboard: { dismiss: vi.fn() },
+  StyleSheet: { hairlineWidth: 1 },
   processColor: () => 0xff000000,
   useWindowDimensions: () => mocks.windowDimensions,
   View: forwardRef(function MockView(
     props: {
       readonly children?: ReactNode;
       readonly onLayout?: () => void;
+      readonly accessibilityViewIsModal?: boolean;
+      readonly style?: Record<string, unknown>;
     },
     ref,
   ) {
@@ -63,17 +67,39 @@ vi.mock("react-native", () => ({
     return (
       <div
         data-has-onlayout={props.onLayout ? "true" : undefined}
+        data-apps-menu-popover={props.accessibilityViewIsModal ? "true" : undefined}
+        data-popover-style={
+          props.accessibilityViewIsModal ? JSON.stringify(props.style ?? {}) : undefined
+        }
         onClick={props.onLayout ? () => props.onLayout?.() : undefined}
       >
         {props.children}
       </div>
     );
   }),
-  Pressable: (props: { readonly onPress?: () => void; readonly children?: ReactNode }) => (
-    <button type="button" data-backdrop="true" onClick={props.onPress}>
+  ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  Pressable: (props: {
+    readonly onPress?: () => void;
+    readonly accessibilityLabel?: string;
+    readonly accessibilityState?: { readonly selected?: boolean };
+    readonly children?: ReactNode;
+  }) => (
+    <button
+      type="button"
+      data-backdrop={props.accessibilityLabel === "Close" ? "true" : undefined}
+      data-selected={props.accessibilityState?.selected ? "true" : undefined}
+      onClick={props.onPress}
+    >
       {props.children}
     </button>
   ),
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: (props: { readonly children?: ReactNode }) => (
+    <svg data-pointer="true">{props.children}</svg>
+  ),
+  Path: () => <path />,
 }));
 
 vi.mock("react-native-safe-area-context", () => ({
@@ -92,10 +118,27 @@ vi.mock("@react-navigation/native", () => ({
 }));
 
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
-  useAndroidControlSizing: () => ({ scale: 1, fabSize: 56 }),
+  useAndroidControlSizing: () => ({
+    scale: 1,
+    iconSize: 24,
+    mediumIconSize: 18,
+    fabSize: 56,
+    menuItemHeight: 48,
+  }),
 }));
 vi.mock("../../../components/ui/useToolbarLayout", () => ({
   useToolbarLayout: () => ({ paddingTop: 24, height: 56 }),
+}));
+vi.mock("../../../components/ui/AppSymbol", () => ({
+  SymbolView: (props: { readonly name: string }) => <span data-symbol={props.name} />,
+}));
+vi.mock("../../../components/ui/AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+vi.mock("../../../lib/backHandler", () => ({
+  useHardwareBack: (enabled: boolean, handler: () => boolean) => {
+    mocks.backHandler = enabled ? handler : null;
+  },
 }));
 vi.mock("../../../lib/rootNavigation", () => ({
   rootNavigationRef: {
@@ -111,8 +154,12 @@ vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
     themeVariables: {
       "--color-primary": "#fff",
       "--color-primary-foreground": "#000",
+      "--color-primary-text": "#d7f77a",
       "--color-card": "#111",
       "--color-card-alt": "#1a1a1a",
+      "--color-border": "#333",
+      "--color-separator": "#2a2a2a",
+      "--color-row-hover": "#252525",
       "--color-foreground": "#fff",
       "--color-foreground-muted": "#999",
       "--color-header": "#111",
@@ -128,9 +175,13 @@ vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
     },
   }),
 }));
-vi.mock("../../settings/settings-navigation", () => ({
-  openSettings: mocks.openSettings,
-}));
+vi.mock("../../settings/settings-navigation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../settings/settings-navigation")>();
+  return {
+    ...actual,
+    openSettings: mocks.openSettings,
+  };
+});
 vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
   useSoftKeyboardShowing: () => false,
 }));
@@ -140,10 +191,6 @@ vi.mock("../adaptive-workspace-context", () => ({
 }));
 vi.mock("./AndroidWorkspaceTabsProvider", () => ({
   useAndroidWorkspaceRoot: () => ({ key: "root-key", settingsOpen: mocks.settingsOpen }),
-}));
-vi.mock("./navigation-tabs", () => ({
-  useNavigationTabOrder: () => mocks.tabOrder,
-  useHiddenNavigationTabs: () => mocks.hiddenTabs,
 }));
 vi.mock("./WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => ({
@@ -157,12 +204,6 @@ vi.mock("../../../native/window-hinge-context", () => ({
 vi.mock("../../../components/ui/OverlayPortal", () => ({
   OverlayPortal: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
 }));
-vi.mock("../../../components/ui/MenuPopup", () => ({
-  MenuPopup: (props: MenuPopupProps) => {
-    mocks.lastMenuPopupProps = props;
-    return <div data-apps-menu-popup="true" />;
-  },
-}));
 vi.mock("./WorkspaceAppsMenu", async () => await import("./WorkspaceAppsMenu.android"));
 
 import { AndroidWorkspaceNavigation } from "./AndroidWorkspaceNavigation.android";
@@ -173,13 +214,13 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.selectedTab = "threads";
   mocks.settingsOpen = false;
+  mocks.backHandler = null;
   mocks.dispatchTab.mockReset();
   mocks.dispatchNavigation.mockReset();
   mocks.navigate.mockReset();
   mocks.openSettings.mockReset();
   mocks.onSelect.mockReset();
   mocks.lastNativeNavProps = null;
-  mocks.lastMenuPopupProps = null;
 });
 
 afterEach(() => {
@@ -188,14 +229,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountFloatingDock() {
+function mountFloatingDock(paneWidth?: number) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
   act(() => {
     root.render(
-      <AndroidWorkspaceNavigation floating onNewThread={() => {}} onSelect={mocks.onSelect} />,
+      <AndroidWorkspaceNavigation
+        floating
+        paneWidth={paneWidth}
+        onNewThread={() => {}}
+        onSelect={mocks.onSelect}
+      />,
     );
   });
   return { container, root };
@@ -209,8 +255,22 @@ function triggerOverlayLayout(container: HTMLElement) {
   });
 }
 
+function findMenuItem(container: HTMLElement, label: string) {
+  return [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === label,
+  );
+}
+
 describe("AndroidWorkspaceNavigation Apps floating menu", () => {
-  it("opens a small floating menu instead of navigating to a full Apps screen", () => {
+  it("shows only Chats and Apps in the dock and keeps full control height in narrow split panes", () => {
+    mountFloatingDock(240);
+    expect(mocks.lastNativeNavProps?.tabs).toEqual(["threads", "apps"]);
+    expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
+    // 56dp height + 2 * 8dp shadow inset = 72dp, matching compact portrait without shrinking.
+    expect(mocks.lastNativeNavProps?.style?.height).toBe(72);
+  });
+
+  it("opens an anchored floating popover with pointer directly above the Apps button", () => {
     const { container } = mountFloatingDock();
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
 
@@ -224,22 +284,29 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
 
     triggerOverlayLayout(container);
 
-    expect(container.querySelector("[data-apps-menu-popup='true']")).not.toBeNull();
-    expect(mocks.lastMenuPopupProps?.actions.map((action) => action.id)).toEqual([
-      "whatsapp",
-      "beads",
-    ]);
-    expect(mocks.lastMenuPopupProps?.cornerRadius).toBe(16);
-
-    // Dismissing returns the selection highlight to the active tab without switching screens.
-    act(() => {
-      mocks.lastMenuPopupProps!.onClose();
+    const popover = container.querySelector<HTMLElement>("[data-apps-menu-popover='true']");
+    expect(popover).not.toBeNull();
+    expect(container.querySelector("svg[data-pointer='true']")).not.toBeNull();
+    // Anchor top is 780 + 8 = 788, overlay height is 915, gap is 13 -> bottom = 915 - 788 + 13 = 140.
+    expect(JSON.parse(popover!.dataset.popoverStyle!)).toMatchObject({
+      bottom: 140,
+      width: 220,
     });
-    expect(container.querySelector("[data-apps-menu-popup='true']")).toBeNull();
+    expect(findMenuItem(container, "WhatsApp")).toBeDefined();
+    expect(findMenuItem(container, "Beads")).toBeDefined();
+    expect(findMenuItem(container, "Usage limits")).toBeDefined();
+    expect(findMenuItem(container, "Settings")).toBeDefined();
+
+    // Hardware Back dismisses the popover and restores the active tab highlight.
+    expect(mocks.backHandler).not.toBeNull();
+    act(() => {
+      expect(mocks.backHandler!()).toBe(true);
+    });
+    expect(container.querySelector("[data-apps-menu-popover='true']")).toBeNull();
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
   });
 
-  it("selects WhatsApp and Beads from the floating menu", () => {
+  it("selects WhatsApp, Beads, Usage, and Settings from the floating menu", () => {
     const { container } = mountFloatingDock();
 
     act(() => {
@@ -247,25 +314,64 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     });
     triggerOverlayLayout(container);
 
-    const whatsappAction = mocks.lastMenuPopupProps!.actions.find((a) => a.id === "whatsapp")!;
     act(() => {
-      mocks.lastMenuPopupProps!.onPress(whatsappAction);
+      findMenuItem(container, "WhatsApp")!.click();
     });
-    expect(container.querySelector("[data-apps-menu-popup='true']")).toBeNull();
+    expect(container.querySelector("[data-apps-menu-popover='true']")).toBeNull();
     expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "whatsapp" });
 
-    // Reopen and pick Beads, which selects its tab rather than opening Settings.
     act(() => {
       mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
     });
     triggerOverlayLayout(container);
 
-    const beadsAction = mocks.lastMenuPopupProps!.actions.find((a) => a.id === "beads")!;
     act(() => {
-      mocks.lastMenuPopupProps!.onPress(beadsAction);
+      findMenuItem(container, "Beads")!.click();
     });
     expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "beads" });
-    expect(mocks.openSettings).not.toHaveBeenCalled();
+
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(container);
+
+    act(() => {
+      findMenuItem(container, "Usage limits")!.click();
+    });
+    expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "usage" });
+
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(container);
+
+    act(() => {
+      findMenuItem(container, "Settings")!.click();
+    });
+    expect(mocks.dispatchNavigation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "RESET",
+        target: "root-key",
+        payload: expect.objectContaining({
+          routes: expect.arrayContaining([
+            expect.objectContaining({ name: "Home" }),
+            expect.objectContaining({ name: "Settings" }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("highlights Apps in the dock when Settings or an Apps destination is open", () => {
+    mocks.settingsOpen = true;
+    const { container } = mountFloatingDock();
+    expect(mocks.lastNativeNavProps?.selectedTab).toBe("apps");
+
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(container);
+    expect(findMenuItem(container, "Settings")?.dataset.selected).toBe("true");
   });
 
   it("toggles closed when tapping Apps while the menu is already open", () => {
@@ -275,12 +381,12 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
       mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
     });
     triggerOverlayLayout(container);
-    expect(container.querySelector("[data-apps-menu-popup='true']")).not.toBeNull();
+    expect(container.querySelector("[data-apps-menu-popover='true']")).not.toBeNull();
 
     act(() => {
       mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
     });
-    expect(container.querySelector("[data-apps-menu-popup='true']")).toBeNull();
+    expect(container.querySelector("[data-apps-menu-popover='true']")).toBeNull();
     expect(mocks.dispatchTab).not.toHaveBeenCalled();
   });
 });

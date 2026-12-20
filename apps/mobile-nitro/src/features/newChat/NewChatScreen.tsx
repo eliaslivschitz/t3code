@@ -43,6 +43,7 @@ import {
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -59,6 +60,7 @@ import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
+import { InlineNewChatProjectPicker } from "./InlineNewChatProjectPicker.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -140,6 +142,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
@@ -186,10 +189,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
-      updateNewChat({
-        environmentId: fallbackProject.environmentId,
-        projectId: fallbackProject.id,
-      });
+      updateNewChat(
+        {
+          environmentId: fallbackProject.environmentId,
+          projectId: fallbackProject.id,
+        },
+        { projectExplicit: false },
+      );
     }
   }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
@@ -296,10 +302,29 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     updateNewChat({
       environmentId: result.value.environmentId,
       projectId: result.value.id,
+      projectExplicit: true,
       workspaceMode: "local",
+      workspaceModeExplicit: true,
       baseBranch: null,
       repositories: null,
     });
+    setProjectPickerOpen(false);
+  };
+  const selectProject = (picked: EnvironmentProject) => {
+    if (pendingScratchRef.current !== null) {
+      pendingScratchRef.current.abort();
+      pendingScratchRef.current = null;
+      setOpeningScratch(false);
+    }
+    dismissKeyboard();
+    updateNewChat({
+      environmentId: picked.environmentId,
+      projectId: picked.id,
+      projectExplicit: true,
+      baseBranch: null,
+      repositories: null,
+    });
+    setProjectPickerOpen(false);
   };
   const openPicker = (
     screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",
@@ -307,7 +332,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push(screen, undefined);
   };
-  const chooseProject = () => openPicker("NewChatProject");
+  const chooseProject = () => {
+    dismissKeyboard();
+    setProjectPickerOpen((open) => !open);
+  };
   const chooseEnvironment = () => openPicker("NewChatEnvironment");
   const openFiles = () => {
     if (environmentId === null) return;
@@ -532,8 +560,27 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           paddingBottom: 24,
         }}
       >
-        <View layout={{ flexGrow: 1 }} />
-        {target === null ? (
+        {projectPickerOpen ? (
+          <InlineNewChatProjectPicker
+            allProjects={context.allProjects}
+            environmentId={environmentId}
+            connectedEnvironmentIds={
+              new Set(
+                context.targets.flatMap((entry) => (entry.connected ? [entry.environmentId] : [])),
+              )
+            }
+            selectedProject={project}
+            isScratchDraft={isScratchDraft}
+            scratchOffered={scratchOffered}
+            scratchEnabled={scratchReady && !openingScratch}
+            onSelectProject={selectProject}
+            onSelectScratch={() => void selectScratch()}
+            onAddProject={context.targets.some((entry) => entry.connected) ? addProject : null}
+            onClose={() => setProjectPickerOpen(false)}
+          />
+        ) : null}
+        {projectPickerOpen ? null : <View layout={{ flexGrow: 1 }} />}
+        {projectPickerOpen ? null : target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>
@@ -616,7 +663,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             {environmentControl}
           </View>
         )}
-        <View layout={{ flexGrow: 2 }} />
+        {projectPickerOpen ? null : <View layout={{ flexGrow: 2 }} />}
       </View>
       {cloning && project !== null ? (
         <View
@@ -641,7 +688,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
-          onFocusChange={setFocused}
+          onFocusChange={(isFocused) => {
+            setFocused(isFocused);
+            if (isFocused) setProjectPickerOpen(false);
+          }}
           onSend={send}
         />
       )}

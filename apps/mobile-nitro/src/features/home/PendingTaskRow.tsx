@@ -71,7 +71,11 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
 
 async function openTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
-    appAtomRegistry.set(newChatDraftAtom, task.draft);
+    appAtomRegistry.set(newChatDraftAtom, {
+      ...task.draft,
+      projectExplicit: task.draft.projectExplicit ?? true,
+      workspaceModeExplicit: task.draft.workspaceModeExplicit ?? task.draft.workspaceMode !== null,
+    });
     openNewChatWithDraft();
     return;
   }

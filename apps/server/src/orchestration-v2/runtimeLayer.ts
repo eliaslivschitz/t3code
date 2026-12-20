@@ -72,6 +72,7 @@ import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -333,6 +334,23 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
+// The effect executor finds this optionally, so tests that build the core graph need no process
+// runner or workflows. Production feeds it in below.
+const layerLifecycleHooksProvided = LifecycleHooks.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      layerEventSink,
+      IdAllocator.layer,
+      ProjectStore.layer,
+      EffectOutbox.layer,
+      ProcessRunner.layer,
+      layerWorkflowsProvided,
+    ),
+  ),
+  Layer.provide(ProjectionStore.layer),
+);
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -463,7 +481,8 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  layerCore,
+  layerCore.pipe(Layer.provideMerge(layerLifecycleHooksProvided)),
+  layerCommandReceiptStoreProvided,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,

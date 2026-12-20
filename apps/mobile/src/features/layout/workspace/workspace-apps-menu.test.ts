@@ -3,11 +3,16 @@ import {
   buildWorkspaceAppEntries,
   buildWorkspaceAppMenuActions,
   deriveWorkspaceAppsMenuHorizontalPlacement,
+  deriveWorkspaceAppsMenuPlacement,
   deriveWorkspaceTabAnchorRect,
   isWorkspaceAppId,
   isWorkspaceRouteApp,
 } from "./workspace-apps-menu";
-import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
+import {
+  NAVIGATION_TAB_ORDER,
+  WORKSPACE_DOCK_TABS,
+  selectedWorkspaceDockTab,
+} from "./navigation-tab-order";
 
 describe("workspace apps menu", () => {
   it("builds app entries with active state only when not in Settings", () => {
@@ -96,6 +101,27 @@ describe("workspace apps menu", () => {
         settingsOpen: false,
       }).map((entry) => entry.id),
     ).toEqual(["whatsapp", "projects", "camera", "beads", "usage"]);
+  });
+
+  it("includes Settings at the end when its label is provided and marks it selected when open", () => {
+    const entries = buildWorkspaceAppEntries({
+      labels: { beads: "Beads", usage: "Usage limits", settings: "Settings" },
+      selectedTab: "threads",
+      settingsOpen: true,
+    });
+    expect(entries).toEqual([
+      { id: "whatsapp", title: "WhatsApp", icon: "whatsapp", selected: false },
+      { id: "beads", title: "Beads", icon: "circle.inset.filled", selected: false },
+      { id: "usage", title: "Usage limits", icon: "chart.bar.xaxis", selected: false },
+      { id: "settings", title: "Settings", icon: "gearshape", selected: true },
+    ]);
+    expect(isWorkspaceAppId("settings")).toBe(true);
+    expect(isWorkspaceRouteApp("settings")).toBe(false);
+    expect(WORKSPACE_DOCK_TABS).toEqual(["threads", "apps"]);
+    expect(selectedWorkspaceDockTab("threads", false)).toBe("threads");
+    expect(selectedWorkspaceDockTab("threads", true)).toBe("apps");
+    expect(selectedWorkspaceDockTab("usage", false)).toBe("apps");
+    expect(selectedWorkspaceDockTab("whatsapp", false)).toBe("apps");
   });
 
   it("omits Projects and Usage when those labels are not provided", () => {
@@ -226,5 +252,90 @@ describe("workspace apps menu", () => {
         hinge: null,
       }),
     ).toEqual({ left: 424, width: 216 });
+  });
+
+  it("anchors the floating menu tightly above the Apps button with a centered pointer across widths", () => {
+    // Cover portrait (416dp): centered above the Apps cell with pointer at exact card center.
+    expect(
+      deriveWorkspaceAppsMenuPlacement({
+        anchor: { x: 106, y: 780, width: 90, height: 70 },
+        mode: "floating",
+        overlayWidth: 416,
+        overlayHeight: 900,
+        desiredWidth: 220,
+        margin: 12,
+        cornerRadius: 20,
+        minHeight: 120,
+        isRTL: false,
+        hinge: null,
+      }),
+    ).toEqual({
+      left: 41,
+      width: 220,
+      vertical: { bottom: 133, maxHeight: 480 },
+      pointer: { side: "bottom", offset: 110 },
+    });
+
+    // Narrow split sidebar (240dp): left clamps to margin while pointer tracks the Apps center.
+    expect(
+      deriveWorkspaceAppsMenuPlacement({
+        anchor: { x: 81, y: 710, width: 66, height: 65 },
+        mode: "floating",
+        overlayWidth: 650,
+        overlayHeight: 800,
+        desiredWidth: 240,
+        margin: 12,
+        cornerRadius: 20,
+        minHeight: 120,
+        isRTL: false,
+        hinge: null,
+      }),
+    ).toEqual({
+      left: 12,
+      width: 240,
+      vertical: { bottom: 103, maxHeight: 480 },
+      pointer: { side: "bottom", offset: 102 },
+    });
+
+    // Side rail (LTR and RTL): opens beside the rail with a horizontal pointer at the button center.
+    expect(
+      deriveWorkspaceAppsMenuPlacement({
+        anchor: { x: 0, y: 482, width: 72, height: 48 },
+        mode: "rail",
+        overlayWidth: 720,
+        overlayHeight: 800,
+        desiredWidth: 220,
+        margin: 12,
+        cornerRadius: 20,
+        minHeight: 120,
+        isRTL: false,
+        hinge: null,
+      }),
+    ).toEqual({
+      left: 85,
+      width: 220,
+      vertical: { bottom: 254, maxHeight: 480 },
+      pointer: { side: "left", offset: 40 },
+    });
+
+    expect(
+      deriveWorkspaceAppsMenuPlacement({
+        anchor: { x: 648, y: 482, width: 72, height: 48 },
+        mode: "rail",
+        overlayWidth: 720,
+        overlayHeight: 800,
+        desiredWidth: 220,
+        margin: 12,
+        cornerRadius: 20,
+        minHeight: 120,
+        isRTL: true,
+        hinge: null,
+      }),
+    ).toEqual({
+      left: 415,
+      width: 220,
+      vertical: { bottom: 254, maxHeight: 480 },
+      pointer: { side: "right", offset: 40 },
+    });
   });
 });

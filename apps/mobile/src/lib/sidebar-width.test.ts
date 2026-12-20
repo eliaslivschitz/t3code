@@ -25,10 +25,13 @@ const landscapeFold = {
 };
 
 describe("sidebarPostureKey", () => {
-  it("separates orientation, variant and list or detail", () => {
+  it("separates orientation, variant and list, project or detail", () => {
     expect(sidebarPostureKey(portraitFold)).toBe("portrait-medium-detail");
     expect(sidebarPostureKey({ ...landscapeFold, detailOpen: false })).toBe(
       "landscape-expanded-list",
+    );
+    expect(sidebarPostureKey({ ...portraitFold, detailOpen: false, projectOpen: true })).toBe(
+      "portrait-medium-project",
     );
   });
 });
@@ -53,6 +56,26 @@ describe("resolveSidebarWidth", () => {
   it("keeps the layout's width when the window is too narrow to resize", () => {
     expect(sidebarWidthBounds({ width: 500, floating: false })).toBeNull();
     expect(resolveSidebarWidth({ ...landscapeFold, width: 500 }, 240, 0.6)).toBe(240);
+  });
+
+  it("allows dragging past half width beside a compact directory, while keeping strip room for an open project", () => {
+    const portraitDirectory = {
+      ...portraitFold,
+      detailOpen: false,
+      floating: false,
+      compactContent: true,
+    };
+    expect(sidebarWidthBounds(portraitDirectory)).toEqual({ min: 240, max: 585 });
+    expect(resolveSidebarWidth(portraitDirectory, 240, 0.85)).toBe(565);
+
+    const portraitProject = {
+      ...portraitFold,
+      detailOpen: false,
+      projectOpen: true,
+      floating: false,
+    };
+    expect(sidebarPostureKey(portraitProject)).toBe("portrait-medium-project");
+    expect(sidebarWidthBounds(portraitProject)).toEqual({ min: 240, max: 345 });
   });
 });
 

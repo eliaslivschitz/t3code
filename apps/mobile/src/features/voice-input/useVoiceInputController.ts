@@ -166,6 +166,10 @@ export function useVoiceInputController(input: {
   );
 
   const owns = global.ownerKey === input.ownerKey;
+  const ownsCorrection =
+    input.ownerKey !== null &&
+    global.correctionOwnerKey === input.ownerKey &&
+    global.correctionResetGeneration === (input.readResetGeneration?.() ?? 0);
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
@@ -196,6 +200,8 @@ export function useVoiceInputController(input: {
     rawAudio: owns && global.rawAudio,
     isBusy,
     isLiveMode,
+    correctionState: ownsCorrection ? global.correctionState : null,
+    correctionPreview: ownsCorrection ? global.correctionPreview : null,
     // Hex Live keeps the composer visible and editable while words stream in.
     freezesEditor: isBusy && !isLiveMode && (!input.readResetGeneration || sendPending),
     canApplySuggestion: () =>

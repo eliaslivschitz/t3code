@@ -1,14 +1,31 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  EnvironmentId,
+  IsoDateTime,
+  MessageId,
+  NonBlankString,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { DECISION_ENGINE_LIMITS } from "./decisionEngine.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
 
 export const MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
 export const MAGIC_COMPOSER_NOTE_MAX_CHARS = 600;
 export const MAGIC_COMPOSER_MAX_ROTATION_ENTRIES = 64;
 export const MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS = 8;
+/** Maximum `setTimeout` delay. `0` shows no timer. */
+const MAGIC_COMPOSER_MAX_UNDO_MS = 2_147_483_647;
+export const MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS = 128;
+export const MAGIC_COMPOSER_STAGE_MAX_CHARS = 64;
 
 /** `ultra` and `ultracode` are run modes that cost far more than a reasoning level, so they are opt-in. */
 export const MAGIC_COMPOSER_EFFORT_LEVELS = [
@@ -31,17 +48,54 @@ const DEFAULT_MAGIC_COMPOSER_EFFORTS: ReadonlyArray<string> = [
 ];
 
 const Instructions = Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS));
+const ActionId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+const PreparedId = Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(128));
+const RouteTaskId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+const uniqueStrings = Schema.makeFilter((values: ReadonlyArray<string>) =>
+  new Set(values).size === values.length ? true : "entries must be unique",
+);
 const Confidence = Schema.Finite.check(
-  Schema.isGreaterThanOrEqualTo(0.5),
+  Schema.isGreaterThanOrEqualTo(0),
   Schema.isLessThanOrEqualTo(1),
 );
+const MagicComposerParticipant = Schema.Literals(["agent", "engine"]);
+const MagicComposerPipeline = Schema.Array(MagicComposerParticipant).check(Schema.isMinLength(1));
+const MagicComposerDestinationKind = Schema.Literals(["here", "thread", "new", "fork"]);
+const AllowedDestinations = Schema.Array(MagicComposerDestinationKind).check(Schema.isMaxLength(4));
+const UndoMs = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: MAGIC_COMPOSER_MAX_UNDO_MS }),
+);
+const RulesRevision = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS),
+);
+const DecisionStage = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MAGIC_COMPOSER_STAGE_MAX_CHARS),
+);
+const DecisionModelId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(DECISION_ENGINE_LIMITS.nameChars),
+);
+const MagicComposerTextRange = Schema.Struct({
+  start: NonNegativeInt,
+  end: NonNegativeInt,
+});
+const MagicComposerTextRanges = Schema.Array(MagicComposerTextRange);
+const DetailLevel = Schema.Literals(["compact", "expanded"]);
+const MagicComposerUndoAction = Schema.Literals(["keepDraft", "sendHere"]);
+const MagicComposerOnNoDecision = Schema.Literals(["hold", "continue"]);
+const MagicComposerOnDependency = Schema.Literals(["hold", "together", "review"]);
+/** Optional rules from the UI or an authorized caller. Absence means unset. */
+const MagicComposerPolicyKeys = {
+  undoAction: Schema.optionalKey(MagicComposerUndoAction),
+  onNoDecision: Schema.optionalKey(MagicComposerOnNoDecision),
+  onDependency: Schema.optionalKey(MagicComposerOnDependency),
+};
 
 export const MagicComposerRotationEntry = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   /** The user's "when to use this model" note, sent to the Decision Engine. */
   note: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_NOTE_MAX_CHARS)),
-  /** Used when the model offers no effort choice within `allowedEfforts`. */
+  /** Retained for older settings; current routing uses allowedEfforts and the model's options. */
   effort: Schema.NullOr(TrimmedNonEmptyString),
 });
 export type MagicComposerRotationEntry = typeof MagicComposerRotationEntry.Type;
@@ -57,6 +111,7 @@ const AllowedEfforts = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLen
 export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   enabled: false,
   newThreadEnabled: false,
+  detailLevel: "compact" as const,
   autoConfidence: 0.85,
   instructions: "",
   projectInstructions: "",
@@ -69,6 +124,7 @@ export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
 const MagicComposerSettingsFields = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  detailLevel: DetailLevel.pipe(Schema.withDecodingDefault(Effect.succeed("compact"))),
   /** At or above this, a routing plan runs on its own behind an undo chip; below it, you confirm. */
   autoConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.85))),
   instructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -80,11 +136,24 @@ const MagicComposerSettingsFields = Schema.Struct({
   allowedEfforts: AllowedEfforts.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_EFFORTS)),
   ),
+  /** Ordered stages. Repeats are allowed. Absence means no saved pipeline. */
+  pipeline: Schema.optionalKey(MagicComposerPipeline),
+  /** `null` clears a saved agent model. Absence means unset. */
+  agentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  requireConfirmation: Schema.optionalKey(Schema.Boolean),
+  undoMs: Schema.optionalKey(UndoMs),
+  useMemory: Schema.optionalKey(Schema.Boolean),
+  recordTasks: Schema.optionalKey(Schema.Boolean),
+  openDestination: Schema.optionalKey(Schema.Boolean),
+  /** Empty allows no destinations. Absence means unset, not every destination. */
+  allowedDestinations: Schema.optionalKey(AllowedDestinations),
+  ...MagicComposerPolicyKeys,
 });
 
 const MagicComposerSettingsInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   newThreadEnabled: Schema.optional(Schema.Boolean),
+  detailLevel: Schema.optional(DetailLevel),
   splitMode: Schema.optional(Schema.String),
   /** Retired: one threshold now decides between confirming and routing on its own. */
   minConfidence: Schema.optional(Schema.Finite),
@@ -95,6 +164,15 @@ const MagicComposerSettingsInput = Schema.Struct({
   systemProjectIds: Schema.optional(Schema.Array(Schema.String)),
   modelRotation: Schema.optional(Schema.toEncoded(ModelRotation)),
   allowedEfforts: Schema.optional(Schema.Array(Schema.String)),
+  pipeline: Schema.optionalKey(MagicComposerPipeline),
+  agentModelSelection: Schema.optionalKey(Schema.NullOr(Schema.toEncoded(ModelSelection))),
+  requireConfirmation: Schema.optionalKey(Schema.Boolean),
+  undoMs: Schema.optionalKey(UndoMs),
+  useMemory: Schema.optionalKey(Schema.Boolean),
+  recordTasks: Schema.optionalKey(Schema.Boolean),
+  openDestination: Schema.optionalKey(Schema.Boolean),
+  allowedDestinations: Schema.optionalKey(AllowedDestinations),
+  ...MagicComposerPolicyKeys,
 });
 
 // Decode into the defaulted struct (not `Schema.toType(...)`) so sparse writes
@@ -116,6 +194,7 @@ export type MagicComposerSettings = typeof MagicComposerSettings.Type;
 export const MagicComposerSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   newThreadEnabled: Schema.optionalKey(Schema.Boolean),
+  detailLevel: Schema.optionalKey(DetailLevel),
   autoConfidence: Schema.optionalKey(Confidence),
   instructions: Schema.optionalKey(Instructions),
   projectInstructions: Schema.optionalKey(Instructions),
@@ -123,22 +202,59 @@ export const MagicComposerSettingsPatch = Schema.Struct({
   systemProjectIds: Schema.optionalKey(SystemProjectIds),
   modelRotation: Schema.optionalKey(ModelRotation),
   allowedEfforts: Schema.optionalKey(AllowedEfforts),
+  pipeline: Schema.optionalKey(Schema.NullOr(MagicComposerPipeline)),
+  agentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  requireConfirmation: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  undoMs: Schema.optionalKey(Schema.NullOr(UndoMs)),
+  useMemory: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  recordTasks: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  openDestination: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  allowedDestinations: Schema.optionalKey(Schema.NullOr(AllowedDestinations)),
+  undoAction: Schema.optionalKey(Schema.NullOr(MagicComposerUndoAction)),
+  onNoDecision: Schema.optionalKey(Schema.NullOr(MagicComposerOnNoDecision)),
+  onDependency: Schema.optionalKey(Schema.NullOr(MagicComposerOnDependency)),
 });
 export type MagicComposerSettingsPatch = typeof MagicComposerSettingsPatch.Type;
 
-export const MagicComposerImportBbResult = Schema.Struct({
-  imported: Schema.Struct({
-    rotation: Schema.Number,
-    instructions: Schema.Number,
-    systemProject: Schema.Boolean,
-  }),
-  /** BB rotation rows whose provider or model has no match on this environment. */
-  skipped: Schema.Array(Schema.String),
-});
-export type MagicComposerImportBbResult = typeof MagicComposerImportBbResult.Type;
-
 export const MagicComposerEnvMode = Schema.Literals(["local", "worktree"]);
 export type MagicComposerEnvMode = typeof MagicComposerEnvMode.Type;
+
+/** Creation sources that identify supported user-facing clients. */
+export const MagicComposerCreationSource = Schema.Literals(["web", "mobile"]);
+export type MagicComposerCreationSource = typeof MagicComposerCreationSource.Type;
+
+/** Server-issued reference; prepared IDs are random and scoped to this environment/action version. */
+export const MagicComposerPreparedActionRef = Schema.Struct({
+  actionId: ActionId,
+  revision: NonNegativeInt,
+  environmentId: EnvironmentId,
+  preparedId: PreparedId,
+  expiresAt: Schema.optionalKey(NonNegativeInt),
+});
+export type MagicComposerPreparedActionRef = typeof MagicComposerPreparedActionRef.Type;
+
+/** Offered IDs and selections only; intentionally excludes destination labels and user text. */
+export const MagicComposerRouteSummary = Schema.Struct({
+  taskId: RouteTaskId,
+  destinationIds: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+    Schema.isMaxLength(100),
+  ),
+  modelOptions: Schema.Array(ModelSelection).check(Schema.isMaxLength(3)),
+  confidence: Schema.optionalKey(Schema.Number),
+});
+export type MagicComposerRouteSummary = typeof MagicComposerRouteSummary.Type;
+
+/** Wire decode accepts legacy `"typed"` / `"voice"` and maps them to `"user"`. */
+export const MagicComposerSubmitSource = Schema.Literals(["user", "agent", "typed", "voice"]).pipe(
+  Schema.decodeTo(
+    Schema.Literals(["user", "agent"]),
+    SchemaTransformation.transform({
+      decode: (s) => (s === "agent" ? "agent" : "user"),
+      encode: (s) => s,
+    }),
+  ),
+);
+export type MagicComposerSubmitSource = typeof MagicComposerSubmitSource.Type;
 
 export const MagicComposerAssessTarget = Schema.Union([
   Schema.Struct({
@@ -161,6 +277,29 @@ export const MagicComposerAssessInput = Schema.Struct({
   target: MagicComposerAssessTarget,
   /** Optional dry-run override used by Settings "Try it". */
   dryRun: Schema.optionalKey(Schema.Boolean),
+  /** Present only for versioned final routing; never treat its source as authority. */
+  intent: Schema.optionalKey(
+    Schema.Struct({
+      actionId: ActionId,
+      revision: NonNegativeInt,
+      environmentId: EnvironmentId,
+      source: MagicComposerSubmitSource,
+      wandOverride: Schema.optionalKey(Schema.Boolean),
+      runtimeMode: Schema.optionalKey(RuntimeMode),
+      interactionMode: Schema.optionalKey(ProviderInteractionMode),
+      workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+      creationSource: Schema.optionalKey(MagicComposerCreationSource),
+      projectId: Schema.optionalKey(ProjectId),
+      envMode: Schema.optionalKey(MagicComposerEnvMode),
+      modelSelection: Schema.optionalKey(ModelSelection),
+      effort: Schema.optionalKey(TrimmedNonEmptyString),
+      explicitEnvironment: Schema.optionalKey(Schema.Boolean),
+      hasAttachments: Schema.optionalKey(Schema.Boolean),
+      requestKind: Schema.optionalKey(
+        Schema.Literals(["new", "continuation", "known-target", "parent-report"]),
+      ),
+    }),
+  ),
 });
 export type MagicComposerAssessInput = typeof MagicComposerAssessInput.Type;
 
@@ -168,6 +307,15 @@ export const MagicComposerSegment = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   text: Schema.String,
+  start: Schema.optionalKey(NonNegativeInt),
+  end: Schema.optionalKey(NonNegativeInt),
+  relation: Schema.optionalKey(
+    Schema.Literals(["independent", "sequence", "result", "condition", "uncertain"]),
+  ),
+  dependsOn: Schema.optionalKey(Schema.Array(RouteTaskId).check(uniqueStrings)),
+  /** Exact prompt slices. When set, `text` is their concatenation in this order. */
+  sourceRanges: Schema.optionalKey(MagicComposerTextRanges.check(Schema.isMinLength(1))),
+  sharedRanges: Schema.optionalKey(MagicComposerTextRanges),
 });
 export type MagicComposerSegment = typeof MagicComposerSegment.Type;
 
@@ -183,8 +331,10 @@ export type MagicComposerDestination = typeof MagicComposerDestination.Type;
 export const MagicComposerRouteTask = Schema.Struct({
   ...MagicComposerSegment.fields,
   destination: MagicComposerDestination,
+  environmentId: Schema.optionalKey(EnvironmentId),
   /** For `new` and `fork`: the model and effort picked from the rotation. */
   modelSelection: Schema.optionalKey(ModelSelection),
+  workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   confidence: Schema.Number,
 });
 export type MagicComposerRouteTask = typeof MagicComposerRouteTask.Type;
@@ -207,8 +357,38 @@ export const MagicComposerModelRecommendation = Schema.Struct({
 });
 export type MagicComposerModelRecommendation = typeof MagicComposerModelRecommendation.Type;
 
+const MagicComposerPublicChoice = Schema.Struct({
+  question: TrimmedNonEmptyString,
+  options: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), uniqueStrings),
+  selected: TrimmedNonEmptyString,
+}).check(
+  Schema.makeFilter(
+    (choice: { readonly options: ReadonlyArray<string>; readonly selected: string }) =>
+      choice.options.includes(choice.selected) ? true : "selected must be one of options",
+  ),
+);
+
+export const MagicComposerDisposition = Schema.Literals(["send", "review", "hold"]);
+export type MagicComposerDisposition = typeof MagicComposerDisposition.Type;
+
+export const MagicComposerDecisionTrace = Schema.Struct({
+  stage: DecisionStage,
+  participant: Schema.optionalKey(MagicComposerParticipant),
+  engine: Schema.optionalKey(Schema.Literals(["jev", "gemini"])),
+  model: Schema.optionalKey(DecisionModelId),
+  latencyMs: NonNegativeInt,
+  // Totals for any participant, not an engine request limit.
+  questionCount: NonNegativeInt,
+  optionCount: NonNegativeInt,
+  /** Public choice explanation only. Not memory, instructions, or private data. */
+  choices: Schema.optionalKey(Schema.Array(MagicComposerPublicChoice)),
+});
+export type MagicComposerDecisionTrace = typeof MagicComposerDecisionTrace.Type;
+
 export const MagicComposerAssessResult = Schema.Struct({
   outcome: Schema.Literals(["send", "propose"]),
+  /** Explicit non-action alongside `outcome`. `hold` and `review` do not send. */
+  disposition: Schema.optionalKey(MagicComposerDisposition),
   segments: Schema.Array(MagicComposerSegment),
   fill: Schema.optionalKey(MagicComposerDraftFill),
   /** The routing plan, one entry per task. Absent from servers before routing. */
@@ -221,8 +401,160 @@ export const MagicComposerAssessResult = Schema.Struct({
   engine: Schema.optionalKey(Schema.Literals(["jev", "gemini"])),
   latencyMs: Schema.Number,
   reason: Schema.optionalKey(Schema.String),
+  rulesRevision: Schema.optionalKey(RulesRevision),
+  undoMs: Schema.optionalKey(UndoMs),
+  undoAction: Schema.optionalKey(MagicComposerUndoAction),
+  allowSendHere: Schema.optionalKey(Schema.Boolean),
+  openDestination: Schema.optionalKey(Schema.Boolean),
+  revision: Schema.optionalKey(NonNegativeInt),
+  actionId: Schema.optionalKey(ActionId),
+  needsConfirmation: Schema.optionalKey(Schema.Boolean),
+  /** Present only after final, non-dry-run preparation; legacy and pause results omit it. */
+  prepared: Schema.optionalKey(MagicComposerPreparedActionRef),
+  routeSummary: Schema.optionalKey(Schema.Array(MagicComposerRouteSummary)),
+  /** Redacted stage metadata; never answer values, prompt text, or secrets. */
+  decisions: Schema.optionalKey(Schema.Array(MagicComposerDecisionTrace)),
+  environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type MagicComposerAssessResult = typeof MagicComposerAssessResult.Type;
+
+const MagicComposerTaskIds = Schema.Array(RouteTaskId).check(Schema.isMinLength(1), uniqueStrings);
+const MagicComposerDeliverTasks = {
+  reference: MagicComposerPreparedActionRef,
+  taskIds: MagicComposerTaskIds,
+  confirmed: Schema.optionalKey(Schema.Boolean),
+};
+
+export const MagicComposerDeliverInput = Schema.Union([
+  Schema.Struct({
+    operation: Schema.Literal("validate"),
+    ...MagicComposerDeliverTasks,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("commit"),
+    ...MagicComposerDeliverTasks,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("status"),
+    reference: MagicComposerPreparedActionRef,
+    taskIds: Schema.optionalKey(MagicComposerTaskIds),
+  }),
+]);
+export type MagicComposerDeliverInput = typeof MagicComposerDeliverInput.Type;
+
+export const MagicComposerDeliveryReason = Schema.Literals([
+  "invalid_reference",
+  "expired",
+  "stale_action",
+  "not_prepared",
+  "environment_changed",
+  "permission_denied",
+  "target_unavailable",
+  "model_unavailable",
+  "workspace_failed",
+  "launch_failed",
+  "delivery_uncertain",
+  "already_committed",
+]);
+export type MagicComposerDeliveryReason = typeof MagicComposerDeliveryReason.Type;
+
+export const MagicComposerDeliveryTaskResult = Schema.Struct({
+  taskId: RouteTaskId,
+  status: Schema.Literals(["accepted", "not-sent", "uncertain", "refused"]),
+  environmentId: Schema.optionalKey(EnvironmentId),
+  threadId: Schema.optionalKey(ThreadId),
+  commandId: Schema.optionalKey(CommandId),
+  messageId: Schema.optionalKey(MessageId),
+  replayed: Schema.Boolean,
+  beadsOutcome: Schema.optionalKey(
+    Schema.Struct({
+      status: Schema.Literals(["created", "not-created", "uncertain"]),
+      issueId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+    }),
+  ),
+  reason: Schema.optionalKey(MagicComposerDeliveryReason),
+});
+export type MagicComposerDeliveryTaskResult = typeof MagicComposerDeliveryTaskResult.Type;
+
+export const MagicComposerDeliverResult = Schema.Struct({
+  reference: MagicComposerPreparedActionRef,
+  operation: Schema.Literals(["validate", "status", "commit"]),
+  status: Schema.Literals(["valid", "committed", "partial", "invalid", "expired", "unavailable"]),
+  replayed: Schema.Boolean,
+  tasks: Schema.Array(MagicComposerDeliveryTaskResult),
+  reason: Schema.optionalKey(MagicComposerDeliveryReason),
+});
+export type MagicComposerDeliverResult = typeof MagicComposerDeliverResult.Type;
+
+export const MagicComposerCandidateInput = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  explicitEffort: Schema.optionalKey(Schema.Boolean),
+});
+export type MagicComposerCandidateInput = typeof MagicComposerCandidateInput.Type;
+
+export const MagicComposerCandidateResult = Schema.Struct({
+  candidateId: PreparedId,
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  repositoryKeyHash: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(128)),
+  ),
+  branch: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  head: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  checkedAt: NonNegativeInt,
+  expiresAt: Schema.optionalKey(NonNegativeInt),
+  quotaState: Schema.Literals(["available", "exhausted", "unknown"]),
+  available: Schema.Boolean,
+  reason: Schema.optionalKey(
+    Schema.Literals([
+      "project_missing",
+      "repository_unavailable",
+      "branch_unavailable",
+      "model_unavailable",
+      "quota_exhausted",
+      "quota_unknown",
+      "unsupported",
+    ]),
+  ),
+});
+export type MagicComposerCandidateResult = typeof MagicComposerCandidateResult.Type;
+
+const MagicComposerPreparedLaunchInput = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  explicitEffort: Schema.optionalKey(Schema.Boolean),
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  creationSource: MagicComposerCreationSource,
+});
+
+export const MagicComposerPrepareNewInput = Schema.Struct({
+  candidateId: PreparedId,
+  sourceActionId: ActionId,
+  sourceRevision: NonNegativeInt,
+  sourceEnvironmentId: EnvironmentId,
+  taskId: RouteTaskId,
+  /** Approved task text is sent to this destination session and never returned. */
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+  ...MagicComposerPreparedLaunchInput.fields,
+});
+export type MagicComposerPrepareNewInput = typeof MagicComposerPrepareNewInput.Type;
+
+export const MagicComposerPrepareNewResult = Schema.Struct({
+  sourceActionId: ActionId,
+  sourceRevision: NonNegativeInt,
+  sourceEnvironmentId: EnvironmentId,
+  taskId: RouteTaskId,
+  projectId: ProjectId,
+  prepared: MagicComposerPreparedActionRef,
+  repositoryKeyHash: Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(128)),
+  branch: Schema.String.check(Schema.isMaxLength(128)),
+  head: Schema.String.check(Schema.isMaxLength(128)),
+});
+export type MagicComposerPrepareNewResult = typeof MagicComposerPrepareNewResult.Type;
 
 export class MagicComposerOperationError extends Schema.TaggedError<MagicComposerOperationError>()(
   "MagicComposerOperationError",
@@ -233,15 +565,34 @@ export class MagicComposerOperationError extends Schema.TaggedError<MagicCompose
 
 const MAGIC_COMPOSER_BACKTEST_MAX_SAMPLES = 25;
 
-/** MCP dry run: where Magic Composer would send `text`, without sending anything. */
-export const MagicComposerRouteToolInput = Schema.Struct({
-  text: TrimmedNonEmptyString,
-  /** Route as if written in this open thread. Defaults to the calling thread. */
-  threadId: Schema.optionalKey(ThreadId),
-  /** Route as a new-thread draft in the calling thread's project instead of from a thread. */
-  asNewThread: Schema.optionalKey(Schema.Boolean),
+export const MagicComposerComposeInput = Schema.Struct({
+  text: NonBlankString,
+  clientRequestId: Schema.optionalKey(ActionId),
+  consultOnly: Schema.optionalKey(Schema.Boolean),
 });
-export type MagicComposerRouteToolInput = typeof MagicComposerRouteToolInput.Type;
+export type MagicComposerComposeInput = typeof MagicComposerComposeInput.Type;
+
+export const MagicComposerComposeResult = Schema.Struct({
+  status: Schema.Literals([
+    "approval_required",
+    "sent",
+    "partial",
+    "uncertain",
+    "continue_here",
+    "not_sent",
+    "consulted",
+  ]),
+  rulesRevision: Schema.optionalKey(RulesRevision),
+  tasks: Schema.Array(
+    Schema.Struct({
+      id: RouteTaskId,
+      targetKind: Schema.Literals(["current", "thread", "project"]),
+      targetId: Schema.String.check(Schema.isMaxLength(128)),
+      status: Schema.Literals(["sent", "uncertain", "continue_here", "not_sent", "proposed"]),
+    }),
+  ),
+});
+export type MagicComposerComposeResult = typeof MagicComposerComposeResult.Type;
 
 export const MagicComposerBacktestInput = Schema.Struct({
   /** Recent user-started threads to replay, newest first. */
@@ -252,6 +603,15 @@ export const MagicComposerBacktestInput = Schema.Struct({
   ),
 });
 export type MagicComposerBacktestInput = typeof MagicComposerBacktestInput.Type;
+
+/** Client backtest is scoped to one explicit project and never inherits a server default. */
+export const MagicComposerBacktestWsInput = Schema.Struct({
+  projectId: ProjectId,
+  limit: Schema.Int.check(
+    Schema.isBetween({ minimum: 1, maximum: MAGIC_COMPOSER_BACKTEST_MAX_SAMPLES }),
+  ),
+});
+export type MagicComposerBacktestWsInput = typeof MagicComposerBacktestWsInput.Type;
 
 export const MagicComposerBacktestSample = Schema.Struct({
   threadId: ThreadId,
@@ -273,3 +633,48 @@ export const MagicComposerBacktestResult = Schema.Struct({
   samples: Schema.Array(MagicComposerBacktestSample),
 });
 export type MagicComposerBacktestResult = typeof MagicComposerBacktestResult.Type;
+
+export const MAGIC_COMPOSER_HISTORY_MAX_ENTRIES = 50;
+
+export const MagicComposerHistoryInput = Schema.Struct({
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAGIC_COMPOSER_HISTORY_MAX_ENTRIES })),
+  ),
+});
+export type MagicComposerHistoryInput = typeof MagicComposerHistoryInput.Type;
+
+export const MagicComposerHistoryTask = Schema.Struct({
+  id: RouteTaskId,
+  destination: MagicComposerDestination,
+  relation: Schema.optionalKey(
+    Schema.Literals(["independent", "sequence", "result", "condition", "uncertain"]),
+  ),
+  dependsOn: Schema.optionalKey(Schema.Array(RouteTaskId).check(uniqueStrings)),
+  modelSelection: Schema.optionalKey(ModelSelection),
+  workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  confidence: Schema.Number,
+});
+export type MagicComposerHistoryTask = typeof MagicComposerHistoryTask.Type;
+
+/** Redacted assessment trace for settings inspection; never carries prompt text or secrets. */
+export const MagicComposerHistoryEntry = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  recordedAt: IsoDateTime,
+  targetKind: Schema.Literals(["existing", "new"]),
+  source: Schema.optionalKey(MagicComposerSubmitSource),
+  outcome: Schema.Literals(["send", "propose"]),
+  disposition: Schema.optionalKey(MagicComposerDisposition),
+  reason: Schema.optionalKey(Schema.String),
+  confidence: Schema.optionalKey(Schema.Number),
+  latencyMs: NonNegativeInt,
+  rulesRevision: Schema.optionalKey(RulesRevision),
+  taskCount: NonNegativeInt,
+  tasks: Schema.Array(MagicComposerHistoryTask),
+  decisions: Schema.optionalKey(Schema.Array(MagicComposerDecisionTrace)),
+});
+export type MagicComposerHistoryEntry = typeof MagicComposerHistoryEntry.Type;
+
+export const MagicComposerHistoryResult = Schema.Struct({
+  entries: Schema.Array(MagicComposerHistoryEntry),
+});
+export type MagicComposerHistoryResult = typeof MagicComposerHistoryResult.Type;

@@ -5,6 +5,7 @@ import type {
   ReorderActiveThreadInput,
   ReorderPinnedThreadInput,
   SetThreadAutoSettleInput,
+  SetThreadGortexInput,
   SetThreadOpensOnPageInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
@@ -81,6 +82,10 @@ export const setAutoSettle =
 export const setOpensOnPage =
   (input: Pick<SetThreadOpensOnPageInput, "enabled">): ThreadShellUpdate =>
   (thread) => ({ ...thread, opensOnPage: input.enabled });
+
+export const setGortex =
+  (input: Pick<SetThreadGortexInput, "enabled">): ThreadShellUpdate =>
+  (thread) => ({ ...thread, gortexEnabled: input.enabled });
 
 export const pin =
   (input: Pick<PinThreadInput, "orderKey">): ThreadShellUpdate =>

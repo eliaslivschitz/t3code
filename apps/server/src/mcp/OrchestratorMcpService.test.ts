@@ -94,6 +94,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as MagicComposer from "../magicComposer/MagicComposer.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -1648,6 +1649,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: parentThreadId,
+        },
       },
       runs: [
         makeRun({
@@ -2585,6 +2591,100 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("uses Magic Composer for an unpinned model on an explicitly selected driver", () =>
+    Effect.gen(function* () {
+      const museInstanceId = ProviderInstanceId.make("muse");
+      const baseProvider = providerSnapshot({
+        instanceId: museInstanceId,
+        driver: ProviderDriverKind.make("muse"),
+        model: "muse-default",
+      });
+      const provider: ServerProvider = {
+        ...baseProvider,
+        models: [
+          ...baseProvider.models,
+          { slug: "muse-suggested", name: "Muse Suggested", isCustom: false, capabilities: null },
+        ],
+      };
+      const commands: Array<unknown> = [];
+      const suggestions: Array<unknown> = [];
+      const model = "muse-suggested";
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: museInstanceId,
+        driver: ProviderDriverKind.make("muse"),
+        model,
+        status: "running",
+      });
+      const dependencies = layerOrchestratorMcp({
+        providers: [provider],
+        adapterInstanceIds: [museInstanceId],
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parentProjection(commands.length > 0 ? [task] : [])
+                  : {
+                      ...childProjection,
+                      thread: {
+                        ...childProjection.thread,
+                        providerInstanceId: museInstanceId,
+                        modelSelection: { instanceId: museInstanceId, model },
+                      },
+                    },
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+              }),
+          }),
+      }).pipe(
+        Layer.provide(
+          Layer.mock(MagicComposer.MagicComposer)({
+            suggestAgentModel: (input) =>
+              Effect.sync(() => {
+                suggestions.push(input);
+                return { instanceId: museInstanceId, model };
+              }),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.delegateTask(
+          { ...scope, magicComposer: true },
+          {
+            task: "Review the change.",
+            target: { driverKind: ProviderDriverKind.make("muse") },
+            mode: "async",
+            clientRequestId: "magic-suggested-model",
+          },
+        );
+        assert.isDefined(result);
+        assert.equal(commands.length, 1);
+        assert.deepEqual(suggestions, [
+          {
+            projectId: parentProjection([]).thread.projectId,
+            text: "Review the change.",
+            providerInstanceId: museInstanceId,
+            driverKind: ProviderDriverKind.make("muse"),
+          },
+        ]);
+        assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
+          instanceId: museInstanceId,
+          model: "muse-suggested",
+        });
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
   it.effect("re-probes a signed-out provider before reporting it unable to run a child task", () =>
     Effect.gen(function* () {
       const piInstanceId = ProviderInstanceId.make("pi");
@@ -3248,7 +3348,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
           if (parentEnabled) {
             const emojiAtLimit = yield* service.createThreads(scope, {
-              threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
+              threads: [
+                { ...request.threads[0]!, prompt: `${"a".repeat(76)}Ã°Å¸Ëœâ‚¬ and more work.` },
+              ],
               clientRequestId: "emoji-title",
             });
             const titled = yield* orchestrator.getThreadProjection(

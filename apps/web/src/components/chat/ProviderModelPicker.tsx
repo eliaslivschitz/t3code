@@ -143,6 +143,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   footer?: ReactNode;
   /** The composer's prompt, so Magic Composer's ranked models lead the list. */
   magicRanking?: MagicRankingSource;
+  magicComposerStatus?: string;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
@@ -357,6 +358,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }
       onInstanceModelChange={handleInstanceModelChange}
       {...(props.magicRanking ? { magicRanking: props.magicRanking } : {})}
+      {...(props.magicComposerStatus ? { magicComposerStatus: props.magicComposerStatus } : {})}
       {...(docked
         ? {
             docked,

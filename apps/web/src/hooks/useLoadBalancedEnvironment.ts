@@ -52,26 +52,27 @@ export function useLoadBalancedEnvironment(
       registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
     }
   };
-  const refreshSelection = async (ids: readonly EnvironmentId[]) => {
-    const candidates = await Promise.all(
+  const readCandidates = async (ids: readonly EnvironmentId[]) =>
+    Promise.all(
       ids.map(async (environmentId) => {
         const result = await executeAtomQuery(
           registry,
           serverEnvironment.hostResources({ environmentId, input: {} }),
           { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
         );
+        const alwaysOn = registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+          .alwaysOn;
         return {
           environmentId,
           resources: result._tag === "Success" ? result.value : null,
           receivedAt: Date.now(),
           weight: weights[environmentId] ?? 50,
-          alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .alwaysOn,
+          ...(alwaysOn === undefined ? {} : { alwaysOn }),
         };
       }),
     );
-    return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
-  };
+  const refreshSelection = async (ids: readonly EnvironmentId[]) =>
+    chooseLoadBalancedEnvironment(await readCandidates(ids), Date.now()) as EnvironmentId | null;
   const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));
   const pending = resources.some((resource) => resource.pending);
   const environmentId = chooseLoadBalancedEnvironment(
@@ -84,6 +85,7 @@ export function useLoadBalancedEnvironment(
   return {
     refresh,
     refreshSelection,
+    readCandidates,
     pending,
     environmentId,
     failed: !pending && environmentId === null && resources.some((resource) => resource.failed),

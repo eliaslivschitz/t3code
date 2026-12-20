@@ -37,6 +37,12 @@ import {
 } from "./decisionEngine.ts";
 import { BeadsSettings, BeadsSettingsPatch, DEFAULT_BEADS_SETTINGS } from "./beads.ts";
 import {
+  DEFAULT_LIFECYCLE_HOOK_SETTINGS,
+  LifecycleHookSettings,
+  LifecycleHookSettingsPatch,
+  lifecycleHookRuleStartsWork,
+} from "./lifecycleHooks.ts";
+import {
   DEFAULT_STALL_WATCHDOG_SETTINGS,
   StallWatchdogSettings,
   StallWatchdogSettingsPatch,
@@ -1557,6 +1563,9 @@ export const ServerSettings = Schema.Struct({
   stallWatchdog: StallWatchdogSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_STALL_WATCHDOG_SETTINGS)),
   ),
+  lifecycleHooks: LifecycleHookSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIFECYCLE_HOOK_SETTINGS)),
+  ),
   speechEngine: SpeechEngine.pipe(Schema.withDecodingDefault(Effect.succeed("builtin" as const))),
   hexLive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hexLanguage: HexLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
@@ -2402,6 +2411,7 @@ export const ServerSettingsPatch = Schema.Struct({
   decisionEngine: Schema.optionalKey(DecisionEngineSettingsPatch),
   beads: Schema.optionalKey(BeadsSettingsPatch),
   stallWatchdog: Schema.optionalKey(StallWatchdogSettingsPatch),
+  lifecycleHooks: Schema.optionalKey(LifecycleHookSettingsPatch),
   speechEngine: Schema.optionalKey(SpeechEngine),
   hexLive: Schema.optionalKey(Schema.Boolean),
   hexLanguage: Schema.optionalKey(HexLanguage),
@@ -2605,6 +2615,10 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   );
 }
 
+function carriesHookActions(patch: ServerSettingsPatch): boolean {
+  return (patch.lifecycleHooks?.rules ?? []).some(lifecycleHookRuleStartsWork);
+}
+
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
@@ -2653,7 +2667,9 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    ...(carriesProjectScripts(patch) || carriesHookActions(patch)
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

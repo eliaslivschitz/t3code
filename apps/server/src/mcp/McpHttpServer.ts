@@ -26,6 +26,7 @@ import {
   DeviceToolError,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
+  PhoneBridgeError,
   PreviewAutomationError,
   ProviderInteractionMode,
   type RunId,
@@ -65,6 +66,7 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
+import * as PhoneBridgeBroker from "./PhoneBridgeBroker.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   compactT3McpToolOutput,
@@ -101,7 +103,6 @@ import * as VideoHandlers from "./toolkits/video/handlers.ts";
 import { BeadsToolkit } from "./toolkits/beads/tools.ts";
 import * as BeadsHandlers from "./toolkits/beads/handlers.ts";
 import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
-import * as MagicComposer from "../magicComposer/MagicComposer.ts";
 import * as MagicComposerHandlers from "./toolkits/magicComposer/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -116,6 +117,8 @@ import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
+import { HooksToolkit } from "./toolkits/hooks/tools.ts";
+import * as HooksHandlers from "./toolkits/hooks/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -152,6 +155,8 @@ import {
   HtmlRenderToolkit,
   ThreadPageToolkit,
 } from "./toolkits/html/tools.ts";
+import { T3ImageGenerateTool, ImageGenToolkit } from "./toolkits/imageGen/tools.ts";
+import * as ImageGenHandlers from "./toolkits/imageGen/handlers.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -366,6 +371,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           ? settings.decisionEngine.jevKey
           : settings.decisionEngine.geminiKey;
       const decisionEngine = typeof activeKey !== "string" || activeKey.length > 0;
+      const composer = settings.magicComposer;
+      const pipeline = composer.pipeline;
+      const agentOnlyPipeline =
+        pipeline !== undefined &&
+        pipeline.length > 0 &&
+        pipeline.every((stage) => stage === "agent");
+      const agentModel = composer.agentModelSelection;
       return {
         agentFeedback: settings.agentFeedback.mode,
         workflows: settings.workflowsEnabled,
@@ -374,8 +386,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         decisionEngine,
         beads: settings.beads.enabled,
         magicComposer:
-          decisionEngine &&
-          (settings.magicComposer.enabled || settings.magicComposer.newThreadEnabled),
+          composer.enabled &&
+          (decisionEngine ||
+            (agentOnlyPipeline && agentModel !== undefined && agentModel !== null)),
       };
     }),
     Effect.orElseSucceed(() => ({
@@ -1119,6 +1132,33 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   });
 });
 
+const isPhoneBridgeError = Schema.is(PhoneBridgeError);
+
+const registerT3ImageGenerate = Effect.fn("McpHttpServer.registerT3ImageGenerate")(function* () {
+  const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(ImageGenToolkit);
+  yield* registerImageTool(
+    T3ImageGenerateTool,
+    (payload) =>
+      built
+        .handle("t3_image_generate", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(PhoneBridgeBroker.PhoneBridgeBroker, broker),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "generate",
+    (error) => {
+      if (isPhoneBridgeError(error)) return error.message;
+      return isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Image generation failed.");
+    },
+  );
+});
+
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -1411,6 +1451,7 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "t3_image_generate",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1685,6 +1726,7 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
+const layerHooksToolkit = servedToolkitRegistration(HooksToolkit, HooksHandlers.layer);
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
@@ -1712,7 +1754,7 @@ const layerDecisionToolkit = toolkitRegistration(DecisionToolkit, DecisionHandle
 const layerMagicComposerToolkit = toolkitRegistration(
   MagicComposerToolkit,
   MagicComposerHandlers.layer,
-).pipe(Layer.provide(MagicComposer.layer));
+);
 const layerBeadsToolkit = toolkitRegistration(BeadsToolkit, BeadsHandlers.layer);
 
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
@@ -1771,6 +1813,11 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+const layerImageGenRegistration = imageToolRegistration(
+  registerT3ImageGenerate(),
+  ImageGenHandlers.layer,
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1811,6 +1858,7 @@ export const layerTools = Layer.mergeAll(
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,
+  layerHooksToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
   toolkitRegistration(WhatsAppToolkit, WhatsAppHandlers.layer).pipe(
@@ -1832,6 +1880,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerImageGenRegistration,
   layerHtmlToolkit,
   layerMessageToolkit,
 );

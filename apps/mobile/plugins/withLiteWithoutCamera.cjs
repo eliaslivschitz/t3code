@@ -1,7 +1,7 @@
 const { withSettingsGradle } = require("expo/config-plugins");
 
 // Lite never shows the camera; leaving the module out also drops Media3 and its camera permissions.
-const EXCLUDED_MODULES = ["t3-camera"];
+const EXCLUDED_MODULES = ["t3-camera", "t3-image-gen"];
 const USE_EXPO_MODULES = "expoAutolinking.useExpoModules()";
 const EXCLUDE_LINE = `expoAutolinking.exclude = ${JSON.stringify(EXCLUDED_MODULES)}`;
 

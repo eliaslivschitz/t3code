@@ -1,15 +1,153 @@
-const CONTROL_ONLY_RE =
-  /^(?:ok(?:ay)?|yes|no|yep|nope|sure|continue|go|go ahead|proceed|done|thanks|thank you|thx|lgtm|approved?|confirm(?:ed)?|cancel|stop|כן|לא|סבבה|אוקיי|אוקי|המשך|תמשיך|מאשר|מאושר|תודה|ביטול|עצור)[.!?]*$/i;
+import type { MagicComposerRouteTask } from "@t3tools/contracts";
 
 /**
- * 0ms fast-path guard shared by clients and server so short messages, slash/bang commands,
- * and simple control replies never call the Decision Engine.
+ * 0ms fast-path guard shared by clients and server.
+ * Only a blank draft or a native slash/bang command skips assessment.
  */
-export function shouldSkipMagicAssess(text: string, targetKind: "existing" | "new"): boolean {
+export function shouldSkipMagicAssess(text: string, _targetKind: "existing" | "new"): boolean {
   const trimmed = text.trim();
-  const minLength = targetKind === "existing" ? 32 : 16;
-  if (trimmed.length < minLength) return true;
+  if (trimmed.length === 0) return true;
   if (trimmed.startsWith("/") || trimmed.startsWith("!")) return true;
-  if (CONTROL_ONLY_RE.test(trimmed)) return true;
   return false;
+}
+
+interface TextRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Builds destination text only from each task's span and declared shared ranges. */
+export function materializeMagicComposerTasks(
+  originalText: string,
+  tasks: ReadonlyArray<MagicComposerRouteTask>,
+): ReadonlyArray<{ readonly task: MagicComposerRouteTask; readonly text: string }> | undefined {
+  if (tasks.length === 0) return undefined;
+  const declared = new Set<string>();
+  const primary: TextRange[] = [];
+  const materialized: Array<{ readonly task: MagicComposerRouteTask; readonly text: string }> = [];
+  // Legacy spans stay in source order. Explicit ranges may interleave around them.
+  let legacyEnd = 0;
+
+  for (const task of tasks) {
+    if (!task.id || declared.has(task.id)) return undefined;
+    const explicit = task.sourceRanges;
+    if (explicit !== undefined && (task.start !== undefined || task.end !== undefined)) {
+      return undefined;
+    }
+    const ranges =
+      explicit !== undefined
+        ? readOrderedRanges(originalText, explicit)
+        : readLegacySpan(originalText, task.start, task.end);
+    const first = ranges?.[0];
+    if (
+      ranges === undefined ||
+      first === undefined ||
+      concatRanges(originalText, ranges) !== task.text
+    ) {
+      return undefined;
+    }
+    if (explicit === undefined && first.start < legacyEnd) return undefined;
+    const shared = readSharedPrefix(originalText, task.sharedRanges, first.start);
+    if (shared === undefined || !linksEarlierTasks(task, declared)) return undefined;
+    if (explicit === undefined) legacyEnd = first.end;
+    declared.add(task.id);
+    primary.push(...ranges);
+    materialized.push({ task, text: shared + task.text });
+  }
+  return coversExactly(primary, originalText.length) ? materialized : undefined;
+}
+
+function readLegacySpan(
+  originalText: string,
+  start: number | undefined,
+  end: number | undefined,
+): ReadonlyArray<TextRange> | undefined {
+  if (start === undefined || end === undefined) return undefined;
+  return readOrderedRanges(originalText, [{ start, end }]);
+}
+
+function readSharedPrefix(
+  originalText: string,
+  ranges: MagicComposerRouteTask["sharedRanges"],
+  firstSourceStart: number,
+): string | undefined {
+  if (ranges === undefined || ranges.length === 0) return "";
+  let cursor = 0;
+  let text = "";
+  for (const range of ranges) {
+    if (
+      !isCut(originalText, range.start, range.end) ||
+      range.start !== cursor ||
+      range.end > firstSourceStart
+    ) {
+      return undefined;
+    }
+    text += originalText.slice(range.start, range.end);
+    cursor = range.end;
+  }
+  return text;
+}
+
+function readOrderedRanges(
+  originalText: string,
+  ranges: ReadonlyArray<TextRange>,
+): ReadonlyArray<TextRange> | undefined {
+  if (ranges.length === 0) return undefined;
+  const read: TextRange[] = [];
+  let previousEnd = 0;
+  for (const range of ranges) {
+    if (!isCut(originalText, range.start, range.end) || range.start < previousEnd) return undefined;
+    read.push({ start: range.start, end: range.end });
+    previousEnd = range.end;
+  }
+  return read;
+}
+
+function concatRanges(originalText: string, ranges: ReadonlyArray<TextRange>): string {
+  let text = "";
+  for (const range of ranges) text += originalText.slice(range.start, range.end);
+  return text;
+}
+
+function coversExactly(ranges: ReadonlyArray<TextRange>, length: number): boolean {
+  const ordered = [...ranges].sort(
+    (left, right) => left.start - right.start || left.end - right.end,
+  );
+  let cursor = 0;
+  for (const range of ordered) {
+    if (range.start !== cursor) return false;
+    cursor = range.end;
+  }
+  return cursor === length;
+}
+
+function linksEarlierTasks(task: MagicComposerRouteTask, declared: ReadonlySet<string>): boolean {
+  const seen = new Set<string>();
+  for (const dependency of task.dependsOn ?? []) {
+    if (seen.has(dependency) || !declared.has(dependency)) return false;
+    seen.add(dependency);
+  }
+  return true;
+}
+
+function isCut(originalText: string, start: number, end: number): boolean {
+  return (
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    start >= 0 &&
+    end > start &&
+    end <= originalText.length &&
+    isBoundary(originalText, start) &&
+    isBoundary(originalText, end)
+  );
+}
+
+function isBoundary(originalText: string, offset: number): boolean {
+  if (offset <= 0 || offset >= originalText.length) return true;
+  const before = originalText.charCodeAt(offset - 1);
+  const after = originalText.charCodeAt(offset);
+  return !(
+    (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) ||
+    (before === 0x0d && after === 0x0a)
+  );
 }

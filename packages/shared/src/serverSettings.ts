@@ -13,6 +13,8 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type MagicComposerSettings,
+  type MagicComposerSettingsPatch,
   type McpServerName,
   type McpServerProjectOverride,
   type ModelSelection,
@@ -449,7 +451,10 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    magicComposer: magicComposerPatch,
     topGit: topGitPatch,
+    // Rules replace as a whole; deepMerge would merge arrays by index.
+    lifecycleHooks: lifecycleHooksPatch,
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
@@ -612,10 +617,23 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    ...(lifecycleHooksPatch === undefined
+      ? {}
+      : {
+          lifecycleHooks: {
+            ...current.lifecycleHooks,
+            ...(lifecycleHooksPatch.rules === undefined
+              ? {}
+              : { rules: lifecycleHooksPatch.rules }),
+            ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
+              ? {}
+              : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
+          },
+        }),
     magicComposer:
-      patch.magicComposer === undefined
+      magicComposerPatch === undefined
         ? current.magicComposer
-        : { ...current.magicComposer, ...patch.magicComposer },
+        : mergeMagicComposerSettings(current.magicComposer, magicComposerPatch),
     topGit:
       topGitPatch === undefined
         ? current.topGit
@@ -871,6 +889,34 @@ export function modelFavoriteChanges(
     model,
     favorite,
   }));
+}
+
+function mergeMagicComposerSettings(
+  current: MagicComposerSettings,
+  patch: MagicComposerSettingsPatch,
+): MagicComposerSettings {
+  const clearableKeys = [
+    "pipeline",
+    "requireConfirmation",
+    "undoMs",
+    "useMemory",
+    "recordTasks",
+    "openDestination",
+    "allowedDestinations",
+    "undoAction",
+    "onNoDecision",
+    "onDependency",
+  ] as const;
+  const merged: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (value === null && (clearableKeys as ReadonlyArray<string>).includes(key)) {
+      delete merged[key];
+      continue;
+    }
+    merged[key] = value;
+  }
+  return merged as MagicComposerSettings;
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

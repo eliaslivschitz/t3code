@@ -29,7 +29,9 @@ import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
+import { HooksScreen } from "./HooksScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { MagicComposerScreen } from "./MagicComposerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
@@ -85,6 +87,7 @@ const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
+const StandardHooksScreen = standardSettings(HooksScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
@@ -92,6 +95,7 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardMagicComposerScreen = standardSettings(MagicComposerScreen);
 const StandardSkillScreen = standardSettings(SkillScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
@@ -228,6 +232,12 @@ export function SettingsTab() {
         options={{ title: m(msg("Scheduled tasks")) }}
       />
       <SettingsStack.Screen
+        name="Hooks"
+        component={StandardHooksScreen}
+        getId={() => "Hooks"}
+        options={{ title: m(msg("Hooks")) }}
+      />
+      <SettingsStack.Screen
         name="HomeWidgets"
         component={StandardHomeWidgetsScreen}
         getId={() => "HomeWidgets"}
@@ -303,6 +313,12 @@ export function SettingsTab() {
         component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
+      />
+      <SettingsStack.Screen
+        name="MagicComposer"
+        component={StandardMagicComposerScreen}
+        getId={() => "MagicComposer"}
+        options={{ title: m(msg("Magic Composer")) }}
       />
       <SettingsStack.Screen
         name="Skills"

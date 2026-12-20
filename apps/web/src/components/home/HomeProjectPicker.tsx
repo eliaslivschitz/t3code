@@ -132,9 +132,12 @@ export function HomeProjectPicker() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <WorkspacePageContainer width="wide">
           {drilled ? (
-            <>
-              {showBack ? (
-                <div className="mb-4">
+            <ProjectDashboardView
+              key={scopedProjectKey(scopeProjectRef(drilled.environmentId, drilled.id))}
+              project={drilled}
+              environmentLabel={environmentLabelFor(drilled)}
+              breadcrumb={
+                showBack ? (
                   <WorkspaceBreadcrumb ariaLabel={gt`All projects`}>
                     <WorkspaceBreadcrumbItem>
                       <button
@@ -150,14 +153,9 @@ export function HomeProjectPicker() {
                       <span className="truncate">{drilled.displayName}</span>
                     </WorkspaceBreadcrumbItem>
                   </WorkspaceBreadcrumb>
-                </div>
-              ) : null}
-              <ProjectDashboardView
-                key={scopedProjectKey(scopeProjectRef(drilled.environmentId, drilled.id))}
-                project={drilled}
-                environmentLabel={environmentLabelFor(drilled)}
-              />
-            </>
+                ) : null
+              }
+            />
           ) : (
             <>
               {selected.size > 1 ? (

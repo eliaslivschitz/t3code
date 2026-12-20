@@ -11,17 +11,19 @@ import {
   type MagicComposerRouteTask,
   type MagicComposerSegment,
   type ModelSelection,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  isProviderAvailable,
   type ProjectId,
   type ProviderOptionDescriptor,
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
-const MAX_CHOICE_OPTIONS = 100;
+const MAX_CHOICE_OPTIONS = Math.min(100, DECISION_ENGINE_LIMITS.choiceOptions);
 const MAX_THREADS_PER_PROJECT = 40;
 const PREVIEW_CHARS = 200;
 const CRITERION_CHARS = DECISION_ENGINE_LIMITS.criterionChars;
-const STATE_CHARS = DECISION_ENGINE_LIMITS.stateChars;
 
 /** Option ids providers use for their reasoning control, besides a select marked `role: "reasoning"`. */
 const REASONING_OPTION_IDS: ReadonlySet<string> = new Set([
@@ -64,6 +66,13 @@ export interface RouteContext {
   readonly projectInstructions: string;
   readonly modelInstructions: string;
   readonly execOptions: ReadonlyArray<ExecOption>;
+  readonly availableNewProjectIds?: ReadonlySet<ProjectId>;
+  readonly allowFork?: boolean;
+  /** Empty allows no destination. Absence means every destination the context can offer. */
+  readonly allowedDestinations?: ReadonlyArray<MagicComposerDestination["_tag"]>;
+  readonly includeWorkspaceChoice?: boolean;
+  readonly requestKind?: "new" | "continuation" | "known-target" | "parent-report";
+  readonly hasAttachments?: boolean;
 }
 
 export interface RoutePlan {
@@ -94,6 +103,7 @@ export function buildExecOptions(input: {
   readonly rotation: ReadonlyArray<MagicComposerRotationEntry>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly allowedEfforts: ReadonlyArray<string>;
+  readonly now: number;
 }): ReadonlyArray<ExecOption> {
   const allowed = new Set(input.allowedEfforts);
   const out: ExecOption[] = [];
@@ -103,18 +113,24 @@ export function buildExecOptions(input: {
         candidate.instanceId === entry.instanceId &&
         candidate.enabled &&
         candidate.installed &&
-        candidate.status !== "error",
+        candidate.status !== "error" &&
+        candidate.auth.status !== "unauthenticated" &&
+        isProviderAvailable(candidate),
     );
-    const model = provider?.models.find((candidate) => candidate.slug === entry.model);
-    if (provider === undefined || model === undefined) continue;
+    const model = provider?.models.find(
+      (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+    );
+    if (
+      provider === undefined ||
+      model === undefined ||
+      exhaustedUsageWindow(provider, input.now, model.slug) !== undefined
+    )
+      continue;
     const label = `${provider.displayName ?? provider.instanceId} · ${model.name}`;
     const base = { instanceId: provider.instanceId, model: model.slug };
     const descriptor = reasoningSelect(model.capabilities?.optionDescriptors);
     const offered = descriptor?.options.map((option) => option.id) ?? [];
     let efforts = offered.filter((effort) => allowed.has(effort));
-    if (efforts.length === 0 && entry.effort !== null && offered.includes(entry.effort)) {
-      efforts = [entry.effort];
-    }
     if (descriptor === undefined || efforts.length === 0) {
       out.push({ label, note: entry.note, selection: base });
       continue;
@@ -130,18 +146,118 @@ export function buildExecOptions(input: {
   return out.slice(0, MAX_CHOICE_OPTIONS);
 }
 
+export function isExecSelectionAvailable(
+  providers: ReadonlyArray<ServerProvider>,
+  selection: ModelSelection,
+  now: number,
+  allowedEfforts?: ReadonlyArray<string>,
+): boolean {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const model = provider?.models.find(
+    (candidate) =>
+      candidate.slug === selection.model || candidate.aliases?.includes(selection.model),
+  );
+  if (
+    provider === undefined ||
+    model === undefined ||
+    !provider.enabled ||
+    !provider.installed ||
+    provider.status === "error" ||
+    provider.auth.status === "unauthenticated" ||
+    !isProviderAvailable(provider) ||
+    exhaustedUsageWindow(provider, now, model.slug) !== undefined
+  ) {
+    return false;
+  }
+  const descriptors = model.capabilities?.optionDescriptors;
+  const reasoningIds = new Set(
+    (descriptors ?? [])
+      .filter(
+        (descriptor) =>
+          descriptor.type === "select" &&
+          (descriptor.role === "reasoning" || REASONING_OPTION_IDS.has(descriptor.id)),
+      )
+      .map(({ id }) => id),
+  );
+  const allowed = allowedEfforts === undefined ? undefined : new Set(allowedEfforts);
+  return (selection.options ?? []).every((selected) => {
+    const descriptor = descriptors?.find(({ id }) => id === selected.id);
+    if (
+      descriptor === undefined ||
+      !(descriptor.type === "boolean"
+        ? typeof selected.value === "boolean"
+        : descriptor.options.some((option) => option.id === String(selected.value)))
+    ) {
+      return false;
+    }
+    return (
+      !reasoningIds.has(descriptor.id) ||
+      allowed === undefined ||
+      allowed.has(String(selected.value))
+    );
+  });
+}
+
+export function execSelectionWithEffort(
+  providers: ReadonlyArray<ServerProvider>,
+  selection: ModelSelection,
+  effort: string,
+): ModelSelection | undefined {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const model = provider?.models.find(
+    (candidate) =>
+      candidate.slug === selection.model || candidate.aliases?.includes(selection.model),
+  );
+  const descriptor = reasoningSelect(model?.capabilities?.optionDescriptors);
+  if (!descriptor?.options.some((option) => option.id === effort)) return undefined;
+  return {
+    ...selection,
+    options: [
+      ...(selection.options ?? []).filter((option) => option.id !== descriptor.id),
+      { id: descriptor.id, value: effort },
+    ],
+  };
+}
+
+const destinationAllowed = (ctx: RouteContext, tag: MagicComposerDestination["_tag"]): boolean =>
+  ctx.allowedDestinations === undefined || ctx.allowedDestinations.includes(tag);
+
 function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestination> {
   const options = new Map<string, MagicComposerDestination>();
-  if (ctx.currentThread !== null) {
+  if (ctx.currentThread !== null && destinationAllowed(ctx, "here")) {
     options.set("here", { _tag: "here" });
-    options.set("fork", { _tag: "fork", projectId: ctx.currentProjectId });
+    if (
+      destinationAllowed(ctx, "fork") &&
+      ctx.allowFork !== false &&
+      (ctx.availableNewProjectIds === undefined ||
+        ctx.availableNewProjectIds.has(ctx.currentProjectId))
+    ) {
+      options.set("fork", { _tag: "fork", projectId: ctx.currentProjectId });
+    }
   }
   for (const project of ctx.projects) {
+    if (!destinationAllowed(ctx, "new")) break;
+    if (ctx.availableNewProjectIds !== undefined && !ctx.availableNewProjectIds.has(project.id)) {
+      continue;
+    }
+    if (options.size >= MAX_CHOICE_OPTIONS) break;
     options.set(`new:${project.id}`, { _tag: "new", projectId: project.id });
   }
-  for (const project of ctx.projects) {
-    for (const thread of project.threads.slice(0, MAX_THREADS_PER_PROJECT)) {
-      if (thread.id === ctx.currentThread?.id || options.size >= MAX_CHOICE_OPTIONS) continue;
+  const threadsByProject = ctx.projects.map((project) =>
+    project.threads
+      .slice(0, MAX_THREADS_PER_PROJECT)
+      .filter((thread) => thread.id !== ctx.currentThread?.id),
+  );
+  for (
+    let index = 0;
+    destinationAllowed(ctx, "thread") && options.size < MAX_CHOICE_OPTIONS;
+    index += 1
+  ) {
+    let added = false;
+    for (const [projectIndex, project] of ctx.projects.entries()) {
+      const thread = threadsByProject[projectIndex]?.[index];
+      if (thread === undefined || options.size >= MAX_CHOICE_OPTIONS) continue;
+      added = true;
       options.set(`thread:${thread.id}`, {
         _tag: "thread",
         threadId: thread.id,
@@ -149,6 +265,7 @@ function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestina
         title: thread.title,
       });
     }
+    if (!added) break;
   }
   return options;
 }
@@ -160,38 +277,56 @@ function describeDestination(
 ): string {
   switch (destination._tag) {
     case "here":
-      return `Keep it in the current thread "${ctx.currentThread?.title ?? ""}": the task continues the work happening there.`;
+      return `Current thread "${ctx.currentThread?.title ?? ""}".`;
     case "fork":
-      return `Fork the current thread into a new thread in ${projectTitle(destination.projectId)} that starts with this thread's context: the task branches off this work and needs what was done here.`;
-    case "new": {
-      const project = ctx.projects.find((candidate) => candidate.id === destination.projectId);
-      return project?.isSystem === true && destination.projectId !== ctx.currentProjectId
-        ? `Start a new thread in ${project.title}, a system project: the task is about ${project.title} itself (for example a bug or idea in it noticed while working elsewhere) and no open thread there covers it.`
-        : `Start a new clean thread in ${projectTitle(destination.projectId)}: a new topic in this project that needs none of the current thread's context and no open thread covers.`;
-    }
-    case "thread": {
-      const thread = ctx.projects
-        .flatMap((project) => project.threads)
-        .find((candidate) => candidate.id === destination.threadId);
-      const preview = thread?.preview ? ` Latest message: ${thread.preview}` : "";
+      return `Fork of the current thread in ${projectTitle(destination.projectId)}.`;
+    case "new":
+      return `New thread in ${projectTitle(destination.projectId)}.`;
+    case "thread":
       return clip(
-        `Send it to the open thread "${destination.title}" in ${projectTitle(destination.projectId)}: that thread already works on this.${preview}`,
+        `Open thread "${destination.title}" in ${projectTitle(destination.projectId)}.`,
         CRITERION_CHARS,
       );
-    }
   }
+}
+
+export function describeRouteDestination(
+  ctx: RouteContext,
+  destination: MagicComposerDestination,
+): string {
+  const projectTitle = (projectId: ProjectId) =>
+    ctx.projects.find((project) => project.id === projectId)?.title ?? projectId;
+  return describeDestination(ctx, destination, projectTitle);
 }
 
 function buildState(text: string, tasks: ReadonlyArray<MagicComposerSegment>, ctx: RouteContext) {
   const lines: string[] = [];
   const current = ctx.projects.find((project) => project.id === ctx.currentProjectId);
   lines.push("The user is sending this prompt to a coding agent:", text.trim(), "");
+  const priorRouteLines = tasks.flatMap((task, index) => {
+    const routed = task as Partial<MagicComposerRouteTask>;
+    if (routed.destination === undefined && routed.modelSelection === undefined) return [];
+    const destinationText =
+      routed.destination === undefined
+        ? ""
+        : ` destination=${describeRouteDestination(ctx, routed.destination)}`;
+    const modelText =
+      routed.modelSelection === undefined
+        ? ""
+        : ` model=${routed.modelSelection.instanceId}/${routed.modelSelection.model}`;
+    const workspaceText =
+      routed.workspaceStrategy === undefined ? "" : ` workspace=${routed.workspaceStrategy.type}`;
+    return [`${index + 1}. ${task.id}:${destinationText}${modelText}${workspaceText}`];
+  });
   if (tasks.length > 1) {
     lines.push(
       "Tasks found in it:",
       ...tasks.map((task, index) => `${index + 1}. ${task.text}`),
       "",
     );
+  }
+  if (priorRouteLines.length > 0) {
+    lines.push("Prior stage routing suggestions:", ...priorRouteLines, "");
   }
   if (ctx.currentThread !== null) {
     lines.push(
@@ -224,7 +359,9 @@ function buildState(text: string, tasks: ReadonlyArray<MagicComposerSegment>, ct
   for (const [title, body] of sections) {
     if (body.trim() !== "") lines.push(`${title}:`, body.trim(), "");
   }
-  return lines.join("\n").slice(0, STATE_CHARS);
+  if (ctx.requestKind !== undefined) lines.push(`Request kind: ${ctx.requestKind}.`, "");
+  if (ctx.hasAttachments === true) lines.push("The draft includes attachments.", "");
+  return lines.join("\n");
 }
 
 export function buildRoutePlan(
@@ -250,20 +387,35 @@ export function buildRoutePlan(
 
   const questions: Record<string, DecisionChoiceQuestion> = {};
   tasks.forEach((task, index) => {
-    const about = tasks.length > 1 ? `task ${index + 1} ("${clip(task.text, 300)}")` : "the prompt";
+    const about = tasks.length > 1 ? `task ${index + 1}` : "the prompt";
     // One destination leaves nothing to choose, and a choice needs at least two options.
     if (destinations.size >= 2) {
       questions[`destination_${index}`] = {
         type: "choice",
-        instructions: `Where should ${about} go? Keep it where it is unless it clearly belongs elsewhere.`,
+        instructions: `Where should ${about} go?`,
         criteria: destinationCriteria,
       };
     }
     if (ctx.execOptions.length >= 2) {
       questions[`model_${index}`] = {
         type: "choice",
-        instructions: `If ${about} starts a new thread, which model and effort should run it? Pick for the deliverable, not the prompt length.`,
+        instructions: `Which model and effort should run ${about} when it starts a new thread?`,
         criteria: execCriteria,
+      };
+    }
+    if (
+      ctx.includeWorkspaceChoice === true &&
+      [...destinations.values()].some(
+        (destination) => destination._tag === "new" || destination._tag === "fork",
+      )
+    ) {
+      questions[`workspace_${index}`] = {
+        type: "choice",
+        instructions: `Which workspace should ${about} use when it starts a new thread?`,
+        criteria: {
+          local: "The project checkout.",
+          worktree: "A separate worktree.",
+        },
       };
     }
   });
@@ -281,30 +433,55 @@ export function readRouteAnswers(
   plan: RoutePlan,
   tasks: ReadonlyArray<MagicComposerSegment>,
   ctx: RouteContext,
-  decision: DecisionEngineDecideResult,
+  decision?: DecisionEngineDecideResult,
 ): RouteOutcome | null {
   const routed: MagicComposerRouteTask[] = [];
   let confidence = 1;
   for (const [index, task] of tasks.entries()) {
-    const answer = decision.answers[`destination_${index}`];
+    const answer = decision?.answers[`destination_${index}`];
     const only = plan.destinations.size === 1 ? [...plan.destinations.values()][0] : undefined;
     const destination = answer?.type === "choice" ? plan.destinations.get(answer.choice) : only;
     if (destination === undefined) return null;
     const taskConfidence = answer?.type === "choice" ? answer.confidence : 1;
     confidence = Math.min(confidence, taskConfidence);
     const startsThread = destination._tag === "new" || destination._tag === "fork";
-    const execAnswer = decision.answers[`model_${index}`];
+    const workspaceKey = `workspace_${index}`;
+    const workspaceQuestion = plan.request.questions[workspaceKey];
+    const workspaceAnswer = decision?.answers[workspaceKey];
+    let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+    if (startsThread && workspaceQuestion !== undefined) {
+      if (
+        workspaceAnswer?.type !== "choice" ||
+        (workspaceAnswer.choice !== "local" && workspaceAnswer.choice !== "worktree")
+      ) {
+        return null;
+      }
+      workspaceStrategy =
+        workspaceAnswer.choice === "worktree"
+          ? { type: "worktree", baseRef: "HEAD" }
+          : { type: "root" };
+      confidence = Math.min(confidence, workspaceAnswer.confidence);
+    }
+    const execAnswer = decision?.answers[`model_${index}`];
     const exec =
       execAnswer?.type === "choice"
         ? execOptionFor(ctx.execOptions, execAnswer.choice)
         : ctx.execOptions.length === 1
           ? ctx.execOptions[0]
           : undefined;
+    if (
+      startsThread &&
+      ctx.execOptions.length >= 2 &&
+      (execAnswer?.type !== "choice" || exec === undefined)
+    ) {
+      return null;
+    }
     routed.push({
       ...task,
       destination,
       confidence: taskConfidence,
       ...(startsThread && exec !== undefined ? { modelSelection: exec.selection } : {}),
+      ...(workspaceStrategy !== undefined ? { workspaceStrategy } : {}),
     });
   }
   return { tasks: routed, confidence };
@@ -314,22 +491,24 @@ function execOptionFor(
   execOptions: ReadonlyArray<ExecOption>,
   choice: string,
 ): ExecOption | undefined {
-  const match = /^m(\d+)$/.exec(choice);
+  const match = /^m(0|[1-9]\d*)$/.exec(choice);
   return match === null ? undefined : execOptions[Number(match[1])];
 }
 
 const modelKey = (selection: ModelSelection) => `${selection.instanceId}\0${selection.model}`;
 
-/**
- * Rotation models ranked by the first task's model answer. The engine's pick leads, since the
- * plan applies it; the rest follow by the summed probability of their effort variants, each
- * offered at the variant the engine rated highest.
- */
+/** Ranks the current draft's model; each routed task keeps its own model choice. */
 export function rankExecModels(
   tasks: ReadonlyArray<MagicComposerSegment>,
   execOptions: ReadonlyArray<ExecOption>,
-  decision: DecisionEngineDecideResult,
+  decision?: DecisionEngineDecideResult,
 ): ReadonlyArray<MagicComposerModelRecommendation> {
+  if (decision === undefined) {
+    const [only] = execOptions;
+    return execOptions.length === 1 && only !== undefined
+      ? [{ modelSelection: only.selection, probability: 1 }]
+      : [];
+  }
   const answer = tasks
     .map((_, index) => decision.answers[`model_${index}`])
     .find((candidate): candidate is DecisionChoiceAnswer => candidate?.type === "choice");
@@ -339,37 +518,105 @@ export function rankExecModels(
       ? [{ modelSelection: only.selection, probability: 1 }]
       : [];
   }
-  const models = new Map<string, { selection: ModelSelection; best: number; total: number }>();
+  const models = new Map<
+    string,
+    { selection: ModelSelection; best: number; probability: number }
+  >();
   execOptions.forEach((option, index) => {
     const probability = answer.probabilities[`m${index}`];
     if (probability === undefined || !Number.isFinite(probability) || probability <= 0) return;
     const key = modelKey(option.selection);
-    const model = models.get(key);
-    if (model === undefined) {
-      models.set(key, { selection: option.selection, best: probability, total: probability });
-      return;
-    }
-    model.total += probability;
-    if (probability > model.best) {
-      model.best = probability;
-      model.selection = option.selection;
-    }
+    const current = models.get(key);
+    models.set(key, {
+      selection:
+        current === undefined || probability > current.best ? option.selection : current.selection,
+      best: Math.max(current?.best ?? 0, probability),
+      probability: (current?.probability ?? 0) + probability,
+    });
   });
   const ranked = [...models.values()]
-    .toSorted((a, b) => b.total - a.total)
-    .map((model) => ({ modelSelection: model.selection, probability: model.total }));
-  const chosen = execOptionFor(execOptions, answer.choice);
+    .toSorted((a, b) => b.probability - a.probability)
+    .map(({ selection, probability }) => ({ modelSelection: selection, probability }));
+  const chosen = execOptions.find((option, index) => answer.choice === `m${index}`);
   if (chosen === undefined) return ranked.slice(0, MAGIC_COMPOSER_MODEL_RANKING_LIMIT);
   const chosenKey = modelKey(chosen.selection);
+  const chosenProbability = models.get(chosenKey)?.probability ?? answer.confidence;
   return [
-    {
-      modelSelection: chosen.selection,
-      probability: models.get(chosenKey)?.total ?? answer.confidence,
-    },
+    { modelSelection: chosen.selection, probability: chosenProbability },
     ...ranked.filter((entry) => modelKey(entry.modelSelection) !== chosenKey),
   ].slice(0, MAGIC_COMPOSER_MODEL_RANKING_LIMIT);
 }
 
 export function previewOf(text: string | null | undefined): string {
   return text ? clip(text, PREVIEW_CHARS) : "";
+}
+
+const publicBaseLabel = (key: string): string =>
+  key === "here"
+    ? "Here"
+    : key === "fork"
+      ? "Fork"
+      : key === "local"
+        ? "Local"
+        : key === "worktree"
+          ? "Worktree"
+          : key.startsWith("new:")
+            ? "New thread"
+            : key.startsWith("thread:")
+              ? "Existing thread"
+              : key.startsWith("m")
+                ? "Model"
+                : "Choice";
+
+const uniqueLabels = (keys: ReadonlyArray<string>): Map<string, string> => {
+  const used = new Map<string, number>();
+  const labels = new Map<string, string>();
+  for (const key of keys) {
+    const base = publicBaseLabel(key);
+    const count = (used.get(base) ?? 0) + 1;
+    used.set(base, count);
+    labels.set(key, count === 1 ? base : `${base} ${count}`);
+  }
+  return labels;
+};
+
+/** Public explanation of a route decision. Labels are destination and model names, not the prompt. */
+export function publicRouteChoices(
+  plan: RoutePlan,
+  decision?: DecisionEngineDecideResult,
+): ReadonlyArray<{
+  readonly question: string;
+  readonly options: ReadonlyArray<string>;
+  readonly selected: string;
+}> {
+  if (decision === undefined) return [];
+  const choices: Array<{
+    readonly question: string;
+    readonly options: ReadonlyArray<string>;
+    readonly selected: string;
+  }> = [];
+  for (const [key, question] of Object.entries(plan.request.questions)) {
+    if (question.type !== "choice") continue;
+    const answer = decision.answers[key];
+    if (answer?.type !== "choice") continue;
+    const optionKeys = Object.keys(question.criteria);
+    const labels = uniqueLabels(optionKeys);
+    const options = [...new Set(optionKeys.map((option) => labels.get(option) ?? option))];
+    const selected = labels.get(answer.choice);
+    if (selected === undefined || !options.includes(selected)) continue;
+    const kind = key.startsWith("destination_")
+      ? "Destination"
+      : key.startsWith("model_")
+        ? "Model"
+        : key.startsWith("workspace_")
+          ? "Workspace"
+          : "Choice";
+    const index = /(\d+)$/.exec(key)?.[1];
+    choices.push({
+      question: index === undefined ? kind : `${kind} ${Number(index) + 1}`,
+      options,
+      selected,
+    });
+  }
+  return choices;
 }

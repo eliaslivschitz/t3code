@@ -48,7 +48,7 @@ import { useNewChatContext } from "./newChatContext.ts";
  * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on a connected environment,
  * the draft's environment first, a repository root ahead of a sub-folder.
  */
-function selectionTarget(
+export function selectionTarget(
   scope: HomeProjectScope,
   preferredEnvironmentId: EnvironmentId | null,
   connected: ReadonlySet<EnvironmentId>,
@@ -70,7 +70,7 @@ function selectionTarget(
 // Nitro's label only truncates at the tail, and a path's end is what tells workspaces apart.
 // About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
 const SUBTITLE_MAX_CHARS = 40;
-function middleEllipsis(text: string): string {
+export function middleEllipsis(text: string): string {
   const characters = Array.from(text);
   if (characters.length <= SUBTITLE_MAX_CHARS) return text;
   const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
@@ -79,11 +79,13 @@ function middleEllipsis(text: string): string {
   return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
 
-function PickerRow(props: {
+export function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
   readonly disabled?: boolean;
+  /** Replaces the chevron: a checkmark on the chosen row, nothing on the others. */
+  readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -123,36 +125,24 @@ function PickerRow(props: {
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>
-      <Icon name="chevron.right" size={12} color={theme.chevron} />
+      {props.selected === undefined ? (
+        <Icon name="chevron.right" size={12} color={theme.chevron} />
+      ) : props.selected ? (
+        <Icon name="checkmark" size={14} color={theme.iconMuted} />
+      ) : null}
     </View>
   );
   return props.disabled === true ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
-function ProjectPicker(props: { readonly draft: NewChatDraft }) {
-  const theme = useTheme();
+/** The project groups worth picking, ordered like the home list; the scratch folder has its own row. */
+export function useListedProjectScopes(
+  allProjects: ReadonlyArray<EnvironmentProject>,
+): ReadonlyArray<HomeProjectScope> {
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const context = useNewChatContext(props.draft);
-  const { allProjects, environmentId, targets } = context;
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
-  const [query, setQuery] = useState("");
-  // A scratch folder still being created must not land after another choice or after leaving.
-  const pendingScratchRef = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const cancel = () => {
-      pendingScratchRef.current?.abort();
-      pendingScratchRef.current = null;
-    };
-    const offBlur = navigation.addListener("blur", cancel);
-    return () => {
-      offBlur();
-      cancel();
-    };
-  }, [navigation]);
-
   const scopes = useMemo(
     () =>
       pickableProjectGroups(
@@ -168,27 +158,54 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       ),
     [allProjects, projectGroupingMode, threads, m],
   );
-  // The scratch folder has its own row above the list.
-  const listed = scopes.filter(
+  return scopes.filter(
     (scope) =>
       !scope.projects.every((project) =>
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
+}
+
+export function filterProjectScopes(
+  scopes: ReadonlyArray<HomeProjectScope>,
+  query: string,
+): ReadonlyArray<HomeProjectScope> {
   const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
   const needle = fold(query.trim());
-  const visible =
-    needle === ""
-      ? listed
-      : listed.filter(
-          (scope) =>
-            fold(scope.title).includes(needle) ||
-            scope.projects.some(
-              (project) =>
-                fold(project.title).includes(needle) ||
-                fold(project.workspaceRoot).includes(needle),
-            ),
-        );
+  if (needle === "") return scopes;
+  return scopes.filter(
+    (scope) =>
+      fold(scope.title).includes(needle) ||
+      scope.projects.some(
+        (project) =>
+          fold(project.title).includes(needle) || fold(project.workspaceRoot).includes(needle),
+      ),
+  );
+}
+
+function ProjectPicker(props: { readonly draft: NewChatDraft }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const context = useNewChatContext(props.draft);
+  const { allProjects, environmentId, targets } = context;
+  const [query, setQuery] = useState("");
+  // A scratch folder still being created must not land after another choice or after leaving.
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      cancel();
+    };
+  }, [navigation]);
+
+  const listed = useListedProjectScopes(allProjects);
+  const visible = filterProjectScopes(listed, query);
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );

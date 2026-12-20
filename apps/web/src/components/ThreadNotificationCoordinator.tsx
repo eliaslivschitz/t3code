@@ -5,10 +5,16 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isShownUnderParent, movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import {
+  isCameraThread,
+  type EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -36,8 +42,10 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
+  summarizeDoneThreadsForBadge,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
@@ -73,7 +81,7 @@ interface WatchedEnvironment {
 
 /**
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
- * and desktop notifications, and keeps the dock badge in step with the unread ones.
+ * and desktop notifications, and keeps the app icon badge in step with Done and pending threads.
  */
 export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
@@ -90,9 +98,64 @@ export function startThreadNotifications(
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   let notificationSequence = 0;
+  let lastBadgeCount: number | null = null;
+  let snoozeWakeTimer: ReturnType<typeof setTimeout> | undefined;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
     scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+
+  const syncBadge = () => {
+    clearTimeout(snoozeWakeTimer);
+    snoozeWakeTimer = undefined;
+    const nowMs = Date.now();
+    const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
+    const localLastVisitedAtById = useUiStateStore.getState().threadLastVisitedAtById;
+    const threads: Array<EnvironmentThreadShell> = [];
+    for (const [environmentId, entry] of watched) {
+      for (const { thread } of entry.previous.values()) {
+        if (thread.deletedAt !== null) continue;
+        if (!inProjectScope(environmentId, thread)) continue;
+        if (hidden.has(threadKey({ environmentId, threadId: thread.id }))) continue;
+        threads.push(thread);
+      }
+    }
+    const movedCopies = movedThreadCopyKeys(threads);
+    const badgeThreads = threads.flatMap((thread) => {
+      const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+      if (movedCopies.has(key)) return [];
+      const lastVisitedAt = resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localLastVisitedAtById[
+          scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id })
+        ],
+      );
+      return [
+        (lastVisitedAt ?? null) === (thread.lastVisitedAt ?? null)
+          ? thread
+          : { ...thread, lastVisitedAt },
+      ];
+    });
+    const badgedKeys = new Set<string>();
+    for (const entry of pending.values()) {
+      badgedKeys.add(threadKey(entry));
+    }
+    const { nextSnoozeWakeMs } = summarizeDoneThreadsForBadge(badgeThreads, nowMs, (thread) => {
+      badgedKeys.add(threadKey({ environmentId: thread.environmentId, threadId: thread.id }));
+    });
+    if (nextSnoozeWakeMs !== null) {
+      snoozeWakeTimer = setTimeout(
+        () => {
+          snoozeWakeTimer = undefined;
+          syncBadge();
+        },
+        Math.min(Math.max(1, nextSnoozeWakeMs - nowMs), 2_147_483_647),
+      );
+    }
+    if (badgedKeys.size !== lastBadgeCount) {
+      lastBadgeCount = badgedKeys.size;
+      setNotificationBadge(lastBadgeCount);
+    }
+  };
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -109,7 +172,7 @@ export function startThreadNotifications(
       notification,
       visitedAtMs: visitedAtMs(thread),
     });
-    setNotificationBadge(pending.size);
+    syncBadge();
   };
   // Visits are only recorded while a window is focused, so a later visit means another client read it.
   const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
@@ -118,7 +181,6 @@ export function startThreadNotifications(
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
     entry.notification.close();
     pending.delete(tag);
-    setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
@@ -162,18 +224,17 @@ export function startThreadNotifications(
       );
     };
     closeToasts(shouldClose);
-    const count = pending.size;
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    syncBadge();
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    setNotificationBadge(0);
+    syncBadge();
   };
 
   const present = (
@@ -307,6 +368,7 @@ export function startThreadNotifications(
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
+        isCameraThread(rawThread.id) ||
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
@@ -364,6 +426,7 @@ export function startThreadNotifications(
     }
     entry.reconnecting = false;
     entry.previous = next;
+    syncBadge();
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
@@ -384,6 +447,8 @@ export function startThreadNotifications(
       reconnecting: false,
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
+        const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
+        if (notificationMode === "off" && !inAppNotificationsEnabled) return;
         const state = entry.previous.get(threadId);
         if (!state) return;
         void getMessages().then((m) => {
@@ -440,18 +505,20 @@ export function startThreadNotifications(
 
   const syncEnvironments = () => {
     const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
-    const enabled = notificationMode !== "off" || inAppNotificationsEnabled;
-    if (!enabled) closeToasts(() => true);
-    const environmentIds = enabled ? registry.get(environmentSummaries.environmentIdsAtom) : [];
+    if (notificationMode === "off" && !inAppNotificationsEnabled) closeToasts(() => true);
+    const environmentIds = registry.get(environmentSummaries.environmentIdsAtom);
     const activeIds = new Set(environmentIds);
+    let removed = false;
     for (const [environmentId, entry] of watched) {
       if (activeIds.has(environmentId)) continue;
       entry.unsubscribe();
       watched.delete(environmentId);
+      removed = true;
     }
     for (const environmentId of environmentIds) {
       if (!watched.has(environmentId)) watched.set(environmentId, watchEnvironment(environmentId));
     }
+    if (removed) syncBadge();
   };
 
   const pruneRemovedEnvironments = () => {
@@ -463,7 +530,7 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    if (count !== pending.size) syncBadge();
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -520,8 +587,9 @@ export function startThreadNotifications(
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
-  const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
+  const unsubscribeUiState = useUiStateStore.subscribe((state, previous) => {
     if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+    else if (state.threadLastVisitedAtById !== previous.threadLastVisitedAtById) syncBadge();
   });
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
@@ -531,6 +599,7 @@ export function startThreadNotifications(
     syncProjectScope();
     applyMode();
     syncEnvironments();
+    syncBadge();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
   const unsubscribeEnvironmentIds = registry.subscribe(
@@ -549,8 +618,10 @@ export function startThreadNotifications(
   onSettings();
 
   return () => {
+    clearTimeout(snoozeWakeTimer);
+    snoozeWakeTimer = undefined;
     unsubscribeSettings();
-    unsubscribeProjectScope();
+    unsubscribeUiState();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
@@ -558,6 +629,7 @@ export function startThreadNotifications(
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
     stopModeListeners();
+    clearPending();
     closeToasts(() => true);
   };
 }

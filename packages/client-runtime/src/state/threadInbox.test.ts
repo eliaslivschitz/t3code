@@ -8,7 +8,11 @@ import {
   projectNeedsAttention,
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import {
+  resolveThreadListStatus,
+  summarizeDoneThreadsForBadge,
+  type ThreadDoneBadgeInput,
+} from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -312,5 +316,116 @@ describe("resolveThreadListStatus", () => {
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
     ).toBe("waiting");
+  });
+});
+
+describe("summarizeDoneThreadsForBadge", () => {
+  const nowMs = Date.parse("2026-06-01T12:00:00.000Z");
+  const doneBase = (
+    id: string,
+    overrides: Partial<ThreadDoneBadgeInput> = {},
+  ): ThreadDoneBadgeInput & { readonly id: string } => ({
+    id,
+    archivedAt: null,
+    settledOverride: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    runtime: null,
+    lastVisitedAt: "2026-06-01T10:00:00.000Z",
+    latestRun: {
+      runId: RunId.make(`run-${id}`),
+      status: "completed",
+      assistantMessageId: null,
+      requestedAt: "2026-06-01T10:05:00.000Z",
+      startedAt: "2026-06-01T10:05:00.000Z",
+      completedAt: "2026-06-01T11:00:00.000Z",
+    },
+    ...overrides,
+  });
+
+  it("counts active Done threads and invokes onDone for each", () => {
+    const doneIds: Array<string> = [];
+    const summary = summarizeDoneThreadsForBadge([doneBase("a"), doneBase("b")], nowMs, (entry) =>
+      doneIds.push(entry.id),
+    );
+    expect(summary).toEqual({ count: 2, nextSnoozeWakeMs: null });
+    expect(doneIds).toEqual(["a", "b"]);
+  });
+
+  it("excludes visited, non-ready, archived, settled, quiet, and interrupted threads", () => {
+    const summary = summarizeDoneThreadsForBadge(
+      [
+        doneBase("visited", { lastVisitedAt: "2026-06-01T11:00:00.000Z" }),
+        doneBase("unvisited-null", { lastVisitedAt: null }),
+        doneBase("working", {
+          runtime: {
+            status: "running",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: "2026-06-01T11:30:00.000Z",
+          },
+        }),
+        doneBase("approval", { hasPendingApprovals: true }),
+        doneBase("input", { hasPendingUserInput: true }),
+        doneBase("failed", {
+          runtime: {
+            status: "failed",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: "boom",
+            updatedAt: "2026-06-01T11:30:00.000Z",
+          },
+          latestRun: {
+            runId: RunId.make("run-failed"),
+            status: "failed",
+            assistantMessageId: null,
+            requestedAt: "2026-06-01T10:05:00.000Z",
+            startedAt: "2026-06-01T10:05:00.000Z",
+            completedAt: "2026-06-01T11:00:00.000Z",
+          },
+        }),
+        doneBase("archived", { archivedAt: "2026-06-01T11:30:00.000Z" }),
+        doneBase("settled", { settledOverride: "settled" }),
+        doneBase("quiet", { source: { latestRunQuiet: true, pendingRuntimeRequest: null } }),
+        doneBase("interrupted", {
+          latestRun: {
+            runId: RunId.make("run-interrupted"),
+            status: "interrupted",
+            assistantMessageId: null,
+            requestedAt: "2026-06-01T10:05:00.000Z",
+            startedAt: "2026-06-01T10:05:00.000Z",
+            completedAt: "2026-06-01T11:00:00.000Z",
+          },
+        }),
+      ],
+      nowMs,
+    );
+    expect(summary).toEqual({ count: 0, nextSnoozeWakeMs: null });
+  });
+
+  it("excludes snoozed threads until wakeMs and reports the earliest wake", () => {
+    const earlierWake = "2026-06-01T12:30:00.000Z";
+    const laterWake = "2026-06-01T13:00:00.000Z";
+    const threads = [
+      doneBase("soon", { snoozedAt: "2026-06-01T11:30:00.000Z", snoozedUntil: earlierWake }),
+      doneBase("later", { snoozedAt: "2026-06-01T11:30:00.000Z", snoozedUntil: laterWake }),
+    ];
+    expect(summarizeDoneThreadsForBadge(threads, nowMs)).toEqual({
+      count: 0,
+      nextSnoozeWakeMs: Date.parse(earlierWake),
+    });
+    expect(summarizeDoneThreadsForBadge(threads, Date.parse(earlierWake))).toEqual({
+      count: 1,
+      nextSnoozeWakeMs: Date.parse(laterWake),
+    });
+    expect(summarizeDoneThreadsForBadge(threads, Date.parse(laterWake))).toEqual({
+      count: 2,
+      nextSnoozeWakeMs: null,
+    });
   });
 });

@@ -115,10 +115,10 @@ import type { ModelRowAnchor } from "./ThreadSettingsRows.shared";
 import { ModelInfoPopover } from "./ModelInfoPopover";
 import {
   modelPickerUsage,
-  UsageMeter,
+  ProviderUsageHeader,
   UsageStrip,
-  UsageWindowLine,
   usageStripEntries,
+  useUsageWindowAccessibilityText,
   type PickerProviderUsage,
   type PickerUsageStripEntry,
 } from "./ModelPickerUsage";
@@ -158,7 +158,6 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly model: string;
 }> = [];
 const FAVORITES_SECTION_KEY = "section:favorites";
-const MAGIC_SECTION_KEY = "section:magic";
 const NO_MAGIC_RECOMMENDATIONS: ReadonlyArray<MagicComposerModelRecommendation> = [];
 const NO_PROVIDER_USAGE: ReadonlyMap<string, PickerProviderUsage> = new Map();
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
@@ -327,6 +326,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   /** Magic Composer's ranking for the draft, best first; empty hides its section. */
   readonly magicRecommendations?: ReadonlyArray<MagicComposerModelRecommendation>;
+  readonly magicComposerEnabled?: boolean;
+  readonly magicComposerAvailability?: "attachments" | "permission" | "ready";
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -334,6 +335,7 @@ export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
+  readonly wandOverride?: boolean;
 };
 
 type ThreadSettingsSessionValue = {
@@ -364,7 +366,10 @@ type ThreadSettingsSessionValue = {
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
   /** Limits by provider instance, read once when the picker opens. */
   readonly providerUsage: ReadonlyMap<string, PickerProviderUsage>;
-  readonly magicModels: ReadonlyArray<ModelOption>;
+  readonly shownMagicModels: ReadonlyArray<ModelOption>;
+  readonly holdMagicModels: () => void;
+  readonly magicComposerEnabled: boolean;
+  readonly magicComposerAvailability?: "attachments" | "permission" | "ready";
   readonly rotationNote: (option: ModelOption) => string | null;
 };
 
@@ -450,13 +455,25 @@ function ThreadSettingsSessionProvider(
     props.magicRecommendations ?? NO_MAGIC_RECOMMENDATIONS,
     providerGroups,
   );
+  // A ranking that lands after the first touch would push Favorites rows down under the finger.
+  const [settledMagicModels, setSettledMagicModels] = useState<ReadonlyArray<ModelOption> | null>(
+    null,
+  );
+  const shownMagicModels = settledMagicModels ?? magicModels;
+  const holdMagicModels = () => {
+    if (settledMagicModels === null) setSettledMagicModels(magicModels);
+  };
   const [railChoice, setRailChoice] = useState<string>();
+  const selectRail = (next: string) => {
+    setRailChoice(next);
+    setSettledMagicModels(null);
+  };
   const rail =
     railChoice === FAVORITES_SECTION_KEY ||
-    (railChoice === MAGIC_SECTION_KEY && magicModels.length > 0) ||
     (railChoice !== undefined && providerGroups.some((group) => group.providerKey === railChoice))
       ? railChoice
-      : favoriteCatalogModels(providerGroups, favoriteKeys).length > 0
+      : shownMagicModels.length > 0 ||
+          favoriteCatalogModels(providerGroups, favoriteKeys).length > 0
         ? FAVORITES_SECTION_KEY
         : (providerGroups.find((group) => group.providerKey === props.selectedModel?.instanceId)
             ?.providerKey ??
@@ -611,9 +628,7 @@ function ThreadSettingsSessionProvider(
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
   const providerInstanceId = props.selectedModel?.instanceId;
   const scannedInstanceId =
-    rail === FAVORITES_SECTION_KEY || rail === MAGIC_SECTION_KEY
-      ? providerInstanceId
-      : ProviderInstanceId.make(rail);
+    rail === FAVORITES_SECTION_KEY ? providerInstanceId : ProviderInstanceId.make(rail);
   const [openedAt] = useState(() => Date.now());
   const providerUsage =
     config && props.environmentId
@@ -644,13 +659,18 @@ function ThreadSettingsSessionProvider(
     isApplied,
     pressModel,
     rail,
-    selectRail: setRailChoice,
+    selectRail,
     setSearchQuery,
     toggleProvider,
     toggleFavorite,
     workspaceScan,
     providerUsage,
-    magicModels,
+    shownMagicModels,
+    holdMagicModels,
+    magicComposerEnabled: props.magicComposerEnabled ?? settings?.magicComposer.enabled === true,
+    ...(props.magicComposerAvailability
+      ? { magicComposerAvailability: props.magicComposerAvailability }
+      : {}),
     rotationNote,
   } satisfies ThreadSettingsSessionValue;
 
@@ -688,6 +708,10 @@ function useThreadSettingsSession() {
 }
 
 type ThreadSettingsCatalogItem =
+  | {
+      readonly kind: "magicStatus";
+      readonly key: "magic:status";
+    }
   | {
       readonly kind: "header";
       readonly key: string;
@@ -732,7 +756,13 @@ function ThreadSettingsModelListRow(props: {
 }) {
   const session = useThreadSettingsSession();
   const showModelInfo = use(ModelInfoContext);
+  const windowAccessibilityText = useUsageWindowAccessibilityText();
   const onPress = () => session.pressModel(props.option);
+  const limitWindow =
+    session.providerUsage
+      .get(props.option.providerDriver)
+      ?.forModel(props.option.slug, props.option.label) ?? null;
+  const limitAccessibilityText = windowAccessibilityText(limitWindow) || undefined;
 
   return (
     <ModelRow
@@ -745,6 +775,8 @@ function ThreadSettingsModelListRow(props: {
       onToggleFavorite={() => session.toggleFavorite(props.option)}
       option={props.option}
       showProvider={props.showProvider === true}
+      limitWindow={limitWindow}
+      limitAccessibilityText={limitAccessibilityText}
       selected={session.isApplied(props.option)}
     />
   );
@@ -768,10 +800,15 @@ function ThreadSettingsSubProviderListHeader(props: {
   );
 }
 
-function modelItems(models: ReadonlyArray<ModelOption>, showProvider = false) {
+function modelItems(
+  models: ReadonlyArray<ModelOption>,
+  options?: { readonly showProvider?: boolean; readonly keyPrefix?: string },
+) {
+  const showProvider = options?.showProvider === true;
+  const keyPrefix = options?.keyPrefix ?? "model";
   return models.map((option) => ({
     kind: "model" as const,
-    key: `model:${option.key}`,
+    key: `${keyPrefix}:${option.key}`,
     option,
     showProvider,
   }));
@@ -832,27 +869,32 @@ function buildThreadSettingsCatalogItems(
   const searching = session.searchQuery.trim().length > 0;
   const groups = session.providerGroups;
   const items: ThreadSettingsCatalogItem[] = [];
-  if (searching || session.rail === FAVORITES_SECTION_KEY) {
-    const models = searching
-      ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)
-      : favoriteCatalogModels(groups, session.favoriteKeys);
-    if (!searching) {
+  if (searching) {
+    const models = searchCatalogModels(groups, session.searchQuery, session.favoriteKeys);
+    items.push(...modelItems(models, { showProvider: true }));
+  } else if (session.rail === FAVORITES_SECTION_KEY) {
+    const magicModels = session.shownMagicModels;
+    const favoriteModels = favoriteCatalogModels(groups, session.favoriteKeys);
+    const strip = usageStripEntries([...magicModels, ...favoriteModels], session.providerUsage);
+    if (magicModels.length > 0) {
+      items.push({
+        kind: "header",
+        key: "header:magic",
+        magic: true,
+        ...(favoriteModels.length === 0 ? { strip } : {}),
+      });
+      items.push(...modelItems(magicModels, { keyPrefix: "magic-model", showProvider: true }));
+    } else {
+      items.push({ kind: "magicStatus", key: "magic:status" });
+    }
+    if (favoriteModels.length > 0 || magicModels.length === 0) {
       items.push({
         kind: "header",
         key: FAVORITES_SECTION_KEY,
-        strip: usageStripEntries(models, session.providerUsage),
+        strip,
       });
+      items.push(...modelItems(favoriteModels, { showProvider: true }));
     }
-    items.push(...modelItems(models, true));
-  }
-  if (!searching && session.rail === MAGIC_SECTION_KEY) {
-    items.push({
-      kind: "header",
-      key: MAGIC_SECTION_KEY,
-      magic: true,
-      strip: usageStripEntries(session.magicModels, session.providerUsage),
-    });
-    items.push(...modelItems(session.magicModels, true));
   }
   for (const group of groups) {
     if (!searching && group.providerKey !== session.rail) continue;
@@ -888,7 +930,7 @@ function buildThreadSettingsCatalogItems(
       if (text) items.push({ kind: "notice", key: `notice:${group.providerKey}`, text });
     }
   }
-  if (!items.some((item) => item.kind !== "header"))
+  if (!items.some((item) => item.kind !== "header" && item.kind !== "magicStatus"))
     return [...items, { kind: "empty", key: "empty" }];
   return items;
 }
@@ -1019,16 +1061,6 @@ function ModelRail() {
   const gt = useGT();
   const session = useThreadSettingsSession();
   const choices = [
-    ...(session.magicModels.length > 0
-      ? [
-          {
-            key: MAGIC_SECTION_KEY,
-            label: gt`Magic Composer`,
-            model: undefined,
-            symbol: "wand.and.stars" as const,
-          },
-        ]
-      : []),
     {
       key: FAVORITES_SECTION_KEY,
       label: gt({ context: "section heading for favorite models" })`Favorites`,
@@ -1195,9 +1227,44 @@ function ThreadSettingsMainContent(props: {
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
+    if (item.kind === "magicStatus") {
+      return (
+        <View className="mx-[10px] mb-[6px] mt-[2px] rounded-xl bg-grouped-card px-3 py-2.5">
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView
+              name="wand.and.stars"
+              size={13}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+            <Text className="text-xs font-t3-semibold text-foreground">
+              {session.magicComposerEnabled ? gt`Magic Composer is on` : gt`Magic Composer is off`}
+            </Text>
+          </View>
+          <Text className="mt-1 text-xs text-foreground-muted">
+            {session.magicComposerEnabled && session.magicComposerAvailability === "attachments"
+              ? gt`Remove attachments to get suggestions`
+              : session.magicComposerEnabled && session.magicComposerAvailability === "permission"
+                ? gt`Suggestions are unavailable for this connection`
+                : gt`No model suggestions are available right now`}
+          </Text>
+        </View>
+      );
+    }
     if (item.kind === "header") {
       const model = item.group?.models[0];
-      const [firstWindow, ...moreWindows] = item.usage?.windows ?? [];
+      if (item.group && item.usage) {
+        return (
+          <View className="px-[12px] pt-[4px] pb-[6px]">
+            <ProviderUsageHeader
+              label={item.group.providerLabel}
+              driver={model?.providerDriver ?? item.usage.driver}
+              iconUrl={model?.providerIconUrl}
+              usage={item.usage}
+            />
+          </View>
+        );
+      }
       return (
         <View accessibilityRole="header" className="px-[14px] pt-[5px] pb-[6px]">
           <View className="flex-row items-center gap-[6px]">
@@ -1224,27 +1291,10 @@ function ThreadSettingsMainContent(props: {
                   ? gt`Magic Composer`
                   : gt({ context: "section heading for favorite models" })`Favorites`)}
             </Text>
-            {item.usage && firstWindow ? (
-              <UsageMeter
-                window={firstWindow}
-                driver={item.usage.driver}
-                accentColor={item.usage.accentColor}
-              />
-            ) : null}
           </View>
-          {item.usage
-            ? moreWindows.map((window) => (
-                <UsageWindowLine
-                  key={window.key}
-                  window={window}
-                  usage={item.usage!}
-                  trailingInset={false}
-                />
-              ))
-            : null}
           {item.strip?.length ? (
-            <View className="pt-0.5">
-              <UsageStrip entries={item.strip} trailingInset={false} />
+            <View className="pt-2">
+              <UsageStrip entries={item.strip} />
             </View>
           ) : null}
         </View>
@@ -1313,9 +1363,16 @@ function ThreadSettingsMainContent(props: {
               data={listItems}
               estimatedItemSize={50}
               extraData={animationsReady}
-              getItemType={(item) =>
-                item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
-              }
+              getItemType={(item) => {
+                if (item.kind !== "model") return item.kind;
+                const hasLimit =
+                  session.providerUsage
+                    .get(item.option.providerDriver)
+                    ?.forModel(item.option.slug, item.option.label) != null;
+                if (hasLimit)
+                  return item.showProvider ? "favoriteModelWithLimit" : "modelWithLimit";
+                return item.showProvider ? "favoriteModel" : "model";
+              }}
               itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
               keyExtractor={(item) => item.key}
               keyboardDismissMode="on-drag"
@@ -1328,6 +1385,7 @@ function ThreadSettingsMainContent(props: {
                 ) : undefined
               }
               onLoad={() => setListLoaded(true)}
+              onTouchStart={session.holdMagicModels}
               renderItem={renderCatalogItem}
               showImmediately
               showsVerticalScrollIndicator={false}
@@ -1412,6 +1470,44 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
   );
 }
 
+type ExistingThreadMagicRankingInput = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly draftKey: string;
+  readonly text: string;
+  readonly hasAttachments: boolean;
+  readonly wandOverride?: boolean;
+  readonly settings: ServerSettings | undefined;
+};
+
+function ExistingThreadSettingsPicker(
+  props: Omit<
+    ThreadSettingsSessionProps,
+    "magicRecommendations" | "magicComposerEnabled" | "magicComposerAvailability"
+  > & {
+    readonly onClose: () => void;
+    readonly magicRankingInput: ExistingThreadMagicRankingInput;
+  },
+) {
+  const { magicRankingInput, ...pickerProps } = props;
+  const ranking = useExistingThreadMagicRanking(magicRankingInput);
+  const magicComposerEnabled =
+    magicRankingInput.wandOverride ?? magicRankingInput.settings?.magicComposer.enabled === true;
+  const magicComposerAvailability = magicRankingInput.hasAttachments
+    ? "attachments"
+    : ranking.canAssess
+      ? "ready"
+      : "permission";
+  return (
+    <ThreadSettingsPickerScreen
+      {...pickerProps}
+      magicRecommendations={ranking.recommendations}
+      magicComposerEnabled={magicComposerEnabled}
+      magicComposerAvailability={magicComposerAvailability}
+    />
+  );
+}
+
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
@@ -1430,13 +1526,10 @@ export function ExistingThreadSettingsRouteScreen({
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
-  const prompt = useComposerDraft(draftKey).text;
-  const magicRecommendations = useExistingThreadMagicRanking({
-    environmentId: route.params.environmentId,
-    threadId: route.params.threadId,
-    text: prompt,
-    settings: selectedEnvironmentRuntime?.serverConfig?.settings,
-  });
+  const composerDraft = useComposerDraft(draftKey);
+  const prompt = composerDraft.text;
+  const settings = selectedEnvironmentRuntime?.serverConfig?.settings;
+  const wandOverride = route.params.draftKey === draftKey ? route.params.wandOverride : undefined;
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1463,8 +1556,18 @@ export function ExistingThreadSettingsRouteScreen({
     selectThreadModel(route.params, selection, m);
 
   return (
-    <ThreadSettingsPickerScreen
+    <ExistingThreadSettingsPicker
+      // A pick staged for a queued edit that has since ended must not land on the thread's draft.
       key={draftKey}
+      magicRankingInput={{
+        environmentId: route.params.environmentId,
+        threadId: route.params.threadId,
+        draftKey,
+        text: prompt,
+        hasAttachments: composerDraft.attachments.length > 0,
+        ...(wandOverride !== undefined ? { wandOverride } : {}),
+        settings,
+      }}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
@@ -1486,7 +1589,6 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
-      magicRecommendations={magicRecommendations}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1511,6 +1613,8 @@ export function NewTaskThreadSettingsRouteScreen() {
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
       magicRecommendations={flow.magicRecommendations}
+      magicComposerEnabled={flow.magicComposerEnabled}
+      magicComposerAvailability={flow.magicComposerAvailability}
       onClose={() => navigation.goBack()}
     />
   );

@@ -94,7 +94,9 @@ module.exports = function withT3PlusAndroidControl(config) {
       marker: "useLegacyPackaging = true // T3+ QNN",
       find: /useLegacyPackaging enableLegacyPackaging\.toBoolean\(\)/,
       replace: `useLegacyPackaging = true // T3+ QNN
-            excludes += ["**/libQnnGpu*.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7[035]*.so"]`,
+            excludes += ["**/libQnnGpu*.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7[035]*.so"]
+            keepDebugSymbols += ["**/libQnnHtpV*Skel.so", "**/libQnnHtpV*.so"]
+            pickFirsts += ["**/libonnxruntime.so"]`,
       what: "extract the T3+ voice timeline DSP libraries",
     });
     mod.modResults.contents = contents;
@@ -153,6 +155,28 @@ module.exports = function withT3PlusAndroidControl(config) {
       if (!/onNewIntent[\s\S]*?BbBridgeCoordinator\.handleEntryIntent/.test(contents)) {
         throw new Error(
           "withT3PlusAndroidControl: could not route MainActivity.onNewIntent entry intents",
+        );
+      }
+    }
+    if (!/override fun onUserInteraction\s*\(/.test(contents)) {
+      const lastBrace = contents.lastIndexOf("}");
+      if (lastBrace === -1)
+        throw new Error("withT3PlusAndroidControl: MainActivity has no class body");
+      contents = [
+        contents.slice(0, lastBrace),
+        "\n  override fun onUserInteraction() {\n    super.onUserInteraction()\n    BbBridgeCoordinator.recordUserInteraction()\n  }\n",
+        contents.slice(lastBrace),
+      ].join("");
+    } else if (
+      !/onUserInteraction[\s\S]*?BbBridgeCoordinator\.recordUserInteraction/.test(contents)
+    ) {
+      contents = contents.replace(
+        /(super\.onUserInteraction\(\)[^\n]*\n)/,
+        "$1    BbBridgeCoordinator.recordUserInteraction()\n",
+      );
+      if (!/onUserInteraction[\s\S]*?BbBridgeCoordinator\.recordUserInteraction/.test(contents)) {
+        throw new Error(
+          "withT3PlusAndroidControl: could not route MainActivity.onUserInteraction taps",
         );
       }
     }

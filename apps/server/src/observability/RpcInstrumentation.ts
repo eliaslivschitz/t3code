@@ -208,7 +208,11 @@ const RPC_AGGREGATES = {
   [WS_METHODS.topGitLinkThreads]: "pull-requests",
   [WS_METHODS.topGitUnlinkThreads]: "pull-requests",
   [WS_METHODS.magicComposerAssess]: "orchestration",
-  [WS_METHODS.magicComposerImportBb]: "settings",
+  [WS_METHODS.magicComposerDeliver]: "orchestration",
+  [WS_METHODS.magicComposerCandidate]: "orchestration",
+  [WS_METHODS.magicComposerPrepareNew]: "orchestration",
+  [WS_METHODS.magicComposerBacktest]: "settings",
+  [WS_METHODS.magicComposerHistory]: "settings",
   [WS_METHODS.issuesList]: "issues",
   [WS_METHODS.issuesSummaries]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
@@ -352,6 +356,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadPageState]: "thread-page",
   [WS_METHODS.threadPageInteract]: "thread-page",
   [WS_METHODS.threadPageFlush]: "thread-page",
+  [WS_METHODS.lifecycleHooksListRuns]: "lifecycle-hooks",
+  [WS_METHODS.lifecycleHooksCancelRun]: "lifecycle-hooks",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

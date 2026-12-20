@@ -17,6 +17,7 @@ import {
   type ProjectId,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import * as Result from "effect/Result";
 import { useNavigation } from "@react-navigation/native";
 import { mSource as m, useGT, useMessages } from "gt-react-native";
@@ -259,20 +260,33 @@ function ProjectSettingsLink({
   );
 }
 
+export type ProjectTopicActions = {
+  readonly canOrganize: boolean;
+  readonly organizing: boolean;
+  readonly onOrganize: () => void;
+  readonly canExpandAll: boolean;
+  readonly canCollapseAll: boolean;
+  readonly onExpandAll: () => void;
+  readonly onCollapseAll: () => void;
+};
+
 export function ProjectSettingsSheet({
   environmentId,
   projectId,
   open,
   onClose,
   usage,
+  topics,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly usage?: { readonly enabled: boolean; readonly onToggle: () => void };
+  readonly topics?: ProjectTopicActions;
 }) {
   const gt = useGT();
+  const labels = projectDashboardLabels(useMessages());
   const [pending, setPending] = useState(false);
   if (!open) return null;
   return (
@@ -289,6 +303,27 @@ export function ProjectSettingsSheet({
               description={gt`Hidden by default`}
               value={usage.enabled}
               onValueChange={() => usage.onToggle()}
+            />
+          </ListSection>
+        ) : null}
+        {topics ? (
+          <ListSection>
+            {topics.canOrganize ? (
+              <ListActionRow
+                label={topics.organizing ? labels.organizingTopics : labels.organizeTopics}
+                loading={topics.organizing}
+                onPress={topics.onOrganize}
+              />
+            ) : null}
+            <ListActionRow
+              label={labels.expandAllTopics}
+              disabled={!topics.canExpandAll}
+              onPress={topics.onExpandAll}
+            />
+            <ListActionRow
+              label={labels.collapseAllTopics}
+              disabled={!topics.canCollapseAll}
+              onPress={topics.onCollapseAll}
             />
           </ListSection>
         ) : null}

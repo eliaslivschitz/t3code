@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  isMagicAssessAnswer,
   magicModelRecommendations,
   magicRotationCacheKey,
 } from "@t3tools/client-runtime/state/magic-composer";
@@ -30,12 +29,14 @@ export interface MagicRankingSource {
   readonly composerTarget: ComposerThreadTarget;
   /** A server thread asks Magic Composer when the picker opens; a draft reuses its live-fill answer. */
   readonly threadId: ThreadId | null;
+  readonly enabled: boolean;
+  readonly dryRun: boolean;
 }
 
 const REMEMBERED_RESULTS = 16;
 
 const useMagicAssessResults = create<{
-  readonly results: ReadonlyMap<string, MagicComposerAssessResult>;
+  readonly results: ReadonlyMap<string, ReturnType<typeof magicModelRecommendations>>;
 }>(() => ({ results: new Map() }));
 const pendingKeys = new Set<string>();
 
@@ -54,11 +55,11 @@ function resultKey(
 }
 
 function remember(key: string, result: MagicComposerAssessResult) {
-  if (!isMagicAssessAnswer(result)) return;
+  const recommendations = magicModelRecommendations(result);
   useMagicAssessResults.setState(({ results }) => {
     const next = new Map(results);
     next.delete(key);
-    next.set(key, result);
+    next.set(key, recommendations);
     for (const oldest of next.keys()) {
       if (next.size <= REMEMBERED_RESULTS) break;
       next.delete(oldest);
@@ -67,7 +68,7 @@ function remember(key: string, result: MagicComposerAssessResult) {
   });
 }
 
-/** Keeps an assess answer for its exact prompt, so the picker and send never ask twice. */
+/** Keeps only model recommendations for the exact prompt while its picker is open. */
 export function rememberMagicAssessResult(
   environmentId: EnvironmentId,
   target: ComposerThreadTarget,
@@ -76,17 +77,6 @@ export function rememberMagicAssessResult(
   result: MagicComposerAssessResult,
 ) {
   remember(resultKey(environmentId, target, text, settings), result);
-}
-
-export function readMagicAssessResult(
-  environmentId: EnvironmentId,
-  target: ComposerThreadTarget,
-  text: string,
-  settings: ServerSettings | null | undefined,
-): MagicComposerAssessResult | undefined {
-  return useMagicAssessResults
-    .getState()
-    .results.get(resultKey(environmentId, target, text, settings));
 }
 
 const noSettingsAtom = Atom.make<ServerSettings | null>(null);
@@ -113,11 +103,7 @@ export function useMagicModelRecommendations(source: MagicRankingSource | undefi
   );
   const runAssess = useAtomCommand(magicComposerEnvironment.assess, { reportFailure: false });
   const threadId = source?.threadId ?? null;
-  // A draft's ranking comes from live fill, which runs only while new-thread assist is on.
-  const enabled =
-    threadId !== null
-      ? settings?.magicComposer.enabled === true
-      : settings?.magicComposer.newThreadEnabled === true;
+  const enabled = source?.enabled === true;
   const shouldAssess =
     source !== undefined &&
     threadId !== null &&
@@ -131,7 +117,11 @@ export function useMagicModelRecommendations(source: MagicRankingSource | undefi
     pendingKeys.add(requestKey);
     void runAssess({
       environmentId: source.environmentId,
-      input: { text, target: { kind: "existing", threadId } },
+      input: {
+        text,
+        target: { kind: "existing", threadId },
+        ...(source.dryRun ? { dryRun: true } : {}),
+      },
     }).then((outcome) => {
       pendingKeys.delete(requestKey);
       // Kept under the prompt it answers, so a reply for older text never ranks the current one.
@@ -143,5 +133,5 @@ export function useMagicModelRecommendations(source: MagicRankingSource | undefi
     if (shouldAssess && key !== null) assess(key);
   }, [shouldAssess, key]);
 
-  return enabled && canAssess ? magicModelRecommendations(result) : [];
+  return enabled && canAssess ? (result ?? []) : [];
 }

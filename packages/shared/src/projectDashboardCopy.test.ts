@@ -32,6 +32,13 @@ it("counts in whole messages so each language can pluralize", () => {
   expect(counts.needsYou(1)).toBe("1 needs you");
   expect(counts.needsYou(2)).toBe("2 need you");
   expect(counts.unread(1)).toBe("1 unread message");
+  expect(counts.worktrees(1)).toBe("1 worktree");
+  expect(counts.worktrees(2)).toBe("2 worktrees");
+  expect(counts.tasksWaiting(1)).toBe("1 task waiting on you");
+  expect(counts.tasksWaiting(3)).toBe("3 tasks waiting on you");
+  expect(counts.watchdogsOn(1)).toBe("1 schedule active");
+  expect(counts.watchdogsOn(2)).toBe("2 schedules active");
+  expect(counts.openCount(4)).toBe("4 open");
 });
 
 it("isolates user text inside a filled accessible name", () => {

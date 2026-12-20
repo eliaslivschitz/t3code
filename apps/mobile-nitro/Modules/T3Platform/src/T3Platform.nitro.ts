@@ -190,6 +190,9 @@ export declare class T3Platform extends HybridObject {
   /** A notification whose `deepLink` is this path is not shown while the app is in front. */
   setForegroundSuppressedDeepLink(deepLink: string | undefined): void;
 
+  /** Sets the app icon badge count on iOS (no-op on Android, where active notifications drive badges). */
+  setNotificationBadgeCount(count: number): void;
+
   /**
    * Streams accelerometer samples in g (gravity included) at ~20 Hz while set; stops the sensor
    * immediately when cleared (`undefined`). Used for shake detection in DevicePreview.

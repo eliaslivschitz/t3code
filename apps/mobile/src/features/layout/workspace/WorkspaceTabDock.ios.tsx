@@ -1,4 +1,4 @@
-import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
+import { WORKSPACE_DOCK_TABS, selectedWorkspaceDockTab } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
 import { useNavigation } from "@react-navigation/native";
 import { useRef } from "react";
@@ -14,7 +14,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
 import { useDeviceType } from "../../../native/native-layout-metrics";
-import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
@@ -56,14 +55,11 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const { width: windowWidth } = useWindowDimensions();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
+  const tabs = WORKSPACE_DOCK_TABS;
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
   const compose = useWorkspaceCompose();
   const barHostRef = useRef<ViewInstance>(null);
-  const appsMenu = useWorkspaceAppsMenuAnchor();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
   const compact = useFloatingWorkspaceTabs();
   // A split view keeps compose in its sidebar, beside the tabs, and never in the detail column.
@@ -78,14 +74,12 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         : layout.usesSplitView
           ? nativeSidebarColumnWidth(layout)
           : windowWidth;
-  if (!tabs.includes("apps") && appsMenu.anchor !== null) {
-    appsMenu.close();
-  }
-  const resolvedSelectedTab = selectedNavigationTab(
-    order,
+  const appsMenu = useWorkspaceAppsMenuAnchor(
+    `${props.placement}:${width ?? "auto"}:${compact}:${onCompose !== undefined}`,
+  );
+  const resolvedSelectedTab = selectedWorkspaceDockTab(
     workspace.state.selectedTab,
     workspace.settingsOpen,
-    hidden,
   );
   const handleSelectApp = (app: WorkspaceAppId) => {
     if (isWorkspaceRouteApp(app)) {
@@ -101,7 +95,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
     }
     barHostRef.current?.measureInWindow((x, y, hostWidth, hostHeight) => {
       if (hostWidth <= 0 || hostHeight <= 0) return;
-      const trailingCompose = onCompose !== undefined ? (compact ? 64 : 76) : 0;
+      const trailingCompose = onCompose !== undefined ? (compact ? 64 : 74) : 0;
       const barWidth = Math.max(0, hostWidth - trailingCompose);
       const barX = I18nManager.isRTL ? x + trailingCompose : x;
       const barY = Math.max(0, y + hostHeight - insets.bottom - IOS_TAB_BAR_HEIGHT);
@@ -146,9 +140,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         <NativeSidebarTabBar
           key={tabBarKey}
           tabs={tabs}
-          selectedTab={
-            appsMenu.anchor !== null && tabs.includes("apps") ? "apps" : resolvedSelectedTab
-          }
+          selectedTab={appsMenu.anchor !== null ? "apps" : resolvedSelectedTab}
           selectedColor={colors["--color-primary"]}
           appearance={colorScheme}
           showsCompose={onCompose !== undefined}

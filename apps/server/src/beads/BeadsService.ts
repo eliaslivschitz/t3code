@@ -21,8 +21,9 @@ import {
   type BeadsThreadIssue,
   DEFAULT_BEADS_SETTINGS,
   MessageId,
+  ThreadId,
+  TrimmedNonEmptyString,
   type ProjectId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -34,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -49,6 +51,8 @@ import {
 const START_TIMEOUT_MS = 30_000;
 const START_POLL_MS = 250;
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAGIC_COMPOSER_TITLE_MAX = 120;
+const MAGIC_COMPOSER_METADATA_KEY = "t3_magic_composer";
 const INIT_TIMEOUT_MS = 120_000;
 const DOLT_STOP_TIMEOUT_MS = 15_000;
 /** A failed start is retried on the next request after this long, not on every request. */
@@ -63,6 +67,7 @@ const IN_PROGRESS_COUNT_LIMIT = 100;
 const THREAD_ISSUE_LIMIT = 30;
 const THREAD_CLOSED_SHOWN = 5;
 const THREAD_STATUSES = ["open", "in_progress", "blocked", "deferred", "closed"];
+const isComposerIssueId = Schema.is(TrimmedNonEmptyString.check(Schema.isMaxLength(128)));
 const TASK_OPEN_STATUSES = ["open", "in_progress", "blocked", "deferred"];
 const TASK_OPEN_LIMIT = 200;
 /** The most recently closed beads the tasks view shows, linked to a branch or not. */
@@ -81,7 +86,21 @@ export interface BeadsHttpRequest {
   readonly path: string;
   readonly query?: Readonly<Record<string, BeadsQueryValue>>;
   readonly body?: unknown;
+  /** Internal hint for a bare beads_create; explicit requests keep their normal semantics. */
+  readonly dedupeMessageCreate?: boolean;
 }
+
+export interface BeadsMagicComposerTaskInput {
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly title: string;
+}
+
+export type BeadsMagicComposerTaskResult =
+  | { readonly status: "created"; readonly issueId: string }
+  | { readonly status: "not-created" }
+  | { readonly status: "uncertain" };
 
 type ServeState = "starting" | "running" | "failed" | "stopped";
 
@@ -508,6 +527,7 @@ const lookupPlan = (ids: ReadonlyArray<string>) => {
 };
 
 const isBeadsError = Schema.is(BeadsError);
+const isThreadId = Schema.is(ThreadId);
 
 interface Project {
   readonly projectId: ProjectId;
@@ -542,6 +562,10 @@ export class BeadsService extends Context.Service<
      * server-mode database. Starts nothing.
      */
     readonly canServe: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** Creates or finds one approved Magic Composer task without starting unavailable Beads. */
+    readonly createMagicComposerTask?: (
+      input: BeadsMagicComposerTaskInput,
+    ) => Effect.Effect<BeadsMagicComposerTaskResult>;
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
@@ -579,6 +603,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
   const projects = yield* ProjectStore.ProjectStoreV2;
   /** Keyed by `rootKey`, one per project in use. */
   const serves = new Map<string, Serve>();
+  const issueCreateLock = yield* Semaphore.make(1);
   /** Keyed by `rootKey`: a root's teardown still in flight. Its next start waits for it. */
   const stopping = new Map<string, Promise<void>>();
   let closing = false;
@@ -687,6 +712,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     Effect.map((settings) => settings.beads),
     Effect.orElseSucceed(() => DEFAULT_BEADS_SETTINGS),
     Effect.tap((settings) => Effect.sync(() => reconcile(settings))),
+  );
+  const magicComposerCanDeduplicate = serverSettings.getSettings.pipe(
+    Effect.map(
+      (settings) => settings.magicComposer.enabled || settings.magicComposer.newThreadEnabled,
+    ),
+    Effect.orElseSucceed(() => false),
   );
 
   const stopAll = () => Promise.all([...serves.values()].map(stopServe)).then(() => undefined);
@@ -1294,12 +1325,122 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
             }),
     });
 
-  const request = Effect.fn("BeadsService.request")(function* (
+  const rawRequest = Effect.fn("BeadsService.requestRaw")(function* (
     projectId: ProjectId,
     httpRequest: BeadsHttpRequest,
   ) {
     const target = yield* targetOf(projectId);
     return yield* send(target, () => guardedCall(target, httpRequest));
+  });
+
+  const messageReferenceOf = (httpRequest: BeadsHttpRequest) => {
+    if (httpRequest.method !== "POST" || httpRequest.path !== "/issues") return undefined;
+    const metadata = asRecord(asRecord(httpRequest.body)?.metadata);
+    const threadId = metadata?.[BEADS_THREAD_KEY];
+    const messageId = metadata?.[BEADS_MESSAGE_KEY];
+    return isThreadId(threadId) && isMessageId(messageId) ? { threadId, messageId } : undefined;
+  };
+
+  const queryMessageIssues = (projectId: ProjectId, threadId: ThreadId, messageId: MessageId) =>
+    rawRequest(projectId, {
+      method: "GET",
+      path: "/issues",
+      query: {
+        metadata_field: [`${BEADS_THREAD_KEY}=${threadId}`, `${BEADS_MESSAGE_KEY}=${messageId}`],
+        status: THREAD_STATUSES,
+        limit: 30,
+      },
+    });
+
+  const exactMessageIssues = (page: unknown, threadId: ThreadId, messageId: MessageId) =>
+    (() => {
+      const response = asRecord(page);
+      if (response?.has_more !== false || !Array.isArray(response.items)) return undefined;
+      const exact: Array<Record<string, unknown>> = [];
+      for (const item of response.items) {
+        const record = asRecord(item);
+        const metadata = asRecord(record?.metadata);
+        if (record === null || metadata === null) return undefined;
+        if (metadata[BEADS_THREAD_KEY] === threadId && metadata[BEADS_MESSAGE_KEY] === messageId) {
+          if (!isComposerIssueId(record.id)) return undefined;
+          exact.push(record);
+        }
+      }
+      return exact;
+    })();
+
+  const request = Effect.fn("BeadsService.request")(function* (
+    projectId: ProjectId,
+    httpRequest: BeadsHttpRequest,
+  ) {
+    const message = messageReferenceOf(httpRequest);
+    if (message === undefined || httpRequest.dedupeMessageCreate !== true) {
+      return yield* rawRequest(projectId, httpRequest);
+    }
+    const composerEnabled = yield* magicComposerCanDeduplicate;
+    if (!composerEnabled || !(yield* canServe(projectId))) {
+      return yield* rawRequest(projectId, httpRequest);
+    }
+    return yield* issueCreateLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!(yield* magicComposerCanDeduplicate) || !(yield* canServe(projectId))) {
+          return yield* rawRequest(projectId, httpRequest);
+        }
+        const page = yield* queryMessageIssues(projectId, message.threadId, message.messageId);
+        const existing = exactMessageIssues(page, message.threadId, message.messageId);
+        if (existing === undefined || existing.length > 1) {
+          return yield* new BeadsError({
+            message:
+              "Could not safely verify an existing Beads task for this message; no task was created.",
+          });
+        }
+        return existing[0] ?? (yield* rawRequest(projectId, httpRequest));
+      }),
+    );
+  });
+
+  const createMagicComposerTask = Effect.fn("BeadsService.createMagicComposerTask")(function* (
+    input: BeadsMagicComposerTaskInput,
+  ): Effect.fn.Return<BeadsMagicComposerTaskResult> {
+    if (!(yield* canServe(input.projectId))) return { status: "not-created" };
+    const title = input.title.trim().slice(0, MAGIC_COMPOSER_TITLE_MAX);
+    if (title === "") return { status: "uncertain" };
+    const outcome = yield* Effect.exit(
+      issueCreateLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (!(yield* canServe(input.projectId))) return { status: "not-created" } as const;
+          const page = yield* queryMessageIssues(input.projectId, input.threadId, input.messageId);
+          const existing = exactMessageIssues(page, input.threadId, input.messageId);
+          if (existing === undefined || existing.length > 1)
+            return { status: "uncertain" } as const;
+          const existingId = asRecord(existing[0])?.id;
+          if (isComposerIssueId(existingId)) {
+            return { status: "created", issueId: existingId } as const;
+          }
+          if (existing.length > 0) return { status: "uncertain" } as const;
+          const created = yield* rawRequest(input.projectId, {
+            method: "POST",
+            path: "/issues",
+            body: {
+              actor: "t3",
+              title,
+              issue_type: "task",
+              priority: 2,
+              metadata: {
+                [BEADS_THREAD_KEY]: input.threadId,
+                [BEADS_MESSAGE_KEY]: input.messageId,
+                [MAGIC_COMPOSER_METADATA_KEY]: "created",
+              },
+            },
+          });
+          const issueId = asRecord(created)?.id;
+          return isComposerIssueId(issueId)
+            ? ({ status: "created", issueId } as const)
+            : ({ status: "uncertain" } as const);
+        }),
+      ),
+    );
+    return outcome._tag === "Success" ? outcome.value : { status: "uncertain" };
   });
 
   const ownerAction = Effect.fn("BeadsService.ownerAction")(function* (
@@ -1379,6 +1520,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     dolt,
     projectStatus,
     canServe,
+    createMagicComposerTask,
     initialize,
     restart,
     projectTasks,

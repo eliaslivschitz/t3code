@@ -1,9 +1,5 @@
-import { useGT, useMessages } from "gt-react-native";
-import {
-  WORKSPACE_TAB_LABELS,
-  NAVIGATION_TAB_ICONS,
-  useEnabledNavigationTabs,
-} from "./navigation-tabs";
+import { useMessages } from "gt-react-native";
+import { WORKSPACE_TAB_LABELS, NAVIGATION_TAB_ICONS } from "./navigation-tabs";
 import {
   useEffect,
   useLayoutEffect,
@@ -20,13 +16,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import type { NavigationTab } from "./navigation-tab-order";
-import {
-  NATIVE_WORKSPACE_TAB_SLOTS,
-  pinnedWorkspaceTabsAtom,
-  workspaceTabForNativeSlot,
-  workspaceUsesColumns,
-} from "./workspace-tabs-state";
+import { WORKSPACE_DOCK_TABS, type NavigationTab } from "./navigation-tab-order";
+import { pinnedWorkspaceTabsAtom, workspaceUsesColumns } from "./workspace-tabs-state";
 import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
@@ -49,10 +40,7 @@ import {
 } from "./workspace-apps-menu";
 
 const IOS_TAB_BAR_HEIGHT = 49;
-
-const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
-const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
-const ISSUE_ICON = require("../../../../assets/icons/issue.png");
+const NATIVE_DOCK_SLOTS = ["first", "settings"] as const;
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
@@ -172,15 +160,11 @@ export function WorkspaceNativeTabs(props: {
   /** The sidebar column draws the tabs itself, so they leave with it. */
   readonly tabsInSidebarColumn?: boolean;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const workspace = useWorkspaceTabs()!;
-  const order = useEnabledNavigationTabs();
-  const primaryTabs = order.slice(0, 4);
-  const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
   const appsMenu = useWorkspaceAppsMenuAnchor();
   const [provenance, setProvenance] = useState(0);
@@ -197,9 +181,8 @@ export function WorkspaceNativeTabs(props: {
     !panes.primarySidebarVisible;
   const { colors } = useControlTheme();
   const selectedTab = workspace.state.selectedTab;
-  const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
-    selectedSlot === -1 ? "settings" : NATIVE_WORKSPACE_TAB_SLOTS[selectedSlot]!;
+    !workspace.settingsOpen && selectedTab === "threads" ? "first" : "settings";
   // A slot renders its body the first time it's selected. Until it has, UIKit keeps the last
   // tab's snapshot over it, so the switch never shows a half-built tab.
   const [mountedSlots, setMountedSlots] = useState<ReadonlySet<string>>(() => new Set());
@@ -228,9 +211,6 @@ export function WorkspaceNativeTabs(props: {
     const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
     return () => cancelIdleCallback(handle);
   }, [prewarmReady, prewarm]);
-  if (!primaryTabs.includes("apps") && appsMenu.anchor !== null) {
-    appsMenu.close();
-  }
   const handleSelectApp = (app: WorkspaceAppId) => {
     if (isWorkspaceRouteApp(app)) {
       navigation.navigate(workspaceAppRoute(app));
@@ -258,8 +238,7 @@ export function WorkspaceNativeTabs(props: {
           onTabSelected={({ nativeEvent }: NativeSyntheticEvent<TabSelectedEvent>) => {
             setProvenance(nativeEvent.provenance);
             if (nativeEvent.actionOrigin === "programmaticJs") return;
-            const tab = workspaceTabForNativeSlot(primaryTabs, nativeEvent.selectedScreenKey);
-            if (tab === "apps") {
+            if (nativeEvent.selectedScreenKey === "settings") {
               if (appsMenu.anchor !== null) {
                 appsMenu.close();
                 return;
@@ -273,7 +252,7 @@ export function WorkspaceNativeTabs(props: {
                     height: IOS_TAB_BAR_HEIGHT,
                   },
                   mode: "bar",
-                  tabs: [...primaryTabs, "settings"],
+                  tabs: WORKSPACE_DOCK_TABS,
                   tab: "apps",
                   isRTL: I18nManager.isRTL,
                 }),
@@ -282,44 +261,35 @@ export function WorkspaceNativeTabs(props: {
               return;
             }
             if (appsMenu.anchor !== null) appsMenu.close();
-            if (tab) selectTab(tab);
+            selectTab("threads");
           }}
         >
-          {NATIVE_WORKSPACE_TAB_SLOTS.map((slot, index) => {
-            const settings = slot === "settings";
-            const tab = settings ? (overflow ?? selectedTab) : primaryTabs[index];
-            if (!tab) return null;
+          {NATIVE_DOCK_SLOTS.map((slot) => {
+            const appsSlot = slot === "settings";
+            const tab: NavigationTab = appsSlot
+              ? selectedTab === "threads"
+                ? "whatsapp"
+                : selectedTab
+              : "threads";
             return (
               <Tabs.Screen
-                // Stable slot controllers keep UIKit's stacks attached when a section moves into Settings.
+                // Stable slot controllers keep UIKit's stacks attached across destination switches.
                 key={slot}
                 screenKey={slot}
                 title=""
                 tabBarItemAccessibilityLabel={
-                  settings ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])
+                  appsSlot ? m(WORKSPACE_TAB_LABELS.apps) : m(WORKSPACE_TAB_LABELS.threads)
                 }
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
-                  icon: settings
-                    ? { type: "sfSymbol", name: "gearshape" }
-                    : tab === "pullRequests"
-                      ? {
-                          type: "imageSource",
-                          imageSource: PULL_REQUEST_ICON,
-                          renderingMode: "template",
-                        }
-                      : tab === "issues" || tab === "whatsapp"
-                        ? {
-                            type: "imageSource",
-                            imageSource: tab === "whatsapp" ? WHATSAPP_ICON : ISSUE_ICON,
-                            renderingMode: "template",
-                          }
-                        : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
-                  selectedIcon:
-                    !settings && tab === "threads"
-                      ? { type: "sfSymbol", name: "text.bubble.fill" }
-                      : undefined,
+                  icon: {
+                    type: "sfSymbol",
+                    name: appsSlot ? NAVIGATION_TAB_ICONS.apps : NAVIGATION_TAB_ICONS.threads,
+                  },
+                  selectedIcon: !appsSlot
+                    ? { type: "sfSymbol", name: "text.bubble.fill" }
+                    : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >
@@ -329,7 +299,7 @@ export function WorkspaceNativeTabs(props: {
                   prewarm={prewarm}
                   setMountedSlots={setMountedSlots}
                   setPrewarmRequests={setPrewarmRequests}
-                  active={settings ? selectedSlot === -1 : selectedSlot === index}
+                  active={selectedScreenKey === slot}
                 >
                   {props.children}
                 </RetainedWorkspaceTab>

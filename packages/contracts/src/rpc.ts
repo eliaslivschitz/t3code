@@ -10,8 +10,17 @@ import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   MagicComposerAssessInput,
   MagicComposerAssessResult,
-  MagicComposerImportBbResult,
+  MagicComposerBacktestResult,
+  MagicComposerBacktestWsInput,
+  MagicComposerCandidateInput,
+  MagicComposerCandidateResult,
+  MagicComposerDeliverInput,
+  MagicComposerDeliverResult,
+  MagicComposerHistoryInput,
+  MagicComposerHistoryResult,
   MagicComposerOperationError,
+  MagicComposerPrepareNewInput,
+  MagicComposerPrepareNewResult,
 } from "./magicComposer.ts";
 import {
   AgentMcpServers,
@@ -250,6 +259,13 @@ import {
   BeadsStatus,
   BeadsTasksInput,
 } from "./beads.ts";
+import {
+  LifecycleHooksCancelRunInput,
+  LifecycleHooksCancelRunResult,
+  LifecycleHooksError,
+  LifecycleHooksListRunsInput,
+  LifecycleHooksListRunsResult,
+} from "./lifecycleHooks.ts";
 import {
   StallWatchdogError,
   StallWatchdogHistoryInput,
@@ -837,6 +853,8 @@ export const WS_METHODS = {
   whatsappGatewayPairingQr: "whatsapp.gatewayPairingQr",
   whatsappGatewayPairingCode: "whatsapp.gatewayPairingCode",
   whatsappGatewayStart: "whatsapp.gatewayStart",
+  lifecycleHooksListRuns: "lifecycleHooks.listRuns",
+  lifecycleHooksCancelRun: "lifecycleHooks.cancelRun",
   whatsappGatewayDashboard: "whatsapp.gatewayDashboard",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetProjectDashboard: "server.getProjectDashboard",
@@ -914,7 +932,11 @@ export const WS_METHODS = {
   topGitUnlinkThreads: "topGit.unlinkThreads",
 
   magicComposerAssess: "magicComposer.assess",
-  magicComposerImportBb: "magicComposer.importBb",
+  magicComposerDeliver: "magicComposer.deliver",
+  magicComposerCandidate: "magicComposer.candidate",
+  magicComposerPrepareNew: "magicComposer.prepareNew",
+  magicComposerBacktest: "magicComposer.backtest",
+  magicComposerHistory: "magicComposer.history",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -1626,6 +1648,16 @@ const WsWhatsAppGatewayStartRpc = Rpc.make(WS_METHODS.whatsappGatewayStart, {
   payload: WhatsAppAccount,
   success: Schema.Void,
   error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+const WsLifecycleHooksListRunsRpc = Rpc.make(WS_METHODS.lifecycleHooksListRuns, {
+  payload: LifecycleHooksListRunsInput,
+  success: LifecycleHooksListRunsResult,
+  error: Schema.Union([EnvironmentAuthorizationError, LifecycleHooksError]),
+});
+const WsLifecycleHooksCancelRunRpc = Rpc.make(WS_METHODS.lifecycleHooksCancelRun, {
+  payload: LifecycleHooksCancelRunInput,
+  success: LifecycleHooksCancelRunResult,
+  error: Schema.Union([EnvironmentAuthorizationError, LifecycleHooksError]),
 });
 const WsWhatsAppGatewayDashboardRpc = Rpc.make(WS_METHODS.whatsappGatewayDashboard, {
   payload: WhatsAppAccount,
@@ -3372,9 +3404,33 @@ const WsMagicComposerAssessRpc = Rpc.make(WS_METHODS.magicComposerAssess, {
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsMagicComposerImportBbRpc = Rpc.make(WS_METHODS.magicComposerImportBb, {
-  payload: Schema.Struct({}),
-  success: MagicComposerImportBbResult,
+const WsMagicComposerDeliverRpc = Rpc.make(WS_METHODS.magicComposerDeliver, {
+  payload: MagicComposerDeliverInput,
+  success: MagicComposerDeliverResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerCandidateRpc = Rpc.make(WS_METHODS.magicComposerCandidate, {
+  payload: MagicComposerCandidateInput,
+  success: MagicComposerCandidateResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerPrepareNewRpc = Rpc.make(WS_METHODS.magicComposerPrepareNew, {
+  payload: MagicComposerPrepareNewInput,
+  success: MagicComposerPrepareNewResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerBacktestRpc = Rpc.make(WS_METHODS.magicComposerBacktest, {
+  payload: MagicComposerBacktestWsInput,
+  success: MagicComposerBacktestResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerHistoryRpc = Rpc.make(WS_METHODS.magicComposerHistory, {
+  payload: MagicComposerHistoryInput,
+  success: MagicComposerHistoryResult,
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
@@ -3486,6 +3542,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWhatsAppGatewayPairingQrRpc,
   WsWhatsAppGatewayPairingCodeRpc,
   WsWhatsAppGatewayStartRpc,
+  WsLifecycleHooksListRunsRpc,
+  WsLifecycleHooksCancelRunRpc,
   WsWhatsAppGatewayDashboardRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetProjectDashboardRpc,
@@ -3723,5 +3781,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsMagicComposerAssessRpc,
-  WsMagicComposerImportBbRpc,
+  WsMagicComposerDeliverRpc,
+  WsMagicComposerCandidateRpc,
+  WsMagicComposerPrepareNewRpc,
+  WsMagicComposerBacktestRpc,
+  WsMagicComposerHistoryRpc,
 ).middleware(RpcScopeAuthorization);

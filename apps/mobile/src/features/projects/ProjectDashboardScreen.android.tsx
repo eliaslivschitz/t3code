@@ -1,5 +1,10 @@
 ﻿import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+} from "@t3tools/contracts";
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import {
@@ -8,8 +13,9 @@ import {
   projectDashboardLabels,
 } from "@t3tools/shared/projectDashboardCopy";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
-import { projectOverview } from "@t3tools/project-dashboard-dom/overview";
+import type { ProjectDirectoryDensity, ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
+import { projectOverview, type ProjectPulseFilter } from "@t3tools/project-dashboard-dom/overview";
+import { threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,12 +25,13 @@ import { WebView } from "react-native-webview";
 import { useProjectWork } from "./useProjectWork";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
-import { environmentProjects } from "../../state/projects";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveProjectIconGlyph } from "../../lib/projectIcon";
 import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
 import {
@@ -33,7 +40,7 @@ import {
   useQuietThreadShells,
 } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceState } from "../../state/workspace";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -43,6 +50,17 @@ import { ProjectTopicThreadList } from "./ProjectTopicThreadList";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useT3ProjectFile } from "./useT3ProjectFile";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
+import { editDraft } from "../settings/scheduledTaskDraft";
+import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
+import {
+  embeddedProjectSettingsOpenAtom,
+  projectHeaderActions,
+  useNewProjectThread,
+  useProjectHeaderData,
+  usePublishEmbeddedProjectHeader,
+} from "./projectHeader";
+import { projectTasksSummary, sinceVisitSummary } from "./project-pulse-data";
 import {
   parseProjectPageAction,
   isProjectPageUrl,
@@ -271,6 +289,7 @@ function useDirectoryPage(
   projects: ReadonlyArray<EnvironmentProject>,
   query: string,
   sort: ProjectDirectorySort,
+  density?: ProjectDirectoryDensity,
 ): ProjectPage {
   const gt = useGT();
   const labels = projectDashboardLabels(useMessages());
@@ -305,6 +324,7 @@ function useDirectoryPage(
       labels,
       query,
       sort,
+      density,
       emptyMessage: groups.size
         ? undefined
         : state.isLoadingConnections
@@ -332,15 +352,17 @@ export function ProjectDirectoryList({
   projects,
   query,
   sort,
+  density,
   onSelect,
 }: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly query: string;
   readonly sort: ProjectDirectorySort;
+  readonly density?: ProjectDirectoryDensity;
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
-  const page = useDirectoryPage(projects, query, sort);
+  const page = useDirectoryPage(projects, query, sort, density);
   return (
     <ProjectPageBody
       title={gt`Projects`}
@@ -378,7 +400,13 @@ export function Dashboard({
   const m = useMessages();
   const locale = useLocale();
   const navigation = useNavigation();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [localSettingsOpen, setLocalSettingsOpen] = useState(false);
+  const embeddedSettingsOpen = useAtomValue(embeddedProjectSettingsOpenAtom);
+  const setEmbeddedSettingsOpen = useAtomSet(embeddedProjectSettingsOpenAtom);
+  const settingsOpen = embedded ? embeddedSettingsOpen : localSettingsOpen;
+  const setSettingsOpen = embedded ? setEmbeddedSettingsOpen : setLocalSettingsOpen;
+  const [openOnly, setOpenOnly] = useState(false);
+  const [pulseFilter, setPulseFilter] = useState<ProjectPulseFilter>(null);
   const [pulled, setPulled] = useState(false);
   const [openTopics, setOpenTopics] = useState<ReadonlySet<string>>(() => new Set());
   const [showUsage, toggleUsage] = useShowUsage();
@@ -406,6 +434,34 @@ export function Dashboard({
   );
   const t3File = useT3ProjectFile(project ?? null);
   const serverConfig = useEnvironmentServerConfig(environmentId);
+  const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
+  const lastVisitedAt = useMobileProjectVisitBaseline(projectKey);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const organizingTopics = useAtomValue(
+    projectEnvironment.organizingTopics({ environmentId, projectId }),
+  );
+  const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
+  const beadsStatus = useEnvironmentQuery(
+    connected && serverConfig?.settings.beads.enabled === true
+      ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId } })
+      : null,
+  );
+  const taskList = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const header = useProjectHeaderData({
+    environmentId,
+    projectId,
+    workspaceRoot: project?.workspaceRoot ?? null,
+    environmentLabel,
+    connected,
+    shells,
+  });
+  usePublishEmbeddedProjectHeader(
+    { environmentId, projectId, subtitle: header.subtitle },
+    embedded,
+  );
+  const newThread = useNewProjectThread(environmentId, projectId);
   // A pull's spinner holds until its refetch settles, over data or a failed first read alike.
   if (pulled && !dashboard.isPending) setPulled(false);
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
@@ -423,6 +479,21 @@ export function Dashboard({
       }),
     [presented, locale],
   );
+  const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
+  const sinceVisit = sinceVisitSummary(
+    lastVisitedAt
+      ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
+      : null,
+  );
+  const scheduledTasks = (taskList.data?.tasks ?? [])
+    .filter((task) => task.projectId === projectId)
+    .map(({ id, title, enabled }) => ({ id, title, enabled }));
+  const openScheduledTask = (taskId: string) => {
+    const task = taskList.data?.tasks.find((t) => t.projectId === projectId && t.id === taskId);
+    if (!task) return;
+    startScheduledTaskEditor({ environmentId, environmentLabel, draft: editDraft(task) });
+    navigation.dispatch(StackActions.push("SettingsScheduledTaskEdit"));
+  };
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const labels = projectDashboardLabels(m);
@@ -447,6 +518,15 @@ export function Dashboard({
         ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
         : undefined,
       projectFileInvalid: t3File.invalid,
+      repo: header.repo,
+      openPullRequests: header.openPullRequests,
+      tasksSummary: projectTasksSummary(beadsStatus.data, work.page.tasks.data),
+      scheduledTasks,
+      sinceVisit,
+      pulseFilter,
+      openOnly,
+      // Topics list their own footer below the page; the tasks view is the page alone.
+      hideFooter: work.view !== "tasks",
     },
     work: work.page,
   };
@@ -465,6 +545,15 @@ export function Dashboard({
           );
         break;
       }
+      case "open-only":
+        setOpenOnly(action.openOnly);
+        break;
+      case "pulse-filter":
+        setPulseFilter(action.filter);
+        break;
+      case "open-scheduled-task":
+        openScheduledTask(action.taskId);
+        break;
       case "open-link":
         if (isProjectLinkUrl(action.url) && links?.some((link) => link.url === action.url))
           void tryOpenExternalUrl(action.url);
@@ -496,6 +585,12 @@ export function Dashboard({
             }
           : undefined
       }
+      openOnly={openOnly}
+      onShowAll={() => setOpenOnly(false)}
+      androidRelease={presented.data.androidRelease}
+      scheduledTasks={scheduledTasks}
+      scripts={page.kind === "dashboard" ? (page.content.scripts ?? []) : []}
+      onOpenScheduledTask={openScheduledTask}
       header={<ProjectPageBody page={page} title={title} onAction={onAction} fitContent />}
     />
   );
@@ -509,12 +604,20 @@ export function Dashboard({
   const pageView = embedded ? (
     <View className="min-h-0 flex-1">{content}</View>
   ) : (
-    <SettingsScreen title={title}>
+    <SettingsScreen
+      title={title}
+      subtitle={header.subtitle}
+      actions={projectHeaderActions(labels, newThread, () => setSettingsOpen(true))}
+    >
       <View className="flex-1">{content}</View>
     </SettingsScreen>
   );
   return (
     <>
+      <MobileProjectVisitRecorder
+        projectKey={projectKey}
+        seen={liveSettled ? presented.data.threads : null}
+      />
       {pageView}
       <ProjectSettingsSheet
         environmentId={environmentId}
@@ -522,6 +625,16 @@ export function Dashboard({
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         usage={{ enabled: showUsage, onToggle: toggleUsage }}
+        topics={{
+          canOrganize: canOperate && connected && presented.data.threads.length > 0,
+          organizing: organizingTopics,
+          onOrganize: () =>
+            void organizeTopics({ environmentId, input: { projectId } }).then(dashboard.refresh),
+          canExpandAll: overview.groups.some((group) => !openTopics.has(group.key)),
+          canCollapseAll: openTopics.size > 0,
+          onExpandAll: () => setOpenTopics(new Set(overview.groups.map((group) => group.key))),
+          onCollapseAll: () => setOpenTopics(new Set()),
+        }}
       />
     </>
   );

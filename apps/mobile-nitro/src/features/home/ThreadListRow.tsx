@@ -376,6 +376,8 @@ export interface ThreadRowContext {
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly gortexSupported?: boolean;
+  readonly gortexAvailable?: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
@@ -1356,6 +1358,12 @@ function ThreadListRowView(props: ThreadRowData) {
       case "auto-settle:disabled":
         void Actions.setThreadAutoSettle(thread, false);
         return;
+      case "gortex:off":
+        void Actions.setThreadGortex(thread, false);
+        return;
+      case "gortex:on":
+        void Actions.setThreadGortex(thread, true);
+        return;
       case "move-up":
         void Actions.moveThread(thread, "up");
         return;
@@ -2052,6 +2060,30 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const gortex: RowMenuAction[] = context.gortexSupported
+    ? [
+        {
+          id: "gortex",
+          title: m(msg("Gortex code map")),
+          image: "map",
+          subactions: [
+            {
+              id: "gortex:off",
+              title: m(msg({ context: "gortex code map disabled" })`Off`),
+              on: thread.gortexEnabled !== true,
+            },
+            {
+              id: "gortex:on",
+              title: m(msg({ context: "gortex code map enabled" })`On`),
+              on: thread.gortexEnabled === true,
+              ...(context.gortexAvailable === false && thread.gortexEnabled !== true
+                ? { disabled: true }
+                : {}),
+            },
+          ],
+        },
+      ]
+    : [];
   const secondaryMeta: RowMenuAction[] = [
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -2162,7 +2194,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ...autoSettle, ...gortex, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {

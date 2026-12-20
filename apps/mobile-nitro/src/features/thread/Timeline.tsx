@@ -103,6 +103,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
+import { HookNoticeRow } from "./HookNoticeRow.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
@@ -1522,6 +1523,18 @@ const WorkRow = memo(function WorkRow(props: {
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
+  if (item.type === "system_notice" && item.lifecycleHook !== undefined) {
+    return (
+      <HookNoticeRow
+        environmentId={threadRef.environmentId}
+        hook={item.lifecycleHook}
+        message={item.message}
+        onOpenThread={(threadId) =>
+          openAgentThread({ environmentId: threadRef.environmentId, threadId }, "")
+        }
+      />
+    );
+  }
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
       ? { ...row.workEntry, detail: liveReasoningText }

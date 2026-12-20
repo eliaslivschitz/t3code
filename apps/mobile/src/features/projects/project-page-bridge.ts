@@ -1,6 +1,7 @@
 ﻿import type { ComponentProps } from "react";
 import type {
   ProjectDashboardDom,
+  ProjectPulseFilter,
   ProjectDirectoryDom,
   ProjectDirectoryBoard,
   ProjectDashboardTarget,
@@ -25,7 +26,10 @@ export function isProjectPageUrl(url: string) {
 export type ProjectPage =
   | {
       readonly kind: "directory";
-      readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage" | "query" | "sort">;
+      readonly content: Pick<
+        Directory,
+        "groups" | "labels" | "emptyMessage" | "query" | "sort" | "density"
+      >;
     }
   | {
       readonly kind: "picker";
@@ -49,6 +53,14 @@ export type ProjectPage =
         | "links"
         | "scripts"
         | "projectFileInvalid"
+        | "repo"
+        | "openPullRequests"
+        | "tasksSummary"
+        | "scheduledTasks"
+        | "sinceVisit"
+        | "pulseFilter"
+        | "openOnly"
+        | "hideFooter"
       >;
       readonly work?: ProjectWorkPage;
     };
@@ -65,8 +77,21 @@ export type ProjectPageAction =
   | ProjectTasksAction
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "settings" }
+  | { readonly kind: "open-only"; readonly openOnly: boolean }
+  | { readonly kind: "pulse-filter"; readonly filter: ProjectPulseFilter }
+  | { readonly kind: "open-scheduled-task"; readonly taskId: string }
   | { readonly kind: "height"; readonly height: number }
   | { readonly kind: "open-link"; readonly url: string };
+
+function isPulseFilter(value: unknown): value is ProjectPulseFilter {
+  return (
+    value === null ||
+    value === "needsYou" ||
+    value === "running" ||
+    value === "prs" ||
+    value === "history"
+  );
+}
 
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   let message: unknown;
@@ -96,6 +121,18 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
     case "thread":
       return "threadId" in message && typeof message.threadId === "string"
         ? { kind: "thread", threadId: message.threadId }
+        : null;
+    case "open-only":
+      return "openOnly" in message && typeof message.openOnly === "boolean"
+        ? { kind: "open-only", openOnly: message.openOnly }
+        : null;
+    case "pulse-filter":
+      return "filter" in message && isPulseFilter(message.filter)
+        ? { kind: "pulse-filter", filter: message.filter }
+        : null;
+    case "open-scheduled-task":
+      return "taskId" in message && typeof message.taskId === "string" && message.taskId !== ""
+        ? { kind: "open-scheduled-task", taskId: message.taskId }
         : null;
     case "open-link":
       return "url" in message && isProjectLinkUrl(message.url)

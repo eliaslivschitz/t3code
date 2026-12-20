@@ -1,9 +1,20 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type MagicComposerCandidateResult,
+  ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import {
+  chooseLoadBalancedEnvironment,
+  chooseVerifiedLoadBalancedEnvironment,
+  type VerifiedLoadBalanceCandidate,
+} from "../load-balancing.ts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
@@ -64,6 +75,185 @@ describe("load balancing shared project machines", () => {
         now,
       ),
     ).toBeNull();
+  });
+});
+
+describe("verified Magic Composer load balancing", () => {
+  const now = 100_000;
+  const selection = ModelSelection.make({
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-6.1-sol",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  });
+  const resources = {
+    sampledAt: now,
+    cpuUtilization: 0.2,
+    cpuCount: 8,
+    availableMemoryBytes: 8_000,
+    totalMemoryBytes: 16_000,
+  };
+  const proof = (
+    environment: string,
+    overrides: Partial<MagicComposerCandidateResult> = {},
+  ): MagicComposerCandidateResult => ({
+    candidateId: environment.padEnd(32, "0"),
+    environmentId: EnvironmentId.make(environment),
+    projectId: ProjectId.make("project-" + environment),
+    modelSelection: selection,
+    repositoryKeyHash: "a".repeat(64),
+    branch: "main",
+    head: "b".repeat(40),
+    checkedAt: now,
+    quotaState: "available",
+    available: true,
+    ...overrides,
+  });
+  const candidate = (
+    environment: string,
+    overrides: Partial<MagicComposerCandidateResult> = {},
+    extra: Partial<VerifiedLoadBalanceCandidate> = {},
+  ): VerifiedLoadBalanceCandidate => ({
+    proof: proof(environment, overrides),
+    proofReceivedAt: now,
+    resourceReceivedAt: now,
+    resources,
+    weight: 1,
+    authorized: true,
+    directlyConnected: true,
+    ...extra,
+  });
+  const source = proof("source");
+  const choose = (
+    candidates: ReadonlyArray<VerifiedLoadBalanceCandidate>,
+    overrides: { automatic?: boolean; enabled?: boolean } = {},
+  ) =>
+    chooseVerifiedLoadBalancedEnvironment(
+      {
+        automatic: overrides.automatic ?? true,
+        enabled: overrides.enabled ?? true,
+        sourceAuthorized: true,
+        source,
+        sourceProofReceivedAt: now,
+        candidates,
+      },
+      now,
+    );
+
+  it("matches repository identity and exact model across differently named projects", () => {
+    expect(
+      choose([
+        candidate(
+          "matching",
+          {},
+          {
+            proof: proof("matching", {
+              projectId: ProjectId.make("another-project-name"),
+            }),
+          },
+        ),
+      ]),
+    ).toBe("matching");
+  });
+
+  it("keeps manual and disabled routing local", () => {
+    expect(choose([candidate("target")], { automatic: false })).toBeNull();
+    expect(choose([candidate("target")], { enabled: false })).toBeNull();
+  });
+
+  it("requires a fresh authorized source proof with a valid repository", () => {
+    const base = {
+      automatic: true,
+      enabled: true,
+      source,
+      sourceAuthorized: true,
+      sourceProofReceivedAt: now,
+      candidates: [candidate("target")],
+    };
+    expect(
+      chooseVerifiedLoadBalancedEnvironment({ ...base, sourceProofReceivedAt: now - 15_001 }, now),
+    ).toBeNull();
+    expect(
+      chooseVerifiedLoadBalancedEnvironment({ ...base, sourceAuthorized: false }, now),
+    ).toBeNull();
+    expect(
+      chooseVerifiedLoadBalancedEnvironment(
+        {
+          ...base,
+          source: proof("invalid-source", {
+            available: false,
+            reason: "branch_unavailable",
+          }),
+        },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      chooseVerifiedLoadBalancedEnvironment(
+        {
+          ...base,
+          source: proof("quota-limited-source", {
+            available: false,
+            quotaState: "exhausted",
+            reason: "quota_exhausted",
+          }),
+        },
+        now,
+      ),
+    ).toBe("target");
+  });
+
+  it("requires fresh receipts and a known available quota", () => {
+    expect(choose([candidate("stale-proof", {}, { proofReceivedAt: now - 15_001 })])).toBeNull();
+    expect(
+      choose([candidate("stale-resources", {}, { resourceReceivedAt: now - 15_001 })]),
+    ).toBeNull();
+    expect(
+      choose([
+        candidate("unknown-quota", {
+          available: false,
+          quotaState: "unknown",
+          reason: "quota_unknown",
+        }),
+      ]),
+    ).toBeNull();
+    expect(
+      chooseVerifiedLoadBalancedEnvironment(
+        {
+          automatic: true,
+          enabled: true,
+          source: proof("unknown-source", { quotaState: "unknown", available: false }),
+          sourceAuthorized: true,
+          sourceProofReceivedAt: now,
+          candidates: [candidate("target")],
+        },
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("rejects dirty, mismatched, or disconnected candidates", () => {
+    expect(
+      choose([
+        candidate("dirty", { available: false, reason: "branch_unavailable" }),
+        candidate("other-repository", { repositoryKeyHash: "c".repeat(64) }),
+        candidate("other-branch", { branch: "feature" }),
+        candidate("other-head", { head: "d".repeat(40) }),
+        candidate("other-model", {
+          modelSelection: ModelSelection.make({
+            ...selection,
+            options: [{ id: "reasoningEffort", value: "low" }],
+          }),
+        }),
+        candidate("disconnected", {}, { directlyConnected: false }),
+        candidate("unauthorized", {}, { authorized: false }),
+      ]),
+    ).toBeNull();
+  });
+
+  it("uses existing weights after proof checks", () => {
+    expect(
+      choose([candidate("idle", {}, { weight: 1 }), candidate("preferred", {}, { weight: 3 })]),
+    ).toBe("preferred");
   });
 });
 const repositoryIdentity = {

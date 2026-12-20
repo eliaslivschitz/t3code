@@ -5,8 +5,10 @@ import type { EnvironmentId, ServerProvider, UsageLimitSourceSnapshots } from "@
 import {
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  pickerModelSpecificLimitWindow,
+  pickerProviderLimitWindows,
   usageLimitDisplayPercent,
+  type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { cursorUsageWindowDetails } from "@t3tools/shared/usageLimitsCopy";
 import { useGT } from "gt-react-native";
@@ -32,10 +34,12 @@ export type PickerUsageWindow = {
 };
 
 export type PickerProviderUsage = {
-  readonly driver: string;
+  readonly driver: ServerProvider["driver"];
   readonly accentColor: string | undefined;
-  /** Most constrained first; never empty. */
-  readonly windows: ReadonlyArray<PickerUsageWindow>;
+  /** Single provider-wide summary window for the header. */
+  readonly summary: PickerUsageWindow;
+  /** Model-specific limit window when a model differs from the provider summary. */
+  readonly forModel: (modelSlug: string, modelName?: string) => PickerUsageWindow | null;
 };
 
 export type PickerUsageStripEntry = {
@@ -46,9 +50,19 @@ export type PickerUsageStripEntry = {
   readonly usage: PickerProviderUsage;
 };
 
+function resolveResetWindow(window: LimitPoolWindow, now: number) {
+  const pooled = window.members.length > 1;
+  return (
+    window.resets.find((reset) => reset.at > now && (!pooled || reset.restoresPercent > 0))?.member
+      .window ??
+    window.resets.find((reset) => reset.at > now)?.member.window ??
+    window.members[0]?.window
+  );
+}
+
 /**
  * The environment's limits by driver, pooled across its logins and hub sources as the Usage
- * screen pools them.
+ * screen pools them, collapsed to one provider summary plus model-specific overrides.
  */
 export function modelPickerUsage(
   config: {
@@ -64,34 +78,51 @@ export function modelPickerUsage(
     new Map([[environmentId, { entry: { target: { label: "" } }, serverConfig: config }]]),
   );
   for (const pool of collectLimitPools(accounts, now)) {
-    const windows = displayLimitWindows(pool)
-      .map((window): PickerUsageWindow => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, resolve) : undefined;
-        const resetWindow =
-          window.resets.find((reset) => reset.at > now)?.member.window ?? window.members[0]?.window;
-        const reset = resetWindow ? resetLabels(resetWindow, now, resolve) : null;
-        return {
-          key: `${window.kind}:${window.id}`,
-          label: details ? details.label : window.label,
-          remaining: window.remainingPercent,
-          paceTimeLeft: window.paceRemainingPercent,
-          resetCompact: reset?.compact ?? null,
-          resetFull: reset?.full ?? null,
-        };
-      })
-      .sort((left, right) => left.remaining - right.remaining);
-    if (windows.length === 0) continue;
+    const limits = pickerProviderLimitWindows(pool);
+    if (!limits) continue;
+    const toPickerWindow = (window: LimitPoolWindow): PickerUsageWindow => {
+      const details =
+        pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, resolve) : undefined;
+      const resetWindow = resolveResetWindow(window, now);
+      const reset = resetWindow ? resetLabels(resetWindow, now, resolve) : null;
+      return {
+        key: `${window.kind}:${window.id}`,
+        label: details ? details.label : window.label,
+        remaining: window.remainingPercent,
+        paceTimeLeft: window.paceRemainingPercent,
+        resetCompact: reset?.compact ?? null,
+        resetFull: reset?.full ?? null,
+      };
+    };
+    const summary = toPickerWindow(limits.summary);
+    const scopedCache = new Map<string, PickerUsageWindow>();
     usage.set(pool.driver, {
       driver: pool.driver,
       accentColor: pool.accounts.find((account) => account.accentColor)?.accentColor,
-      windows,
+      summary,
+      forModel: (modelSlug, modelName) => {
+        const specific = pickerModelSpecificLimitWindow({
+          driver: pool.driver,
+          limits,
+          modelSlug,
+          modelName,
+          now,
+        });
+        if (!specific) return null;
+        const cacheKey = `${specific.kind}:${specific.id}`;
+        let cached = scopedCache.get(cacheKey);
+        if (!cached) {
+          cached = toPickerWindow(specific);
+          scopedCache.set(cacheKey, cached);
+        }
+        return cached;
+      },
     });
   }
   return usage;
 }
 
-/** One line per provider in a mixed list, in the order the providers first appear. */
+/** One bar per provider in a mixed list, in the order the providers first appear. */
 export function usageStripEntries(
   models: ReadonlyArray<ModelOption>,
   usage: ReadonlyMap<string, PickerProviderUsage>,
@@ -125,125 +156,166 @@ function useQuotaLabel() {
   };
 }
 
-/** Spoken summary of every window, for headers that replace their children's labels. */
-export function useUsageAccessibilityText() {
+/** Spoken summary of one limit window, for accessible headers and model rows. */
+export function useUsageWindowAccessibilityText() {
   const { quota } = useQuotaLabel();
-  return (usage: PickerProviderUsage | undefined) =>
-    usage?.windows
-      .map((window) => [window.label, quota(window), window.resetFull].filter(Boolean).join(", "))
-      .join(", ") ?? "";
+  return (window: PickerUsageWindow | null | undefined) =>
+    window ? [window.label, quota(window), window.resetFull].filter(Boolean).join(", ") : "";
 }
 
-/** Bar, percent and reset of one window, sized to share a line with a label. */
-export function UsageMeter(props: {
+const SPENT_BAR_COLOR = "#ef4444";
+const LOW_BAR_COLOR = "#f59e0b";
+
+/** Full-width Usage-Limits-style bar with translucent fill, pace tick, percent, and reset pill. */
+function UsageLimitBar(props: {
   readonly window: PickerUsageWindow;
   readonly driver: string;
   readonly accentColor: string | undefined;
+  readonly label: string | null;
+  readonly compact?: boolean;
 }) {
   const { showUsed, quota } = useQuotaLabel();
   const colors = useProviderColors();
   const kind = usageProviderKind(props.driver);
-  const color = normalizeProviderAccentColor(props.accentColor) ?? (kind ? colors[kind] : null);
+  const providerColor =
+    normalizeProviderAccentColor(props.accentColor) ?? (kind ? colors[kind] : null);
   const { remaining, paceTimeLeft, resetCompact } = props.window;
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const tick =
     paceTimeLeft === null
       ? null
-      : Math.min(Math.max(usageLimitDisplayPercent(paceTimeLeft, showUsed), 0), 100);
+      : Math.min(Math.max(usageLimitDisplayPercent(paceTimeLeft, showUsed), 2), 98);
+  const fillColor =
+    remaining <= 10 ? SPENT_BAR_COLOR : remaining <= 20 ? LOW_BAR_COLOR : providerColor;
+  const compact = props.compact === true;
+
   return (
-    <>
-      <View className="h-2.5 w-10 justify-center">
-        <View className="h-1 flex-row overflow-hidden rounded-full bg-subtle">
+    <View
+      className={cn(
+        "relative flex-1 justify-center overflow-hidden bg-subtle",
+        compact ? "h-6 rounded-md" : "h-7 rounded-lg",
+      )}
+    >
+      <View pointerEvents="none" className="absolute inset-0 flex-row">
+        {displayed > 0 ? (
           <View
-            className={cn(
-              "h-full rounded-full",
-              remaining <= 10 ? "bg-red-500" : remaining <= 30 ? "bg-amber-500" : "bg-foreground",
-            )}
+            className={cn("h-full", !fillColor && "bg-foreground")}
             style={[
-              { flex: displayed },
-              remaining > 30 && color ? { backgroundColor: color } : null,
+              { flex: displayed, opacity: 0.32 },
+              fillColor ? { backgroundColor: fillColor } : null,
             ]}
           />
-          <View style={{ flex: 100 - displayed }} />
-        </View>
-        {tick !== null ? (
-          <View
-            className="absolute top-0 bottom-0 w-0.5 rounded-full bg-foreground"
-            style={{ left: `${tick}%`, marginLeft: -1 }}
-          />
         ) : null}
+        {displayed < 100 ? <View style={{ flex: 100 - displayed }} /> : null}
       </View>
-      <Text
-        className="min-w-[52px] text-right text-xs font-t3-medium tabular-nums text-foreground"
-        numberOfLines={1}
-      >
-        {quota(props.window)}
-      </Text>
-      <View className="min-w-[44px] shrink flex-row items-center justify-end gap-0.5">
+      {tick !== null ? (
+        <View
+          pointerEvents="none"
+          className="absolute top-0 bottom-0 w-px bg-foreground/25"
+          style={{ left: `${tick}%` }}
+        />
+      ) : null}
+      <View className={cn("flex-row items-center gap-2", compact ? "px-2" : "px-2.5")}>
+        {props.label ? (
+          <Text
+            className={cn(
+              "min-w-0 flex-1",
+              compact
+                ? "text-2xs font-t3-medium text-foreground-muted"
+                : "text-xs font-t3-semibold text-foreground",
+            )}
+            numberOfLines={1}
+          >
+            {props.label}
+          </Text>
+        ) : (
+          <View className="flex-1" />
+        )}
+        <Text
+          className={cn(
+            "shrink-0 tabular-nums text-foreground",
+            compact ? "text-2xs font-t3-semibold" : "text-xs font-t3-semibold",
+          )}
+          numberOfLines={1}
+        >
+          {quota(props.window)}
+        </Text>
         {resetCompact ? (
-          <>
+          <View className="shrink-0 flex-row items-center gap-0.5">
             <SymbolView
               name="arrow.clockwise"
-              size={10}
-              tintColorClassName="accent-icon-subtle"
+              size={compact ? 9 : 10}
+              tintColorClassName="accent-foreground-muted"
               type="monochrome"
             />
-            <Text className="shrink text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
+            <Text className="text-2xs tabular-nums text-foreground-muted" numberOfLines={1}>
               {resetCompact}
             </Text>
-          </>
+          </View>
         ) : null}
       </View>
-    </>
-  );
-}
-
-/** A window after a provider's first, indented under the provider's name. */
-export function UsageWindowLine(props: {
-  readonly window: PickerUsageWindow;
-  readonly usage: PickerProviderUsage;
-  readonly trailingInset: boolean;
-}) {
-  return (
-    <View className="min-h-5 flex-row items-center gap-2 pl-[23px]">
-      <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-        {props.window.label ?? ""}
-      </Text>
-      <UsageMeter
-        window={props.window}
-        driver={props.usage.driver}
-        accentColor={props.usage.accentColor}
-      />
-      {props.trailingInset ? <View className="min-w-9" /> : null}
     </View>
   );
 }
 
-/** Each provider's most constrained window, for a section that mixes providers. */
-export function UsageStrip(props: {
-  readonly entries: ReadonlyArray<PickerUsageStripEntry>;
-  readonly trailingInset: boolean;
+/** Provider logo plus one full-width summary bar stretching from the logo to the trailing edge. */
+export function ProviderUsageHeader(props: {
+  readonly label: string;
+  readonly driver: string;
+  readonly iconUrl?: string | undefined;
+  readonly usage: PickerProviderUsage;
 }) {
-  return props.entries.map((entry) => {
-    const [window] = entry.usage.windows;
-    if (!window) return null;
-    return (
-      <View key={entry.key} className="min-h-5 flex-row items-center gap-2">
-        <View className="w-[15px] items-center">
-          <ProviderIcon iconUrl={entry.iconUrl} provider={entry.driver} size={13} />
-        </View>
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {entry.usage.windows.length > 1 && window.label
-            ? `${entry.label} · ${window.label}`
-            : entry.label}
-        </Text>
-        <UsageMeter
-          window={window}
-          driver={entry.usage.driver}
-          accentColor={entry.usage.accentColor}
-        />
-        {props.trailingInset ? <View className="min-w-9" /> : null}
+  const windowText = useUsageWindowAccessibilityText();
+  return (
+    <View
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={[props.label, windowText(props.usage.summary)].filter(Boolean).join(", ")}
+      className="flex-row items-center gap-2"
+    >
+      <View className="w-[18px] shrink-0 items-center">
+        <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={16} />
       </View>
-    );
-  });
+      <UsageLimitBar
+        window={props.usage.summary}
+        driver={props.usage.driver}
+        accentColor={props.usage.accentColor}
+        label={props.label}
+      />
+    </View>
+  );
+}
+
+/** Slim bar under a model row whose quota bucket differs from its provider's header summary. */
+export function ModelUsageLimitBar(props: {
+  readonly window: PickerUsageWindow;
+  readonly driver: string;
+  readonly accentColor: string | undefined;
+}) {
+  return (
+    <UsageLimitBar
+      compact
+      window={props.window}
+      driver={props.driver}
+      accentColor={props.accentColor}
+      label={props.window.label}
+    />
+  );
+}
+
+/** One summary bar per provider for sections that mix models across providers. */
+export function UsageStrip(props: { readonly entries: ReadonlyArray<PickerUsageStripEntry> }) {
+  return (
+    <View className="gap-1.5">
+      {props.entries.map((entry) => (
+        <ProviderUsageHeader
+          key={entry.key}
+          label={entry.label}
+          driver={entry.driver}
+          iconUrl={entry.iconUrl}
+          usage={entry.usage}
+        />
+      ))}
+    </View>
+  );
 }

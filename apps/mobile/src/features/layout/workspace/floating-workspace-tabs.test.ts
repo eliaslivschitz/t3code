@@ -49,3 +49,19 @@ it.each([
   expect(metrics.height).toBeCloseTo(Math.min(70, height));
   expect(metrics.pill / 4).toBeGreaterThanOrEqual(metrics.height - 0.001);
 });
+
+it.each([
+  [411, 1, 56, 56, 144],
+  [280, 1, 56, 56, 144],
+  [240, 1, 56, 56, 140],
+  [411, 1.25, 70, 70, 180],
+  [280, 1.25, 70, 70, 166],
+  [240, 1.25, 70, 65.333, 130.667],
+] as const)(
+  "keeps the two-tab dock large across portrait and split widths (%sdp, scale %s)",
+  (width, scale, fabSize, height, pill) => {
+    const metrics = floatingTabsMetrics(2, scale, fabSize, width);
+    expect(metrics.height).toBeCloseTo(height, 2);
+    expect(metrics.pill).toBeCloseTo(pill, 2);
+  },
+);

@@ -741,10 +741,18 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
           folderForThread: () => Effect.succeedSome("/scratch/take"),
         }),
       });
+      let transcript = "";
       const takes = Layer.mock(CameraTakes.CameraTakes)({
         mediaRoot: "/camera",
         readEdit: (takeId) =>
-          Effect.succeed({ takeId, status: "waiting", hook: null, caption: null, error: null }),
+          Effect.succeed({
+            takeId,
+            status: transcript ? "transcribed" : "waiting",
+            transcript,
+            hook: null,
+            caption: null,
+            error: null,
+          }),
         findTake: (takeId) =>
           Effect.succeed({
             takeId,
@@ -780,8 +788,24 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
           assert.deepInclude(opened, { threadId: id });
           const thread = yield* threads.getThreadShell(id);
           assert.equal(thread?.title, `${takeId}.mp4`);
+          assert.isNotOk(thread?.titleRegeneration);
           assert.equal(thread?.latestRunId, null);
         }
+        const threadId = cameraThreadId("take-0001");
+        transcript = "A quiet start to the morning";
+        yield* gallery.read("take-0001");
+        const request = (yield* threads.getThreadShell(threadId))?.titleRegeneration;
+        assert.isOk(request);
+        yield* gallery.read("take-0001");
+        assert.deepEqual((yield* threads.getThreadShell(threadId))?.titleRegeneration, request);
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          threadId,
+          commandId: CommandId.make("camera:manual"),
+          title: "My title",
+        });
+        yield* gallery.read("take-0001");
+        assert.isNotOk((yield* threads.getThreadShell(threadId))?.titleRegeneration);
         assert.deepEqual(
           yield* threads.listProjectThreads({ projectId, includeSubagents: true }),
           [],

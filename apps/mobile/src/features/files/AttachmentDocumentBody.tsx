@@ -4,9 +4,7 @@ import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import {
   AppState,
-  BackHandler,
   Platform,
-  Pressable,
   UIManager,
   View,
   requireNativeComponent,
@@ -16,9 +14,9 @@ import {
 import type { WebView } from "react-native-webview";
 
 import { EmptyState } from "../../components/ui/EmptyState";
-import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
+import { dispatchAndroidVoiceTimelineAction } from "../../lib/native/android-control";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
@@ -186,39 +184,58 @@ const NativeTimeline =
       >("T3VoiceTimeline")
     : null;
 
+const ACTION_FAILED_STATUS = "הפעולה לא הגיעה למנוע הקול. נסו שוב.";
+
 function TimelineThreadPage(props: {
   readonly uri: string;
   readonly title: string;
   readonly environmentId: EnvironmentId;
   readonly onLoadError: () => void;
 }) {
-  const gt = useGT();
   const ref = useRef<WebView<object>>(null);
   const actionId = useRef(0);
   const readyRef = useRef(false);
+  const openRef = useRef(false);
+  const unavailableRef = useRef(false);
+  const lastReadyPayloadRef = useRef<string | null>(null);
+  const lastProfileStatePayloadRef = useRef<string | null>(null);
   const pendingAction = useRef<string | null>(null);
   const [action, setAction] = useState("");
   const [open, setOpen] = useState(false);
+  const [engineGeneration, setEngineGeneration] = useState(0);
   const publish = useCallback((payload: string) => {
     ref.current?.injectJavaScript(
       `window.dispatchEvent(new CustomEvent("t3-voice-timeline",{detail:JSON.parse(${JSON.stringify(payload)})}));true;`,
     );
   }, []);
+  // A native build with direct dispatch hands the action straight to the view, skipping the prop
+  // path that dropped taps on the Fold. Older builds return null and keep the prop.
+  const sendAction = useCallback(
+    (value: string) => {
+      const wrapped = `${++actionId.current}:${value}`;
+      const delivered = dispatchAndroidVoiceTimelineAction(wrapped);
+      if (delivered === null) setAction(wrapped);
+      else if (!delivered)
+        publish(
+          JSON.stringify({ version: 1, type: "status", err: true, message: ACTION_FAILED_STATUS }),
+        );
+    },
+    [publish],
+  );
   const close = useCallback(() => {
+    openRef.current = false;
     readyRef.current = false;
+    unavailableRef.current = false;
     pendingAction.current = null;
+    lastReadyPayloadRef.current = null;
+    lastProfileStatePayloadRef.current = null;
     setOpen(false);
     setAction("");
   }, []);
   useFocusEffect(
     useCallback(() => {
       if (!open) return;
-      const event = BackHandler.addEventListener("hardwareBackPress", () => {
-        close();
-        return true;
-      });
       return () => {
-        event.remove();
         publish('{"version":1,"type":"closed"}');
         close();
       };
@@ -233,27 +250,60 @@ function TimelineThreadPage(props: {
         timeline={{
           ref,
           close,
-          open: () => setOpen(true),
+          open: () => {
+            if (!openRef.current) {
+              openRef.current = true;
+              unavailableRef.current = false;
+              setOpen(true);
+            } else if (unavailableRef.current) {
+              readyRef.current = false;
+              unavailableRef.current = false;
+              setEngineGeneration((g) => g + 1);
+            } else if (readyRef.current) {
+              if (lastReadyPayloadRef.current !== null) publish(lastReadyPayloadRef.current);
+              if (lastProfileStatePayloadRef.current !== null)
+                publish(lastProfileStatePayloadRef.current);
+            }
+          },
           action: (value) => {
-            if (value.startsWith("start-live:")) {
-              if (!open) {
-                pendingAction.current = value;
-                setOpen(true);
-              } else if (!readyRef.current) {
-                pendingAction.current = value;
-              } else {
-                setAction(`${++actionId.current}:${value}`);
-              }
-            } else if (open) {
-              setAction(`${++actionId.current}:${value}`);
+            if (!openRef.current) {
+              pendingAction.current = value;
+              openRef.current = true;
+              unavailableRef.current = false;
+              setOpen(true);
+            } else if (unavailableRef.current) {
+              pendingAction.current = value;
+              readyRef.current = false;
+              unavailableRef.current = false;
+              setEngineGeneration((g) => g + 1);
+            } else if (!readyRef.current) {
+              pendingAction.current = value;
+            } else {
+              sendAction(value);
             }
           },
         }}
       />
       {open && NativeTimeline ? (
-        <View className="flex-row bg-sheet" style={{ height: 112, maxHeight: "34%" }}>
+        // Android HWUI skips opacity:0 views and can throttle a headless WebView; a 2x2 dot at 0.01 stays invisible but active.
+        <View
+          pointerEvents="none"
+          collapsable={false}
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            position: "absolute",
+            width: 2,
+            height: 2,
+            left: 0,
+            top: 0,
+            opacity: 0.01,
+            overflow: "hidden",
+          }}
+        >
           <NativeTimeline
-            style={{ flex: 1 }}
+            key={engineGeneration}
+            style={{ width: 2, height: 2 }}
             timelineAction={action}
             onVoiceTimeline={(event) => {
               const payload = event.nativeEvent.payload;
@@ -261,14 +311,19 @@ function TimelineThreadPage(props: {
               try {
                 const parsed = JSON.parse(payload) as { type?: unknown };
                 if (parsed.type === "ready") {
+                  lastReadyPayloadRef.current = payload;
                   readyRef.current = true;
+                  unavailableRef.current = false;
                   const queued = pendingAction.current;
                   if (queued !== null) {
                     pendingAction.current = null;
-                    setAction(`${++actionId.current}:${queued}`);
+                    sendAction(queued);
                   }
+                } else if (parsed.type === "profileState") {
+                  lastProfileStatePayloadRef.current = payload;
                 } else if (parsed.type === "unavailable") {
                   readyRef.current = false;
+                  unavailableRef.current = true;
                   pendingAction.current = null;
                 }
               } catch {
@@ -276,14 +331,6 @@ function TimelineThreadPage(props: {
               }
             }}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close`}
-            className="self-start px-3 py-3"
-            onPress={close}
-          >
-            <Text className="text-foreground text-xl">×</Text>
-          </Pressable>
         </View>
       ) : null}
     </View>

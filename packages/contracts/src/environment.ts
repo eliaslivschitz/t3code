@@ -159,6 +159,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
   threadOpensOnPage: Schema.optionalKey(Schema.Boolean),
+  /** Server supports per-thread Gortex code-map MCP attachment. */
+  threadGortex: Schema.optionalKey(Schema.Boolean),
+  /** Gortex executable is installed on this environment. */
+  gortexAvailable: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
   threadVisitedTracking: Schema.optionalKey(Schema.Boolean),

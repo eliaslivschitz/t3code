@@ -419,6 +419,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AgentNotifications.setThreadOnScreen(deepLink)
   }
 
+  // Android 8+ derives launcher badges from active notifications.
+  override fun setNotificationBadgeCount(count: Double) {}
+
   private fun currentNotificationPermission(): String {
     val context = AndroidHost.context
     val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()

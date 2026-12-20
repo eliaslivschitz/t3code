@@ -46,16 +46,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createMagicLiveFillController,
   magicModelRecommendations,
-  routeTasksToApply,
   type MagicLiveFillController,
   type MagicLiveFillExplicitChoices,
 } from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  MagicComposerAssessResult,
-  MagicComposerModelRecommendation,
-} from "@t3tools/contracts";
+import type { MagicComposerModelRecommendation } from "@t3tools/contracts";
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import { appAtomRegistry } from "../../state/atom-registry";
-import type { MagicDraftRoute } from "./MagicRouteCard";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -197,7 +193,18 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
-  readonly takeMagicRoute: (text: string) => MagicDraftRoute | null;
+  readonly magicComposerChoices: {
+    readonly project: boolean;
+    readonly environment: boolean;
+    readonly model: boolean;
+    readonly effort: boolean;
+    readonly effortValue?: string;
+    readonly workspace: boolean;
+    readonly wandOverride?: boolean;
+  };
+  readonly setMagicWandOverride: (enabled: boolean) => void;
+  readonly magicComposerEnabled: boolean;
+  readonly magicComposerAvailability: "attachments" | "permission" | "ready";
   /** The live fill's model ranking for the draft's current text, best first. */
   readonly magicRecommendations: ReadonlyArray<MagicComposerModelRecommendation>;
   readonly expandedProvider: string | null;
@@ -548,36 +555,69 @@ export function NewTaskFlowProvider(
     reportFailure: false,
   });
   const magicLiveFillRef = useRef<MagicLiveFillController | null>(null);
-  const explicitMagicChoicesRef = useRef(new Map<string, MagicLiveFillExplicitChoices>());
-  const lastMagicAnswerRef = useRef<{
-    readonly text: string;
-    readonly result: MagicComposerAssessResult;
-  } | null>(null);
+  const [explicitMagicChoices, setExplicitMagicChoices] = useState(
+    new Map<string, MagicLiveFillExplicitChoices & { readonly effortValue?: string }>(),
+  );
+  const [explicitEnvironmentDrafts, setExplicitEnvironmentDrafts] = useState(new Set<string>());
+  const [magicWandOverrides, setMagicWandOverrides] = useState(new Map<string, boolean>());
   const [magicRanking, setMagicRanking] = useState<{
     readonly environmentId: EnvironmentId;
+    readonly draftKey: string;
     readonly text: string;
     readonly recommendations: ReadonlyArray<MagicComposerModelRecommendation>;
   } | null>(null);
+  const defaultMagicEnabled =
+    selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled === true;
+  const currentWandOverride = selectedProjectDraftKey
+    ? magicWandOverrides.get(selectedProjectDraftKey)
+    : undefined;
+  const magicComposerEnabled = currentWandOverride ?? defaultMagicEnabled;
+  const magicComposerAvailability: "attachments" | "permission" | "ready" =
+    attachments.length > 0 ? "attachments" : canMagicAssess ? "ready" : "permission";
+  const magicLiveFillDraftKeyRef = useRef(selectedProjectDraftKey);
+  const magicLiveFillDefaultRef = useRef(defaultMagicEnabled);
   const magicRecommendations =
     magicRanking !== null &&
     magicRanking.environmentId === selectedEnvironmentId &&
+    magicRanking.draftKey === selectedProjectDraftKey &&
     magicRanking.text === prompt &&
-    selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled === true &&
+    magicComposerEnabled &&
+    attachments.length === 0 &&
     canMagicAssess
       ? magicRanking.recommendations
       : NO_MAGIC_RECOMMENDATIONS;
-  /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
-  const takeMagicRoute = (text: string): MagicDraftRoute | null => {
-    const answer = lastMagicAnswerRef.current;
-    if (answer === null || answer.text !== text || answer.result.outcome !== "propose") return null;
-    const tasks = routeTasksToApply(answer.result.tasks, selectedProject?.id ?? null);
-    if (tasks === null) return null;
-    lastMagicAnswerRef.current = null;
-    return { tasks, auto: answer.result.autoApply === true };
-  };
-  const markExplicitMagicChoice = (draftKey: string, patch: MagicLiveFillExplicitChoices) => {
-    const current = explicitMagicChoicesRef.current.get(draftKey) ?? {};
-    explicitMagicChoicesRef.current.set(draftKey, { ...current, ...patch });
+  const magicComposerChoices = selectedProjectDraftKey
+    ? (() => {
+        const choices = explicitMagicChoices.get(selectedProjectDraftKey) ?? {};
+        const effort = selectedModel?.options?.find((option) =>
+          REASONING_EFFORT_OPTION_IDS.includes(option.id),
+        );
+        const effortValue = typeof effort?.value === "string" ? effort.value : undefined;
+        return {
+          project: choices.project === true,
+          environment: explicitEnvironmentDrafts.has(selectedProjectDraftKey),
+          model: choices.model === true,
+          effort: choices.effort === true,
+          ...(choices.effortValue
+            ? { effortValue: choices.effortValue }
+            : effortValue !== undefined
+              ? { effortValue }
+              : {}),
+          workspace:
+            getComposerDraftSnapshot(selectedProjectDraftKey).workspaceSelection !== undefined,
+          ...(magicWandOverrides.has(selectedProjectDraftKey)
+            ? { wandOverride: magicWandOverrides.get(selectedProjectDraftKey) }
+            : {}),
+        };
+      })()
+    : { project: false, environment: false, model: false, effort: false, workspace: false };
+  const markExplicitMagicChoice = (
+    draftKey: string,
+    patch: MagicLiveFillExplicitChoices & { readonly effortValue?: string },
+  ) => {
+    setExplicitMagicChoices((current) =>
+      new Map(current).set(draftKey, { ...current.get(draftKey), ...patch }),
+    );
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending live-fill timer on unmount
   useEffect(
@@ -586,6 +626,30 @@ export function NewTaskFlowProvider(
     },
     [],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels the live-fill timer and drops pending results when its draft owner or eligibility changes.
+  useEffect(() => {
+    const defaultChanged = magicLiveFillDefaultRef.current !== defaultMagicEnabled;
+    magicLiveFillDefaultRef.current = defaultMagicEnabled;
+    if (magicLiveFillDraftKeyRef.current !== selectedProjectDraftKey) {
+      magicLiveFillDraftKeyRef.current = selectedProjectDraftKey;
+      magicLiveFillRef.current?.cancel();
+    }
+    if (
+      defaultChanged ||
+      !selectedProjectDraftKey ||
+      !magicComposerEnabled ||
+      attachments.length > 0 ||
+      !canMagicAssess
+    ) {
+      magicLiveFillRef.current?.cancel();
+    }
+  }, [
+    selectedProjectDraftKey,
+    defaultMagicEnabled,
+    magicComposerEnabled,
+    attachments.length,
+    canMagicAssess,
+  ]);
 
   const selectedProviderStatus =
     selectedEnvironmentServerConfig?.providers.find(
@@ -608,7 +672,15 @@ export function NewTaskFlowProvider(
       option.capabilities,
     );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    markExplicitMagicChoice(selectedProjectDraftKey, { model: true });
+    const effort = selection.options?.find((option) =>
+      REASONING_EFFORT_OPTION_IDS.includes(option.id),
+    );
+    const effortValue = typeof effort?.value === "string" ? effort.value : undefined;
+    markExplicitMagicChoice(selectedProjectDraftKey, {
+      model: true,
+      ...(effort ? { effort: true } : {}),
+      ...(effortValue !== undefined ? { effortValue } : {}),
+    });
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -623,7 +695,13 @@ export function NewTaskFlowProvider(
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
-    markExplicitMagicChoice(selectedProjectDraftKey, { model: true });
+    const effort = options?.find((option) => REASONING_EFFORT_OPTION_IDS.includes(option.id));
+    const effortValue = typeof effort?.value === "string" ? effort.value : undefined;
+    markExplicitMagicChoice(selectedProjectDraftKey, {
+      model: true,
+      ...(effort ? { effort: true } : {}),
+      ...(effortValue !== undefined ? { effortValue } : {}),
+    });
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
@@ -631,16 +709,32 @@ export function NewTaskFlowProvider(
   };
 
   const providerGroups = groupByProvider(modelOptions);
-  const setPrompt = (value: string) => {
+  const carryDraftContentTo = (
+    project: EnvironmentProject,
+    options?: Parameters<typeof retargetNewTaskDraft>[2],
+  ): string => {
+    const target = { environmentId: project.environmentId, projectId: project.id };
+    const current = readFlow().draftKey;
+    if (current !== null && isNewTaskDraftKey(current)) {
+      retargetNewTaskDraft(current, target, options);
+      return current;
+    }
+    return createNewTaskDraft(target);
+  };
+  const setPrompt = (value: string, wandOverrideForDraft?: boolean) => {
     if (!selectedProjectDraftKey) {
       return;
     }
     setComposerDraftText(selectedProjectDraftKey, value);
     const controller = magicLiveFillRef.current ?? createMagicLiveFillController();
     magicLiveFillRef.current = controller;
+    const wandOverride = wandOverrideForDraft ?? magicWandOverrides.get(selectedProjectDraftKey);
+    const defaultEnabled = defaultMagicEnabled;
+    const hasAttachments = getComposerDraftSnapshot(selectedProjectDraftKey).attachments.length > 0;
     if (
       selectedEnvironmentId === null ||
-      !selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled ||
+      !(wandOverride ?? defaultEnabled) ||
+      hasAttachments ||
       !canMagicAssess
     ) {
       controller.cancel();
@@ -648,23 +742,33 @@ export function NewTaskFlowProvider(
     }
     const targetDraftKey = selectedProjectDraftKey;
     const targetEnvironmentId = selectedEnvironmentId;
-    const explicit = explicitMagicChoicesRef.current.get(targetDraftKey) ?? {};
-    lastMagicAnswerRef.current = null;
+    const dryRunOnly = wandOverride === true && !defaultEnabled;
+    const explicit = explicitMagicChoices.get(targetDraftKey) ?? {};
     controller.schedule({
       environmentId: targetEnvironmentId,
       text: value,
       projectId: selectedProject?.id,
       explicit,
+      ...(dryRunOnly ? { wandOverride: true } : {}),
       assess: runMagicAssess,
       onResult: (text, result) => {
-        lastMagicAnswerRef.current = { text, result };
         setMagicRanking({
           environmentId: targetEnvironmentId,
+          draftKey: targetDraftKey,
           text,
           recommendations: magicModelRecommendations(result),
         });
       },
       onApply: (fill) => {
+        if (dryRunOnly) return;
+        const currentFlow = readFlow();
+        if (
+          currentFlow.draftKey !== targetDraftKey ||
+          currentFlow.environmentId !== targetEnvironmentId
+        )
+          return;
+        const currentDraft = getComposerDraftSnapshot(targetDraftKey);
+        if (currentDraft.text !== value || currentDraft.attachments.length > 0) return;
         let nextDraftKey = targetDraftKey;
         if (fill.projectId !== undefined) {
           const matchedProject = projects.find(
@@ -686,10 +790,16 @@ export function NewTaskFlowProvider(
       },
     });
   };
+  const setMagicWandOverride = (enabled: boolean) => {
+    if (!selectedProjectDraftKey) return;
+    setMagicWandOverrides((current) => new Map(current).set(selectedProjectDraftKey, enabled));
+    setPrompt(prompt, enabled);
+  };
   const replaceAttachments = (nextAttachments: ReadonlyArray<DraftComposerAttachment>) => {
     if (!selectedProjectDraftKey) {
       return;
     }
+    if (nextAttachments.length > 0) magicLiveFillRef.current?.cancel();
     replaceComposerDraftAttachments(selectedProjectDraftKey, nextAttachments);
   };
   const appendAttachments = (
@@ -699,11 +809,13 @@ export function NewTaskFlowProvider(
     if (!selectedProjectDraftKey) {
       return 0;
     }
-    return appendComposerDraftAttachments(selectedProjectDraftKey, nextAttachments, {
+    const rejected = appendComposerDraftAttachments(selectedProjectDraftKey, nextAttachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
       insertion,
     });
+    if (nextAttachments.length > rejected) magicLiveFillRef.current?.cancel();
+    return rejected;
   };
   const removeAttachment = (imageId: string) => {
     if (!selectedProjectDraftKey) {
@@ -716,19 +828,6 @@ export function NewTaskFlowProvider(
       return;
     }
     replaceComposerDraftAttachments(selectedProjectDraftKey, []);
-  };
-
-  const carryDraftContentTo = (
-    project: EnvironmentProject,
-    options?: Parameters<typeof retargetNewTaskDraft>[2],
-  ): string => {
-    const target = { environmentId: project.environmentId, projectId: project.id };
-    const current = readFlow().draftKey;
-    if (current !== null && isNewTaskDraftKey(current)) {
-      retargetNewTaskDraft(current, target, options);
-      return current;
-    }
-    return createNewTaskDraft(target);
   };
 
   const setProject = (project: EnvironmentProject) => {
@@ -763,6 +862,9 @@ export function NewTaskFlowProvider(
       match && draftKey !== null
         ? newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection)
         : null;
+    if (draftKey !== null) {
+      setExplicitEnvironmentDrafts((current) => new Set(current).add(draftKey));
+    }
     if (!match || draftKey === null || base === null || match.workspaceRoot === "") return;
     // A base the destination lacks falls back to its default branch.
     void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
@@ -1131,7 +1233,10 @@ export function NewTaskFlowProvider(
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,
-    takeMagicRoute,
+    magicComposerChoices,
+    setMagicWandOverride,
+    magicComposerEnabled,
+    magicComposerAvailability,
     magicRecommendations,
     expandedProvider,
     environments,

@@ -111,6 +111,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.opens-on-page-set":
+    case "thread.gortex-set":
     case "thread.visited":
     case "thread.visit-recorded":
     case "thread.marked-unread":

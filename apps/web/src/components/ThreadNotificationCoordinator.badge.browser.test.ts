@@ -140,8 +140,13 @@ class TestNotification extends EventTarget {
 
 const thread = {
   id: "thread",
+  projectId: "project",
   title: "Test thread",
   archivedAt: null as string | null,
+  settledOverride: null as "settled" | "unsettled" | null,
+  lastVisitedAt: null as string | null | undefined,
+  snoozedUntil: null as string | null,
+  snoozedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -157,7 +162,7 @@ function toV2ThreadShell(input: typeof thread) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
-    projectId: "project",
+    projectId: input.projectId,
     title: input.title,
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
@@ -200,9 +205,15 @@ function toV2ThreadShell(input: typeof thread) {
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
-    settledOverride: null,
+    settledOverride: input.settledOverride,
     settledAt: null,
-    lastVisitedAt: null,
+    ...(input.lastVisitedAt === undefined
+      ? {}
+      : {
+          lastVisitedAt: input.lastVisitedAt ? DateTime.makeUnsafe(input.lastVisitedAt) : null,
+        }),
+    snoozedUntil: input.snoozedUntil ? DateTime.makeUnsafe(input.snoozedUntil) : null,
+    snoozedAt: input.snoozedAt ? DateTime.makeUnsafe(input.snoozedAt) : null,
     deletedAt: null,
   };
 }
@@ -228,8 +239,10 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], threadLastVisitedAtById: {} });
+  stack.defer(() =>
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], threadLastVisitedAtById: {} }),
+  );
   registry.set(environmentIdsAtom, ["one", "two"]);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
@@ -531,4 +544,126 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("badges Done threads on initial load even while focused or when notifications are off", async () => {
+  await using app = setup();
+  focused = true;
+  state.mode = "off";
+  state.shells.set(
+    "one",
+    shell({
+      id: "done",
+      lastVisitedAt: "2026-09-13T07:00:00.000Z",
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  app.start();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("clears pending OS notifications on focus while keeping Done threads and deduplicating overlap", async () => {
+  await using app = setup();
+  const doneAndPending = {
+    id: "done",
+    lastVisitedAt: "2026-09-13T07:00:00.000Z",
+    latestTurn: { turnId: "turn-done", state: "running", completedAt: null as string | null },
+  };
+  const approvalOnly = { id: "approval" };
+  state.shells.set("one", shell(doneAndPending, approvalOnly));
+  app.start();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        ...doneAndPending,
+        latestTurn: {
+          turnId: "turn-done",
+          state: "completed",
+          completedAt: "2026-09-13T07:05:00.000Z",
+        },
+      },
+      { ...approvalOnly, hasPendingApprovals: true },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+
+  window.dispatchEvent(new Event("focus"));
+  for (const notification of TestNotification.sent) {
+    expect(notification.close).toHaveBeenCalled();
+  }
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+});
+
+it("removes Done threads on visit, settle, archive, snooze, new run, and filter, and restores on snooze expiry or mark unread", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  vi.setSystemTime(Date.parse("2026-09-13T07:06:00.000Z"));
+  const done = {
+    id: "done",
+    projectId: "project",
+    lastVisitedAt: "2026-09-13T07:00:00.000Z",
+    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+  };
+  state.shells.set("one", shell(done));
+  app.start();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Visit on server clears badge; rewinding server visit (mark unread) restores it.
+  state.shells.set("one", shell({ ...done, lastVisitedAt: "2026-09-13T07:06:00.000Z" }));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  state.shells.set("one", shell(done));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Local visit watermark for older servers without server lastVisitedAt.
+  state.shells.set("one", shell({ ...done, lastVisitedAt: undefined }));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  useUiStateStore.getState().markThreadUnread("one:done", "2026-09-13T07:05:00.000Z");
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  useUiStateStore.getState().markThreadVisited("one:done", "2026-09-13T07:06:00.000Z");
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Restore Done state, then test settle, archive, snooze + wake, new run, and project filter.
+  state.shells.set("one", shell(done));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.shells.set("one", shell({ ...done, settledOverride: "settled" }));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  state.shells.set("one", shell(done));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.shells.set("one", shell({ ...done, archivedAt: "2026-09-13T07:06:00.000Z" }));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  state.shells.set("one", shell(done));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.shells.set(
+    "one",
+    shell({
+      ...done,
+      snoozedAt: "2026-09-13T07:06:00.000Z",
+      snoozedUntil: "2026-09-13T07:10:00.000Z",
+    }),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  vi.advanceTimersByTime(4 * 60_000);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.shells.set(
+    "one",
+    shell({
+      ...done,
+      latestTurn: { turnId: "next", state: "running", completedAt: null },
+    }),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  state.shells.set("one", shell(done));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 });

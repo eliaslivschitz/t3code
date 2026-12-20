@@ -5,6 +5,8 @@ import type {
 } from "@t3tools/contracts";
 import { NativeModules, Platform } from "react-native";
 
+import { nativeImageGen } from "../../features/image-gen/nativeImageGen";
+
 export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps";
 
 export interface AndroidControlStatusSummary {
@@ -53,6 +55,8 @@ interface NativeT3PlusAndroidControl {
   setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
   isThreadSyncEnabled?(): boolean;
   isThreadSyncHolding?(): boolean;
+  checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
+  dispatchVoiceTimelineAction?(action: string): boolean;
 }
 
 export interface AndroidMailboxStagedApk {
@@ -125,6 +129,7 @@ export const ANDROID_BRIDGE_CAPABILITIES = [
   "notify",
   "installApk",
   ...(typeof getNativeModule()?.importExpoUpdate === "function" ? ["importExpoUpdate"] : []),
+  ...(nativeImageGen ? (["imageGen"] as const) : []),
   ...(typeof getNativeModule()?.saveMailboxEnrollment === "function" ? ["updateMailbox"] : []),
   "startIntent",
   "requestPermissions",
@@ -178,6 +183,27 @@ export function isThreadSyncHolding(): boolean {
   if (typeof read !== "function") return false;
   try {
     return read() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function checkRecentAndroidUserInteraction(windowMs: number, consume: boolean): boolean {
+  const mod = getNativeModule();
+  if (!mod?.checkRecentUserInteraction) return false;
+  try {
+    return mod.checkRecentUserInteraction(windowMs, consume) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** `null` when this native build predates direct dispatch; callers then use the view prop. */
+export function dispatchAndroidVoiceTimelineAction(wrappedAction: string): boolean | null {
+  const mod = getNativeModule();
+  if (!mod?.dispatchVoiceTimelineAction) return null;
+  try {
+    return mod.dispatchVoiceTimelineAction(wrappedAction) === true;
   } catch {
     return false;
   }
@@ -317,6 +343,65 @@ export async function dispatchAndroidBridge(
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
+  }
+  if (method === "imageGen") {
+    if (!nativeImageGen) {
+      return {
+        ok: false,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
+        error: "On-device image generation is not available on this device.",
+      };
+    }
+    const action = params?.action;
+    if (action === "status") {
+      try {
+        return { ok: true, result: await nativeImageGen.status() };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (action === "install") {
+      try {
+        await nativeImageGen.installModels();
+        return { ok: true, result: {} };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (action === "generate") {
+      if (typeof params?.prompt !== "string" || params.prompt.trim().length === 0) {
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
+        return { ok: false, error: "prompt is required." };
+      }
+      const negativePrompt = typeof params.negativePrompt === "string" ? params.negativePrompt : "";
+      const steps =
+        typeof params.steps === "number" && Number.isFinite(params.steps) ? params.steps : 20;
+      const seed =
+        typeof params.seed === "number" && Number.isFinite(params.seed) ? params.seed : -1;
+      try {
+        const status = await nativeImageGen.status();
+        if (!status.modelsReady) {
+          await nativeImageGen.installModels();
+        }
+        const generated = await nativeImageGen.generate(params.prompt, negativePrompt, steps, seed);
+        const { File } = await import("expo-file-system");
+        const pngBase64 = await new File(generated.uri).base64();
+        return {
+          ok: true,
+          result: {
+            pngBase64,
+            width: generated.width,
+            height: generated.height,
+            wallMs: generated.wallMs,
+            mimeType: "image/png" as const,
+          },
+        };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
+    return { ok: false, error: "Invalid imageGen action." };
   }
   const id = `t3c-${++bridgeSeq}`;
   const wire = JSON.stringify({

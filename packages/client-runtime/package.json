@@ -84,6 +84,10 @@
       "types": "./src/composerShortcutContext.ts",
       "default": "./src/composerShortcutContext.ts"
     },
+    "./state/magic-composer-session": {
+      "types": "./src/state/magicComposerSession.ts",
+      "default": "./src/state/magicComposerSession.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
@@ -955,6 +959,10 @@
     "./composer-editor/markdown-math": {
       "types": "./src/composerEditor/markdownMath.ts",
       "default": "./src/composerEditor/markdownMath.ts"
+    },
+    "./lifecycle-hooks": {
+      "types": "./src/lifecycleHooks.ts",
+      "default": "./src/lifecycleHooks.ts"
     }
   },
   "scripts": {

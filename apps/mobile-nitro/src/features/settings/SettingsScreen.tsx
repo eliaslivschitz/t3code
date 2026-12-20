@@ -110,6 +110,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Hooks":
+      return "hooks";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -117,6 +119,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "MagicComposer":
+      return "magic-composer";
     case "Skills":
     case "Skill":
       return "skills";
@@ -417,6 +421,23 @@ function settingsSections(input: {
           open: openPage("ScheduledTasks"),
         },
         {
+          id: "hooks",
+          icon: "bolt.circle",
+          title: m(msg("Hooks")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`lifecycle hooks`,
+            msg({ context: "settings search keyword" })`run settled`,
+            msg({ context: "settings search keyword" })`reviewers`,
+            msg({ context: "settings search keyword" })`review agents`,
+            msg({ context: "settings search keyword" })`after a run`,
+            msg({ context: "settings search keyword" })`script`,
+            msg({ context: "settings search keyword" })`workflow`,
+            msg({ context: "settings search keyword" })`automation`,
+          ],
+          open: openPage("Hooks"),
+        },
+        {
           id: "home-widgets",
           icon: "square.grid.2x2",
           title: m(msg("Home Screen widgets")),
@@ -519,6 +540,17 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`background compaction`,
           ],
           open: openPage("Labs"),
+        },
+        {
+          id: "magic-composer",
+          icon: "wand.and.stars",
+          title: m(msg("Magic Composer")),
+          terms: [
+            msg({ context: "settings search keyword" })`routing`,
+            msg({ context: "settings search keyword" })`decision engine`,
+            msg({ context: "settings search keyword" })`multi-task prompts`,
+          ],
+          open: openPage("MagicComposer"),
         },
         {
           id: "about",
