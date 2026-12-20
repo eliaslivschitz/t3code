@@ -165,6 +165,7 @@ const PlanJob = Schema.Struct({
   package: Schema.NonEmptyString,
   action: Schema.Literals(["apk", "ota", "skip"]),
   reason: Schema.NullOr(Schema.String),
+  detail: Schema.optional(Schema.String),
 });
 export type ReleasePlanJob = typeof PlanJob.Type;
 
@@ -2049,16 +2050,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           };
         }
 
-        const plan = Option.isSome(observations)
-          ? {
-              ...parsedPlan.plan,
-              jobs: parsedPlan.plan.jobs.map((job) =>
-                job.action === "ota"
-                  ? { ...job, action: "apk" as const, reason: "APK-only server delivery" }
-                  : job,
-              ),
-            }
-          : parsedPlan.plan;
+        const plan = parsedPlan.plan;
         if (options.dryRun) {
           return { status: "dry-run" as const, plan };
         }
@@ -2069,9 +2061,39 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         const appConfigSource = (yield* fs.exists(appConfigPath))
           ? yield* fs.readFileString(appConfigPath)
           : "";
+        // What changed since the installed build, for the phone notification. Never blocks a release.
+        const changeSummary = Effect.fn("changeSummary")(
+          function* (job: ReleasePlanJob) {
+            const receipts = yield* fs
+              .readFileString(receiptsPath)
+              .pipe(Effect.flatMap(decodeInstalledReceipts));
+            const from = receipts[job.variant]?.sourceSha;
+            if (typeof from !== "string" || from === job.sourceSha) return undefined;
+            const subjects = (yield* runCommandCapture(
+              `summary:${job.variant}`,
+              "git",
+              ["log", "--no-merges", "--format=%s", `${from}..${job.sourceSha}`],
+              { cwd: worktreeDir, logPath: stageLog(`summary-${job.variant}`) },
+            ))
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0);
+            if (subjects.length === 0) return undefined;
+            const shown = subjects.slice(0, 3).map((line) => line.slice(0, 80));
+            const more = subjects.length - shown.length;
+            return `${shown.join("; ")}${more > 0 ? ` (+${more} more)` : ""}`;
+          },
+          Effect.catch(() => Effect.undefined),
+        );
         const buildReleaseJob = Effect.fn("buildReleaseJob")(function* (
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
+          const reason = job.detail ?? job.reason ?? undefined;
+          const summary = yield* changeSummary(job);
+          const why = {
+            ...(reason ? { reason } : {}),
+            ...(summary ? { summary } : {}),
+          };
           if (job.action === "ota") {
             const keyPath = resolveVariantUpdateKeyPath(job.variant);
             const outPath = path.join(artifactsDir, `${shortSha}-${job.variant}.t3update`);
@@ -2111,6 +2133,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               artifactPath: packed.output,
               artifactSha256: packed.sha256,
               sizeBytes: packed.sizeBytes,
+              ...why,
               recordedAt: DateTime.formatIso(yield* DateTime.now),
             };
             return {
@@ -2127,6 +2150,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 runtimeVersion: packed.runtimeVersion,
                 updateCertificate: packed.updateCertificate,
                 updateId: packed.updateId,
+                ...why,
               },
             };
           }
@@ -2203,6 +2227,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             updateCertificate: candidate.updateCertificate,
             artifactPath: outApk,
             artifactSha256,
+            ...why,
             recordedAt: DateTime.formatIso(yield* DateTime.now),
           };
           return {
@@ -2219,6 +2244,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               runtimeVersion: candidate.runtime,
               updateCertificate: candidate.updateCertificate,
               versionCode: allocation.versionCode,
+              ...why,
             },
           };
         });

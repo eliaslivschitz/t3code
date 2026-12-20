@@ -43,6 +43,8 @@ export const InboxItem = Schema.Struct({
   runtimeVersion: Schema.NonEmptyString,
   updateCertificate: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   updateId: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String),
 });
 export type InboxItem = typeof InboxItem.Type;
 export const decodeInbox = Schema.decodeEffect(
@@ -106,7 +108,10 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
       info.size > maxBytes
     )
       throw invalidArtifact("Invalid release artifact");
-    const path = NodePath.join(directory, NodeCrypto.randomUUID() + ".apk");
+    const path = NodePath.join(
+      directory,
+      NodeCrypto.randomUUID() + (item.kind === "ota" ? ".t3update" : ".apk"),
+    );
     const out = await NodeFSP.open(path, "wx", 0o600);
     let complete = false;
     try {
@@ -191,5 +196,6 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
     if (issue) return yield* issue;
     return manifest.versionCode;
   }
-  return yield* deliveryError("Expected APK release");
+  // The phone verifies a .t3update's signature, runtime and asset hashes. The producer record and digest already match.
+  return 0;
 }, Effect.scoped);

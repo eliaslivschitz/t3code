@@ -18,6 +18,7 @@ import { ServerConfig } from "../config.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { AndroidUpdateMailbox as Mailbox } from "./AndroidUpdateMailbox.ts";
+import { PhoneBridgeBroker } from "./PhoneBridgeBroker.ts";
 import {
   InboxItem,
   decodeInbox,
@@ -147,9 +148,10 @@ function releaseAlertText(
   return [
     "Android release delivery",
     `Package: ${packageName}`,
-    `versionCode: ${versionLabel}`,
+    ...(item?.kind === "ota" ? [] : [`versionCode: ${versionLabel}`]),
     `Artifact: ${artifact}`,
     `Source: ${source}`,
+    ...(item?.reason ? [`Why this ${item.kind === "ota" ? "update" : "APK"}: ${item.reason}`] : []),
     `Reason: ${reason}`,
     `Outcome: ${outcome}`,
     `Action: ${action}`,
@@ -191,6 +193,7 @@ export function delayedReleaseAlertText(
       reason,
     );
   const notificationsDisabled = reason === "notifications_disabled";
+  const noun = item?.kind === "ota" ? "update" : "APK";
   const name = item
     ? `T3 ${item.variant === "lite" ? "Lite" : "Plus"}${version === undefined ? "" : ` vc${version}`}`
     : packageName;
@@ -201,9 +204,9 @@ export function delayedReleaseAlertText(
     : staged
       ? `${name} is on the Fold waiting for your install tap.`
       : reason === "offered" || reason === "queued"
-        ? "The APK has been offered and is waiting for the phone to download it."
+        ? `The ${noun} has been offered and is waiting for the phone to download it.`
         : reason === "pending"
-          ? "The APK is waiting to be offered to the phone."
+          ? `The ${noun} is waiting to be offered to the phone.`
           : reason === "offer expired"
             ? "The previous offer expired before delivery completed."
             : reason.replace(/^AndroidReleaseDeliveryError:\s*/, "").slice(0, 300);
@@ -269,6 +272,39 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       const mailbox = yield* Mailbox,
         threads = yield* ThreadManagementService,
         sql = yield* SqlClient.SqlClient;
+      const broker = yield* PhoneBridgeBroker;
+      const appName = (variant: string) => (variant === "lite" ? "T3 Lite" : "T3 Plus");
+      // One local phone notification per key, retried while the phone is unreachable for about 15 minutes.
+      const notifyPhone = Effect.fn("AndroidReleaseDelivery.notifyPhone")(function* (
+        key: string,
+        title: string,
+        text: string,
+      ) {
+        const id = "server:android-release-notify:" + key;
+        yield* sql`INSERT OR IGNORE INTO android_release_alert(id) VALUES (${id})`;
+        const [row] = yield* sql<{
+          acked: number;
+          attempt: number;
+        }>`SELECT acked,attempt FROM android_release_alert WHERE id=${id}`;
+        if (!row || row.acked) return true;
+        const sent = yield* broker
+          .invoke({
+            clientId: config.clientId,
+            method: "notify",
+            params: { action: "post", id: "release-" + key.slice(0, 40), title, text },
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        if (sent || row.attempt >= 20) {
+          yield* sql`UPDATE android_release_alert SET acked=1 WHERE id=${id}`;
+          return true;
+        }
+        yield* sql`UPDATE android_release_alert SET attempt=attempt+1 WHERE id=${id}`;
+        return false;
+      });
       const dir = NodePath.join((yield* ServerConfig).stateDir, "android-release-delivery");
       const retryAfter = new Map<string, number>();
       const snapshots = NodePath.join(dir, "snapshots");
@@ -710,8 +746,13 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             ? "notifications_disabled"
             : (detail.error ?? (job.state === "revoked" ? "offer revoked externally" : job.state));
         yield* sql`UPDATE android_release_intent SET since=CASE WHEN state!='staged' AND ${state}='staged' THEN ${yield* Clock.currentTimeMillis} ELSE since END,state=${state},reason=${reason} WHERE digest=${intent.digest}`;
+        if (state === "staged" && item.reason)
+          yield* notifyPhone(
+            intent.digest,
+            `${appName(item.variant)} APK${intent.version == null ? "" : ` vc${intent.version}`} ready to install`,
+            `Why an APK: ${item.reason}`.slice(0, 600),
+          );
       });
-      let loggedOta = false;
       let cachedInbox:
         | { stamp: string; data: { readonly items: readonly InboxItem[] } }
         | undefined;
@@ -737,6 +778,180 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         for (const row of stale) {
           yield* mailbox.revokeJob(row.job);
           yield* sql`UPDATE android_release_intent SET job=NULL WHERE digest=${row.digest}`;
+        }
+      });
+      // OTA rows live under target "<variant>-ota" so they never compete with the APK winner of the variant.
+      const deliverOta = Effect.fn("AndroidReleaseDelivery.deliverOta")(function* (
+        variant: "plus" | "lite",
+        inbox: { readonly items: readonly InboxItem[] },
+        path: string,
+        stamp: string,
+        receipts: string,
+        receiptStamp: string,
+        now: number,
+      ) {
+        const target = variant + "-ota";
+        const items = inbox.items.filter((item) => item.variant === variant);
+        yield* sql.withTransaction(
+          Effect.forEach(
+            items,
+            (item) =>
+              sql`INSERT OR IGNORE INTO android_release_order(target,digest) VALUES(${variant},${item.artifactSha256})`,
+          ),
+        );
+        const order = new Map(
+          (yield* sql<{
+            digest: string;
+            seq: number;
+          }>`SELECT digest,seq FROM android_release_order WHERE target=${variant}`).map((r) => [
+            r.digest,
+            r.seq,
+          ]),
+        );
+        let latest: InboxItem | undefined;
+        for (const item of items)
+          if (!latest || order.get(item.artifactSha256)! > order.get(latest.artifactSha256)!)
+            latest = item;
+        // A newer APK carries the same JavaScript, so it replaces any outstanding OTA offer.
+        const ota = latest?.kind === "ota" ? latest : undefined;
+        const digest = ota?.artifactSha256 ?? "";
+        yield* sql`UPDATE android_release_intent SET state='superseded' WHERE target=${target} AND digest!=${digest} AND state IN ('pending','offered')`;
+        const stale = yield* sql<{
+          job_id: string;
+        }>`SELECT j.job_id FROM android_update_mailbox_jobs j
+          JOIN android_update_mailbox_enrollments e ON j.enrollment_id=e.enrollment_id
+          WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
+          AND j.update_target=${variant} AND j.artifact_kind='t3update' AND j.sha256!=${digest}
+          AND j.sha256 IN (SELECT digest FROM android_release_intent WHERE target=${target})
+          AND j.state IN ('queued','downloaded') AND j.revoked_at IS NULL`;
+        for (const job of stale) yield* mailbox.revokeJob(job.job_id);
+        if (!ota) {
+          yield* sql`DELETE FROM android_release_delay WHERE target=${target}`;
+          return;
+        }
+
+        yield* sql`INSERT OR IGNORE INTO android_release_intent(digest,target,state,since,item) VALUES(${digest},${target},'pending',${now},${yield* encode(ota)})`;
+        const [intent] =
+          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE digest=${digest}`;
+        if (!intent) return;
+        const setState = (state: string, reason: string | null = null) =>
+          sql`UPDATE android_release_intent SET state=${state},reason=${reason},since=${now} WHERE digest=${digest}`;
+
+        if (intent.state === "offered" && intent.job) {
+          const [job] = yield* sql<{
+            state: string;
+            expires_at: string;
+            last_receipt_json: string | null;
+          }>`SELECT state,expires_at,last_receipt_json FROM android_update_mailbox_jobs WHERE job_id=${intent.job}`;
+          if (
+            !job ||
+            job.state === "expired" ||
+            (job.state === "queued" && Date.parse(job.expires_at) <= now)
+          ) {
+            yield* sql`UPDATE android_release_intent SET state='pending',job=NULL,reason='offer expired' WHERE digest=${digest}`;
+          } else if (job.state === "imported" || job.state === "already_imported") {
+            // The phone verified and staged the update. Expo applies it on the next cold launch; the phone reports nothing later.
+            const proof = yield* encode({
+              variant,
+              package: ota.package,
+              sourceSha: ota.sourceSha,
+              runtime: ota.runtimeVersion,
+              updateCertificate: ota.updateCertificate,
+              privateRouteVerified: true,
+              installed: true,
+              artifactSha256: digest,
+              updateId: ota.updateId ?? digest,
+            });
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`INSERT OR REPLACE INTO android_release_observation(target,proof) VALUES(${target},${proof})`;
+                yield* setState("imported");
+              }),
+            );
+            yield* sql`DELETE FROM android_release_delay WHERE target=${target}`;
+          } else if (job.state === "failed") {
+            const detail = job.last_receipt_json
+              ? yield* decodeReceiptDetail(job.last_receipt_json).pipe(
+                  Effect.orElseSucceed(() => ({}) as typeof receiptDetail.Type),
+                )
+              : {};
+            const error = detail.error ?? "The phone reported an OTA update failure.";
+            yield* setState("failed", error);
+            yield* alert(
+              "server:android-release-alert:failed:" + ota.package + ":" + digest,
+              config.ownerThread,
+              releaseAlertText(
+                ota,
+                undefined,
+                error,
+                "The OTA update was not applied.",
+                "The phone rejected the archive; check the reason, or ship an APK if the runtime changed.",
+              ),
+            );
+          } else if (job.state === "revoked") {
+            yield* setState("held", "offer revoked externally");
+          } else {
+            yield* delayed(target, job.state, ota, null);
+          }
+        }
+
+        const [current] =
+          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE digest=${digest}`;
+        if (current?.state === "imported") {
+          const [floor] = yield* sql<{
+            version: number | null;
+          }>`SELECT version FROM android_release_floor WHERE target=${variant}`;
+          const done = yield* notifyPhone(
+            digest,
+            `${appName(variant)} ${floor?.version ? `vc${floor.version} ` : ""}updated to ${ota.sourceSha.slice(0, 7)}`,
+            `${ota.summary ?? ota.reason ?? "JavaScript update"}\nApplies the next time the app starts.`.slice(
+              0,
+              600,
+            ),
+          );
+          if (done) yield* setState("notified");
+        }
+
+        if (current?.state === "pending" && (retryAfter.get(digest) ?? 0) <= now) {
+          yield* Effect.gen(function* () {
+            const checked = yield* verify(ota);
+            if ((yield* readInbox(path)) !== inbox) return;
+            const jobId = current.job ?? SecureRandom.uuidV4Unsafe();
+            yield* sql`UPDATE android_release_intent SET job=${jobId} WHERE digest=${digest}`;
+            const offered = yield* mailbox.enqueueUpdate({
+              localPath: checked.path,
+              artifactKind: "t3update",
+              updateTarget: variant,
+              clientId: config.clientId,
+              releaseOffer: {
+                jobId,
+                beforePublish: Effect.fn("AndroidReleaseDelivery.beforePublishOta")(
+                  function* (actualId: string) {
+                    yield* checkPublication(path, stamp, receipts, receiptStamp);
+                    yield* sql`UPDATE android_release_intent SET job=${actualId} WHERE digest=${digest}`;
+                  },
+                  Effect.mapError(
+                    (error) =>
+                      new PhoneBridgeError({ code: "bridge_error", message: String(error) }),
+                  ),
+                ),
+                expectedSha256: digest,
+                clientId: config.clientId,
+                connectProofKeyThumbprint: config.connectProofKeyThumbprint,
+              },
+            });
+            if (offered.job.sha256 !== digest) {
+              yield* mailbox.revokeJob(offered.job.jobId);
+              return yield* deliveryError("Mailbox digest mismatch");
+            }
+            yield* sql`UPDATE android_release_intent SET job=${offered.job.jobId},state='offered',reason=NULL WHERE digest=${digest}`;
+          }).pipe(
+            Effect.scoped,
+            Effect.catch((e) => {
+              retryAfter.set(digest, now + 900_000);
+              return sql`UPDATE android_release_intent SET reason=${String(e)} WHERE digest=${digest}`;
+            }),
+          );
         }
       });
       let legacyOtaChecked = false;
@@ -769,6 +984,9 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             );
             let revoked = 0;
             for (const job of jobs) {
+              const [ours] =
+                yield* sql`SELECT digest FROM android_release_intent WHERE digest=${job.sha256} AND target=${job.update_target + "-ota"}`;
+              if (ours) continue;
               if (legacyDigests.has(job.sha256)) {
                 yield* mailbox.revokeJob(job.job_id);
                 revoked++;
@@ -875,11 +1093,13 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               installed: Boolean(floor.installed),
               versionCode: floor.version ?? undefined,
             };
-          if (!loggedOta && inbox.items.some((row) => row.kind === "ota")) {
-            loggedOta = true;
-            yield* Effect.logInfo("APK delivery ignores OTA inbox rows");
-          }
           const now = yield* Clock.currentTimeMillis;
+          for (const variant of ["plus", "lite"] as const)
+            yield* deliverOta(variant, inbox, path, stamp, receipts, receiptStamp, now).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Android OTA delivery deferred", { variant, cause }),
+              ),
+            );
           let allVariantsCompleted = true;
           for (const variant of ["plus", "lite"] as const) {
             yield* Effect.gen(function* () {

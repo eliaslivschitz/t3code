@@ -852,9 +852,38 @@ describe("AndroidUpdateMailbox", () => {
                   NodePath.join(reports, release.sourceSha + "-lite.json"),
                   JSON.stringify({ ...release, action: "ota", sizeBytes: bytes.length }),
                 );
+                const plusBytes = storedZip([
+                  [
+                    "manifest.json",
+                    Buffer.from(JSON.stringify({ ...manifest, id: "plus-ota-id" })),
+                  ],
+                ]);
+                const plusArtifact = NodePath.join(artifacts, "ffffffffff-plus.t3update");
+                NodeFS.writeFileSync(plusArtifact, plusBytes);
+                const plusRelease = {
+                  ...release,
+                  sourceSha: "f".repeat(40),
+                  variant: "plus",
+                  package: "com.t3tools.t3code",
+                  artifactSha256: NodeCrypto.createHash("sha256").update(plusBytes).digest("hex"),
+                  artifactPath: plusArtifact,
+                  updateId: "plus-ota-id",
+                  summary: "fix: one; feat: two",
+                };
+                NodeFS.writeFileSync(
+                  NodePath.join(reports, plusRelease.sourceSha + "-plus.json"),
+                  JSON.stringify({ ...plusRelease, action: "ota", sizeBytes: plusBytes.length }),
+                );
                 const inbox = JSON.stringify({
                   version: 1,
                   items: [{ ...release, state: "pushing", attempts: 99 }],
+                });
+                const inboxWithPlus = JSON.stringify({
+                  version: 1,
+                  items: [
+                    { ...release, state: "pushing", attempts: 99 },
+                    { ...plusRelease, state: "queued", attempts: 0 },
+                  ],
                 });
                 NodeFS.writeFileSync(NodePath.join(releaseDir, "delivery-queue.json"), inbox);
                 NodeFS.writeFileSync(
@@ -1086,8 +1115,30 @@ describe("AndroidUpdateMailbox", () => {
                   yield* worker.drain();
                   expect(sentTargets).toHaveLength(countAfterFallback + 1);
                   acceptAlert = false;
+                  NodeFS.writeFileSync(queueFile, inboxWithPlus);
+                  yield* worker.drain();
+                  expect(
+                    yield* sql`SELECT i.target,i.state,j.artifact_kind,j.update_target FROM android_release_intent i LEFT JOIN android_update_mailbox_jobs j ON j.job_id=i.job ORDER BY i.target`,
+                  ).toEqual([
+                    {
+                      target: "lite-ota",
+                      state: "pending",
+                      artifact_kind: null,
+                      update_target: null,
+                    },
+                    {
+                      target: "plus-ota",
+                      state: "offered",
+                      artifact_kind: "t3update",
+                      update_target: "plus",
+                    },
+                  ]);
+                  const [otaJob] = yield* sql<{
+                    job: string;
+                  }>`SELECT job FROM android_release_intent WHERE target='plus-ota'`;
+                  yield* mailbox.revokeJob(otaJob!.job);
                   NodeFS.writeFileSync(queueFile, inbox);
-                  expect(yield* sql`SELECT * FROM android_release_intent`).toHaveLength(0);
+                  yield* sql`DELETE FROM android_release_intent`;
                   const apkPath = NodePath.join(artifacts, "receipt-fixture.apk");
                   NodeFS.writeFileSync(apkPath, "staged");
                   const apk = yield* mailbox.enqueueUpdate({

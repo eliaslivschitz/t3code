@@ -299,6 +299,12 @@ it("marks non-bundled lint and server source-control paths irrelevant while keep
     "packages/source-control-testing/src/TestSourceControlHost.ts",
     "packages/source-control-github/schema/github.graphql",
     "packages/source-control-github/scripts/measure-pr-preview.ts",
+    "apps/mobile-nitro/src/App.tsx",
+    "infra/relay/src/index.ts",
+    "evals/thread-titles/run.ts",
+    "packages/effect-acp/src/index.ts",
+    "packages/provider-cursor/src/server/CursorSdk.ts",
+    "packages/provider-acp/src/index.ts",
   ]) {
     expect(classifyAndroidReleasePath(file)).toBe("irrelevant");
   }
@@ -307,7 +313,42 @@ it("marks non-bundled lint and server source-control paths irrelevant while keep
     "packages/source-control-definitions/src/registry.ts",
     "packages/source-control-github/src/shared/definition.ts",
     "packages/source-control-core/src/shared/definition.ts",
+    "packages/provider-cursor/src/client.ts",
+    "pnpm-lock.yaml",
+    "package.json",
+    "pnpm-workspace.yaml",
   ]) {
     expect(classifyAndroidReleasePath(file)).not.toBe("irrelevant");
   }
+  expect(classifyAndroidReleasePath("packages/thread-graph-dom/src/Graph.tsx")).toBe("bundle");
+});
+
+it("names the actual trigger of every APK job", () => {
+  const plan = (plus: readonly string[], lite: readonly string[], plusReceipt = receipt.plus) => {
+    const collected = collectPersonalAndroidRelease({
+      plus: { paths: plus, receipt: plusReceipt },
+      lite: { paths: lite, receipt: receipt.lite },
+    });
+    if (collected.kind !== "release") throw new Error("expected a release");
+    return planPersonalAndroidRelease(
+      { approvalId: "collected", sourceSha, plus: collected.plus, lite: collected.lite },
+      collected.surfaces,
+    ).jobs;
+  };
+  const native = Array.from({ length: 5 }, (_, n) => `apps/mobile/android/app/f${n}.gradle`);
+  expect(plan(native, native)[0]).toMatchObject({
+    reason: "native-change",
+    detail:
+      "5 native file(s) changed since the installed build: apps/mobile/android/app/f0.gradle, apps/mobile/android/app/f1.gradle, apps/mobile/android/app/f2.gradle (+2 more).",
+  });
+  expect(plan(["pnpm-lock.yaml"], [])[0]).toMatchObject({
+    reason: "unclassified-path",
+    detail: expect.stringContaining("pnpm-lock.yaml"),
+  });
+  expect(
+    plan(["apps/mobile/src/a.ts"], [], { ...receipt.plus, installed: false })[0],
+  ).toMatchObject({
+    reason: "install-unverified",
+    detail: expect.stringContaining("never observed installed"),
+  });
 });
