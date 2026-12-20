@@ -1081,7 +1081,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;
+// Includes unpacked native speech (@transcribe-cpp) and Cursor SDK binaries alongside Electron's runtime.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 400;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
