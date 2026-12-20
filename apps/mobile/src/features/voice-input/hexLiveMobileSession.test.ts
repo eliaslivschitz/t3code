@@ -6,6 +6,7 @@ import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/he
 import { HexLiveMobileSession, type HexLiveMobileTarget } from "./hexLiveMobileSession";
 import { chooseDraftCorrection } from "./draftCorrectionPreference";
 import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
+import { acceptDraftEdits } from "@t3tools/client-runtime/voice-input";
 import {
   composerCorrectionUndo,
   registerComposerRangeReplacer,
@@ -381,15 +382,64 @@ it("waits for a queued send to use the corrected draft exactly once", async () =
       correctionState: "applied",
       correctionOwnerKey: "composer",
       correctionResetGeneration: 0,
-      correctionPreview: { before: " spoken words", after: "fixed words" },
+      correctionPreview: {
+        before: " spoken words",
+        after: "fixed words",
+        edits: [],
+      },
     });
+    const correctionId = session.getSnapshot().correctionPreview!.id;
+    expect(correctionId).toMatch(/^correction-/);
     session.cancel("other-composer");
     expect(session.getSnapshot().correctionOwnerKey).toBe("composer");
-    session.cancel("composer");
+    expect(composerCorrectionUndo()?.correctionId).toBe(correctionId);
+
+    // Rejected native undo leaves draft, preview, and undo record intact.
+    registerComposerRangeReplacer("composer", async () => ({ accepted: false, reason: "range" }));
+    await expect(session.undoCorrection("composer", correctionId)).resolves.toBe(false);
+    expect(target.readText()).toBe("Draftfixed words");
+    expect(session.getSnapshot().correctionPreview?.id).toBe(correctionId);
+    expect(composerCorrectionUndo()?.correctionId).toBe(correctionId);
+
+    // Accepted native undo reverts draft and clears matching preview and undo record.
+    registerComposerRangeReplacer("composer", async ({ start, end, expected, replacement }) => {
+      const text = target.readText() ?? "";
+      if (text.slice(start, end) !== expected) return { accepted: false, reason: "range" };
+      const value = `${text.slice(0, start)}${replacement}${text.slice(end)}`;
+      setDraft(value);
+      return { accepted: true, value, eventCount: 1 };
+    });
+    await expect(session.undoCorrection("composer", correctionId)).resolves.toBe(true);
+    expect(target.readText()).toBe("Draft spoken words");
     expect(session.getSnapshot().correctionState).toBeNull();
     expect(session.getSnapshot().correctionPreview).toBeUndefined();
-    composerCorrectionUndo()?.run();
-    expect(target.readText()).toBe("Draft spoken words");
+    expect(composerCorrectionUndo()).toBeNull();
+
+    // Suppress routine skipped state when correction produces no edits.
+    vi.mocked(acceptDraftEdits).mockReturnValueOnce([]);
+    const skippedState = await scheduleDraftCorrection({
+      prepared: {
+        environmentId: EnvironmentId.make("test-environment"),
+        label: "Test environment",
+        httpBaseUrl: "http://example.test",
+        socketUrl: "ws://example.test",
+        httpAuthorization: null,
+        target: new PrimaryConnectionTarget({
+          environmentId: EnvironmentId.make("test-environment"),
+          label: "Test environment",
+          httpBaseUrl: "http://example.test",
+          wsBaseUrl: "ws://example.test",
+        }),
+      },
+      canSend: () => true,
+      ownerKey: "composer",
+      text: "Draft spoken words",
+      spans: [],
+      readText: () => target.readText(),
+      commitText: () => true,
+    });
+    expect(skippedState).toBe("skipped");
+    expect(session.getSnapshot().correctionState).toBeNull();
   } finally {
     setComposerCorrectionUndo(null);
     unsubscribe();

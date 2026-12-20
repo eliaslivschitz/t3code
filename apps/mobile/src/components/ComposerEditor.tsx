@@ -5,8 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable } from "react-native";
+import { useEffect, useRef, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -17,14 +16,9 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
-import { AppText } from "./ui/AppText";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
-import {
-  composerCorrectionUndo,
-  registerComposerRangeReplacer,
-  subscribeComposerCorrectionUndo,
-} from "../features/voice-input/composerRangeReplace";
+import { registerComposerRangeReplacer } from "../features/voice-input/composerRangeReplace";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
 import {
   appendComposerDraftAttachments,
@@ -103,13 +97,6 @@ export function ComposerEditor({
       ref.current = handle;
     }
   };
-  const correctionUndo = useSyncExternalStore(
-    subscribeComposerCorrectionUndo,
-    composerCorrectionUndo,
-    () => null,
-  );
-  const undoForDraft =
-    correctionUndo && draftKey && correctionUndo.key === draftKey ? correctionUndo : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this draft's native range editor so a dictation fix can land after the model replies
   useEffect(() => {
     if (!draftKey) return;
@@ -317,11 +304,6 @@ export function ComposerEditor({
   return (
     <>
       {/* Reset revision history with the recreated iOS view without aborting context imports. */}
-      {undoForDraft ? (
-        <Pressable accessibilityRole="button" onPress={undoForDraft.run}>
-          <AppText>{gt`Undo correction`}</AppText>
-        </Pressable>
-      ) : null}
       <NativeComposerEditor
         key={hidden ? "hidden" : "visible"}
         {...props}

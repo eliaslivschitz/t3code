@@ -7,16 +7,32 @@ vi.mock("expo", () => ({
   requireOptionalNativeModule: () => null,
 }));
 
+import type { DraftCorrectionEdit } from "@t3tools/client-runtime/voice-input";
+
 const harness = vi.hoisted(() => ({
   session: null as import("./voiceInputSession").VoiceInputSession | null,
   hexLiveSession: { isActive: false },
   correctionOwnerKey: null as string | null,
   correctionResetGeneration: null as number | null,
   correctionState: null as string | null,
-  correctionPreview: null as { before: string; after: string } | null,
+  correctionPreview: null as {
+    id: string;
+    before: string;
+    after: string;
+    edits: readonly DraftCorrectionEdit[];
+  } | null,
+  undoCorrection: vi.fn(async () => true),
+  dismissCorrection: vi.fn(),
   correctionResult: null as {
     state: string | null;
-    preview: { before: string; after: string } | null;
+    preview: {
+      id: string;
+      before: string;
+      after: string;
+      edits: readonly DraftCorrectionEdit[];
+    } | null;
+    undoCorrection: () => Promise<boolean>;
+    dismissCorrection: () => void;
   } | null,
 }));
 
@@ -45,6 +61,8 @@ vi.mock("./VoiceInputProvider", () => ({
       correctionResetGeneration: harness.correctionResetGeneration,
       correctionState: harness.correctionState,
       correctionPreview: harness.correctionPreview,
+      undoCorrection: harness.undoCorrection,
+      dismissCorrection: harness.dismissCorrection,
       session,
       hexLiveSession: harness.hexLiveSession,
     };
@@ -73,8 +91,15 @@ function Composer(props: {
     harness.correctionResult = {
       state: voiceInput.correctionState,
       preview: voiceInput.correctionPreview,
+      undoCorrection: voiceInput.undoCorrection,
+      dismissCorrection: voiceInput.dismissCorrection,
     };
-  }, [voiceInput.correctionState, voiceInput.correctionPreview]);
+  }, [
+    voiceInput.correctionState,
+    voiceInput.correctionPreview,
+    voiceInput.undoCorrection,
+    voiceInput.dismissCorrection,
+  ]);
   return null;
 }
 
@@ -136,22 +161,39 @@ it("unfocuses a hidden composer so the global dictation controls can show", () =
   expect(voice.isFocused()).toBe(true);
 });
 
-it("shows correction details only to their draft and reset generation", () => {
+it("shows correction details only to their draft and reset generation and forwards undo/dismiss", async () => {
   using voice = setup();
+  harness.undoCorrection.mockClear();
+  harness.dismissCorrection.mockClear();
   harness.correctionOwnerKey = "thread-1";
   harness.correctionResetGeneration = 4;
   harness.correctionState = "applied";
-  harness.correctionPreview = { before: "spoken", after: "corrected" };
+  harness.correctionPreview = {
+    id: "correction-1",
+    before: "spoken",
+    after: "corrected",
+    edits: [{ start: 0, end: 6, replacement: "corrected" }],
+  };
 
   voice.renderOwner("thread-1", 4);
-  expect(harness.correctionResult).toEqual({
+  expect(harness.correctionResult).toMatchObject({
     state: "applied",
-    preview: { before: "spoken", after: "corrected" },
+    preview: {
+      id: "correction-1",
+      before: "spoken",
+      after: "corrected",
+      edits: [{ start: 0, end: 6, replacement: "corrected" }],
+    },
   });
 
+  await expect(harness.correctionResult!.undoCorrection()).resolves.toBe(true);
+  expect(harness.undoCorrection).toHaveBeenCalledWith("thread-1", "correction-1");
+  harness.correctionResult!.dismissCorrection();
+  expect(harness.dismissCorrection).toHaveBeenCalledWith("thread-1", "correction-1");
+
   voice.renderOwner("thread-2", 4);
-  expect(harness.correctionResult).toEqual({ state: null, preview: null });
+  expect(harness.correctionResult).toMatchObject({ state: null, preview: null });
 
   voice.renderOwner("thread-1", 5);
-  expect(harness.correctionResult).toEqual({ state: null, preview: null });
+  expect(harness.correctionResult).toMatchObject({ state: null, preview: null });
 });

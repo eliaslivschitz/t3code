@@ -298,10 +298,23 @@ export function useGlobalVoiceInput() {
     canRetry: !batchSnapshot.rawAudio && isTranscriberAvailable,
     isHexLiveAvailable,
     isHexLiveActive: hexActive,
-    correctionState: hexSnapshot.correctionState ?? null,
+    correctionState:
+      hexSnapshot.correctionState && hexSnapshot.correctionState !== "skipped"
+        ? hexSnapshot.correctionState
+        : null,
     correctionOwnerKey: hexSnapshot.correctionOwnerKey ?? null,
     correctionResetGeneration: hexSnapshot.correctionResetGeneration ?? null,
     correctionPreview: hexSnapshot.correctionPreview ?? null,
+    undoCorrection: useCallback(
+      (ownerKey: string, correctionId: string) =>
+        hexLiveSession.undoCorrection(ownerKey, correctionId),
+      [hexLiveSession],
+    ),
+    dismissCorrection: useCallback(
+      (ownerKey?: string | null, correctionId?: string | null) =>
+        hexLiveSession.dismissCorrection(ownerKey, correctionId),
+      [hexLiveSession],
+    ),
     audioLevels,
     isBusy: voiceInputBlocksSubmission(activeState),
     session,

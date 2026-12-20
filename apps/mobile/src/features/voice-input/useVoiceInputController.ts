@@ -202,6 +202,17 @@ export function useVoiceInputController(input: {
     isLiveMode,
     correctionState: ownsCorrection ? global.correctionState : null,
     correctionPreview: ownsCorrection ? global.correctionPreview : null,
+    undoCorrection: useCallback(async () => {
+      const ownerKey = latestInput.current.ownerKey;
+      const preview = global.correctionPreview;
+      if (!ownerKey || !preview) return false;
+      return global.undoCorrection(ownerKey, preview.id);
+    }, [global]),
+    dismissCorrection: useCallback(() => {
+      const ownerKey = latestInput.current.ownerKey;
+      if (!ownerKey) return;
+      global.dismissCorrection(ownerKey, global.correctionPreview?.id ?? null);
+    }, [global]),
     // Hex Live keeps the composer visible and editable while words stream in.
     freezesEditor: isBusy && !isLiveMode && (!input.readResetGeneration || sendPending),
     canApplySuggestion: () =>

@@ -2,21 +2,34 @@ import {
   acceptDraftEdits,
   correctEnvironmentDraft,
   replacementForRange,
+  type DraftCorrectionEdit,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 
-import { replaceComposerRange, setComposerCorrectionUndo } from "./composerRangeReplace";
+import {
+  composerCorrectionUndo,
+  replaceComposerRange,
+  setComposerCorrectionUndo,
+} from "./composerRangeReplace";
 import { draftCorrectionEnabled } from "./draftCorrectionPreference";
 import { runSpeech } from "./voiceDestination";
 import type { TextSpan } from "./mobileLiveDictation";
 
 export type DraftCorrectionState = "correcting" | "applied" | "skipped" | "cancelled" | "failed";
-export type DraftCorrectionPreview = { readonly before: string; readonly after: string };
+export type DraftCorrectionPreview = {
+  readonly id: string;
+  readonly before: string;
+  readonly after: string;
+  readonly edits: readonly DraftCorrectionEdit[];
+};
+
+let nextCorrectionSeq = 0;
 
 export async function scheduleDraftCorrection(input: {
   readonly prepared: PreparedConnection;
   readonly canSend: () => boolean;
   readonly ownerKey: string;
+  readonly resetGeneration?: number;
   readonly text: string;
   readonly spans: readonly TextSpan[];
   readonly readText: () => string | null;
@@ -47,11 +60,8 @@ export async function scheduleDraftCorrection(input: {
     );
     if (!current()) return report("cancelled");
     const range = { start: 0, end: span.length };
-    const replacement = replacementForRange(
-      span,
-      range,
-      acceptDraftEdits({ text: span, range, edits: result.edits }),
-    );
+    const accepted = acceptDraftEdits({ text: span, range, edits: result.edits });
+    const replacement = replacementForRange(span, range, accepted);
     if (!replacement) return report("skipped");
     const applied = await replaceComposerRange(input.ownerKey, {
       start: spanRange.start,
@@ -70,19 +80,29 @@ export async function scheduleDraftCorrection(input: {
         return report(current() ? "failed" : "cancelled");
       if (input.readText() !== expectedText) return report("failed");
     }
+    const id = `correction-${++nextCorrectionSeq}`;
     setComposerCorrectionUndo({
-      key: input.ownerKey,
-      run: () => {
-        void replaceComposerRange(input.ownerKey, {
+      ownerKey: input.ownerKey,
+      resetGeneration: input.resetGeneration ?? 0,
+      correctionId: id,
+      run: async () => {
+        const reverted = await replaceComposerRange(input.ownerKey, {
           start: spanRange.start,
           end: spanRange.start + replacement.length,
           expected: replacement,
           replacement: span,
         });
-        setComposerCorrectionUndo(null);
+        if (!reverted.accepted || reverted.value !== input.text) return false;
+        if (input.readText() !== input.text) {
+          input.commitText(input.text);
+        }
+        if (composerCorrectionUndo()?.correctionId === id) {
+          setComposerCorrectionUndo(null);
+        }
+        return true;
       },
     });
-    input.onApplied?.({ before: span, after: replacement });
+    input.onApplied?.({ id, before: span, after: replacement, edits: accepted });
     return report("applied");
   } catch {
     return report(current() ? "failed" : "cancelled");

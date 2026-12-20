@@ -133,6 +133,7 @@ import {
   applyDraftCorrection,
   armDraftCorrection,
   ComposerDraftCorrectionExtension,
+  undoAppliedDraftCorrection,
 } from "~/composer-draft-correction";
 import type { HexLiveEditorBridge } from "../speech/hexLiveSession";
 import {
@@ -2734,9 +2735,13 @@ function ComposerPromptEditorTiptapInner(
             correctionId,
           };
         },
-        applyCorrection: (id, replacement) => {
+        applyCorrection: (id, replacement, undoId) => {
           if (!editor || editor.isDestroyed || editor.view.composing) return false;
-          return applyDraftCorrection(editor.view, id, replacement);
+          return applyDraftCorrection(editor.view, id, replacement, undoId);
+        },
+        undoCorrection: (id) => {
+          if (!editor || editor.isDestroyed || editor.view.composing) return false;
+          return undoAppliedDraftCorrection(editor.view, id);
         },
         cancel: () => {
           pendingImeDictationRef.current = null;

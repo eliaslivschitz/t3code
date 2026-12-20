@@ -21,6 +21,7 @@ import {
   type TextSpan,
 } from "./mobileLiveDictation";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { clearComposerCorrectionUndo, composerCorrectionUndo } from "./composerRangeReplace";
 import {
   scheduleDraftCorrection,
   type DraftCorrectionPreview,
@@ -102,6 +103,7 @@ export class HexLiveMobileSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private correctionToken = 0;
 
   constructor(deps: HexLiveMobileSessionDependencies) {
     this.deps = deps;
@@ -269,14 +271,16 @@ export class HexLiveMobileSession {
       sessionId: "",
     };
     this.run = run;
+    this.correctionToken += 1;
+    clearComposerCorrectionUndo({ ownerKey: target.ownerKey });
     this.publish({
       state: { phase: "preparing", error: null, errorAction: null },
       ownerKey: target.ownerKey,
       label: target.label ?? null,
       elapsedSeconds: 0,
       correctionState: null,
-      correctionOwnerKey: target.ownerKey,
-      correctionResetGeneration: run.initialResetGen,
+      correctionOwnerKey: undefined,
+      correctionResetGeneration: undefined,
       correctionPreview: undefined,
     });
 
@@ -502,21 +506,25 @@ export class HexLiveMobileSession {
       let correctionState: DraftCorrectionState = "skipped";
 
       if (finishedDictation && writeConfirmed) {
+        const token = this.correctionToken;
         correctionState = await scheduleDraftCorrection({
           prepared: run.route.prepared,
           canSend: run.route.canSend,
           ownerKey: run.target.ownerKey,
+          resetGeneration: run.initialResetGen,
           text: finishedDictation.nextText,
           spans: finishedDictation.ownedSpans,
           readText: () => run.target.readText(),
           isCurrent: () =>
             this.run === run &&
             !isCancelled() &&
+            this.correctionToken === token &&
             run.target.readResetGeneration() === run.initialResetGen,
           commitText: (text) => {
             if (
               this.run !== run ||
               isCancelled() ||
+              this.correctionToken !== token ||
               run.target.readResetGeneration() !== run.initialResetGen ||
               run.target.readText() !== finishedDictation.nextText
             )
@@ -530,19 +538,31 @@ export class HexLiveMobileSession {
             );
           },
           onState: (state) => {
-            if (this.run === run) {
-              this.publish({
-                ...this.snapshot,
-                correctionState: state,
-                correctionOwnerKey: run.target.ownerKey,
-                correctionResetGeneration: run.initialResetGen,
-              });
+            if (this.run !== run || this.correctionToken !== token) return;
+            if (state === "skipped") {
+              if (this.snapshot.correctionState === "correcting") {
+                this.publish({
+                  ...this.snapshot,
+                  correctionState: null,
+                  correctionOwnerKey: undefined,
+                  correctionResetGeneration: undefined,
+                  correctionPreview: undefined,
+                });
+              }
+              return;
             }
+            this.publish({
+              ...this.snapshot,
+              correctionState: state,
+              correctionOwnerKey: run.target.ownerKey,
+              correctionResetGeneration: run.initialResetGen,
+            });
           },
           onApplied: (correctionPreview) => {
             if (
               this.run === run &&
               !isCancelled() &&
+              this.correctionToken === token &&
               run.target.readResetGeneration() === run.initialResetGen
             ) {
               this.publish({
@@ -608,6 +628,34 @@ export class HexLiveMobileSession {
     void this.stop();
   }
 
+  dismissCorrection(ownerKey?: string | null, correctionId?: string | null): void {
+    if (ownerKey != null && this.snapshot.correctionOwnerKey !== ownerKey) return;
+    if (correctionId != null && this.snapshot.correctionPreview?.id !== correctionId) return;
+    this.correctionToken += 1;
+    clearComposerCorrectionUndo({
+      ownerKey: ownerKey ?? this.snapshot.correctionOwnerKey,
+      correctionId: correctionId ?? undefined,
+    });
+    this.publish({
+      ...this.snapshot,
+      correctionState: null,
+      correctionOwnerKey: undefined,
+      correctionResetGeneration: undefined,
+      correctionPreview: undefined,
+    });
+  }
+
+  async undoCorrection(ownerKey: string, correctionId: string): Promise<boolean> {
+    const entry = composerCorrectionUndo();
+    if (!entry || entry.ownerKey !== ownerKey || entry.correctionId !== correctionId) {
+      return false;
+    }
+    const reverted = await entry.run();
+    if (!reverted) return false;
+    this.dismissCorrection(ownerKey, correctionId);
+    return true;
+  }
+
   cancel(ownerKey?: string | null): void {
     const run = this.run;
     if (!run) {
@@ -616,6 +664,8 @@ export class HexLiveMobileSession {
         ownerKey == null ||
         this.snapshot.correctionOwnerKey === ownerKey
       ) {
+        this.correctionToken += 1;
+        clearComposerCorrectionUndo({ ownerKey: ownerKey ?? undefined });
         this.publish({
           state: IDLE_STATE,
           ownerKey: null,
@@ -631,6 +681,8 @@ export class HexLiveMobileSession {
     }
     if (ownerKey !== undefined && ownerKey !== null && run.target.ownerKey !== ownerKey) return;
     run.ending = "cancel";
+    this.correctionToken += 1;
+    clearComposerCorrectionUndo({ ownerKey: run.target.ownerKey });
     run.pendingSubmit = null;
     run.sendState = "idle";
     run.abortController.abort();
