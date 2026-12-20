@@ -15002,5 +15002,49 @@
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
   "2a0700a065e0b5b6": "Jev (Gemini Decision 2 fallback)",
   "a17b9b6b6283b119": "Gemini Decision 2",
-  "5098c5986f9457b4": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set."
+  "5098c5986f9457b4": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set.",
+  "385b514a67dac528": "Running",
+  "24533fcbe230ba87": "Open PRs",
+  "35681e341150d0a2": "7d settled",
+  "6d2259e513eb6d40": "Tasks",
+  "3001f788cb5e9ff1": "Open only",
+  "229168dbb7bd937b": "Scripts & history",
+  "539314bfd5a5fc8b": "Details",
+  "b07cbcb72764d48c": "Nothing waiting on you.",
+  "84cff79d4adfc037": "Nothing running right now.",
+  "111a4167e43e7a12": "No open pull requests.",
+  "ba6b5916f1aba34f": "All topics are settled.",
+  "9e18634a83b1f5ac": "Review waiting tasks",
+  "8fdd400dcd04a976": "uncommitted",
+  "c56dd6d8b0a13ca3": "worktrees",
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ]
+  ],
+  "dd757a3ec1c0646a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task waiting on you"],
+        "other": [["count"], " tasks waiting on you"]
+      }
+    ]
+  ],
+  "aed5342b8f99e090": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " schedule active"],
+        "other": [["count"], " schedules active"]
+      }
+    ]
+  ]
 }

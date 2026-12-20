@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -303,6 +304,37 @@ function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = t
 }
 
 describe("ThreadTitleRegenerationService", () => {
+  it.effect("titles an empty camera thread from the transcript without looking up links", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      const transcript = "בוקר בלי מסכים";
+      const camera = Layer.mock(CameraTakes.CameraTakes)({
+        mediaRoot: "/camera",
+        readEdit: (takeId) =>
+          Effect.succeed({
+            takeId,
+            status: "transcribed",
+            transcript,
+            hook: null,
+            caption: null,
+            error: null,
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "camera:create",
+          thread: "camera:take:take-0001",
+        });
+        const requestId = yield* armRegeneration({ command: "camera:title:take-0001", threadId });
+        yield* titles.execute({ threadId, requestId, kind: { type: "regenerate" } });
+        const input = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.equal(input?.message, transcript);
+        assert.equal(input?.linkedContext, "");
+        assert.isUndefined(input?.previousTitle);
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(camera))));
+    }),
+  );
   it.effect("keeps a title set before the first message unless it is a placeholder", () =>
     Effect.gen(function* () {
       const seed = "work on this and pr to dev";

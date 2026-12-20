@@ -50,6 +50,8 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentSupportsOpensOnPage,
+  readEnvironmentSupportsGortex,
+  readEnvironmentGortexAvailable,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -120,6 +122,9 @@ export function useThreadActionMenu(input: {
   const setThreadOpensOnPage = useOrchestrationCommand(threadEnvironment.setOpensOnPage, {
     reportFailure: false,
   });
+  const setThreadGortex = useOrchestrationCommand(threadEnvironment.setGortex, {
+    reportFailure: false,
+  });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -151,6 +156,7 @@ export function useThreadActionMenu(input: {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       opensOnPage: readEnvironmentSupportsOpensOnPage(threadRef.environmentId),
+      gortex: readEnvironmentSupportsGortex(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -175,6 +181,8 @@ export function useThreadActionMenu(input: {
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         opensOnPage: thread.opensOnPage === true,
+        gortexEnabled: thread.gortexEnabled === true,
+        gortexAvailable: readEnvironmentGortexAvailable(threadRef.environmentId),
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
@@ -328,6 +336,15 @@ export function useThreadActionMenu(input: {
             setThreadOpensOnPage({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, enabled: action === "opens-on:page" },
+            }),
+          );
+          return;
+        case "gortex:off":
+        case "gortex:on":
+          await reportFailure(m(msg("Failed to update Gortex code map")), () =>
+            setThreadGortex({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, enabled: action === "gortex:on" },
             }),
           );
           return;

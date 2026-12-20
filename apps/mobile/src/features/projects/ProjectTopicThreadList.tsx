@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectAndroidRelease, ProjectScript } from "@t3tools/contracts";
 import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
 import {
   compactNumber,
@@ -11,15 +11,16 @@ import {
   usd,
   type OverviewGroup,
   type OverviewThread,
+  type ProjectPulseScheduledTask,
 } from "@t3tools/project-dashboard-dom/overview";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { useMemo, useRef, type ReactElement } from "react";
+import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
+import { useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
@@ -44,8 +45,8 @@ import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useThreadListSnoozePresets } from "../threads/useThreadList";
 
 type TopicListItem =
-  | { readonly type: "legend"; readonly key: string; readonly partial: boolean }
   | { readonly type: "empty"; readonly key: string }
+  | { readonly type: "no-open"; readonly key: string }
   | { readonly type: "topic"; readonly key: string; readonly group: OverviewGroup }
   | ThreadListThreadRow
   | { readonly type: "record"; readonly key: string; readonly thread: OverviewThread };
@@ -70,19 +71,45 @@ function TopicHeader(props: {
   readonly showUsage: boolean;
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
+  readonly now: number;
+  readonly relative: Intl.RelativeTimeFormat;
   readonly onToggle: () => void;
 }) {
   const { group, locale, labels } = props;
   const name = group.topic ?? labels.other;
-  const caption = [
-    group.open > 0 && `${group.open.toLocaleString(locale)} ${labels.openWord}`,
-    group.done > 0 && `${group.done.toLocaleString(locale)} ${labels.settledWord}`,
+  const count = (value: number) => value.toLocaleString(locale);
+  const lanes = [
+    group.needsYou > 0 && {
+      key: "needsYou",
+      text: `${count(group.needsYou)} ${labels.needsYou}`,
+      className: "font-t3-bold text-warning-foreground",
+    },
+    group.working > 0 && {
+      key: "working",
+      text: `${count(group.working)} ${labels.working}`,
+      className: "font-t3-bold text-primary",
+    },
+    group.openOnly > 0 && {
+      key: "open",
+      text: `${count(group.openOnly)} ${labels.openWord}`,
+      className: "",
+    },
+    group.done > 0 && {
+      key: "done",
+      text: `${count(group.done)} ${labels.settledWord}`,
+      className: "",
+    },
+  ].filter((part) => part !== false);
+  const usage = [
     group.partial && labels.moreNotLoaded,
     props.showUsage && group.tokens > 0 && compactNumber(group.tokens, locale),
     props.showUsage &&
       group.estimatedUsd !== null &&
       `${usd(group.estimatedUsd, locale)} ${labels.estimatedWord}`,
   ].filter(Boolean);
+  const updated = group.latestUpdatedAt
+    ? formatRelativeActivity(group.latestUpdatedAt, props.now, props.relative)
+    : null;
   const tone = TOPIC_TONE_COLORS[group.tone % TOPIC_TONE_COLORS.length];
   return (
     <Pressable
@@ -102,41 +129,145 @@ function TopicHeader(props: {
             {name}
           </Text>
           <Text className="text-xs tabular-nums text-foreground-muted">
-            {group.total.toLocaleString(locale)}
+            {[updated, count(group.total)].filter(Boolean).join(" · ")}
           </Text>
         </View>
         <View className="h-1.5 flex-row gap-0.5 overflow-hidden rounded-full">
           {group.done > 0 ? (
             <View style={{ flexGrow: group.done, backgroundColor: LANE_COLORS.done }} />
           ) : null}
-          {group.open > 0 ? (
-            <View style={{ flexGrow: group.open, backgroundColor: LANE_COLORS.open }} />
+          {group.working > 0 ? (
+            <View style={{ flexGrow: group.working, backgroundColor: LANE_COLORS.working }} />
+          ) : null}
+          {group.needsYou + group.openOnly > 0 ? (
+            <View
+              style={{
+                flexGrow: group.needsYou + group.openOnly,
+                backgroundColor: LANE_COLORS.open,
+              }}
+            />
           ) : null}
           {group.partial ? <View className="w-6 bg-border" /> : null}
         </View>
-        <Text className="text-xs text-foreground-muted">{caption.join(" · ")}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {lanes.map((part, index) => (
+            <Text key={part.key} className={`text-xs text-foreground-muted ${part.className}`}>
+              {index > 0 ? " · " : ""}
+              {part.text}
+            </Text>
+          ))}
+          {usage.length > 0 ? `${lanes.length > 0 ? " · " : ""}${usage.join(" · ")}` : null}
+        </Text>
       </View>
     </Pressable>
   );
 }
 
-function Legend(props: { readonly partial: boolean; readonly labels: ProjectDashboardLabels }) {
-  const entries = [
-    [LANE_COLORS.done, props.labels.settled],
-    [LANE_COLORS.open, props.labels.openLane],
-    ...(props.partial ? [[undefined, props.labels.notLoaded] as const] : []),
-  ] as const;
+const releaseWord = (status: ProjectAndroidRelease["status"], labels: ProjectDashboardLabels) =>
+  status === "building"
+    ? labels.automationBuilding
+    : status === "failed"
+      ? labels.automationFailed
+      : labels.automationIdle;
+
+const flavorSummary = (flavor: ProjectAndroidRelease["plus"]) =>
+  flavor.lastVersionCode === null ? "-" : `v${flavor.lastVersionCode}`;
+
+/** Scripts, the Android release and scheduled tasks: one summary line that opens into their rows. */
+function TopicFooter(props: {
+  readonly androidRelease: ProjectAndroidRelease | undefined;
+  readonly scheduledTasks: ReadonlyArray<ProjectPulseScheduledTask>;
+  readonly scripts: ReadonlyArray<ProjectScript>;
+  readonly labels: ProjectDashboardLabels;
+  readonly locale: string;
+  readonly onOpenScheduledTask: (taskId: string) => void;
+}) {
+  const { androidRelease: release, scheduledTasks, scripts, labels, locale } = props;
+  const [open, setOpen] = useState(false);
+  const enabled = scheduledTasks.filter((task) => task.enabled).length;
+  const releaseFacts = release
+    ? `${labels.plusFlavor} ${flavorSummary(release.plus)} · ${labels.liteFlavor} ${flavorSummary(release.lite)} · ${releaseWord(release.status, labels)}`
+    : "";
+  const summary = [
+    release &&
+      `${labels.plusFlavor} ${flavorSummary(release.plus)} · ${releaseWord(release.status, labels)}`,
+    scheduledTasks.length > 0 &&
+      `${enabled.toLocaleString(locale)} ${labels.scheduledTasks.toLocaleLowerCase(locale)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <View className="flex-row flex-wrap gap-x-3.5 gap-y-2 px-5 pb-2 pt-1">
-      {entries.map(([color, label]) => (
-        <View key={label} className="flex-row items-center gap-1.5">
-          <View
-            className={cn("size-2.5 rounded-sm", color === undefined && "bg-border")}
-            style={color === undefined ? undefined : { backgroundColor: color }}
-          />
-          <Text className="text-xs text-foreground-muted">{label}</Text>
+    <View className="mt-2 border-t border-border-subtle">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        className="flex-row items-center gap-2 px-5 py-3 active:opacity-70"
+      >
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
+          {summary}
+        </Text>
+        <Text className="text-xs text-primary">
+          {labels.scriptsAndHistory} {open ? "▾" : "▸"}
+        </Text>
+      </Pressable>
+      {open ? (
+        <View className="gap-3 px-5 pb-3">
+          {scripts.length > 0 ? (
+            <View className="gap-1">
+              <Text className="text-xs font-t3-bold text-foreground-muted">{labels.scripts}</Text>
+              {scripts.map((script) => (
+                <View key={script.id} className="flex-row items-baseline gap-2">
+                  <Text className="text-sm text-foreground">{script.name}</Text>
+                  <Text
+                    numberOfLines={1}
+                    className="min-w-0 flex-1 font-mono text-xs text-foreground-muted"
+                  >
+                    {script.command}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {release ? (
+            <View className="gap-1">
+              <Text className="text-xs font-t3-bold text-foreground-muted">
+                {labels.automations}
+              </Text>
+              <Text className="text-sm text-foreground">{releaseFacts}</Text>
+              {release.failure ? (
+                <Text className="text-xs text-danger-foreground">{release.failure.message}</Text>
+              ) : null}
+            </View>
+          ) : null}
+          {scheduledTasks.length > 0 ? (
+            <View>
+              <Text className="pb-1 text-xs font-t3-bold text-foreground-muted">
+                {labels.scheduledTasks}
+              </Text>
+              {scheduledTasks.map((task) => (
+                <Pressable
+                  key={task.id}
+                  accessibilityRole="button"
+                  onPress={() => props.onOpenScheduledTask(task.id)}
+                  className="flex-row items-center gap-3 py-2 active:opacity-70"
+                >
+                  <Text
+                    numberOfLines={1}
+                    className="min-w-0 flex-1 text-sm text-foreground"
+                    style={{ writingDirection: "auto" }}
+                  >
+                    {task.title}
+                  </Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {task.enabled ? labels.enabled : labels.paused}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
-      ))}
+      ) : null}
     </View>
   );
 }
@@ -157,12 +288,24 @@ export function ProjectTopicThreadList(props: {
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
   readonly header: ReactElement;
+  /** Hides topics without open threads. */
+  readonly openOnly: boolean;
+  readonly onShowAll: () => void;
+  readonly androidRelease?: ProjectAndroidRelease | undefined;
+  readonly scheduledTasks: ReadonlyArray<ProjectPulseScheduledTask>;
+  readonly scripts: ReadonlyArray<ProjectScript>;
+  readonly onOpenScheduledTask: (taskId: string) => void;
   readonly paddingBottom: number;
   readonly refreshing: boolean;
   /** Unset offers no pull. */
   readonly onRefresh: (() => void) | undefined;
 }) {
-  const { environmentId, groups, labels, locale, showUsage, openKeys } = props;
+  const { environmentId, labels, locale, showUsage, openKeys } = props;
+  const groups = props.openOnly ? props.groups.filter((group) => group.open > 0) : props.groups;
+  const relative = useMemo(
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }),
+    [locale],
+  );
   const listRowLayout = useThreadRowLayout();
   const rowLayout = useMemo(() => wrappedTitleLayout(listRowLayout), [listRowLayout]);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -195,9 +338,11 @@ export function ProjectTopicThreadList(props: {
   const settled = new Set(partition.settledThreads);
   const shellById = new Map(projectShells.map((shell) => [shell.id as string, shell]));
   const items: TopicListItem[] =
-    groups.length === 0
+    props.groups.length === 0
       ? [{ type: "empty", key: "empty" }]
-      : [{ type: "legend", key: "legend", partial: groups.some((group) => group.partial) }];
+      : groups.length === 0
+        ? [{ type: "no-open", key: "no-open" }]
+        : [];
   for (const group of groups) {
     items.push({ type: "topic", key: `topic:${group.key}`, group });
     if (!openKeys.has(group.key)) continue;
@@ -244,9 +389,22 @@ export function ProjectTopicThreadList(props: {
     });
   };
   const renderItem = ({ item }: { readonly item: TopicListItem }) => {
-    if (item.type === "legend") return <Legend partial={item.partial} labels={labels} />;
     if (item.type === "empty") {
       return <Text className="px-5 py-4 text-sm text-foreground-muted">{labels.noThreads}</Text>;
+    }
+    if (item.type === "no-open") {
+      return (
+        <View className="items-center gap-3 px-5 py-6">
+          <Text className="text-sm text-foreground-muted">{labels.noOpenTopics}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={props.onShowAll}
+            className="rounded-full border border-border px-4 py-1.5 active:opacity-70"
+          >
+            <Text className="text-sm text-foreground">{labels.showAll}</Text>
+          </Pressable>
+        </View>
+      );
     }
     if (item.type === "topic") {
       const { key } = item.group;
@@ -257,6 +415,8 @@ export function ProjectTopicThreadList(props: {
           showUsage={showUsage}
           locale={locale}
           labels={labels}
+          now={Date.parse(now)}
+          relative={relative}
           onToggle={() => {
             const next = new Set(openKeys);
             if (!next.delete(key)) next.add(key);
@@ -350,12 +510,15 @@ export function ProjectTopicThreadList(props: {
         autoSettleOptOutSupported={listEnvironments.autoSettleOptOutEnvironmentIds.has(
           thread.environmentId,
         )}
+        gortexSupported={listEnvironments.gortexEnvironmentIds.has(thread.environmentId)}
+        gortexAvailable={listEnvironments.gortexAvailableEnvironmentIds.has(thread.environmentId)}
         onSnoozeThread={actions.snoozeThread}
         onUnsnoozeThread={actions.unsnoozeThread}
         onUnsettleThread={actions.unsettleThread}
         onPinThread={actions.pinThread}
         onUnpinThread={actions.unpinThread}
         onSetThreadAutoSettle={actions.setThreadAutoSettle}
+        onSetThreadGortex={actions.setThreadGortex}
         onSwipeableWillOpen={(methods) => {
           if (openSwipeableRef.current !== methods) {
             openSwipeableRef.current?.close();
@@ -378,7 +541,7 @@ export function ProjectTopicThreadList(props: {
           data={items}
           drawDistance={500}
           estimatedItemSize={64}
-          extraData={{ openKeys, showUsage, rowLayout, rowPermissionsByEnvironmentId }}
+          extraData={{ openKeys, showUsage, rowLayout, rowPermissionsByEnvironmentId, now }}
           getItemType={(item) =>
             item.type === "list-thread" ? threadListRecycleType(item.item.variant) : item.type
           }
@@ -390,6 +553,18 @@ export function ProjectTopicThreadList(props: {
           keyExtractor={(item) => item.key}
           renderItem={renderItem}
           ListHeaderComponent={props.header}
+          ListFooterComponent={
+            props.androidRelease || props.scheduledTasks.length > 0 || props.scripts.length > 0 ? (
+              <TopicFooter
+                androidRelease={props.androidRelease}
+                scheduledTasks={props.scheduledTasks}
+                scripts={props.scripts}
+                labels={labels}
+                locale={locale}
+                onOpenScheduledTask={props.onOpenScheduledTask}
+              />
+            ) : undefined
+          }
           refreshing={props.refreshing}
           {...(props.onRefresh ? { onRefresh: props.onRefresh } : {})}
           contentContainerStyle={{ paddingBottom: props.paddingBottom }}

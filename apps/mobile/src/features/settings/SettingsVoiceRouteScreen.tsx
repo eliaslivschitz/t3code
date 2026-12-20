@@ -312,6 +312,22 @@ export function SettingsVoiceRouteScreen() {
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
         </SettingsSection>
+        {permission === "ask" || permission === "denied" ? (
+          <SettingsSection
+            title={gt`Microphone access`}
+            footer={
+              permission === "ask"
+                ? gt`Allow microphone access to record and to see your microphones.`
+                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+            }
+          >
+            <SettingsActionRow
+              icon="mic"
+              label={permission === "ask" ? gt`Allow microphone access` : gt`Open Settings`}
+              onPress={permission === "ask" ? requestPermission : () => void Linking.openSettings()}
+            />
+          </SettingsSection>
+        ) : null}
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}
@@ -365,46 +381,32 @@ export function SettingsVoiceRouteScreen() {
             onClose={() => setCloudSheet(null)}
           />
         ) : null}
-        {permission === "ask" || permission === "denied" ? (
-          <SettingsSection
-            title={gt`Microphone access`}
-            footer={
-              permission === "ask"
-                ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
-            }
-          >
-            <SettingsActionRow
-              icon="mic"
-              label={permission === "ask" ? gt`Allow microphone access` : gt`Open Settings`}
-              onPress={permission === "ask" ? requestPermission : () => void Linking.openSettings()}
-            />
-          </SettingsSection>
-        ) : null}
-        <SettingsSection title={gt`Fixes`}>
+        <SettingsSection
+          title={gt({ context: "settings section, what dictation produces" })`Output`}
+        >
           <SettingsSwitchRow
             label={gt`Fix dictated phrases`}
-            subtitle={gt`After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.`}
+            subtitle={gt`After a phrase settles, a direct model API can replace a mistaken word.`}
             value={draftCorrection}
             onValueChange={(enabled) => {
               chooseDraftCorrection(enabled);
               setDraftCorrection(enabled);
             }}
           />
+          {hasEnvironmentVoiceCapture ? (
+            <View className="border-t border-border-subtle">
+              <SettingsSwitchRow
+                label={gt`Raw audio`}
+                subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+                value={
+                  AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
+                }
+                disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+                onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
+              />
+            </View>
+          ) : null}
         </SettingsSection>
-        {hasEnvironmentVoiceCapture ? (
-          <SettingsSection>
-            <SettingsSwitchRow
-              label={gt`Raw audio`}
-              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
-              value={
-                AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
-              }
-              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
-              onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
-            />
-          </SettingsSection>
-        ) : null}
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

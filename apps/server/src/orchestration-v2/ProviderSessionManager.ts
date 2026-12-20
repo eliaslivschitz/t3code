@@ -66,6 +66,11 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  buildGortexMcpServer,
+  findGortexExecutable,
+  GORTEX_MCP_SERVER_NAME,
+} from "../mcp/gortex.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -561,8 +566,32 @@ export const layerWithOptions = (
           threadId: ThreadId,
           projectId: ProjectId | null,
           tools: McpProviderSessionTools,
+          gortexEnabled?: boolean,
         ) {
-          const expanded = yield* withEnvironmentReferences(threadId, tools);
+          const withGortex = yield* Effect.gen(function* () {
+            if (gortexEnabled !== true) return tools;
+            if (tools.servers.some((server) => server.name === GORTEX_MCP_SERVER_NAME)) {
+              return tools;
+            }
+            const executable = yield* findGortexExecutable();
+            if (executable === undefined) {
+              yield* Effect.logWarning(
+                "Gortex is enabled for this thread, but no gortex executable was found.",
+                { threadId },
+              );
+              return tools;
+            }
+            const servers = [...tools.servers, buildGortexMcpServer(executable)].toSorted(
+              (left, right) => left.name.localeCompare(right.name),
+            );
+            return agentTools(
+              servers,
+              tools.disabledSkills,
+              tools.disabledAgentMcpServers,
+              tools.allSkillsOff,
+            );
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          const expanded = yield* withEnvironmentReferences(threadId, withGortex);
           if (Option.isNone(mcpServerOAuth) || expanded.servers.length === 0) return expanded;
           const injected = yield* mcpServerOAuth.value.injectTokens(expanded.servers, projectId);
           return agentTools(injected, expanded.disabledSkills, [], expanded.allSkillsOff);
@@ -655,6 +684,7 @@ export const layerWithOptions = (
                     threadId,
                     thread.projectId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    thread.gortexEnabled,
                   ),
                 };
             }
@@ -667,6 +697,7 @@ export const layerWithOptions = (
                 threadId,
                 thread.projectId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                thread.gortexEnabled,
               ),
             };
           }).pipe(

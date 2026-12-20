@@ -58,91 +58,99 @@ export function ProjectsPage() {
   const environmentLabels = new Map(
     environments.map((entry) => [String(entry.environmentId), entry.label]),
   );
+  const breadcrumb = (
+    <WorkspaceBreadcrumb ariaLabel={gt`Projects`}>
+      <WorkspaceBreadcrumbItem current={!detail}>
+        {detail ? (
+          <Link
+            to="/projects"
+            className="rounded-sm hover:text-foreground focus-visible:outline-2"
+          >{gt`Projects`}</Link>
+        ) : (
+          <h1>{gt`Projects`}</h1>
+        )}
+      </WorkspaceBreadcrumbItem>
+      {detail && (
+        <>
+          <WorkspaceBreadcrumbSeparator />
+          <WorkspaceBreadcrumbItem current>
+            <span className="truncate">{selected?.title ?? gt`Project`}</span>
+          </WorkspaceBreadcrumbItem>
+        </>
+      )}
+    </WorkspaceBreadcrumb>
+  );
   return (
     <SidebarInset {...workspaceAreaProps("projects", 1)} className="h-dvh min-h-0 overflow-hidden">
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        <WorkspaceBreadcrumb ariaLabel={gt`Projects`}>
-          <WorkspaceBreadcrumbItem current={!detail}>
-            {detail ? (
-              <Link
-                to="/projects"
-                className="rounded-sm hover:text-foreground focus-visible:outline-2"
-              >{gt`Projects`}</Link>
-            ) : (
-              <h1>{gt`Projects`}</h1>
+      {selected ? (
+        <ProjectDashboardView
+          key={scopedProjectKey(scopeProjectRef(selected.environmentId, selected.id))}
+          project={selected}
+          environmentLabel={environmentLabels.get(selected.environmentId) ?? selected.environmentId}
+          breadcrumb={breadcrumb}
+        />
+      ) : (
+        <>
+          <WorkspacePageHeader electron={isElectron} className="border-b">
+            {breadcrumb}
+            {!detail && (
+              <ProjectDirectoryActions
+                labels={labels}
+                query={query}
+                onQueryChange={setQuery}
+                sort={sort}
+                onSortChange={setSort}
+              />
             )}
-          </WorkspaceBreadcrumbItem>
-          {detail && (
-            <>
-              <WorkspaceBreadcrumbSeparator />
-              <WorkspaceBreadcrumbItem current>
-                <span className="truncate">{selected?.title ?? gt`Project`}</span>
-              </WorkspaceBreadcrumbItem>
-            </>
-          )}
-        </WorkspaceBreadcrumb>
-        {!detail && (
-          <ProjectDirectoryActions
-            labels={labels}
-            query={query}
-            onQueryChange={setQuery}
-            sort={sort}
-            onSortChange={setSort}
-          />
-        )}
-      </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <WorkspacePageContainer width="wide">
-          {selected ? (
-            <ProjectDashboardView
-              key={scopedProjectKey(scopeProjectRef(selected.environmentId, selected.id))}
-              project={selected}
-              environmentLabel={
-                environmentLabels.get(selected.environmentId) ?? selected.environmentId
-              }
-            />
-          ) : detail ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {bootstrapped ? gt`This project is unavailable.` : gt`Loading…`}
-            </p>
-          ) : (
-            <ProjectDirectoryDom
-              query={query ?? ""}
-              sort={sort}
-              locale={locale}
-              groups={Array.from(groups, ([environmentId, members]) => ({
-                environmentId,
-                label: environmentLabels.get(environmentId) ?? environmentId,
-                projects: members.map((project) => {
-                  const signals = activity.get(
-                    scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-                  ) ?? { threadCount: 0, activeCount: 0, waitingCount: 0, lastActiveAt: null };
-                  return {
-                    ...project,
-                    ...signals,
-                    activeLabel: counts.activeNow(signals.activeCount),
-                    waitingLabel: counts.needsYou(signals.waitingCount),
-                  };
-                }),
-              }))}
-              emptyMessage={
-                groups.size ? undefined : bootstrapped ? gt`No projects yet.` : gt`Loading…`
-              }
-              labels={labels}
-              renderIcon={(_, project) => <ProjectFavicon project={project} className="size-6" />}
-              renderLink={(target, children, className) => (
-                <Link
-                  className={className}
-                  to="/projects"
-                  search={{ environment: target.environmentId, project: target.projectId }}
-                >
-                  {children}
-                </Link>
+          </WorkspacePageHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <WorkspacePageContainer width="wide">
+              {detail ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {bootstrapped ? gt`This project is unavailable.` : gt`Loading…`}
+                </p>
+              ) : (
+                <ProjectDirectoryDom
+                  query={query ?? ""}
+                  sort={sort}
+                  locale={locale}
+                  groups={Array.from(groups, ([environmentId, members]) => ({
+                    environmentId,
+                    label: environmentLabels.get(environmentId) ?? environmentId,
+                    projects: members.map((project) => {
+                      const signals = activity.get(
+                        scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+                      ) ?? { threadCount: 0, activeCount: 0, waitingCount: 0, lastActiveAt: null };
+                      return {
+                        ...project,
+                        ...signals,
+                        activeLabel: counts.activeNow(signals.activeCount),
+                        waitingLabel: counts.needsYou(signals.waitingCount),
+                      };
+                    }),
+                  }))}
+                  emptyMessage={
+                    groups.size ? undefined : bootstrapped ? gt`No projects yet.` : gt`Loading…`
+                  }
+                  labels={labels}
+                  renderIcon={(_, project) => (
+                    <ProjectFavicon project={project} className="size-6" />
+                  )}
+                  renderLink={(target, children, className) => (
+                    <Link
+                      className={className}
+                      to="/projects"
+                      search={{ environment: target.environmentId, project: target.projectId }}
+                    >
+                      {children}
+                    </Link>
+                  )}
+                />
               )}
-            />
-          )}
-        </WorkspacePageContainer>
-      </div>
+            </WorkspacePageContainer>
+          </div>
+        </>
+      )}
     </SidebarInset>
   );
 }

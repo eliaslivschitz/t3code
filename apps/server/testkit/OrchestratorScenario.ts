@@ -158,6 +158,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.group.set":
     case "thread.tool-overrides.set":
     case "thread.opens-on-page.set":
+    case "thread.gortex.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":

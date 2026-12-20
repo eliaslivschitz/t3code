@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
 import { AutomationsBlock } from "./AutomationsBlock.tsx";
 import {
   ProjectWorkSwitch,
@@ -26,15 +27,30 @@ import {
 import { RunbookLinks, RunbookScripts } from "./RunbookBlock.tsx";
 import {
   compactNumber,
-  messageDays,
   projectOverview,
+  projectPulse,
   usd,
   type OverviewGroup,
   type OverviewThread,
+  type ProjectPulseFilter,
+  type ProjectPulsePullRequest,
+  type ProjectPulseRepo,
+  type ProjectPulseScheduledTask,
+  type ProjectPulseTasksSummary,
+  type ProjectSinceVisitSummary,
 } from "./overview.ts";
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 export { AutomationsBlock };
+export { projectPulse } from "./overview.ts";
+export type {
+  ProjectPulseFilter,
+  ProjectPulsePullRequest,
+  ProjectPulseRepo,
+  ProjectPulseScheduledTask,
+  ProjectPulseTasksSummary,
+  ProjectSinceVisitSummary,
+} from "./overview.ts";
 export * from "./ProjectTasksDom.tsx";
 
 /** The clock for relative labels: epoch ms floored to the minute, shared with the rest of the app. */
@@ -93,10 +109,12 @@ function ProjectInitial({ title }: { title: string }) {
 }
 
 export type ProjectDirectorySort = "recent" | "name" | "newest";
+export type ProjectDirectoryDensity = "full" | "compact" | "icon";
 
 export interface ProjectDirectoryDomProps<Project extends DirectoryProject = DirectoryProject> {
   readonly query?: string;
   readonly sort?: ProjectDirectorySort;
+  readonly density?: ProjectDirectoryDensity | undefined;
   readonly groups: ReadonlyArray<{
     environmentId: string;
     label: string;
@@ -113,6 +131,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   groups,
   query = "",
   sort = "recent",
+  density,
   labels,
   renderLink,
   emptyMessage,
@@ -142,7 +161,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
     }))
     .filter((group) => group.projects.length > 0);
   return (
-    <div className="t3-projects pd-directory">
+    <div className="t3-projects pd-directory" data-density={density}>
       {!visible.length && groups.length > 0 && (
         <p role="status" className="pd-muted">
           {labels.noProjectsMatch}
@@ -285,50 +304,6 @@ function SettingsGlyph({ size }: { readonly size: number }) {
   );
 }
 
-function MessagesPerDay({
-  days,
-  locale,
-  labels,
-}: {
-  readonly days: NonNullable<ProjectDashboard["days"]>;
-  readonly locale: string;
-  readonly labels: ProjectDashboardLabels;
-}) {
-  // oxlint-disable-next-line effecttsgo/global-date -- The chart is the viewer's local days, not a UTC instant.
-  const week = messageDays(days, new Date(useCoarseNow()));
-  const most = Math.max(1, ...week.map((entry) => entry.messages));
-  // A date without a zone offset parses as local time, so the day number matches the key.
-  // oxlint-disable-next-line effecttsgo/global-date -- A date-only key parses as local midnight so the day number matches.
-  const dates = week.map((entry) => new Date(`${entry.day}T00:00:00`));
-  const range = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).formatRange(
-    dates[0]!,
-    dates.at(-1)!,
-  );
-  const values = week.map((entry) => entry.messages.toLocaleString(locale)).join(", ");
-  return (
-    <div className="pd-messages">
-      <small>
-        {labels.messages}, {range}
-      </small>
-      <div
-        className="pd-days"
-        role="img"
-        aria-label={`${labels.messagesPerDay}, ${range}: ${values}`}
-      >
-        {week.map((entry, index) => (
-          <span key={entry.day}>
-            <b>{entry.messages.toLocaleString(locale)}</b>
-            <span>
-              <i style={{ height: `${Math.round((entry.messages / most) * 100)}%` }} />
-            </span>
-            <small>{dates[index]!.getDate().toLocaleString(locale)}</small>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 type ThreadLink = DomLink<Extract<ProjectDashboardTarget, { kind: "thread" }>>;
 
 const GroupThreads = memo(function GroupThreads({
@@ -438,13 +413,37 @@ function TopicGroup({
   readonly renderLink: ThreadLink;
 }) {
   const listId = useId();
+  const now = useCoarseNow();
+  const relative = useMemo(
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }),
+    [locale],
+  );
+  const latest = group.latestUpdatedAt
+    ? formatRelativeActivity(group.latestUpdatedAt, now, relative)
+    : null;
   const count = (value: number, word: string) => (
     <>
       <b>{value.toLocaleString(locale)}</b> {word}
     </>
   );
   const caption: ReadonlyArray<readonly [string, ReactNode]> = [
-    ["open", group.open > 0 && count(group.open, labels.openWord)],
+    [
+      "needsYou",
+      group.needsYou > 0 && (
+        <span className="pd-accent" data-lane="needsYou">
+          {count(group.needsYou, labels.needsYou)}
+        </span>
+      ),
+    ],
+    [
+      "working",
+      group.working > 0 && (
+        <span className="pd-accent" data-lane="working">
+          {count(group.working, labels.working)}
+        </span>
+      ),
+    ],
+    ["open", group.openOnly > 0 && count(group.openOnly, labels.openWord)],
     ["settled", group.done > 0 && count(group.done, labels.settledWord)],
     ["unloaded", group.partial && labels.moreNotLoaded],
     ["tokens", showUsage && group.tokens > 0 && <b>{compactNumber(group.tokens, locale)}</b>],
@@ -472,11 +471,19 @@ function TopicGroup({
             <strong className="pd-group-name" dir="auto">
               {group.topic ?? labels.other}
             </strong>{" "}
-            <span className="pd-group-count">{group.total.toLocaleString(locale)}</span>
+            <span className="pd-group-count">
+              {latest && group.latestUpdatedAt && (
+                <time dateTime={group.latestUpdatedAt}>{latest} · </time>
+              )}
+              {group.total.toLocaleString(locale)}
+            </span>
           </span>{" "}
           <span className="pd-progress" aria-hidden>
             {group.done > 0 && <i data-kind="done" style={{ flexGrow: group.done }} />}
-            {group.open > 0 && <i data-kind="open" style={{ flexGrow: group.open }} />}
+            {group.working > 0 && <i data-kind="working" style={{ flexGrow: group.working }} />}
+            {group.needsYou + group.openOnly > 0 && (
+              <i data-kind="open" style={{ flexGrow: group.needsYou + group.openOnly }} />
+            )}
             {group.partial && <i data-kind="unloaded" />}
           </span>
           <span className="pd-group-cap">
@@ -506,13 +513,192 @@ function TopicGroup({
   );
 }
 
+type ChecksTone = "pass" | "fail" | "pending";
+
+function checksTone(state: string | null | undefined): ChecksTone | null {
+  switch (state?.toLowerCase()) {
+    case "success":
+    case "passing":
+    case "pass":
+      return "pass";
+    case "failure":
+    case "failing":
+    case "fail":
+    case "error":
+      return "fail";
+    case "pending":
+    case "expected":
+    case "queued":
+    case "in_progress":
+    case "running":
+      return "pending";
+    default:
+      return null;
+  }
+}
+
+function checksWord(tone: ChecksTone, labels: ProjectDashboardLabels) {
+  return tone === "pass"
+    ? labels.checksPassing
+    : tone === "fail"
+      ? labels.checksFailing
+      : labels.checksPending;
+}
+
+/** The worst state wins: a failing check outranks a running one, which outranks a pass. */
+function overallChecks(prs: readonly ProjectPulsePullRequest[]): ChecksTone | null {
+  const tones = prs.map((pr) => checksTone(pr.checksState));
+  return tones.includes("fail")
+    ? "fail"
+    : tones.includes("pending")
+      ? "pending"
+      : tones.includes("pass")
+        ? "pass"
+        : null;
+}
+
+function threadBadge(mark: ProjectThreadMark | undefined, labels: ProjectDashboardLabels) {
+  if (mark?.state === "approval") return labels.approval;
+  if (mark?.state === "input") return labels.input;
+  if (mark?.note === "plan") return labels.planReady;
+  if (mark?.note === "guest") return labels.guestWaiting;
+  return null;
+}
+
+function LiveThreadRow({
+  thread,
+  badge,
+  lane,
+  renderLink,
+  relative,
+  now,
+}: {
+  readonly thread: OverviewThread;
+  readonly badge: string | null;
+  readonly lane: "needsYou" | "working";
+  readonly renderLink: ThreadLink;
+  readonly relative: Intl.RelativeTimeFormat;
+  readonly now: number;
+}) {
+  const when = formatRelativeActivity(thread.updatedAt, now, relative);
+  return (
+    <li>
+      {renderLink(
+        { kind: "thread", threadId: thread.threadId },
+        <>
+          <i className="pd-dot" data-tone={lane === "needsYou" ? "warn" : "live"} aria-hidden />
+          <span className="pd-live-title" dir="auto">
+            {thread.title}
+          </span>
+          {badge && <span className="pd-live-badge">{badge}</span>}
+          {when && (
+            <time className="pd-row-when" dateTime={thread.updatedAt}>
+              {when}
+            </time>
+          )}
+        </>,
+        "pd-live-row",
+      )}
+    </li>
+  );
+}
+
+function LiveActionRow({
+  tone,
+  label,
+  detail,
+  onClick,
+}: {
+  readonly tone: "warn" | "live";
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly onClick: (() => void) | undefined;
+}) {
+  const content = (
+    <>
+      <i className="pd-dot" data-tone={tone} aria-hidden />
+      <span className="pd-live-title">{label}</span>
+      {detail && <span className="pd-live-badge">{detail}</span>}
+    </>
+  );
+  return (
+    <li>
+      {onClick ? (
+        <button type="button" className="pd-live-row" onClick={onClick}>
+          {content}
+        </button>
+      ) : (
+        <div className="pd-live-row">{content}</div>
+      )}
+    </li>
+  );
+}
+
+function PulseCell({
+  label,
+  value,
+  note,
+  tone,
+  pressed,
+  disabled = false,
+  onClick,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly note?: ReactNode;
+  readonly tone?: "warn" | "live" | "pass" | "fail" | "pending" | undefined;
+  readonly pressed: boolean;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="pd-pulse-cell"
+      aria-pressed={pressed}
+      disabled={disabled}
+      data-tone={tone}
+      onClick={onClick}
+    >
+      <span className="pd-pulse-label">{label}</span>
+      <span className="pd-pulse-value">
+        {tone && <i className="pd-dot" data-tone={tone} aria-hidden />}
+        <b>{value}</b>
+        {note}
+      </span>
+    </button>
+  );
+}
+
+function Icon({ path }: { readonly path: string }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+const ICON_USAGE =
+  "M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6";
+const ICON_REFRESH = "M20 7v5h-5M4 17v-5h5M4.9 8a8 8 0 0 1 13-3L20 8M4 16l2.1 3a8 8 0 0 0 13-3";
+const ICON_PLUS = "M12 5v14M5 12h14";
+
 export type ProjectDashboardDomProps = ProjectDashboardDomBaseProps &
   (
     | {
         /**
          * The host names the project and carries its actions itself (the app bar), so the page
-         * opens with one quiet line (machine, connection status, project settings) and then the
-         * activity chart.
+         * opens straight on the pulse strip; a status, totals or links add one small block above.
          */
         readonly quiet: true;
         readonly title?: string;
@@ -558,10 +744,28 @@ interface ProjectDashboardDomBaseProps {
   readonly projectFileInvalid?: boolean | undefined;
   /** Opens a link on the viewer's device; without it the links stay hidden. */
   readonly onOpenLink?: ((url: string) => void) | undefined;
+  readonly repo?: ProjectPulseRepo | undefined;
+  readonly openPullRequests?: readonly ProjectPulsePullRequest[] | undefined;
+  readonly tasksSummary?: ProjectPulseTasksSummary | undefined;
+  readonly scheduledTasks?: readonly ProjectPulseScheduledTask[] | undefined;
+  readonly sinceVisit?: ProjectSinceVisitSummary | null | undefined;
+  readonly onNewThread?: (() => void) | undefined;
+  readonly onOpenPullRequest?: ((pr: ProjectPulsePullRequest) => void) | undefined;
+  readonly onOpenScheduledTask?: ((taskId: string) => void) | undefined;
+  /** The open pulse filter; without it the page keeps its own. */
+  readonly pulseFilter?: ProjectPulseFilter | undefined;
+  readonly onPulseFilterChange?: ((filter: ProjectPulseFilter) => void) | undefined;
+  /** Whether topics without open threads are hidden; without it the page keeps its own. */
+  readonly openOnly?: boolean | undefined;
+  readonly onOpenOnlyChange?: ((openOnly: boolean) => void) | undefined;
+  /** The host shows scripts, automations and history itself. */
+  readonly hideFooter?: boolean | undefined;
 }
 
 const NO_LINKS: readonly T3ProjectFileLink[] = [];
 const NO_SCRIPTS: readonly ProjectScript[] = [];
+const NO_PULL_REQUESTS: readonly ProjectPulsePullRequest[] = [];
+const NO_SCHEDULED: readonly ProjectPulseScheduledTask[] = [];
 
 export function ProjectDashboardDom({
   title = "",
@@ -588,19 +792,71 @@ export function ProjectDashboardDom({
   projectFileInvalid = false,
   onOpenLink,
   quiet = false,
+  repo,
+  openPullRequests = NO_PULL_REQUESTS,
+  tasksSummary,
+  scheduledTasks = NO_SCHEDULED,
+  sinceVisit,
+  onNewThread,
+  onOpenPullRequest,
+  onOpenScheduledTask,
+  pulseFilter,
+  onPulseFilterChange,
+  openOnly,
+  onOpenOnlyChange,
+  hideFooter = false,
 }: ProjectDashboardDomProps) {
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const [localFilter, setLocalFilter] = useState<ProjectPulseFilter>(null);
+  const [localOpenOnly, setLocalOpenOnly] = useState(false);
+  const [footerOpen, setFooterOpen] = useState(false);
+  const footerId = useId();
+  const now = useCoarseNow();
+  const relative = useMemo(
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }),
+    [locale],
+  );
   const threads = data?.threads;
+  const days = data?.days;
   const overview = useMemo(
     () => threads && projectOverview({ threads, marks, locale, partial: detailPending }),
     [threads, marks, locale, detailPending],
   );
+  const pulse = useMemo(
+    () =>
+      threads &&
+      projectPulse({
+        threads,
+        marks,
+        days,
+        // oxlint-disable-next-line effecttsgo/global-date -- The week is the viewer's local days, not a UTC instant.
+        today: new Date(now),
+        nowMs: now,
+      }),
+    [threads, marks, days, now],
+  );
+  const activeFilter = pulseFilter !== undefined ? pulseFilter : localFilter;
+  const effectiveOpenOnly = openOnly ?? localOpenOnly;
+  const setFilter = (next: ProjectPulseFilter) => {
+    setLocalFilter(next);
+    onPulseFilterChange?.(next);
+  };
+  const toggleFilter = (next: Exclude<ProjectPulseFilter, null>) =>
+    setFilter(activeFilter === next ? null : next);
+  const setOpenOnly = (next: boolean) => {
+    setLocalOpenOnly(next);
+    onOpenOnlyChange?.(next);
+  };
   const toggle = (key: string) =>
     setOpenGroups((current) => {
       const next = new Set(current);
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  const openTasksView = () => {
+    setFilter(null);
+    work?.onView("tasks");
+  };
   const totals = showUsage && overview && overview.tokens > 0 && (
     <p className="pd-totals">
       <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
@@ -614,6 +870,7 @@ export function ProjectDashboardDom({
       {detailPending && ` · ${labels.loadedOnly}`}
     </p>
   );
+  const hasLinks = Boolean((onOpenLink && links.length > 0) || projectFileInvalid);
   const linkRow = (
     <RunbookLinks
       links={links}
@@ -622,36 +879,261 @@ export function ProjectDashboardDom({
       onOpenLink={onOpenLink}
     />
   );
+  const release = data?.androidRelease;
+  const releaseFailed = release?.status === "failed";
+  const releaseBuilding = release?.status === "building";
+  const waitingTasks = tasksSummary?.waitingOwner ?? 0;
+  const needsYouCount =
+    (pulse?.needsYouThreads.length ?? 0) + waitingTasks + (releaseFailed ? 1 : 0);
+  const runningCount = (pulse?.workingThreads.length ?? 0) + (releaseBuilding ? 1 : 0);
+  const prTone = overallChecks(openPullRequests);
+  const showFooter =
+    !hideFooter &&
+    Boolean(data) &&
+    Boolean(release || scheduledTasks.length > 0 || scripts.length > 0 || pulse?.hasHistory);
+  const enabledScheduled = scheduledTasks.filter((task) => task.enabled).length;
+  const releaseWord = release
+    ? release.status === "building"
+      ? labels.automationBuilding
+      : release.status === "failed"
+        ? labels.automationFailed
+        : labels.automationIdle
+    : null;
+  const drawer = (heading: string, body: ReactNode) => (
+    <div className="pd-live-box" data-open="true">
+      <div className="pd-live-head">
+        <strong>{heading}</strong>
+        <button type="button" className="pd-live-clear" onClick={() => setFilter(null)}>
+          {labels.clearFilter}
+        </button>
+      </div>
+      {body}
+    </div>
+  );
+  const sinceShown = sinceVisit
+    ? (
+        [
+          [labels.finishedSince, sinceVisit.finished],
+          [labels.waitingOnYou, sinceVisit.waiting],
+          [labels.newSince, sinceVisit.updated],
+        ] as const
+      ).filter(([, value]) => value > 0)
+    : [];
+  const renderLive = () => {
+    if (!pulse || !data) return null;
+    const threadRows = (rows: readonly OverviewThread[], lane: "needsYou" | "working") =>
+      rows.map((thread) => (
+        <LiveThreadRow
+          key={thread.threadId}
+          thread={thread}
+          lane={lane}
+          badge={lane === "needsYou" ? threadBadge(marks?.[thread.threadId], labels) : null}
+          renderLink={renderLink}
+          relative={relative}
+          now={now}
+        />
+      ));
+    const failedRow = releaseFailed ? (
+      <LiveActionRow
+        key="release-failed"
+        tone="warn"
+        label={labels.automations}
+        detail={labels.automationFailed}
+        onClick={onOpenAutomationHome}
+      />
+    ) : null;
+    const buildingRow = releaseBuilding ? (
+      <LiveActionRow
+        key="release-building"
+        tone="live"
+        label={labels.automations}
+        detail={labels.automationBuilding}
+        onClick={onOpenAutomationHome}
+      />
+    ) : null;
+    if (activeFilter === "needsYou") {
+      const tasksRow =
+        waitingTasks > 0 ? (
+          <LiveActionRow
+            key="tasks-waiting"
+            tone="warn"
+            label={labels.reviewTasks}
+            detail={waitingTasks.toLocaleString(locale)}
+            onClick={work ? openTasksView : undefined}
+          />
+        ) : null;
+      const empty = pulse.needsYouThreads.length === 0 && !failedRow && !tasksRow;
+      return drawer(
+        labels.needsYou,
+        empty ? (
+          <p className="pd-live-empty">{labels.nothingWaiting}</p>
+        ) : (
+          <ul className="pd-live-list">
+            {failedRow}
+            {threadRows(pulse.needsYouThreads, "needsYou")}
+            {tasksRow}
+          </ul>
+        ),
+      );
+    }
+    if (activeFilter === "running") {
+      const empty = pulse.workingThreads.length === 0 && !buildingRow;
+      return drawer(
+        labels.running,
+        empty ? (
+          <p className="pd-live-empty">{labels.nothingRunning}</p>
+        ) : (
+          <ul className="pd-live-list">
+            {threadRows(pulse.workingThreads, "working")}
+            {buildingRow}
+          </ul>
+        ),
+      );
+    }
+    if (activeFilter === "prs") {
+      return drawer(
+        labels.openPullRequests,
+        openPullRequests.length === 0 ? (
+          <p className="pd-live-empty">{labels.noOpenPullRequests}</p>
+        ) : (
+          <ul className="pd-live-list">
+            {openPullRequests.map((pr) => {
+              const tone = checksTone(pr.checksState);
+              const content = (
+                <>
+                  <span className="pd-mono pd-live-number">#{pr.number}</span>
+                  {tone && (
+                    <i
+                      className="pd-dot"
+                      data-tone={tone}
+                      role="img"
+                      aria-label={checksWord(tone, labels)}
+                    />
+                  )}
+                  <span className="pd-live-title" dir="auto">
+                    {pr.title}
+                  </span>
+                </>
+              );
+              return (
+                <li key={`${pr.threadId}:${pr.number}`}>
+                  {onOpenPullRequest ? (
+                    <button
+                      type="button"
+                      className="pd-live-row"
+                      onClick={() => onOpenPullRequest(pr)}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    renderLink({ kind: "thread", threadId: pr.threadId }, content, "pd-live-row")
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ),
+      );
+    }
+    if (activeFilter === "history") {
+      return drawer(
+        labels.activity,
+        <ActivityHistory days={data.days ?? []} locale={locale} labels={labels} />,
+      );
+    }
+    const preview = [
+      ...(failedRow ? [failedRow] : []),
+      ...threadRows(pulse.needsYouThreads, "needsYou"),
+      ...threadRows(pulse.workingThreads, "working"),
+    ].slice(0, 2);
+    if (preview.length === 0 && sinceShown.length === 0) return null;
+    return (
+      <div className="pd-live-box">
+        {preview.length > 0 && <ul className="pd-live-list">{preview}</ul>}
+        {sinceShown.length > 0 && (
+          <p className="pd-since-bar">
+            <span className="pd-since-label">{labels.sinceLastVisit}</span>
+            {sinceShown.map(([word, value]) => (
+              <span key={word}>
+                <b>{value.toLocaleString(locale)}</b> {word}
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+    );
+  };
+  const visibleGroups =
+    overview && effectiveOpenOnly
+      ? overview.groups.filter((group) => group.open > 0)
+      : overview?.groups;
   return (
     <div className="t3-projects pd-dashboard">
       {quiet ? (
-        <div className="pd-quiet">
-          <div className="pd-quiet-line">
-            <small dir="auto">{environmentLabel}</small>
+        (status || totals || hasLinks) && (
+          <div className="pd-quiet">
             {status && (
               <span role="status" className="pd-chip">
                 {status}
               </span>
             )}
-            {onOpenSettings && (
-              <button type="button" className="pd-quiet-action" onClick={onOpenSettings}>
-                <SettingsGlyph size={14} />
-                {labels.projectSettings}
-              </button>
-            )}
+            {totals}
+            {linkRow}
           </div>
-          {totals}
-          {linkRow}
-        </div>
+        )
       ) : (
         <div className="pd-heading">
           <span className="pd-heading-icon">{icon ?? <ProjectInitial title={title} />}</span>
           <div className="pd-title">
-            <small dir="auto">{environmentLabel}</small>
             <h1 dir="auto">{title}</h1>
+            <small className="pd-subtitle">
+              <span dir="auto">{environmentLabel}</span>
+              {repo?.branch && (
+                <>
+                  {" · "}
+                  <span className="pd-mono" dir="ltr">
+                    {repo.branch}
+                  </span>
+                  {Boolean(repo.aheadCount) && (
+                    <span className="pd-mono" dir="ltr">
+                      {" "}
+                      ↑{repo.aheadCount}
+                    </span>
+                  )}
+                  {Boolean(repo.behindCount) && (
+                    <span className="pd-mono" dir="ltr">
+                      {" "}
+                      ↓{repo.behindCount}
+                    </span>
+                  )}
+                </>
+              )}
+              {Boolean(repo?.dirtyFileCount) && (
+                <>
+                  {" · "}
+                  <b>{repo?.dirtyFileCount?.toLocaleString(locale)}</b> {labels.dirtyFiles}
+                </>
+              )}
+              {Boolean(repo?.worktreeCount) && (
+                <>
+                  {" · "}
+                  <b>{repo?.worktreeCount?.toLocaleString(locale)}</b> {labels.worktreesWord}
+                </>
+              )}
+            </small>
             {totals}
           </div>
           <div className="pd-heading-actions">
+            {onNewThread && (
+              <button
+                className="pd-refresh"
+                type="button"
+                aria-label={labels.newThread}
+                onClick={onNewThread}
+              >
+                <Icon path={ICON_PLUS} />
+              </button>
+            )}
             <button
               className="pd-refresh"
               type="button"
@@ -659,20 +1141,7 @@ export function ProjectDashboardDom({
               aria-pressed={showUsage}
               onClick={onToggleUsage}
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <ellipse cx="12" cy="6" rx="7" ry="3" />
-                <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
-              </svg>
+              <Icon path={ICON_USAGE} />
             </button>
             {onOpenSettings && (
               <button
@@ -691,20 +1160,7 @@ export function ProjectDashboardDom({
               aria-label={labels.refresh}
               onClick={onRefresh}
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <path d="M20 7v5h-5M4 17v-5h5" />
-                <path d="M4.9 8a8 8 0 0 1 13-3L20 8M4 16l2.1 3a8 8 0 0 0 13-3" />
-              </svg>
+              <Icon path={ICON_REFRESH} />
             </button>
           </div>
         </div>
@@ -720,81 +1176,204 @@ export function ProjectDashboardDom({
         </p>
       )}
       {quiet ? null : linkRow}
-      <RunbookScripts
-        scripts={work?.view === "tasks" ? NO_SCRIPTS : scripts}
-        labels={labels}
-        locale={locale}
-      />
-      {data && overview && (
+      {data && overview && pulse && (
         <>
-          <div className={quiet ? "pd-band pd-band-solo" : "pd-band"}>
-            {quiet ? null : (
-              <div className="pd-health">
-                <small>{labels.health}</small>
-                <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
-                  <circle
-                    cx="26"
-                    cy="26"
-                    r="20"
-                    fill="none"
-                    strokeWidth="5"
-                    strokeDasharray="3 4"
-                  />
-                </svg>
-                <span>{labels.notChecked}</span>
-              </div>
+          <div className="pd-pulse-strip">
+            <PulseCell
+              label={labels.needsYou}
+              value={needsYouCount.toLocaleString(locale)}
+              tone={needsYouCount > 0 ? "warn" : undefined}
+              pressed={activeFilter === "needsYou"}
+              onClick={() => toggleFilter("needsYou")}
+            />
+            <PulseCell
+              label={labels.running}
+              value={runningCount.toLocaleString(locale)}
+              tone={runningCount > 0 ? "live" : undefined}
+              pressed={activeFilter === "running"}
+              onClick={() => toggleFilter("running")}
+            />
+            {openPullRequests.length > 0 || !tasksSummary ? (
+              <PulseCell
+                label={labels.openPullRequests}
+                value={openPullRequests.length.toLocaleString(locale)}
+                tone={prTone ?? undefined}
+                pressed={activeFilter === "prs"}
+                onClick={() => toggleFilter("prs")}
+              />
+            ) : (
+              <PulseCell
+                label={labels.tasks}
+                value={tasksSummary.open.toLocaleString(locale)}
+                tone={waitingTasks > 0 ? "warn" : undefined}
+                pressed={work?.view === "tasks"}
+                disabled={!work}
+                onClick={openTasksView}
+              />
             )}
-            {data.days && <MessagesPerDay days={data.days} locale={locale} labels={labels} />}
+            <PulseCell
+              label={labels.settled7d}
+              value={pulse.settled7d.toLocaleString(locale)}
+              note={
+                pulse.sessionMs7d > 0 && (
+                  <small className="pd-pulse-note">
+                    {formatActivityTime(pulse.sessionMs7d, locale)}
+                  </small>
+                )
+              }
+              pressed={activeFilter === "history"}
+              onClick={() => toggleFilter("history")}
+            />
           </div>
-          {work && <ProjectWorkSwitch view={work.view} onView={work.onView} labels={work.labels} />}
+          {renderLive()}
+          {(work || (!hideThreads && data.threads.length > 0)) && (
+            <div className="pd-work-bar">
+              <div className="pd-work-left">
+                {work?.view !== "tasks" && data.threads.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="pd-filter-chip"
+                      aria-pressed={effectiveOpenOnly}
+                      onClick={() => setOpenOnly(!effectiveOpenOnly)}
+                    >
+                      <i className="pd-dot" data-tone="warn" aria-hidden />
+                      <b>{pulse.openCount.toLocaleString(locale)}</b> {labels.openWord}
+                    </button>
+                    <span className="pd-muted pd-work-settled">
+                      <b>{pulse.settledCount.toLocaleString(locale)}</b> {labels.settledWord}
+                      {detailPending && (
+                        <>
+                          {" · "}
+                          <span>{labels.notLoaded}</span>
+                        </>
+                      )}
+                    </span>
+                  </>
+                )}
+              </div>
+              {work && (
+                <ProjectWorkSwitch
+                  view={work.view}
+                  onView={work.onView}
+                  labels={work.labels}
+                  topicCount={overview.groups.length}
+                  openTasks={tasksSummary?.open}
+                  warnTasks={waitingTasks > 0}
+                  locale={locale}
+                />
+              )}
+            </div>
+          )}
           {work?.view === "tasks" ? (
             work.tasks
           ) : hideThreads ? null : data.threads.length === 0 ? (
             <p className="pd-empty">{labels.noThreads}</p>
+          ) : visibleGroups && visibleGroups.length === 0 ? (
+            <div className="pd-empty">
+              <p>{labels.noOpenTopics}</p>
+              <button type="button" className="pd-filter-chip" onClick={() => setOpenOnly(false)}>
+                {labels.showAll}
+              </button>
+            </div>
           ) : (
-            <>
-              <p className="pd-legend">
-                <span>
-                  <i data-kind="done" aria-hidden />
-                  {labels.settled}
-                </span>{" "}
-                <span>
-                  <i data-kind="open" aria-hidden />
-                  {labels.openLane}
-                </span>{" "}
-                {detailPending && (
-                  <span>
-                    <i data-kind="unloaded" aria-hidden />
-                    {labels.notLoaded}
-                  </span>
-                )}
-              </p>
-              <div>
-                {overview.groups.map((group) => (
-                  <TopicGroup
-                    key={group.key}
-                    group={group}
-                    open={openGroups.has(group.key)}
-                    onToggle={() => toggle(group.key)}
-                    marks={marks}
-                    locale={locale}
-                    labels={labels}
-                    showUsage={showUsage}
-                    renderLink={renderLink}
-                  />
-                ))}
-              </div>
-            </>
-          )}
-          {data.androidRelease && (
-            <AutomationsBlock
-              release={data.androidRelease}
-              labels={labels}
-              locale={locale}
-              {...(onOpenAutomationHome ? { onOpenHome: onOpenAutomationHome } : {})}
-            />
+            <div>
+              {visibleGroups?.map((group) => (
+                <TopicGroup
+                  key={group.key}
+                  group={group}
+                  open={openGroups.has(group.key)}
+                  onToggle={() => toggle(group.key)}
+                  marks={marks}
+                  locale={locale}
+                  labels={labels}
+                  showUsage={showUsage}
+                  renderLink={renderLink}
+                />
+              ))}
+            </div>
           )}
         </>
+      )}
+      {showFooter && data && (
+        <div className="pd-footer">
+          <div className="pd-footer-bar">
+            <span className="pd-footer-summary">
+              {release && (
+                <span className="pd-footer-item">
+                  <i
+                    className="pd-dot"
+                    data-tone={releaseFailed ? "fail" : releaseBuilding ? "live" : "idle"}
+                    aria-hidden
+                  />
+                  {releaseWord}
+                </span>
+              )}
+              {scheduledTasks.length > 0 && (
+                <span className="pd-footer-item">
+                  <b>{enabledScheduled.toLocaleString(locale)}</b> {labels.scheduledTasks}
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              className="pd-footer-toggle"
+              aria-expanded={footerOpen}
+              aria-controls={footerOpen ? footerId : undefined}
+              onClick={() => setFooterOpen(!footerOpen)}
+            >
+              {labels.scriptsAndHistory}
+              <span className="pd-chevron" aria-hidden />
+            </button>
+          </div>
+          {footerOpen && (
+            <div className="pd-footer-body" id={footerId}>
+              <RunbookScripts scripts={scripts} labels={labels} locale={locale} />
+              {release && (
+                <AutomationsBlock
+                  release={release}
+                  labels={labels}
+                  locale={locale}
+                  {...(onOpenAutomationHome ? { onOpenHome: onOpenAutomationHome } : {})}
+                />
+              )}
+              {scheduledTasks.length > 0 && (
+                <ul className="pd-sched-list" aria-label={labels.scheduledTasks}>
+                  {scheduledTasks.map((task) => {
+                    const content = (
+                      <>
+                        <span className="pd-live-title" dir="auto">
+                          {task.title}
+                        </span>
+                        <span className="pd-live-badge">
+                          {task.enabled ? labels.enabled : labels.paused}
+                        </span>
+                      </>
+                    );
+                    return (
+                      <li key={task.id}>
+                        {onOpenScheduledTask ? (
+                          <button
+                            type="button"
+                            className="pd-live-row"
+                            onClick={() => onOpenScheduledTask(task.id)}
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <div className="pd-live-row">{content}</div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {pulse?.hasHistory && activeFilter !== "history" && (
+                <ActivityHistory days={data.days ?? []} locale={locale} labels={labels} />
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

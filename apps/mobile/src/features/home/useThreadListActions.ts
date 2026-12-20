@@ -57,6 +57,20 @@ function environmentSupportsAutoSettleOptOut(
   );
 }
 
+function environmentSupportsGortex(environmentId: EnvironmentThreadShell["environmentId"]) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadGortex === true
+  );
+}
+
+function environmentGortexAvailable(environmentId: EnvironmentThreadShell["environmentId"]) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .gortexAvailable === true
+  );
+}
+
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
@@ -284,6 +298,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
+  readonly setThreadGortex: (thread: EnvironmentThreadShell, enabled: boolean) => Promise<boolean>;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -323,6 +338,9 @@ export function useThreadListActions(): {
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const markUnreadMutation = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
+    reportFailure: false,
+  });
+  const setGortexMutation = useAtomCommand(threadEnvironment.setGortex, {
     reportFailure: false,
   });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
@@ -733,6 +751,42 @@ export function useThreadListActions(): {
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
           : m(msg("The auto-settle setting could not be changed.")),
+      );
+      return false;
+    }
+    return true;
+  };
+  const setThreadGortex = async (thread: EnvironmentThreadShell, enabled: boolean) => {
+    if (!environmentSupportsGortex(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Could not update Gortex code map")),
+        m(
+          msg(
+            "This environment's server does not support Gortex per thread yet. Update the server to use it.",
+          ),
+        ),
+      );
+      return false;
+    }
+    if (enabled && !environmentGortexAvailable(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Gortex is not installed")),
+        m(msg("Install Gortex on this environment to enable the code map for this thread.")),
+      );
+      return false;
+    }
+    selectionHaptic();
+    const result = await setGortexMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, enabled },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        m(msg("Could not update Gortex code map")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("The Gortex setting could not be changed.")),
       );
       return false;
     }
@@ -1769,6 +1823,9 @@ export function useThreadListActions(): {
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
+    ),
+    setThreadGortex: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
+      setThreadGortex(liveThread(thread), enabled),
     ),
     moveThread: useStableCallback(moveThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>

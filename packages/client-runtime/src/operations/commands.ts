@@ -735,6 +735,20 @@ export const setThreadOpensOnPage = Effect.fn("EnvironmentCommands.setThreadOpen
   },
 );
 
+export interface SetThreadGortexInput extends ThreadCommandInput {
+  readonly enabled: boolean;
+}
+export const setThreadGortex = Effect.fn("EnvironmentCommands.setThreadGortex")(function* (
+  input: SetThreadGortexInput,
+) {
+  return yield* dispatch({
+    type: "thread.gortex.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {

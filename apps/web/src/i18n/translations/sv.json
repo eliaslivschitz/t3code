@@ -24357,5 +24357,53 @@
   "a17b9b6b6283b119": "Gemini Decision 2",
   "5098c5986f9457b4": "Besvarar ja/nej-, flervals- och poängfrågor för funktioner i T3 Code. Gemini använder Gemini Decision 2, inklusive bilder, ljud, video och PDF:er. Jev byter till Gemini Decision 2 när kvoten tar slut eller begäran behöver de funktionerna, om båda nycklarna är angivna.",
   "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media motor",
-  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 som reserv)"
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 som reserv)",
+  "385b514a67dac528": "Körs",
+  "24533fcbe230ba87": "Öppna PR:er",
+  "35681e341150d0a2": "7d avslutade",
+  "6d2259e513eb6d40": "Uppgifter",
+  "3001f788cb5e9ff1": "Endast öppna",
+  "229168dbb7bd937b": "Skript och historik",
+  "539314bfd5a5fc8b": "Detaljer",
+  "66f913e97eedb754": "Rensa filter",
+  "b07cbcb72764d48c": "Inget väntar på dig.",
+  "84cff79d4adfc037": "Inget körs just nu.",
+  "111a4167e43e7a12": "Inga öppna pull requests.",
+  "ba6b5916f1aba34f": "Alla ämnen är avslutade.",
+  "9e18634a83b1f5ac": "Granska väntande uppgifter",
+  "5c1d2b6a4c2adc66": "Kontroller godkända",
+  "157fff4c984665e4": "Kontroller misslyckades",
+  "e4069c27c3532b77": "Kontroller körs",
+  "8fdd400dcd04a976": "ej committade",
+  "c56dd6d8b0a13ca3": "arbetskataloger",
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arbetskatalog"],
+        "other": [["count"], " arbetskataloger"]
+      }
+    ]
+  ],
+  "dd757a3ec1c0646a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uppgift väntar på dig"],
+        "other": [["count"], " uppgifter väntar på dig"]
+      }
+    ]
+  ],
+  "aed5342b8f99e090": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktivt schema"],
+        "other": [["count"], " aktiva scheman"]
+      }
+    ]
+  ]
 }

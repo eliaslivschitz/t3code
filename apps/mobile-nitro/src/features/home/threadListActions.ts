@@ -641,6 +641,43 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   return true;
 }
 
+export async function setThreadGortex(input: Thread, enabled: boolean) {
+  const thread = liveThread(input);
+  const title = m(msg("Could not update Gortex code map"));
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
+    ?.environment.capabilities;
+  if (capabilities?.threadGortex !== true) {
+    alert(
+      title,
+      m(
+        msg(
+          "This environment's server does not support Gortex per thread yet. Update the server to use it.",
+        ),
+      ),
+    );
+    return false;
+  }
+  if (enabled && capabilities?.gortexAvailable !== true) {
+    alert(
+      m(msg("Gortex is not installed")),
+      m(msg("Install Gortex on this environment to enable the code map for this thread.")),
+    );
+    return false;
+  }
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setGortex,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, enabled } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(title, failureText(result.cause, m(msg("The Gortex setting could not be changed."))));
+    return false;
+  }
+  return true;
+}
+
 const titleRegenerationsInFlight = new Set<string>();
 
 export async function regenerateThreadTitle(input: Thread) {

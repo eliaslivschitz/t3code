@@ -63,6 +63,7 @@ import {
   reorderActiveThread,
   setThreadAutoSettle,
   setThreadOpensOnPage,
+  setThreadGortex,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -366,6 +367,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setOpensOnPage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-opens-on-page",
       execute: withShellReceipt(setThreadOpensOnPage),
+      scheduler,
+      concurrency,
+    }),
+    setGortex: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-gortex",
+      execute: withShellReceipt(setThreadGortex),
       scheduler,
       concurrency,
     }),
@@ -733,6 +740,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setOpensOnPage: optimistic.wrap(commands.setOpensOnPage, (thread, input) => ({
       ...thread,
       opensOnPage: input.enabled,
+    })),
+    setGortex: optimistic.wrap(commands.setGortex, (thread, input) => ({
+      ...thread,
+      gortexEnabled: input.enabled,
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

@@ -37,7 +37,9 @@ const {
   scheduled,
   stored,
   tasks,
+  newThread,
 } = vi.hoisted(() => ({
+  newThread: vi.fn(),
   dispatch: vi.fn(),
   readPreview: vi.fn(() => ({ data: { sessions: [] } })),
   selectTab: vi.fn(),
@@ -185,12 +187,46 @@ vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }
 vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
 }));
+vi.mock("./projectHeader", () => ({
+  useProjectHeaderData: () => ({
+    repo: { branch: "main" },
+    openPullRequests: [],
+    worktreeCount: 0,
+    subtitle: "Remote box · main",
+  }),
+  useNewProjectThread: () => newThread,
+  projectHeaderActions: (
+    labels: { newThread: string; projectSettings: string },
+    onNewThread: () => void,
+    onSettings: () => void,
+  ) => [
+    { icon: "plus", accessibilityLabel: labels.newThread, onPress: onNewThread },
+    { icon: "gearshape", accessibilityLabel: labels.projectSettings, onPress: onSettings },
+  ],
+}));
 vi.mock("./projectVisitStore", () => ({
   useMobileProjectVisitBaseline: () => visit(),
   MobileProjectVisitRecorder: () => null,
 }));
 vi.mock("./ProjectOpenWaMcpSection", () => ({
-  ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
+  ProjectSettingsSheet: ({
+    open,
+    topics,
+  }: {
+    open: boolean;
+    topics?: { onExpandAll: () => void; onCollapseAll: () => void };
+  }) =>
+    open ? (
+      <div>
+        Settings sheet
+        {topics ? (
+          <>
+            <button onClick={topics.onExpandAll}>Expand all topics</button>
+            <button onClick={topics.onCollapseAll}>Collapse all topics</button>
+          </>
+        ) : null}
+      </div>
+    ) : null,
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -396,7 +432,11 @@ it("hides usage metrics, opens project settings behind the gear action, and open
     );
     expect(container.textContent).not.toContain("Token usage and cost");
     expect(container.textContent).not.toContain("Settings sheet");
+    // The bar offers a new draft thread for the project, then its settings.
+    expect(directoryBar.actions?.map((action) => action.icon)).toEqual(["plus", "gearshape"]);
     await act(() => directoryBar.actions?.[0]?.onPress());
+    expect(newThread).toHaveBeenCalledTimes(1);
+    await act(() => directoryBar.actions?.[1]?.onPress());
     expect(container.textContent).toContain("Settings sheet");
     expect(readPreview).not.toHaveBeenCalled();
     // A BB record is a plain row: nothing to expand, open or preview.
@@ -450,12 +490,49 @@ it("shows the since-visit strip when this session still has an earlier stamp", a
     expect(container.textContent).toContain("Since your last visit");
     expect(container.textContent).toContain("Updated");
     expect(container.textContent).toContain("Selected thread");
-    // Lane and topic filters are gone; every topic opens or closes at once instead.
-    const buttons = [...container.querySelectorAll("button")].map((node) => node.textContent);
-    expect(buttons.some((label) => label?.startsWith("Open"))).toBe(false);
-    expect(buttons).toEqual(expect.arrayContaining(["Expand all topics", "Collapse all topics"]));
+    // Lane and topic filters are gone; every topic opens or closes at once from project settings.
+    const buttons = () => [...container.querySelectorAll("button")].map((node) => node.textContent);
+    expect(buttons().some((label) => label?.startsWith("Open"))).toBe(false);
+    await act(() => directoryBar.actions?.[1]?.onPress());
+    expect(buttons()).toEqual(expect.arrayContaining(["Expand all topics", "Collapse all topics"]));
   } finally {
     visit.mockReturnValue(null);
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("hides topics without open threads behind the open chip and opens the pulse drawers", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const press = async (label: string) => {
+    const button = [...container.querySelectorAll("button")].find((node) =>
+      node.textContent?.startsWith(label),
+    );
+    expect(button).toBeDefined();
+    await act(() => button!.click());
+  };
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("BB archive");
+    // The one open thread keeps Billing; Other holds only a settled record.
+    await press("1open");
+    expect(container.textContent).not.toContain("BB archive");
+    expect(container.textContent).toContain("Billing");
+    await press("1open");
+    expect(container.textContent).toContain("BB archive");
+    await press("0Needs you");
+    expect(container.textContent).toContain("Nothing waiting on you");
+    await press("0Needs you");
+    expect(container.textContent).not.toContain("Nothing waiting on you");
+  } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

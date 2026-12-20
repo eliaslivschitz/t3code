@@ -353,7 +353,8 @@ export function useMagicComposerGate(input: {
     mcSettings.detailLevel,
     effectiveEnabled,
   ]);
-  const defaultDetailsOpen = effectiveEnabled && mcSettings.detailLevel === "expanded";
+  const defaultDetailsOpen =
+    display.showStatus && effectiveEnabled && mcSettings.detailLevel === "expanded";
   const detailsOpen =
     detailsOverrideState?.key === detailsKey ? detailsOverrideState.value : defaultDetailsOpen;
   const setDetailsOpen = (next: boolean | ((current: boolean) => boolean)) => {
@@ -581,6 +582,7 @@ export function useMagicComposerGate(input: {
     routing: snapshot.status === "sending",
     proposal,
     snapshot: displaySnapshot,
+    showStatus: display.showStatus,
     display,
     identity,
     detailsOpen,

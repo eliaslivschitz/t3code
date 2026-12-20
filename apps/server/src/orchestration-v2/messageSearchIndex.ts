@@ -1,3 +1,4 @@
+import { CAMERA_THREAD_PREFIX } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
@@ -20,7 +21,8 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
 `);
 
 const excludedThreadSql = (alias: string) => `
-  ${alias}.deleted_at IS NOT NULL
+  ${alias}.thread_id GLOB '${CAMERA_THREAD_PREFIX}*'
+  OR ${alias}.deleted_at IS NOT NULL
   OR ${alias}.archived_at IS NOT NULL
   OR (
     json_valid(${alias}.payload_json) IS 1

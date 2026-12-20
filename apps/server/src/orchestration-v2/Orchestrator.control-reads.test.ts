@@ -728,6 +728,19 @@ it.effect(
       }
       const beforeOpensOnPage = yield* projections.getThreadShell(threadId);
       assert.ok(beforeOpensOnPage);
+      assert.notEqual(beforeOpensOnPage.gortexEnabled, true);
+      for (const enabled of [true, false]) {
+        yield* orchestrator.dispatch({
+          type: "thread.gortex.set",
+          commandId: CommandId.make(`gortex-${enabled}`),
+          threadId,
+          enabled,
+        });
+        assert.equal((yield* projections.getThread(threadId)).gortexEnabled === true, enabled);
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.ok(shell);
+        assert.equal(shell.gortexEnabled === true, enabled);
+      }
       yield* TestClock.adjust("1 minute");
       for (const enabled of [true, false]) {
         yield* orchestrator.dispatch({

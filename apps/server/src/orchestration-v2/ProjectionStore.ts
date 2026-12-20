@@ -1401,6 +1401,7 @@ export function applyToProjection(
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.opens-on-page-set":
+    case "thread.gortex-set":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
       return {
@@ -2429,6 +2430,7 @@ export function threadShellFromProjection(
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     ...(projection.thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(projection.thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -2711,6 +2713,7 @@ function shellFromState(input: {
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     ...(input.state.thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(input.state.thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -3030,6 +3033,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.tags-updated":
             case "thread.tool-overrides-updated":
             case "thread.opens-on-page-set":
+            case "thread.gortex-set":
             case "thread.visited":
             case "thread.marked-unread":
             case "thread.metadata-updated":
@@ -4003,6 +4007,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.tags-updated" &&
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.opens-on-page-set" &&
+            event.type !== "thread.gortex-set" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
             event.type !== "thread.marked-unread" &&

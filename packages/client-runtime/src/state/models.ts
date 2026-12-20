@@ -248,6 +248,8 @@ export interface EnvironmentThreadShell {
   readonly autoSettleDisabledAt?: string | null;
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
+  /** Attaches the Gortex code-map MCP server to this thread's sessions. */
+  readonly gortexEnabled?: boolean;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
@@ -437,6 +439,7 @@ export function presentThreadShell(
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
     ...(thread.activeOrderAt === undefined

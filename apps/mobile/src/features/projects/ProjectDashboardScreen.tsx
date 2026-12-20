@@ -48,7 +48,12 @@ import {
   formatRelativeActivity,
   threadsSinceVisit,
 } from "@t3tools/shared/projectVisit";
-import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
+import type {
+  ProjectDirectoryDensity,
+  ProjectDirectorySort,
+  ProjectPulseFilter,
+} from "@t3tools/project-dashboard-dom";
+import { projectPulse } from "@t3tools/project-dashboard-dom/overview";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
@@ -93,6 +98,8 @@ import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-stat
 import { editDraft } from "../settings/scheduledTaskDraft";
 import { projectScriptMenuIcon } from "../terminal/terminalMenu";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
+import { projectHeaderActions, useNewProjectThread, useProjectHeaderData } from "./projectHeader";
+import { projectTasksSummary } from "./project-pulse-data";
 import { ProjectTasksSection } from "./ProjectTasksSection";
 import { useProjectWork } from "./useProjectWork";
 import { useT3ProjectFile } from "./useT3ProjectFile";
@@ -246,11 +253,13 @@ export function ProjectDirectoryList({
   projects,
   query,
   sort,
+  density = "full",
   onSelect,
 }: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly query: string;
   readonly sort: ProjectDirectorySort;
+  readonly density?: ProjectDirectoryDensity;
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
@@ -301,13 +310,33 @@ export function ProjectDirectoryList({
         <ListSection
           key={environmentId}
           title={
-            groups.size > 1
+            groups.size > 1 && density !== "icon"
               ? (environments.find((env) => env.environmentId === environmentId)?.label ??
                 environmentId)
               : undefined
           }
         >
           {members.map((project) => {
+            if (density === "icon") {
+              return (
+                <Pressable
+                  key={project.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={isolateText(project.title)}
+                  onPress={() => onSelect(project)}
+                  className="min-h-12 items-center justify-center active:opacity-70"
+                >
+                  <ProjectFavicon
+                    environmentId={project.environmentId}
+                    projectTitle={project.title}
+                    workspaceRoot={project.workspaceRoot}
+                    faviconPath={project.faviconPath}
+                    projectIcon={project.projectIcon}
+                    size={24}
+                  />
+                </Pressable>
+              );
+            }
             const signals = directorySignals(
               project.createdAt,
               activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
@@ -322,7 +351,7 @@ export function ProjectDirectoryList({
                 key={project.id}
                 project={project}
                 title={project.title}
-                description={signals.relative ?? undefined}
+                description={density === "compact" ? undefined : (signals.relative ?? undefined)}
                 accessibilityLabel={[
                   isolateText(project.title),
                   signals.relative,
@@ -333,13 +362,15 @@ export function ProjectDirectoryList({
                   .filter(Boolean)
                   .join(", ")}
                 meta={
-                  <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                    <AppText textRole="caption" className="text-foreground-muted">
-                      {threadCount}
-                    </AppText>
-                    {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
-                    {active ? <AppText textRole="caption">{active}</AppText> : null}
-                  </View>
+                  density === "compact" ? undefined : (
+                    <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+                      <AppText textRole="caption" className="text-foreground-muted">
+                        {threadCount}
+                      </AppText>
+                      {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
+                      {active ? <AppText textRole="caption">{active}</AppText> : null}
+                    </View>
+                  )
                 }
                 onPress={() => onSelect(project)}
               />
@@ -480,28 +511,91 @@ function ThreadPreview({
   );
 }
 
+function PulseStrip(props: {
+  readonly cells: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly value: string;
+    readonly tone?: "warn" | "live";
+    readonly pressed: boolean;
+    readonly disabled?: boolean;
+    readonly onPress: () => void;
+  }>;
+}) {
+  return (
+    <View className="flex-row gap-2">
+      {props.cells.map((cell) => (
+        <Pressable
+          key={cell.id}
+          accessibilityRole="button"
+          accessibilityLabel={`${cell.label}, ${cell.value}`}
+          accessibilityState={{ selected: cell.pressed, disabled: cell.disabled === true }}
+          disabled={cell.disabled}
+          onPress={cell.onPress}
+          className={cn(
+            "min-w-0 flex-1 rounded-xl border px-2.5 py-2 active:opacity-70",
+            cell.pressed ? "border-primary bg-primary/10" : "border-border-subtle bg-card",
+          )}
+        >
+          <AppText
+            className={cn(
+              "text-lg font-t3-bold tabular-nums",
+              cell.tone === "warn" && "text-warning-foreground",
+              cell.tone === "live" && "text-primary",
+            )}
+          >
+            {cell.value}
+          </AppText>
+          <AppText numberOfLines={1} textRole="caption" className="text-foreground-muted">
+            {cell.label}
+          </AppText>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function DashboardFrame(props: {
   readonly embedded: boolean;
   readonly title: string;
+  readonly subtitle: string | null;
   readonly settingsLabel: string;
   readonly onSettings: () => void;
+  readonly newThreadLabel: string;
+  readonly onNewThread: () => void;
   readonly refreshLabel: string;
   readonly refreshDisabled: boolean;
   readonly onRefresh: () => void;
   readonly children: ReactNode;
 }) {
+  const actions = projectHeaderActions(
+    { newThread: props.newThreadLabel, projectSettings: props.settingsLabel },
+    props.onNewThread,
+    props.onSettings,
+  );
   if (props.embedded) {
     return (
       <View className="min-h-0 flex-1 bg-screen">
-        <View className="flex-row justify-end">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={props.settingsLabel}
-            onPress={props.onSettings}
-            className="size-11 items-center justify-center"
+        <View className="flex-row items-center ps-4">
+          <AppText
+            numberOfLines={1}
+            textRole="caption"
+            className="min-w-0 flex-1 text-foreground-muted"
+            style={{ writingDirection: "auto" }}
           >
-            <SymbolView name="gearshape" size={18} tintColorClassName="accent-icon" />
-          </Pressable>
+            {props.subtitle}
+          </AppText>
+          {actions.map((action) => (
+            <Pressable
+              key={action.accessibilityLabel}
+              accessibilityRole="button"
+              accessibilityLabel={action.accessibilityLabel}
+              onPress={action.onPress}
+              className="size-11 items-center justify-center"
+            >
+              <SymbolView name={action.icon} size={18} tintColorClassName="accent-icon" />
+            </Pressable>
+          ))}
         </View>
         {props.children}
       </View>
@@ -510,13 +604,8 @@ function DashboardFrame(props: {
   return (
     <SettingsScreen
       title={props.title}
-      actions={[
-        {
-          icon: "gearshape",
-          accessibilityLabel: props.settingsLabel,
-          onPress: props.onSettings,
-        },
-      ]}
+      subtitle={props.subtitle}
+      actions={actions}
       refresh={{
         accessibilityLabel: props.refreshLabel,
         disabled: props.refreshDisabled,
@@ -545,6 +634,8 @@ export function Dashboard({
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pulseFilter, setPulseFilter] = useState<ProjectPulseFilter>(null);
+  const [openOnly, setOpenOnly] = useState(false);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
   const lastVisitedAt = useMobileProjectVisitBaseline(projectKey);
   const now = useNowMinuteMs(useIsFocused());
@@ -602,6 +693,23 @@ export function Dashboard({
   );
   const t3File = useT3ProjectFile(project ?? null);
   const serverConfig = useEnvironmentServerConfig(environmentId);
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.environmentLabel ?? environmentId;
+  const header = useProjectHeaderData({
+    environmentId,
+    projectId,
+    workspaceRoot: project?.workspaceRoot ?? null,
+    environmentLabel,
+    connected,
+    shells,
+  });
+  const beadsStatus = useEnvironmentQuery(
+    connected && serverConfig?.settings.beads.enabled === true
+      ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId } })
+      : null,
+  );
+  const newThread = useNewProjectThread(environmentId, projectId);
   const presented = presentedProjectDashboard(
     shells,
     environmentId,
@@ -629,9 +737,33 @@ export function Dashboard({
   const counts = projectCountLabels(m);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const canEditTopics = canOperate && connected;
-  const environmentLabel =
-    environments.find((environment) => environment.environmentId === environmentId)
-      ?.environmentLabel ?? environmentId;
+  const shownSections = openOnly
+    ? sections.filter((section) => {
+        const lanes = topicLaneCounts(section.threads, presented.marks);
+        return lanes.needsYou + lanes.working + lanes.open > 0;
+      })
+    : sections;
+  const tasksSummary = projectTasksSummary(beadsStatus.data, work.page.tasks.data);
+  const waitingTasks = tasksSummary?.waitingOwner ?? 0;
+  const pulse = projectPulse({
+    threads: presented.data.threads,
+    marks: presented.marks,
+    days: presented.data.days,
+    today: new Date(now),
+    nowMs: now,
+  });
+  const { openPullRequests } = header;
+  const needsYouCount = pulse.needsYouThreads.length + waitingTasks;
+  const showPullRequests = openPullRequests.length > 0 || !tasksSummary;
+  const toggleFilter = (next: Exclude<ProjectPulseFilter, null>) =>
+    setPulseFilter(pulseFilter === next ? null : next);
+  const settledRecently = presented.data.threads
+    .filter(
+      (thread) =>
+        projectThreadLane(thread, presented.marks[thread.threadId]) === "done" &&
+        Date.parse(thread.updatedAt) >= now - 7 * 86_400_000,
+    )
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
   const client = matchProjectWhatsAppChat(title, chats.data ?? []);
   const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
@@ -734,8 +866,11 @@ export function Dashboard({
       <DashboardFrame
         embedded={embedded}
         title={title}
+        subtitle={header.subtitle}
         settingsLabel={labels.projectSettings}
         onSettings={() => setSettingsOpen(true)}
+        newThreadLabel={labels.newThread}
+        onNewThread={newThread}
         refreshLabel={gt`Refresh`}
         refreshDisabled={!connected || refreshing}
         onRefresh={refreshPage}
@@ -747,6 +882,135 @@ export function Dashboard({
               description={dashboard.error}
               onPress={dashboard.refresh}
             />
+          ) : null}
+          {presented.data.threads.length > 0 ? (
+            <PulseStrip
+              cells={[
+                {
+                  id: "needsYou",
+                  label: labels.needsYou,
+                  value: needsYouCount.toLocaleString(locale),
+                  ...(needsYouCount > 0 ? { tone: "warn" as const } : {}),
+                  pressed: pulseFilter === "needsYou",
+                  onPress: () => toggleFilter("needsYou"),
+                },
+                {
+                  id: "running",
+                  label: labels.running,
+                  value: pulse.workingThreads.length.toLocaleString(locale),
+                  ...(pulse.workingThreads.length > 0 ? { tone: "live" as const } : {}),
+                  pressed: pulseFilter === "running",
+                  onPress: () => toggleFilter("running"),
+                },
+                showPullRequests
+                  ? {
+                      id: "prs",
+                      label: labels.openPullRequests,
+                      value: openPullRequests.length.toLocaleString(locale),
+                      pressed: pulseFilter === "prs",
+                      onPress: () => toggleFilter("prs"),
+                    }
+                  : {
+                      id: "tasks",
+                      label: labels.tasks,
+                      value: (tasksSummary?.open ?? 0).toLocaleString(locale),
+                      ...(waitingTasks > 0 ? { tone: "warn" as const } : {}),
+                      pressed: work.view === "tasks",
+                      onPress: () => {
+                        setPulseFilter(null);
+                        work.onAction({ kind: "work-view", view: "tasks" });
+                      },
+                    },
+                {
+                  id: "history",
+                  label: labels.settled7d,
+                  value: pulse.settled7d.toLocaleString(locale),
+                  pressed: pulseFilter === "history",
+                  onPress: () => toggleFilter("history"),
+                },
+              ]}
+            />
+          ) : null}
+          {pulseFilter ? (
+            <ListSection
+              title={
+                pulseFilter === "needsYou"
+                  ? labels.needsYou
+                  : pulseFilter === "running"
+                    ? labels.running
+                    : pulseFilter === "prs"
+                      ? labels.openPullRequests
+                      : labels.settled7d
+              }
+              trailing={
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPulseFilter(null)}
+                  className="min-h-11 justify-center px-4 active:opacity-70"
+                >
+                  <AppText textRole="footnote" className="text-primary">
+                    {labels.clearFilter}
+                  </AppText>
+                </Pressable>
+              }
+            >
+              {(pulseFilter === "needsYou"
+                ? pulse.needsYouThreads
+                : pulseFilter === "running"
+                  ? pulse.workingThreads
+                  : pulseFilter === "history"
+                    ? settledRecently
+                    : []
+              ).map((thread) =>
+                thread.source === "bb" ? (
+                  <ListRowLayout key={thread.threadId} label={thread.title} />
+                ) : (
+                  <ListActionRow
+                    key={thread.threadId}
+                    label={thread.title}
+                    description={
+                      formatRelativeActivity(thread.updatedAt, now, relative) ?? undefined
+                    }
+                    onPress={() => openThread(thread.threadId)}
+                  />
+                ),
+              )}
+              {pulseFilter === "needsYou" && waitingTasks > 0 ? (
+                <ListActionRow
+                  label={labels.reviewTasks}
+                  detail={waitingTasks.toLocaleString(locale)}
+                  onPress={() => {
+                    setPulseFilter(null);
+                    work.onAction({ kind: "work-view", view: "tasks" });
+                  }}
+                />
+              ) : null}
+              {pulseFilter === "prs"
+                ? openPullRequests.map((pr) => (
+                    <ListActionRow
+                      key={`${pr.threadId}#${pr.number}`}
+                      label={`#${pr.number} ${pr.title}`}
+                      onPress={() => openThread(ThreadId.make(pr.threadId))}
+                    />
+                  ))
+                : null}
+              {(pulseFilter === "needsYou" &&
+                pulse.needsYouThreads.length === 0 &&
+                waitingTasks === 0) ||
+              (pulseFilter === "running" && pulse.workingThreads.length === 0) ||
+              (pulseFilter === "prs" && openPullRequests.length === 0) ||
+              (pulseFilter === "history" && settledRecently.length === 0) ? (
+                <Notice>
+                  {pulseFilter === "needsYou"
+                    ? labels.nothingWaiting
+                    : pulseFilter === "running"
+                      ? labels.nothingRunning
+                      : pulseFilter === "prs"
+                        ? labels.noOpenPullRequests
+                        : labels.noThreads}
+                </Notice>
+              ) : null}
+            </ListSection>
           ) : null}
           {showWhatsApp ? (
             <ListSection>
@@ -903,48 +1167,67 @@ export function Dashboard({
               })}
             </ListSection>
           ) : null}
-          <View className="px-4 pt-3">
-            <SegmentedControl
-              options={[
-                { value: "topics", label: work.page.tasks.labels.topics },
-                { value: "tasks", label: work.page.tasks.labels.tasks },
-              ]}
-              selected={work.view}
-              onSelect={(view) => work.onAction({ kind: "work-view", view })}
-              size="compact"
-            />
+          <View className="flex-row items-center gap-3 px-1 pt-1">
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              {work.view !== "tasks" && presented.data.threads.length > 0 ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: openOnly }}
+                    onPress={() => setOpenOnly(!openOnly)}
+                    className={cn(
+                      "flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-70",
+                      openOnly ? "border-primary bg-primary/10" : "border-border-subtle",
+                    )}
+                  >
+                    <AppText textRole="footnote" className="font-t3-bold">
+                      {pulse.openCount.toLocaleString(locale)}
+                    </AppText>
+                    <AppText textRole="footnote">{labels.openWord}</AppText>
+                  </Pressable>
+                  <AppText
+                    numberOfLines={1}
+                    textRole="footnote"
+                    className="min-w-0 shrink text-foreground-muted"
+                  >
+                    {pulse.settledCount.toLocaleString(locale)} {labels.settledWord}
+                  </AppText>
+                </>
+              ) : null}
+            </View>
+            <View className="w-44">
+              <SegmentedControl
+                options={[
+                  { value: "topics", label: work.page.tasks.labels.topics },
+                  { value: "tasks", label: work.page.tasks.labels.tasks },
+                ]}
+                selected={work.view}
+                onSelect={(view) => work.onAction({ kind: "work-view", view })}
+                size="compact"
+              />
+            </View>
           </View>
           {work.view === "tasks" ? (
             <ProjectTasksSection work={work.page.tasks} locale={locale} onAction={work.onAction} />
           ) : null}
           <ListSection title={labels.threads} hidden={work.view === "tasks"}>
-            {canEditTopics && presented.data.threads.length > 0 ? (
-              <ListActionRow
-                label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
-                loading={organizingTopics}
-                onPress={() =>
-                  refreshAfter(organizeTopics({ environmentId, input: { projectId } }))
-                }
-              />
-            ) : null}
-            {sections.length > 1 ? (
-              <>
-                <ListActionRow
-                  label={labels.expandAllTopics}
-                  disabled={sections.every((section) => section.open)}
-                  onPress={() => setToggles(toggleAllTopicSections(sections, true))}
-                />
-                <ListActionRow
-                  label={labels.collapseAllTopics}
-                  disabled={sections.every((section) => !section.open)}
-                  onPress={() => setToggles(toggleAllTopicSections(sections, false))}
-                />
-              </>
-            ) : null}
             {presented.data.threads.length === 0 ? (
               <Notice>{labels.noThreads}</Notice>
+            ) : shownSections.length === 0 ? (
+              <View className="items-center gap-3 px-4 py-4">
+                <AppText textRole="body" className="text-foreground-muted">
+                  {labels.noOpenTopics}
+                </AppText>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setOpenOnly(false)}
+                  className="rounded-full border border-border-subtle px-4 py-1.5 active:opacity-70"
+                >
+                  <AppText textRole="footnote">{labels.showAll}</AppText>
+                </Pressable>
+              </View>
             ) : (
-              sections.map((section) => {
+              shownSections.map((section) => {
                 const { topic, threads, open, limit, hidden, key } = section;
                 const name = topic ?? labels.other;
                 const toggle = () => setToggles(toggleTopicSection(toggles, key, !open));
@@ -1137,6 +1420,15 @@ export function Dashboard({
         projectId={projectId}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        topics={{
+          canOrganize: canEditTopics && presented.data.threads.length > 0,
+          organizing: organizingTopics,
+          onOrganize: () => refreshAfter(organizeTopics({ environmentId, input: { projectId } })),
+          canExpandAll: sections.length > 1 && !sections.every((section) => section.open),
+          canCollapseAll: sections.length > 1 && !sections.every((section) => !section.open),
+          onExpandAll: () => setToggles(toggleAllTopicSections(sections, true)),
+          onCollapseAll: () => setToggles(toggleAllTopicSections(sections, false)),
+        }}
       />
     </>
   );

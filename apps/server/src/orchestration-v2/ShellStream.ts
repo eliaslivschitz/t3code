@@ -585,6 +585,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.unsnoozed",
   "thread.auto-settle-set",
   "thread.opens-on-page-set",
+  "thread.gortex-set",
   "thread.pinned",
   "thread.unpinned",
   "thread.pin-reordered",

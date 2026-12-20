@@ -26,23 +26,43 @@ export function ProjectWorkSwitch({
   view,
   onView,
   labels,
+  topicCount,
+  openTasks,
+  warnTasks = false,
+  locale,
 }: {
   readonly view: ProjectWorkView;
   readonly onView: (view: ProjectWorkView) => void;
   readonly labels: ProjectTaskLabels;
+  readonly topicCount?: number | undefined;
+  readonly openTasks?: number | undefined;
+  /** Something in Tasks waits on the viewer. */
+  readonly warnTasks?: boolean;
+  readonly locale?: string | undefined;
 }) {
   return (
     <div className="pd-work-switch" role="group" aria-label={labels.workView}>
-      {PROJECT_WORK_VIEWS.map((option) => (
-        <button
-          key={option}
-          type="button"
-          aria-pressed={view === option}
-          onClick={() => onView(option)}
-        >
-          {option === "topics" ? labels.topics : labels.tasks}
-        </button>
-      ))}
+      {PROJECT_WORK_VIEWS.map((option) => {
+        const count = option === "topics" ? topicCount : openTasks;
+        return (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={view === option}
+            onClick={() => onView(option)}
+          >
+            {option === "topics" ? labels.topics : labels.tasks}
+            {count !== undefined && (
+              <small className="pd-work-count" aria-hidden>
+                {count.toLocaleString(locale)}
+              </small>
+            )}
+            {option === "tasks" && warnTasks && (
+              <i className="pd-dot" data-tone="warn" aria-hidden />
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }

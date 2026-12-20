@@ -25,6 +25,14 @@ export interface OverviewGroup extends OverviewTotals {
   readonly topic: string | null;
   readonly tone: number;
   readonly total: number;
+  /** Threads that wait on the reader. */
+  readonly needsYou: number;
+  readonly working: number;
+  /** Open threads that neither wait nor work. */
+  readonly openOnly: number;
+  /** The newest `updatedAt` among the topic's threads. */
+  readonly latestUpdatedAt: string | null;
+  /** `needsYou + working + openOnly`. */
   readonly open: number;
   readonly done: number;
   /** Older threads of this topic may not be loaded, so the counts are not the whole topic. */
@@ -71,11 +79,24 @@ export function projectOverview({
     locale,
   ).map(([topic, members]) => {
     const open = members.filter((thread) => lane(thread) !== "done");
+    const laneCount = (wanted: ReturnType<typeof lane>) =>
+      members.filter((thread) => lane(thread) === wanted).length;
+    const latestUpdatedAt = members.reduce<string | null>(
+      (latest, { updatedAt }) =>
+        Number.isFinite(Date.parse(updatedAt)) && (latest === null || updatedAt > latest)
+          ? updatedAt
+          : latest,
+      null,
+    );
     return {
       key: topic ?? "",
       topic,
       tone: topicTone(topic ?? ""),
       total: members.length,
+      needsYou: laneCount("needsYou"),
+      working: laneCount("working"),
+      openOnly: laneCount("open"),
+      latestUpdatedAt,
       open: open.length,
       done: members.length - open.length,
       partial,
@@ -90,20 +111,99 @@ export function projectOverview({
 
 const two = (value: number) => String(value).padStart(2, "0");
 
-/** The `count` calendar days ending on the viewer's local `today`, with 0 for quiet days. */
-export function messageDays(days: NonNullable<ProjectDashboard["days"]>, today: Date, count = 9) {
-  const messages = new Map(days.map((day) => [day.day, day.messageCount]));
-  return Array.from({ length: count }, (_, index) => {
-    // Calendar arithmetic on the local date parts, so a clock change cannot skip or repeat a day.
-    // oxlint-disable-next-line effecttsgo/global-date -- Local date parts keep a day from being skipped when the clock changes.
-    const date = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate() - (count - 1 - index),
-    );
-    const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
-    return { day, messages: messages.get(day) ?? 0 };
-  });
+export type ProjectPulseFilter = "needsYou" | "running" | "prs" | "history" | null;
+
+export type ProjectPulseRepo = {
+  readonly branch: string | null;
+  readonly aheadCount?: number | undefined;
+  readonly behindCount?: number | undefined;
+  readonly dirtyFileCount?: number | undefined;
+  readonly worktreeCount?: number | undefined;
+};
+
+export type ProjectPulsePullRequest = {
+  readonly threadId: string;
+  readonly number: number;
+  readonly title: string;
+  readonly state: string;
+  readonly checksState?: string | null | undefined;
+  readonly reviewDecision?: string | null | undefined;
+  readonly isDraft?: boolean | undefined;
+  readonly url?: string | undefined;
+};
+
+export type ProjectPulseTasksSummary = {
+  readonly open: number;
+  readonly inProgress: number;
+  readonly waitingOwner: number;
+};
+
+export type ProjectPulseScheduledTask = {
+  readonly id: string;
+  readonly title: string;
+  readonly enabled: boolean;
+};
+
+export type ProjectSinceVisitSummary = {
+  readonly finished: number;
+  readonly waiting: number;
+  readonly updated: number;
+};
+
+const DAY_MS = 86_400_000;
+
+/** What the page's pulse strip counts; `today` is the viewer's local date, `nowMs` the shared clock. */
+export function projectPulse({
+  threads,
+  marks,
+  days,
+  today,
+  nowMs,
+}: {
+  readonly threads: readonly OverviewThread[];
+  readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
+  readonly days: ProjectDashboard["days"] | undefined;
+  readonly today: Date;
+  readonly nowMs: number;
+}) {
+  const needsYouThreads: OverviewThread[] = [];
+  const workingThreads: OverviewThread[] = [];
+  let openCount = 0;
+  let settledCount = 0;
+  let settled7d = 0;
+  for (const thread of threads) {
+    const lane = projectThreadLane(thread, marks?.[thread.threadId]);
+    if (lane === "done") {
+      settledCount += 1;
+      if (Date.parse(thread.updatedAt) >= nowMs - 7 * DAY_MS) settled7d += 1;
+      continue;
+    }
+    openCount += 1;
+    if (lane === "needsYou") needsYouThreads.push(thread);
+    else if (lane === "working") workingThreads.push(thread);
+  }
+  const byUpdate = (a: OverviewThread, b: OverviewThread) => compareProjectThreads(a, b, marks);
+  needsYouThreads.sort(byUpdate);
+  workingThreads.sort(byUpdate);
+  const week = new Set(
+    Array.from({ length: 7 }, (_, index) => {
+      // Calendar arithmetic on the local date parts, so a clock change cannot skip or repeat a day.
+      // oxlint-disable-next-line effecttsgo/global-date -- Local date parts keep a day from being skipped when the clock changes.
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (6 - index));
+      return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+    }),
+  );
+  let sessionMs7d = 0;
+  for (const day of days ?? []) if (week.has(day.day)) sessionMs7d += day.sessionMs;
+  return {
+    needsYouThreads,
+    workingThreads,
+    openCount,
+    settledCount,
+    settled7d,
+    sessionMs7d,
+    hasHistory: Boolean(days?.some((day) => day.sessionMs > 0 || day.messageCount > 0)),
+  };
 }
 
 export const compactNumber = (value: number, locale: string) =>
@@ -114,4 +214,9 @@ export const usd = (value: number, locale: string) =>
 
 /** Native hosts paint topics with these; they are style.css's chart fallbacks. */
 export const TOPIC_TONE_COLORS = ["#5973ab", "#3e877e", "#956296", "#a37537", "#8b6fa3"] as const;
-export const LANE_COLORS = { done: "#3e877e", open: "#a37537" } as const;
+export const LANE_COLORS = {
+  done: "#3e877e",
+  open: "#a37537",
+  working: "#5973ab",
+  needsYou: "#a37537",
+} as const;

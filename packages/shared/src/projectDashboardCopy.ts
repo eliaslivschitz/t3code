@@ -173,6 +173,26 @@ export function projectDashboardLabels(resolve: M) {
     links: resolve(msg("Links")),
     projectFileInvalid: resolve(msg("t3.json is invalid")),
     scripts: resolve(msg("Project scripts")),
+    running: resolve(msg({ context: "active agent threads count" })`Running`),
+    openPullRequests: resolve(msg("Open PRs")),
+    settled7d: resolve(msg("7d settled")),
+    tasks: resolve(msg({ context: "project beads tasks tab" })`Tasks`),
+    openOnly: resolve(msg("Open only")),
+    showAll: resolve(msg("Show all")),
+    newThread: resolve(msg("New thread")),
+    scriptsAndHistory: resolve(msg("Scripts & history")),
+    details: resolve(msg({ context: "collapsible project details section" })`Details`),
+    clearFilter: resolve(msg("Clear filter")),
+    nothingWaiting: resolve(msg("Nothing waiting on you.")),
+    nothingRunning: resolve(msg("Nothing running right now.")),
+    noOpenPullRequests: resolve(msg("No open pull requests.")),
+    noOpenTopics: resolve(msg("All topics are settled.")),
+    reviewTasks: resolve(msg("Review waiting tasks")),
+    checksPassing: resolve(msg("Checks passing")),
+    checksFailing: resolve(msg("Checks failing")),
+    checksPending: resolve(msg("Checks running")),
+    dirtyFiles: resolve(msg("uncommitted")),
+    worktreesWord: resolve(msg("worktrees")),
   };
 }
 
@@ -250,6 +270,31 @@ export function projectCountLabels(resolve: M) {
           { one: part`${{ count }} unread message`, other: part`${{ count }} unread messages` },
         )}`,
       ),
+    worktrees: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} worktree`, other: part`${{ count }} worktrees` },
+        )}`,
+      ),
+    tasksWaiting: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} task waiting on you`,
+            other: part`${{ count }} tasks waiting on you`,
+          },
+        )}`,
+      ),
+    watchdogsOn: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} schedule active`, other: part`${{ count }} schedules active` },
+        )}`,
+      ),
+    openCount: (count: number) => resolve(msg`${{ count }} open`),
   };
 }
 

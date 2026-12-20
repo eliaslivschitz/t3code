@@ -2,12 +2,18 @@ import { useNavigation } from "@react-navigation/native";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View, type TextInputInstance } from "react-native";
+import { Keyboard, Platform, Pressable, View, type TextInputInstance } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { IconButton } from "../../components/ui/IconButton";
 import { SearchField } from "../../components/ui/SearchField";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useHardwareBack } from "../../lib/backHandler";
 import { useWorkspaceState } from "../../state/workspace";
 import { Dashboard, ProjectDirectoryList } from "../projects/ProjectDashboardScreen";
+import { useProjectDirectoryLayout } from "../projects/useProjectDirectoryLayout";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./adaptive-workspace-context";
 import { useProjectPane } from "./useProjectPane";
 
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
@@ -22,12 +28,52 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   const navigation = useNavigation();
   const { state } = useWorkspaceState();
   const { projects, groups, drilled, exit, enter } = useProjectPane();
+  const { density, collapseSearch } = useProjectDirectoryLayout();
+  const { setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
+  const { panes, sidebarToggleable } = useWorkspacePaneState();
+  const { scale, mediumIconSize } = useAndroidControlSizing();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<{ environmentId: string; projectId: string } | null>(null);
+  const [expandedSearch, setExpandedSearch] = useState(false);
+  const [searchHidSidebar, setSearchHidSidebar] = useState(false);
   // Leaving the group by any way (Back, the bar, the list's filter) forgets the member picked in it.
   if (picked !== null && drilled === undefined) setPicked(null);
+  if (searchHidSidebar && panes.primarySidebarVisible) {
+    setSearchHidSidebar(false);
+    setExpandedSearch(false);
+  }
+  if (expandedSearch && !searchHidSidebar && !collapseSearch) {
+    setExpandedSearch(false);
+  }
+  if (drilled !== undefined && (expandedSearch || searchHidSidebar)) {
+    setExpandedSearch(false);
+    setSearchHidSidebar(false);
+  }
   const searchRef = useRef<TextInputInstance>(null);
   const labels = projectDashboardLabels(m);
+
+  const openSearch = () => {
+    setExpandedSearch(true);
+    if (sidebarToggleable && panes.primarySidebarVisible) {
+      setSearchHidSidebar(true);
+      setPrimarySidebarVisible(false);
+    }
+  };
+
+  const closeSearch = () => {
+    Keyboard.dismiss();
+    setQuery("");
+    setExpandedSearch(false);
+    setSearchHidSidebar(false);
+    if (searchHidSidebar) {
+      setPrimarySidebarVisible(true);
+    }
+  };
+
+  useHardwareBack(expandedSearch && drilled === undefined, () => {
+    closeSearch();
+    return true;
+  });
 
   if (groups.length === 0) {
     if (
@@ -51,6 +97,13 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
       drilled.representative);
 
   const select = (project: (typeof projects)[number]) => {
+    const restoreSidebar = searchHidSidebar;
+    if (expandedSearch) {
+      Keyboard.dismiss();
+      setQuery("");
+      setExpandedSearch(false);
+      setSearchHidSidebar(false);
+    }
     const group = groups.find((candidate) =>
       candidate.projectRefs.some(
         (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
@@ -61,11 +114,16 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
         environmentId: project.environmentId,
         projectId: project.id,
       });
+      if (restoreSidebar) setPrimarySidebarVisible(true);
       return;
     }
     setPicked({ environmentId: project.environmentId, projectId: project.id });
     enter(group);
+    if (restoreSidebar) setPrimarySidebarVisible(true);
   };
+
+  const hasQuery = query.trim().length > 0;
+  const searchButtonSize = Math.max(48, 42 * scale);
 
   return (
     <View className="flex-1 bg-screen">
@@ -94,21 +152,59 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
           />
         ) : (
           <>
-            <View className="flex-row px-4 pt-2">
-              <SearchField
-                autoFocus={false}
-                inputRef={searchRef}
-                value={query}
-                onChangeText={setQuery}
-                placeholder={labels.projectSearch}
-                accessibilityLabel={labels.projectSearch}
-                clearAccessibilityLabel={gt`Clear search`}
-              />
-            </View>
+            {collapseSearch && !expandedSearch ? (
+              <View className="items-center pt-2">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={labels.projectSearch}
+                  onPress={openSearch}
+                  className={
+                    hasQuery
+                      ? "items-center justify-center rounded-full border border-primary bg-primary/10 active:opacity-70"
+                      : "items-center justify-center rounded-full border border-input-border bg-input active:opacity-70"
+                  }
+                  style={{ width: searchButtonSize, height: searchButtonSize }}
+                >
+                  <SymbolView
+                    name="magnifyingglass"
+                    size={mediumIconSize}
+                    tintColorClassName={hasQuery ? "accent-primary" : "accent-foreground-muted"}
+                  />
+                </Pressable>
+              </View>
+            ) : (
+              <View
+                className={
+                  expandedSearch
+                    ? "flex-row items-center gap-1 pl-1 pr-4 pt-2"
+                    : density === "compact"
+                      ? "flex-row items-center gap-1 px-2.5 pt-2"
+                      : "flex-row items-center gap-1 px-4 pt-2"
+                }
+              >
+                {expandedSearch ? (
+                  <IconButton
+                    accessibilityLabel={gt`Close search`}
+                    icon="arrow.left"
+                    onPress={closeSearch}
+                  />
+                ) : null}
+                <SearchField
+                  autoFocus={expandedSearch}
+                  inputRef={searchRef}
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder={labels.projectSearch}
+                  accessibilityLabel={labels.projectSearch}
+                  clearAccessibilityLabel={gt`Clear search`}
+                />
+              </View>
+            )}
             <ProjectDirectoryList
               projects={projects}
               query={query}
               sort="recent"
+              density={density}
               onSelect={select}
             />
           </>

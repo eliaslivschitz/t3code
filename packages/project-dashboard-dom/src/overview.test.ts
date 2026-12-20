@@ -1,6 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { messageDays, projectOverview, type OverviewThread } from "./overview.ts";
+import { projectOverview, projectPulse, type OverviewThread } from "./overview.ts";
 
 const usage = (totalTokens: number, estimatedCostUsd: number | null) => ({
   totalTokens,
@@ -118,29 +118,81 @@ describe("project overview", () => {
     expect(groups.map((group) => group.topic)).toEqual(["Zulu", "Gamma", "Beta", "Aardvark", null]);
   });
 
-  it("fills the nine local days ending today and ignores older or later days", () => {
-    const hours = { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0 };
-    const days = messageDays(
+  it("splits a topic into four lanes and reports its newest update", () => {
+    const { groups } = overview(
       [
-        { day: "2026-02-20", ...hours, messageCount: 99 },
-        { day: "2026-02-23", ...hours, messageCount: 4 },
-        { day: "2026-03-03", ...hours, messageCount: 2 },
-        { day: "2026-03-04", ...hours, messageCount: 99 },
+        thread("ask", "App", { updatedAt: "2026-03-01T00:00:00.000Z" }),
+        thread("work", "App", { updatedAt: "2026-03-03T00:00:00.000Z" }),
+        thread("idle", "App", { updatedAt: "2026-03-02T00:00:00.000Z" }),
+        thread("done", "App", { updatedAt: "2026-01-01T00:00:00.000Z" }),
       ],
-      // oxlint-disable-next-line effecttsgo/global-date -- A fixed local instant keeps the nine-day window deterministic.
-      new Date(2026, 2, 3, 23, 30),
+      {
+        ask: { state: "input", note: null },
+        work: { state: "working", note: null },
+        done: { state: "settled", note: null },
+      },
     );
-    expect(days.map((day) => day.day)).toEqual([
-      "2026-02-23",
-      "2026-02-24",
-      "2026-02-25",
-      "2026-02-26",
-      "2026-02-27",
-      "2026-02-28",
-      "2026-03-01",
-      "2026-03-02",
-      "2026-03-03",
-    ]);
-    expect(days.map((day) => day.messages)).toEqual([4, 0, 0, 0, 0, 0, 0, 0, 2]);
+    expect(groups[0]).toMatchObject({
+      needsYou: 1,
+      working: 1,
+      openOnly: 1,
+      open: 3,
+      done: 1,
+      latestUpdatedAt: "2026-03-03T00:00:00.000Z",
+    });
+  });
+
+  it("counts the pulse and sums the last seven local days", () => {
+    const hours = { dailySpanMs: 0, threadUnionMs: 0 };
+    const nowMs = Date.parse("2026-03-10T12:00:00.000Z");
+    const pulse = projectPulse({
+      threads: [
+        thread("ask-old", "A", { updatedAt: "2026-03-01T00:00:00.000Z" }),
+        thread("ask-new", "A", { updatedAt: "2026-03-09T00:00:00.000Z" }),
+        thread("work", "A"),
+        thread("idle", "A"),
+        thread("fresh", "A", { updatedAt: "2026-03-08T00:00:00.000Z" }),
+        thread("stale", "A", { updatedAt: "2026-02-01T00:00:00.000Z" }),
+      ],
+      marks: {
+        "ask-old": { state: "approval", note: null },
+        "ask-new": { state: "input", note: null },
+        work: { state: "working", note: null },
+        fresh: { state: "settled", note: null },
+        stale: { state: "archived", note: null },
+      },
+      days: [
+        { day: "2026-03-03", ...hours, sessionMs: 99, messageCount: 1 },
+        { day: "2026-03-04", ...hours, sessionMs: 10, messageCount: 1 },
+        { day: "2026-03-10", ...hours, sessionMs: 5, messageCount: 1 },
+        { day: "2026-03-11", ...hours, sessionMs: 99, messageCount: 1 },
+      ],
+      // oxlint-disable-next-line effecttsgo/global-date -- A fixed local instant keeps the seven-day window deterministic.
+      today: new Date(2026, 2, 10, 23, 30),
+      nowMs,
+    });
+    expect(pulse.needsYouThreads.map((row) => row.threadId)).toEqual(["ask-new", "ask-old"]);
+    expect(pulse.workingThreads.map((row) => row.threadId)).toEqual(["work"]);
+    expect(pulse).toMatchObject({
+      openCount: 4,
+      settledCount: 2,
+      settled7d: 1,
+      sessionMs7d: 15,
+      hasHistory: true,
+    });
+  });
+
+  it("has no history without recorded days", () => {
+    const pulse = projectPulse({
+      threads: [],
+      marks: undefined,
+      days: [
+        { day: "2026-03-10", dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 },
+      ],
+      // oxlint-disable-next-line effecttsgo/global-date -- A fixed local instant keeps the window deterministic.
+      today: new Date(2026, 2, 10),
+      nowMs: 0,
+    });
+    expect(pulse).toMatchObject({ hasHistory: false, sessionMs7d: 0, openCount: 0 });
   });
 });

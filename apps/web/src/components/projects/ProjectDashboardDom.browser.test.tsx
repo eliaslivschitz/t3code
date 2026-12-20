@@ -183,36 +183,101 @@ it("totals tokens and the estimate and flags what the total leaves out", async (
   expect(document.querySelector(".pd-totals")).toBeNull();
 });
 
-it("shows health as unchecked text and keeps the settings button", async () => {
+it("keeps the settings button in the heading of a full page", async () => {
   const onOpenSettings = vi.fn();
   await using screen = await render(dashboard([], { onOpenSettings }));
-  const health = screen.getByText("Not checked");
-  await expect.element(health).toBeVisible();
-  expect(health.element().closest("a, button")).toBeNull();
   await screen.getByRole("button", { name: "Project settings" }).click();
   expect(onOpenSettings).toHaveBeenCalledOnce();
 });
 
-it("opens a quiet page with one machine line and no heading, health tile or header buttons", async () => {
-  const onOpenSettings = vi.fn();
+it("opens a quiet page straight on the pulse strip with no heading or header buttons", async () => {
   await using screen = await render(
-    dashboard([], {
+    dashboard([dashboardThread("one", "Build installer", "App")], {
       quiet: true,
       status: "Disconnected",
-      onOpenSettings,
+      onOpenSettings: vi.fn(),
     }),
   );
-  expect(document.querySelector("h1, .pd-heading, .pd-health, .pd-refresh")).toBeNull();
-  await expect.element(screen.getByText("Local")).toBeVisible();
+  expect(document.querySelector("h1, .pd-heading, .pd-refresh")).toBeNull();
+  await expect
+    .element(screen.getByRole("button", { name: "Project settings" }))
+    .not.toBeInTheDocument();
   await expect.element(screen.getByText("Disconnected")).toBeVisible();
-  await screen.getByRole("button", { name: "Project settings" }).click();
-  expect(onOpenSettings).toHaveBeenCalledOnce();
+  expect(document.querySelector(".pd-pulse-strip")).not.toBeNull();
 });
 
-it("shows an empty project without a legend or automations", async () => {
+const needsYouMark = { state: "input" as const, note: null };
+const workingMark = { state: "working" as const, note: null };
+
+it("toggles a focused drawer from each pulse tile", async () => {
+  const fresh = "2099-01-01T00:00:00.000Z";
+  const recent = (id: string, title: string) => ({
+    ...dashboardThread(id, title, "App"),
+    updatedAt: fresh,
+  });
+  await using screen = await render(
+    dashboard(
+      [recent("ask", "Needs a reply"), recent("run", "Busy build"), recent("fin", "Done")],
+      {
+        quiet: true,
+        marks: { ask: needsYouMark, run: workingMark, fin: settled },
+        openPullRequests: [{ threadId: "run", number: 42, title: "Ship the page", state: "open" }],
+      },
+    ),
+  );
+  const tile = (name: RegExp) => screen.getByRole("button", { name, pressed: false });
+  await tile(/^Needs you/).click();
+  await expect.element(screen.getByRole("link", { name: /Needs a reply/ })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: /Busy build/ })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Running/ }).click();
+  await expect.element(screen.getByRole("link", { name: /Busy build/ })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: /Needs a reply/ })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Open PRs/ }).click();
+  await expect.element(screen.getByRole("link", { name: /Ship the page/ })).toBeVisible();
+  const settledTile = screen.getByRole("button", { name: /^7d settled/ });
+  await settledTile.click();
+  await expect.element(settledTile).toHaveAttribute("aria-pressed", "true");
+  expect(document.querySelector(".pd-live-box")).not.toBeNull();
+  await settledTile.click();
+  await expect.element(settledTile).toHaveAttribute("aria-pressed", "false");
+  expect(document.querySelector('.pd-live-box[data-open="true"]')).toBeNull();
+});
+
+it("hides all-settled topics behind the open chip and restores them with Show all", async () => {
+  await using screen = await render(
+    dashboard(
+      [
+        dashboardThread("live", "Live work", "Active"),
+        dashboardThread("old", "Old work", "Archive"),
+      ],
+      { quiet: true, marks: { old: settled } },
+    ),
+  );
+  const chip = screen.getByRole("button", { name: /^1 open/ });
+  await expect.element(screen.getByRole("button", { name: /^Archive/ })).toBeVisible();
+  await chip.click();
+  await expect.element(screen.getByRole("button", { name: /^Archive/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /^Active/ })).toBeVisible();
+  await chip.click();
+  await expect.element(screen.getByRole("button", { name: /^Archive/ })).toBeVisible();
+});
+
+it("shows Show all when every topic is settled and the chip is on", async () => {
+  await using screen = await render(
+    dashboard([dashboardThread("old", "Old work", "Archive")], {
+      quiet: true,
+      marks: { old: settled },
+    }),
+  );
+  await screen.getByRole("button", { name: /^0 open/ }).click();
+  await expect.element(screen.getByText("All topics are settled.")).toBeVisible();
+  await screen.getByRole("button", { name: "Show all" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Archive/ })).toBeVisible();
+});
+
+it("shows an empty project without automations", async () => {
   await using screen = await render(dashboard([]));
   await expect.element(screen.getByText("No threads yet.")).toBeVisible();
-  expect(document.querySelector(".pd-legend")).toBeNull();
   await expect.element(screen.getByRole("button", { name: /Automations/ })).not.toBeInTheDocument();
 });
 
@@ -317,7 +382,6 @@ it("keeps a narrow RTL page inside its column when titles and topics are long", 
           usage: quietUsage,
           hours: quietHours,
           threads,
-          days: [{ day: "2026-01-01", ...quietHours, messageCount: 1200 }],
         },
       })}
     </div>,
@@ -331,7 +395,7 @@ it("keeps a narrow RTL page inside its column when titles and topics are long", 
   const bounds = root.getBoundingClientRect();
   expect(bounds.width).toBeLessThanOrEqual(321);
   const measured = root.querySelectorAll<HTMLElement>(
-    "h1, .pd-health, .pd-days, .pd-group-row, .pd-group-name, .pd-thread-row",
+    "h1, .pd-pulse-strip, .pd-work-bar, .pd-group-row, .pd-group-name, .pd-thread-row",
   );
   expect(measured.length).toBeGreaterThan(6);
   for (const node of measured) {

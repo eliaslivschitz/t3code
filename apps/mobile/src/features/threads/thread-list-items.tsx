@@ -1333,11 +1333,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly onSetThreadGortex?: (thread: EnvironmentThreadShell, enabled: boolean) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly gortexSupported?: boolean;
+  readonly gortexAvailable?: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
@@ -1385,6 +1388,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onPinThread,
     onUnpinThread,
     onSetThreadAutoSettle,
+    onSetThreadGortex,
     onMoveThread,
     onStartMultiSelect,
     onToggleMultiSelect,
@@ -1584,6 +1588,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (enabled: boolean) => onSetThreadAutoSettle(thread, enabled),
     [onSetThreadAutoSettle, thread],
   );
+  const handleSetGortex = useCallback(
+    (enabled: boolean) => onSetThreadGortex?.(thread, enabled),
+    [onSetThreadGortex, thread],
+  );
   const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
@@ -1689,6 +1697,34 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ]
         : [],
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
+  );
+  const gortexMenuItems = useMemo<MenuAction[]>(
+    () =>
+      props.gortexSupported && onSetThreadGortex !== undefined
+        ? [
+            {
+              id: "gortex",
+              title: gt`Gortex code map`,
+              image: "map",
+              subactions: [
+                {
+                  id: "gortex:off",
+                  title: gt({ context: "gortex code map disabled" })`Off`,
+                  state: thread.gortexEnabled !== true ? "on" : "off",
+                },
+                {
+                  id: "gortex:on",
+                  title: gt({ context: "gortex code map enabled" })`On`,
+                  state: thread.gortexEnabled === true ? "on" : "off",
+                  ...(props.gortexAvailable === false && thread.gortexEnabled !== true
+                    ? { attributes: { disabled: true } }
+                    : {}),
+                },
+              ],
+            } satisfies MenuAction,
+          ]
+        : [],
+    [gt, props.gortexSupported, props.gortexAvailable, onSetThreadGortex, thread.gortexEnabled],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
@@ -1831,7 +1867,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...autoSettleMenuItems,
+      ...gortexMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -1899,6 +1940,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
+    gortexMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -1939,6 +1981,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "gortex:off") handleSetGortex(false);
+      if (nativeEvent.event === "gortex:on") handleSetGortex(true);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -2025,6 +2069,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      handleSetGortex,
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,

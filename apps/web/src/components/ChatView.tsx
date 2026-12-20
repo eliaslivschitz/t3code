@@ -3949,9 +3949,7 @@ export default function ChatView(props: ChatViewProps) {
               messages,
             ),
           ]
-        : magicComposerGate.snapshot.status === "idle" &&
-            !magicComposerGate.effectiveEnabled &&
-            !showComposerDetails
+        : !magicComposerGate.showStatus && !showComposerDetails
           ? EMPTY_COMPOSER_BANNER_ITEMS
           : [
               magicComposerStatusBannerItem(

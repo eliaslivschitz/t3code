@@ -24587,5 +24587,53 @@
   "a17b9b6b6283b119": "Gemini Decision 2",
   "5098c5986f9457b4": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für Funktionen von T3 Code. Gemini nutzt Gemini Decision 2, einschließlich Bilder, Audio, Video und PDFs. Jev wechselt zu Gemini Decision 2, wenn das Kontingent aufgebraucht ist oder die Anfrage diese Funktionen braucht, sofern beide Schlüssel gesetzt sind.",
   "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media entscheidung",
-  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 Fallback)"
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 Fallback)",
+  "385b514a67dac528": "Aktiv",
+  "24533fcbe230ba87": "Offene PRs",
+  "35681e341150d0a2": "7T erledigt",
+  "6d2259e513eb6d40": "Aufgaben",
+  "3001f788cb5e9ff1": "Nur offene",
+  "229168dbb7bd937b": "Skripte & Verlauf",
+  "539314bfd5a5fc8b": "Einzelheiten",
+  "66f913e97eedb754": "Filter zurücksetzen",
+  "b07cbcb72764d48c": "Nichts wartet auf dich.",
+  "84cff79d4adfc037": "Derzeit läuft nichts.",
+  "111a4167e43e7a12": "Keine offenen Pull Requests.",
+  "ba6b5916f1aba34f": "Alle Themen sind erledigt.",
+  "9e18634a83b1f5ac": "Wartende Aufgaben prüfen",
+  "5c1d2b6a4c2adc66": "Prüfungen erfolgreich",
+  "157fff4c984665e4": "Prüfungen fehlgeschlagen",
+  "e4069c27c3532b77": "Prüfungen laufen",
+  "8fdd400dcd04a976": "nicht committet",
+  "c56dd6d8b0a13ca3": "Arbeitsverzeichnisse",
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Arbeitsverzeichnis"],
+        "other": [["count"], " Arbeitsverzeichnisse"]
+      }
+    ]
+  ],
+  "dd757a3ec1c0646a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aufgabe wartet auf dich"],
+        "other": [["count"], " Aufgaben warten auf dich"]
+      }
+    ]
+  ],
+  "aed5342b8f99e090": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Zeitplan aktiv"],
+        "other": [["count"], " Zeitpläne aktiv"]
+      }
+    ]
+  ]
 }

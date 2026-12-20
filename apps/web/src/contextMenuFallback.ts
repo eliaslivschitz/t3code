@@ -24,6 +24,16 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "rect", attrs: { width: "9", height: "7", x: "3", y: "14", rx: "1" } },
     { tag: "rect", attrs: { width: "5", height: "7", x: "16", y: "14", rx: "1" } },
   ],
+  map: [
+    {
+      tag: "path",
+      attrs: {
+        d: "M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z",
+      },
+    },
+    { tag: "path", attrs: { d: "M15 5.764v15" } },
+    { tag: "path", attrs: { d: "M9 3.236v15" } },
+  ],
   "circle-check": [
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
     { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },

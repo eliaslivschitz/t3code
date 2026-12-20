@@ -24533,5 +24533,53 @@
   "a17b9b6b6283b119": "Gemini Decision 2",
   "5098c5986f9457b4": "Responde perguntas de sim/não, múltipla escolha e pontuação para os recursos do T3 Code. O Gemini usa o Gemini Decision 2, incluindo imagens, áudio, vídeo e PDFs. O Jev muda para o Gemini Decision 2 quando a cota acaba ou o pedido precisa desses recursos, se as duas chaves estiverem definidas.",
   "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media motor",
-  "2a0700a065e0b5b6": "Jev (fallback do Gemini Decision 2)"
+  "2a0700a065e0b5b6": "Jev (fallback do Gemini Decision 2)",
+  "385b514a67dac528": "Em execução",
+  "24533fcbe230ba87": "PRs abertos",
+  "35681e341150d0a2": "7d concluídos",
+  "6d2259e513eb6d40": "Tarefas",
+  "3001f788cb5e9ff1": "Apenas abertos",
+  "229168dbb7bd937b": "Scripts e histórico",
+  "539314bfd5a5fc8b": "Detalhes",
+  "66f913e97eedb754": "Limpar filtro",
+  "b07cbcb72764d48c": "Nada aguardando sua ação.",
+  "84cff79d4adfc037": "Nada em execução no momento.",
+  "111a4167e43e7a12": "Nenhum pull request aberto.",
+  "ba6b5916f1aba34f": "Todos os tópicos estão concluídos.",
+  "9e18634a83b1f5ac": "Revisar tarefas pendentes",
+  "5c1d2b6a4c2adc66": "Verificações aprovadas",
+  "157fff4c984665e4": "Verificações com falha",
+  "e4069c27c3532b77": "Verificações em andamento",
+  "8fdd400dcd04a976": "não confirmadas",
+  "c56dd6d8b0a13ca3": "árvores de trabalho",
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " árvore de trabalho"],
+        "other": [["count"], " árvores de trabalho"]
+      }
+    ]
+  ],
+  "dd757a3ec1c0646a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarefa aguardando você"],
+        "other": [["count"], " tarefas aguardando você"]
+      }
+    ]
+  ],
+  "aed5342b8f99e090": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agendamento ativo"],
+        "other": [["count"], " agendamentos ativos"]
+      }
+    ]
+  ]
 }

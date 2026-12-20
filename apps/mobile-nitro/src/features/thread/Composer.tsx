@@ -547,7 +547,7 @@ function ModelChip(props: {
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
-          {summary.effortLabel ? `${summary.label} Â· ${summary.effortLabel}` : summary.label}
+          {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
@@ -1321,18 +1321,6 @@ export const Composer = memo(function Composer(props: {
   const wandEnabled =
     wandOverride ??
     (currentDraftContextRef.current.isNew ? magicSettings.newThreadEnabled : magicSettings.enabled);
-  const defaultDetailsOpen = wandEnabled && canOperate && magicSettings.detailLevel === "expanded";
-  const magicDetailsOpen =
-    magicDetailsState?.scope === magicUiScope &&
-    magicDetailsState.detailLevel === magicSettings.detailLevel
-      ? magicDetailsState.open
-      : defaultDetailsOpen;
-  const setMagicDetailsOpen = (value: boolean | ((open: boolean) => boolean)) =>
-    setMagicDetailsState({
-      scope: magicUiScope,
-      detailLevel: magicSettings.detailLevel,
-      open: typeof value === "function" ? value(magicDetailsOpen) : value,
-    });
   const magicSendRef = useRef<{
     readonly identity: MagicComposerSessionIdentity;
     readonly attachmentKey: string;
@@ -1393,6 +1381,20 @@ export const Composer = memo(function Composer(props: {
   }
   const magicSession = magicSessionRef.current;
   const magicSnapshot = useSyncExternalStore(magicSession.subscribe, magicSession.getSnapshot);
+  const magicDisplay = magicComposerSessionDisplay(magicSnapshot);
+  const defaultDetailsOpen = magicDisplay.showStatus && wandEnabled && canOperate && magicSettings.detailLevel === "expanded";
+  const magicDetailsOpen =
+    magicDetailsState?.scope === magicUiScope &&
+    magicDetailsState.detailLevel === magicSettings.detailLevel
+      ? magicDetailsState.open
+      : defaultDetailsOpen;
+  const setMagicDetailsOpen = (value: boolean | ((open: boolean) => boolean)) =>
+    setMagicDetailsState({
+      scope: magicUiScope,
+      detailLevel: magicSettings.detailLevel,
+      open: typeof value === "function" ? value(magicDetailsOpen) : value,
+    });
+
   const [undoClock, setUndoClock] = useState(Date.now());
   useEffect(() => {
     const undoUntil = magicSnapshot.undoUntil;
@@ -1908,7 +1910,7 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
-  const magicDisplay = magicComposerSessionDisplay(magicSnapshot);
+
   const retryAssessment =
     magicSnapshot.outcome?._tag === "retry" ? magicSnapshot.outcome.assessment : undefined;
   const visibleDecisions =
@@ -1940,7 +1942,7 @@ export const Composer = memo(function Composer(props: {
     (counts, receipt) => ({ ...counts, [receipt.status]: counts[receipt.status] + 1 }),
     { accepted: 0, "not-sent": 0, unresolved: 0 },
   );
-  const magicVisible = wandEnabled || magicSnapshot.status !== "idle" || magicDetailsOpen;
+  const magicVisible = magicDisplay.showStatus || magicDetailsOpen;
   const reviewedPlan = magicSnapshot.outcome?._tag === "review" ? magicSnapshot.outcome : undefined;
   const reviewExecutable =
     reviewedPlan !== undefined &&
@@ -1966,7 +1968,7 @@ export const Composer = memo(function Composer(props: {
         ? m(msg("This thread"))
         : destinationValue._tag === "thread"
           ? destinationValue.title
-          : `${environmentLabel} Â· ${projectTitle ?? String(destinationProjectId)}`;
+          : `${environmentLabel} · ${projectTitle ?? String(destinationProjectId)}`;
     const selection = task.modelSelection ?? reviewedPlan.launchContext.modelSelection;
     const effort = selection?.options?.find(({ id }) =>
       REASONING_EFFORT_OPTION_IDS.includes(id),
@@ -1977,7 +1979,7 @@ export const Composer = memo(function Composer(props: {
       destination,
       relation: task.relation === "independent" ? m(msg("Independent")) : m(msg("Kept together")),
       model: selection
-        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` Â· ${effort}` : ""}`
+        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` · ${effort}` : ""}`
         : m(msg("Current model")),
       workspaceStrategy: task.workspaceStrategy,
       dependsOn: task.dependsOn,
@@ -2005,7 +2007,7 @@ export const Composer = memo(function Composer(props: {
         ? m(msg("This thread"))
         : destinationValue._tag === "thread"
           ? destinationValue.title
-          : `${environmentLabel} Â· ${projectTitle ?? String(destinationProjectId)}`;
+          : `${environmentLabel} · ${projectTitle ?? String(destinationProjectId)}`;
     const selection = task.modelSelection ?? picks.selection;
     const effort = selection?.options?.find(({ id }) =>
       REASONING_EFFORT_OPTION_IDS.includes(id),
@@ -2015,7 +2017,7 @@ export const Composer = memo(function Composer(props: {
       text: task.text.replace(/\s+/g, " ").trim().slice(0, 140),
       destination,
       model: selection
-        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` Â· ${effort}` : ""}`
+        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` · ${effort}` : ""}`
         : m(msg("Current model")),
       workspaceStrategy: task.workspaceStrategy,
       dependsOn: task.dependsOn,
@@ -2026,7 +2028,7 @@ export const Composer = memo(function Composer(props: {
       return detachedSendLabel;
     const preview = magicDisplay.preview;
     if (magicSnapshot.status === "idle" && preview !== undefined) {
-      if (preview.status === "checking") return m(msg("Checking draft previewâ€¦"));
+      if (preview.status === "checking") return m(msg("Checking draft preview…"));
       if (preview.status === "error") return m(msg("Preview unavailable"));
       if (preview.status === "ready" && preview.result !== undefined) {
         const result = preview.result;
@@ -2215,7 +2217,7 @@ export const Composer = memo(function Composer(props: {
               {magicStatusLabel}
               {magicDisplay.elapsedMs === undefined
                 ? ""
-                : ` Â· ${Math.round(magicDisplay.elapsedMs)} ms`}
+                : ` · ${Math.round(magicDisplay.elapsedMs)} ms`}
             </Text>
             <Pressable onPress={() => setMagicDetailsOpen((open) => !open)} layout={{ padding: 4 }}>
               <Text fontSize={12} color={theme.primaryText}>
@@ -2230,7 +2232,7 @@ export const Composer = memo(function Composer(props: {
           ) : null}
           {visibleDisposition || visibleRulesRevision ? (
             <Text fontSize={11} color={theme.secondary}>
-              {`${visibleDisposition ?? ""}${visibleDisposition && visibleRulesRevision ? " Â· " : ""}${visibleRulesRevision ? visibleRulesRevision.slice(0, 8) : ""}`}
+              {`${visibleDisposition ?? ""}${visibleDisposition && visibleRulesRevision ? " · " : ""}${visibleRulesRevision ? visibleRulesRevision.slice(0, 8) : ""}`}
             </Text>
           ) : null}
           {magicSnapshot.status === "holding" || magicSnapshot.status === "review" ? (
@@ -2241,7 +2243,7 @@ export const Composer = memo(function Composer(props: {
                     {task.text}
                   </Text>
                   <Text fontSize={10} color={theme.secondary}>
-                    {`${task.relation} Â· ${task.destination} Â· ${task.model}${task.workspaceStrategy ? ` Â· ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` Â· depends on ${task.dependsOn.join(", ")}` : ""}`}
+                    {`${task.relation} · ${task.destination} · ${task.model}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}`}
                   </Text>
                 </View>
               ))}
@@ -2348,7 +2350,7 @@ export const Composer = memo(function Composer(props: {
                 <View layout={{ gap: 2 }}>
                   {magicDisplay.preview.status === "checking" ? (
                     <Text fontSize={11} color={theme.secondary}>
-                      {m(msg("Checking draft previewâ€¦"))}
+                      {m(msg("Checking draft preview…"))}
                     </Text>
                   ) : null}
                   {magicDisplay.preview.status === "error" ? (
@@ -2377,12 +2379,12 @@ export const Composer = memo(function Composer(props: {
                         </Text>
                       ) : null}
                       <Text fontSize={11} color={theme.secondary}>
-                        {`${Math.round(previewResult.latencyMs)} ms${previewResult.rulesRevision ? ` Â· ${previewResult.rulesRevision.slice(0, 8)}` : ""}`}
+                        {`${Math.round(previewResult.latencyMs)} ms${previewResult.rulesRevision ? ` · ${previewResult.rulesRevision.slice(0, 8)}` : ""}`}
                       </Text>
                       {previewResult.decisions?.map((decision, index) => (
                         <View key={`preview:${decision.stage}:${index}`} layout={{ gap: 2 }}>
                           <Text fontSize={11} color={theme.secondary}>
-                            {`${decision.participant ?? "engine"} Â· ${decision.model ?? decision.engine ?? "engine"}`}
+                            {`${decision.participant ?? "engine"} · ${decision.model ?? decision.engine ?? "engine"}`}
                           </Text>
                           {decision.choices?.map((choice, choiceIndex) => (
                             <Text
@@ -2401,7 +2403,7 @@ export const Composer = memo(function Composer(props: {
                             {task.text}
                           </Text>
                           <Text fontSize={10} color={theme.secondary}>
-                            {`${task.destination} Â· ${task.model}${task.workspaceStrategy ? ` Â· ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` Â· depends on ${task.dependsOn.join(", ")}` : ""}`}
+                            {`${task.destination} · ${task.model}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}`}
                           </Text>
                         </View>
                       ))}
@@ -2414,7 +2416,7 @@ export const Composer = memo(function Composer(props: {
                 : visibleDecisions.map((decision, index) => (
                 <View key={`${decision.stage}:${index}`} layout={{ gap: 2 }}>
                   <Text fontSize={11} color={theme.secondary}>
-                    {`${decision.stage} Â· ${decision.participant ?? "engine"} Â· ${decision.model ?? decision.engine ?? "engine"} Â· ${Math.round(decision.latencyMs)} ms Â· ${decision.questionCount} questions Â· ${decision.optionCount} options`}
+                    {`${decision.stage} · ${decision.participant ?? "engine"} · ${decision.model ?? decision.engine ?? "engine"} · ${Math.round(decision.latencyMs)} ms · ${decision.questionCount} questions · ${decision.optionCount} options`}
                   </Text>
                   {decision.choices?.map((choice, choiceIndex) => (
                     <Text
@@ -2431,7 +2433,7 @@ export const Composer = memo(function Composer(props: {
                 ? null
                 : visibleRoutes.map((route) => (
                 <Text key={route.taskId} fontSize={11} color={theme.secondary}>
-                  {`${route.destinationIds.join(", ") || "No offered destination"} Â· ${route.modelOptions.map((selection) => `${selection.instanceId}/${selection.model}`).join(", ") || "No model alternatives"}${route.confidence === undefined ? "" : ` Â· ${Math.round(route.confidence * 100)}%`}`}
+                  {`${route.destinationIds.join(", ") || "No offered destination"} · ${route.modelOptions.map((selection) => `${selection.instanceId}/${selection.model}`).join(", ") || "No model alternatives"}${route.confidence === undefined ? "" : ` · ${Math.round(route.confidence * 100)}%`}`}
                 </Text>
               ))}
               {detachedUnknown ? (
@@ -2442,7 +2444,7 @@ export const Composer = memo(function Composer(props: {
               ) : null}
               {receiptCounts ? (
                 <Text fontSize={11} color={theme.secondary}>
-                  {`${receiptCounts.accepted} accepted Â· ${receiptCounts["not-sent"]} not sent Â· ${receiptCounts.unresolved} unresolved`}
+                  {`${receiptCounts.accepted} accepted · ${receiptCounts["not-sent"]} not sent · ${receiptCounts.unresolved} unresolved`}
                 </Text>
               ) : null}
               {magicSnapshot.remainingText.length > 0 ? (

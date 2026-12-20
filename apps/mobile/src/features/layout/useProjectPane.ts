@@ -4,7 +4,7 @@ import { useMessages } from "gt-react-native";
 
 import { useProjects } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { useWorkspaceState } from "../../state/workspace";
+import { useWorkspaceEnvironments } from "../../state/workspace";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
 import {
@@ -21,7 +21,7 @@ import {
 export function useProjectPane() {
   const m = useMessages();
   const projects = useProjects();
-  const { environments } = useWorkspaceState();
+  const environments = useWorkspaceEnvironments();
   const { machineByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
   const environmentIds = new Set(
     homeListFilterEnvironments(environments, machineByEnvironmentId).map(

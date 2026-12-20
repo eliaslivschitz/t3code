@@ -1,16 +1,20 @@
 /* The Topics and Tasks switch on a project page, and its Beads tasks view. */
 .pd-work-switch {
   display: inline-flex;
-  align-self: flex-start;
+  flex: none;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--pd-border);
-  border-radius: 999px;
+  border-radius: 8px;
 }
 .t3-projects .pd-work-switch > button {
-  padding: 0.3rem 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.625rem;
+  padding: 0 0.7rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--pd-muted);
   font: inherit;
@@ -21,6 +25,11 @@
   background: var(--pd-hover);
   color: var(--foreground, CanvasText);
   font-weight: 600;
+}
+.pd-work-count {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
 }
 .pd-tasks {
   display: grid;
@@ -224,7 +233,7 @@
   cursor: pointer;
 }
 @media (pointer: coarse) {
-  .t3-projects :is(.pd-task-row, .pd-task-more, .pd-work-switch > button, .pd-task-action) {
+  .t3-projects :is(.pd-task-row, .pd-task-more, .pd-task-action) {
     min-height: 2.75rem;
   }
 }

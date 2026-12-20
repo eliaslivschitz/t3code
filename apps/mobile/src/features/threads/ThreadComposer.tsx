@@ -608,22 +608,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           Math.max(0, Math.ceil((magicSnapshot.undoUntil - magicNow) / 1000)),
         );
   const [magicDetailsOverride, setMagicDetailsOverride] = useState<boolean | null>(null);
-  const magicDetailsOpen = magicDetailsOverride ?? magicComposerSettings.detailLevel === "expanded";
+  const magicDetailsOpen =
+    magicDetailsOverride ??
+    (magicDisplay.showStatus && magicComposerSettings.detailLevel === "expanded");
   const idleMagicPreview = magicSnapshot.status === "idle" ? magicDisplay.preview : undefined;
   const idleMagicPreviewResult =
     idleMagicPreview?.status === "ready" ? idleMagicPreview.result : undefined;
-  const idleMagicPreviewStripLabel = (() => {
-    if (idleMagicPreview === undefined) return null;
-    if (idleMagicPreview.status === "checking") return gt`Checking draftâ€¦`;
-    if (idleMagicPreview.status === "error") return gt`Preview unavailable`;
-    const result = idleMagicPreview.result;
-    if (result?.disposition === "hold") return gt`Preview: Hold`;
-    const tasks = result?.tasks ?? [];
-    if (tasks.every((task) => task.destination._tag === "here")) {
-      return gt`Preview: Stays here`;
-    }
-    return gt`Preview: ${{ count: tasks.length }} tasks`;
-  })();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates the visible undo countdown only while the shared session's one-shot hold is active.
   useEffect(() => {
     if (magicSnapshot.status !== "holding" || magicSnapshot.undoUntil === undefined) return;
@@ -1055,7 +1045,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
-    (queuedEdit?.saving === true ? gt`Savingâ€¦` : null) ??
+    (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
@@ -1666,12 +1656,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 <Text className="mb-2 text-xs text-foreground-muted">
                   {gt`Current status: ${magicDisplay.status}`}
                   {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
-                    ? ` Â· ${gt`Undo available for ${{ seconds: undoSeconds }} seconds`}`
+                    ? ` · ${gt`Undo available for ${{ seconds: undoSeconds }} seconds`}`
                     : ""}
                 </Text>
                 {idleMagicPreview?.status === "checking" ? (
                   <Text className="mb-2 text-xs text-foreground-muted">
-                    {gt`Checking draft previewâ€¦`}
+                    {gt`Checking draft preview…`}
                   </Text>
                 ) : null}
                 {idleMagicPreview?.status === "error" ? (
@@ -1720,7 +1710,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         className="gap-0.5"
                       >
                         <Text className="text-xs text-foreground-muted">
-                          {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} Â· ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
+                          {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} · ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
                         </Text>
                         {(decision.choices ?? []).map((choice) => (
                           <Text
@@ -1748,8 +1738,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         <View key={task.id} className="gap-0.5">
                           <Text className="text-xs text-foreground-muted">
                             {where}
-                            {` Â· ${task.title}`}
-                            {task.modelSelection ? ` Â· ${task.modelSelection.model}` : ""}
+                            {` · ${task.title}`}
+                            {task.modelSelection ? ` · ${task.modelSelection.model}` : ""}
                           </Text>
                           {task.workspaceStrategy !== undefined ||
                           (task.dependsOn !== undefined && task.dependsOn.length > 0) ? (
@@ -1760,7 +1750,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                               {task.workspaceStrategy !== undefined &&
                               task.dependsOn !== undefined &&
                               task.dependsOn.length > 0
-                                ? " Â· "
+                                ? " · "
                                 : ""}
                               {task.dependsOn !== undefined && task.dependsOn.length > 0
                                 ? gt`Depends on ${{ ids: task.dependsOn.join(", ") }}`
@@ -1816,11 +1806,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                                   className="mb-1 gap-0.5"
                                 >
                                   <Text className="text-xs text-foreground-muted">
-                                    {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} Â· ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
+                                    {gt`${{ stage: decision.stage }}: ${{ participant: decision.participant ?? "engine" }} · ${{ model: decision.model ?? decision.engine ?? "engine" }}`}
                                     {decision.latencyMs !== undefined
-                                      ? ` Â· ${gt`${{ latency: decision.latencyMs }} ms`}`
+                                      ? ` · ${gt`${{ latency: decision.latencyMs }} ms`}`
                                       : ""}
-                                    {` Â· ${gt`${{ questions: decision.questionCount }} questions, ${{ options: decision.optionCount }} options`}`}
+                                    {` · ${gt`${{ questions: decision.questionCount }} questions, ${{ options: decision.optionCount }} options`}`}
                                   </Text>
                                   {(decision.choices ?? []).map((choice) => (
                                     <Text
@@ -1862,16 +1852,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     {gt`Alternative ${{ number: index + 1 }}: ${alternative.modelSelection.model} (${{ percent: Math.round(alternative.probability * 100) }}%)`}
                   </Text>
                 ))}
-                {voiceInput.correctionPreview ? (
-                  <View className="mb-2 gap-1 rounded-lg bg-screen px-2.5 py-2">
-                    <Text className="text-2xs text-foreground-muted">
-                      {gt`Dictation before: ${voiceInput.correctionPreview.before}`}
-                    </Text>
-                    <Text className="text-2xs text-foreground-muted">
-                      {gt`Dictation after: ${voiceInput.correctionPreview.after}`}
-                    </Text>
-                  </View>
-                ) : null}
                 {magicSnapshot.events.map((event) => (
                   <Text
                     key={`${event.stage}:${event.receivedAt}`}
@@ -1889,7 +1869,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     className="mb-1 text-xs text-foreground-muted"
                   >
                     {gt`Task ${{ id: receipt.taskId }}: ${receipt.status}`}
-                    {receipt.reason ? ` Â· ${gt`The server returned a reason`}` : ""}
+                    {receipt.reason ? ` · ${gt`The server returned a reason`}` : ""}
                   </Text>
                 ))}
                 {sameDraftDetachedDelivery?.receipts.map((receipt) => (
@@ -1928,47 +1908,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               </ScrollView>
             </View>
           ) : null}
-          {voiceInput.correctionState ? (
-            <View className="mx-4 mb-2 rounded-xl bg-grouped-card px-4 py-3">
-              <Text className="text-sm font-t3-medium text-foreground">
-                {voiceInput.correctionState === "correcting"
-                  ? gt`Checking dictationâ€¦`
-                  : voiceInput.correctionState === "applied"
-                    ? gt`Dictation corrected`
-                    : voiceInput.correctionState === "failed"
-                      ? gt`Dictation correction failed`
-                      : voiceInput.correctionState === "cancelled"
-                        ? gt`Dictation correction cancelled`
-                        : gt`Dictation correction skipped`}
-              </Text>
-              {voiceInput.correctionState === "failed" ||
-              voiceInput.correctionState === "cancelled" ? (
-                <Button
-                  label={gt`Send current draft`}
-                  onPress={() => void handleSend()}
-                  size="compact"
-                  tone="secondary"
-                />
-              ) : null}
-            </View>
-          ) : null}
-          <View className="mx-4 mb-2 rounded-xl bg-grouped-card px-4 py-3">
-            <Text className="text-sm font-t3-medium text-foreground">
-              {effectiveMagicEnabled ? gt`Magic Composer is on` : gt`Magic Composer is off`}
-            </Text>
-            <Text className="mt-1 text-xs text-foreground-muted">
-              {magicKeptHere
-                ? gt`The decision kept this request here as one message`
-                : currentMagicSendReceipt?.status === "handed-off"
-                  ? gt`Handed off; the provider may still be working`
-                  : magicSnapshot.status === "idle"
-                    ? (idleMagicPreviewStripLabel ?? gt`Suggestions are checked when you send`)
-                    : gt`Status: ${magicSnapshot.status}`}
-              {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
-                ? ` Â· ${gt`Undo for ${undoSeconds} seconds`}`
-                : ""}
-            </Text>
-          </View>
           <View
             onLayout={(event) => {
               compactEditor.onRowLayout(event);

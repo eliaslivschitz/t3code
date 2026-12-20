@@ -1219,6 +1219,13 @@ export function magicComposerSessionDisplay(snapshot: MagicComposerSessionSnapsh
   return {
     status: snapshot.status,
     label: snapshot.status,
+    showStatus:
+      (snapshot.status !== "idle" &&
+        snapshot.status !== "accepted" &&
+        snapshot.status !== "handed-off" &&
+        snapshot.status !== "bypassed") ||
+      snapshot.detachedDelivery?.receipts.some((receipt) => receipt.status === "unresolved") ===
+        true,
     detailLevel: snapshot.detailLevel,
     source: snapshot.source,
     ...(visiblePreview !== undefined ? { preview: visiblePreview } : {}),

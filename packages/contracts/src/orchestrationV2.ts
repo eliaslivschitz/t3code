@@ -649,6 +649,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Opening the thread shows its page before the chat. Absent reads false. */
   opensOnPage: Schema.optional(Schema.Boolean),
+  /** Attaches the Gortex code-map MCP server to this thread's sessions. Absent reads false. */
+  gortexEnabled: Schema.optional(Schema.Boolean),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2492,6 +2494,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.pinned",
       "thread.auto-settle-set",
       "thread.opens-on-page-set",
+      "thread.gortex-set",
       "thread.unpinned",
       "thread.pin-reordered",
       "thread.active-reordered",
@@ -2772,6 +2775,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Opening the thread shows its page before the chat. Absent reads false. */
   opensOnPage: Schema.optional(Schema.Boolean),
+  /** Attaches the Gortex code-map MCP server to this thread's sessions. Absent reads false. */
+  gortexEnabled: Schema.optional(Schema.Boolean),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2864,6 +2869,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
   opensOnPage: OrchestrationV2ThreadShell.fields.opensOnPage,
+  gortexEnabled: OrchestrationV2ThreadShell.fields.gortexEnabled,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
@@ -3377,6 +3383,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.pinned",
       "thread.auto-settle-set",
       "thread.opens-on-page-set",
+      "thread.gortex-set",
       "thread.unpinned",
       "thread.pin-reordered",
       "thread.active-reordered",
@@ -3652,6 +3659,12 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.opens-on-page.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.gortex.set"),
     commandId: CommandId,
     threadId: ThreadId,
     enabled: Schema.Boolean,

@@ -4,6 +4,8 @@ export const SIDEBAR_MIN_WIDTH = 240;
 // A floating sidebar leaves this much page visible to tap and dismiss it.
 const FLOATING_SIDEBAR_SCRIM = 72;
 const STRIP_CONTENT_MIN_WIDTH = 320;
+// The projects directory collapses to an icon rail beside the thread list.
+export const COMPACT_DIRECTORY_MIN_WIDTH = 80;
 // A floating portrait sidebar opens over more than half the window.
 const FLOATING_SIDEBAR_DEFAULT_FRACTION = 0.58;
 const SAVED_FRACTION_RANGE = { min: 0.05, max: 0.95 } as const;
@@ -15,17 +17,26 @@ export interface SidebarPosture {
   readonly variant: LayoutVariant;
   /** A page is open over the list, so the sidebar sits beside or over it. */
   readonly detailOpen: boolean;
+  readonly projectOpen?: boolean;
 }
 
 export function sidebarPostureKey(posture: SidebarPosture) {
   const orientation = posture.width > posture.height ? "landscape" : "portrait";
-  return `${orientation}-${posture.variant}-${posture.detailOpen ? "detail" : "list"}`;
+  const surface = posture.detailOpen ? "detail" : posture.projectOpen ? "project" : "list";
+  return `${orientation}-${posture.variant}-${surface}`;
 }
 
-export function sidebarWidthBounds(input: { readonly width: number; readonly floating: boolean }) {
-  const max = Math.floor(
-    input.floating ? input.width - FLOATING_SIDEBAR_SCRIM : input.width - STRIP_CONTENT_MIN_WIDTH,
-  );
+export function sidebarWidthBounds(input: {
+  readonly width: number;
+  readonly floating: boolean;
+  readonly compactContent?: boolean;
+}) {
+  const reserved = input.floating
+    ? FLOATING_SIDEBAR_SCRIM
+    : input.compactContent
+      ? COMPACT_DIRECTORY_MIN_WIDTH
+      : STRIP_CONTENT_MIN_WIDTH;
+  const max = Math.floor(input.width - reserved);
   return max < SIDEBAR_MIN_WIDTH ? null : { min: SIDEBAR_MIN_WIDTH, max };
 }
 
@@ -38,7 +49,7 @@ export function clampSidebarWidth(
 
 /** The width a posture gets before the user drags it; `fallback` is the layout's own width. */
 export function defaultSidebarWidth(
-  posture: SidebarPosture & { readonly floating: boolean },
+  posture: SidebarPosture & { readonly floating: boolean; readonly compactContent?: boolean },
   fallback: number,
 ) {
   const bounds = sidebarWidthBounds(posture);
@@ -48,7 +59,7 @@ export function defaultSidebarWidth(
 }
 
 export function resolveSidebarWidth(
-  posture: SidebarPosture & { readonly floating: boolean },
+  posture: SidebarPosture & { readonly floating: boolean; readonly compactContent?: boolean },
   fallback: number,
   savedFraction: number | undefined,
 ) {

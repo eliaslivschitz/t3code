@@ -373,6 +373,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.opens-on-page-set":
+    case "thread.gortex-set":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };
     case "thread.visit-recorded":
