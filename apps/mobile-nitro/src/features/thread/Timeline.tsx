@@ -102,6 +102,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
+import { HookNoticeRow } from "./HookNoticeRow.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
@@ -1476,6 +1477,18 @@ const WorkRow = memo(function WorkRow(props: {
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
+  if (item.type === "system_notice" && item.lifecycleHook !== undefined) {
+    return (
+      <HookNoticeRow
+        environmentId={threadRef.environmentId}
+        hook={item.lifecycleHook}
+        message={item.message}
+        onOpenThread={(threadId) =>
+          openAgentThread({ environmentId: threadRef.environmentId, threadId }, "")
+        }
+      />
+    );
+  }
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
   const readTarget = threadReadTarget(item, threadRef.environmentId);

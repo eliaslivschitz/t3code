@@ -858,6 +858,10 @@
     "./state/top-git": {
       "types": "./src/state/topGit.ts",
       "default": "./src/state/topGit.ts"
+    },
+    "./lifecycle-hooks": {
+      "types": "./src/lifecycleHooks.ts",
+      "default": "./src/lifecycleHooks.ts"
     }
   },
   "scripts": {

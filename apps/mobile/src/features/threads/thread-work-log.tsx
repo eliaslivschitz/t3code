@@ -1,6 +1,7 @@
 import { useImperativeHandle } from "react";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { ThreadHookNoticeRow } from "../hooks/ThreadHookNoticeRow";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -547,24 +548,37 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       },
     });
   };
-  const renderRow = (row: ThreadFeedActivity) => (
-    <ThreadWorkLogRow
-      key={row.id}
-      row={row}
-      liveReaders={props.liveReaders}
-      anchorKey={props.anchorKey}
-      copied={props.copiedRowId === row.id}
-      expanded={props.expandedRows[row.id] ?? false}
-      environmentId={props.environmentId}
-      iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={handleCopyRow}
-      onToggleRow={props.onToggleRow}
-      renderImage={props.renderImage}
-      renderReasoning={props.renderReasoning}
-      onPressPreview={props.onPressPreview}
-      themeAppearance={props.themeAppearance}
-    />
-  );
+  const renderRow = (row: ThreadFeedActivity) => {
+    const item = row.projectedItem.item;
+    if (item.type === "system_notice" && item.lifecycleHook !== undefined) {
+      return (
+        <ThreadHookNoticeRow
+          key={row.id}
+          environmentId={props.environmentId}
+          hook={item.lifecycleHook}
+          message={item.message}
+        />
+      );
+    }
+    return (
+      <ThreadWorkLogRow
+        key={row.id}
+        row={row}
+        liveReaders={props.liveReaders}
+        anchorKey={props.anchorKey}
+        copied={props.copiedRowId === row.id}
+        expanded={props.expandedRows[row.id] ?? false}
+        environmentId={props.environmentId}
+        iconSubtleColor={props.iconSubtleColor}
+        onCopyRow={handleCopyRow}
+        onToggleRow={props.onToggleRow}
+        renderImage={props.renderImage}
+        renderReasoning={props.renderReasoning}
+        onPressPreview={props.onPressPreview}
+        themeAppearance={props.themeAppearance}
+      />
+    );
+  };
 
   if (props.activities.length === 0) {
     return null;

@@ -406,6 +406,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
+        key: "hooks",
+        kind: "action",
+        title: gt`Hooks`,
+        searchTerms: ["hooks", "lifecycle", "reviewers"],
+        run: () => openSettings(navigation, "SettingsHooks"),
+      },
+      {
         key: "mcpServers",
         kind: "action",
         title: gt`MCP servers`,

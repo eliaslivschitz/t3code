@@ -453,6 +453,8 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     magicComposer: magicComposerPatch,
     topGit: topGitPatch,
+    // Rules replace as a whole; deepMerge would merge arrays by index.
+    lifecycleHooks: lifecycleHooksPatch,
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
@@ -615,6 +617,19 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    ...(lifecycleHooksPatch === undefined
+      ? {}
+      : {
+          lifecycleHooks: {
+            ...current.lifecycleHooks,
+            ...(lifecycleHooksPatch.rules === undefined
+              ? {}
+              : { rules: lifecycleHooksPatch.rules }),
+            ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
+              ? {}
+              : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
+          },
+        }),
     magicComposer:
       magicComposerPatch === undefined
         ? current.magicComposer

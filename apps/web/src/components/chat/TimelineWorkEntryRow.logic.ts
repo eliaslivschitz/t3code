@@ -168,6 +168,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntry
       case "monitor":
         return "eye";
       case "background_task":
+      case "hook":
         return "zap";
       case "system":
         return "t3-code";

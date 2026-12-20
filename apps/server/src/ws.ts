@@ -267,6 +267,7 @@ import * as TopGitGraphService from "./topGit/topGitGraphService.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as LifecycleHooks from "./lifecycleHooks/LifecycleHooks.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -3532,6 +3533,7 @@ const layerWsRpc = (
               );
         const whatsapp = yield* PersonalWhatsApp;
         const openWaGateway = yield* OpenWaGateway;
+        const lifecycleHooks = yield* LifecycleHooks.LifecycleHooks;
         const usage = yield* UsageService.UsageService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -4566,6 +4568,9 @@ const layerWsRpc = (
           [WS_METHODS.whatsappGatewayPairingCode]: (input) => openWaGateway.pairingCode(input),
           [WS_METHODS.whatsappGatewayStart]: (input) => openWaGateway.start(input),
           [WS_METHODS.whatsappGatewayDashboard]: (input) => openWaGateway.dashboard(input),
+          [WS_METHODS.lifecycleHooksListRuns]: (input) => lifecycleHooks.listRuns(input),
+          [WS_METHODS.lifecycleHooksCancelRun]: ({ hookRunId }) =>
+            lifecycleHooks.cancelRun(hookRunId).pipe(Effect.map((run) => ({ run }))),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverGetProjectDashboard]: (input) =>
             usage

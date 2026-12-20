@@ -69,6 +69,7 @@ import {
 import { AndroidToolkit } from "../../apps/server/src/mcp/toolkits/android/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { BeadsToolkit } from "../../apps/server/src/mcp/toolkits/beads/tools.ts";
+import { HooksToolkit } from "../../apps/server/src/mcp/toolkits/hooks/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -572,6 +573,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
   BeadsToolkit,
+  HooksToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
