@@ -251,6 +251,7 @@ export interface EnvironmentThreadShell {
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
   /** Attaches the Gortex code-map MCP server to this thread's sessions. */
+  readonly toolOverrides?: OrchestrationV2ThreadShell["toolOverrides"];
   readonly gortexEnabled?: boolean;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
@@ -442,6 +443,7 @@ export function presentThreadShell(
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
     ...(thread.gortexEnabled ? { gortexEnabled: true } : {}),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,

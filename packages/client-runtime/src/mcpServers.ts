@@ -12,6 +12,9 @@ import {
   isManagedSettingPath,
   type ManagedPolicySummary,
   resolveMcpServerAvailability,
+  type ServerConfig,
+  type ThreadToolOverrides,
+  type McpServerThreadOverride,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
@@ -726,4 +729,80 @@ export function buildProjectOpenWaSavePatch(
       config: { enabled: true, transport: { type: "http", url, headers: [header] } },
     }),
   );
+}
+
+export interface ThreadMcpChoice {
+  readonly title: string;
+  readonly selected: boolean;
+  readonly change:
+    | { readonly kind: "gortex"; readonly enabled: boolean }
+    | {
+        readonly kind: "server";
+        readonly name: McpServerName;
+        readonly value: McpServerThreadOverride | undefined;
+      };
+}
+
+export interface ThreadMcpRow {
+  readonly title: string;
+  readonly choices: readonly ThreadMcpChoice[];
+}
+
+export function threadMcpRows(
+  config: ServerConfig | undefined,
+  thread: {
+    readonly projectId: ProjectId;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+    readonly gortexEnabled?: boolean | undefined;
+  },
+  m: M = mSource,
+): ThreadMcpRow[] {
+  if (!config) return [];
+  const labels = { always: m(msg("Always")), "on-demand": m(msg("On demand")), off: m(msg("Off")) };
+  const servers = listScopedMcpServers(config.settings, thread.projectId);
+  const rows: ThreadMcpRow[] = servers.map(({ name, config: server }) => {
+    const overrides = thread.toolOverrides?.mcpServers;
+    const value = overrides && Object.hasOwn(overrides, name) ? overrides[name] : undefined;
+    const inherited = labels[resolveMcpServerAvailability(server)];
+    const choices = ([undefined, true, "on-demand", false] as const).map(
+      (mode): ThreadMcpChoice => ({
+        title:
+          mode === undefined
+            ? m(msg("Default")) + " (" + inherited + ")"
+            : labels[mode === true ? "always" : mode === false ? "off" : mode],
+        selected: value === mode,
+        change: { kind: "server", name, value: mode },
+      }),
+    );
+    return { title: name + " · " + choices.find((choice) => choice.selected)?.title, choices };
+  });
+  const capabilities = config.environment.capabilities;
+  if (
+    capabilities.threadGortex &&
+    (!servers.some(({ name }) => name === "gortex") || thread.gortexEnabled)
+  ) {
+    const enabled = thread.gortexEnabled === true;
+    const available = capabilities.gortexAvailable === true;
+    const on = m(msg({ context: "gortex code map enabled" })`On`);
+    const status = enabled ? on : available ? labels.off : m(msg("Not installed"));
+    rows.unshift({
+      title: m(msg("Gortex code map")) + " · " + status,
+      choices: (available ? [false, true] : enabled ? [false] : []).map((next) => ({
+        title: next ? on : labels.off,
+        selected: enabled === next,
+        change: { kind: "gortex", enabled: next },
+      })),
+    });
+  }
+  return rows;
+}
+
+export function changeThreadMcpServer(
+  current: ThreadToolOverrides | undefined,
+  change: Extract<ThreadMcpChoice["change"], { kind: "server" }>,
+): ThreadToolOverrides {
+  const mcpServers = { ...current?.mcpServers };
+  if (change.value === undefined) delete mcpServers[change.name];
+  else mcpServers[change.name] = change.value;
+  return { ...current, mcpServers };
 }

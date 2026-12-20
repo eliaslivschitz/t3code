@@ -1,3 +1,4 @@
+import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -19,6 +20,7 @@ import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadId,
+  type ContextMenuItem,
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -51,8 +53,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentSupportsOpensOnPage,
   readProjects,
-  readEnvironmentSupportsGortex,
-  readEnvironmentGortexAvailable,
+  readThreadMcpConfig,
   readThreadShell,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -116,9 +117,7 @@ export function useThreadActionMenu(input: {
   const setThreadOpensOnPage = useOrchestrationCommand(threadEnvironment.setOpensOnPage, {
     reportFailure: false,
   });
-  const setThreadGortex = useOrchestrationCommand(threadEnvironment.setGortex, {
-    reportFailure: false,
-  });
+  const readMcp = useThreadMcpMenu();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -150,7 +149,6 @@ export function useThreadActionMenu(input: {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       opensOnPage: readEnvironmentSupportsOpensOnPage(threadRef.environmentId),
-      gortex: readEnvironmentSupportsGortex(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -160,6 +158,7 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const mcp = readMcp(threadRef);
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -175,8 +174,7 @@ export function useThreadActionMenu(input: {
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         opensOnPage: thread.opensOnPage === true,
-        gortexEnabled: thread.gortexEnabled === true,
-        gortexAvailable: readEnvironmentGortexAvailable(threadRef.environmentId),
+        mcpMenu: mcp?.item,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
@@ -209,6 +207,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
+      if (action.startsWith("mcp:")) return mcp?.run(action);
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"
@@ -333,15 +332,6 @@ export function useThreadActionMenu(input: {
             setThreadOpensOnPage({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, enabled: action === "opens-on:page" },
-            }),
-          );
-          return;
-        case "gortex:off":
-        case "gortex:on":
-          await reportFailure(m(msg("Failed to update Gortex code map")), () =>
-            setThreadGortex({
-              environmentId: threadRef.environmentId,
-              input: { threadId: threadRef.threadId, enabled: action === "gortex:on" },
             }),
           );
           return;
@@ -498,4 +488,51 @@ export function useThreadActionMenu(input: {
   };
 
   return { openMenu, closeMenu, readMenu };
+}
+
+export function useThreadMcpMenu() {
+  const m = useMessages();
+  const setGortex = useOrchestrationCommand(threadEnvironment.setGortex, { reportFailure: false });
+  const setOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
+    reportFailure: false,
+  });
+  return (ref: ScopedThreadRef) => {
+    const thread = readThreadShell(ref);
+    if (!thread) return;
+    const rows = threadMcpRows(readThreadMcpConfig(ref.environmentId), thread, m);
+    if (!rows.length) return;
+    const item: ContextMenuItem<ThreadActionMenuId> = {
+      id: "mcp",
+      label: m(msg("MCP servers")),
+      icon: "map",
+      children: rows.map(({ title, choices }, i) => ({
+        id: `mcp:${i}` as const,
+        label: title,
+        disabled: choices.length === 0,
+        children: choices.map(({ title: label, selected }, j) => ({
+          id: `mcp:${i}:${j}` as const,
+          label,
+          checked: selected,
+        })),
+      })),
+    };
+    const run = async (action: ThreadActionMenuId) => {
+      const [, i, j] = action.split(":");
+      const choice = rows[Number(i)]?.choices[Number(j)];
+      const live = readThreadShell(ref);
+      if (!choice || choice.selected || !live) return;
+      const { change } = choice;
+      const { environmentId, threadId } = ref;
+      const result =
+        change.kind === "gortex"
+          ? await setGortex({ environmentId, input: { threadId, enabled: change.enabled } })
+          : await setOverrides({
+              environmentId,
+              input: { threadId, toolOverrides: changeThreadMcpServer(live.toolOverrides, change) },
+            });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+        failureToast(m(msg("MCP servers")), squashAtomCommandFailure(result), m);
+    };
+    return { item, run };
+  };
 }

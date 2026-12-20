@@ -524,18 +524,8 @@ export function readEnvironmentSupportsOpensOnPage(environmentId: EnvironmentId)
   );
 }
 
-export function readEnvironmentSupportsGortex(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .threadGortex === true
-  );
-}
-
-export function readEnvironmentGortexAvailable(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .gortexAvailable === true
-  );
+export function readThreadMcpConfig(environmentId: EnvironmentId) {
+  return appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
 }
 
 /** Whether the environment's Labs → Thread groups setting is on. */

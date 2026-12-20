@@ -510,15 +510,13 @@ export function ProjectTopicThreadList(props: {
         autoSettleOptOutSupported={listEnvironments.autoSettleOptOutEnvironmentIds.has(
           thread.environmentId,
         )}
-        gortexSupported={listEnvironments.gortexEnvironmentIds.has(thread.environmentId)}
-        gortexAvailable={listEnvironments.gortexAvailableEnvironmentIds.has(thread.environmentId)}
         onSnoozeThread={actions.snoozeThread}
         onUnsnoozeThread={actions.unsnoozeThread}
         onUnsettleThread={actions.unsettleThread}
         onPinThread={actions.pinThread}
         onUnpinThread={actions.unpinThread}
         onSetThreadAutoSettle={actions.setThreadAutoSettle}
-        onSetThreadGortex={actions.setThreadGortex}
+        onOpenThreadMcp={actions.openThreadMcp}
         onSwipeableWillOpen={(methods) => {
           if (openSwipeableRef.current !== methods) {
             openSwipeableRef.current?.close();

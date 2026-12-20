@@ -1,3 +1,4 @@
+import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -641,41 +642,64 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   return true;
 }
 
-export async function setThreadGortex(input: Thread, enabled: boolean) {
+export async function openThreadMcp(input: Thread) {
   const thread = liveThread(input);
-  const title = m(msg("Could not update Gortex code map"));
-  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
-    ?.environment.capabilities;
-  if (capabilities?.threadGortex !== true) {
-    alert(
-      title,
-      m(
-        msg(
-          "This environment's server does not support Gortex per thread yet. Update the server to use it.",
-        ),
-      ),
-    );
-    return false;
-  }
-  if (enabled && capabilities?.gortexAvailable !== true) {
-    alert(
-      m(msg("Gortex is not installed")),
-      m(msg("Install Gortex on this environment to enable the code map for this thread.")),
-    );
-    return false;
-  }
-  impactHaptic();
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.setGortex,
-    { environmentId: thread.environmentId, input: { threadId: thread.id, enabled } },
-    { reportFailure: false },
+  const title = m(msg("MCP servers"));
+  if (!checkPermission(thread, title)) return;
+  const { environmentId, id: threadId } = thread;
+  const rows = threadMcpRows(
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId),
+    thread,
+    m,
   );
-  if (result._tag === "Failure") {
-    alert(title, failureText(result.cause, m(msg("The Gortex setting could not be changed."))));
-    return false;
+  if (!rows.length) {
+    alert(title, m(msg("No MCP servers configured.")));
+    return;
   }
-  return true;
+  const row =
+    rows[
+      await chooseOption(
+        title,
+        rows.map(({ title }) => ({ title, selected: false })),
+      )
+    ];
+  if (!row) return;
+  if (!row.choices.length) {
+    alert(title, row.title);
+    return;
+  }
+  const choice =
+    row.choices[
+      await chooseOption(
+        row.title,
+        row.choices.map(({ title, selected }) => ({ title, selected })),
+      )
+    ];
+  if (!choice || choice.selected) return;
+  impactHaptic();
+  const { change } = choice;
+  const result =
+    change.kind === "gortex"
+      ? await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.setGortex,
+          { environmentId, input: { threadId, enabled: change.enabled } },
+          { reportFailure: false },
+        )
+      : await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.setToolOverrides,
+          {
+            environmentId,
+            input: {
+              threadId,
+              toolOverrides: changeThreadMcpServer(liveThread(thread).toolOverrides, change),
+            },
+          },
+          { reportFailure: false },
+        );
+  if (result._tag === "Failure")
+    alert(title, failureText(result.cause, m(msg("An error occurred."))));
 }
 
 const titleRegenerationsInFlight = new Set<string>();

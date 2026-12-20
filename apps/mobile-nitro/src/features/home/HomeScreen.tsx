@@ -1190,8 +1190,6 @@ function ChatsContent() {
         pinningSupported: listEnvironments.pinningEnvironmentIds.has(environmentId),
         autoSettleOptOutSupported:
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
-        gortexSupported: listEnvironments.gortexEnvironmentIds.has(environmentId),
-        gortexAvailable: listEnvironments.gortexAvailableEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
         reorderSupported: pinned

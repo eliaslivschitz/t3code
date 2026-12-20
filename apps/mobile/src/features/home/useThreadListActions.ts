@@ -1,3 +1,4 @@
+import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -54,20 +55,6 @@ function environmentSupportsAutoSettleOptOut(
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .threadAutoSettleOptOut === true
-  );
-}
-
-function environmentSupportsGortex(environmentId: EnvironmentThreadShell["environmentId"]) {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .threadGortex === true
-  );
-}
-
-function environmentGortexAvailable(environmentId: EnvironmentThreadShell["environmentId"]) {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .gortexAvailable === true
   );
 }
 
@@ -298,7 +285,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
-  readonly setThreadGortex: (thread: EnvironmentThreadShell, enabled: boolean) => Promise<boolean>;
+  readonly openThreadMcp: (thread: EnvironmentThreadShell) => void;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -340,6 +327,7 @@ export function useThreadListActions(): {
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const setOverrides = useAtomCommand(threadEnvironment.setToolOverrides, { reportFailure: false });
   const setGortexMutation = useAtomCommand(threadEnvironment.setGortex, {
     reportFailure: false,
   });
@@ -756,41 +744,67 @@ export function useThreadListActions(): {
     }
     return true;
   };
-  const setThreadGortex = async (thread: EnvironmentThreadShell, enabled: boolean) => {
-    if (!environmentSupportsGortex(thread.environmentId)) {
-      Dialog.alert(
-        m(msg("Could not update Gortex code map")),
-        m(
-          msg(
-            "This environment's server does not support Gortex per thread yet. Update the server to use it.",
-          ),
-        ),
-      );
-      return false;
+  const openThreadMcp = (input: EnvironmentThreadShell) => {
+    const thread = liveThread(input);
+    const title = m(msg("MCP servers"));
+    if (!checkThreadOperationPermission(m, thread, title)) return;
+    const { environmentId, id: threadId } = thread;
+    const rows = threadMcpRows(
+      appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId),
+      thread,
+      m,
+    );
+    if (!rows.length) {
+      Dialog.alert(title, m(msg("No MCP servers configured.")));
+      return;
     }
-    if (enabled && !environmentGortexAvailable(thread.environmentId)) {
-      Dialog.alert(
-        m(msg("Gortex is not installed")),
-        m(msg("Install Gortex on this environment to enable the code map for this thread.")),
-      );
-      return false;
-    }
-    selectionHaptic();
-    const result = await setGortexMutation({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.id, enabled },
-    });
-    if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
-      Dialog.alert(
-        m(msg("Could not update Gortex code map")),
-        error instanceof Error && errorDisplayMessage(error, m) !== null
-          ? (errorDisplayMessage(error, m) ?? error.message)
-          : m(msg("The Gortex setting could not be changed.")),
-      );
-      return false;
-    }
-    return true;
+    void Dialog.choose(
+      title,
+      rows.map((row) => ({
+        text: row.title,
+        onPress: () => {
+          if (!row.choices.length) {
+            Dialog.alert(title, row.title);
+            return;
+          }
+          void Dialog.choose(
+            row.title,
+            row.choices.map(({ title: text, selected, change }) => ({
+              text: selected ? "✓ " + text : text,
+              onPress: async () => {
+                if (selected) return;
+                selectionHaptic();
+                const result =
+                  change.kind === "gortex"
+                    ? await setGortexMutation({
+                        environmentId,
+                        input: { threadId, enabled: change.enabled },
+                      })
+                    : await setOverrides({
+                        environmentId,
+                        input: {
+                          threadId,
+                          toolOverrides: changeThreadMcpServer(
+                            liveThread(thread).toolOverrides,
+                            change,
+                          ),
+                        },
+                      });
+                if (result._tag === "Failure") {
+                  const error = Cause.squash(result.cause);
+                  Dialog.alert(
+                    title,
+                    error instanceof Error
+                      ? (errorDisplayMessage(error, m) ?? error.message)
+                      : m(msg("An error occurred.")),
+                  );
+                }
+              },
+            })),
+          );
+        },
+      })),
+    );
   };
   const regenerateThreadTitle = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not regenerate title"))))
@@ -1824,9 +1838,7 @@ export function useThreadListActions(): {
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
     ),
-    setThreadGortex: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
-      setThreadGortex(liveThread(thread), enabled),
-    ),
+    openThreadMcp: useStableCallback(openThreadMcp),
     moveThread: useStableCallback(moveThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>
       renameThread(liveThread(thread)),
