@@ -14,13 +14,15 @@ import {
   type ProjectPulseScheduledTask,
 } from "@t3tools/project-dashboard-dom/overview";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
+import { useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import type { MessageResolver } from "../../i18n/messages";
+import { relativeTime } from "../../lib/time";
 import { uuidv4 } from "../../lib/uuid";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
@@ -72,7 +74,7 @@ function TopicHeader(props: {
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
   readonly now: number;
-  readonly relative: Intl.RelativeTimeFormat;
+  readonly messages: MessageResolver;
   readonly onToggle: () => void;
 }) {
   const { group, locale, labels } = props;
@@ -107,9 +109,10 @@ function TopicHeader(props: {
       group.estimatedUsd !== null &&
       `${usd(group.estimatedUsd, locale)} ${labels.estimatedWord}`,
   ].filter(Boolean);
-  const updated = group.latestUpdatedAt
-    ? formatRelativeActivity(group.latestUpdatedAt, props.now, props.relative)
-    : null;
+  const updated =
+    group.latestUpdatedAt && Number.isFinite(Date.parse(group.latestUpdatedAt))
+      ? relativeTime(group.latestUpdatedAt, props.now, props.messages)
+      : null;
   const tone = TOPIC_TONE_COLORS[group.tone % TOPIC_TONE_COLORS.length];
   return (
     <Pressable
@@ -302,10 +305,7 @@ export function ProjectTopicThreadList(props: {
 }) {
   const { environmentId, labels, locale, showUsage, openKeys } = props;
   const groups = props.openOnly ? props.groups.filter((group) => group.open > 0) : props.groups;
-  const relative = useMemo(
-    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }),
-    [locale],
-  );
+  const messages = useMessages();
   const listRowLayout = useThreadRowLayout();
   const rowLayout = useMemo(() => wrappedTitleLayout(listRowLayout), [listRowLayout]);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -416,7 +416,7 @@ export function ProjectTopicThreadList(props: {
           locale={locale}
           labels={labels}
           now={Date.parse(now)}
-          relative={relative}
+          messages={messages}
           onToggle={() => {
             const next = new Set(openKeys);
             if (!next.delete(key)) next.add(key);
