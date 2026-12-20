@@ -899,7 +899,17 @@ describe("AndroidUpdateMailbox", () => {
                 NodeFS.writeFileSync(
                   NodePath.join(releaseDir, "installed.json"),
                   JSON.stringify({
-                    lite: { installed: true, runtime: "runtime", versionCode: 36 },
+                    lite: {
+                      installed: true,
+                      runtime: "runtime",
+                      updateCertificate: "a".repeat(64),
+                      versionCode: 36,
+                    },
+                    plus: {
+                      installed: true,
+                      runtime: "runtime",
+                      updateCertificate: "a".repeat(64),
+                    },
                   }),
                 );
                 const stuckSnapshot = NodePath.join(
@@ -1125,17 +1135,53 @@ describe("AndroidUpdateMailbox", () => {
                   yield* worker.drain();
                   expect(sentTargets).toHaveLength(countAfterFallback + 1);
                   acceptAlert = false;
-                  // Newest wins across kinds: an unfinished plus APK offer is retired when a newer OTA arrives.
-                  const apkOfferPath = NodePath.join(artifacts, "superseded-offer.apk");
-                  NodeFS.writeFileSync(apkOfferPath, "superseded");
-                  const apkOffer = yield* mailbox.enqueueUpdate({
-                    enrollmentId: cloudEnrolled.enrollmentId,
-                    localPath: apkOfferPath,
-                    artifactKind: "apk",
-                    updateTarget: "plus",
+                  const offerApk = Effect.fn("offerApk")(function* (name: string, state: string) {
+                    const apkOfferPath = NodePath.join(artifacts, name + ".apk");
+                    NodeFS.writeFileSync(apkOfferPath, name);
+                    const offer = yield* mailbox.enqueueUpdate({
+                      enrollmentId: cloudEnrolled.enrollmentId,
+                      localPath: apkOfferPath,
+                      artifactKind: "apk",
+                      updateTarget: "plus",
+                    });
+                    const item = {
+                      sourceSha: "9".repeat(40),
+                      artifactPath: apkOfferPath,
+                      artifactSha256: offer.job.sha256,
+                      variant: "plus",
+                      package: "com.t3tools.t3code",
+                      kind: "apk",
+                      runtimeVersion: "other-runtime",
+                      updateCertificate: "a".repeat(64),
+                    };
+                    yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${offer.job.sha256},'plus',130,${offer.job.jobId},${state},0,${JSON.stringify(item)},1)`;
+                    return offer.job;
                   });
-                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${"9".repeat(64)},'plus',130,${apkOffer.job.jobId},'staged',0,'{}',1)`;
+                  const plusIntents = sql`SELECT target,state FROM android_release_intent WHERE target LIKE 'plus%' ORDER BY target`;
+                  // A staged APK cannot be revoked, so a newer OTA waits for it instead of retiring it.
+                  const stagedApk = yield* offerApk("staged-offer", "offered");
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='staged_notified' WHERE job_id=${stagedApk.jobId}`;
                   NodeFS.writeFileSync(queueFile, inboxWithPlus);
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([{ target: "plus", state: "staged" }]);
+                  // Once that APK is installed the OTA's base runtime no longer matches, so the OTA is held back.
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='imported',last_receipt_json='{"installedLocally":true,"observedVersionCode":130}' WHERE job_id=${stagedApk.jobId}`;
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([
+                    { target: "plus", state: "installed" },
+                    { target: "plus-ota", state: "pending" },
+                  ]);
+                  expect(
+                    yield* sql`SELECT job_id FROM android_update_mailbox_jobs WHERE sha256=${plusRelease.artifactSha256}`,
+                  ).toHaveLength(0);
+                  expect(
+                    yield* sql`SELECT target FROM android_release_delay WHERE target='plus-ota'`,
+                  ).toHaveLength(1);
+                  yield* sql`DELETE FROM android_release_intent WHERE target LIKE 'plus%'`;
+                  yield* sql`DELETE FROM android_release_observation`;
+                  yield* sql`DELETE FROM android_release_delay WHERE target LIKE 'plus%'`;
+                  // Newest wins across kinds: an unfinished plus APK offer is retired when a newer OTA arrives.
+                  const apkOffer = { job: yield* offerApk("superseded-offer", "offered") };
                   yield* worker.drain();
                   expect(
                     yield* sql`SELECT state FROM android_release_intent WHERE target='plus'`,
@@ -1231,7 +1277,8 @@ describe("AndroidUpdateMailbox", () => {
                     queueFile,
                     JSON.stringify({ version: 1, items: [staged, release] }),
                   );
-                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${staged.artifactSha256},'plus',64,${apk.job.jobId},'offered',${0},${JSON.stringify(staged)},1)`;
+                  // Rows saved by the previous server carry reason/summary; they must still match the producer item.
+                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${staged.artifactSha256},'plus',64,${apk.job.jobId},'offered',${0},${JSON.stringify({ ...staged, reason: "native", summary: "saved by an older server" })},1)`;
                   for (const detail of ['{"error":', '{"error":12}']) {
                     yield* sql`UPDATE android_update_mailbox_jobs SET last_receipt_json=${detail} WHERE job_id=${apk.job.jobId}`;
                     yield* worker.drain();
@@ -1243,7 +1290,7 @@ describe("AndroidUpdateMailbox", () => {
                   }
                   const [delay] = yield* sql<{
                     since: number;
-                  }>`SELECT since FROM android_release_delay WHERE target='plus'`;
+                  }>`SELECT MAX(since) AS since FROM android_release_delay`;
                   expect(delay).toBeDefined();
                   const alertClock = yield* TestClock.make();
                   yield* alertClock.setTime(delay!.since + 3_600_001);
@@ -1266,13 +1313,10 @@ describe("AndroidUpdateMailbox", () => {
                     artifactSha256: "9".repeat(64),
                   };
                   // An earlier unverified item must not prevent polling the verified APK.
-                  yield* sql`UPDATE android_release_order SET seq=200 WHERE digest=${staged.artifactSha256}`;
-                  yield* sql`INSERT INTO android_release_order(seq,target,digest) VALUES(100,'plus',${missing.artifactSha256})`;
                   NodeFS.writeFileSync(
                     queueFile,
                     JSON.stringify({ version: 1, items: [missing, staged] }),
                   );
-                  yield* sql`UPDATE android_release_order SET seq=300 WHERE digest=${missing.artifactSha256}`;
                   yield* worker.drain();
                   expect(
                     yield* sql`SELECT since FROM android_release_delay WHERE target='plus'`,
@@ -1283,7 +1327,6 @@ describe("AndroidUpdateMailbox", () => {
                     }>`SELECT digest FROM android_release_intent WHERE target='plus' AND winner=1`)[0]
                       ?.digest,
                   ).toBe(staged.artifactSha256);
-                  yield* sql`UPDATE android_release_order SET seq=100 WHERE digest=${missing.artifactSha256}`;
                   for (const terminal of ["failed", "expired"]) {
                     yield* sql`UPDATE android_update_mailbox_jobs SET state=${terminal} WHERE job_id=${apk.job.jobId}`;
                     yield* sql`UPDATE android_release_intent SET state='pending',job='unused-reservation' WHERE winner=1`;

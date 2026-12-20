@@ -469,6 +469,17 @@ function needsCandidateMeasurement(
   );
 }
 
+// A measurement failure for one variant must not block the other: that variant falls back to an APK.
+const measureCandidate = (repoRoot: string, variant: "plus" | "lite") =>
+  measureCandidateProof({ repoRoot, variant }).pipe(
+    Effect.catch((error) =>
+      Console.error(
+        `Could not measure the ${variant} candidate; building a full APK`,
+        String(error),
+      ).pipe(Effect.as(undefined)),
+    ),
+  );
+
 export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   source: string,
   receiptsPath: string,
@@ -522,13 +533,13 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     receipts.candidates?.plus ??
     (options?.measureCandidates &&
     needsCandidateMeasurement(receipts.plus, plusPaths, "plus", receipts.candidates?.plus)
-      ? yield* measureCandidateProof({ repoRoot, variant: "plus" })
+      ? yield* measureCandidate(repoRoot, "plus")
       : undefined);
   const liteCandidate =
     receipts.candidates?.lite ??
     (options?.measureCandidates &&
     needsCandidateMeasurement(receipts.lite, litePaths, "lite", receipts.candidates?.lite)
-      ? yield* measureCandidateProof({ repoRoot, variant: "lite" })
+      ? yield* measureCandidate(repoRoot, "lite")
       : undefined);
   const collected = collectPersonalAndroidRelease({
     plus: {

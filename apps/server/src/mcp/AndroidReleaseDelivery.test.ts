@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import {
   fileStamp,
   checkPublication,
+  newestOta,
   selectWinner,
   invalidReleaseAlertText,
   delayedReleaseAlertText,
@@ -65,6 +66,14 @@ it("orders the five APKs from the cutover inbox by manifest version per package"
 it("ignores OTA rows even if their digest and version are known", () => {
   const ota = row("lite", "old", "ota");
   expect(selectWinner([ota], new Map([["old", 99]]))).toBeUndefined();
+});
+it("lets an OTA win only when it follows every APK in the queue", () => {
+  const apk = row("plus", "apk1");
+  const ota = row("plus", "ota1", "ota");
+  expect(newestOta([apk, ota])).toBe(ota);
+  expect(newestOta([ota, apk])).toBeUndefined();
+  expect(newestOta([ota])).toBe(ota);
+  expect(newestOta([apk])).toBeUndefined();
 });
 it("uses the same release pins as the two Android package checks", () => {
   const native = NodePath.resolve(import.meta.dirname, "../../../mobile/native");
