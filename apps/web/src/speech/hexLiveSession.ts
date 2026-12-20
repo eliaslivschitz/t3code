@@ -36,7 +36,12 @@ export type HexLiveEditorBridge = {
     }>;
     readonly correctionId?: number | null;
   };
-  readonly applyCorrection: (id: number, replacement: string, undoId?: string) => boolean;
+  readonly applyCorrection: (
+    id: number,
+    replacement: string,
+    undoId?: string,
+    onInvalidated?: () => void,
+  ) => boolean;
   readonly undoCorrection: (id: string) => boolean;
   readonly cancel: () => void;
   readonly isActive: () => boolean;
@@ -53,7 +58,7 @@ export type HexLiveTarget = {
     readonly span: string;
     readonly draft: string;
     readonly generation: number;
-    readonly apply: (replacement: string, undoId?: string) => boolean;
+    readonly apply: (replacement: string, undoId?: string, onInvalidated?: () => void) => boolean;
   }) => Promise<VoiceCorrectionState> | VoiceCorrectionState | void;
   readonly onCorrectionState?: (state: VoiceCorrectionState) => void;
 };
@@ -615,7 +620,7 @@ export class HexLiveSession {
                         span: span.text,
                         draft: finalized.text,
                         generation: run.generation,
-                        apply: (replacement, undoId) => {
+                        apply: (replacement, undoId, onInvalidated) => {
                           if (
                             this.run !== run ||
                             isCancelled() ||
@@ -626,7 +631,14 @@ export class HexLiveSession {
                           const live = run.target.isEditorLive()
                             ? run.target.getEditorBridge()
                             : null;
-                          return live?.applyCorrection(correctionId, replacement, undoId) ?? false;
+                          return (
+                            live?.applyCorrection(
+                              correctionId,
+                              replacement,
+                              undoId,
+                              onInvalidated,
+                            ) ?? false
+                          );
                         },
                       })) ?? "skipped")
                     : "skipped";

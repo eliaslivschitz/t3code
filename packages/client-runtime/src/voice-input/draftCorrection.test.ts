@@ -93,10 +93,10 @@ describe("draftCorrection", () => {
     const diff = diffFromDraftEdits(span, edits);
     expect(diff.mode).toBe("inline");
     expect(diff.changedCount).toBe(1);
-    expect(diff.before).toBe(span);
-    expect(diff.after).toBe("תבדוק אם ה־CI/CD נכשל אחרי ה־merge");
-    expect(diff.segments.map((segment) => segment.before).join("")).toBe(diff.before);
-    expect(diff.segments.map((segment) => segment.after).join("")).toBe(diff.after);
+    expect(diff.segments.map((segment) => segment.before).join("")).toBe(span);
+    expect(diff.segments.map((segment) => segment.after).join("")).toBe(
+      "תבדוק אם ה־CI/CD נכשל אחרי ה־merge",
+    );
     expect(diff.segments.find((segment) => segment.kind !== "equal")).toEqual({
       kind: "replaced",
       before: "עם",
@@ -104,7 +104,7 @@ describe("draftCorrection", () => {
     });
   });
 
-  it("classifies word join and split as merged with direction and preserves Hebrew marks", () => {
+  it("classifies word join and split as merged and preserves Hebrew marks", () => {
     const joinSpan = "נפגש בֵּית סֵפֶר מחר";
     const joinStart = joinSpan.indexOf("בֵּית סֵפֶר");
     const joinDiff = diffFromDraftEdits(joinSpan, [
@@ -112,7 +112,6 @@ describe("draftCorrection", () => {
     ]);
     expect(joinDiff.segments.find((segment) => segment.kind !== "equal")).toEqual({
       kind: "merged",
-      direction: "join",
       before: "בֵּית סֵפֶר",
       after: "ביה״ס",
     });
@@ -124,7 +123,6 @@ describe("draftCorrection", () => {
     ]);
     expect(splitDiff.segments.find((segment) => segment.kind !== "equal")).toEqual({
       kind: "merged",
-      direction: "split",
       before: "הביה״ס",
       after: "בית הספר",
     });

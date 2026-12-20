@@ -104,20 +104,22 @@ export function ThreadOverview({
     }),
     onError: setSendError,
   });
-  const send = async () => {
+  const send = () => {
     const message = overviewMessage(threadRef.threadId, selected, copy.actions);
     if (!shell || !message || sending) return;
     setSending(true);
     setSendError("");
-    try {
-      const ok = await sideChat.open(message);
-      if (ok) {
-        setSelected([]);
-        setSent(true);
-      }
-    } finally {
-      setSending(false);
-    }
+    void sideChat
+      .open(message)
+      .then((ok) => {
+        if (ok) {
+          setSelected([]);
+          setSent(true);
+        }
+      })
+      .finally(() => {
+        setSending(false);
+      });
   };
 
   const [sectionId, setSectionId] = useState("");
@@ -135,21 +137,22 @@ export function ThreadOverview({
     setSearch("");
     setLimit(20);
   };
-  const loadMore = async () => {
+  const loadMore = () => {
     setLoading(true);
-    try {
-      const results = await Promise.all(
-        requests.map((request) =>
-          load({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId, ...request },
-          }),
-        ),
-      );
-      setFailed(results.some((r) => r._tag === "Failure" || r.value._tag === "error"));
-    } finally {
-      setLoading(false);
-    }
+    void Promise.all(
+      requests.map((request) =>
+        load({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, ...request },
+        }),
+      ),
+    )
+      .then((results) => {
+        setFailed(results.some((r) => r._tag === "Failure" || r.value._tag === "error"));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   };
 
   return (

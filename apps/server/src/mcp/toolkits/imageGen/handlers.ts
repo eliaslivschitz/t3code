@@ -26,10 +26,6 @@ type ImageGenBridgeResult = {
   readonly mimeType: "image/png";
 };
 
-type ImageGenStatus = {
-  readonly modelsReady: boolean;
-};
-
 const isCapablePlus = (device: PhoneBridgeDeviceSummary) =>
   device.appVariant === "plus" && device.capabilities.includes("imageGen");
 
@@ -128,22 +124,17 @@ export const layer = McpToolAccess.toLayer(ImageGenToolkit, {
       Effect.gen(function* () {
         const device = yield* selectImageGenPhone(input.clientId);
         const caller = yield* resolvePhoneBridgeCaller();
-        const invoke = (params: Record<string, unknown>) =>
-          invokeImageGen({
-            clientId: device.clientId,
-            params,
-            ...(caller === undefined ? {} : { caller }),
-          });
-        const status = (yield* invoke({ action: "status" })) as ImageGenStatus;
-        if (status.modelsReady !== true) {
-          yield* invoke({ action: "install" });
-        }
-        const generated = (yield* invoke({
-          action: "generate",
-          prompt: input.prompt,
-          negativePrompt: input.negativePrompt ?? "",
-          steps: input.steps ?? 20,
-          seed: input.seed ?? -1,
+        // Phone-side imageGen.generate already ensures models are installed before running.
+        const generated = (yield* invokeImageGen({
+          clientId: device.clientId,
+          params: {
+            action: "generate",
+            prompt: input.prompt,
+            negativePrompt: input.negativePrompt ?? "",
+            steps: input.steps ?? 20,
+            seed: input.seed ?? -1,
+          },
+          ...(caller === undefined ? {} : { caller }),
         })) as ImageGenBridgeResult;
         return {
           clientId: device.clientId,

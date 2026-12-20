@@ -2761,9 +2761,9 @@ function ComposerPromptEditorTiptapInner(
             correctionId,
           };
         },
-        applyCorrection: (id, replacement, undoId) => {
+        applyCorrection: (id, replacement, undoId, onInvalidated) => {
           if (!editor || editor.isDestroyed || editor.view.composing) return false;
-          return applyDraftCorrection(editor.view, id, replacement, undoId);
+          return applyDraftCorrection(editor.view, id, replacement, undoId, onInvalidated);
         },
         undoCorrection: (id) => {
           if (!editor || editor.isDestroyed || editor.view.composing) return false;

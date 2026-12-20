@@ -452,7 +452,7 @@ export function useWebVoiceTimeline(options: {
     if (samples.length === 0) return;
     const s = stateRef.current;
     const token = s.playToken;
-    s.playCtx ??= new AudioContext();
+    if (!s.playCtx) s.playCtx = new AudioContext();
     await s.playCtx.resume();
     if (token !== s.playToken) return;
     const buffer = s.playCtx.createBuffer(1, samples.length, TARGET_SAMPLE_RATE);

@@ -25,11 +25,23 @@ export type DraftCorrectionPreview = {
 
 let nextCorrectionSeq = 0;
 
+function countOverlapping(haystack: string, needle: string, fromIndex: number): number {
+  if (!needle) return 0;
+  let count = 0;
+  let index = fromIndex;
+  while ((index = haystack.indexOf(needle, index)) !== -1) {
+    count += 1;
+    index += 1;
+  }
+  return count;
+}
+
 export async function scheduleDraftCorrection(input: {
   readonly prepared: PreparedConnection;
   readonly canSend: () => boolean;
   readonly ownerKey: string;
   readonly resetGeneration?: number;
+  readonly readResetGeneration?: () => number;
   readonly text: string;
   readonly spans: readonly TextSpan[];
   readonly readText: () => string | null;
@@ -81,26 +93,65 @@ export async function scheduleDraftCorrection(input: {
         return report(current() ? "failed" : "cancelled");
       if (input.readText() !== expectedText) return report("failed");
     }
+    const prefix = input.text.slice(0, spanRange.start);
+    const afterSpanStart = spanRange.start + replacement.length;
+    const expectedOccurrencesAfter = countOverlapping(
+      expectedText,
+      replacement,
+      spanRange.start + 1,
+    );
+    const initialResetGen = input.resetGeneration ?? 0;
+    const resetUnchanged = () =>
+      input.readResetGeneration === undefined || input.readResetGeneration() === initialResetGen;
     const id = `correction-${++nextCorrectionSeq}`;
     setComposerCorrectionUndo({
       ownerKey: input.ownerKey,
-      resetGeneration: input.resetGeneration ?? 0,
+      resetGeneration: initialResetGen,
       correctionId: id,
       run: async () => {
+        const clearSelf = () => {
+          if (composerCorrectionUndo()?.correctionId === id) {
+            setComposerCorrectionUndo(null);
+          }
+        };
+        const beforeUndo = input.readText();
+        if (
+          !resetUnchanged() ||
+          beforeUndo === null ||
+          !beforeUndo.startsWith(prefix) ||
+          beforeUndo.slice(spanRange.start, afterSpanStart) !== replacement ||
+          countOverlapping(beforeUndo, replacement, spanRange.start + 1) > expectedOccurrencesAfter
+        ) {
+          clearSelf();
+          return false;
+        }
         const reverted = await replaceComposerRange(input.ownerKey, {
           start: spanRange.start,
-          end: spanRange.start + replacement.length,
+          end: afterSpanStart,
           expected: replacement,
           replacement: span,
         });
-        if (!reverted.accepted) return false;
-        if (input.readText() !== reverted.value) {
-          input.commitUndoText?.(reverted.value);
+        if (!reverted.accepted || !resetUnchanged()) {
+          clearSelf();
+          return false;
         }
-        if (composerCorrectionUndo()?.correctionId === id) {
-          setComposerCorrectionUndo(null);
+        const afterUndo = input.readText();
+        if (afterUndo === reverted.value) {
+          clearSelf();
+          return true;
         }
-        return true;
+        if (afterUndo === beforeUndo) {
+          const committed = input.commitUndoText?.(reverted.value) === true;
+          clearSelf();
+          return committed && input.readText() === reverted.value;
+        }
+        // Draft moved during the async native call; keep later user edits instead of overwriting.
+        clearSelf();
+        return (
+          afterUndo !== null &&
+          afterUndo.startsWith(prefix) &&
+          afterUndo.slice(spanRange.start, spanRange.start + span.length) === span
+        );
       },
     });
     input.onApplied?.({ id, before: span, after: replacement, edits: accepted });

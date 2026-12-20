@@ -22,26 +22,40 @@ const schema = new Schema({
 
 function createTarget(text: string) {
   const doc = schema.node("doc", null, [schema.node("paragraph", null, [schema.text(text)])]);
+  const plugin = createDraftCorrectionPlugin();
   let state = EditorState.create({
     doc,
-    plugins: [history(), createDraftCorrectionPlugin()],
+    plugins: [history(), plugin],
   });
   let composing = false;
-  const target: CorrectionTarget = {
+  const fakeView = {
     get state() {
       return state;
     },
     dispatch(tr: Transaction) {
+      const previous = state;
       state = state.apply(tr);
+      pluginView?.update?.(fakeView as never, previous);
     },
     get composing() {
       return composing;
     },
+    isDestroyed: false,
+    dom: {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
   };
+  const pluginView = plugin.spec.view?.(fakeView as never);
+  const target: CorrectionTarget = fakeView;
   const end = 1 + text.length;
   target.dispatch(target.state.tr.setSelection(TextSelection.create(target.state.doc, end)));
   return {
     target,
+    destroy: () => {
+      fakeView.isDestroyed = true;
+      pluginView?.destroy?.();
+    },
     setComposing(next: boolean) {
       composing = next;
     },
@@ -122,33 +136,45 @@ describe("composer draft correction", () => {
 
   it("invalidates undo on overlapping edit, history undo, new dictation, or newer correction", () => {
     const overlapping = createTarget(phrase);
+    let overlappingInvalidated = 0;
     const overlappingId = armDraftCorrection(overlapping.target, {
       from: 1,
       to: 1 + phrase.length,
     });
-    expect(applyDraftCorrection(overlapping.target, overlappingId!, "תבדוק אם ה־CI", "c-ov")).toBe(
-      true,
-    );
+    expect(
+      applyDraftCorrection(overlapping.target, overlappingId!, "תבדוק אם ה־CI", "c-ov", () => {
+        overlappingInvalidated += 1;
+      }),
+    ).toBe(true);
+    expect(overlappingInvalidated).toBe(0);
     overlapping.target.dispatch(overlapping.target.state.tr.insertText("x", 3, 3));
+    expect(overlappingInvalidated).toBe(1);
     expect(undoAppliedDraftCorrection(overlapping.target, "c-ov")).toBe(false);
+    overlapping.destroy();
 
     const historyCase = createTarget(phrase);
+    let historyInvalidated = 0;
     const historyId = armDraftCorrection(historyCase.target, {
       from: 1,
       to: 1 + phrase.length,
     });
-    expect(applyDraftCorrection(historyCase.target, historyId!, "תבדוק אם ה־CI", "c-hi")).toBe(
-      true,
-    );
+    expect(
+      applyDraftCorrection(historyCase.target, historyId!, "תבדוק אם ה־CI", "c-hi", () => {
+        historyInvalidated += 1;
+      }),
+    ).toBe(true);
     // Undoing unrelated later typing keeps the correction undo alive; undoing the correction clears it.
     historyCase.target.dispatch(
       historyCase.target.state.tr.insertText("!", historyCase.target.state.doc.content.size - 1),
     );
     expect(undo(historyCase.target.state, historyCase.target.dispatch)).toBe(true);
     expect(historyCase.target.state.doc.textContent).toBe("תבדוק אם ה־CI");
+    expect(historyInvalidated).toBe(0);
     expect(undo(historyCase.target.state, historyCase.target.dispatch)).toBe(true);
     expect(historyCase.target.state.doc.textContent).toBe(phrase);
+    expect(historyInvalidated).toBe(1);
     expect(undoAppliedDraftCorrection(historyCase.target, "c-hi")).toBe(false);
+    historyCase.destroy();
 
     const dictationCase = createTarget(phrase);
     const dictationId = armDraftCorrection(dictationCase.target, {

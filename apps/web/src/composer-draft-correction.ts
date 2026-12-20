@@ -16,6 +16,7 @@ export interface AppliedDraftCorrection {
   readonly after: string;
   readonly from: number;
   readonly to: number;
+  readonly onInvalidated?: () => void;
 }
 
 interface PendingCorrection {
@@ -174,13 +175,20 @@ export function createDraftCorrectionPlugin(): Plugin<CorrectionPluginState> {
       };
       return {
         update: (_view, previous) => {
-          const before = CORRECTION_PLUGIN_KEY.getState(previous)?.flashes.length ?? 0;
-          const after = CORRECTION_PLUGIN_KEY.getState(editorView.state)?.flashes.length ?? 0;
+          const previousState = CORRECTION_PLUGIN_KEY.getState(previous);
+          const currentState = CORRECTION_PLUGIN_KEY.getState(editorView.state);
+          const before = previousState?.flashes.length ?? 0;
+          const after = currentState?.flashes.length ?? 0;
           if (after > before) schedule();
+          const previousApplied = previousState?.applied;
+          if (previousApplied && previousApplied.id !== currentState?.applied?.id) {
+            previousApplied.onInvalidated?.();
+          }
         },
         destroy() {
           editorView.dom.removeEventListener("animationend", onEnd);
           for (const timer of timers) clearTimeout(timer);
+          CORRECTION_PLUGIN_KEY.getState(editorView.state)?.applied?.onInvalidated?.();
         },
       };
     },
@@ -221,6 +229,7 @@ export function applyDraftCorrection(
   id: number,
   replacement: string,
   undoId?: string,
+  onInvalidated?: () => void,
 ): boolean {
   const pending = pluginState(view).pending;
   if (!pending || pending.id !== id || view.composing) return false;
@@ -242,6 +251,7 @@ export function applyDraftCorrection(
     after: replacement,
     from,
     to,
+    ...(onInvalidated ? { onInvalidated } : {}),
   };
   tr.setMeta(CORRECTION_META, { kind: "applied", flash, applied } satisfies CorrectionMeta);
   view.dispatch(tr);

@@ -88,27 +88,31 @@ export function useThreadPageInteractions(
   };
   // Made on the first request and kept, so what is queued survives a render.
   const made = useRef<ReturnType<typeof createThreadPageOutbox> | null>(null);
-  const outbox = () =>
-    (made.current ??= createThreadPageOutbox({
-      take: (heldMs) => options.speech?.take(heldMs) ?? Promise.resolve(undefined),
-      restore: (said) => options.speech?.restore(said),
-      interact: (interaction, said) =>
-        send(() =>
-          interact({
-            environmentId,
-            input: { threadId, interaction, ...(said === undefined ? {} : { speech: said }) },
-          }),
-        ),
-      flush: () => send(() => flush({ environmentId, input: { threadId } })),
-      // Each send already showed the state it got back.
-      onState: () => {},
-      onRejected: (interaction) => {
-        if (interaction !== undefined) setUnsent(interaction.itemId, true);
-        refresh();
-      },
-      newId,
-      wait,
-    }));
+  const outbox = () => {
+    if (!made.current) {
+      made.current = createThreadPageOutbox({
+        take: (heldMs) => options.speech?.take(heldMs) ?? Promise.resolve(undefined),
+        restore: (said) => options.speech?.restore(said),
+        interact: (interaction, said) =>
+          send(() =>
+            interact({
+              environmentId,
+              input: { threadId, interaction, ...(said === undefined ? {} : { speech: said }) },
+            }),
+          ),
+        flush: () => send(() => flush({ environmentId, input: { threadId } })),
+        // Each send already showed the state it got back.
+        onState: () => {},
+        onRejected: (interaction) => {
+          if (interaction !== undefined) setUnsent(interaction.itemId, true);
+          refresh();
+        },
+        newId,
+        wait,
+      });
+    }
+    return made.current;
+  };
   const onRequest = (request: ThreadPageRequest) => {
     if (!canOperate || request.type === "gesture") return;
     if (request.type === "ready") refresh();

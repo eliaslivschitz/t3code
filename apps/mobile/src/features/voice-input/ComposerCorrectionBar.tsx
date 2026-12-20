@@ -189,9 +189,9 @@ export function ComposerCorrectionBar(props: {
                 className="text-xs leading-5 text-foreground"
               >
                 {mode === "after" ? (
-                  wrapBidiIsolate(diff.after)
+                  wrapBidiIsolate(preview.after)
                 ) : mode === "before" ? (
-                  <Text className="text-foreground-muted">{wrapBidiIsolate(diff.before)}</Text>
+                  <Text className="text-foreground-muted">{wrapBidiIsolate(preview.before)}</Text>
                 ) : (
                   keySegments(diff.segments).map(({ key, segment }) => {
                     if (segment.kind === "equal") {

@@ -301,16 +301,14 @@ export function CameraScreen() {
     if (!busyRef.current) void run(stopRecording);
   };
   const deleteClips = (clips: ReadonlyArray<LocalCameraTake>) =>
-    run(async () => {
-      try {
+    run(() =>
+      (async () => {
         for (const clip of clips) {
           await camera.deleteTake(clip.takeId);
           forgetThumbnail(clip.takeId);
         }
-      } finally {
-        await refreshTakes();
-      }
-    });
+      })().finally(() => refreshTakes()),
+    );
   const undoLastClip = () => {
     const last = groupRef.current?.clips.at(-1);
     if (!last) return;

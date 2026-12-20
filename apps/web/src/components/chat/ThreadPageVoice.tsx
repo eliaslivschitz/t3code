@@ -57,13 +57,16 @@ const readVisibility = () => document.visibilityState === "visible";
  * alone: the words wait here until the reader touches the page. The page's frame gets no
  * microphone; it only reports the touch.
  */
-export function ThreadPageVoice(props: {
+export function ThreadPageVoice({
+  threadRef,
+  ref,
+  onListeningChange,
+}: {
   readonly threadRef: ScopedThreadRef;
   readonly ref: Ref<ThreadPageVoiceHandle>;
   readonly onListeningChange: (listening: boolean) => void;
 }) {
   const gt = useGT();
-  const { threadRef, onListeningChange } = props;
   const shell = useThreadShell(threadRef);
   const granted = useVoiceTranscriptionDestination().grantId !== null;
   const visible = useSyncExternalStore(subscribeVisibility, readVisibility, () => true);
@@ -189,16 +192,14 @@ export function ThreadPageVoice(props: {
           };
     })();
     taking.current = run;
-    try {
-      return await run;
-    } finally {
+    return run.finally(() => {
       taking.current = null;
-    }
+    });
   });
   const restore = useStableCallback((said: ThreadPageSpeech) => {
     draft.current = restoreThreadPageSpeech(said, draft.current);
   });
-  useImperativeHandle(props.ref, () => ({ take, restore }), [take, restore]);
+  useImperativeHandle(ref, () => ({ take, restore }), [take, restore]);
 
   const toggle = () => {
     mayStart.current = true;

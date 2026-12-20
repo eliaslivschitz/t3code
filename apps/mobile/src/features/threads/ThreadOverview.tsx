@@ -78,23 +78,23 @@ export function ThreadOverview({
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const startSideChat = useStartSideChat();
-  const send = async () => {
+  const send = () => {
     const message = overviewMessage(threadRef.threadId, selected, copy.actions);
     if (!shell || !message || sending) return;
     setSending(true);
-
-    try {
-      const ok = await startSideChat(threadRef, message, {
-        runtimeMode: shell.runtimeMode,
-        modelSelection: shell.modelSelection,
+    void startSideChat(threadRef, message, {
+      runtimeMode: shell.runtimeMode,
+      modelSelection: shell.modelSelection,
+    })
+      .then((ok) => {
+        if (ok) {
+          setSelected([]);
+          setSent(true);
+        }
+      })
+      .finally(() => {
+        setSending(false);
       });
-      if (ok) {
-        setSelected([]);
-        setSent(true);
-      }
-    } finally {
-      setSending(false);
-    }
   };
 
   const [sectionId, setSectionId] = useState("");
@@ -113,21 +113,22 @@ export function ThreadOverview({
     setSearch("");
     setLimit(20);
   };
-  const loadMore = async () => {
+  const loadMore = () => {
     setLoading(true);
-    try {
-      const results = await Promise.all(
-        requests.map((request) =>
-          load({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId, ...request },
-          }),
-        ),
-      );
-      setFailed(results.some((r) => r._tag === "Failure" || r.value._tag === "error"));
-    } finally {
-      setLoading(false);
-    }
+    void Promise.all(
+      requests.map((request) =>
+        load({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, ...request },
+        }),
+      ),
+    )
+      .then((results) => {
+        setFailed(results.some((r) => r._tag === "Failure" || r.value._tag === "error"));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   };
   return (
     <ScrollView

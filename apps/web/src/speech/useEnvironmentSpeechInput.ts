@@ -261,6 +261,7 @@ export interface DictationCorrectionPreview {
   readonly after: string | null;
   readonly edits: readonly DraftCorrectionEdit[];
   readonly state: VoiceCorrectionState;
+  readonly canUndo?: boolean;
 }
 
 const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
@@ -601,7 +602,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             setCorrectionPreview((previous) => (previous?.id === id ? null : previous));
             return "skipped";
           }
-          const applied = apply(replacement, id);
+          const applied = apply(replacement, id, () => {
+            setCorrectionPreview((previous) =>
+              previous?.id === id ? { ...previous, canUndo: false } : previous,
+            );
+          });
           if (activeCorrectionIdRef.current !== id) return applied ? "applied" : "cancelled";
           if (applied) {
             if (dismissedCorrectionIdRef.current !== id) {
@@ -612,6 +617,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 after: replacement,
                 edits: accepted,
                 state: "applied",
+                canUndo: true,
               });
             }
           } else {

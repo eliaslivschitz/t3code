@@ -514,6 +514,7 @@ export class HexLiveMobileSession {
           canSend: run.route.canSend,
           ownerKey: run.target.ownerKey,
           resetGeneration: run.initialResetGen,
+          readResetGeneration: () => run.target.readResetGeneration(),
           text: finishedDictation.nextText,
           spans: finishedDictation.ownedSpans,
           readText: () => run.target.readText(),

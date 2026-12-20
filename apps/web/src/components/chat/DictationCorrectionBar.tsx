@@ -104,7 +104,7 @@ export function DictationCorrectionBar(props: {
                 })}
               </div>
             ) : null}
-            {isApplied ? (
+            {isApplied && preview.canUndo !== false ? (
               <Button
                 type="button"
                 size="xs"
@@ -134,9 +134,9 @@ export function DictationCorrectionBar(props: {
             className="max-h-28 overflow-y-auto px-2 pt-0.5 pb-1.5 text-xs/5 break-words whitespace-pre-wrap [unicode-bidi:plaintext] sm:ps-6"
           >
             {mode === "after" ? (
-              <bdi>{diff.after}</bdi>
+              <bdi>{preview.after}</bdi>
             ) : mode === "before" ? (
-              <bdi className="text-muted-foreground">{diff.before}</bdi>
+              <bdi className="text-muted-foreground">{preview.before}</bdi>
             ) : (
               keySegments(diff.segments).map(({ key, segment }) => {
                 if (segment.kind === "equal") {

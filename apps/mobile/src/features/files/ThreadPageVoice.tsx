@@ -35,7 +35,13 @@ const NO_SELECTION = { start: 0, end: 0 };
  * alone: the words wait here until the reader touches the page. The page's WebView gets no
  * microphone; it only reports the touch.
  */
-export function ThreadPageVoice(props: {
+export function ThreadPageVoice({
+  threadKey,
+  top,
+  active,
+  ref,
+  onListeningChange,
+}: {
   readonly threadKey: string;
   readonly top: number;
   /** The screen is focused and the app is in front. */
@@ -45,7 +51,6 @@ export function ThreadPageVoice(props: {
 }) {
   const gt = useGT();
   const theme = useHtmlRenderTheme();
-  const { onListeningChange } = props;
   const { session, audioLevels } = useGlobalVoiceInput();
   const [muted, setMuted] = useState(false);
   // What the last interaction carried, so the reader can see what was heard.
@@ -55,7 +60,7 @@ export function ThreadPageVoice(props: {
   const mayStart = useRef(true);
   const taking = useRef<Promise<unknown> | null>(null);
 
-  const ownerKey = `thread-page:${props.threadKey}`;
+  const ownerKey = `thread-page:${threadKey}`;
   const voice = useVoiceInputController({
     ownerKey,
     label: gt`Thread page`,
@@ -69,7 +74,7 @@ export function ThreadPageVoice(props: {
   const { isAvailable, start, cancel } = voice;
   const phase = voice.state.phase;
   const listening = phase === "recording";
-  const wanted = !muted && props.active;
+  const wanted = !muted && active;
   // A sound that turned out not to be speech is no reason to stop listening.
   const heardNothing = phase === "error" && voice.state.errorCode === "no-speech";
   const { stop } = voice;
@@ -146,11 +151,9 @@ export function ThreadPageVoice(props: {
       return said;
     })();
     taking.current = run;
-    try {
-      return await run;
-    } finally {
+    return run.finally(() => {
       taking.current = null;
-    }
+    });
   };
   const latestTake = useRef(take);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the handle calling this render's take, which reads the current recording
@@ -158,7 +161,7 @@ export function ThreadPageVoice(props: {
     latestTake.current = take;
   });
   useImperativeHandle(
-    props.ref,
+    ref,
     () => ({
       take: (heldMs) => latestTake.current(heldMs),
       restore: (said) => {
@@ -175,7 +178,7 @@ export function ThreadPageVoice(props: {
   return (
     <View
       pointerEvents="box-none"
-      style={{ top: props.top }}
+      style={{ top }}
       className="absolute inset-x-3 flex-row items-center justify-end gap-2"
     >
       {caption ? (

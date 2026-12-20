@@ -97,11 +97,11 @@ export function CameraTakesScreen() {
   };
 
   const [importing, setImporting] = useState(false);
-  const importVideo = async () => {
+  const importVideo = () => {
     if (!nativeCamera || importing) return;
     setImporting(true);
     setError(null);
-    try {
+    void (async () => {
       const picked = await launchImageLibraryAsync({ mediaTypes: ["videos"], quality: 1 });
       if (picked.canceled) return;
       const asset = picked.assets[0];
@@ -118,11 +118,11 @@ export function CameraTakesScreen() {
       await reload();
       setViewing(imported.takeId);
       sync();
-    } catch (cause) {
-      showError(cause);
-    } finally {
-      setImporting(false);
-    }
+    })()
+      .catch(showError)
+      .finally(() => {
+        setImporting(false);
+      });
   };
 
   // Stable so progress events re-render the grid without listing the takes again.
@@ -481,28 +481,29 @@ function TakeViewer(props: {
   }, [projectId, takeId, verified, focused]);
 
   const [retrying, setRetrying] = useState(false);
-  const retranscribe = async () => {
+  const retranscribe = () => {
     if (!shownEdit || retrying) return;
     const { environmentId } = shownEdit;
     setRetrying(true);
     setEditError(null);
-    try {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        cameraTakeEnvironment.retranscribe,
-        { environmentId, input: { takeId } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Failure") {
-        setEditError({ takeId, message: gt`Vibe could not transcribe this video.` });
-      } else {
-        setEdit((current) =>
-          current?.takeId === takeId ? { ...result.value, environmentId } : current,
-        );
-      }
-    } finally {
-      setRetrying(false);
-    }
+    void runAtomCommand(
+      appAtomRegistry,
+      cameraTakeEnvironment.retranscribe,
+      { environmentId, input: { takeId } },
+      { reportFailure: false },
+    )
+      .then((result) => {
+        if (result._tag === "Failure") {
+          setEditError({ takeId, message: gt`Vibe could not transcribe this video.` });
+        } else {
+          setEdit((current) =>
+            current?.takeId === takeId ? { ...result.value, environmentId } : current,
+          );
+        }
+      })
+      .finally(() => {
+        setRetrying(false);
+      });
   };
 
   const download = () => {

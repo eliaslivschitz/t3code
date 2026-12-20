@@ -6,7 +6,7 @@ import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/he
 import { HexLiveMobileSession, type HexLiveMobileTarget } from "./hexLiveMobileSession";
 import { chooseDraftCorrection } from "./draftCorrectionPreference";
 import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
-import { acceptDraftEdits } from "@t3tools/client-runtime/voice-input";
+import { acceptDraftEdits, replacementForRange } from "@t3tools/client-runtime/voice-input";
 import {
   composerCorrectionUndo,
   registerComposerRangeReplacer,
@@ -19,7 +19,7 @@ vi.mock("expo", () => ({
 }));
 vi.mock("../../native/hexPcmRecorder", () => ({ createHexPcmRecorder: vi.fn() }));
 const { requestStreamUrl } = vi.hoisted(() => ({
-  requestStreamUrl: vi.fn(async () => "ws://example.test/voice"),
+  requestStreamUrl: vi.fn(async (): Promise<unknown> => "ws://example.test/voice"),
 }));
 vi.mock("./voiceDestination", () => ({ runSpeech: requestStreamUrl }));
 vi.mock("@t3tools/client-runtime/voice-input", async () => {
@@ -414,31 +414,151 @@ it("waits for a queued send to use the corrected draft exactly once", async () =
     expect(target.readText()).toBe("Draft spoken words three");
     expect(session.getSnapshot().correctionPreview).toBeUndefined();
 
-    // Suppress routine skipped state when correction produces no edits.
-    vi.mocked(acceptDraftEdits).mockReturnValueOnce([]);
-    const skippedState = await scheduleDraftCorrection({
-      prepared: {
+    // Suppress routine skipped state when correction runs and produces no edits.
+    const prepared = {
+      environmentId: EnvironmentId.make("test-environment"),
+      label: "Test environment",
+      httpBaseUrl: "http://example.test",
+      socketUrl: "ws://example.test",
+      httpAuthorization: null,
+      target: new PrimaryConnectionTarget({
         environmentId: EnvironmentId.make("test-environment"),
         label: "Test environment",
         httpBaseUrl: "http://example.test",
-        socketUrl: "ws://example.test",
-        httpAuthorization: null,
-        target: new PrimaryConnectionTarget({
-          environmentId: EnvironmentId.make("test-environment"),
-          label: "Test environment",
-          httpBaseUrl: "http://example.test",
-          wsBaseUrl: "ws://example.test",
-        }),
-      },
+        wsBaseUrl: "ws://example.test",
+      }),
+    };
+    const skippedStates: string[] = [];
+    vi.mocked(acceptDraftEdits).mockClear();
+    vi.mocked(acceptDraftEdits).mockReturnValueOnce([]);
+    vi.mocked(replacementForRange).mockReturnValueOnce(null);
+    requestStreamUrl.mockResolvedValueOnce({ edits: [] });
+    const skippedState = await scheduleDraftCorrection({
+      prepared,
       canSend: () => true,
       ownerKey: "composer",
       text: "Draft spoken words",
-      spans: [],
-      readText: () => target.readText(),
+      spans: [{ start: 6, end: 18 }],
+      readText: () => "Draft spoken words",
       commitText: () => true,
+      onState: (state) => {
+        skippedStates.push(state);
+      },
     });
     expect(skippedState).toBe("skipped");
+    expect(vi.mocked(acceptDraftEdits)).toHaveBeenCalledOnce();
+    expect(skippedStates).toEqual(["correcting", "skipped"]);
     expect(session.getSnapshot().correctionState).toBeNull();
+
+    // Pasting an identical copy before the corrected span makes fixed-offset Undo ambiguous: reject safely.
+    let undoDraft = "תבדוק עם זה עובד";
+    registerComposerRangeReplacer("composer", async ({ start, end, expected, replacement }) => {
+      if (undoDraft.slice(start, end) !== expected) return { accepted: false, reason: "range" };
+      undoDraft = `${undoDraft.slice(0, start)}${replacement}${undoDraft.slice(end)}`;
+      return { accepted: true, value: undoDraft, eventCount: 1 };
+    });
+    vi.mocked(replacementForRange).mockReturnValueOnce("תבדוק אם זה עובד");
+    requestStreamUrl.mockResolvedValueOnce({ edits: [{ old: "עם", new: "אם" }] });
+    await expect(
+      scheduleDraftCorrection({
+        prepared,
+        canSend: () => true,
+        ownerKey: "composer",
+        text: undoDraft,
+        spans: [{ start: 0, end: undoDraft.length }],
+        readText: () => undoDraft,
+        commitText: (next) => {
+          undoDraft = next;
+          return true;
+        },
+        commitUndoText: (next) => {
+          undoDraft = next;
+          return true;
+        },
+      }),
+    ).resolves.toBe("applied");
+    expect(undoDraft).toBe("תבדוק אם זה עובד");
+    undoDraft = "תבדוק אם זה עובד תבדוק אם זה עובד";
+    await expect(composerCorrectionUndo()!.run()).resolves.toBe(false);
+    expect(undoDraft).toBe("תבדוק אם זה עובד תבדוק אם זה עובד");
+    expect(composerCorrectionUndo()).toBeNull();
+
+    // Typing while Undo awaits native replace must not be overwritten by a stale reverted.value.
+    let raceDraft = "תבדוק עם זה עובד";
+    const pendingNativeUndo = Promise.withResolvers<void>();
+    let replaceCalls = 0;
+    registerComposerRangeReplacer("composer", async ({ start, end, expected, replacement }) => {
+      replaceCalls += 1;
+      if (replaceCalls === 1) {
+        if (raceDraft.slice(start, end) !== expected) return { accepted: false, reason: "range" };
+        raceDraft = `${raceDraft.slice(0, start)}${replacement}${raceDraft.slice(end)}`;
+        return { accepted: true, value: raceDraft, eventCount: 1 };
+      }
+      const snapshot = `${raceDraft.slice(0, start)}${replacement}${raceDraft.slice(end)}`;
+      await pendingNativeUndo.promise;
+      return { accepted: true, value: snapshot, eventCount: 2 };
+    });
+    vi.mocked(replacementForRange).mockReturnValueOnce("תבדוק אם זה עובד");
+    requestStreamUrl.mockResolvedValueOnce({ edits: [{ old: "עם", new: "אם" }] });
+    await expect(
+      scheduleDraftCorrection({
+        prepared,
+        canSend: () => true,
+        ownerKey: "composer",
+        text: raceDraft,
+        spans: [{ start: 0, end: raceDraft.length }],
+        readText: () => raceDraft,
+        commitText: (next) => {
+          raceDraft = next;
+          return true;
+        },
+        commitUndoText: (next) => {
+          raceDraft = next;
+          return true;
+        },
+      }),
+    ).resolves.toBe("applied");
+    const undoPromise = composerCorrectionUndo()!.run();
+    raceDraft = "תבדוק אם זה עובד תוספת חדשה";
+    pendingNativeUndo.resolve();
+    await expect(undoPromise).resolves.toBe(false);
+    expect(raceDraft).toBe("תבדוק אם זה עובד תוספת חדשה");
+
+    // Failed commitUndoText must not report success.
+    let failedCommitDraft = "תבדוק עם זה עובד";
+    let failReplaceCalls = 0;
+    registerComposerRangeReplacer("composer", async ({ start, end, expected, replacement }) => {
+      failReplaceCalls += 1;
+      if (failedCommitDraft.slice(start, end) !== expected) {
+        return { accepted: false, reason: "range" };
+      }
+      if (failReplaceCalls === 1) {
+        failedCommitDraft = `${failedCommitDraft.slice(0, start)}${replacement}${failedCommitDraft.slice(end)}`;
+        return { accepted: true, value: failedCommitDraft, eventCount: 1 };
+      }
+      const next = `${failedCommitDraft.slice(0, start)}${replacement}${failedCommitDraft.slice(end)}`;
+      return { accepted: true, value: next, eventCount: 2 };
+    });
+    vi.mocked(replacementForRange).mockReturnValueOnce("תבדוק אם זה עובד");
+    requestStreamUrl.mockResolvedValueOnce({ edits: [{ old: "עם", new: "אם" }] });
+    await expect(
+      scheduleDraftCorrection({
+        prepared,
+        canSend: () => true,
+        ownerKey: "composer",
+        text: failedCommitDraft,
+        spans: [{ start: 0, end: failedCommitDraft.length }],
+        readText: () => failedCommitDraft,
+        commitText: (next) => {
+          failedCommitDraft = next;
+          return true;
+        },
+        commitUndoText: () => false,
+      }),
+    ).resolves.toBe("applied");
+    await expect(composerCorrectionUndo()!.run()).resolves.toBe(false);
+    expect(failedCommitDraft).toBe("תבדוק אם זה עובד");
+    expect(composerCorrectionUndo()).toBeNull();
   } finally {
     setComposerCorrectionUndo(null);
     unsubscribe();
