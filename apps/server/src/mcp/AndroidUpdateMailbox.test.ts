@@ -125,6 +125,7 @@ function makeMailboxTestLayer(
   options?: {
     readonly baseUrl?: string;
     readonly quotas?: Partial<AndroidUpdateMailbox.AndroidUpdateMailboxQuotas>;
+    readonly invoke?: PhoneBridgeBroker.PhoneBridgeBroker["Service"]["invoke"];
   },
 ) {
   const dbPath = NodePath.join(stateDir, "statev2.sqlite");
@@ -169,6 +170,7 @@ function makeMailboxTestLayer(
           return {
             ...live,
             resolveReachableBaseUrl: Effect.succeedSome(options.baseUrl!),
+            ...(options.invoke ? { invoke: options.invoke } : {}),
           };
         }),
       ).pipe(Layer.provide(baseBrokerLayer))
@@ -196,6 +198,7 @@ function startMailboxServer(
   options?: {
     readonly baseUrl?: string;
     readonly quotas?: Partial<AndroidUpdateMailbox.AndroidUpdateMailboxQuotas>;
+    readonly invoke?: PhoneBridgeBroker.PhoneBridgeBroker["Service"]["invoke"];
   },
 ) {
   return Effect.gen(function* () {
@@ -780,11 +783,18 @@ describe("AndroidUpdateMailbox", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir("t3-mailbox-quota-");
         const baseUrl = "https://fold-host.t3.codes";
+        const phoneCalls: Array<
+          Parameters<PhoneBridgeBroker.PhoneBridgeBroker["Service"]["invoke"]>[0]
+        > = [];
         try {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const { services, handler } = yield* startMailboxServer(stateDir, {
                 baseUrl,
+                invoke: (input) => {
+                  phoneCalls.push(input);
+                  return Effect.succeed({});
+                },
                 quotas: {
                   maxArtifactBytes: 16 * 1024,
                   maxTotalSpoolBytes: 24 * 1024,
@@ -1115,8 +1125,27 @@ describe("AndroidUpdateMailbox", () => {
                   yield* worker.drain();
                   expect(sentTargets).toHaveLength(countAfterFallback + 1);
                   acceptAlert = false;
+                  // Newest wins across kinds: an unfinished plus APK offer is retired when a newer OTA arrives.
+                  const apkOfferPath = NodePath.join(artifacts, "superseded-offer.apk");
+                  NodeFS.writeFileSync(apkOfferPath, "superseded");
+                  const apkOffer = yield* mailbox.enqueueUpdate({
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    localPath: apkOfferPath,
+                    artifactKind: "apk",
+                    updateTarget: "plus",
+                  });
+                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${"9".repeat(64)},'plus',130,${apkOffer.job.jobId},'staged',0,'{}',1)`;
                   NodeFS.writeFileSync(queueFile, inboxWithPlus);
                   yield* worker.drain();
+                  expect(
+                    yield* sql`SELECT state FROM android_release_intent WHERE target='plus'`,
+                  ).toEqual([{ state: "superseded" }]);
+                  expect(
+                    (yield* sql<{
+                      revoked_at: string | null;
+                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${apkOffer.job.jobId}`)[0]
+                      ?.revoked_at,
+                  ).not.toBeNull();
                   expect(
                     yield* sql`SELECT i.target,i.state,j.artifact_kind,j.update_target FROM android_release_intent i LEFT JOIN android_update_mailbox_jobs j ON j.job_id=i.job ORDER BY i.target`,
                   ).toEqual([
@@ -1127,16 +1156,42 @@ describe("AndroidUpdateMailbox", () => {
                       update_target: null,
                     },
                     {
+                      target: "plus",
+                      state: "superseded",
+                      artifact_kind: null,
+                      update_target: null,
+                    },
+                    {
                       target: "plus-ota",
                       state: "offered",
                       artifact_kind: "t3update",
                       update_target: "plus",
                     },
                   ]);
+                  // A stop after the job was published but before the row said so must not strand the release.
                   const [otaJob] = yield* sql<{
                     job: string;
                   }>`SELECT job FROM android_release_intent WHERE target='plus-ota'`;
-                  yield* mailbox.revokeJob(otaJob!.job);
+                  yield* sql`UPDATE android_release_intent SET state='pending' WHERE target='plus-ota'`;
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='imported',terminal_at='2026-12-20T00:00:00.000Z' WHERE job_id=${otaJob!.job}`;
+                  const jobsBefore = yield* sql`SELECT job_id FROM android_update_mailbox_jobs`;
+                  yield* worker.drain();
+                  expect(yield* sql`SELECT job_id FROM android_update_mailbox_jobs`).toHaveLength(
+                    jobsBefore.length,
+                  );
+                  expect(
+                    yield* sql`SELECT state,job FROM android_release_intent WHERE target='plus-ota'`,
+                  ).toEqual([{ state: "notified", job: otaJob!.job }]);
+                  // The import is announced once, under a stable id that replaces the previous notice.
+                  yield* worker.drain();
+                  const notices = phoneCalls.filter((call) => call.method === "notify");
+                  expect(notices).toHaveLength(1);
+                  expect(notices[0]?.params).toMatchObject({
+                    action: "post",
+                    id: "release-ota-plus",
+                    title: expect.stringContaining("ffffffff".slice(0, 7)),
+                    text: expect.stringContaining("Applies the next time"),
+                  });
                   NodeFS.writeFileSync(queueFile, inbox);
                   yield* sql`DELETE FROM android_release_intent`;
                   const apkPath = NodePath.join(artifacts, "receipt-fixture.apk");
@@ -1194,9 +1249,17 @@ describe("AndroidUpdateMailbox", () => {
                   yield* alertClock.setTime(delay!.since + 3_600_001);
                   yield* worker.drain().pipe(Effect.provideService(Clock.Clock, alertClock));
                   expect(sentIds.length).toBeGreaterThan(0);
+                  // The plus APK and the lite OTA whose release record never verifies are both overdue.
                   expect(
-                    yield* sql`SELECT id FROM android_release_alert_payload WHERE target='intake'`,
-                  ).toHaveLength(1);
+                    (yield* sql<{
+                      id: string;
+                    }>`SELECT id FROM android_release_alert_payload WHERE target='intake' ORDER BY id`).map(
+                      (row) => row.id.replace(/:\d+$/, ""),
+                    ),
+                  ).toEqual([
+                    "server:android-release-alert:delay:lite-ota",
+                    "server:android-release-alert:delay:plus",
+                  ]);
                   const missing = {
                     ...staged,
                     sourceSha: "c".repeat(40),

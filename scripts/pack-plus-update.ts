@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// oxlint-disable effecttsgo/process-env-in-effect -- build and release tooling is a plain Node script that runs outside an Effect service.
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Expo signatures require Node RSA PKCS#1 and X.509 verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -51,13 +50,6 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     return yield* new ReleaseError({ message: "Document-only updates require --plugin whatsapp" });
   if (!options.output.endsWith(".t3update"))
     return yield* new ReleaseError({ message: "Output must end in .t3update" });
-  if (
-    options.variant === "lite" &&
-    (!process.env.EXPO_PUBLIC_T3_LITE_ENVIRONMENT || !process.env.EXPO_PUBLIC_T3_LITE_THREAD)
-  )
-    return yield* new ReleaseError({
-      message: "Lite releases require their environment and thread IDs",
-    });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

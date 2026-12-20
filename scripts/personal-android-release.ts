@@ -76,13 +76,24 @@ function apkDetail(reason: string, evidence: Evidence, paths: AndroidSurfacePath
     case "install-unverified":
       return "The previous APK was delivered but never observed installed, so there is no verified base to update from.";
     case "unclassified-path":
-      return paths?.unclassified.length
-        ? `${paths.unclassified.length} changed file(s) fall outside the known Android surfaces, which fails closed to an APK: ${pathList(paths.unclassified)}.`
-        : "A changed file falls outside the known Android surfaces, which fails closed to an APK.";
-    case "native-change":
-      return paths?.native.length
-        ? `${paths.native.length} native file(s) changed since the installed build: ${pathList(paths.native)}.`
-        : "Native files changed since the installed build (paths were not recorded).";
+    case "native-change": {
+      // Name native files first: they are the real native trigger, and an unrelated unclassified file must not hide them.
+      const parts = [
+        ...(paths?.native.length
+          ? [
+              `${paths.native.length} native file(s) changed since the installed build: ${pathList(paths.native)}`,
+            ]
+          : []),
+        ...(paths?.unclassified.length
+          ? [
+              `${paths.unclassified.length} changed file(s) fall outside the known Android surfaces, which fails closed to an APK: ${pathList(paths.unclassified)}`,
+            ]
+          : []),
+      ];
+      return parts.length > 0
+        ? `${parts.join("; ")}.`
+        : "Native or unclassified files changed since the installed build (paths were not recorded).";
+    }
     case "missing-compatibility-evidence":
       return installed
         ? "The new commit's runtime fingerprint and update certificate were not measured, so JS-only compatibility is unproven."

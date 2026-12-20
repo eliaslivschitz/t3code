@@ -341,6 +341,11 @@ it("names the actual trigger of every APK job", () => {
     detail:
       "5 native file(s) changed since the installed build: apps/mobile/android/app/f0.gradle, apps/mobile/android/app/f1.gradle, apps/mobile/android/app/f2.gradle (+2 more).",
   });
+  expect(plan(["pnpm-lock.yaml", "apps/mobile/app.config.ts"], [])[0]).toMatchObject({
+    detail: expect.stringMatching(
+      /^1 native file\(s\) changed since the installed build: apps\/mobile\/app\.config\.ts; 1 changed file\(s\) fall outside .*pnpm-lock\.yaml\.$/,
+    ),
+  });
   expect(plan(["pnpm-lock.yaml"], [])[0]).toMatchObject({
     reason: "unclassified-path",
     detail: expect.stringContaining("pnpm-lock.yaml"),

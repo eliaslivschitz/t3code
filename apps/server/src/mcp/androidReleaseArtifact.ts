@@ -43,8 +43,6 @@ export const InboxItem = Schema.Struct({
   runtimeVersion: Schema.NonEmptyString,
   updateCertificate: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   updateId: Schema.optional(Schema.String),
-  reason: Schema.optional(Schema.String),
-  summary: Schema.optional(Schema.String),
 });
 export type InboxItem = typeof InboxItem.Type;
 export const decodeInbox = Schema.decodeEffect(

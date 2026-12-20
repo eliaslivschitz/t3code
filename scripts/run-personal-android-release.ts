@@ -2094,7 +2094,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             ...(reason ? { reason } : {}),
             ...(summary ? { summary } : {}),
           };
-          if (job.action === "ota") {
+          const packOta = Effect.fn("packOta")(function* () {
             const keyPath = resolveVariantUpdateKeyPath(job.variant);
             const outPath = path.join(artifactsDir, `${shortSha}-${job.variant}.t3update`);
             const packStdout = yield* runCommandCapture(
@@ -2150,9 +2150,22 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 runtimeVersion: packed.runtimeVersion,
                 updateCertificate: packed.updateCertificate,
                 updateId: packed.updateId,
-                ...why,
               },
             };
+          });
+          let apkWhy: typeof why = why;
+          if (job.action === "ota") {
+            const packed = yield* packOta().pipe(Effect.result);
+            if (packed._tag === "Success") return packed.success;
+            // One variant failing to pack must not abort the paired release; it ships as an APK instead.
+            apkWhy = {
+              ...why,
+              reason: `OTA packing failed (${errorText(packed.failure).slice(0, 300)}), so this ships as a full APK.`,
+            };
+            yield* Effect.logWarning("OTA packing failed; building an APK instead", {
+              variant: job.variant,
+              error: errorText(packed.failure),
+            });
           }
 
           const floorVersionCode = readCommittedAndroidVersionFloor(appConfigSource, job.variant);
@@ -2227,7 +2240,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             updateCertificate: candidate.updateCertificate,
             artifactPath: outApk,
             artifactSha256,
-            ...why,
+            ...apkWhy,
             recordedAt: DateTime.formatIso(yield* DateTime.now),
           };
           return {
@@ -2244,7 +2257,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               runtimeVersion: candidate.runtime,
               updateCertificate: candidate.updateCertificate,
               versionCode: allocation.versionCode,
-              ...why,
             },
           };
         });

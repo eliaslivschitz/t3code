@@ -44,8 +44,6 @@ export const DeliveryItem = Schema.Struct({
   versionCode: Schema.optional(Schema.Int),
   signingCertificate: Schema.optional(Schema.NonEmptyString),
   updateId: Schema.optional(Schema.NonEmptyString),
-  reason: Schema.optional(Schema.NonEmptyString),
-  summary: Schema.optional(Schema.NonEmptyString),
   state: DeliveryState,
   attempts: Schema.Int,
   lastError: Schema.optional(Schema.String),
