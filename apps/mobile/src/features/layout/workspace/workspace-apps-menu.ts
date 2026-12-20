@@ -3,20 +3,12 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { VerticalHinge } from "../../../lib/layout";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceAppId =
-  | "whatsapp"
-  | "projects"
-  | "camera"
-  | "imageGen"
-  | "beads"
-  | "usage"
-  | "settings";
+export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "beads" | "usage" | "settings";
 export type WorkspaceAppAnchorMode = "floating" | "bar" | "rail";
 export type WorkspaceAppIcon =
   | "whatsapp"
   | "folder"
   | "camera"
-  | "wand.and.stars"
   | "circle.inset.filled"
   | "chart.bar.xaxis"
   | "gearshape";
@@ -76,7 +68,6 @@ export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
     value === "whatsapp" ||
     value === "projects" ||
     value === "camera" ||
-    value === "imageGen" ||
     value === "beads" ||
     value === "usage" ||
     value === "settings"
@@ -86,7 +77,6 @@ export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
 const WORKSPACE_APP_ROUTES = {
   projects: "ProjectDirectory",
   camera: "Camera",
-  imageGen: "ImageGen",
 } as const;
 
 /** Apps that open a full-screen route instead of a workspace tab. */
@@ -100,7 +90,7 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 
 export function buildWorkspaceAppEntries(input: {
   /**
-   * `camera` and `imageGen` are set only where the native modules are built in (Android).
+   * `camera` is set only where the native module is built in (Android).
    * `projects` is omitted where Projects already lives in the header or split pane; `settings`
    * is included from the workspace dock now that Settings is hosted inside Apps.
    */
@@ -109,7 +99,6 @@ export function buildWorkspaceAppEntries(input: {
     readonly beads: string;
     readonly usage?: string;
     readonly camera?: string;
-    readonly imageGen?: string;
     readonly settings?: string;
   };
   readonly selectedTab: WorkspaceTab;
@@ -138,16 +127,6 @@ export function buildWorkspaceAppEntries(input: {
             id: "camera" as const,
             title: input.labels.camera,
             icon: "camera" as const,
-            selected: false,
-          },
-        ]
-      : []),
-    ...(input.labels.imageGen
-      ? [
-          {
-            id: "imageGen" as const,
-            title: input.labels.imageGen,
-            icon: "wand.and.stars" as const,
             selected: false,
           },
         ]
@@ -187,7 +166,6 @@ export function buildWorkspaceAppMenuActions(input: {
     readonly beads: string;
     readonly usage?: string;
     readonly camera?: string;
-    readonly imageGen?: string;
     readonly settings?: string;
   };
   readonly selectedTab: WorkspaceTab;

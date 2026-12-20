@@ -2361,7 +2361,7 @@ export const Composer = memo(function Composer(props: {
                   {magicDisplay.preview.status === "ready" && previewResult !== undefined ? (
                     <>
                       <Text fontSize={11} color={theme.secondary}>
-                        {m(msg("Live preview â€” nothing sent yet"))}
+                        {m(msg("Live preview — nothing sent yet"))}
                       </Text>
                       {previewResult.disposition !== undefined ? (
                         <Text fontSize={11} color={theme.secondary}>

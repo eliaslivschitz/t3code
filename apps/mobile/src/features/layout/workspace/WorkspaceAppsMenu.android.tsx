@@ -25,7 +25,6 @@ import {
 import { WorkspaceAppsMenuPointerView } from "./WorkspaceAppsMenuPointer";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 import { nativeCamera } from "../../camera/nativeCamera";
-import { nativeImageGen } from "../../image-gen/nativeImageGen";
 
 const SCREEN_MARGIN = 12;
 const MENU_WIDTH = 220;
@@ -72,7 +71,6 @@ function WorkspaceAppsMenuPortal(
     labels: {
       beads: gt`Beads`,
       camera: nativeCamera ? gt`Camera` : undefined,
-      imageGen: nativeImageGen ? gt`Generate image` : undefined,
       usage: gt`Usage limits`,
       settings: gt`Settings`,
     },

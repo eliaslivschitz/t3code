@@ -302,6 +302,23 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppEvents.shared.setForegroundSuppressedDeepLink(deepLink)
   }
 
+  func setNotificationBadgeCount(count: Double) throws {
+    let clamped =
+      count.isFinite ? max(0, Int(min(count.rounded(.towardZero), Double(Int32.max)))) : 0
+    Task {
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      guard settings.badgeSetting == .enabled else { return }
+      if #available(iOS 16.0, *) {
+        try? await center.setBadgeCount(clamped)
+      } else {
+        await MainActor.run {
+          UIApplication.shared.applicationIconBadgeNumber = clamped
+        }
+      }
+    }
+  }
+
   func setAccelerometerListener(
     listener: (any Callback<(Double, Double, Double, Double), Void>)?
   ) throws {

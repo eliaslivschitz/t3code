@@ -70,6 +70,7 @@ import {
   buildGortexMcpServer,
   findGortexExecutable,
   GORTEX_MCP_SERVER_NAME,
+  prepareGortex,
 } from "../mcp/gortex.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
@@ -566,10 +567,10 @@ export const layerWithOptions = (
           threadId: ThreadId,
           projectId: ProjectId | null,
           tools: McpProviderSessionTools,
-          gortexEnabled?: boolean,
+          gortexCwd: string | null,
         ) {
           const withGortex = yield* Effect.gen(function* () {
-            if (gortexEnabled !== true) return tools;
+            if (!gortexCwd || Option.isNone(spawner)) return tools;
             if (tools.servers.some((server) => server.name === GORTEX_MCP_SERVER_NAME)) {
               return tools;
             }
@@ -581,6 +582,12 @@ export const layerWithOptions = (
               );
               return tools;
             }
+            yield* prepareGortex(executable, gortexCwd, layerScope).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not prepare Gortex", { threadId, cause }),
+              ),
+            );
             const servers = [...tools.servers, buildGortexMcpServer(executable)].toSorted(
               (left, right) => left.name.localeCompare(right.name),
             );
@@ -639,7 +646,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, cwd: string | null) {
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
@@ -652,6 +659,11 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            let gortexCwd = thread.gortexEnabled ? (cwd ?? thread.worktreePath) : null;
+            if (thread.gortexEnabled && !gortexCwd && Option.isSome(projectService)) {
+              const project = yield* projectService.value.getById(thread.projectId);
+              if (Option.isSome(project)) gortexCwd = project.value.workspaceRoot;
+            }
             const mcpProject = {
               id: thread.projectId,
               servers: new Set(
@@ -684,7 +696,7 @@ export const layerWithOptions = (
                     threadId,
                     thread.projectId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                    thread.gortexEnabled,
+                    gortexCwd,
                   ),
                 };
             }
@@ -697,7 +709,7 @@ export const layerWithOptions = (
                 threadId,
                 thread.projectId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                thread.gortexEnabled,
+                gortexCwd,
               ),
             };
           }).pipe(
@@ -896,6 +908,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        cwd: string | null = null,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
@@ -906,7 +919,7 @@ export const layerWithOptions = (
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(threadId, cwd);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -3888,6 +3901,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                input.runtimePolicy.cwd,
               );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;

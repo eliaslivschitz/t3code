@@ -84,8 +84,6 @@ describe("workspace apps menu", () => {
     }
     expect(isWorkspaceRouteApp("projects")).toBe(true);
     expect(isWorkspaceRouteApp("camera")).toBe(true);
-    expect(isWorkspaceRouteApp("imageGen")).toBe(true);
-    expect(isWorkspaceAppId("imageGen")).toBe(true);
     expect(
       buildWorkspaceAppEntries({
         labels: { projects: "Projects", beads: "Beads", usage: "Usage limits" },
@@ -103,20 +101,6 @@ describe("workspace apps menu", () => {
         settingsOpen: false,
       }).map((entry) => entry.id),
     ).toEqual(["whatsapp", "projects", "camera", "beads", "usage"]);
-  });
-
-  it("lists imageGen after camera and before beads when the label is provided", () => {
-    expect(
-      buildWorkspaceAppEntries({
-        labels: {
-          beads: "Beads",
-          camera: "Camera",
-          imageGen: "Generate image",
-        },
-        selectedTab: "threads",
-        settingsOpen: false,
-      }).map((entry) => entry.id),
-    ).toEqual(["whatsapp", "camera", "imageGen", "beads"]);
   });
 
   it("includes Settings at the end when its label is provided and marks it selected when open", () => {

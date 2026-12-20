@@ -58,3 +58,7 @@ node_modules/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local Android CMake build artifacts and untracked Windows helper scratch
+**/.cxx/
+apps/windows-lite/

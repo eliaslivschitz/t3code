@@ -18,7 +18,6 @@ import {
   workspaceAppRoute,
 } from "../layout/workspace/workspace-apps-menu";
 import { nativeCamera } from "../camera/nativeCamera";
-import { nativeImageGen } from "../image-gen/nativeImageGen";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -221,8 +220,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       usage: Platform.OS === "android" ? undefined : gt`Usage limits`,
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.
       camera: Platform.OS === "android" && nativeCamera ? gt`Camera` : undefined,
-      // desktop-only: on-device image generation is Android Plus only; iOS has no T3ImageGen build.
-      imageGen: Platform.OS === "android" && nativeImageGen ? gt`Generate image` : undefined,
     },
     selectedTab,
     settingsOpen: true,

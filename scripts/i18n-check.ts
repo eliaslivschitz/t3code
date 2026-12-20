@@ -54,6 +54,9 @@ export const BRAND_WORDS: ReadonlySet<string> = new Set([
 export const IDENTICAL_ALLOWLIST: ReadonlySet<string> = new Set([
   "(detached HEAD)",
   "API token",
+  "ERes2Net Base",
+  "ERes2Net Large",
+  "ERes2Net V2",
   "ChatGPT Live",
   "Gemini Decision 2",
   "Gemini Live",

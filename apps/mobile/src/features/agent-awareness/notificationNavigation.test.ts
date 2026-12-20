@@ -1,8 +1,13 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { RunId, ThreadId } from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import type { NotificationResponse } from "expo-notifications";
 import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
+import { makeThreadShellFixture } from "../../test-fixtures";
+import { createDoneThreadAppBadgeSync } from "./appBadgeSync";
 import { installAgentNotificationNavigation } from "./notificationNavigation";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
@@ -13,11 +18,27 @@ import {
 
 const readyQueue = vi.hoisted(() => [] as Array<() => void>);
 
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+}));
 vi.mock("expo-notifications", () => ({
   setNotificationHandler: vi.fn(),
   addNotificationResponseReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
   getLastNotificationResponseAsync: vi.fn(),
   clearLastNotificationResponseAsync: vi.fn(),
+  setBadgeCountAsync: vi.fn(() => Promise.resolve(true)),
+}));
+vi.mock("../../connection/catalog", () => ({
+  environmentCatalog: { catalogValueAtom: null },
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: null,
+}));
+vi.mock("../../state/shell", () => ({
+  environmentShell: { stateValueAtom: vi.fn() },
+}));
+vi.mock("../../state/threads", () => ({
+  environmentThreadShells: { navigationThreadShellsAtom: null },
 }));
 vi.mock("../../lib/rootNavigation", () => ({
   whenRootNavigationReady: (callback: () => void) => {
@@ -44,6 +65,7 @@ function responseWithData(data: Record<string, unknown>, identifier = "notificat
 
 afterEach(() => {
   readyQueue.length = 0;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -216,5 +238,164 @@ describe("installAgentNotificationNavigation", () => {
     expect(readyQueue).toHaveLength(0);
     flushReady();
     expect(consumeLaunchIntent).not.toHaveBeenCalled();
+  });
+});
+
+describe("createDoneThreadAppBadgeSync", () => {
+  function makeDoneThread(
+    id: string,
+    overrides: Partial<EnvironmentThreadShell> = {},
+  ): EnvironmentThreadShell {
+    return makeThreadShellFixture({
+      id: ThreadId.make(id),
+      lastVisitedAt: "2026-09-13T07:00:00.000Z",
+      latestRun: {
+        runId: RunId.make(`run-${id}`),
+        status: "completed",
+        requestedAt: "2026-09-13T07:00:00.000Z",
+        startedAt: "2026-09-13T07:01:00.000Z",
+        completedAt: "2026-09-13T07:05:00.000Z",
+        assistantMessageId: null,
+      },
+      runtime: null,
+      ...overrides,
+    });
+  }
+
+  it("waits until readyAtom is true before applying badge and updates count for Done threads", () => {
+    const registry = AtomRegistry.make();
+    const readyAtom = Atom.make(false);
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
+      makeDoneThread("done-1"),
+    ]);
+    const setBadgeCount = vi.fn();
+    const dispose = createDoneThreadAppBadgeSync({
+      registry,
+      readyAtom,
+      threadsAtom,
+      setBadgeCount,
+    });
+
+    try {
+      expect(setBadgeCount).not.toHaveBeenCalled();
+
+      registry.set(threadsAtom, [makeDoneThread("done-1"), makeDoneThread("done-2")]);
+      expect(setBadgeCount).not.toHaveBeenCalled();
+
+      registry.set(readyAtom, true);
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(2);
+
+      registry.set(threadsAtom, [
+        makeDoneThread("done-1"),
+        makeDoneThread("done-2", { lastVisitedAt: "2026-09-13T07:06:00.000Z" }),
+      ]);
+      expect(setBadgeCount).toHaveBeenCalledTimes(2);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+
+      registry.set(threadsAtom, []);
+      expect(setBadgeCount).toHaveBeenCalledTimes(3);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(0);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
+  it("deduplicates unchanged badge counts", () => {
+    const registry = AtomRegistry.make();
+    const readyAtom = Atom.make(true);
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
+      makeDoneThread("done-1"),
+    ]);
+    const setBadgeCount = vi.fn();
+    const dispose = createDoneThreadAppBadgeSync({
+      registry,
+      readyAtom,
+      threadsAtom,
+      setBadgeCount,
+    });
+
+    try {
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+
+      registry.set(threadsAtom, [
+        makeDoneThread("done-2"),
+        makeDoneThread("visited", { lastVisitedAt: "2026-09-13T07:06:00.000Z" }),
+      ]);
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
+  it("updates the badge when a snooze expires", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-09-13T07:06:00.000Z"));
+    const registry = AtomRegistry.make();
+    const readyAtom = Atom.make(true);
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
+      makeDoneThread("snoozed", {
+        snoozedAt: "2026-09-13T07:06:00.000Z",
+        snoozedUntil: "2026-09-13T07:10:00.000Z",
+      }),
+    ]);
+    const setBadgeCount = vi.fn();
+    const dispose = createDoneThreadAppBadgeSync({
+      registry,
+      readyAtom,
+      threadsAtom,
+      setBadgeCount,
+    });
+
+    try {
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(0);
+
+      vi.advanceTimersByTime(4 * 60_000 - 1);
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1);
+      expect(setBadgeCount).toHaveBeenCalledTimes(2);
+      expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+    } finally {
+      dispose();
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans up subscriptions and snooze timer on dispose", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-09-13T07:06:00.000Z"));
+    const registry = AtomRegistry.make();
+    const readyAtom = Atom.make(true);
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
+      makeDoneThread("snoozed", {
+        snoozedAt: "2026-09-13T07:06:00.000Z",
+        snoozedUntil: "2026-09-13T07:10:00.000Z",
+      }),
+    ]);
+    const setBadgeCount = vi.fn();
+    const dispose = createDoneThreadAppBadgeSync({
+      registry,
+      readyAtom,
+      threadsAtom,
+      setBadgeCount,
+    });
+
+    try {
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+      dispose();
+
+      registry.set(threadsAtom, [makeDoneThread("done-after-dispose")]);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(setBadgeCount).toHaveBeenCalledTimes(1);
+    } finally {
+      registry.dispose();
+      vi.useRealTimers();
+    }
   });
 });

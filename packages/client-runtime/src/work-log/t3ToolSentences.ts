@@ -1176,6 +1176,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Generate an image on\nGenerating an image on\nGenerated an image on\nthe phone NPU",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Generating an image on the phone NPU",
+            completed: "Generated an image on the phone NPU",
+            failed: "Failed to generate an image on the phone NPU",
+            declined: "Declined to generate an image on the phone NPU",
+            stopped: "Stopped generating an image on the phone NPU",
+            other: "Generating an image on the phone NPU",
+          },
+        )}`,
+    },
+  ],
+  [
     "Close\nClosing\nClosed\na device",
     {
       detail: ({ status }: { status: string }) =>

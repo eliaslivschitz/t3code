@@ -44,6 +44,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { installDoneThreadAppBadge } from "./features/agent-awareness/appBadgeSync";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -285,6 +286,7 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installDoneThreadAppBadge(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   ...(Constants.expoConfig?.extra?.appVariant === "plus" ? [installLitePairHost()] : []),
