@@ -666,8 +666,17 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
-            let gortexCwd = thread.gortexEnabled ? (cwd ?? thread.worktreePath) : null;
-            if (thread.gortexEnabled && !gortexCwd && Option.isSome(projectService)) {
+            const mcpOverrides = thread.toolOverrides?.mcpServers;
+            const gortexOverride =
+              mcpOverrides !== undefined && Object.hasOwn(mcpOverrides, GORTEX_MCP_SERVER_NAME)
+                ? mcpOverrides[GORTEX_MCP_SERVER_NAME]
+                : undefined;
+            const gortexEnabled =
+              gortexOverride === undefined
+                ? thread.gortexEnabled === true
+                : gortexOverride === true;
+            let gortexCwd = gortexEnabled ? (cwd ?? thread.worktreePath) : null;
+            if (gortexEnabled && !gortexCwd && Option.isSome(projectService)) {
               const project = yield* projectService.value.getById(thread.projectId);
               if (Option.isSome(project)) gortexCwd = project.value.workspaceRoot;
             }
@@ -2580,6 +2589,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
+        options?: { readonly deferRecycle?: boolean },
       ) =>
         withActivityError(
           providerSessionId,
@@ -2605,7 +2615,7 @@ export const layerWithOptions = (
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
-            if (recycleGeneration !== null) {
+            if (recycleGeneration !== null && options?.deferRecycle !== true) {
               yield* recycleSessionIfIdle(providerSessionId, recycleGeneration).pipe(
                 Effect.forkIn(layerScope),
               );
@@ -4271,11 +4281,13 @@ export const layerWithOptions = (
               );
             }).pipe(Effect.orElseSucceed(() => false)),
             () => effect,
+            // The turn starts right after this hold, so a pending MCP recycle here would kill it
+            // before the prompt is sent. The turn's own idle point performs the recycle.
             (marked) =>
               marked
-                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal).pipe(
-                    Effect.ignore,
-                  )
+                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal, {
+                    deferRecycle: true,
+                  }).pipe(Effect.ignore)
                 : Effect.void,
           );
         }),

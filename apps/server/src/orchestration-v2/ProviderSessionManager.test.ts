@@ -2807,6 +2807,26 @@ it.effect(
         yield* Effect.yieldNow;
         assert.isTrue(yield* manager.isLive(providerSessionId));
 
+        // A change during the turn-start hold must not recycle before the turn sends its prompt.
+        yield* Ref.set(pendingBg, false);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-mcp-oauth-hold",
+        });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          PubSub.publish(tokenChangesPubSub, { name: lovable, projectId: null }).pipe(
+            Effect.andThen(Effect.yieldNow),
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* Ref.set(pendingBg, true);
+
         // Pending background work must protect the session from immediate recycle.
         yield* PubSub.publish(tokenChangesPubSub, { name: lovable, projectId: null });
         yield* Effect.yieldNow;
