@@ -1,7 +1,13 @@
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
-import type { CameraTakeEdit, EnvironmentId } from "@t3tools/contracts";
+import {
+  cameraThreadId,
+  ThreadId,
+  type CameraTakeEdit,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { isUnkeptClip, type LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { randomUUID } from "expo-crypto";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import { cameraImportTakeId, isCameraVideoMimeType } from "../sharing/share-videos-to-camera";
@@ -46,6 +52,8 @@ import {
 } from "./cameraUploads";
 import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
@@ -53,20 +61,18 @@ import { ActionButton, SpecChips, TakeEditSection } from "./TakeEditPanel";
 
 type GT = ReturnType<typeof useGT>;
 
-type GridItem =
+type ListItem =
   | { readonly kind: "day"; readonly key: string; readonly day: string }
-  | { readonly kind: "row"; readonly key: string; readonly takes: ReadonlyArray<LocalCameraTake> };
+  | { readonly kind: "take"; readonly key: string; readonly take: LocalCameraTake };
 
 const VIEWER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const VIEWER_EXITING = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
-const GAP = 4;
 
 /** The phone's take journal as a camera roll: every take, and whether the computer has it. */
 export function CameraTakesScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const window = useWindowDimensions();
   const [takes, setTakes] = useState<ReadonlyArray<LocalCameraTake>>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -109,14 +115,13 @@ export function CameraTakesScreen() {
         setError(gt`Choose an MP4, MOV, M4V or 3GP video.`);
         return;
       }
-      const imported = await nativeCamera.importTake(
+      await nativeCamera.importTake(
         asset.uri,
         cameraImportTakeId(randomUUID(), 0),
         asset.fileName ?? "video.mp4",
       );
       notifyCameraTakesChanged();
       await reload();
-      setViewing(imported.takeId);
       sync();
     })()
       .catch(showError)
@@ -177,10 +182,56 @@ export function CameraTakesScreen() {
     );
   };
 
-  const wide = window.width >= 600;
-  const columns = wide ? 4 : 2;
-  const tileWidth = (window.width - 24 - GAP * (columns - 1)) / columns;
-  const items = gridItems(takes, columns);
+  const openThread = useOpenThread();
+  const [opening, setOpening] = useState<string | null>(null);
+  // A take the computer has opens its thread; the viewer is for takes that are still only here.
+  const openTake = (take: LocalCameraTake) => {
+    if (take.upload.state !== "verified") {
+      setViewing(take.takeId);
+      return;
+    }
+    const environmentId = cameraTakeEnvironmentId(take);
+    if (!environmentId) {
+      setError(gt`Not connected to the computer.`);
+      return;
+    }
+    if (opening) return;
+    setError(null);
+    const threadId = cameraThreadId(take.takeId);
+    // The read creates a missing thread and refreshes its video page.
+    const read = runAtomCommand(
+      appAtomRegistry,
+      cameraTakeEnvironment.readEdit,
+      { environmentId, input: { takeId: take.takeId } },
+      { reportFailure: false },
+    );
+    const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
+    if (appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))) {
+      openThread({ environmentId, threadId });
+      return;
+    }
+    setOpening(take.takeId);
+    void read
+      .then((result) => {
+        if (!navigation.isFocused()) return;
+        if (result._tag === "Success" && result.value.threadId) {
+          openThread({ environmentId, threadId: result.value.threadId });
+        } else {
+          setViewing(take.takeId);
+        }
+      })
+      .finally(() => setOpening(null));
+  };
+
+  const showOptions = (take: LocalCameraTake) => {
+    Alert.alert(take.fileName, undefined, [
+      { text: gt`Details`, onPress: () => setViewing(take.takeId) },
+      { text: gt`Delete`, style: "destructive", onPress: () => remove(take) },
+      { text: gt`Cancel`, style: "cancel" },
+    ]);
+  };
+
+  const items = listItems(takes);
   const waiting = takes.filter(
     (take) => take.upload.state !== "verified" && take.state !== "recording" && !isUnkeptClip(take),
   ).length;
@@ -269,8 +320,8 @@ export function CameraTakesScreen() {
           renderScrollComponent={NativeScrollView}
           className="flex-1"
           data={items}
-          extraData={{ progress, tileWidth }}
-          estimatedItemSize={tileWidth * (9 / 16) + GAP}
+          extraData={{ progress, opening }}
+          estimatedItemSize={88}
           getItemType={(item) => item.kind}
           keyExtractor={(item) => item.key}
           contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 24 }}
@@ -280,18 +331,13 @@ export function CameraTakesScreen() {
                 {item.day}
               </AppText>
             ) : (
-              <View className="flex-row" style={{ gap: GAP, marginBottom: GAP }}>
-                {item.takes.map((take) => (
-                  <TakeTile
-                    key={take.takeId}
-                    take={take}
-                    width={tileWidth}
-                    progress={progress[take.takeId]}
-                    onPress={() => setViewing(take.takeId)}
-                    onLongPress={() => remove(take)}
-                  />
-                ))}
-              </View>
+              <TakeRow
+                take={item.take}
+                progress={progress[item.take.takeId]}
+                opening={opening === item.take.takeId}
+                onPress={() => openTake(item.take)}
+                onLongPress={() => showOptions(item.take)}
+              />
             )
           }
         />
@@ -313,79 +359,73 @@ export function CameraTakesScreen() {
   );
 }
 
-function TakeTile(props: {
+function TakeRow(props: {
   readonly take: LocalCameraTake;
-  readonly width: number;
   readonly progress: number | undefined;
+  readonly opening: boolean;
   readonly onPress: () => void;
   readonly onLongPress: () => void;
 }) {
   const gt = useGT();
   const thumbnail = useTakeThumbnail(props.take.takeId, props.take.state !== "recording");
+  const environmentId = cameraTakeEnvironmentId(props.take);
+  const thread = useThreadShell(
+    environmentId
+      ? scopeThreadRef(environmentId, ThreadId.make(cameraThreadId(props.take.takeId)))
+      : null,
+  );
+  const title = thread?.title ?? props.take.fileName;
   const status = uploadStatus(props.take, props.progress, gt);
   const time = new Date(props.take.capturedAt).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
   });
+  const duration = formatTakeDuration(props.take.capture.durationMs ?? 0);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Take at ${{ time }}, ${{ duration: formatTakeDuration(props.take.capture.durationMs ?? 0) }}. ${{ status: status.text }}`}
-      accessibilityHint={gt`Long press to delete`}
+      accessibilityLabel={`${title}. ${gt`Take at ${{ time }}, ${{ duration }}. ${{ status: status.text }}`}`}
+      accessibilityHint={gt`Long press for more options`}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
-      className="overflow-hidden rounded-lg bg-white/10 active:opacity-80"
-      style={{ width: props.width, aspectRatio: 16 / 9 }}
+      className="mb-2 flex-row items-center gap-3 rounded-xl active:bg-white/10"
+      // The thumbnail stays on the left in right-to-left languages too.
+      style={{ direction: "ltr" }}
     >
-      {thumbnail ? (
-        <Image
-          source={{ uri: thumbnail }}
-          style={{ flex: 1 }}
-          contentFit="cover"
-          transition={120}
-        />
-      ) : (
-        <View className="flex-1 items-center justify-center">
-          <AppSymbol name="play" size={20} tintColor="rgba(255,255,255,0.5)" />
+      <View className="aspect-video w-32 overflow-hidden rounded-lg bg-white/10">
+        {thumbnail ? (
+          <Image
+            source={{ uri: thumbnail }}
+            style={{ flex: 1 }}
+            contentFit="cover"
+            transition={120}
+          />
+        ) : (
+          <View className="flex-1 items-center justify-center">
+            <AppSymbol name="play" size={20} tintColor="rgba(255,255,255,0.5)" />
+          </View>
+        )}
+      </View>
+      <View className="flex-1 gap-1">
+        <AppText className="font-semibold text-white" numberOfLines={2}>
+          {title}
+        </AppText>
+        <AppText className="text-xs text-white/60" style={TABULAR}>
+          {`${time} · ${duration}`}
+        </AppText>
+        <View className="flex-row items-center gap-1">
+          <AppSymbol name={status.icon} size={12} tintColor={status.color} />
+          <AppText className="flex-1 text-xs" style={{ color: status.color }} numberOfLines={1}>
+            {status.text}
+          </AppText>
         </View>
-      )}
-      <View className="absolute right-1.5 top-1.5">
-        <StatusDot status={status} />
       </View>
-      <View className="absolute bottom-1.5 left-1.5 right-1.5 flex-row items-center">
-        <AppText className="flex-1 text-xs font-semibold text-white" style={SHADOW}>
-          {time}
-        </AppText>
-        <AppText className="text-xs font-semibold text-white" style={[SHADOW, TABULAR]}>
-          {formatTakeDuration(props.take.capture.durationMs ?? 0)}
-        </AppText>
-      </View>
+      {props.opening ? <ActivityIndicator size="small" color="white" /> : null}
     </Pressable>
   );
 }
 
-const SHADOW = {
-  textShadowColor: "rgba(0,0,0,0.75)",
-  textShadowRadius: 3,
-  textShadowOffset: { width: 0, height: 1 },
-} as const;
 const TABULAR = { fontVariant: ["tabular-nums"] } as const;
-
-function StatusDot({ status }: { readonly status: UploadStatus }) {
-  return (
-    <View
-      className="h-6 min-w-6 flex-row items-center justify-center gap-1 rounded-full px-1.5"
-      style={{ backgroundColor: "rgba(0,0,0,0.6)" }}
-    >
-      <AppSymbol name={status.icon} size={12} tintColor={status.color} />
-      {status.short ? (
-        <AppText className="text-xs font-semibold" style={[{ color: status.color }, TABULAR]}>
-          {status.short}
-        </AppText>
-      ) : null}
-    </View>
-  );
-}
 
 function TakeViewer(props: {
   readonly takes: ReadonlyArray<LocalCameraTake>;
@@ -837,7 +877,6 @@ function TakePlayer(props: {
 
 interface UploadStatus {
   readonly text: string;
-  readonly short: string | null;
   readonly color: string;
   readonly icon:
     | "checkmark"
@@ -849,11 +888,10 @@ interface UploadStatus {
 
 function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: GT): UploadStatus {
   if (take.state === "recording")
-    return { text: gt`Recording`, short: null, color: CAMERA_COLORS.record, icon: "circle.fill" };
+    return { text: gt`Recording`, color: CAMERA_COLORS.record, icon: "circle.fill" };
   if (take.state === "failed")
     return {
       text: gt`Recording failed; the file is empty`,
-      short: null,
       color: CAMERA_COLORS.record,
       icon: "exclamationmark.triangle",
     };
@@ -861,7 +899,6 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
   if (isUnkeptClip(take))
     return {
       text: `${recovered}${gt`A clip not kept yet. Keep or retake it in the camera.`}`,
-      short: null,
       color: CAMERA_COLORS.warn,
       icon: "iphone",
     };
@@ -869,7 +906,7 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
     case "verified":
       return {
         text: `${recovered}${take.videoRemoved ? gt`On the computer, removed from the phone` : gt`On the computer, checksum verified`}`,
-        short: null,
+
         color: CAMERA_COLORS.ok,
         icon: "checkmark",
       };
@@ -879,7 +916,6 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
       );
       return {
         text: `${recovered}${gt`Sending ${{ percent }}%`}`,
-        short: `${percent}%`,
         color: "#64D2FF",
         icon: "tray.and.arrow.up",
       };
@@ -887,14 +923,14 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
     case "failed":
       return {
         text: `${recovered}${gt`Send failed: ${{ reason: take.upload.error ?? "" }}`}`,
-        short: null,
+
         color: CAMERA_COLORS.record,
         icon: "exclamationmark.triangle",
       };
     case "pending":
       return {
         text: `${recovered}${gt`On the phone only`}`,
-        short: null,
+
         color: CAMERA_COLORS.warn,
         icon: "iphone",
       };
@@ -915,28 +951,18 @@ function uploadReasonText(reason: CameraUploadReason, gt: GT): string {
   }
 }
 
-function gridItems(
-  takes: ReadonlyArray<LocalCameraTake>,
-  columns: number,
-): ReadonlyArray<GridItem> {
-  const days = new Map<string, LocalCameraTake[]>();
+function listItems(takes: ReadonlyArray<LocalCameraTake>): ReadonlyArray<ListItem> {
+  const items: ListItem[] = [];
+  let previousDay: string | undefined;
   for (const take of takes) {
     const day = new Date(take.capturedAt).toLocaleDateString([], {
       weekday: "long",
       day: "numeric",
       month: "long",
     });
-    const list = days.get(day) ?? [];
-    list.push(take);
-    days.set(day, list);
-  }
-  const items: GridItem[] = [];
-  for (const [day, dayTakes] of days) {
-    items.push({ kind: "day", key: `day:${day}`, day });
-    for (let start = 0; start < dayTakes.length; start += columns) {
-      const row = dayTakes.slice(start, start + columns);
-      items.push({ kind: "row", key: `row:${row[0]!.takeId}`, takes: row });
-    }
+    if (day !== previousDay) items.push({ kind: "day", key: `day:${day}`, day });
+    previousDay = day;
+    items.push({ kind: "take", key: take.takeId, take });
   }
   return items;
 }
