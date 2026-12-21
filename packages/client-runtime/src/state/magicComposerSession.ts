@@ -1216,11 +1216,13 @@ export function magicComposerSessionDisplay(snapshot: MagicComposerSessionSnapsh
       ? snapshot.outcome.allowSendHere
       : (directives.allowSendHere ?? review?.allowSendHere);
   const disposition = directives.disposition ?? review?.disposition ?? (held ? "hold" : undefined);
+  const bypassSending = snapshot.status === "sending" && snapshot.outcome?._tag === "bypass";
   return {
     status: snapshot.status,
     label: snapshot.status,
     showStatus:
-      (snapshot.status !== "idle" &&
+      (!bypassSending &&
+        snapshot.status !== "idle" &&
         snapshot.status !== "accepted" &&
         snapshot.status !== "handed-off" &&
         snapshot.status !== "bypassed") ||

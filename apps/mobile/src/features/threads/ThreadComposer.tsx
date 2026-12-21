@@ -1722,16 +1722,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
               </View>
               <ScrollView className="max-h-80" nestedScrollEnabled>
-                <MagicComposerQuickConfig
-                  environmentId={props.environmentId}
-                  mc={magicComposerSettings}
-                  onOpenCanvas={() => {
-                    setMagicDetailsOverride(false);
-                    (navigation as { navigate: (name: string) => void }).navigate(
-                      "SettingsMagicComposer",
-                    );
-                  }}
-                />
+                {magicDetailsOverride === true ? (
+                  <MagicComposerQuickConfig
+                    environmentId={props.environmentId}
+                    mc={magicComposerSettings}
+                    onOpenCanvas={() => {
+                      setMagicDetailsOverride(false);
+                      (navigation as { navigate: (name: string) => void }).navigate(
+                        "SettingsMagicComposer",
+                      );
+                    }}
+                  />
+                ) : null}
                 <Text className="mb-2 text-xs text-foreground-muted">
                   {gt`Current status: ${magicDisplay.status}`}
                   {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined

@@ -1975,6 +1975,41 @@ describe("magicComposer session", () => {
     session.dispose();
   });
 
+  it("keeps showStatus false while a bypassed send is in flight", async () => {
+    const environmentId = EnvironmentId.make("session-env");
+    const projectId = ProjectId.make("session-project");
+    let showStatusDuringSend: boolean | undefined;
+    let session!: ReturnType<typeof createMagicComposerSession>;
+    session = createMagicComposerSession({
+      sendHere: async () => {
+        showStatusDuringSend = magicComposerSessionDisplay(session.getSnapshot()).showStatus;
+        return "accepted" as const;
+      },
+      transport: {
+        deliver: async () => {
+          throw new Error("delivery must not run");
+        },
+      },
+    });
+    await session.submit({
+      draftKey: "draft-bypass-sending",
+      revision: 1,
+      text: "Hello from disabled magic composer",
+      environmentId,
+      target: { kind: "new" as const, projectId },
+      settingsKey: "settings-1",
+      enabled: false,
+      canAssess: true,
+      source: "user" as const,
+      assess: async () => {
+        throw new Error("assessment must not run");
+      },
+    });
+    assert.strictEqual(showStatusDuringSend, false);
+    assert.strictEqual(magicComposerSessionDisplay(session.getSnapshot()).showStatus, false);
+    session.dispose();
+  });
+
   it("sets the undo guard before publishing and preserves the current text on undo", async () => {
     const environmentId = EnvironmentId.make("session-env");
     const projectId = ProjectId.make("session-project");
