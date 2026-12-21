@@ -1359,6 +1359,9 @@ function ThreadListRowView(props: ThreadRowData) {
       case "mcp":
         void Actions.openThreadMcp(thread);
         return;
+      case "skills":
+        void Actions.openThreadSkills(thread);
+        return;
       case "move-up":
         void Actions.moveThread(thread, "up");
         return;
@@ -2056,6 +2059,7 @@ function threadRowMenu(input: {
       ]
     : [];
   const mcp: RowMenuAction = { id: "mcp", title: m(msg("MCP servers")), image: "map" };
+  const skills: RowMenuAction = { id: "skills", title: m(msg("Skills")), image: "wrench" };
   const secondaryMeta: RowMenuAction[] = [
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -2166,7 +2170,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, mcp, ARCHIVE];
+  const trailingWithArchive = [...copy, ...autoSettle, mcp, skills, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {
@@ -2182,7 +2186,7 @@ function threadRowMenu(input: {
       ...shared,
       direct: [ARCHIVE, ...pin, ...quickTail],
       organize: [...organizeBase, ...reorder],
-      trailing: [...copy, mcp],
+      trailing: [...copy, mcp, skills],
     });
   }
   if (input.variant === "slim") {

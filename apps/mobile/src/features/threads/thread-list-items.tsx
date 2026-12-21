@@ -1348,6 +1348,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
   readonly onOpenThreadMcp?: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThreadSkills?: (thread: EnvironmentThreadShell) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
@@ -1401,6 +1402,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onUnpinThread,
     onSetThreadAutoSettle,
     onOpenThreadMcp,
+    onOpenThreadSkills,
     onMoveThread,
     onStartMultiSelect,
     onToggleMultiSelect,
@@ -1706,8 +1708,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const mcpMenuItems = useMemo<MenuAction[]>(
-    () => (onOpenThreadMcp ? [{ id: "mcp", title: gt`MCP servers`, image: "map" }] : []),
-    [gt, onOpenThreadMcp],
+    () => [
+      ...(onOpenThreadMcp ? [{ id: "mcp", title: gt`MCP servers`, image: "map" }] : []),
+      ...(onOpenThreadSkills ? [{ id: "skills", title: gt`Skills`, image: "wrench" }] : []),
+    ],
+    [gt, onOpenThreadMcp, onOpenThreadSkills],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
@@ -1958,6 +1963,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "mcp") onOpenThreadMcp?.(thread);
+      if (nativeEvent.event === "skills") onOpenThreadSkills?.(thread);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -2045,6 +2051,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleSnooze,
       handleSetAutoSettle,
       onOpenThreadMcp,
+      onOpenThreadSkills,
       thread,
       handleUnpin,
       handleUnsettle,

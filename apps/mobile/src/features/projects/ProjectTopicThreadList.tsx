@@ -517,6 +517,7 @@ export function ProjectTopicThreadList(props: {
         onUnpinThread={actions.unpinThread}
         onSetThreadAutoSettle={actions.setThreadAutoSettle}
         onOpenThreadMcp={actions.openThreadMcp}
+        onOpenThreadSkills={actions.openThreadSkills}
         onSwipeableWillOpen={(methods) => {
           if (openSwipeableRef.current !== methods) {
             openSwipeableRef.current?.close();

@@ -25,6 +25,7 @@ import {
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
+  WrenchIcon,
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
@@ -60,6 +61,7 @@ const ICONS: Record<string, LucideIcon> = {
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
+  wrench: WrenchIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.

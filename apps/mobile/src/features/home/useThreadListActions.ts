@@ -1,11 +1,16 @@
-import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
+import {
+  changeThreadMcpServer,
+  changeThreadSkill,
+  threadMcpRows,
+  threadSkillRows,
+} from "@t3tools/client-runtime/mcp-servers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type AgentToolsSkill } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -17,7 +22,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
@@ -286,6 +291,7 @@ export function useThreadListActions(): {
     enabled: boolean,
   ) => Promise<boolean>;
   readonly openThreadMcp: (thread: EnvironmentThreadShell) => void;
+  readonly openThreadSkills: (thread: EnvironmentThreadShell) => void;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -328,9 +334,6 @@ export function useThreadListActions(): {
     reportFailure: false,
   });
   const setOverrides = useAtomCommand(threadEnvironment.setToolOverrides, { reportFailure: false });
-  const setGortexMutation = useAtomCommand(threadEnvironment.setGortex, {
-    reportFailure: false,
-  });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -769,27 +772,22 @@ export function useThreadListActions(): {
           }
           void Dialog.choose(
             row.title,
-            row.choices.map(({ title: text, selected, change }) => ({
-              text: selected ? "✓ " + text : text,
+            row.choices.map(({ title: text, selected, disabled, change }) => ({
+              text: selected
+                ? "✓ " + text
+                : disabled
+                  ? text + " (" + m(msg("Not installed")) + ")"
+                  : text,
               onPress: async () => {
-                if (selected) return;
+                if (selected || disabled) return;
                 selectionHaptic();
-                const result =
-                  change.kind === "gortex"
-                    ? await setGortexMutation({
-                        environmentId,
-                        input: { threadId, enabled: change.enabled },
-                      })
-                    : await setOverrides({
-                        environmentId,
-                        input: {
-                          threadId,
-                          toolOverrides: changeThreadMcpServer(
-                            liveThread(thread).toolOverrides,
-                            change,
-                          ),
-                        },
-                      });
+                const result = await setOverrides({
+                  environmentId,
+                  input: {
+                    threadId,
+                    toolOverrides: changeThreadMcpServer(liveThread(thread).toolOverrides, change),
+                  },
+                });
                 if (result._tag === "Failure") {
                   const error = Cause.squash(result.cause);
                   Dialog.alert(
@@ -805,6 +803,91 @@ export function useThreadListActions(): {
         },
       })),
     );
+  };
+  const openThreadSkills = (input: EnvironmentThreadShell) => {
+    const thread = liveThread(input);
+    const title = m(msg("Skills"));
+    if (!checkThreadOperationPermission(m, thread, title)) return;
+    const { environmentId, id: threadId } = thread;
+    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+    if (!config) return;
+    if (!config.settings.skillsEnabled) {
+      Dialog.alert(title, m(msg("Skills are turned off in Settings.")));
+      return;
+    }
+    void (async () => {
+      const atom = serverEnvironment.toolsList({ environmentId, input: { threadId } });
+      const initial = appAtomRegistry.get(atom);
+      const skills =
+        initial._tag === "Success"
+          ? initial.value.skills
+          : await new Promise<ReadonlyArray<AgentToolsSkill> | null>((resolve) => {
+              let done = false;
+              let unmount = () => {};
+              let unsubscribe = () => {};
+              const finish = (value: ReadonlyArray<AgentToolsSkill> | null) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                unsubscribe();
+                unmount();
+                resolve(value);
+              };
+              const timer = setTimeout(() => finish(null), 4000);
+              unmount = appAtomRegistry.mount(atom);
+              unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+                if (next._tag === "Success") finish(next.value.skills);
+                else if (next._tag === "Failure") finish(null);
+              });
+              const current = appAtomRegistry.get(atom);
+              if (current._tag === "Success") finish(current.value.skills);
+              else if (current._tag === "Failure") finish(null);
+            });
+      if (!skills || skills.length === 0) {
+        Dialog.alert(title, m(msg("No skills available for this thread.")));
+        return;
+      }
+      const rows = threadSkillRows(config, liveThread(thread), skills, m);
+      void Dialog.choose(
+        title,
+        rows.map((row) => ({
+          text: row.title,
+          onPress: () => {
+            if (!row.choices.length) return;
+            void Dialog.choose(
+              row.title,
+              row.choices.map(({ title: text, selected, name, value }) => ({
+                text: selected ? "✓ " + text : text,
+                onPress: async () => {
+                  if (selected) return;
+                  selectionHaptic();
+                  const result = await setOverrides({
+                    environmentId,
+                    input: {
+                      threadId,
+                      toolOverrides: changeThreadSkill(
+                        liveThread(thread).toolOverrides,
+                        name,
+                        value,
+                      ),
+                    },
+                  });
+                  if (result._tag === "Failure") {
+                    const error = Cause.squash(result.cause);
+                    Dialog.alert(
+                      title,
+                      error instanceof Error
+                        ? (errorDisplayMessage(error, m) ?? error.message)
+                        : m(msg("An error occurred.")),
+                    );
+                  }
+                },
+              })),
+            );
+          },
+        })),
+      );
+    })();
   };
   const regenerateThreadTitle = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not regenerate title"))))
@@ -1839,6 +1922,7 @@ export function useThreadListActions(): {
       setThreadAutoSettle(liveThread(thread), enabled),
     ),
     openThreadMcp: useStableCallback(openThreadMcp),
+    openThreadSkills: useStableCallback(openThreadSkills),
     moveThread: useStableCallback(moveThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>
       renameThread(liveThread(thread)),

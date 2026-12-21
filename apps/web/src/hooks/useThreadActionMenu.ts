@@ -1,4 +1,9 @@
-import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
+import {
+  changeThreadMcpServer,
+  changeThreadSkill,
+  threadMcpRows,
+  threadSkillRows,
+} from "@t3tools/client-runtime/mcp-servers";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -18,6 +23,8 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  type AgentToolsSkill,
+  type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuItem,
@@ -45,6 +52,8 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -118,6 +127,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const readMcp = useThreadMcpMenu();
+  const skillsMenu = useThreadSkillsMenu();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -159,6 +169,7 @@ export function useThreadActionMenu(input: {
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const mcp = readMcp(threadRef);
+    const skills = skillsMenu.read(threadRef);
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -175,6 +186,7 @@ export function useThreadActionMenu(input: {
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         opensOnPage: thread.opensOnPage === true,
         mcpMenu: mcp?.item,
+        skillsMenu: skills?.item,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
@@ -208,6 +220,7 @@ export function useThreadActionMenu(input: {
         return;
       }
       if (action.startsWith("mcp:")) return mcp?.run(action);
+      if (action.startsWith("skills:")) return skills?.run(action);
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"
@@ -468,6 +481,7 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
+      await skillsMenu.load(threadRef);
       const menu = readMenu(shortcutLabel);
       if (!menu) {
         failureToast(
@@ -492,7 +506,6 @@ export function useThreadActionMenu(input: {
 
 export function useThreadMcpMenu() {
   const m = useMessages();
-  const setGortex = useOrchestrationCommand(threadEnvironment.setGortex, { reportFailure: false });
   const setOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
     reportFailure: false,
   });
@@ -509,8 +522,101 @@ export function useThreadMcpMenu() {
         id: `mcp:${i}` as const,
         label: title,
         disabled: choices.length === 0,
-        children: choices.map(({ title: label, selected }, j) => ({
+        children: choices.map(({ title: label, selected, disabled }, j) => ({
           id: `mcp:${i}:${j}` as const,
+          label,
+          checked: selected,
+          ...(disabled ? { disabled: true } : {}),
+        })),
+      })),
+    };
+    const run = async (action: ThreadActionMenuId) => {
+      const [, i, j] = action.split(":");
+      const choice = rows[Number(i)]?.choices[Number(j)];
+      const live = readThreadShell(ref);
+      if (!choice || choice.selected || choice.disabled || !live) return;
+      const { environmentId, threadId } = ref;
+      const result = await setOverrides({
+        environmentId,
+        input: {
+          threadId,
+          toolOverrides: changeThreadMcpServer(live.toolOverrides, choice.change),
+        },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+        failureToast(m(msg("MCP servers")), squashAtomCommandFailure(result), m);
+    };
+    return { item, run };
+  };
+}
+
+function readCachedThreadSkills(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): ReadonlyArray<AgentToolsSkill> | null {
+  const result = appAtomRegistry.get(
+    serverEnvironment.toolsList({ environmentId, input: { threadId } }),
+  );
+  return result._tag === "Success" ? result.value.skills : null;
+}
+
+async function fetchThreadSkills(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<ReadonlyArray<AgentToolsSkill> | null> {
+  const atom = serverEnvironment.toolsList({ environmentId, input: { threadId } });
+  const initial = appAtomRegistry.get(atom);
+  if (initial._tag === "Success") return initial.value.skills;
+  return await new Promise<ReadonlyArray<AgentToolsSkill> | null>((resolve) => {
+    let done = false;
+    let unmount = () => {};
+    let unsubscribe = () => {};
+    const finish = (value: ReadonlyArray<AgentToolsSkill> | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe();
+      unmount();
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), 3000);
+    unmount = appAtomRegistry.mount(atom);
+    unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+      if (next._tag === "Success") finish(next.value.skills);
+      else if (next._tag === "Failure") finish(null);
+    });
+    const current = appAtomRegistry.get(atom);
+    if (current._tag === "Success") finish(current.value.skills);
+    else if (current._tag === "Failure") finish(null);
+  });
+}
+
+export function useThreadSkillsMenu() {
+  const m = useMessages();
+  const setOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
+    reportFailure: false,
+  });
+  const read = (ref: ScopedThreadRef, loadedSkills?: ReadonlyArray<AgentToolsSkill> | null) => {
+    const thread = readThreadShell(ref);
+    const config = readThreadMcpConfig(ref.environmentId);
+    if (!thread || !config) return;
+    const skills =
+      loadedSkills === undefined
+        ? readCachedThreadSkills(ref.environmentId, ref.threadId)
+        : loadedSkills;
+    if (config.settings.skillsEnabled && (!skills || skills.length === 0)) return;
+    const rows = threadSkillRows(config, thread, skills ?? [], m);
+    if (!rows.length) return;
+    const item: ContextMenuItem<ThreadActionMenuId> = {
+      id: "skills",
+      label: m(msg("Skills")),
+      icon: "wrench",
+      children: rows.map(({ title, choices }, i) => ({
+        id: `skills:${i}` as const,
+        label: title,
+        disabled: choices.length === 0,
+        children: choices.map(({ title: label, selected }, j) => ({
+          id: `skills:${i}:${j}` as const,
           label,
           checked: selected,
         })),
@@ -521,18 +627,23 @@ export function useThreadMcpMenu() {
       const choice = rows[Number(i)]?.choices[Number(j)];
       const live = readThreadShell(ref);
       if (!choice || choice.selected || !live) return;
-      const { change } = choice;
       const { environmentId, threadId } = ref;
-      const result =
-        change.kind === "gortex"
-          ? await setGortex({ environmentId, input: { threadId, enabled: change.enabled } })
-          : await setOverrides({
-              environmentId,
-              input: { threadId, toolOverrides: changeThreadMcpServer(live.toolOverrides, change) },
-            });
+      const result = await setOverrides({
+        environmentId,
+        input: {
+          threadId,
+          toolOverrides: changeThreadSkill(live.toolOverrides, choice.name, choice.value),
+        },
+      });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
-        failureToast(m(msg("MCP servers")), squashAtomCommandFailure(result), m);
+        failureToast(m(msg("Skills")), squashAtomCommandFailure(result), m);
     };
     return { item, run };
   };
+  const load = async (ref: ScopedThreadRef) => {
+    const config = readThreadMcpConfig(ref.environmentId);
+    if (!config?.settings.skillsEnabled) return read(ref, []);
+    return read(ref, await fetchThreadSkills(ref.environmentId, ref.threadId));
+  };
+  return { read, load };
 }

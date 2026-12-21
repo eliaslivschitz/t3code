@@ -23,6 +23,9 @@ export type ThreadActionMenuId =
   | "mcp"
   | `mcp:${number}`
   | `mcp:${number}:${number}`
+  | "skills"
+  | `skills:${number}`
+  | `skills:${number}:${number}`
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -127,6 +130,7 @@ export interface ThreadActionMenuState {
   /** Opening the thread shows its page before the chat. */
   readonly opensOnPage?: boolean;
   readonly mcpMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
+  readonly skillsMenu?: ContextMenuItem<ThreadActionMenuId> | undefined;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -492,6 +496,7 @@ export function buildSidebarThreadMenuItems(
           ]
         : []),
       ...(state.mcpMenu ? [state.mcpMenu] : []),
+      ...(state.skillsMenu ? [state.skillsMenu] : []),
       ...submenuOrSingle(
         {
           id: "organize",
@@ -715,6 +720,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.mcpMenu ? [state.mcpMenu] : []),
+    ...(state.skillsMenu ? [state.skillsMenu] : []),
     {
       id: "copy-thread",
       label: resolve(msg("Copy link")),

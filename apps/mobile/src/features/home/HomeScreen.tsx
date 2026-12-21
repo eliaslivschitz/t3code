@@ -185,6 +185,7 @@ interface HomeScreenProps {
     enabled: boolean,
   ) => Promise<boolean>;
   readonly onOpenThreadMcp: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThreadSkills: (thread: EnvironmentThreadShell) => void;
   readonly onMoveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -464,6 +465,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleUnpinThread = props.onUnpinThread;
   const handleSetThreadAutoSettle = props.onSetThreadAutoSettle;
   const handleOpenThreadMcp = props.onOpenThreadMcp;
+  const handleOpenThreadSkills = props.onOpenThreadSkills;
   const handleRegenerateThreadTitle = props.onRegenerateThreadTitle;
   const handleRenameThread = props.onRenameThread;
   const handleDeleteThread = props.onDeleteThread;
@@ -861,6 +863,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
         onOpenThreadMcp={handleOpenThreadMcp}
+        onOpenThreadSkills={handleOpenThreadSkills}
         onMoveThread={handleMoveThread}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}

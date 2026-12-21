@@ -1,5 +1,6 @@
 import {
   mcpServerAvailabilityFields,
+  type AgentToolsSkill,
   type McpServerAvailabilityMode,
   McpServerName,
   type McpServerConfig,
@@ -734,19 +735,32 @@ export function buildProjectOpenWaSavePatch(
 export interface ThreadMcpChoice {
   readonly title: string;
   readonly selected: boolean;
-  readonly change:
-    | { readonly kind: "gortex"; readonly enabled: boolean }
-    | {
-        readonly kind: "server";
-        readonly name: McpServerName;
-        readonly value: McpServerThreadOverride | undefined;
-      };
+  readonly disabled?: boolean;
+  readonly change: {
+    readonly kind: "server";
+    readonly name: McpServerName;
+    readonly value: McpServerThreadOverride | undefined;
+  };
 }
 
 export interface ThreadMcpRow {
   readonly title: string;
   readonly choices: readonly ThreadMcpChoice[];
 }
+
+export interface ThreadSkillChoice {
+  readonly title: string;
+  readonly selected: boolean;
+  readonly name: string;
+  readonly value: boolean | undefined;
+}
+
+export interface ThreadSkillRow {
+  readonly title: string;
+  readonly choices: readonly ThreadSkillChoice[];
+}
+
+const GORTEX_SERVER_NAME = McpServerName.make("gortex");
 
 export function threadMcpRows(
   config: ServerConfig | undefined,
@@ -760,8 +774,8 @@ export function threadMcpRows(
   if (!config) return [];
   const labels = { always: m(msg("Always")), "on-demand": m(msg("On demand")), off: m(msg("Off")) };
   const servers = listScopedMcpServers(config.settings, thread.projectId);
+  const overrides = thread.toolOverrides?.mcpServers;
   const rows: ThreadMcpRow[] = servers.map(({ name, config: server }) => {
-    const overrides = thread.toolOverrides?.mcpServers;
     const value = overrides && Object.hasOwn(overrides, name) ? overrides[name] : undefined;
     const inherited = labels[resolveMcpServerAvailability(server)];
     const choices = ([undefined, true, "on-demand", false] as const).map(
@@ -777,21 +791,37 @@ export function threadMcpRows(
     return { title: name + " · " + choices.find((choice) => choice.selected)?.title, choices };
   });
   const capabilities = config.environment.capabilities;
-  if (
-    capabilities.threadGortex &&
-    (!servers.some(({ name }) => name === "gortex") || thread.gortexEnabled)
-  ) {
-    const enabled = thread.gortexEnabled === true;
+  const hasExplicitGortex = overrides !== undefined && Object.hasOwn(overrides, GORTEX_SERVER_NAME);
+  if (capabilities.threadGortex && !servers.some(({ name }) => name === GORTEX_SERVER_NAME)) {
+    const legacyOn = !hasExplicitGortex && thread.gortexEnabled === true;
+    const effectiveValue: McpServerThreadOverride | undefined = hasExplicitGortex
+      ? overrides[GORTEX_SERVER_NAME]
+      : legacyOn
+        ? true
+        : undefined;
     const available = capabilities.gortexAvailable === true;
-    const on = m(msg({ context: "gortex code map enabled" })`On`);
-    const status = enabled ? on : available ? labels.off : m(msg("Not installed"));
+    const defaultLabel =
+      m(msg("Default")) + " (" + (available ? labels.off : m(msg("Not installed"))) + ")";
+    const choices = ([undefined, true, "on-demand", false] as const).map(
+      (mode): ThreadMcpChoice => {
+        const disabled =
+          !available && (mode === true || mode === "on-demand") && effectiveValue !== mode;
+        const targetValue = mode === undefined && legacyOn ? false : mode;
+        return {
+          title:
+            mode === undefined
+              ? defaultLabel
+              : labels[mode === true ? "always" : mode === false ? "off" : mode],
+          selected: effectiveValue === mode,
+          ...(disabled ? { disabled: true } : {}),
+          change: { kind: "server", name: GORTEX_SERVER_NAME, value: targetValue },
+        };
+      },
+    );
+    const activeTitle = choices.find((choice) => choice.selected)?.title ?? defaultLabel;
     rows.unshift({
-      title: m(msg("Gortex code map")) + " · " + status,
-      choices: (available ? [false, true] : enabled ? [false] : []).map((next) => ({
-        title: next ? on : labels.off,
-        selected: enabled === next,
-        change: { kind: "gortex", enabled: next },
-      })),
+      title: m(msg("Gortex code map")) + " · " + activeTitle,
+      choices,
     });
   }
   return rows;
@@ -799,10 +829,64 @@ export function threadMcpRows(
 
 export function changeThreadMcpServer(
   current: ThreadToolOverrides | undefined,
-  change: Extract<ThreadMcpChoice["change"], { kind: "server" }>,
+  change: ThreadMcpChoice["change"],
 ): ThreadToolOverrides {
   const mcpServers = { ...current?.mcpServers };
   if (change.value === undefined) delete mcpServers[change.name];
   else mcpServers[change.name] = change.value;
   return { ...current, mcpServers };
+}
+
+export function threadSkillRows(
+  config: ServerConfig | undefined,
+  thread: {
+    readonly projectId: ProjectId;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+  },
+  skills: ReadonlyArray<Pick<AgentToolsSkill, "name" | "settingsEnabled" | "enabled">>,
+  m: M = mSource,
+): ThreadSkillRow[] {
+  if (!config) return [];
+  if (!config.settings.skillsEnabled) {
+    return [{ title: m(msg("Skills are turned off in Settings")), choices: [] }];
+  }
+  const overrides = thread.toolOverrides?.skills;
+  const onLabel = m(msg({ context: "thread skill enabled" })`On`);
+  const offLabel = m(msg({ context: "thread skill disabled" })`Off`);
+  return [...skills]
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map((skill) => {
+      const matchKey = overrides
+        ? Object.keys(overrides).find((key) => key.toLowerCase() === skill.name.toLowerCase())
+        : undefined;
+      const value = matchKey === undefined ? undefined : overrides?.[matchKey];
+      const inherited = skill.settingsEnabled ? onLabel : offLabel;
+      const choices: ThreadSkillChoice[] = ([undefined, true, false] as const).map((mode) => ({
+        title:
+          mode === undefined
+            ? m(msg("Default")) + " (" + inherited + ")"
+            : mode
+              ? onLabel
+              : offLabel,
+        selected: value === mode,
+        name: skill.name,
+        value: mode,
+      }));
+      const selected = choices.find((choice) => choice.selected)?.title ?? choices[0]!.title;
+      return { title: skill.name + " · " + selected, choices };
+    });
+}
+
+export function changeThreadSkill(
+  current: ThreadToolOverrides | undefined,
+  name: string,
+  value: boolean | undefined,
+): ThreadToolOverrides {
+  const skills: Record<string, boolean> = {};
+  const lowered = name.toLowerCase();
+  for (const [key, entry] of Object.entries(current?.skills ?? {})) {
+    if (key.toLowerCase() !== lowered) skills[key] = entry;
+  }
+  if (value !== undefined) skills[name] = value;
+  return { ...current, skills };
 }

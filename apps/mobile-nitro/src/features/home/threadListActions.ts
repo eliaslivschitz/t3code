@@ -1,4 +1,9 @@
-import { threadMcpRows, changeThreadMcpServer } from "@t3tools/client-runtime/mcp-servers";
+import {
+  changeThreadMcpServer,
+  changeThreadSkill,
+  threadMcpRows,
+  threadSkillRows,
+} from "@t3tools/client-runtime/mcp-servers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -13,7 +18,7 @@ import {
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type AgentToolsSkill } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
@@ -22,7 +27,11 @@ import { m } from "../../i18n/messages.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+} from "../../state/server.ts";
 import {
   connectedEnvironmentIdsAtom,
   environmentServerConfigsAtom,
@@ -672,32 +681,106 @@ export async function openThreadMcp(input: Thread) {
     row.choices[
       await chooseOption(
         row.title,
+        row.choices.map(({ title, selected, disabled }) => ({
+          title: disabled ? title + " (" + m(msg("Not installed")) + ")" : title,
+          selected,
+        })),
+      )
+    ];
+  if (!choice || choice.selected || choice.disabled) return;
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setToolOverrides,
+    {
+      environmentId,
+      input: {
+        threadId,
+        toolOverrides: changeThreadMcpServer(liveThread(thread).toolOverrides, choice.change),
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure")
+    alert(title, failureText(result.cause, m(msg("An error occurred."))));
+}
+
+export async function openThreadSkills(input: Thread) {
+  const thread = liveThread(input);
+  const title = m(msg("Skills"));
+  if (!checkPermission(thread, title)) return;
+  const { environmentId, id: threadId } = thread;
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  if (!config) return;
+  if (!config.settings.skillsEnabled) {
+    alert(title, m(msg("Skills are turned off in Settings.")));
+    return;
+  }
+  const atom = serverEnvironment.toolsList({ environmentId, input: { threadId } });
+  const initial = appAtomRegistry.get(atom);
+  const skills =
+    initial._tag === "Success"
+      ? initial.value.skills
+      : await new Promise<ReadonlyArray<AgentToolsSkill> | null>((resolve) => {
+          let done = false;
+          let unmount = () => {};
+          let unsubscribe = () => {};
+          const finish = (value: ReadonlyArray<AgentToolsSkill> | null) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            unsubscribe();
+            unmount();
+            resolve(value);
+          };
+          const timer = setTimeout(() => finish(null), 4000);
+          unmount = appAtomRegistry.mount(atom);
+          unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+            if (next._tag === "Success") finish(next.value.skills);
+            else if (next._tag === "Failure") finish(null);
+          });
+          const current = appAtomRegistry.get(atom);
+          if (current._tag === "Success") finish(current.value.skills);
+          else if (current._tag === "Failure") finish(null);
+        });
+  if (!skills || skills.length === 0) {
+    alert(title, m(msg("No skills available for this thread.")));
+    return;
+  }
+  const rows = threadSkillRows(config, liveThread(thread), skills, m);
+  const row =
+    rows[
+      await chooseOption(
+        title,
+        rows.map(({ title }) => ({ title, selected: false })),
+      )
+    ];
+  if (!row || !row.choices.length) return;
+  const choice =
+    row.choices[
+      await chooseOption(
+        row.title,
         row.choices.map(({ title, selected }) => ({ title, selected })),
       )
     ];
   if (!choice || choice.selected) return;
   impactHaptic();
-  const { change } = choice;
-  const result =
-    change.kind === "gortex"
-      ? await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.setGortex,
-          { environmentId, input: { threadId, enabled: change.enabled } },
-          { reportFailure: false },
-        )
-      : await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.setToolOverrides,
-          {
-            environmentId,
-            input: {
-              threadId,
-              toolOverrides: changeThreadMcpServer(liveThread(thread).toolOverrides, change),
-            },
-          },
-          { reportFailure: false },
-        );
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setToolOverrides,
+    {
+      environmentId,
+      input: {
+        threadId,
+        toolOverrides: changeThreadSkill(
+          liveThread(thread).toolOverrides,
+          choice.name,
+          choice.value,
+        ),
+      },
+    },
+    { reportFailure: false },
+  );
   if (result._tag === "Failure")
     alert(title, failureText(result.cause, m(msg("An error occurred."))));
 }

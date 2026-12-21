@@ -1,4 +1,4 @@
-import { useThreadMcpMenu } from "../hooks/useThreadActionMenu";
+import { useThreadMcpMenu, useThreadSkillsMenu } from "../hooks/useThreadActionMenu";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -1055,6 +1055,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     deleteThread,
   } = useThreadActions();
   const readMcp = useThreadMcpMenu();
+  const skillsMenu = useThreadSkillsMenu();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -3374,12 +3375,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const mcp = readMcp(threadRef);
+        const skills = await skillsMenu.load(threadRef);
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
               {
                 mcpMenu: mcp?.item,
+                skillsMenu: skills?.item,
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,
@@ -3434,6 +3437,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
           return;
         if (clicked.value.startsWith("mcp:")) return mcp?.run(clicked.value);
+        if (clicked.value.startsWith("skills:")) return skills?.run(clicked.value);
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

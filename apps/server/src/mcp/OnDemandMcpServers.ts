@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,6 +34,12 @@ import {
   expandEnvironmentReferences,
 } from "./mcpEnvironmentReferences.ts";
 import * as McpServerOAuth from "./McpServerOAuth.ts";
+import {
+  buildGortexMcpServer,
+  findGortexExecutable,
+  GORTEX_MCP_SERVER_NAME,
+  prepareGortex,
+} from "./gortex.ts";
 import { resolveEffectiveMcpServers } from "./resolveAgentTools.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
@@ -277,6 +284,7 @@ export const makeLayer = (
     OnDemandMcpServers,
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
       const mcpServerOAuth = yield* Effect.serviceOption(McpServerOAuth.McpServerOAuth);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const serviceScope = yield* Effect.scope;
@@ -385,6 +393,7 @@ export const makeLayer = (
           readonly settingsOverview?: boolean;
           readonly projectId: ProjectId | null;
           readonly threadOverrides?: ThreadToolOverrides | undefined;
+          readonly cwd?: string | undefined;
         }) {
           const settings = yield* serverSettings.getSettings.pipe(
             Effect.mapError((cause) =>
@@ -401,6 +410,33 @@ export const makeLayer = (
           );
           const target = catalog.find((entry) => entry.name === input.server);
           if (target === undefined) {
+            const gortexMode = input.threadOverrides?.mcpServers?.[GORTEX_MCP_SERVER_NAME];
+            if (
+              input.server === GORTEX_MCP_SERVER_NAME &&
+              gortexMode === "on-demand" &&
+              Option.isSome(fileSystem)
+            ) {
+              const executable = yield* findGortexExecutable().pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+              );
+              if (executable !== undefined) {
+                if (input.cwd && Option.isSome(spawner)) {
+                  yield* prepareGortex(executable, input.cwd, serviceScope).pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Could not prepare on-demand Gortex", {
+                        cwd: input.cwd,
+                        cause,
+                      }),
+                    ),
+                  );
+                }
+                return {
+                  resolved: buildGortexMcpServer(executable),
+                  definedBy: "settings" as const,
+                };
+              }
+            }
             return yield* failMcp(
               "invalid_request",
               `No MCP server named "${input.server}" is configured for this thread. Call t3_mcp_servers_list to see available servers.`,
@@ -625,36 +661,66 @@ export const makeLayer = (
           input.projectId,
           input.threadOverrides,
         );
-        const filtered = catalog
-          .filter((entry) =>
+        const gortexMode = input.threadOverrides?.mcpServers?.[GORTEX_MCP_SERVER_NAME];
+        const syntheticGortex: OnDemandMcpServerSummary[] = [];
+        if (
+          !catalog.some((entry) => entry.name === GORTEX_MCP_SERVER_NAME) &&
+          (gortexMode === "on-demand" || gortexMode === true) &&
+          Option.isSome(fileSystem)
+        ) {
+          const executable = yield* findGortexExecutable().pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+          );
+          if (executable !== undefined) {
+            syntheticGortex.push({
+              name: GORTEX_MCP_SERVER_NAME,
+              availability: gortexMode === true ? "always" : "on-demand",
+              definedBy: "settings",
+              transport: "stdio",
+              authStatus: "not_applicable",
+              hasCustomOAuth: false,
+            });
+          }
+        }
+        const filtered = [
+          ...catalog
+            .filter((entry) =>
+              query.length === 0
+                ? true
+                : entry.name.toLowerCase().includes(query) ||
+                  entry.availability.includes(query) ||
+                  entry.transport.type.includes(query),
+            )
+            .map((entry): OnDemandMcpServerSummary => {
+              const oauth = statusByName.get(entry.name);
+              let authStatus: OnDemandMcpAuthStatus;
+              if (entry.transport.type === "stdio") {
+                authStatus = "not_applicable";
+              } else if (oauth?.needsReauth === true) {
+                authStatus = "needs_reauth";
+              } else if (oauth?.connected === true || hasExplicitAuthHeader(entry.transport)) {
+                authStatus = "connected";
+              } else {
+                authStatus = "not_connected";
+              }
+              return {
+                name: entry.name,
+                availability: entry.availability,
+                definedBy: entry.definedBy,
+                transport: entry.transport.type,
+                authStatus,
+                hasCustomOAuth:
+                  entry.transport.type === "http" && entry.transport.oauth !== undefined,
+              };
+            }),
+          ...syntheticGortex.filter((entry) =>
             query.length === 0
               ? true
               : entry.name.toLowerCase().includes(query) ||
                 entry.availability.includes(query) ||
-                entry.transport.type.includes(query),
-          )
-          .map((entry): OnDemandMcpServerSummary => {
-            const oauth = statusByName.get(entry.name);
-            let authStatus: OnDemandMcpAuthStatus;
-            if (entry.transport.type === "stdio") {
-              authStatus = "not_applicable";
-            } else if (oauth?.needsReauth === true) {
-              authStatus = "needs_reauth";
-            } else if (oauth?.connected === true || hasExplicitAuthHeader(entry.transport)) {
-              authStatus = "connected";
-            } else {
-              authStatus = "not_connected";
-            }
-            return {
-              name: entry.name,
-              availability: entry.availability,
-              definedBy: entry.definedBy,
-              transport: entry.transport.type,
-              authStatus,
-              hasCustomOAuth:
-                entry.transport.type === "http" && entry.transport.oauth !== undefined,
-            };
-          });
+                entry.transport.includes(query),
+          ),
+        ].toSorted((left, right) => left.name.localeCompare(right.name));
 
         const start = Math.max(0, input.cursor ?? 0);
         const page = filtered.slice(start, start + SERVERS_PAGE_SIZE);
@@ -669,6 +735,7 @@ export const makeLayer = (
           server: input.server,
           projectId: input.projectId,
           threadOverrides: input.threadOverrides,
+          cwd: input.cwd,
         });
         return yield* withPooledEntry(
           {
@@ -753,6 +820,7 @@ export const makeLayer = (
           server: input.server,
           projectId: input.projectId,
           threadOverrides: input.threadOverrides,
+          cwd: input.cwd,
         });
         return yield* withPooledEntry(
           {

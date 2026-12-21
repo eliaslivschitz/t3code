@@ -206,6 +206,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     unpinThread,
     setThreadAutoSettle,
     openThreadMcp,
+    openThreadSkills,
     moveThread,
     renameThread,
     regenerateThreadTitle,
@@ -689,6 +690,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
             onOpenThreadMcp={openThreadMcp}
+            onOpenThreadSkills={openThreadSkills}
             onMoveThread={moveThread}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
