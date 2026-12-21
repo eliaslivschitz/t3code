@@ -151,3 +151,30 @@ function isBoundary(originalText: string, offset: number): boolean {
     (before === 0x0d && after === 0x0a)
   );
 }
+
+export const MAGIC_COMPOSER_DESTINATION_KINDS = [
+  "here",
+  "thread",
+  "sideChat",
+  "fork",
+  "new",
+] as const;
+
+export type MagicComposerDestinationKind = (typeof MAGIC_COMPOSER_DESTINATION_KINDS)[number];
+export type MagicComposerStageKind = "engine" | "agent";
+
+export const MAGIC_COMPOSER_PIPELINE_PRESETS = [
+  { id: "basic", stages: ["engine"] as const },
+  { id: "engine-agent", stages: ["engine", "agent"] as const },
+  { id: "agent-engine", stages: ["agent", "engine"] as const },
+  { id: "loop-verify", stages: ["engine", "agent", "engine"] as const },
+] as const;
+
+export type MagicComposerPipelinePresetId = (typeof MAGIC_COMPOSER_PIPELINE_PRESETS)[number]["id"];
+
+export function isSameMagicPipeline(
+  left: ReadonlyArray<MagicComposerStageKind>,
+  right: ReadonlyArray<MagicComposerStageKind>,
+): boolean {
+  return left.length === right.length && left.every((stage, index) => stage === right[index]);
+}

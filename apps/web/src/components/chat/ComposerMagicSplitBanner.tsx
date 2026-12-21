@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/magic-composer-session";
 import { mSource, msg, plural, part, useGT } from "gt-react";
 import { CircleCheckIcon, CircleHelpIcon, SplitIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
@@ -78,6 +79,8 @@ export function RouteTaskList({
         return gt`To "${{ title: destination.title }}"`;
       case "fork":
         return gt`Fork of this thread`;
+      case "sideChat":
+        return gt`Side chat of this thread`;
       case "new":
         return gt`New thread in ${{ project: projectTitle(destination.projectId) }}`;
     }
@@ -121,11 +124,13 @@ function RouteOptionSummary({
           ? "here"
           : destinationId === "fork"
             ? "fork"
-            : destinationId.startsWith("new:")
-              ? "new"
-              : destinationId.startsWith("thread:")
-                ? "thread"
-                : "other";
+            : destinationId === "sideChat"
+              ? "sideChat"
+              : destinationId.startsWith("new:")
+                ? "new"
+                : destinationId.startsWith("thread:")
+                  ? "thread"
+                  : "other";
       destinationCounts.set(kind, (destinationCounts.get(kind) ?? 0) + 1);
     }
     for (const selection of summary.modelOptions) {
@@ -148,7 +153,9 @@ function RouteOptionSummary({
               ? "new threads"
               : kind === "fork"
                 ? "forks"
-                : "other destinations",
+                : kind === "sideChat"
+                  ? "side chats"
+                  : "other destinations",
       ),
     );
   return (
@@ -191,6 +198,12 @@ function TaskDestinationLabel({
       return (
         <>
           {resolve(msg("Fork in"))} {projectTitle(task.destination.projectId)}
+        </>
+      );
+    case "sideChat":
+      return (
+        <>
+          {resolve(msg("Side chat in"))} {projectTitle(task.destination.projectId)}
         </>
       );
     case "new":
@@ -451,6 +464,7 @@ export function magicComposerStatusBannerItem(
     readonly onRetryNotSent: () => void;
     readonly showActions?: boolean;
   },
+  quickConfig?: ReactNode,
 ): ComposerBannerStackItem {
   const display = magicComposerSessionDisplay(snapshot);
   const detachedDelivery = snapshot.detachedDelivery;
@@ -550,8 +564,9 @@ export function magicComposerStatusBannerItem(
       ? { description: <span className="break-words">{display.reason}</span> }
       : {}),
     children: detailsOpen ? (
-      <ComposerBanner.Scroll className="max-h-[min(15rem,28dvh)]">
+      <ComposerBanner.Scroll className="max-h-[min(22rem,42dvh)]">
         <div className="space-y-2 text-xs">
+          {quickConfig}
           <ul className="space-y-0.5">{events}</ul>
           {assessment ? (
             <div className="space-y-1">

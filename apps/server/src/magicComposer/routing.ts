@@ -224,16 +224,19 @@ const destinationAllowed = (ctx: RouteContext, tag: MagicComposerDestination["_t
 
 function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestination> {
   const options = new Map<string, MagicComposerDestination>();
+  const canBranchFromCurrent =
+    ctx.currentThread !== null &&
+    ctx.allowFork !== false &&
+    (ctx.availableNewProjectIds === undefined ||
+      ctx.availableNewProjectIds.has(ctx.currentProjectId));
   if (ctx.currentThread !== null && destinationAllowed(ctx, "here")) {
     options.set("here", { _tag: "here" });
-    if (
-      destinationAllowed(ctx, "fork") &&
-      ctx.allowFork !== false &&
-      (ctx.availableNewProjectIds === undefined ||
-        ctx.availableNewProjectIds.has(ctx.currentProjectId))
-    ) {
+    if (destinationAllowed(ctx, "fork") && canBranchFromCurrent) {
       options.set("fork", { _tag: "fork", projectId: ctx.currentProjectId });
     }
+  }
+  if (destinationAllowed(ctx, "sideChat") && canBranchFromCurrent) {
+    options.set("sideChat", { _tag: "sideChat", projectId: ctx.currentProjectId });
   }
   for (const project of ctx.projects) {
     if (!destinationAllowed(ctx, "new")) break;
@@ -280,6 +283,8 @@ function describeDestination(
       return `Current thread "${ctx.currentThread?.title ?? ""}".`;
     case "fork":
       return `Fork of the current thread in ${projectTitle(destination.projectId)}.`;
+    case "sideChat":
+      return `Side chat of the current thread in ${projectTitle(destination.projectId)}. Use for a quick side question or focused tangent that does not need a full new thread.`;
     case "new":
       return `New thread in ${projectTitle(destination.projectId)}.`;
     case "thread":
@@ -406,7 +411,10 @@ export function buildRoutePlan(
     if (
       ctx.includeWorkspaceChoice === true &&
       [...destinations.values()].some(
-        (destination) => destination._tag === "new" || destination._tag === "fork",
+        (destination) =>
+          destination._tag === "new" ||
+          destination._tag === "fork" ||
+          destination._tag === "sideChat",
       )
     ) {
       questions[`workspace_${index}`] = {
@@ -444,7 +452,8 @@ export function readRouteAnswers(
     if (destination === undefined) return null;
     const taskConfidence = answer?.type === "choice" ? answer.confidence : 1;
     confidence = Math.min(confidence, taskConfidence);
-    const startsThread = destination._tag === "new" || destination._tag === "fork";
+    const startsThread =
+      destination._tag === "new" || destination._tag === "fork" || destination._tag === "sideChat";
     const workspaceKey = `workspace_${index}`;
     const workspaceQuestion = plan.request.questions[workspaceKey];
     const workspaceAnswer = decision?.answers[workspaceKey];
@@ -556,17 +565,19 @@ const publicBaseLabel = (key: string): string =>
     ? "Here"
     : key === "fork"
       ? "Fork"
-      : key === "local"
-        ? "Local"
-        : key === "worktree"
-          ? "Worktree"
-          : key.startsWith("new:")
-            ? "New thread"
-            : key.startsWith("thread:")
-              ? "Existing thread"
-              : key.startsWith("m")
-                ? "Model"
-                : "Choice";
+      : key === "sideChat"
+        ? "Side chat"
+        : key === "local"
+          ? "Local"
+          : key === "worktree"
+            ? "Worktree"
+            : key.startsWith("new:")
+              ? "New thread"
+              : key.startsWith("thread:")
+                ? "Existing thread"
+                : key.startsWith("m")
+                  ? "Model"
+                  : "Choice";
 
 const uniqueLabels = (keys: ReadonlyArray<string>): Map<string, string> => {
   const used = new Map<string, number>();

@@ -41,6 +41,8 @@ export function MagicRouteCard(props: {
           : gt`To existing thread`;
       case "fork":
         return gt`Fork of this thread`;
+      case "sideChat":
+        return gt`Side chat of this thread`;
       case "new": {
         const project =
           projects.find((candidate) => candidate.id === destination.projectId)?.title ??

@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
@@ -138,6 +139,8 @@ function makeTestLayer(options: {
   readonly agent?: MagicComposerAgent["Service"];
   readonly recalls?: { count: number };
   readonly capture?: { dispatched: string[]; beads: Array<Record<string, unknown>> };
+  readonly historyFiles?: Map<string, string>;
+  readonly historyStateDir?: string;
 }) {
   const sent: Array<{ commandId: string; threadId: string; messageId: string; text: string }> = [];
   const settingsLayer = ServerSettings.layerTest({
@@ -297,10 +300,33 @@ function makeTestLayer(options: {
         markHttpListening: Effect.void,
         enqueueCommand: <A, E>(effect: Effect.Effect<A, E>) => effect,
       } as unknown as ServerRuntimeStartup.ServerRuntimeStartup["Service"]),
+      Path.layer,
       Layer.succeed(FileSystem.FileSystem, {
         exists: () => Effect.succeed(false),
+        makeDirectory: () => Effect.void,
+        readFileString: (filePath: string) => {
+          const hit = options.historyFiles?.get(filePath.replaceAll("\\", "/"));
+          return hit === undefined ? Effect.fail("ENOENT") : Effect.succeed(hit);
+        },
+        writeFileString: (filePath: string, content: string) =>
+          Effect.sync(() => {
+            options.historyFiles?.set(filePath.replaceAll("\\", "/"), content);
+          }),
+        rename: (oldPath: string, newPath: string) =>
+          Effect.sync(() => {
+            if (options.historyFiles === undefined) return;
+            const from = oldPath.replaceAll("\\", "/");
+            const to = newPath.replaceAll("\\", "/");
+            const value = options.historyFiles.get(from);
+            if (value !== undefined) {
+              options.historyFiles.set(to, value);
+              options.historyFiles.delete(from);
+            }
+          }),
       } as unknown as FileSystem.FileSystem),
-      Layer.succeed(ServerConfig.ServerConfig, {} as ServerConfig.ServerConfig["Service"]),
+      Layer.succeed(ServerConfig.ServerConfig, {
+        stateDir: options.historyStateDir ?? "",
+      } as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(DocumentText.DocumentText, {
         ensure: () => Effect.undefined,
       }),
@@ -1150,6 +1176,7 @@ describe("MagicComposer.assess", () => {
         "here",
         `new:${CLINIC}`,
         `new:${T3}`,
+        "sideChat",
         `thread:${T3_THREAD}`,
       ]);
       assert.ok(requests[0]?.state?.includes("Composer drafts"));
@@ -1929,6 +1956,57 @@ it.effect("follows onNoDecision and skips memory when useMemory is false", () =>
       }),
     ),
   );
+});
+
+describe("history persistence", () => {
+  it.effect("persists redacted history entries across service restarts", () => {
+    const historyFiles = new Map<string, string>();
+    const historyStateDir = "/virtual-magic-state";
+    const historyPath = `${historyStateDir}/magic-composer-history.json`;
+    const secretPrompt = "PRIVATE_HISTORY_PROMPT_DO_NOT_PERSIST";
+    return Effect.gen(function* () {
+      const first = yield* Effect.gen(function* () {
+        const composer = yield* MagicComposer.MagicComposer;
+        yield* composer.assess({
+          text: secretPrompt,
+          target: { kind: "new", projectId: CLINIC },
+          intent: {
+            actionId: "history-persist-1",
+            revision: 0,
+            environmentId: ENV,
+            source: "user",
+          },
+        });
+        return yield* composer.history({});
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            answer: choose({ destination_0: `new:${T3}`, model_0: "m1" }, 0.9),
+            historyFiles,
+            historyStateDir,
+          }),
+        ),
+      );
+      assert.strictEqual(first.entries.length, 1);
+      const saved = historyFiles.get(historyPath);
+      assert.isDefined(saved);
+      assert.notInclude(saved!, secretPrompt);
+
+      const second = yield* Effect.gen(function* () {
+        const composer = yield* MagicComposer.MagicComposer;
+        return yield* composer.history({});
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            answer: choose({ destination_0: `new:${T3}`, model_0: "m1" }, 0.9),
+            historyFiles,
+            historyStateDir,
+          }),
+        ),
+      );
+      assert.deepStrictEqual(second.entries, first.entries);
+    });
+  });
 });
 
 describe("backtest", () => {

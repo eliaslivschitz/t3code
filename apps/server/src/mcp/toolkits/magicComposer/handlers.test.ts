@@ -374,9 +374,21 @@ it.effect("lets a subagent consult without delivering or asking for approval", (
                   return Effect.succeed({
                     outcome: "propose",
                     disposition: "review",
+                    reason: "ambiguous_target",
+                    confidence: 0.72,
                     segments: [],
                     tasks: [task],
                     rulesRevision: "rules-consult",
+                    decisions: [
+                      {
+                        stage: "route",
+                        participant: "engine",
+                        engine: "gemini",
+                        latencyMs: 12,
+                        questionCount: 1,
+                        optionCount: 2,
+                      },
+                    ],
                     latencyMs: 1,
                   });
                 },
@@ -393,7 +405,30 @@ it.effect("lets a subagent consult without delivering or asking for approval", (
     expect(result.at(-1)?.result).toMatchObject({
       status: "consulted",
       rulesRevision: "rules-consult",
-      tasks: [{ id: task.id, targetKind: "thread", targetId: siblingId, status: "proposed" }],
+      disposition: "review",
+      reason: "ambiguous_target",
+      confidence: 0.72,
+      decisions: [
+        {
+          stage: "route",
+          participant: "engine",
+          engine: "gemini",
+          latencyMs: 12,
+          questionCount: 1,
+          optionCount: 2,
+        },
+      ],
+      tasks: [
+        {
+          id: task.id,
+          targetKind: "thread",
+          targetId: siblingId,
+          status: "proposed",
+          confidence: task.confidence,
+          relation: task.relation,
+          modelSelection: task.modelSelection,
+        },
+      ],
     });
     expect(assessments).toMatchObject([{ dryRun: true }]);
     expect(delivered).toBe(false);

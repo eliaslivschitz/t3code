@@ -11,8 +11,12 @@ import {
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  MAGIC_COMPOSER_DESTINATION_KINDS,
+  type MagicComposerDestinationKind,
+} from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, Trash2Icon } from "lucide-react";
+import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useProjects } from "../../state/entities";
@@ -23,6 +27,7 @@ import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-fi
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { MagicComposerPipelineCanvas } from "./MagicComposerPipelineCanvas";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -33,8 +38,7 @@ const AUTO_EFFORT = "__auto__";
 const UNSET = "__unset__";
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 const MAX_UNDO_SECONDS = Math.floor(2_147_483_647 / 1000);
-const DESTINATION_KINDS = ["here", "thread", "new", "fork"] as const;
-const DEFAULT_PIPELINE = ["engine"] as const;
+const DESTINATION_KINDS = MAGIC_COMPOSER_DESTINATION_KINDS;
 
 function rotationKey(entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">): string {
   return `${entry.instanceId}:${entry.model}`;
@@ -52,21 +56,6 @@ function modelLabel(
 function triStateValue(value: boolean | null | undefined): string {
   if (value === undefined || value === null) return UNSET;
   return value ? "on" : "off";
-}
-
-function stageRows(stages: ReadonlyArray<"engine" | "agent">) {
-  const seen = new Map<string, number>();
-  const rows: Array<{
-    readonly stage: "engine" | "agent";
-    readonly key: string;
-    readonly index: number;
-  }> = [];
-  for (const stage of stages) {
-    const count = (seen.get(stage) ?? 0) + 1;
-    seen.set(stage, count);
-    rows.push({ stage, key: `${stage}#${count}`, index: rows.length });
-  }
-  return rows;
 }
 
 function SystemProjectsSection({
@@ -254,7 +243,7 @@ function ModelRotationSection({
         serverScoped
         settingKeys={["magicComposer"]}
         {...searchableSetting("magic-composer-efforts")}
-        description={gt`Effort levels Magic Composer may pick. Ultra and ultracode cost far more, so they start off.`}
+        description={gt`Effort levels Magic Composer may pick. Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.`}
       />
       <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 pb-3">
         {MAGIC_COMPOSER_EFFORT_LEVELS.map((level) => (
@@ -300,38 +289,19 @@ function RulesPipelineSection({
       })),
     );
   const pipelineUnset = mc.pipeline === undefined;
-  const stages = mc.pipeline ?? DEFAULT_PIPELINE;
   const agentSelection = mc.agentModelSelection ?? null;
   const agentKey = agentSelection ? rotationKey(agentSelection) : UNSET;
   const allowed = mc.allowedDestinations;
   const undoSeconds = mc.undoMs === undefined ? null : mc.undoMs / 1000;
 
-  const persistPipeline = (next: ReadonlyArray<"engine" | "agent">) => {
-    if (next.length === 0) {
-      updateMc({ pipeline: null });
-      return;
-    }
-    updateMc({ pipeline: [...next] });
-  };
-
-  const moveStage = (index: number, delta: number) => {
-    const nextIndex = index + delta;
-    if (nextIndex < 0 || nextIndex >= stages.length) return;
-    const next = [...stages];
-    const current = next[index];
-    const swap = next[nextIndex];
-    if (current === undefined || swap === undefined) return;
-    next[index] = swap;
-    next[nextIndex] = current;
-    persistPipeline(next);
-  };
-
-  const destinationLabel = (kind: (typeof DESTINATION_KINDS)[number]) => {
+  const destinationLabel = (kind: MagicComposerDestinationKind) => {
     switch (kind) {
       case "here":
         return gt`This thread`;
       case "thread":
         return gt`Existing thread`;
+      case "sideChat":
+        return gt`Side chat`;
       case "new":
         return gt`New thread`;
       case "fork":
@@ -390,76 +360,7 @@ function RulesPipelineSection({
           )
         }
       />
-      <div className="space-y-2 px-4 pb-3">
-        {pipelineUnset ? (
-          <p className="text-sm text-muted-foreground">{gt`Default: Decision Engine`}</p>
-        ) : null}
-        <ul className="space-y-1.5">
-          {stageRows(stages).map((row) => (
-            <li key={row.key} className="flex items-center justify-between gap-2">
-              <span className="text-sm">
-                {row.index + 1}. {row.stage === "engine" ? gt`Decision Engine` : gt`Fast agent`}
-                {pipelineUnset ? (
-                  <>
-                    {" · "}
-                    {gt`default`}
-                  </>
-                ) : null}
-              </span>
-              {pipelineUnset ? null : (
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Move stage up`}
-                    disabled={row.index === 0}
-                    onClick={() => moveStage(row.index, -1)}
-                  >
-                    <ChevronUpIcon className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Move stage down`}
-                    disabled={row.index === stages.length - 1}
-                    onClick={() => moveStage(row.index, 1)}
-                  >
-                    <ChevronDownIcon className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Remove stage`}
-                    onClick={() => persistPipeline(stages.filter((_, i) => i !== row.index))}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        <div className="flex flex-wrap gap-1.5">
-          <Button
-            size="xs"
-            variant="secondary"
-            onClick={() =>
-              persistPipeline([...(pipelineUnset ? DEFAULT_PIPELINE : stages), "engine"])
-            }
-          >
-            {gt`Add Decision Engine`}
-          </Button>
-          <Button
-            size="xs"
-            variant="secondary"
-            onClick={() =>
-              persistPipeline([...(pipelineUnset ? DEFAULT_PIPELINE : stages), "agent"])
-            }
-          >
-            {gt`Add Fast agent`}
-          </Button>
-        </div>
-      </div>
+      <MagicComposerPipelineCanvas mc={mc} providers={providers} updateMc={updateMc} />
 
       <SettingsRow
         serverScoped

@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS,
+  MagicComposerAssessResult,
   MagicComposerComposeInput,
   MagicComposerComposeResult,
   MagicComposerPreparedActionRef,
@@ -82,11 +83,42 @@ const composeResult = (
   status: ComposeStatus,
   tasks: ReadonlyArray<ComposeTask> = [],
   rulesRevision?: string,
+  details?: Pick<MagicComposerComposeResult, "disposition" | "reason" | "confidence" | "decisions">,
 ) => ({
   status,
   tasks,
   ...(rulesRevision === undefined ? {} : { rulesRevision }),
+  ...(details?.disposition === undefined ? {} : { disposition: details.disposition }),
+  ...(details?.reason === undefined ? {} : { reason: details.reason }),
+  ...(details?.confidence === undefined ? {} : { confidence: details.confidence }),
+  ...(details?.decisions === undefined ? {} : { decisions: details.decisions }),
 });
+
+const consultDetails = (assessment: MagicComposerAssessResult) => ({
+  ...(assessment.disposition === undefined ? {} : { disposition: assessment.disposition }),
+  ...(assessment.reason === undefined ? {} : { reason: assessment.reason.slice(0, 128) }),
+  ...(assessment.confidence === undefined ? {} : { confidence: assessment.confidence }),
+  ...(assessment.decisions === undefined ? {} : { decisions: assessment.decisions }),
+});
+
+const consultTasks = (
+  targets: ReadonlyArray<ApprovalTargetType>,
+  tasks: ReadonlyArray<MagicComposerRouteTask>,
+): ReadonlyArray<ComposeTask> => {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  return targets.map((target) => {
+    const task = byId.get(target.taskId);
+    return {
+      id: target.taskId,
+      targetKind: target.targetKind,
+      targetId: target.targetId,
+      status: "proposed" as const,
+      ...(task?.confidence === undefined ? {} : { confidence: task.confidence }),
+      ...(task?.relation === undefined ? {} : { relation: task.relation }),
+      ...(task?.modelSelection === undefined ? {} : { modelSelection: task.modelSelection }),
+    };
+  });
+};
 
 const shownApprovalClient = Effect.fn("MagicComposer.shownApprovalClient")(function* (
   providerInstanceId: ProviderInstanceId,
@@ -401,15 +433,17 @@ const consult = Effect.fn("MagicComposer.consult")(function* (input: MagicCompos
     )
     .pipe(Effect.catchTags({ MagicComposerOperationError: () => Effect.undefined }));
   if (assessment === undefined) return composeResult("not_sent");
+  const details = consultDetails(assessment);
   if (assessment.disposition === "hold") {
-    return composeResult("not_sent", [], assessment.rulesRevision);
+    return composeResult("not_sent", [], assessment.rulesRevision, details);
   }
   const tasks = assessment.tasks;
   if (tasks !== undefined && tasks.length > 0) {
     return composeResult(
       "consulted",
-      publicTasks(targetsFor(tasks, caller), new Map(), "proposed"),
+      consultTasks(targetsFor(tasks, caller), tasks),
       assessment.rulesRevision,
+      details,
     );
   }
   if (assessment.outcome === "send") {
@@ -417,9 +451,10 @@ const consult = Effect.fn("MagicComposer.consult")(function* (input: MagicCompos
       assessment.reason === "stays_here" ? "continue_here" : "consulted",
       [],
       assessment.rulesRevision,
+      details,
     );
   }
-  return composeResult("not_sent", [], assessment.rulesRevision);
+  return composeResult("not_sent", [], assessment.rulesRevision, details);
 });
 
 const compose = Effect.fn("MagicComposer.compose")(function* (input: MagicComposerComposeInput) {

@@ -2,6 +2,7 @@ import {
   DECISION_ENGINE_LIMITS,
   DecisionEngineError,
   MAGIC_COMPOSER_HISTORY_MAX_ENTRIES,
+  MagicComposerHistoryEntry,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   type MagicComposerBacktestInput,
@@ -13,7 +14,6 @@ import {
   type MagicComposerDeliverInput,
   type MagicComposerDeliverResult,
   type MagicComposerDraftFill,
-  type MagicComposerHistoryEntry,
   type MagicComposerHistoryInput,
   type MagicComposerHistoryResult,
   MagicComposerOperationError,
@@ -49,14 +49,18 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
 import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
+import * as ServerConfig from "../config.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -189,6 +193,11 @@ export class MagicComposer extends Context.Service<
   }
 >()("t3/magicComposer/MagicComposer") {}
 
+const HISTORY_FILENAME = "magic-composer-history.json";
+const HistoryFileJson = Schema.fromJsonString(Schema.Array(MagicComposerHistoryEntry));
+const decodeHistoryFile = Schema.decodeUnknownOption(HistoryFileJson);
+const encodeHistoryFile = Schema.encodeSync(HistoryFileJson);
+
 const make = Effect.fn("MagicComposer.make")(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -201,14 +210,61 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const providedAgent = yield* Effect.serviceOption(MagicComposerAgent);
   const textGenerators = yield* Effect.serviceOption(TextGenerators.TextGenerators);
   const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathService = yield* Effect.serviceOption(Path.Path);
+  const historyStorage =
+    Option.isSome(serverConfig) &&
+    serverConfig.value.stateDir.length > 0 &&
+    Option.isSome(fileSystem) &&
+    Option.isSome(pathService)
+      ? {
+          fs: fileSystem.value,
+          dir: serverConfig.value.stateDir,
+          filePath: pathService.value.join(serverConfig.value.stateDir, HISTORY_FILENAME),
+          tmpPath: pathService.value.join(serverConfig.value.stateDir, `${HISTORY_FILENAME}.tmp`),
+          writeLock: Semaphore.makeUnsafe(1),
+        }
+      : null;
+  const initialHistory =
+    historyStorage === null
+      ? []
+      : yield* historyStorage.fs.readFileString(historyStorage.filePath).pipe(
+          Effect.map((raw) =>
+            Option.getOrElse(decodeHistoryFile(raw), () => []).slice(
+              0,
+              MAGIC_COMPOSER_HISTORY_MAX_ENTRIES,
+            ),
+          ),
+          Effect.orElseSucceed(() => []),
+        );
+  const persistHistory = (entries: ReadonlyArray<MagicComposerHistoryEntry>) =>
+    historyStorage === null
+      ? Effect.void
+      : historyStorage.writeLock.withPermits(1)(
+          historyStorage.fs.makeDirectory(historyStorage.dir, { recursive: true }).pipe(
+            Effect.andThen(
+              historyStorage.fs.writeFileString(historyStorage.tmpPath, encodeHistoryFile(entries)),
+            ),
+            Effect.andThen(
+              historyStorage.fs.rename(historyStorage.tmpPath, historyStorage.filePath),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("MagicComposer: failed to persist history", cause),
+            ),
+          ),
+        );
   const agentRunner = Option.match(providedAgent, {
     onNone: () => makeDefaultAgentRunner({ textGenerators, textGeneration }),
     onSome: (agent) => agent,
   });
   const delivery = yield* MagicComposerDelivery.makeDelivery;
   const candidates = yield* MagicComposerCandidates.makeCandidates();
-  const historyEntries = yield* Ref.make<ReadonlyArray<MagicComposerHistoryEntry>>([]);
-  let historySequence = 0;
+  const historyEntries = yield* Ref.make<ReadonlyArray<MagicComposerHistoryEntry>>(initialHistory);
+  let historySequence = initialHistory.reduce((max, entry) => {
+    const suffix = Number.parseInt(entry.id.slice(entry.id.lastIndexOf("-") + 1), 10);
+    return Number.isFinite(suffix) && suffix > max ? suffix : max;
+  }, 0);
   const recordHistory = (
     input: MagicComposerAssessInput,
     result: MagicComposerAssessResult,
@@ -249,9 +305,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           })),
           ...(result.decisions !== undefined ? { decisions: result.decisions } : {}),
         };
-        return Ref.update(historyEntries, (entries) =>
+        return Ref.updateAndGet(historyEntries, (entries) =>
           [entry, ...entries].slice(0, MAGIC_COMPOSER_HISTORY_MAX_ENTRIES),
-        );
+        ).pipe(Effect.flatMap(persistHistory));
       }),
     );
   };
@@ -636,7 +692,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         explicitSelection === undefined
           ? params.rawTasks
           : params.rawTasks.map((task) =>
-              task.destination._tag === "new" || task.destination._tag === "fork"
+              task.destination._tag === "new" ||
+              task.destination._tag === "fork" ||
+              task.destination._tag === "sideChat"
                 ? { ...task, modelSelection: explicitSelection }
                 : task,
             );
@@ -647,7 +705,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       if (versioned) {
         for (const task of routedTasks) {
           if (
-            (task.destination._tag !== "new" && task.destination._tag !== "fork") ||
+            (task.destination._tag !== "new" &&
+              task.destination._tag !== "fork" &&
+              task.destination._tag !== "sideChat") ||
             task.modelSelection === undefined
           ) {
             continue;
@@ -674,7 +734,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         versioned &&
         routedTasks.some(
           (task) =>
-            (task.destination._tag === "new" || task.destination._tag === "fork") &&
+            (task.destination._tag === "new" ||
+              task.destination._tag === "fork" ||
+              task.destination._tag === "sideChat") &&
             task.modelSelection === undefined,
         )
       ) {
@@ -1167,7 +1229,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     let modelConfidence = 1;
     if (versioned && explicitSelection === undefined && routeDecision !== undefined) {
       for (const [index, task] of routed.tasks.entries()) {
-        if (task.destination._tag !== "new" && task.destination._tag !== "fork") continue;
+        if (
+          task.destination._tag !== "new" &&
+          task.destination._tag !== "fork" &&
+          task.destination._tag !== "sideChat"
+        )
+          continue;
         if (routeContext.execOptions.length < 2) continue;
         const answer = routeDecision.answers[`model_${index}`];
         modelConfidence = Math.min(

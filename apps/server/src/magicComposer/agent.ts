@@ -158,17 +158,19 @@ const publicLabel = (key: string, used: Map<string, number>): string => {
       ? "Here"
       : key === "fork"
         ? "Fork"
-        : key === "local"
-          ? "Local"
-          : key === "worktree"
-            ? "Worktree"
-            : key.startsWith("new:")
-              ? "New thread"
-              : key.startsWith("thread:")
-                ? "Existing thread"
-                : key.startsWith("m")
-                  ? "Model"
-                  : "Choice";
+        : key === "sideChat"
+          ? "Side chat"
+          : key === "local"
+            ? "Local"
+            : key === "worktree"
+              ? "Worktree"
+              : key.startsWith("new:")
+                ? "New thread"
+                : key.startsWith("thread:")
+                  ? "Existing thread"
+                  : key.startsWith("m")
+                    ? "Model"
+                    : "Choice";
   const count = (used.get(base) ?? 0) + 1;
   used.set(base, count);
   return count === 1 ? base : `${base} ${count}`;
@@ -196,7 +198,13 @@ const workspaceStrategyFor = (
   mode: "local" | "worktree" | undefined,
   destination: MagicComposerDestination,
 ): MagicComposerRouteTask["workspaceStrategy"] => {
-  if (destination._tag !== "new" && destination._tag !== "fork") return undefined;
+  if (
+    destination._tag !== "new" &&
+    destination._tag !== "fork" &&
+    destination._tag !== "sideChat"
+  ) {
+    return undefined;
+  }
   if (mode === "worktree") return { type: "worktree", baseRef: "HEAD" };
   if (mode === "local") return { type: "root" };
   return undefined;
@@ -238,7 +246,8 @@ const interpretTasks = (
     const destination = destinationByKey.get(raw.destinationKey)?.destination;
     if (destination === undefined)
       return invalid("The composer agent chose an unknown destination.");
-    const startsThread = destination._tag === "new" || destination._tag === "fork";
+    const startsThread =
+      destination._tag === "new" || destination._tag === "fork" || destination._tag === "sideChat";
     const modelIndex = raw.modelKey === undefined ? undefined : modelKeyIndex(raw.modelKey);
     if (raw.modelKey !== undefined && modelIndex === undefined) {
       return invalid("The composer agent chose an unknown model.");
@@ -358,9 +367,11 @@ const buildPrompt = (input: MagicComposerAgentStageInput): string => {
               ? " destination=here"
               : routed.destination._tag === "fork"
                 ? " destination=fork"
-                : routed.destination._tag === "thread"
-                  ? ` destination=thread:${routed.destination.threadId}`
-                  : ` destination=new:${routed.destination.projectId}`;
+                : routed.destination._tag === "sideChat"
+                  ? " destination=sideChat"
+                  : routed.destination._tag === "thread"
+                    ? ` destination=thread:${routed.destination.threadId}`
+                    : ` destination=new:${routed.destination.projectId}`;
         const modelText =
           routed.modelSelection === undefined
             ? ""

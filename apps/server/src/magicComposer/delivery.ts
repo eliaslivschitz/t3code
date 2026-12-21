@@ -295,6 +295,7 @@ const destinationThread = (
     case "thread":
       return { threadId: task.destination.threadId, projectId: task.destination.projectId };
     case "fork":
+    case "sideChat":
       return input.target.kind === "existing"
         ? { sourceThreadId: input.target.threadId, projectId: task.destination.projectId }
         : { projectId: task.destination.projectId };
@@ -434,8 +435,9 @@ export const makeDelivery = Effect.gen(function* () {
       }
       return input.caller._tag === "agent" ? yield* validateAgentSource(input.caller) : undefined;
     }
-    if (destination._tag === "fork") {
-      if (input.sourceThreadId === undefined || input.forkRunId === undefined) {
+    if (destination._tag === "fork" || destination._tag === "sideChat") {
+      const isSideChat = destination._tag === "sideChat";
+      if (input.sourceThreadId === undefined || (!isSideChat && input.forkRunId === undefined)) {
         return "target_unavailable";
       }
       const source = yield* readShell(input.sourceThreadId);
@@ -447,12 +449,14 @@ export const makeDelivery = Effect.gen(function* () {
       ) {
         return "target_unavailable";
       }
-      const runRecords = yield* threads
-        .getThreadRecords(input.sourceThreadId, ["runs"], { runIds: [input.forkRunId] })
-        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      const run = runRecords.runs.find(({ id }) => id === input.forkRunId);
-      if (run?.status !== "completed" || run.checkpointId === null) {
-        return "target_unavailable";
+      if (input.forkRunId !== undefined) {
+        const runRecords = yield* threads
+          .getThreadRecords(input.sourceThreadId, ["runs"], { runIds: [input.forkRunId] })
+          .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+        const run = runRecords.runs.find(({ id }) => id === input.forkRunId);
+        if (run?.status !== "completed" || run.checkpointId === null) {
+          return "target_unavailable";
+        }
       }
     }
     if (input.projectId === undefined) return "target_unavailable";
@@ -520,13 +524,19 @@ export const makeDelivery = Effect.gen(function* () {
         return uncertainDelivery;
       }
       const shell = yield* readShell(receipt.threadId);
+      const isSideChat = input.task.destination._tag === "sideChat";
+      const validSource =
+        isSideChat && input.forkRunId === undefined
+          ? shell?.lineage.sideChat === true &&
+            shell.lineage.parentThreadId === input.sourceThreadId
+          : shell?.forkedFrom?.type === "run" &&
+            shell.forkedFrom.threadId === input.sourceThreadId &&
+            shell.forkedFrom.runId === input.forkRunId;
       return shell === null ||
         shell.deletedAt !== null ||
         shell.archivedAt !== null ||
         shell.projectId !== input.projectId ||
-        shell.forkedFrom?.type !== "run" ||
-        shell.forkedFrom.threadId !== input.sourceThreadId ||
-        shell.forkedFrom.runId !== input.forkRunId
+        !validSource
         ? uncertainDelivery
         : { status: "accepted", threadId: receipt.threadId, replayed: true };
     }
@@ -582,7 +592,7 @@ export const makeDelivery = Effect.gen(function* () {
           text: input.text,
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
-          ...(input.task.destination._tag === "fork"
+          ...(input.task.destination._tag === "fork" || input.task.destination._tag === "sideChat"
             ? { modelSelection: input.task.modelSelection }
             : input.task.destination._tag === "here" &&
                 (input.task.modelSelection ?? input.intentModelSelection) !== undefined
@@ -598,11 +608,12 @@ export const makeDelivery = Effect.gen(function* () {
   const forkTask = Effect.fn("MagicComposerDelivery.forkTask")(function* (
     input: DeliveryTaskInput,
   ): Effect.fn.Return<DeliveryAttempt> {
+    const isSideChat = input.task.destination._tag === "sideChat";
     if (
       input.sourceThreadId === undefined ||
       input.targetThreadId === undefined ||
       input.forkCommandId === undefined ||
-      input.forkRunId === undefined
+      (!isSideChat && input.forkRunId === undefined)
     ) {
       return { status: "refused", reason: "target_unavailable" };
     }
@@ -616,7 +627,11 @@ export const makeDelivery = Effect.gen(function* () {
           commandId: input.forkCommandId,
           sourceThreadId: input.sourceThreadId,
           targetThreadId: input.targetThreadId,
-          sourcePoint: { type: "run", runId: input.forkRunId },
+          sourcePoint:
+            input.forkRunId === undefined
+              ? { type: "latest_stable" }
+              : { type: "run", runId: input.forkRunId },
+          ...(isSideChat ? { sideChat: true } : {}),
           title: input.task.title,
         },
         { managesProviders: input.caller.managesProviders },
@@ -854,7 +869,8 @@ export const makeDelivery = Effect.gen(function* () {
         caller._tag === "agent" ? "mcp" : (intent.creationSource ?? caller.creationSource);
       const forkRunIds = new Map<string, RunId>();
       for (const { task } of materialized) {
-        if (task.destination._tag !== "fork") continue;
+        if (task.destination._tag !== "fork" && task.destination._tag !== "sideChat") continue;
+        const isSideChat = task.destination._tag === "sideChat";
         const forkSourceId = destinationThread(task, input, sourceShell?.projectId).sourceThreadId;
         if (forkSourceId === undefined) {
           return yield* operationError("A fork source is required before delivery.");
@@ -867,6 +883,7 @@ export const makeDelivery = Effect.gen(function* () {
           .filter((run) => run.status === "completed" && run.checkpointId !== null)
           .toSorted((left, right) => right.ordinal - left.ordinal)[0];
         if (latestStableRun === undefined) {
+          if (isSideChat) continue;
           return yield* operationError("The fork source has no completed checkpointed run.");
         }
         forkRunIds.set(task.id, latestStableRun.id);
@@ -881,10 +898,10 @@ export const makeDelivery = Effect.gen(function* () {
         ]);
         const prefix = caller._tag === "agent" ? "mcp:" : "";
         const commandId = CommandId.make(`${prefix}${stableUuid(`${seed}:message-command:0`)}`);
-        const forkCommandId =
-          task.destination._tag === "fork"
-            ? CommandId.make(`${prefix}${stableUuid(`${seed}:fork-command:0`)}`)
-            : undefined;
+        const isBranch = task.destination._tag === "fork" || task.destination._tag === "sideChat";
+        const forkCommandId = isBranch
+          ? CommandId.make(`${prefix}${stableUuid(`${seed}:fork-command:0`)}`)
+          : undefined;
         const forkRunId = forkRunIds.get(task.id);
         return {
           task: { ...task, environmentId: task.environmentId ?? environmentId },
@@ -896,7 +913,7 @@ export const makeDelivery = Effect.gen(function* () {
           agent: caller._tag === "agent",
           attempt: 0,
           messageId: MessageId.make(stableUuid(`${seed}:message-id`)),
-          ...(task.destination._tag === "fork"
+          ...(isBranch
             ? { targetThreadId: ThreadId.make(stableUuid(`${seed}:fork-thread`)) }
             : destination.threadId === undefined
               ? {}
@@ -1441,7 +1458,7 @@ export const makeDelivery = Effect.gen(function* () {
     if (task.task.destination._tag === "new") {
       return yield* finishPrepared(task, caller, plan, "launch-started", launchNew(input));
     }
-    if (task.task.destination._tag === "fork") {
+    if (task.task.destination._tag === "fork" || task.task.destination._tag === "sideChat") {
       if (task.phase !== "fork-accepted" && task.phase !== "message-started") {
         task.phase = "fork-started";
         task.status = "uncertain";
@@ -1503,6 +1520,7 @@ export const makeDelivery = Effect.gen(function* () {
         caller._tag === "user" &&
         (destination === "new" ||
           destination === "fork" ||
+          destination === "sideChat" ||
           destination === "thread" ||
           destination === "here");
       if (recordTasks !== true && !legacy) return;

@@ -39,7 +39,7 @@ import { magicComposerEnvironment } from "../../state/magicComposer.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 
 const AUTO_CONFIDENCE_OPTIONS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] as const;
-const DESTINATION_KINDS = ["here", "thread", "new", "fork"] as const;
+const DESTINATION_KINDS = ["here", "thread", "sideChat", "fork", "new"] as const;
 const UNDO_MS_OPTIONS = [null, 0, 3000, 6000, 10000, 15000, 30000] as const;
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -529,14 +529,34 @@ function MagicComposerEnvironmentSettings(props: {
           </View>
         ))}
         <GroupedRow
+          title={m(msg("Preset: Basic (Engine)"))}
+          disabled={!canWrite}
+          onPress={() => save({ pipeline: ["engine"] })}
+        />
+        <GroupedRow
+          title={m(msg("Preset: Engine → Agent"))}
+          disabled={!canWrite}
+          onPress={() => save({ pipeline: ["engine", "agent"] })}
+        />
+        <GroupedRow
+          title={m(msg("Preset: Agent → Engine"))}
+          disabled={!canWrite}
+          onPress={() => save({ pipeline: ["agent", "engine"] })}
+        />
+        <GroupedRow
+          title={m(msg("Preset: Verify loop"))}
+          disabled={!canWrite}
+          onPress={() => save({ pipeline: ["engine", "agent", "engine"] })}
+        />
+        <GroupedRow
           title={m(msg("Add engine stage"))}
           disabled={!canWrite}
-          onPress={() => save({ pipeline: [...(pipeline ?? []), "engine"] })}
+          onPress={() => save({ pipeline: [...(pipeline ?? ["engine"]), "engine"] })}
         />
         <GroupedRow
           title={m(msg("Add agent stage"))}
           disabled={!canWrite}
-          onPress={() => save({ pipeline: [...(pipeline ?? []), "agent"] })}
+          onPress={() => save({ pipeline: [...(pipeline ?? ["engine"]), "agent"] })}
         />
         <GroupedRow
           title={m(msg("Reset pipeline"))}

@@ -12,6 +12,7 @@ import {
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { MAGIC_COMPOSER_DESTINATION_KINDS } from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -25,9 +26,10 @@ import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { MagicComposerPipelineCanvas } from "./MagicComposerPipelineCanvas";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
-const DESTINATION_KINDS = ["here", "thread", "new", "fork"] as const;
+const DESTINATION_KINDS = MAGIC_COMPOSER_DESTINATION_KINDS;
 const UNDO_MS_OPTIONS = [0, 3_000, 6_000, 10_000, 15_000, 30_000] as const;
 
 const rotationKey = (entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">) =>
@@ -68,12 +70,6 @@ function RotationNote(props: {
       className="min-h-12 rounded-xl border border-border-subtle bg-screen px-3 py-2 text-xs text-foreground"
     />
   );
-}
-
-function nextPipelineKey(stages: ReadonlyArray<"engine" | "agent">, index: number): string {
-  const stage = stages[index];
-  const occurrence = stages.slice(0, index + 1).filter((item) => item === stage).length;
-  return `${stage ?? "stage"}:${occurrence}`;
 }
 
 function triStateDetail(
@@ -135,28 +131,11 @@ export function MagicComposerRoutingSections(props: {
     );
   const replaceEntry = (index: number, next: MagicComposerRotationEntry) =>
     save({ modelRotation: mc.modelRotation.map((entry, i) => (i === index ? next : entry)) });
-  const pipeline = mc.pipeline;
   const allowed = mc.allowedDestinations;
   const agentSelection = mc.agentModelSelection;
   const unset = gt`Unset`;
   const onLabel = gt`On`;
   const offLabel = gt`Off`;
-  const savePipeline = (next: ReadonlyArray<"engine" | "agent">) => {
-    if (next.length === 0) save({ pipeline: null });
-    else save({ pipeline: next });
-  };
-  const moveStage = (index: number, delta: number) => {
-    if (pipeline === undefined) return;
-    const target = index + delta;
-    if (target < 0 || target >= pipeline.length) return;
-    const next = [...pipeline];
-    const current = next[index];
-    const swap = next[target];
-    if (current === undefined || swap === undefined) return;
-    next[index] = swap;
-    next[target] = current;
-    save({ pipeline: next });
-  };
 
   return (
     <>
@@ -173,61 +152,11 @@ export function MagicComposerRoutingSections(props: {
         title={gt`Flexible rules`}
         footer={gt`Leave a rule unset to keep the Decision Engine default. Empty allowed destinations block every route.`}
       >
-        <View className="gap-1 px-4 py-3">
-          <Text className="text-sm text-foreground">{gt`Pipeline`}</Text>
-          <Text className="text-xs text-foreground-muted">
-            {pipeline === undefined
-              ? gt`Default (Decision Engine)`
-              : pipeline.map((stage) => (stage === "agent" ? gt`Agent` : gt`Engine`)).join(" → ")}
-          </Text>
-        </View>
-        {(pipeline ?? []).map((stage, index) => {
-          const rowKey = nextPipelineKey(pipeline ?? [], index);
-          return (
-            <View key={rowKey} className="gap-1.5 px-4 py-2">
-              <Text className="text-sm text-foreground">
-                {`${index + 1}. ${stage === "agent" ? gt`Agent` : gt`Engine`}`}
-              </Text>
-              <View className="flex-row flex-wrap items-center gap-2">
-                <Button
-                  size="compact"
-                  tone="text"
-                  label={gt`Move up`}
-                  disabled={disabled || index === 0}
-                  onPress={() => moveStage(index, -1)}
-                />
-                <Button
-                  size="compact"
-                  tone="text"
-                  label={gt`Move down`}
-                  disabled={disabled || pipeline === undefined || index === pipeline.length - 1}
-                  onPress={() => moveStage(index, 1)}
-                />
-                <Button
-                  size="compact"
-                  tone="text"
-                  label={gt`Remove`}
-                  disabled={disabled}
-                  onPress={() => savePipeline((pipeline ?? []).filter((_, i) => i !== index))}
-                />
-              </View>
-            </View>
-          );
-        })}
-        <ListRow
-          label={gt`Add engine stage`}
+        <MagicComposerPipelineCanvas
+          mc={mc}
+          providers={providers}
           disabled={disabled}
-          onPress={() => save({ pipeline: [...(pipeline ?? []), "engine"] })}
-        />
-        <ListRow
-          label={gt`Add agent stage`}
-          disabled={disabled}
-          onPress={() => save({ pipeline: [...(pipeline ?? []), "agent"] })}
-        />
-        <ListRow
-          label={gt`Reset pipeline to default`}
-          disabled={disabled || pipeline === undefined}
-          onPress={() => save({ pipeline: null })}
+          save={save}
         />
         <ListRow
           label={gt`Fast agent model`}
@@ -256,9 +185,11 @@ export function MagicComposerRoutingSections(props: {
                 ? gt`Allow staying here`
                 : kind === "thread"
                   ? gt`Allow existing threads`
-                  : kind === "new"
-                    ? gt`Allow new threads`
-                    : gt`Allow forks`
+                  : kind === "sideChat"
+                    ? gt`Allow side chats`
+                    : kind === "new"
+                      ? gt`Allow new threads`
+                      : gt`Allow forks`
             }
             value={allowed === undefined || allowed.includes(kind)}
             disabled={disabled}
@@ -402,7 +333,7 @@ export function MagicComposerRoutingSections(props: {
 
       <SettingsSection
         title={gt`Allowed effort levels`}
-        footer={gt`Ultra and ultracode cost far more, so they start off.`}
+        footer={gt`Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.`}
       >
         {MAGIC_COMPOSER_EFFORT_LEVELS.map((level) => (
           <SettingsSwitchRow

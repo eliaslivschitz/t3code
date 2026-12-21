@@ -92,6 +92,7 @@ import {
   magicComposerRouteBannerItem,
   magicComposerStatusBannerItem,
 } from "./chat/ComposerMagicSplitBanner";
+import { MagicComposerQuickConfig } from "./chat/MagicComposerQuickConfig";
 import { useMagicComposerGate } from "./chat/useMagicComposerGate";
 import { MAGIC_ROUTE_UNDO_MS } from "@t3tools/client-runtime/state/magic-composer";
 import { magicComposerRemainingDraft } from "@t3tools/client-runtime/state/magic-composer-session";
@@ -4038,6 +4039,7 @@ export default function ChatView(props: ChatViewProps) {
                     onRetryNotSent: magicComposerGate.retryDelivery,
                     showActions: false,
                   },
+                  <MagicComposerQuickConfig environmentId={environmentId} />,
                 ),
               ]
             : []),
@@ -4071,6 +4073,9 @@ export default function ChatView(props: ChatViewProps) {
                   onRetrySendHere: magicComposerGate.retrySendHere,
                   onRetryNotSent: magicComposerGate.retryDelivery,
                 },
+                showComposerDetails ? (
+                  <MagicComposerQuickConfig environmentId={environmentId} />
+                ) : undefined,
               ),
             ];
   const allComposerBannerItems =

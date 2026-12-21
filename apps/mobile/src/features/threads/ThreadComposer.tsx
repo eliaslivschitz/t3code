@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { MagicComposerQuickConfig } from "./MagicComposerQuickConfig";
 import { MagicRouteCard } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -1720,7 +1721,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPress={() => setMagicDetailsOverride(false)}
                 />
               </View>
-              <ScrollView className="max-h-56" nestedScrollEnabled>
+              <ScrollView className="max-h-80" nestedScrollEnabled>
+                <MagicComposerQuickConfig
+                  environmentId={props.environmentId}
+                  mc={magicComposerSettings}
+                  onOpenCanvas={() => {
+                    setMagicDetailsOverride(false);
+                    (navigation as { navigate: (name: string) => void }).navigate(
+                      "SettingsMagicComposer",
+                    );
+                  }}
+                />
                 <Text className="mb-2 text-xs text-foreground-muted">
                   {gt`Current status: ${magicDisplay.status}`}
                   {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
@@ -1801,7 +1812,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                               : gt`To existing thread`
                             : destination._tag === "fork"
                               ? gt`Fork of this thread`
-                              : gt`New thread`;
+                              : destination._tag === "sideChat"
+                                ? gt`Side chat of this thread`
+                                : gt`New thread`;
                       return (
                         <View key={task.id} className="gap-0.5">
                           <Text className="text-xs text-foreground-muted">

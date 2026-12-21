@@ -27,7 +27,7 @@ const MAGIC_COMPOSER_MAX_UNDO_MS = 2_147_483_647;
 export const MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS = 128;
 export const MAGIC_COMPOSER_STAGE_MAX_CHARS = 64;
 
-/** `ultra` and `ultracode` are run modes that cost far more than a reasoning level, so they are opt-in. */
+/** High-cost autonomous run modes are opt-in and start off in `DEFAULT_MAGIC_COMPOSER_EFFORTS`. */
 export const MAGIC_COMPOSER_EFFORT_LEVELS = [
   "none",
   "low",
@@ -37,6 +37,8 @@ export const MAGIC_COMPOSER_EFFORT_LEVELS = [
   "max",
   "ultra",
   "ultracode",
+  "ultrathink",
+  "persistent",
 ] as const;
 const DEFAULT_MAGIC_COMPOSER_EFFORTS: ReadonlyArray<string> = [
   "none",
@@ -60,8 +62,8 @@ const Confidence = Schema.Finite.check(
 );
 const MagicComposerParticipant = Schema.Literals(["agent", "engine"]);
 const MagicComposerPipeline = Schema.Array(MagicComposerParticipant).check(Schema.isMinLength(1));
-const MagicComposerDestinationKind = Schema.Literals(["here", "thread", "new", "fork"]);
-const AllowedDestinations = Schema.Array(MagicComposerDestinationKind).check(Schema.isMaxLength(4));
+const MagicComposerDestinationKind = Schema.Literals(["here", "thread", "new", "fork", "sideChat"]);
+const AllowedDestinations = Schema.Array(MagicComposerDestinationKind).check(Schema.isMaxLength(5));
 const UndoMs = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAGIC_COMPOSER_MAX_UNDO_MS }),
 );
@@ -319,11 +321,12 @@ export const MagicComposerSegment = Schema.Struct({
 });
 export type MagicComposerSegment = typeof MagicComposerSegment.Type;
 
-/** Where one task of a prompt goes. `fork` branches from the thread the prompt was written in. */
+/** Where one task of a prompt goes. `fork` and `sideChat` branch from the current thread. */
 export const MagicComposerDestination = Schema.Union([
   Schema.TaggedStruct("here", {}),
   Schema.TaggedStruct("thread", { threadId: ThreadId, projectId: ProjectId, title: Schema.String }),
   Schema.TaggedStruct("fork", { projectId: ProjectId }),
+  Schema.TaggedStruct("sideChat", { projectId: ProjectId }),
   Schema.TaggedStruct("new", { projectId: ProjectId }),
 ]);
 export type MagicComposerDestination = typeof MagicComposerDestination.Type;
@@ -332,7 +335,7 @@ export const MagicComposerRouteTask = Schema.Struct({
   ...MagicComposerSegment.fields,
   destination: MagicComposerDestination,
   environmentId: Schema.optionalKey(EnvironmentId),
-  /** For `new` and `fork`: the model and effort picked from the rotation. */
+  /** For `new`, `fork`, and `sideChat`: the model and effort picked from the rotation. */
   modelSelection: Schema.optionalKey(ModelSelection),
   workspaceStrategy: Schema.optionalKey(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   confidence: Schema.Number,
@@ -583,12 +586,19 @@ export const MagicComposerComposeResult = Schema.Struct({
     "consulted",
   ]),
   rulesRevision: Schema.optionalKey(RulesRevision),
+  disposition: Schema.optionalKey(MagicComposerDisposition),
+  reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  confidence: Schema.optionalKey(Schema.Number),
+  decisions: Schema.optionalKey(Schema.Array(MagicComposerDecisionTrace)),
   tasks: Schema.Array(
     Schema.Struct({
       id: RouteTaskId,
       targetKind: Schema.Literals(["current", "thread", "project"]),
       targetId: Schema.String.check(Schema.isMaxLength(128)),
       status: Schema.Literals(["sent", "uncertain", "continue_here", "not_sent", "proposed"]),
+      confidence: Schema.optionalKey(Schema.Number),
+      relation: Schema.optionalKey(MagicComposerSegment.fields.relation),
+      modelSelection: Schema.optionalKey(ModelSelection),
     }),
   ),
 });

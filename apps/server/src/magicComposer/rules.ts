@@ -179,7 +179,10 @@ const alignTogether = (
     const anchor = dependencyAnchor(tasks, task);
     if (anchor.id === task.id) return task;
     const { modelSelection: _ignored, ...rest } = task;
-    const startsThread = anchor.destination._tag === "new" || anchor.destination._tag === "fork";
+    const startsThread =
+      anchor.destination._tag === "new" ||
+      anchor.destination._tag === "fork" ||
+      anchor.destination._tag === "sideChat";
     return {
       ...rest,
       destination: anchor.destination,
@@ -365,7 +368,7 @@ export function decisionChoosesForbiddenDestination(
       continue;
     }
     const tag =
-      answer.choice === "here" || answer.choice === "fork"
+      answer.choice === "here" || answer.choice === "fork" || answer.choice === "sideChat"
         ? answer.choice
         : answer.choice.startsWith("new:")
           ? "new"
