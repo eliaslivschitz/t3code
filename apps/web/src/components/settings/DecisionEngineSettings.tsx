@@ -12,6 +12,7 @@ import {
 import * as Cause from "effect/Cause";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
@@ -107,6 +108,13 @@ function DecisionKeyRow(props: {
       <fieldset disabled={saving} className="contents">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium text-foreground">{label}</span>
+          <span className="text-xs text-muted-foreground">
+            {isSecretReference(savedValue)
+              ? gt`Secret provider`
+              : isSaved
+                ? gt`Configured`
+                : gt`Not set`}
+          </span>
           <div className="flex items-center gap-2">
             <Button
               size="xs"
@@ -131,6 +139,11 @@ function DecisionKeyRow(props: {
             </Button>
           </div>
         </div>
+        <p className="text-xs text-muted-foreground">
+          {engine === "gemini"
+            ? gt`Default. Text, images, audio, video, and PDF.`
+            : gt`Fast text-only engine. Falls back to Gemini Decision 2 on quota exhaustion or multimodal/large requests when both keys are set.`}
+        </p>
         <SecretSourceInput
           id={`decision-engine-${engine}-key-${environmentId}`}
           size="sm"
@@ -165,7 +178,8 @@ export function DecisionEngineSettings() {
 function DecisionEngineSettingsBody(props: { readonly environmentId: EnvironmentId }) {
   const { environmentId } = props;
   const gt = useGT();
-  const settings = useEnvironmentSettings(environmentId, (value) => value.decisionEngine);
+  const allSettings = useEnvironmentSettings(environmentId, (value) => value);
+  const settings = allSettings.decisionEngine;
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canTest = useAtomValue(
     serverEnvironment.decideDecisionEngine.permissionAtom(environmentId),
@@ -173,12 +187,51 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "update decision engine preference",
   });
+  const decide = useAtomCommand(serverEnvironment.decideDecisionEngine, { reportFailure: false });
+  const [testState, setTestState] = useState<EngineTestState>({ kind: "idle" });
+  const navigate = useNavigate();
+  const configured = (key: SettingsSecretValue) => isSecretReference(key) || key !== "";
+  const ready =
+    settings.engine === "gemini" ? configured(settings.geminiKey) : configured(settings.jevKey);
+  const readiness = ready
+    ? settings.engine === "gemini"
+      ? gt`Ready · Gemini Decision 2`
+      : gt`Ready · Jev`
+    : settings.engine === "gemini"
+      ? gt`Needs Gemini API key`
+      : gt`Needs Jev API key`;
+  const testActive = async () => {
+    setTestState({ kind: "testing" });
+    const result = await decide({ environmentId, input: decisionEngineTestInput(settings.engine) });
+    if (result._tag === "Success")
+      setTestState({ kind: "ok", model: result.value.model, ms: Math.round(result.value.ms) });
+    else {
+      const cause = Cause.squash(result.cause);
+      setTestState({ kind: "error", message: thrownErrorMessage(cause) ?? String(cause) });
+    }
+  };
 
   const engineLabel =
     settings.engine === "jev" ? gt`Jev (Gemini Decision 2 fallback)` : gt`Gemini Decision 2`;
 
   return (
     <div className="grid gap-6">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
+        <span className="text-sm font-medium">{readiness}</span>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!ready || !canTest || testState.kind === "testing"}
+          onClick={() => void testActive()}
+        >
+          {testState.kind === "testing" ? <T>Testing…</T> : <T>Test as used</T>}
+        </Button>
+        {testState.kind === "ok" ? (
+          <span className="text-xs text-muted-foreground">{gt`Works · ${{ model: testState.model }} · ${{ ms: testState.ms }} ms`}</span>
+        ) : testState.kind === "error" ? (
+          <span className="text-xs text-destructive">{testState.message}</span>
+        ) : null}
+      </div>
       <SettingsSection id="decision-engine-engine" title={gt`Decision Engine`}>
         <SettingsRow
           title={gt`Primary engine`}
@@ -200,8 +253,8 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
                 <SelectValue>{engineLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
+                <SelectItem value="gemini">{gt`Gemini Decision 2 (Default)`}</SelectItem>
                 <SelectItem value="jev">{gt`Jev (Gemini Decision 2 fallback)`}</SelectItem>
-                <SelectItem value="gemini">{gt`Gemini Decision 2`}</SelectItem>
               </SelectPopup>
             </Select>
           }
@@ -215,22 +268,61 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
           </p>
           <DecisionKeyRow
             environmentId={environmentId}
+            engine="gemini"
+            label={gt`Gemini Decision 2 API key`}
+            savedValue={settings.geminiKey}
+            canWrite={canWrite}
+            canTest={canTest}
+          />
+          <DecisionKeyRow
+            environmentId={environmentId}
             engine="jev"
             label={gt`Jev API key`}
             savedValue={settings.jevKey}
             canWrite={canWrite}
             canTest={canTest}
           />
-          <DecisionKeyRow
-            environmentId={environmentId}
-            engine="gemini"
-            label={gt`Gemini API key`}
-            savedValue={settings.geminiKey}
-            canWrite={canWrite}
-            canTest={canTest}
-          />
         </div>
       </SettingsSection>
+      <SettingsSection id="decision-engine-used-by" title={gt`Used by`}>
+        {(
+          [
+            [
+              gt`Magic Composer`,
+              Boolean(
+                allSettings.magicComposer.enabled || allSettings.magicComposer.newThreadEnabled,
+              ),
+              "/settings/magic-composer",
+            ],
+            [gt`Beads Turn Judge`, Boolean(allSettings.beads.enabled), "/settings/beads"],
+            [
+              gt`Stall watchdog`,
+              Object.values(allSettings.stallWatchdog.triggers).some(Boolean),
+              "/settings/stall-watchdog",
+            ],
+            [gt`Dictation cleanup`, true, "/settings/voice"],
+            [gt`t3_decide agent tool`, ready, null],
+          ] as const
+        ).map(([label, active, path]) => (
+          <SettingsRow
+            key={String(label)}
+            title={label}
+            description={active ? gt`Active` : gt`Off`}
+            control={
+              path ? (
+                <Button size="xs" variant="outline" onClick={() => void navigate({ to: path })}>
+                  <T>Settings</T>
+                </Button>
+              ) : null
+            }
+          />
+        ))}
+      </SettingsSection>
+      <details className="rounded-lg border border-border px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium">{gt`Limits`}</summary>
+        <p className="mt-3 text-xs text-muted-foreground">{gt`Gemini Decision 2: 1,000,000 chars · 1,000 questions · 255 options · 32 media blocks`}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{gt`Jev: 100,000 chars · 64 questions · 100 options · Text only`}</p>
+      </details>
     </div>
   );
 }

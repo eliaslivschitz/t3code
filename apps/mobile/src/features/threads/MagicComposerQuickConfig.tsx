@@ -16,10 +16,11 @@ import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-/** Compact quick-config controls inside the composer's wand long-press panel. */
+/** Environment-wide quick defaults inside the composer's wand long-press panel. */
 export function MagicComposerQuickConfig(props: {
   readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettings;
@@ -29,6 +30,8 @@ export function MagicComposerQuickConfig(props: {
   const { environmentId, mc } = props;
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const environmentLabel = useAtomValue(environmentPresentations.presentationAtom(environmentId))
+    ?.entry.target.label;
   const stages = mc.pipeline ?? ["engine"];
   const allowed = mc.allowedDestinations;
   const save = (patch: MagicComposerSettingsPatch) => {
@@ -45,7 +48,7 @@ export function MagicComposerQuickConfig(props: {
       case "agent-engine":
         return gt`Agent → Engine`;
       case "loop-verify":
-        return gt`Loop`;
+        return gt`Verify pass`;
     }
   };
 
@@ -64,26 +67,30 @@ export function MagicComposerQuickConfig(props: {
     }
   };
 
-  const toggleDestination = (kind: MagicComposerDestinationKind) => {
-    const current = allowed ?? MAGIC_COMPOSER_DESTINATION_KINDS;
-    const checked = !current.includes(kind);
-    const next = checked
-      ? MAGIC_COMPOSER_DESTINATION_KINDS.filter(
-          (candidate) => candidate === kind || current.includes(candidate),
-        )
-      : current.filter((candidate) => candidate !== kind);
-    save({ allowedDestinations: next });
-  };
-
-  const flowLabel = stages.map((stage) => (stage === "agent" ? gt`Agent` : gt`Engine`)).join(" → ");
+  const activeDestinations =
+    allowed === undefined
+      ? gt`All destinations`
+      : allowed.length === 0
+        ? gt`No destinations`
+        : MAGIC_COMPOSER_DESTINATION_KINDS.filter((kind) => allowed.includes(kind))
+            .map(destinationLabel)
+            .join(", ");
+  const agentModelMissing = mc.agentModelSelection == null;
 
   return (
     <View className="mb-2.5 gap-2 border-b border-border-subtle pb-2.5">
       <View className="flex-row items-center justify-between gap-2">
         <Text numberOfLines={1} className="flex-1 text-2xs font-t3-medium text-foreground-muted">
-          {`${gt`Pipeline`}: ${flowLabel} → ${gt`Gate`}`}
+          {environmentLabel
+            ? gt`Magic Composer · Defaults for ${{ environment: environmentLabel }}`
+            : gt`Magic Composer · Defaults`}
         </Text>
-        <Button size="compact" tone="text" label={gt`Edit canvas`} onPress={props.onOpenCanvas} />
+        <Button
+          size="compact"
+          tone="text"
+          label={gt`All settings →`}
+          onPress={props.onOpenCanvas}
+        />
       </View>
 
       <ScrollView
@@ -97,48 +104,27 @@ export function MagicComposerQuickConfig(props: {
             size="compact"
             tone={isSameMagicPipeline(stages, preset.stages) ? "primary" : "secondary"}
             label={presetLabel(preset.id)}
-            disabled={!canUpdate}
+            disabled={
+              !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
+            }
             onPress={() => save({ pipeline: [...preset.stages] })}
           />
         ))}
       </ScrollView>
+      {agentModelMissing ? (
+        <Text className="text-2xs text-foreground-muted">{gt`Set agent model in Settings`}</Text>
+      ) : null}
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 6 }}
-      >
-        {MAGIC_COMPOSER_DESTINATION_KINDS.map((kind) => {
-          const enabled = allowed === undefined || allowed.includes(kind);
-          return (
-            <Button
-              key={kind}
-              size="compact"
-              tone={enabled ? "primary" : "text"}
-              label={destinationLabel(kind)}
-              disabled={!canUpdate}
-              onPress={() => toggleDestination(kind)}
-            />
-          );
-        })}
-      </ScrollView>
-
-      <View className="flex-row flex-wrap items-center gap-1.5">
-        <Button
-          size="compact"
-          tone={mc.requireConfirmation === true ? "primary" : "secondary"}
-          label={mc.requireConfirmation === true ? gt`Confirm: On` : gt`Confirm: Auto`}
-          disabled={!canUpdate}
-          onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
-        />
-        <Button
-          size="compact"
-          tone={mc.onNoDecision === "hold" ? "primary" : "secondary"}
-          label={mc.onNoDecision === "hold" ? gt`No decision: Hold` : gt`No decision: Continue`}
-          disabled={!canUpdate}
-          onPress={() => save({ onNoDecision: mc.onNoDecision === "hold" ? "continue" : "hold" })}
-        />
-      </View>
+      <Button
+        size="compact"
+        tone={mc.requireConfirmation === true ? "primary" : "secondary"}
+        label={mc.requireConfirmation === true ? gt`Always confirm: On` : gt`Always confirm: Off`}
+        disabled={!canUpdate}
+        onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
+      />
+      <Text className="text-2xs text-foreground-muted">
+        {gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`}
+      </Text>
     </View>
   );
 }

@@ -15,9 +15,11 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { serverEnvironment } from "../../state/server";
@@ -84,7 +86,17 @@ function MobileDecisionKeyBlock(props: {
 
   return (
     <View className="gap-2.5 px-4 py-3">
-      <Text className="text-sm font-medium text-foreground">{label}</Text>
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <Text className="text-sm font-medium text-foreground">{label}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {isRef ? gt`Secret provider` : isSaved ? gt`Configured` : gt`Not set`}
+        </Text>
+      </View>
+      <Text className="text-xs text-foreground-muted">
+        {engine === "gemini"
+          ? gt`Default. Text, images, audio, video, and PDF.`
+          : gt`Fast text-only engine. Falls back to Gemini Decision 2 when needed if both keys are set.`}
+      </Text>
       {isRef ? (
         <Text className="text-xs text-foreground-muted">
           {gt`From a secret provider (edit in web Secrets settings).`}
@@ -157,11 +169,13 @@ export function SettingsDecisionEngineRouteScreen() {
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const writeSettings = useSettingsWriter();
+  const navigation = useNavigation();
 
   const displayTargets = resolveMobileSettingsTargets(selectedTargets, null);
   const reference = displayTargets[0] ?? null;
   const environmentId: EnvironmentId | null = reference?.environment.environmentId ?? null;
   const canWriteSettings =
+    displayTargets.length === 1 &&
     displayTargets.length > 0 &&
     displayTargets.every((target) => writableEnvironments.has(target.environment.environmentId));
   const canTest = useAtomValue(
@@ -170,9 +184,17 @@ export function SettingsDecisionEngineRouteScreen() {
 
   const settings = reference?.settings.decisionEngine ?? DEFAULT_DECISION_ENGINE_SETTINGS;
   const [saving, setSaving] = useState(false);
+  const [activeTest, setActiveTest] = useState<EngineTestState>({ kind: "idle" });
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [activeTestEnvironment, setActiveTestEnvironment] = useState<EnvironmentId | null>(null);
+  const decide = useAtomCommand(serverEnvironment.decideDecisionEngine, { reportFailure: false });
+  const hasPrimaryKey =
+    settings.engine === "gemini"
+      ? isSecretReference(settings.geminiKey) || settings.geminiKey !== ""
+      : isSecretReference(settings.jevKey) || settings.jevKey !== "";
 
   const savePatch = async (patch: DecisionEngineSettingsPatch) => {
-    if (!canWriteSettings || displayTargets.length === 0 || saving) return;
+    if (!canWriteSettings || displayTargets.length !== 1 || saving) return;
     setSaving(true);
     await writeSettings(
       displayTargets,
@@ -192,43 +214,148 @@ export function SettingsDecisionEngineRouteScreen() {
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
       >
+        {displayTargets.length > 1 ? (
+          <View className="rounded-xl border border-border-subtle bg-surface px-4 py-3">
+            <Text className="text-sm text-foreground">{gt`Pick one environment from the environment filter to view or edit Decision Engine keys and settings.`}</Text>
+          </View>
+        ) : null}
+        {displayTargets.length === 1 ? (
+          <View className="flex-row flex-wrap items-center gap-3 rounded-xl border border-border-subtle px-4 py-3">
+            <Text className="text-sm text-foreground">
+              {hasPrimaryKey
+                ? settings.engine === "gemini"
+                  ? gt`Ready · Gemini Decision 2`
+                  : gt`Ready · Jev`
+                : settings.engine === "gemini"
+                  ? gt`Needs Gemini API key`
+                  : gt`Needs Jev API key`}
+            </Text>
+            <Button
+              label={activeTest.kind === "testing" ? gt`Testing…` : gt`Test as used`}
+              size="compact"
+              tone="secondary"
+              disabled={!hasPrimaryKey || !canTest || activeTest.kind === "testing"}
+              onPress={() => {
+                if (!environmentId) return;
+                setActiveTestEnvironment(environmentId);
+                setActiveTest({ kind: "testing" });
+                void decide({
+                  environmentId,
+                  input: decisionEngineTestInput(settings.engine),
+                }).then((result) => {
+                  if (result._tag === "Success")
+                    setActiveTest({
+                      kind: "ok",
+                      model: result.value.model,
+                      ms: Math.round(result.value.ms),
+                    });
+                  else {
+                    const cause = Cause.squash(result.cause);
+                    setActiveTest({
+                      kind: "error",
+                      message: thrownErrorMessage(cause) ?? String(cause),
+                    });
+                  }
+                });
+              }}
+            />
+            {activeTestEnvironment === environmentId && activeTest.kind === "ok" ? (
+              <Text className="text-xs text-foreground-muted">{gt`Works · ${{ model: activeTest.model }} · ${{ ms: activeTest.ms }} ms`}</Text>
+            ) : activeTestEnvironment === environmentId && activeTest.kind === "error" ? (
+              <Text className="text-xs text-danger-foreground">{activeTest.message}</Text>
+            ) : null}
+          </View>
+        ) : null}
+        <SettingsSection title={gt`Limits`}>
+          <ListActionRow
+            label={limitsOpen ? gt`Hide limits` : gt`Show limits`}
+            onPress={() => setLimitsOpen(!limitsOpen)}
+          />
+          {limitsOpen ? (
+            <View className="gap-1 px-4 py-3">
+              <Text className="text-xs text-foreground-muted">{gt`Gemini Decision 2: 1,000,000 chars · 1,000 questions · 255 options · 32 media blocks`}</Text>
+              <Text className="text-xs text-foreground-muted">{gt`Jev: 100,000 chars · 64 questions · 100 options · Text only`}</Text>
+            </View>
+          ) : null}
+        </SettingsSection>
         <SettingsSection
           title={gt`Primary engine`}
           footer={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set.`}
         >
+          <ListChoiceRow
+            label={gt`Gemini Decision 2 (Default)`}
+            selected={settings.engine === "gemini"}
+            disabled={!canWriteSettings || saving}
+            onPress={() => void savePatch({ engine: "gemini" })}
+          />
           <ListChoiceRow
             label={gt`Jev (Gemini Decision 2 fallback)`}
             selected={settings.engine === "jev"}
             disabled={!canWriteSettings || saving}
             onPress={() => void savePatch({ engine: "jev" })}
           />
-          <ListChoiceRow
-            label={gt`Gemini Decision 2`}
-            selected={settings.engine === "gemini"}
-            disabled={!canWriteSettings || saving}
-            onPress={() => void savePatch({ engine: "gemini" })}
-          />
         </SettingsSection>
+        {displayTargets.length === 1 ? (
+          <SettingsSection title={gt`Used by`}>
+            <ListActionRow
+              label={gt`Magic Composer`}
+              detail={
+                reference?.settings.magicComposer.enabled ||
+                reference?.settings.magicComposer.newThreadEnabled
+                  ? gt`Active`
+                  : gt`Off`
+              }
+              onPress={() => navigation.navigate("SettingsMagicComposer")}
+            />
+            <ListActionRow
+              label={gt`Beads Turn Judge`}
+              detail={reference?.settings.beads.enabled ? gt`Active` : gt`Off`}
+              onPress={() => navigation.navigate("SettingsBeads")}
+            />
+            <ListActionRow
+              label={gt`Stall watchdog`}
+              detail={
+                Object.values(reference?.settings.stallWatchdog.triggers ?? {}).some(Boolean)
+                  ? gt`Active`
+                  : gt`Off`
+              }
+              onPress={() => navigation.navigate("SettingsStallWatchdog")}
+            />
+            <ListActionRow
+              label={gt`Dictation cleanup`}
+              detail={gt`Available`}
+              onPress={() => navigation.navigate("SettingsVoice")}
+            />
+            <View className="flex-row items-center justify-between gap-3 px-4 py-3">
+              <Text className="text-sm text-foreground">{gt`t3_decide agent tool`}</Text>
+              <Text className="text-xs text-foreground-muted">
+                {hasPrimaryKey ? gt`Available` : gt`Needs primary engine key`}
+              </Text>
+            </View>
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection
           title={gt`API keys`}
           footer={gt`Stored in this environment's secret store and sent directly to Jev or Gemini.`}
         >
           <MobileDecisionKeyBlock
+            key={`${environmentId}-gemini`}
             environmentId={environmentId}
-            engine="jev"
-            label={gt`Jev API key`}
-            savedValue={settings.jevKey}
+            engine="gemini"
+            label={gt`Gemini Decision 2 API key`}
+            savedValue={settings.geminiKey}
             canWrite={canWriteSettings}
             canTest={canTest}
             saving={saving}
             onSave={(jevKey) => savePatch({ jevKey })}
           />
           <MobileDecisionKeyBlock
+            key={`${environmentId}-jev`}
             environmentId={environmentId}
-            engine="gemini"
-            label={gt`Gemini API key`}
-            savedValue={settings.geminiKey}
+            engine="jev"
+            label={gt`Jev API key`}
+            savedValue={settings.jevKey}
             canWrite={canWriteSettings}
             canTest={canTest}
             saving={saving}

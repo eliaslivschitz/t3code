@@ -7,6 +7,9 @@
     <string name="permissions_allow">אישור</string>
     <string name="permissions_skip">דילוג</string>
     <string name="permissions_skip_all">דילוג על הכול</string>
+    <string name="health_rationale_title">גישה ל-Health Connect</string>
+    <string name="health_rationale_body">T3Code+ קורא רק את מדדי Health Connect שאישרת, כשמבקשים אותם או מבקשים מסוכן מחובר. הוא אף פעם לא כותב או מוחק נתוני בריאות. קריאת נתונים ברקע היא אופציונלית. אפשר לבטל את הגישה בכל עת ב-Health Connect או בהגדרות Android.</string>
+    <string name="health_rationale_close">סגירה</string>
     <string name="permission_notifications">התראות</string>
     <string name="permission_notifications_why">הצגת התראות של T3Code+ ומצב הסוכנים.</string>
     <string name="permission_camera">מצלמה</string>
@@ -35,8 +38,6 @@
     <string name="permission_body_sensors_why">דופק וחיישני גוף אחרים.</string>
     <string name="permission_body_sensors_background">חיישני גוף כל הזמן</string>
     <string name="permission_body_sensors_background_why">חיישני גוף כש-T3Code+ פועל ברקע.</string>
-    <string name="permission_activity">פעילות גופנית</string>
-    <string name="permission_activity_why">ספירת צעדים וזיהוי פעילות.</string>
     <string name="webapps_title">אפליקציות רשת</string>
     <string name="webapps_intro">הפעלת חבילות HTML/CSS/JS לא מקוונות או כתובות של תצוגה מקדימה חיה כחלונות Android עצמאיים, כמשימות באפליקציות האחרונות וכסמלים מוצמדים במסך הבית.</string>
     <string name="webapps_local_folder">תיקייה מקומית: %1$s</string>

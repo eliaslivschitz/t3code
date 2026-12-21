@@ -32,7 +32,7 @@ vi.mock("~/state/session", async (importOriginal) => ({
 }));
 vi.mock("~/hooks/useSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/hooks/useSettings")>()),
-  useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS.beads,
+  useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS,
 }));
 vi.mock("./SettingsScopeContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./SettingsScopeContext")>()),

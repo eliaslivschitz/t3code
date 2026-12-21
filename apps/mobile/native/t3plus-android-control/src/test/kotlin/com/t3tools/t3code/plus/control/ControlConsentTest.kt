@@ -241,6 +241,52 @@ class ControlConsentTest {
     }
 
     @Test
+    fun statusSnapshotFollowsTheSessionAndHostPauseAndStopDriveIt() {
+        val context = BbAccessibilityService.instance!!
+        val idle = ControlConsent.statusSnapshot(context)
+        assertFalse(idle.getBoolean("active"))
+        assertTrue(idle.isNull("callerTitle"))
+        assertEquals(0L, idle.getLong("expiresInMs"))
+        assertFalse(ControlConsent.setPausedFromHost(true))
+        assertFalse(ControlConsent.stopFromHost())
+
+        val first = askAs("Tap screen", agentA)
+        tap(prompt(), "Allow")
+        assertNull(first.refusal())
+        val active = ControlConsent.statusSnapshot(context)
+        assertTrue(active.getBoolean("active"))
+        assertFalse(active.getBoolean("paused"))
+        assertEquals("Fix login", active.getString("callerTitle"))
+        assertEquals("thread-a", active.getString("threadId"))
+        assertEquals("env-1", active.getString("environmentId"))
+        assertEquals("Tap screen", active.getString("currentAction"))
+        assertEquals(1, active.getInt("actionCount"))
+        assertTrue(active.getLong("expiresInMs") > 0)
+
+        assertTrue(ControlConsent.setPausedFromHost(true))
+        val held = askAs("Go to Home", agentA)
+        val paused = ControlConsent.statusSnapshot(context)
+        assertTrue(paused.getBoolean("paused"))
+        assertEquals("Go to Home", paused.getString("waitingAction"))
+        assertTrue(ControlConsent.setPausedFromHost(false))
+        assertNull(held.refusal())
+
+        assertTrue(ControlConsent.stopFromHost())
+        settle()
+        assertGone("pill")
+        assertFalse(ControlConsent.statusSnapshot(context).getBoolean("active"))
+    }
+
+    @Test
+    fun stopFromHostDeniesAPendingPrompt() {
+        val result = askAs("Tap screen", agentA)
+        assertTrue(ControlConsent.stopFromHost())
+        assertNotNull(result.refusal())
+        assertGone("prompt")
+        assertGone("pill")
+    }
+
+    @Test
     fun callerJsonIsSanitizedAndALocalPageHasItsOwnIdentity() {
         val parsed = ControlConsent.CallerInfo.fromJson(
             JSONObject().put("threadId", "t1").put("threadTitle", "  Line one\nline two\u0007  ").put("reason", "x".repeat(400)),

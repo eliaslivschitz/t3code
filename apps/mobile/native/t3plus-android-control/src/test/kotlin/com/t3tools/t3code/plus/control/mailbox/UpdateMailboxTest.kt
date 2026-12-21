@@ -297,6 +297,63 @@ class UpdateMailboxTest {
     }
 
     @Test
+    fun plusOtaImportStaysPendingUntilTheProcessIsReplaced() = runBlocking {
+        // Robolectric reports pid 0, which the store reserves for "no process to outlive".
+        org.robolectric.shadows.ShadowProcess.setPid(4242)
+        enroll()
+        val artifact = ByteArray(1024) { 3 }
+        val sha = hex(artifact)
+        val jobId = "job-plus-ota"
+        val receipts = mutableListOf<JSONObject>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/android-updates/mailbox/jobs" -> {
+                    val list = if (receipts.any { it.optString("status") == "imported" }) {
+                        JSONArray()
+                    } else {
+                        JSONArray().put(
+                            JSONObject()
+                                .put("jobId", jobId)
+                                .put("enrollmentId", "enr-1")
+                                .put("clientId", "t3plus-fold")
+                                .put("artifactKind", "t3update")
+                                .put("updateTarget", "plus")
+                                .put("fileName", "plus.t3update")
+                                .put("sizeBytes", artifact.size)
+                                .put("sha256", sha)
+                                .put("state", "queued")
+                                .put("attemptCount", 0)
+                                .put("maxAttempts", 5)
+                                .put("expiresAt", "2027-01-01T00:00:00.000Z"),
+                        )
+                    }
+                    MockResponse().setResponseCode(200).setBody(JSONObject().put("jobs", list).toString())
+                }
+                "/api/android-updates/mailbox/jobs/$jobId/artifact" ->
+                    MockResponse().setResponseCode(200).setBody(Buffer().write(artifact))
+                "/api/android-updates/mailbox/jobs/$jobId/receipt" -> {
+                    receipts.add(JSONObject(request.body.readUtf8()))
+                    MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        UpdateMailboxExecutor.applier = object : MailboxArtifactApplier by DefaultMailboxArtifactApplier {
+            override fun importPlusOta(context: android.content.Context, file: File, sha256: String): String = "imported"
+        }
+
+        UpdateMailboxExecutor.drainAll(app, foreground = false)
+
+        val pending = UpdateMailboxSelfTest.buildStatusJson(app).getJSONArray("pendingOtas")
+        assertEquals(1, pending.length())
+        assertEquals("plus", pending.getJSONObject(0).getString("target"))
+        assertEquals(jobId, pending.getJSONObject(0).getString("jobId"))
+
+        UpdateMailboxExecutor.reconcilePendingOtas(app, currentPid = android.os.Process.myPid() + 1)
+        assertEquals(0, UpdateMailboxSelfTest.buildStatusJson(app).getJSONArray("pendingOtas").length())
+    }
+
+    @Test
     fun selfTestProvesNativePingReportsDiagnosticsAndNeverLeaksSecrets() = runBlocking {
         val enrollment = enroll(token = "super-secret-mailbox-token")
         server.dispatcher = object : Dispatcher() {

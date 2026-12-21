@@ -10,6 +10,7 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -31,10 +32,15 @@ function EnvironmentBeadsSection(props: {
   readonly environmentLabel: string;
 }) {
   const { environmentId } = props;
+  const navigation = useNavigation();
   const gt = useGT();
   const stateLabel = useBeadsStateLabel();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const settings = (config?.settings ?? DEFAULT_SERVER_SETTINGS).beads;
+  const serverSettings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
+  const decision = serverSettings.decisionEngine;
+  const primaryKey = decision.engine === "gemini" ? decision.geminiKey : decision.jevKey;
+  const decisionReady = typeof primaryKey === "string" ? primaryKey !== "" : true;
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canSetPath = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canOperate = useAtomValue(serverEnvironment.beadsRestart.permissionAtom(environmentId));
@@ -45,10 +51,17 @@ function EnvironmentBeadsSection(props: {
   const [pathDraft, setPathDraft] = useState<{ readonly saved: string; readonly value: string }>();
   /** The project an action is running for, or "settings" for a settings write. */
   const [busy, setBusy] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [diagnosticsDismissed, setDiagnosticsDismissed] = useState(false);
 
   const pathValue =
     pathDraft?.saved === settings.binaryPath ? pathDraft.value : settings.binaryPath;
   const data = status.data;
+  const diagnosticsVisible =
+    advancedOpen ||
+    (!diagnosticsDismissed &&
+      data !== null &&
+      (data.binary.path === null || !data.binary.doltFound));
 
   const run = (key: string, action: () => Promise<unknown>) => {
     setBusy(key);
@@ -61,11 +74,12 @@ function EnvironmentBeadsSection(props: {
   return (
     <>
       <SettingsSection
-        title={props.environmentLabel}
-        footer={gt`Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.`}
+        title={gt`Beads · ${{ environment: props.environmentLabel }}`}
+        footer={gt`Each project keeps a Beads database in .beads. Beads appears in the thread header when a project has a database.`}
       >
         <SettingsSwitchRow
           label={gt`Use Beads`}
+          subtitle={gt`Use project Beads databases to track tasks alongside threads.`}
           value={settings.enabled}
           disabled={!canWrite || busy !== null}
           onValueChange={(enabled) =>
@@ -74,9 +88,29 @@ function EnvironmentBeadsSection(props: {
             )
           }
         />
+        <View className="border-t border-border-subtle px-4 py-3">
+          <Text
+            className={
+              data && (data.binary.path === null || !data.binary.doltFound)
+                ? "text-sm text-danger-foreground"
+                : "text-sm text-foreground-muted"
+            }
+          >
+            {data === null
+              ? gt`Checking bd and Dolt…`
+              : data.binary.path === null
+                ? gt`bd not found`
+                : !data.binary.doltFound
+                  ? gt`${{ path: data.binary.path }} · dolt not found`
+                  : gt`bd ${{ version: data.binary.version ?? "" }} · Dolt ready`}
+          </Text>
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title={gt`Task lifecycle`}>
         <SettingsSwitchRow
           label={gt`Sync tasks with threads`}
-          subtitle={gt`Settling a thread closes the open tasks it made. Tasks only you close wait for you instead. When you reopen or pin the thread, the tasks settling closed reopen. Archiving or deleting a thread leaves its open tasks waiting for you.`}
+          subtitle={gt`Settling closes thread tasks; reopening brings them back. Archiving or deleting leaves open tasks waiting for you.`}
           value={settings.syncWithThreads}
           disabled={!canWrite || busy !== null}
           onValueChange={(syncWithThreads) =>
@@ -85,59 +119,42 @@ function EnvironmentBeadsSection(props: {
             )
           }
         />
-        <View className="gap-2 border-t border-border-subtle px-4 py-3">
-          <Text className="text-xs text-foreground-muted">
-            {gt`bd path. Leave empty to find bd on PATH. bd serve needs Dolt, so dolt must be on PATH or next to bd.`}
-          </Text>
-          <View className="flex-row items-center gap-2">
-            <AppTextInput
-              value={pathValue}
-              editable={canSetPath && busy === null}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={gt`bd on PATH`}
-              onChangeText={(value) => setPathDraft({ saved: settings.binaryPath, value })}
-              className="flex-1 rounded-xl border border-border-subtle bg-screen px-3 py-2 font-mono text-sm text-foreground"
-            />
-            <Button
-              size="compact"
-              tone="primary"
-              label={gt`Save`}
-              disabled={!canSetPath || busy !== null || pathValue.trim() === settings.binaryPath}
-              onPress={() =>
-                void run("settings", () =>
-                  update({
-                    environmentId,
-                    input: { patch: { beads: { binaryPath: pathValue.trim() } } },
-                  }),
-                )
-              }
-            />
-          </View>
-        </View>
-      </SettingsSection>
-
-      <SettingsSection title={gt`bd`}>
         <ListActionRow
-          label={
-            data === null
-              ? gt`Beads health`
-              : data.binary.path === null
-                ? gt`bd not found.`
-                : data.binary.doltFound
-                  ? data.binary.path
-                  : gt`${{ path: data.binary.path }} · dolt not found`
+          label={gt`Automatic completion (Turn Judge)`}
+          description={gt`After turns that do work, Decision Engine checks and closes finished tasks, skipping owner-closes tasks.`}
+          detail={
+            decisionReady
+              ? decision.engine === "gemini"
+                ? gt`Ready · Gemini Decision 2`
+                : gt`Ready · Jev`
+              : gt`Needs Decision Engine key`
           }
-          description={data?.binary.version ?? undefined}
-          detail={status.isPending ? gt`Refreshing…` : gt`Refresh`}
-          disabled={status.isPending}
-          onPress={() => status.refresh()}
+          onPress={() => navigation.navigate("SettingsDecisionEngine")}
+        />
+        <ListActionRow
+          label={gt`Create tasks from Magic Composer`}
+          description={gt`Uses the Magic Composer task recording setting.`}
+          detail={serverSettings.magicComposer.recordTasks === false ? gt`Off` : gt`On`}
+          onPress={() => navigation.navigate("SettingsMagicComposer")}
         />
       </SettingsSection>
 
       <SettingsSection
-        title={gt`Projects`}
+        title={
+          data
+            ? gt`Projects · ${{ ready: data.projects.filter((project) => project.state === "running").length }} / ${{ total: data.projects.length }} ready`
+            : gt`Projects`
+        }
         footer={gt`Create database runs bd init in the project folder. bd adds a .beads folder and commits it to the repository.`}
+        trailing={
+          <Button
+            size="compact"
+            tone="secondary"
+            label={status.isPending ? gt`Refreshing…` : gt`Refresh`}
+            disabled={status.isPending}
+            onPress={() => status.refresh()}
+          />
+        }
       >
         {status.error ? (
           <View className="gap-1 px-4 py-3">
@@ -155,49 +172,122 @@ function EnvironmentBeadsSection(props: {
             </Text>
           </View>
         ) : (
-          data.projects.map((project, index) => (
-            <View
-              key={project.projectId}
-              className={index === 0 ? undefined : "border-t border-border-subtle"}
-            >
-              <View className="gap-1 px-4 py-3">
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
-                    {project.name}
+          [...data.projects]
+            .sort(
+              (a, b) =>
+                ({
+                  failed: 0,
+                  embedded: 1,
+                  running: 2,
+                  starting: 3,
+                  stopped: 4,
+                  "not-initialized": 5,
+                  off: 6,
+                  "no-binary": 7,
+                })[a.state] -
+                {
+                  failed: 0,
+                  embedded: 1,
+                  running: 2,
+                  starting: 3,
+                  stopped: 4,
+                  "not-initialized": 5,
+                  off: 6,
+                  "no-binary": 7,
+                }[b.state],
+            )
+            .map((project, index) => (
+              <View
+                key={project.projectId}
+                className={index === 0 ? undefined : "border-t border-border-subtle"}
+              >
+                <View className="gap-1 px-4 py-3">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                      {project.name}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {stateLabel(project.state)}
+                    </Text>
+                  </View>
+                  <Text className="font-mono text-xs text-foreground-muted">
+                    {project.beadsDir}
                   </Text>
-                  <Text className="text-xs text-foreground-muted">{stateLabel(project.state)}</Text>
+                  {project.error ? (
+                    <Text className="text-xs text-foreground-muted">{project.error}</Text>
+                  ) : null}
+                  {project.state === "embedded" ? (
+                    <Text className="text-xs text-danger-foreground">{gt`Needs Dolt server mode to work with T3 Code`}</Text>
+                  ) : null}
                 </View>
-                <Text className="font-mono text-xs text-foreground-muted">{project.beadsDir}</Text>
-                {project.error ? (
-                  <Text className="text-xs text-foreground-muted">{project.error}</Text>
+                {project.state === "not-initialized" ? (
+                  <ListActionRow
+                    label={gt`Create database`}
+                    loading={busy === project.projectId}
+                    disabled={!canOperate || busy !== null}
+                    onPress={() =>
+                      void run(project.projectId, () =>
+                        initialize({ environmentId, input: { projectId: project.projectId } }),
+                      )
+                    }
+                  />
+                ) : beadsIsSetUp(project.state) && project.state !== "embedded" ? (
+                  <ListActionRow
+                    label={gt`Restart`}
+                    loading={busy === project.projectId}
+                    disabled={!canOperate || busy !== null}
+                    onPress={() =>
+                      void run(project.projectId, () =>
+                        restart({ environmentId, input: { projectId: project.projectId } }),
+                      )
+                    }
+                  />
                 ) : null}
               </View>
-              {project.state === "not-initialized" ? (
-                <ListActionRow
-                  label={gt`Create database`}
-                  loading={busy === project.projectId}
-                  disabled={!canOperate || busy !== null}
-                  onPress={() =>
-                    void run(project.projectId, () =>
-                      initialize({ environmentId, input: { projectId: project.projectId } }),
-                    )
-                  }
-                />
-              ) : beadsIsSetUp(project.state) && project.state !== "embedded" ? (
-                <ListActionRow
-                  label={gt`Restart`}
-                  loading={busy === project.projectId}
-                  disabled={!canOperate || busy !== null}
-                  onPress={() =>
-                    void run(project.projectId, () =>
-                      restart({ environmentId, input: { projectId: project.projectId } }),
-                    )
-                  }
-                />
-              ) : null}
-            </View>
-          ))
+            ))
         )}
+      </SettingsSection>
+      <SettingsSection title={gt`Advanced / Diagnostics`}>
+        <ListActionRow
+          label={diagnosticsVisible ? gt`Hide diagnostics` : gt`Show diagnostics`}
+          onPress={() => {
+            setAdvancedOpen(!diagnosticsVisible);
+            setDiagnosticsDismissed(diagnosticsVisible);
+          }}
+        />
+        {diagnosticsVisible ? (
+          <View className="gap-2 px-4 py-3">
+            <Text className="text-xs text-foreground-muted">{gt`Leave empty to find bd on PATH. bd serve needs Dolt, so dolt must be on PATH or next to bd.`}</Text>
+            <View className="flex-row items-center gap-2">
+              <AppTextInput
+                value={pathValue}
+                editable={canSetPath && busy === null}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder={gt`bd on PATH`}
+                onChangeText={(value) => setPathDraft({ saved: settings.binaryPath, value })}
+                className="flex-1 rounded-xl border border-border-subtle bg-screen px-3 py-2 font-mono text-sm text-foreground"
+              />
+              <Button
+                size="compact"
+                tone="primary"
+                label={gt`Save`}
+                disabled={!canSetPath || busy !== null || pathValue.trim() === settings.binaryPath}
+                onPress={() =>
+                  void run("settings", () =>
+                    update({
+                      environmentId,
+                      input: { patch: { beads: { binaryPath: pathValue.trim() } } },
+                    }),
+                  )
+                }
+              />
+            </View>
+            <Text className="font-mono text-xs text-foreground-muted">
+              {data?.binary.path ?? gt`bd not found`}
+            </Text>
+          </View>
+        ) : null}
       </SettingsSection>
     </>
   );

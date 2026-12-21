@@ -293,7 +293,7 @@ object AndroidBridge {
             "files" -> Files(id, action(id, params, "files", FILES_ACTIONS), params)
             "notify" -> Notify(id, action(id, params, "notify", NOTIFY_ACTIONS), params)
             "installApk" -> InstallApk(id, params)
-            "intent" -> StartIntent(id, params)
+            "intent", "startIntent" -> StartIntent(id, params)
             "events" -> Events(id, params.optLong("since", 0L))
             "notifications" -> Notifications(id, params.optInt("limit", 25).coerceIn(1, 50))
             "deviceAction" -> {

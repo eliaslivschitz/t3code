@@ -38,7 +38,7 @@ import { SettingsPage, ToggleRow } from "./controls.tsx";
 import { magicComposerEnvironment } from "../../state/magicComposer.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 
-const AUTO_CONFIDENCE_OPTIONS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] as const;
+const AUTO_CONFIDENCE_OPTIONS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1] as const;
 const DESTINATION_KINDS = ["here", "thread", "sideChat", "fork", "new"] as const;
 const UNDO_MS_OPTIONS = [null, 0, 3000, 6000, 10000, 15000, 30000] as const;
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
@@ -67,10 +67,35 @@ function shortRevision(revision: string | undefined): string {
   return revision.length <= 8 ? revision : revision.slice(0, 8);
 }
 
-function destinationLabel(destination: MagicComposerDestination): string {
-  if (destination._tag === "here") return "here";
-  if (destination._tag === "thread") return `thread:${destination.title}`;
-  return `${destination._tag}:${destination.projectId}`;
+type ProjectName = (projectId: ProjectId) => string;
+
+function destinationLabel(
+  destination: MagicComposerDestination,
+  m: ReturnType<typeof useMessages>,
+  projectName: ProjectName,
+): string {
+  switch (destination._tag) {
+    case "here":
+      return m(msg("This thread"));
+    case "thread":
+      return m(msg`Existing thread: ${{ title: destination.title }}`);
+    case "sideChat":
+      return m(msg`Side chat in ${{ project: projectName(destination.projectId) }}`);
+    case "fork":
+      return m(msg`Fork in ${{ project: projectName(destination.projectId) }}`);
+    case "new":
+      return m(msg`New thread in ${{ project: projectName(destination.projectId) }}`);
+  }
+}
+
+function useDestinationLabel(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const projectName: ProjectName = (projectId) =>
+    projects.find(
+      (project) => project.environmentId === environmentId && project.id === projectId,
+    )?.title ?? projectId;
+  return (destination: MagicComposerDestination) => destinationLabel(destination, m, projectName);
 }
 
 function modelSelectionLabel(selection: ModelSelection | undefined): string {
@@ -237,13 +262,10 @@ function MagicComposerEnvironmentSettings(props: {
       environment.environmentId,
     ) ?? NO_PROVIDERS;
   const enabledModels = enabledProviderModels(providers);
-  const nextConfidence = cycleValue(
-    AUTO_CONFIDENCE_OPTIONS,
-    AUTO_CONFIDENCE_OPTIONS.find(
-      (option) => Math.abs(option - settings.autoConfidence) < 0.001,
-    ) ?? AUTO_CONFIDENCE_OPTIONS[0],
-    (left, right) => left === right,
-  );
+  // The next higher step, so a value between steps never jumps back to the start.
+  const nextConfidence =
+    AUTO_CONFIDENCE_OPTIONS.find((option) => option > settings.autoConfidence + 0.001) ??
+    AUTO_CONFIDENCE_OPTIONS[0];
   const pipeline = settings.pipeline;
   const allowedDestinations = settings.allowedDestinations ?? DESTINATION_KINDS;
   const inRotation = new Set(settings.modelRotation.map(rotationKey));
@@ -660,12 +682,6 @@ function RotationEntryEditor(props: {
     setSavedNote(props.entry.note);
     setNoteDraft(props.entry.note);
   }
-  const effortChoices: Array<string | null> = [null, ...MAGIC_COMPOSER_EFFORT_LEVELS];
-  const nextEffort = cycleValue(
-    effortChoices,
-    props.entry.effort,
-    (left, right) => left === right,
-  );
   return (
     <View layout={{ gap: 8, padding: 16 }}>
       <Text>{props.label}</Text>
@@ -689,12 +705,6 @@ function RotationEntryEditor(props: {
       >
         <Text>{m(msg("Save note"))}</Text>
       </Pressable>
-      <GroupedRow
-        title={m(msg("Fallback effort"))}
-        detail={props.entry.effort ?? m(msg("Auto"))}
-        disabled={!props.canWrite}
-        onPress={() => props.onChange({ ...props.entry, effort: nextEffort })}
-      />
       <Pressable
         isUserInteractionEnabled={props.canWrite}
         onPress={props.onRemove}
@@ -721,6 +731,7 @@ function MagicComposerTryIt(props: {
   const [backtestBusy, setBacktestBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [backtestError, setBacktestError] = useState<string | null>(null);
+  const describeDestination = useDestinationLabel(props.environmentId);
   const previewRequestRef = useRef(0);
   const backtestRequestRef = useRef(0);
   const canAssess = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
@@ -887,7 +898,7 @@ function MagicComposerTryIt(props: {
             <DecisionTraceLines decisions={result.decisions} />
             {result.tasks?.map((task) => (
               <Text key={task.id} color={theme.secondary}>
-                {`${task.id} · ${destinationLabel(task.destination)}${task.modelSelection ? ` · ${modelSelectionLabel(task.modelSelection)}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}`}
+                {`${task.id} · ${describeDestination(task.destination)}${task.modelSelection ? ` · ${modelSelectionLabel(task.modelSelection)}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}`}
               </Text>
             ))}
           </View>
@@ -1044,15 +1055,23 @@ function MagicComposerHistory(props: {
           <Text color={theme.secondary}>{m(msg("No routing history yet."))}</Text>
         ) : null}
         {history?.entries.map((entry) => (
-          <HistoryEntryView key={entry.id} entry={entry} />
+          <HistoryEntryView
+            key={entry.id}
+            entry={entry}
+            environmentId={props.environmentId}
+          />
         ))}
       </View>
     </GroupedSection>
   );
 }
 
-function HistoryEntryView(props: { readonly entry: MagicComposerHistoryEntry }) {
+function HistoryEntryView(props: {
+  readonly entry: MagicComposerHistoryEntry;
+  readonly environmentId: EnvironmentId;
+}) {
   const theme = useTheme();
+  const describeDestination = useDestinationLabel(props.environmentId);
   const entry = props.entry;
   return (
     <View layout={{ gap: 4 }}>
@@ -1062,7 +1081,7 @@ function HistoryEntryView(props: { readonly entry: MagicComposerHistoryEntry }) 
       <DecisionTraceLines decisions={entry.decisions} />
       {entry.tasks.map((task) => (
         <Text key={task.id} color={theme.secondary}>
-          {`${task.id} · ${destinationLabel(task.destination)}${task.modelSelection ? ` · ${modelSelectionLabel(task.modelSelection)}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}`}
+          {`${task.id} · ${describeDestination(task.destination)}${task.modelSelection ? ` · ${modelSelectionLabel(task.modelSelection)}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}`}
         </Text>
       ))}
     </View>

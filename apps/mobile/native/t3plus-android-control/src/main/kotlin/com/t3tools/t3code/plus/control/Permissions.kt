@@ -33,7 +33,6 @@ object Permissions {
                 listOf(P + "BODY_SENSORS_BACKGROUND"), after = P + "BODY_SENSORS")
             else -> null
         },
-        Group(R.string.permission_activity, R.string.permission_activity_why, listOf(P + "ACTIVITY_RECOGNITION")),
     )
 
     fun pending(groups: List<Group>, granted: (String) -> Boolean): List<Group> =

@@ -51,12 +51,15 @@ class PhoneDoors(private val context: Context) {
     suspend fun status(serverUrl: String?): JSONObject {
         val roles = context.getSystemService(RoleManager::class.java)
         val sdk = Build.VERSION.SDK_INT
+        val healthGranted = HealthReader(context).grantedPermissions()
         return AndroidBridge.status(
             version = appVersion(),
             roles = AndroidBridge.ROLES.mapValues { (_, r) ->
                 AndroidBridge.RoleState(roles.isRoleAvailable(r.androidRole), roles.isRoleHeld(r.androidRole))
             },
-            permissions = runtimePermissions.associateWith(::isGranted),
+            permissions = runtimePermissions.associateWith { perm ->
+                if (HealthTypes.isHealth(perm)) perm in healthGranted || isGranted(perm) else isGranted(perm)
+            },
             groups = Permissions.runtimeGroups(sdk).mapNotNull { g ->
                 g.copy(perms = g.perms.filter(runtimePermissions::contains)).takeIf { it.perms.isNotEmpty() }
             },

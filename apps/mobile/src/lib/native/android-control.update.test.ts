@@ -68,3 +68,9 @@ it("keeps ordinary APK installation on the Android installer", async () => {
   });
   expect(api.importExpoUpdate).not.toHaveBeenCalled();
 });
+
+it("sends startIntent under the native dispatcher's name", async () => {
+  api.dispatchBridge.mockResolvedValue(JSON.stringify({ ok: true, result: { started: true } }));
+  await dispatchAndroidBridge("startIntent", { action: "android.intent.action.VIEW" });
+  expect(JSON.parse(api.dispatchBridge.mock.calls[0]![0])).toMatchObject({ method: "intent" });
+});

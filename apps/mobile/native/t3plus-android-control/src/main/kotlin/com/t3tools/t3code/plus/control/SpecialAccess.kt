@@ -1,6 +1,5 @@
 package com.t3tools.t3code.plus.control
 
-import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -47,8 +46,6 @@ object SpecialAccess {
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) { it.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(it.packageName) },
         page("installApps", "Install unknown apps", "Lets T3Code+ install updates or packages.",
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) { it.packageManager.canRequestPackageInstalls() },
-        if (sdk >= 31) page("exactAlarms", "Alarms and reminders", "Lets T3Code+ schedule exact reminders.",
-            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) { it.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() } else null,
         Item("accessibility", "Accessibility service", "Lets T3Code+ inspect UI trees, perform gestures, and record recent actions.", { c ->
             BbAccessibilityService.isEnabled(c)
         }, restrictedOnSideload = true) { _ -> listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },

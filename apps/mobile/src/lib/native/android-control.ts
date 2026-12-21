@@ -31,6 +31,55 @@ export interface AndroidControlStatusSummary {
   };
 }
 
+type AndroidPermissionGroup = NonNullable<AndroidControlStatusSummary["groups"]>[number];
+
+export type AndroidPermissionGroupState =
+  | "checking"
+  | "needs-prerequisite"
+  | "allowed"
+  | "limited"
+  | "off";
+
+/** The permissions most phone features need; callers only count those this phone has. */
+export const ANDROID_COMMON_PERMISSIONS = [
+  "android.permission.POST_NOTIFICATIONS",
+  "android.permission.CAMERA",
+  "android.permission.RECORD_AUDIO",
+] as const;
+
+/** Looks a group up by permission name, because its title is localized by Android. */
+export function findAndroidPermissionGroup(
+  status: AndroidControlStatusSummary | null,
+  anyOf: readonly string[],
+): AndroidPermissionGroup | undefined {
+  return status?.groups?.find((group) =>
+    group.permissions.some((permission) => anyOf.includes(permission)),
+  );
+}
+
+export function getAndroidPermissionGroupState(
+  status: AndroidControlStatusSummary | null,
+  group: Pick<AndroidPermissionGroup, "permissions" | "after">,
+): AndroidPermissionGroupState {
+  if (status === null) return "checking";
+  const granted = status.permissions ?? {};
+  if (group.after !== null && !granted[group.after]) return "needs-prerequisite";
+  const count = group.permissions.filter((permission) => Boolean(granted[permission])).length;
+  if (count === 0) return "off";
+  return count === group.permissions.length ? "allowed" : "limited";
+}
+
+/** Common permissions this phone offers that are not granted yet. */
+export function missingCommonAndroidPermissions(
+  status: AndroidControlStatusSummary | null,
+): string[] {
+  return ANDROID_COMMON_PERMISSIONS.filter(
+    (permission) =>
+      findAndroidPermissionGroup(status, [permission]) !== undefined &&
+      !status?.permissions?.[permission],
+  );
+}
+
 export type TailnetStatus =
   | "off"
   | "paused"
@@ -43,7 +92,24 @@ export type TailnetStatus =
 
 export type TailnetAction = "status" | "connect" | "disconnect" | "forget";
 
+export interface AndroidControlConsentStatus {
+  readonly active: boolean;
+  readonly paused: boolean;
+  readonly callerTitle: string | null;
+  readonly callerMeta: string | null;
+  readonly threadId: string | null;
+  readonly environmentId: string | null;
+  readonly reason: string | null;
+  readonly currentAction: string | null;
+  readonly waitingAction: string | null;
+  readonly actionCount: number;
+  readonly expiresInMs: number;
+}
+
 interface NativeT3PlusAndroidControl {
+  getControlConsentStatus?(): Promise<string>;
+  stopControlConsent?(): Promise<string>;
+  setControlConsentPaused?(paused: boolean): Promise<string>;
   tailnet?(action: TailnetAction): Promise<TailnetStatus>;
   getStatus(): Promise<string>;
   importExpoUpdate?(
@@ -81,6 +147,13 @@ export interface AndroidMailboxStagedApk {
   readonly notificationsDisabled: boolean;
 }
 
+export interface AndroidMailboxPendingOta {
+  readonly target: "plus" | "lite";
+  readonly jobId: string;
+  readonly sha256: string;
+  readonly importedAtMs: number;
+}
+
 export interface AndroidMailboxStatusSummary {
   readonly enabled: boolean;
   readonly enrolledCount: number;
@@ -93,6 +166,7 @@ export interface AndroidMailboxStatusSummary {
     readonly authRevoked: boolean;
   }>;
   readonly stagedApks: ReadonlyArray<AndroidMailboxStagedApk>;
+  readonly pendingOtas?: ReadonlyArray<AndroidMailboxPendingOta>;
   readonly periodicWorkState: string;
   readonly drainWorkState: string;
   readonly notificationsEnabled: boolean;
@@ -241,6 +315,24 @@ export async function getAndroidControlStatus(): Promise<AndroidControlStatusSum
   if (!mod) return null;
   const raw = await mod.getStatus();
   return JSON.parse(raw) as AndroidControlStatusSummary;
+}
+
+function parseConsentStatus(raw: string | undefined): AndroidControlConsentStatus | null {
+  return raw === undefined ? null : (JSON.parse(raw) as AndroidControlConsentStatus);
+}
+
+export async function getAndroidControlConsentStatus(): Promise<AndroidControlConsentStatus | null> {
+  return parseConsentStatus(await getNativeModule()?.getControlConsentStatus?.());
+}
+
+export async function stopAndroidControlConsent(): Promise<AndroidControlConsentStatus | null> {
+  return parseConsentStatus(await getNativeModule()?.stopControlConsent?.());
+}
+
+export async function setAndroidControlConsentPaused(
+  paused: boolean,
+): Promise<AndroidControlConsentStatus | null> {
+  return parseConsentStatus(await getNativeModule()?.setControlConsentPaused?.(paused));
 }
 
 export async function requestAndroidRole(
@@ -425,9 +517,11 @@ export async function dispatchAndroidBridge(
     return { ok: false, error: "Invalid imageGen action." };
   }
   const id = `t3c-${++bridgeSeq}`;
+  // Servers send `startIntent`; APKs without the native alias only know `intent`.
+  const wireMethod = method === "startIntent" ? "intent" : method;
   const wire = JSON.stringify({
     id,
-    method,
+    method: wireMethod,
     ...(params !== undefined ? { params } : {}),
     ...(caller !== undefined ? { caller } : {}),
   });

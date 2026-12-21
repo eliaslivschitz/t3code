@@ -101,6 +101,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Call startup context"),
   ],
   SettingsDecisionEngine: [
+    "t3+",
+    msg({ context: "settings search keyword" })`turn judge`,
     msg({ context: "settings search keyword" })`decision engine`,
     msg({ context: "settings search keyword" })`api key`,
     "jev",
@@ -108,6 +110,8 @@ const SETTINGS_SEARCH_TERMS = {
     "decision 2",
   ],
   SettingsMagicComposer: [
+    "t3+",
+    msg({ context: "settings search keyword" })`side chat`,
     msg({ context: "settings search keyword" })`magic composer`,
     msg({ context: "settings search keyword" })`decision engine`,
     msg({ context: "settings search keyword" })`multi-topic split`,
@@ -151,6 +155,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`webhook`,
   ],
   SettingsMemory: [
+    "t3+",
     msg({ context: "settings search keyword" })`memory`,
     msg({ context: "settings search keyword" })`continuity`,
     msg({ context: "settings search keyword" })`automatic continuity memory`,
@@ -162,6 +167,7 @@ const SETTINGS_SEARCH_TERMS = {
     "dream",
   ],
   SettingsBeads: [
+    "t3+",
     "beads",
     "bd",
     "dolt",
@@ -170,6 +176,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`project database`,
   ],
   SettingsOpenWa: [
+    "t3+",
     "openwa",
     "whatsapp",
     msg({ context: "settings search keyword" })`linked devices`,
@@ -178,6 +185,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`dashboard`,
   ],
   SettingsStallWatchdog: [
+    "t3+",
     msg({ context: "settings search keyword" })`watchdog`,
     msg({ context: "settings search keyword" })`nudge stalled threads`,
     msg({ context: "settings search keyword" })`stalled`,
@@ -186,6 +194,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`history`,
   ],
   SettingsHooks: [
+    "t3+",
     msg({ context: "settings search keyword" })`hooks`,
     msg({ context: "settings search keyword" })`lifecycle`,
     msg({ context: "settings search keyword" })`after a run`,
@@ -196,6 +205,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`wake`,
   ],
   SettingsMcpServers: [
+    "t3+",
     "mcp",
     msg({ context: "settings search keyword" })`tools`,
     msg({ context: "settings search keyword" })`servers`,
@@ -208,6 +218,7 @@ const SETTINGS_SEARCH_TERMS = {
     "lobu",
   ],
   SettingsSkills: [
+    "t3+",
     msg({ context: "settings search keyword" })`skills`,
     msg({ context: "settings search keyword" })`send skills to agents`,
     msg({ context: "settings search keyword" })`delete skill`,
@@ -336,6 +347,13 @@ const SETTINGS_SEARCH_TERMS = {
     "launcher",
     "app drawer",
     "web apps",
+    "update",
+    "apk",
+    "ota",
+    "battery",
+    "thread sync",
+    "privacy",
+    "control consent",
   ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;
 const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(

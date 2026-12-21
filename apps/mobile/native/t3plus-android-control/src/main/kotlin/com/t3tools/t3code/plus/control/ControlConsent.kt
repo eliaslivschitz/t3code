@@ -228,6 +228,40 @@ object ControlConsent {
         refreshPill()
     }
 
+    fun statusSnapshot(context: Context): JSONObject {
+        val active = isGrantActive()
+        fun live(value: () -> Any?): Any = (if (active) value() else null) ?: JSONObject.NULL
+        return JSONObject()
+            .put("active", active)
+            .put("paused", active && paused)
+            .put("callerTitle", live { whoTitle(context, activeCaller) })
+            .put("callerMeta", live { metaLine(context, activeCaller) })
+            .put("threadId", live { activeCaller?.threadId })
+            .put("environmentId", live { activeCaller?.environmentId })
+            .put("reason", live { currentReason })
+            .put("currentAction", live { currentAction })
+            .put("waitingAction", live { waitingAction })
+            .put("actionCount", if (active) actionCount else 0)
+            .put("expiresInMs", if (active) (grantedUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L) else 0L)
+    }
+
+    /** Denies an open prompt, otherwise ends the session. False when there was nothing to stop. */
+    fun stopFromHost(): Boolean {
+        pending?.let {
+            it.complete(false)
+            return true
+        }
+        if (!isGrantActive() && pill == null) return false
+        stop()
+        return true
+    }
+
+    fun setPausedFromHost(shouldPause: Boolean): Boolean {
+        if (!isGrantActive()) return false
+        if (shouldPause) pause() else resume()
+        return true
+    }
+
     /** The service's windows die with it; never leave a grant without its Stop pill. */
     fun serviceGone() {
         pending?.complete(false)

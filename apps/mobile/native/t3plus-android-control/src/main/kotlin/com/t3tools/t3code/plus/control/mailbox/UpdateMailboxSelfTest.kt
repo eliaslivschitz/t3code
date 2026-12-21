@@ -17,6 +17,7 @@ object UpdateMailboxSelfTest {
     fun buildStatusJson(context: Context): JSONObject {
         val appCtx = context.applicationContext
         UpdateMailboxExecutor.reconcileStagedApks(appCtx)
+        UpdateMailboxExecutor.reconcilePendingOtas(appCtx)
         val enabled = MailboxEnrollmentStore.isEnabled(appCtx)
         val enrollments = MailboxEnrollmentStore.listEnrollments(appCtx)
         val stagedApks = MailboxEnrollmentStore.listStagedApks(appCtx)
@@ -66,11 +67,23 @@ object UpdateMailboxSelfTest {
             )
         }
 
+        val otaArr = JSONArray()
+        for (o in MailboxEnrollmentStore.listPendingOtas(appCtx)) {
+            otaArr.put(
+                JSONObject()
+                    .put("target", o.target)
+                    .put("jobId", o.jobId)
+                    .put("sha256", o.sha256)
+                    .put("importedAtMs", o.importedAtMs),
+            )
+        }
+
         return JSONObject()
             .put("enabled", enabled)
             .put("enrolledCount", enrollments.size)
             .put("enrollments", enrollmentArr)
             .put("stagedApks", stagedArr)
+            .put("pendingOtas", otaArr)
             .put("periodicWorkState", UpdateMailboxScheduler.periodicWorkState(appCtx))
             .put("drainWorkState", UpdateMailboxScheduler.drainWorkState(appCtx))
             .put("notificationsEnabled", notificationsEnabled)

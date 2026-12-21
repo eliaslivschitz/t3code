@@ -27,16 +27,16 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useFocusEffect, useNavigation, useNavigationState } from "@react-navigation/native";
-import { use, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { use, useCallback, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import {
   getAndroidBridgeConnectedCount,
   subscribeAndroidBridgeState,
 } from "../../connection/android-bridge";
 import {
-  getAndroidControlStatus,
+  getAndroidMailboxStatus,
   isAndroidControlAvailable,
-  type AndroidControlStatusSummary,
+  isAndroidUpdateMailboxAvailable,
 } from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
@@ -321,25 +321,31 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
         page("SettingsVoice", "mic", gt`Dictation`),
-        page("SettingsGeminiLive", "phone", gt`Live voice`),
       ],
     },
     {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        serverPage("SettingsMemory", "brain", gt`Memory`),
+        serverPage("SettingsThreads", "text.bubble", gt`Threads`),
+        page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+      ],
+    },
+    {
+      title: gt`T3+`,
+      rows: [
+        serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
+        serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsBeads", "circle.inset.filled", gt`Beads`),
+        serverPage("SettingsMemory", "brain", gt`Memory`),
         ...(hasStallWatchdog
           ? [serverPage("SettingsStallWatchdog", "stethoscope", gt`Stall watchdog`)]
           : []),
-        serverPage("SettingsHooks", "arrow.triangle.branch", gt`Hooks`),
+        serverPage("SettingsHooks", "link", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
-        serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
-        serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
-        serverPage("SettingsThreads", "text.bubble", gt`Threads`),
-        page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        serverPage("SettingsGeminiLive", "phone", gt`Live voice`),
+        serverPage("SettingsOpenWa", "bubble.left", "OpenWA"),
       ],
     },
     {
@@ -358,10 +364,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
         ),
         serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
       ],
-    },
-    {
-      title: gt`Apps`,
-      rows: [serverPage("SettingsOpenWa", "bubble.left", "OpenWA")],
     },
     {
       rows: [
@@ -386,37 +388,28 @@ function useSettingsIndexSections(): SettingsListSection[] {
 function useAndroidIntegrationRow(): SettingsListRow | null {
   const gt = useGT();
   const available = isAndroidControlAvailable();
-  const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
+  const [mailboxStatus, setMailboxStatus] =
+    useState<Awaited<ReturnType<typeof getAndroidMailboxStatus>>>(null);
   const bridgeConnectedCount = useSyncExternalStore(
     subscribeAndroidBridgeState,
     getAndroidBridgeConnectedCount,
     () => 0,
   );
 
-  useFocusEffect(() => {
+  const refreshStatus = useCallback(() => {
     if (!available) return;
     let active = true;
-    void getAndroidControlStatus()
-      .then((next) => {
-        if (active) setStatus(next);
-      })
-      .catch(() => {});
+    void (async () => {
+      if (isAndroidUpdateMailboxAvailable()) {
+        const mailbox = await getAndroidMailboxStatus().catch(() => null);
+        if (active) setMailboxStatus(mailbox);
+      }
+    })();
     return () => {
       active = false;
     };
-  });
-
-  if (!available) return null;
-
-  const groups = status?.groups ?? [];
-  const perms = status?.permissions ?? {};
-  const allowedCount = groups.filter((group) =>
-    group.permissions.every((permission) => perms[permission]),
-  ).length;
-  const permsSubtitle =
-    status !== null && groups.length > 0
-      ? gt`${{ allowedCount }} of ${{ total: groups.length }} groups allowed`
-      : undefined;
+  }, [available]);
+  useFocusEffect(refreshStatus);
 
   const bridgeSubtitle =
     bridgeConnectedCount === 0
@@ -425,11 +418,16 @@ function useAndroidIntegrationRow(): SettingsListRow | null {
         ? gt`1 environment live`
         : gt`${{ count: bridgeConnectedCount }} environments live`;
 
+  const updateSubtitle =
+    mailboxStatus?.stagedApks && mailboxStatus.stagedApks.length > 0 ? gt`Update ready` : undefined;
+
+  if (!available) return null;
+
   return {
     id: "SettingsAndroid",
     icon: "iphone",
     label: gt`Android integration`,
-    value: [bridgeSubtitle, permsSubtitle].filter(Boolean).join(" · "),
+    value: [bridgeSubtitle, updateSubtitle].filter(Boolean).join(" · "),
     target: "SettingsAndroid",
   };
 }

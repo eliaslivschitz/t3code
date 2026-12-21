@@ -8,13 +8,11 @@ import {
   type MagicComposerRotationEntry,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
-  type ModelSelection,
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { MAGIC_COMPOSER_DESTINATION_KINDS } from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -29,8 +27,6 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { MagicComposerPipelineCanvas } from "./MagicComposerPipelineCanvas";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
-const DESTINATION_KINDS = MAGIC_COMPOSER_DESTINATION_KINDS;
-const UNDO_MS_OPTIONS = [0, 3_000, 6_000, 10_000, 15_000, 30_000] as const;
 
 const rotationKey = (entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">) =>
   `${entry.instanceId}:${entry.model}`;
@@ -72,26 +68,16 @@ function RotationNote(props: {
   );
 }
 
-function triStateDetail(
-  value: boolean | undefined,
-  labels: { unset: string; on: string; off: string },
-) {
-  if (value === undefined) return labels.unset;
-  return value ? labels.on : labels.off;
-}
+type TriStateKey = "openDestination" | "useMemory" | "recordTasks";
 
-function undoMsDetail(undoMs: number | undefined, unset: string, noTimer: string) {
-  if (undoMs === undefined) return unset;
-  if (undoMs === 0) return noTimer;
-  return `${Math.round(undoMs / 1000)}s`;
-}
-
-/** System projects, model rotation, effort levels, and flexible routing rules. */
+/** How it decides, models and effort, guidance, after-sending behavior, and system projects. */
 export function MagicComposerRoutingSections(props: {
   readonly environmentId: EnvironmentId | null;
   readonly mc: MagicComposerSettings;
   readonly disabled: boolean;
   readonly save: (patch: MagicComposerSettingsPatch) => void;
+  /** Rendered between the models and the after-sending settings. */
+  readonly guidance: ReactNode;
 }) {
   const gt = useGT();
   const { mc, save, disabled } = props;
@@ -103,15 +89,7 @@ export function MagicComposerRoutingSections(props: {
       : (providersByEnvironment.get(props.environmentId) ?? NO_PROVIDERS);
   const [addOpen, setAddOpen] = useState(false);
   const [detailLevelOpen, setDetailLevelOpen] = useState(false);
-  const [agentModelOpen, setAgentModelOpen] = useState(false);
-  const [confirmationOpen, setConfirmationOpen] = useState(false);
-  const [undoMsOpen, setUndoMsOpen] = useState(false);
-  const [undoActionOpen, setUndoActionOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [recordTasksOpen, setRecordTasksOpen] = useState(false);
-  const [openDestinationOpen, setOpenDestinationOpen] = useState(false);
-  const [noDecisionOpen, setNoDecisionOpen] = useState(false);
-  const [dependencyOpen, setDependencyOpen] = useState(false);
+  const [triStateOpen, setTriStateOpen] = useState<TriStateKey | null>(null);
 
   const inRotation = new Set(mc.modelRotation.map(rotationKey));
   const addable = providers
@@ -121,181 +99,45 @@ export function MagicComposerRoutingSections(props: {
         .filter((model) => !inRotation.has(`${provider.instanceId}:${model.slug}`))
         .map((model) => ({ instanceId: provider.instanceId, model: model.slug })),
     );
-  const agentModels = providers
-    .filter((provider) => provider.enabled)
-    .flatMap((provider) =>
-      provider.models.map((model) => ({
-        instanceId: provider.instanceId,
-        model: model.slug,
-      })),
-    );
   const replaceEntry = (index: number, next: MagicComposerRotationEntry) =>
     save({ modelRotation: mc.modelRotation.map((entry, i) => (i === index ? next : entry)) });
-  const allowed = mc.allowedDestinations;
-  const agentSelection = mc.agentModelSelection;
-  const unset = gt`Unset`;
   const onLabel = gt`On`;
   const offLabel = gt`Off`;
+  const triStateRows = [
+    {
+      key: "openDestination",
+      title: gt`Open destination`,
+      description: gt`Open the destination thread after a routed send is accepted.`,
+      fallback: gt`Default (Off)`,
+    },
+    {
+      key: "useMemory",
+      title: gt`Use memory`,
+      description: gt`Let Magic Composer use saved memory while routing.`,
+      fallback: gt`Default (On)`,
+    },
+    {
+      key: "recordTasks",
+      title: gt`Create Beads tasks`,
+      description: gt`Create Beads tasks when Magic Composer routes work.`,
+      fallback: gt`Default (On)`,
+    },
+  ] as const;
+  const openTriState = triStateRows.find((row) => row.key === triStateOpen);
+  const triStateChoose = (key: TriStateKey, value: boolean | null) => {
+    save({ [key]: value });
+    setTriStateOpen(null);
+  };
 
   return (
     <>
-      <SettingsSection title={gt`Details`}>
-        <ListRow
-          label={gt`Detail level`}
-          detail={mc.detailLevel === "expanded" ? gt`Expanded` : gt`Compact`}
-          disabled={disabled}
-          onPress={() => setDetailLevelOpen(true)}
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`Flexible rules`}
-        footer={gt`Leave a rule unset to keep the Decision Engine default. Empty allowed destinations block every route.`}
-      >
+      <SettingsSection title={gt`How it decides`}>
         <MagicComposerPipelineCanvas
           mc={mc}
           providers={providers}
           disabled={disabled}
           save={save}
         />
-        <ListRow
-          label={gt`Fast agent model`}
-          detail={
-            agentSelection == null
-              ? gt`Unset / none`
-              : modelLabel(providers, {
-                  instanceId: agentSelection.instanceId,
-                  model: agentSelection.model,
-                })
-          }
-          disabled={disabled}
-          onPress={() => setAgentModelOpen(true)}
-        />
-        <ListRow
-          label={gt`Require confirmation`}
-          detail={triStateDetail(mc.requireConfirmation, { unset, on: onLabel, off: offLabel })}
-          disabled={disabled}
-          onPress={() => setConfirmationOpen(true)}
-        />
-        {DESTINATION_KINDS.map((kind) => (
-          <SettingsSwitchRow
-            key={kind}
-            label={
-              kind === "here"
-                ? gt`Allow staying here`
-                : kind === "thread"
-                  ? gt`Allow existing threads`
-                  : kind === "sideChat"
-                    ? gt`Allow side chats`
-                    : kind === "new"
-                      ? gt`Allow new threads`
-                      : gt`Allow forks`
-            }
-            value={allowed === undefined || allowed.includes(kind)}
-            disabled={disabled}
-            onValueChange={(checked) => {
-              const current = allowed ?? DESTINATION_KINDS;
-              const next = checked
-                ? DESTINATION_KINDS.filter(
-                    (candidate) => candidate === kind || current.includes(candidate),
-                  )
-                : current.filter((candidate) => candidate !== kind);
-              save({ allowedDestinations: next });
-            }}
-          />
-        ))}
-        <ListRow
-          label={gt`Reset destinations to all`}
-          detail={allowed === undefined ? unset : `${allowed.length}`}
-          disabled={disabled || allowed === undefined}
-          onPress={() => save({ allowedDestinations: null })}
-        />
-        <ListRow
-          label={gt`Undo window`}
-          detail={undoMsDetail(mc.undoMs, unset, gt`0s (no timer)`)}
-          disabled={disabled}
-          onPress={() => setUndoMsOpen(true)}
-        />
-        <ListRow
-          label={gt`Undo action`}
-          detail={
-            mc.undoAction === undefined
-              ? unset
-              : mc.undoAction === "keepDraft"
-                ? gt`Keep draft`
-                : gt`Send here`
-          }
-          disabled={disabled}
-          onPress={() => setUndoActionOpen(true)}
-        />
-        <ListRow
-          label={gt`Memory`}
-          detail={triStateDetail(mc.useMemory, { unset, on: onLabel, off: offLabel })}
-          disabled={disabled}
-          onPress={() => setMemoryOpen(true)}
-        />
-        <ListRow
-          label={gt`Task recording`}
-          detail={triStateDetail(mc.recordTasks, { unset, on: onLabel, off: offLabel })}
-          disabled={disabled}
-          onPress={() => setRecordTasksOpen(true)}
-        />
-        <ListRow
-          label={gt`Open destination`}
-          detail={triStateDetail(mc.openDestination, { unset, on: onLabel, off: offLabel })}
-          disabled={disabled}
-          onPress={() => setOpenDestinationOpen(true)}
-        />
-        <ListRow
-          label={gt`On no decision`}
-          detail={
-            mc.onNoDecision === undefined
-              ? unset
-              : mc.onNoDecision === "hold"
-                ? gt`Hold`
-                : gt`Continue here`
-          }
-          disabled={disabled}
-          onPress={() => setNoDecisionOpen(true)}
-        />
-        <ListRow
-          label={gt`On dependent tasks`}
-          detail={
-            mc.onDependency === undefined
-              ? unset
-              : mc.onDependency === "hold"
-                ? gt`Hold`
-                : mc.onDependency === "together"
-                  ? gt`Keep together`
-                  : gt`Review`
-          }
-          disabled={disabled}
-          onPress={() => setDependencyOpen(true)}
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`System projects`}
-        footer={gt`Besides the project you are working in, Magic Composer can hand work to these projects, such as a T3 Code bug noticed while working elsewhere.`}
-      >
-        {projects.map((project) => (
-          <SettingsSwitchRow
-            key={project.id}
-            label={project.title}
-            value={mc.systemProjectIds.includes(project.id)}
-            disabled={disabled}
-            onValueChange={(checked) =>
-              save({
-                systemProjectIds: checked
-                  ? [...mc.systemProjectIds, project.id as ProjectId].slice(
-                      0,
-                      MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
-                    )
-                  : mc.systemProjectIds.filter((id) => id !== project.id),
-              })
-            }
-          />
-        ))}
       </SettingsSection>
 
       <SettingsSection
@@ -307,7 +149,6 @@ export function MagicComposerRoutingSections(props: {
             <View className="flex-row items-center justify-between gap-2">
               <Text numberOfLines={1} className="flex-1 text-sm text-foreground">
                 {modelLabel(providers, entry)}
-                {entry.effort ? ` · ${entry.effort}` : ""}
               </Text>
               <Button
                 size="compact"
@@ -348,6 +189,51 @@ export function MagicComposerRoutingSections(props: {
                       (candidate) => candidate === level || mc.allowedEfforts.includes(candidate),
                     )
                   : mc.allowedEfforts.filter((candidate) => candidate !== level),
+              })
+            }
+          />
+        ))}
+      </SettingsSection>
+
+      {props.guidance}
+
+      <SettingsSection title={gt`After sending & integrations`}>
+        <ListRow
+          label={gt`Detail level`}
+          detail={mc.detailLevel === "expanded" ? gt`Expanded` : gt`Compact`}
+          disabled={disabled}
+          onPress={() => setDetailLevelOpen(true)}
+        />
+        {triStateRows.map((row) => (
+          <ListRow
+            key={row.key}
+            label={row.title}
+            description={row.description}
+            detail={mc[row.key] === undefined ? row.fallback : mc[row.key] ? onLabel : offLabel}
+            disabled={disabled}
+            onPress={() => setTriStateOpen(row.key)}
+          />
+        ))}
+      </SettingsSection>
+
+      <SettingsSection
+        title={gt`System projects`}
+        footer={gt`Besides the project you are working in, Magic Composer can hand work to these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically if it is on this environment.`}
+      >
+        {projects.map((project) => (
+          <SettingsSwitchRow
+            key={project.id}
+            label={project.title}
+            value={mc.systemProjectIds.includes(project.id)}
+            disabled={disabled}
+            onValueChange={(checked) =>
+              save({
+                systemProjectIds: checked
+                  ? [...mc.systemProjectIds, project.id as ProjectId].slice(
+                      0,
+                      MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
+                    )
+                  : mc.systemProjectIds.filter((id) => id !== project.id),
               })
             }
           />
@@ -399,261 +285,22 @@ export function MagicComposerRoutingSections(props: {
           />
         </Sheet>
       ) : null}
-      {agentModelOpen ? (
-        <Sheet title={gt`Fast agent model`} onClose={() => setAgentModelOpen(false)}>
+      {openTriState ? (
+        <Sheet title={openTriState.title} onClose={() => setTriStateOpen(null)}>
           <ListChoiceRow
-            label={gt`Unset / none`}
-            selected={agentSelection == null}
-            onPress={() => {
-              save({ agentModelSelection: null });
-              setAgentModelOpen(false);
-            }}
-          />
-          {agentModels.map((candidate) => (
-            <ListChoiceRow
-              key={rotationKey(candidate)}
-              label={modelLabel(providers, candidate)}
-              selected={
-                agentSelection != null &&
-                agentSelection.instanceId === candidate.instanceId &&
-                agentSelection.model === candidate.model
-              }
-              onPress={() => {
-                const next: ModelSelection = {
-                  instanceId: candidate.instanceId,
-                  model: candidate.model,
-                };
-                save({ agentModelSelection: next });
-                setAgentModelOpen(false);
-              }}
-            />
-          ))}
-        </Sheet>
-      ) : null}
-      {confirmationOpen ? (
-        <Sheet title={gt`Require confirmation`} onClose={() => setConfirmationOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.requireConfirmation === undefined}
-            onPress={() => {
-              save({ requireConfirmation: null });
-              setConfirmationOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={offLabel}
-            selected={mc.requireConfirmation === false}
-            onPress={() => {
-              save({ requireConfirmation: false });
-              setConfirmationOpen(false);
-            }}
+            label={openTriState.fallback}
+            selected={mc[openTriState.key] === undefined}
+            onPress={() => triStateChoose(openTriState.key, null)}
           />
           <ListChoiceRow
             label={onLabel}
-            selected={mc.requireConfirmation === true}
-            onPress={() => {
-              save({ requireConfirmation: true });
-              setConfirmationOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {undoMsOpen ? (
-        <Sheet title={gt`Undo window`} onClose={() => setUndoMsOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.undoMs === undefined}
-            onPress={() => {
-              save({ undoMs: null });
-              setUndoMsOpen(false);
-            }}
-          />
-          {UNDO_MS_OPTIONS.map((undoMs) => (
-            <ListChoiceRow
-              key={undoMs}
-              label={undoMs === 0 ? gt`0s (no timer)` : `${undoMs / 1000}s`}
-              selected={mc.undoMs === undoMs}
-              onPress={() => {
-                save({ undoMs });
-                setUndoMsOpen(false);
-              }}
-            />
-          ))}
-        </Sheet>
-      ) : null}
-      {undoActionOpen ? (
-        <Sheet title={gt`Undo action`} onClose={() => setUndoActionOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.undoAction === undefined}
-            onPress={() => {
-              save({ undoAction: null });
-              setUndoActionOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Send here`}
-            selected={mc.undoAction === "sendHere"}
-            onPress={() => {
-              save({ undoAction: "sendHere" });
-              setUndoActionOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Keep draft`}
-            selected={mc.undoAction === "keepDraft"}
-            onPress={() => {
-              save({ undoAction: "keepDraft" });
-              setUndoActionOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {memoryOpen ? (
-        <Sheet title={gt`Memory`} onClose={() => setMemoryOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.useMemory === undefined}
-            onPress={() => {
-              save({ useMemory: null });
-              setMemoryOpen(false);
-            }}
+            selected={mc[openTriState.key] === true}
+            onPress={() => triStateChoose(openTriState.key, true)}
           />
           <ListChoiceRow
             label={offLabel}
-            selected={mc.useMemory === false}
-            onPress={() => {
-              save({ useMemory: false });
-              setMemoryOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={onLabel}
-            selected={mc.useMemory === true}
-            onPress={() => {
-              save({ useMemory: true });
-              setMemoryOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {recordTasksOpen ? (
-        <Sheet title={gt`Task recording`} onClose={() => setRecordTasksOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.recordTasks === undefined}
-            onPress={() => {
-              save({ recordTasks: null });
-              setRecordTasksOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={offLabel}
-            selected={mc.recordTasks === false}
-            onPress={() => {
-              save({ recordTasks: false });
-              setRecordTasksOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={onLabel}
-            selected={mc.recordTasks === true}
-            onPress={() => {
-              save({ recordTasks: true });
-              setRecordTasksOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {openDestinationOpen ? (
-        <Sheet title={gt`Open destination`} onClose={() => setOpenDestinationOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.openDestination === undefined}
-            onPress={() => {
-              save({ openDestination: null });
-              setOpenDestinationOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={offLabel}
-            selected={mc.openDestination === false}
-            onPress={() => {
-              save({ openDestination: false });
-              setOpenDestinationOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={onLabel}
-            selected={mc.openDestination === true}
-            onPress={() => {
-              save({ openDestination: true });
-              setOpenDestinationOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {noDecisionOpen ? (
-        <Sheet title={gt`On no decision`} onClose={() => setNoDecisionOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.onNoDecision === undefined}
-            onPress={() => {
-              save({ onNoDecision: null });
-              setNoDecisionOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Hold`}
-            selected={mc.onNoDecision === "hold"}
-            onPress={() => {
-              save({ onNoDecision: "hold" });
-              setNoDecisionOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Continue here`}
-            selected={mc.onNoDecision === "continue"}
-            onPress={() => {
-              save({ onNoDecision: "continue" });
-              setNoDecisionOpen(false);
-            }}
-          />
-        </Sheet>
-      ) : null}
-      {dependencyOpen ? (
-        <Sheet title={gt`On dependent tasks`} onClose={() => setDependencyOpen(false)}>
-          <ListChoiceRow
-            label={unset}
-            selected={mc.onDependency === undefined}
-            onPress={() => {
-              save({ onDependency: null });
-              setDependencyOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Hold`}
-            selected={mc.onDependency === "hold"}
-            onPress={() => {
-              save({ onDependency: "hold" });
-              setDependencyOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Keep together`}
-            selected={mc.onDependency === "together"}
-            onPress={() => {
-              save({ onDependency: "together" });
-              setDependencyOpen(false);
-            }}
-          />
-          <ListChoiceRow
-            label={gt`Review`}
-            selected={mc.onDependency === "review"}
-            onPress={() => {
-              save({ onDependency: "review" });
-              setDependencyOpen(false);
-            }}
+            selected={mc[openTriState.key] === false}
+            onPress={() => triStateChoose(openTriState.key, false)}
           />
         </Sheet>
       ) : null}

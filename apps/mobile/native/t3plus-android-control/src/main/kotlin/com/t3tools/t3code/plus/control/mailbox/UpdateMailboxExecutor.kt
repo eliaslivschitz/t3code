@@ -138,6 +138,28 @@ object UpdateMailboxExecutor {
         }
     }
 
+    /** A Plus OTA applies once this process is replaced; Lite cannot be observed, so it only ages out. */
+    fun reconcilePendingOtas(context: Context, currentPid: Int = Process.myPid(), nowMs: Long = System.currentTimeMillis()) {
+        val appCtx = context.applicationContext
+        for (entry in MailboxEnrollmentStore.listPendingOtas(appCtx)) {
+            val age = nowMs - entry.importedAtMs
+            val done = when (entry.target) {
+                "plus" -> (entry.importedPid != 0 && entry.importedPid != currentPid) || age > 48L * 60 * 60 * 1000L
+                "lite" -> age > 24L * 60 * 60 * 1000L
+                else -> false
+            }
+            if (done) MailboxEnrollmentStore.clearPendingOta(appCtx, entry.target)
+        }
+    }
+
+    private fun recordPendingOta(context: Context, target: String, job: RemoteMailboxJob, importStatus: String, pid: Int) {
+        if (importStatus == "already-imported") return
+        MailboxEnrollmentStore.savePendingOta(
+            context,
+            PendingOtaUpdate(target, job.jobId, job.sha256, System.currentTimeMillis(), pid),
+        )
+    }
+
     suspend fun drainAll(
         context: Context,
         foreground: Boolean = foregroundProvider(context.applicationContext),
@@ -548,6 +570,7 @@ object UpdateMailboxExecutor {
             } else {
                 // Plus signed .t3update archive (verified RSA signature, runtime fingerprint, and asset hashes).
                 val rawImportStatus = applier.importPlusOta(context, partFile, job.sha256)
+                recordPendingOta(context, "plus", job, rawImportStatus, Process.myPid())
                 val normalizedStatus = if (rawImportStatus == "already-imported") "already_imported" else "imported"
                 val notified = applier.postOtaReadyNotification(context, lite = false)
                 partFile.delete()
@@ -648,6 +671,7 @@ object UpdateMailboxExecutor {
         }
         return try {
             val rawImportStatus = applier.importLiteOta(context, offer.url, offer.sha256, offer.sizeBytes)
+            recordPendingOta(context, "lite", job, rawImportStatus, 0)
             val normalizedStatus = if (rawImportStatus == "already-imported") "already_imported" else "imported"
             val notified = applier.postOtaReadyNotification(context, lite = true)
             MailboxEnrollmentStore.updateTelemetry(context) {

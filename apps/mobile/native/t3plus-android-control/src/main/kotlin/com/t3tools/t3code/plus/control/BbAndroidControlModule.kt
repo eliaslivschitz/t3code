@@ -105,6 +105,26 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
+    fun getControlConsentStatus(promise: Promise) = resolveControlConsent(promise) {}
+
+    @ReactMethod
+    fun stopControlConsent(promise: Promise) = resolveControlConsent(promise) { ControlConsent.stopFromHost() }
+
+    @ReactMethod
+    fun setControlConsentPaused(paused: Boolean, promise: Promise) =
+        resolveControlConsent(promise) { ControlConsent.setPausedFromHost(paused) }
+
+    private fun resolveControlConsent(promise: Promise, change: () -> Unit) {
+        moduleScope.launch {
+            runCatching {
+                change()
+                ControlConsent.statusSnapshot(reactContext.applicationContext).toString()
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("CONTROL_CONSENT", it) }
+        }
+    }
+
+    @ReactMethod
     fun requestRole(role: String, promise: Promise) {
         val activity = reactContext.currentActivity
         if (activity == null || role !in AndroidBridge.ROLES) {

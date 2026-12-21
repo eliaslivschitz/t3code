@@ -14,7 +14,7 @@ export function useBeadsStateLabel() {
       case "embedded":
         return gt`Embedded mode`;
       case "stopped":
-        return gt({ context: "process state" })`Stopped`;
+        return gt({ context: "process state" })`Idle`;
       case "starting":
         return gt`Starting…`;
       case "running":

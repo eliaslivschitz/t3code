@@ -49,6 +49,9 @@ object HealthTypes {
     fun isHealth(permission: String) = permission.startsWith(PREFIX)
 }
 
+internal fun resolveRequestedPermissions(wanted: Set<String>, backgroundAvailable: Boolean): Set<String> =
+    if (HealthTypes.BACKGROUND in wanted && !backgroundAvailable) wanted - HealthTypes.BACKGROUND else wanted
+
 class HealthReader(private val context: Context) {
     class Busy : Exception(ActivityPrompts.Kind.Health.busy)
 
@@ -71,10 +74,12 @@ class HealthReader(private val context: Context) {
             .getOrDefault(emptySet())
     }
 
+    suspend fun grantedPermissions(): Set<String> = if (unavailable() != null) emptySet() else granted()
+
     suspend fun ask(activity: Activity?, wanted: Set<String>): Set<String> {
         val have = granted()
-        val asked = if (hasBackgroundReads()) wanted + HealthTypes.BACKGROUND else wanted
-        if (have.containsAll(asked) || activity == null) return have
+        val asked = resolveRequestedPermissions(wanted, if (HealthTypes.BACKGROUND in wanted) hasBackgroundReads() else false)
+        if (asked.isEmpty() || have.containsAll(asked) || activity == null) return have
         val intent = PermissionController.createRequestPermissionResultContract().createIntent(activity, asked - have)
         return when (ActivityPrompts.startForResult(activity, ActivityPrompts.Kind.Health, listOf(intent))) {
             ActivityPrompts.Outcome.Busy -> throw Busy()

@@ -44,6 +44,39 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("keeps upstream navigation groups and puts fork pages in T3+", () => {
+    const groups = settingsNavGroups(false, false);
+    expect(groups.map(({ heading }) => heading)).toEqual([
+      "Preferences",
+      "Agents",
+      "T3+",
+      "Code",
+      "Connections",
+      "More",
+    ]);
+    expect(groups[0]?.paths).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/diffs",
+      "/settings/keybindings",
+      "/settings/voice",
+      "/settings/snap-shot",
+    ]);
+    expect(groups[2]?.paths).toEqual([
+      "/settings/decision-engine",
+      "/settings/magic-composer",
+      "/settings/beads",
+      "/settings/memory",
+      "/settings/stall-watchdog",
+      "/settings/hooks",
+      "/settings/mcp",
+      "/settings/skills",
+      "/settings/gemini-live",
+      "/settings/openwa",
+    ]);
+  });
+
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("network", ITEMS).map((item) => item.id)).toEqual(["network-access"]);

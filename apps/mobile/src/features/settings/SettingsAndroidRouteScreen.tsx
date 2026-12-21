@@ -1,10 +1,10 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { Linking, View } from "react-native";
+import { Alert, AppState, Linking, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -22,94 +22,40 @@ import {
 import {
   ANDROID_BRIDGE_CAPABILITIES,
   dispatchAndroidBridge,
+  drainAndroidUpdateMailboxNow,
+  getAndroidControlConsentStatus,
   getAndroidControlStatus,
   getAndroidMailboxStatus,
   isAndroidControlAvailable,
   isAndroidUpdateMailboxAvailable,
   isThreadSyncControlAvailable,
+  isThreadSyncHolding,
+  missingCommonAndroidPermissions,
   openAndroidControlScreen,
   openStagedAndroidUpdateInstaller,
   requestAndroidRole,
   runAndroidMailboxSelfTest,
+  setAndroidControlConsentPaused,
+  stopAndroidControlConsent,
+  type AndroidControlConsentStatus,
   type AndroidControlStatusSummary,
   type AndroidMailboxStatusSummary,
 } from "../../lib/native/android-control";
 import { useEnvironments } from "../../state/environments";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
-interface SpecialAccessDefinition {
-  readonly key: string;
-  readonly icon: AppSymbolName;
-  readonly label: string;
-  readonly description: string;
+// The service only counts as holding after its first pulses.
+const THREAD_SYNC_SETTLE_MS = 6_000;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
-const SPECIAL_ACCESS_ITEMS: readonly SpecialAccessDefinition[] = [
-  {
-    key: "accessibility",
-    icon: "eye",
-    label: msg("Accessibility service"),
-    description: msg("Inspect UI trees, tap, swipe, type, and record recent actions"),
-  },
-  {
-    key: "notificationAccess",
-    icon: "bell.badge",
-    label: msg("Notification access"),
-    description: msg("Read, dismiss, and reply to incoming notifications"),
-  },
-  {
-    key: "allFiles",
-    icon: "folder",
-    label: msg("All files access"),
-    description: msg("Read, write, and receive files in shared storage and Downloads"),
-  },
-  {
-    key: "installApps",
-    icon: "tray.and.arrow.down",
-    label: msg("Install unknown apps"),
-    description: msg("Install pushed APK updates directly on this device"),
-  },
-  {
-    key: "batteryUnrestricted",
-    icon: "bolt.circle",
-    label: msg("Unrestricted battery"),
-    description: msg("Keep the T3 Connect bridge responsive in the background"),
-  },
-  {
-    key: "writeSettings",
-    icon: "gearshape",
-    label: msg("Modify system settings"),
-    description: msg("Adjust brightness and device preferences"),
-  },
-  {
-    key: "usageAccess",
-    icon: "chart.bar.xaxis",
-    label: msg("Usage access"),
-    description: msg("Detect which app is currently in the foreground"),
-  },
-  {
-    key: "exactAlarms",
-    icon: "alarm",
-    label: msg("Alarms and reminders"),
-    description: msg("Schedule exact timers and alarms"),
-  },
-];
-
-function groupIcon(title: string): AppSymbolName {
-  const lower = title.toLowerCase();
-  if (lower.includes("notification")) return "bell.badge";
-  if (lower.includes("camera")) return "camera";
-  if (lower.includes("microphone")) return "mic";
-  if (lower.includes("location")) return "target";
-  if (lower.includes("contact")) return "person.2";
-  if (lower.includes("calendar")) return "calendar.badge.clock";
-  if (lower.includes("phone") || lower.includes("call")) return "iphone";
-  if (lower.includes("sms")) return "text.bubble";
-  if (lower.includes("nearby")) return "wifi";
-  if (lower.includes("photo") || lower.includes("media")) return "photo";
-  if (lower.includes("sensor") || lower.includes("activity")) return "chart.bar.xaxis";
-  return "checkmark.circle";
+function readThreadSync() {
+  return { enabled: readBackgroundThreadSyncEnabled(), holding: isThreadSyncHolding() };
 }
 
 function StatusBadge({ granted }: { readonly granted: boolean }) {
@@ -126,7 +72,6 @@ function StatusBadge({ granted }: { readonly granted: boolean }) {
 
 export function SettingsAndroidRouteScreen() {
   const gt = useGT();
-  const m = useMessages();
   const insets = useSafeAreaInsets();
   const available = isAndroidControlAvailable();
   const { environments } = useEnvironments();
@@ -137,34 +82,98 @@ export function SettingsAndroidRouteScreen() {
   );
   const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
   const [mailboxStatus, setMailboxStatus] = useState<AndroidMailboxStatusSummary | null>(null);
+  const [consent, setConsent] = useState<AndroidControlConsentStatus | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const mailboxSupported = isAndroidUpdateMailboxAvailable();
   const threadSyncAvailable = isThreadSyncControlAvailable();
-  const [threadSyncEnabled, setThreadSyncEnabled] = useState(() =>
-    threadSyncAvailable ? readBackgroundThreadSyncEnabled() : false,
-  );
+  const [threadSync, setThreadSync] = useState(readThreadSync);
+  const [threadSyncStarting, setThreadSyncStarting] = useState(false);
 
-  const refreshStatus = useCallback(async () => {
+  const refresh = useCallback(async () => {
     if (!available) return;
-    await Promise.all([
-      getAndroidControlStatus(),
-      mailboxSupported ? getAndroidMailboxStatus().catch(() => null) : Promise.resolve(null),
-    ])
-      .then(([next, nextMailbox]) => {
-        setStatus(next);
-        if (nextMailbox) setMailboxStatus(nextMailbox);
-      })
-      .catch(() => {
-        // Ignore transient native read failures; next focus refreshes.
-      });
+    setThreadSync(readThreadSync());
+    const failures = await Promise.all([
+      getAndroidControlStatus().then(
+        (next) => {
+          setStatus(next);
+          return null;
+        },
+        (error: unknown) => errorMessage(error),
+      ),
+      getAndroidControlConsentStatus().then(
+        (next) => {
+          setConsent(next);
+          return null;
+        },
+        (error: unknown) => errorMessage(error),
+      ),
+      mailboxSupported
+        ? getAndroidMailboxStatus().then(
+            (next) => {
+              if (next) setMailboxStatus(next);
+              return null;
+            },
+            (error: unknown) => errorMessage(error),
+          )
+        : null,
+    ]);
+    setReadError(failures.find((failure) => failure !== null) ?? null);
   }, [available, mailboxSupported]);
 
   useFocusEffect(
     useCallback(() => {
-      if (threadSyncAvailable) setThreadSyncEnabled(readBackgroundThreadSyncEnabled());
-      void refreshStatus();
-    }, [refreshStatus, threadSyncAvailable]),
+      void refresh();
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") void refresh();
+      });
+      return () => subscription.remove();
+    }, [refresh]),
   );
+
+  /** `action` resolves to what went wrong, or null. */
+  async function runAction(key: string, action: () => Promise<string | null>) {
+    setBusyKey(key);
+    const failure = await action().catch(errorMessage);
+    setBusyKey(null);
+    if (failure !== null) Alert.alert(gt`Action failed`, failure);
+    await refresh();
+  }
+
+  const incomplete = () => gt`Android did not complete the request.`;
+
+  function openAppInfo() {
+    void Linking.openSettings().catch((error: unknown) => {
+      Alert.alert(gt`Action failed`, errorMessage(error));
+    });
+  }
+
+  function handleBattery() {
+    // Android opens no page for an exemption it already granted.
+    if (status?.special?.batteryUnrestricted) {
+      openAppInfo();
+      return;
+    }
+    void runAction("battery", async () => {
+      const reply = await dispatchAndroidBridge("requestSpecial", { name: "batteryUnrestricted" });
+      return reply.ok ? null : (reply.error ?? incomplete());
+    });
+  }
+
+  function handleToggleThreadSync(next: boolean) {
+    setThreadSyncStarting(next);
+    void runAction("thread-sync", async () => {
+      await setBackgroundThreadSyncEnabled(next);
+      if (next) {
+        setTimeout(() => {
+          setThreadSync(readThreadSync());
+          setThreadSyncStarting(false);
+        }, THREAD_SYNC_SETTLE_MS);
+      }
+      return null;
+    });
+  }
 
   const connectedNames = bridge.connectedEnvironmentIds.map((envId) => {
     const match = environments.find((env) => env.environmentId === envId);
@@ -181,27 +190,41 @@ export function SettingsAndroidRouteScreen() {
           ? gt`1 environment live`
           : gt`${{ count: bridge.connectedCount }} environments live`;
 
-  const capabilityCount = status?.bridge?.methods?.length ?? ANDROID_BRIDGE_CAPABILITIES.length;
   const deviceLabel = status?.phone?.deviceModel ?? bridge.deviceName;
   const bridgeDescription = bridge.identityUnavailable
     ? gt`The device ID is unavailable. The bridge will retry automatically.`
-    : connectedNames.length > 0
-      ? `${connectedNames.join(", ")} · ${deviceLabel} · ${capabilityCount} tools`
-      : `${deviceLabel} · ${capabilityCount} tools ready`;
+    : [connectedNames.join(", "), deviceLabel].filter(Boolean).join(" · ");
 
-  const specialMap = status?.special ?? {};
-  const specialItems = SPECIAL_ACCESS_ITEMS.filter(
-    (item) => status?.special === undefined || Object.hasOwn(specialMap, item.key),
-  );
-  const specialAllowedCount = specialItems.filter((item) => Boolean(specialMap[item.key])).length;
+  const mailboxRestricted =
+    Boolean(mailboxStatus?.backgroundRestricted) ||
+    mailboxStatus?.ignoringBatteryOptimizations === false ||
+    mailboxStatus?.appStandbyBucketLabel === "rare" ||
+    mailboxStatus?.appStandbyBucketLabel === "restricted";
+  const batteryRow =
+    mailboxRestricted || status?.special?.batteryUnrestricted === false ? (
+      <ListActionRow
+        icon="bolt.circle"
+        label={gt`Unrestricted battery recommended`}
+        description={gt`Sleeping apps or battery restrictions can pause background delivery`}
+        detail={gt`Settings`}
+        loading={busyKey === "battery"}
+        onPress={handleBattery}
+      />
+    ) : null;
 
-  const groups = status?.groups ?? [];
-  const perms = status?.permissions ?? {};
-  const allowedGroupsCount = groups.filter((group) =>
-    group.permissions.every((permission) => Boolean(perms[permission])),
-  ).length;
+  const commonSummary =
+    status === null
+      ? gt`Checking…`
+      : missingCommonAndroidPermissions(status).length === 0
+        ? gt`Common permissions allowed`
+        : gt`Common permissions missing`;
+  const accessibility = status?.special?.accessibility;
+  const permissionsSummary =
+    accessibility === undefined
+      ? commonSummary
+      : `${commonSummary} · ${accessibility ? gt`Accessibility on` : gt`Accessibility off`}`;
 
-  const homeHeld = Boolean(status?.roles?.home?.held);
+  const home = status?.roles?.home;
   const webAppsCount = status?.phone?.webAppsCount;
   const webAppsDetail =
     webAppsCount === undefined
@@ -210,84 +233,19 @@ export function SettingsAndroidRouteScreen() {
         ? gt`1 web app`
         : gt`${{ count: webAppsCount }} web apps`;
 
-  async function refreshAfterAction() {
-    setBusyKey(null);
-    await refreshStatus();
-  }
-
-  async function handleRequestSpecial(name: string) {
-    setBusyKey(`special:${name}`);
-    await dispatchAndroidBridge("requestSpecial", { name }).finally(refreshAfterAction);
-  }
-
-  async function handleRequestGroup(title: string, permissions: readonly string[]) {
-    setBusyKey(`group:${title}`);
-    await dispatchAndroidBridge("requestPermissions", { permissions: [...permissions] }).finally(
-      refreshAfterAction,
-    );
-  }
-
-  async function handleHomeRole() {
-    setBusyKey("role:home");
-    await requestAndroidRole("home").finally(refreshAfterAction);
-  }
-
-  async function handleToggleThreadSync() {
-    const next = !threadSyncEnabled;
-    setBusyKey("thread-sync");
-    try {
-      await setBackgroundThreadSyncEnabled(next);
-    } catch {
-      // The native side turns the preference back off when the service cannot start.
-    }
-    setThreadSyncEnabled(readBackgroundThreadSyncEnabled());
-    setBusyKey(null);
-  }
-
-  async function handleToggleBackgroundUpdates() {
-    const nextEnabled = !(mailboxStatus?.enabled ?? true);
-    setBusyKey("mailbox:toggle");
-    await setAndroidBridgeBackgroundUpdatesEnabled(nextEnabled).finally(refreshAfterAction);
-  }
-
-  async function handleRunMailboxSelfTest() {
-    setBusyKey("mailbox:selftest");
-    await runAndroidMailboxSelfTest(null)
-      .then((result) => {
-        if (result) setMailboxStatus(result);
-      })
-      .finally(() => setBusyKey(null));
-  }
-
-  async function handleOpenStagedInstaller(target: "plus" | "lite") {
-    setBusyKey(`mailbox:install:${target}`);
-    await openStagedAndroidUpdateInstaller(target).finally(refreshAfterAction);
-  }
-
-  const mailboxEnabled = mailboxStatus?.enabled ?? true;
-  const mailboxRestricted =
-    Boolean(mailboxStatus?.backgroundRestricted) ||
-    mailboxStatus?.ignoringBatteryOptimizations === false ||
-    mailboxStatus?.appStandbyBucketLabel === "rare" ||
-    mailboxStatus?.appStandbyBucketLabel === "restricted";
-
-  const mailboxSelfTestDetail =
+  const selfTestDetail =
     mailboxStatus?.nativePingOk === true
       ? gt`Passed`
       : mailboxStatus?.nativePingOk === false
         ? gt`Failed`
         : undefined;
-
-  const mailboxSelfTestDescription =
+  const selfTestDescription =
     mailboxStatus?.nativePing?.error ??
     mailboxStatus?.selfTestError ??
     (mailboxStatus?.nativePingOk
       ? gt`Native DPoP auth verified · WorkManager ${{ workState: mailboxStatus.periodicWorkState }} · standby ${{ standbyBucket: mailboxStatus.appStandbyBucketLabel }}`
       : gt`Test native T3 Connect DPoP auth and WorkManager background sync without JS`);
-
-  const mailboxStatusDescription = mailboxStatus
-    ? gt`${{ count: mailboxStatus.enrolledCount }} enrolled · WorkManager ${{ workState: mailboxStatus.periodicWorkState }} · standby ${{ standbyBucket: mailboxStatus.appStandbyBucketLabel }}`
-    : gt`Download signed APK and OTA updates in the background and resume after reconnect`;
+  const methodCount = status?.bridge?.methods?.length ?? ANDROID_BRIDGE_CAPABILITIES.length;
 
   return (
     <SettingsScreen title={gt`Android integration`}>
@@ -298,9 +256,58 @@ export function SettingsAndroidRouteScreen() {
         contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
       >
+        {readError !== null ? (
+          <View className="px-2">
+            <Text textRole="footnote" className="text-danger-foreground">
+              {gt`Could not read Android status: ${{ error: readError }}`}
+            </Text>
+          </View>
+        ) : null}
+
+        {consent?.active ? (
+          <SettingsSection title={gt`Agent controlling phone`}>
+            <View className="bg-grouped-card">
+              <ListRowLayout
+                icon="exclamationmark.shield"
+                label={consent.callerTitle ?? gt`T3 Agent`}
+                description={[
+                  consent.waitingAction
+                    ? gt`Waiting: ${{ action: consent.waitingAction }}`
+                    : consent.currentAction,
+                  consent.reason,
+                  consent.callerMeta,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                detail={consent.paused ? gt`Paused` : gt`Active`}
+              />
+            </View>
+            <ListActionRow
+              icon={consent.paused ? "play.fill" : "pause.fill"}
+              label={consent.paused ? gt`Resume` : gt`Pause`}
+              loading={busyKey === "consent:pause"}
+              onPress={() => {
+                void runAction("consent:pause", async () =>
+                  (await setAndroidControlConsentPaused(!consent.paused)) ? null : incomplete(),
+                );
+              }}
+            />
+            <ListActionRow
+              icon="stop.fill"
+              label={gt`Stop agent control`}
+              loading={busyKey === "consent:stop"}
+              onPress={() => {
+                void runAction("consent:stop", async () =>
+                  (await stopAndroidControlConsent()) ? null : incomplete(),
+                );
+              }}
+            />
+          </SettingsSection>
+        ) : null}
+
         <SettingsSection
-          title={gt`T3 Connect bridge`}
-          footer={gt`Agents running on your connected T3 environments can inspect status, manage files, read notifications, and push APKs over this bridge.`}
+          title={gt`This phone`}
+          footer={gt`Agents on your connected T3 environments reach this phone over this bridge.`}
         >
           <View className="bg-grouped-card">
             <ListRowLayout
@@ -314,58 +321,17 @@ export function SettingsAndroidRouteScreen() {
           <ListActionRow
             icon="arrow.clockwise"
             label={gt`Reconnect bridge`}
-            description={gt`Reset active phone bridge streams without restarting the app`}
             disabled={bridge.identityUnavailable}
             loading={bridge.reconnecting && bridge.connectedCount === 0}
             onPress={() => reconnectAndroidBridge()}
           />
         </SettingsSection>
 
-        {threadSyncAvailable ? (
-          <SettingsSection
-            title={gt`Thread sync`}
-            footer={gt`Android keeps a quiet notification while this is on and uses a little more battery. A force stop in system settings ends it until the next open. If the phone still drops the connection, allow unrestricted battery under Special access.`}
-          >
-            <ListActionRow
-              icon="arrow.clockwise"
-              label={gt`Keep threads in sync`}
-              description={gt`Stay connected while the phone is locked or T3Code+ is closed, so opening it does not start over with a reconnect and a thread sync.`}
-              detail={threadSyncEnabled ? gt`On` : gt`Off`}
-              loading={busyKey === "thread-sync"}
-              onPress={() => {
-                void handleToggleThreadSync();
-              }}
-            />
-          </SettingsSection>
-        ) : null}
-
         {mailboxSupported ? (
           <SettingsSection
-            title={gt`Background updates`}
-            footer={gt`WorkManager runs best-effort under Android Doze. Force-stopping Plus requires reopening once, and APK installs always require your confirmation in Android.`}
+            title={gt`Updates`}
+            footer={gt`Background delivery is best-effort. APK installs always need your confirmation in Android.`}
           >
-            <ListActionRow
-              icon="arrow.down.circle"
-              label={gt`Background update delivery`}
-              description={mailboxStatusDescription}
-              detail={mailboxEnabled ? gt`On` : gt`Off`}
-              loading={busyKey === "mailbox:toggle"}
-              onPress={() => {
-                void handleToggleBackgroundUpdates();
-              }}
-            />
-            {mailboxRestricted ? (
-              <ListActionRow
-                icon="bolt.circle"
-                label={gt`Unrestricted battery recommended`}
-                description={gt`Samsung Sleeping Apps or battery restrictions can pause WorkManager delivery`}
-                detail={gt`Settings`}
-                loading={busyKey === "special:batteryUnrestricted"}
-                onPress={() => {
-                  void handleRequestSpecial("batteryUnrestricted");
-                }}
-              />
-            ) : null}
             {(mailboxStatus?.stagedApks ?? []).map((staged) => (
               <ListActionRow
                 key={`${staged.target}:${staged.jobId}`}
@@ -377,115 +343,128 @@ export function SettingsAndroidRouteScreen() {
                 }
                 description={
                   staged.notificationsDisabled
-                    ? gt`Verified and ready. Notifications are off, so tap here to open the Android installer.`
-                    : gt`Verified and ready (${{ version: staged.versionName ?? String(staged.versionCode) }}). Tap to review in Android installer.`
+                    ? gt`Version ${{ version: staged.versionName ?? String(staged.versionCode) }} is verified. Notifications are off, so tap here to open the Android installer.`
+                    : gt`Version ${{ version: staged.versionName ?? String(staged.versionCode) }} is verified. Tap to review it in the Android installer.`
                 }
                 detail={gt`Install`}
-                loading={busyKey === `mailbox:install:${staged.target}`}
+                loading={busyKey === `install:${staged.target}`}
                 onPress={() => {
-                  void handleOpenStagedInstaller(staged.target);
+                  void runAction(`install:${staged.target}`, async () =>
+                    (await openStagedAndroidUpdateInstaller(staged.target))
+                      ? null
+                      : gt`Could not open the Android installer.`,
+                  );
                 }}
               />
             ))}
-            <ListActionRow
-              icon="checkmark.circle"
-              label={gt`Run background update self-test`}
-              description={mailboxSelfTestDescription}
-              detail={mailboxSelfTestDetail}
-              loading={busyKey === "mailbox:selftest"}
-              onPress={() => {
-                void handleRunMailboxSelfTest();
+            {(mailboxStatus?.pendingOtas ?? []).map((ota) => (
+              <View key={`${ota.target}:${ota.jobId}`} className="bg-grouped-card">
+                <ListRowLayout
+                  icon="info.circle"
+                  label={
+                    ota.target === "lite" ? gt`T3 Lite update ready` : gt`T3Code+ update ready`
+                  }
+                  description={
+                    ota.target === "lite"
+                      ? gt`Downloaded and verified. Applies the next time T3 Lite opens.`
+                      : gt`Downloaded and verified. Close and reopen T3Code+ to apply.`
+                  }
+                />
+              </View>
+            ))}
+            {mailboxStatus?.lastSync?.lastOutcome === "lite_ota_waiting_for_foreground" ? (
+              <View className="bg-grouped-card">
+                <ListRowLayout
+                  icon="info.circle"
+                  label={gt`Open T3Code+ to finish the Lite update`}
+                />
+              </View>
+            ) : null}
+            <SettingsSwitchRow
+              icon="arrow.down.circle"
+              label={gt`Background updates`}
+              subtitle={
+                mailboxStatus === null
+                  ? gt`Checking…`
+                  : gt`Download signed updates while the app is closed`
+              }
+              value={mailboxStatus?.enabled ?? false}
+              disabled={mailboxStatus === null || busyKey === "mailbox:toggle"}
+              onValueChange={(next) => {
+                void runAction("mailbox:toggle", async () => {
+                  await setAndroidBridgeBackgroundUpdatesEnabled(next);
+                  return null;
+                });
               }}
             />
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Check for updates now`}
+              loading={busyKey === "mailbox:drain"}
+              onPress={() => {
+                void runAction("mailbox:drain", async () =>
+                  (await drainAndroidUpdateMailboxNow(true)) ? null : incomplete(),
+                );
+              }}
+            />
+            {threadSyncAvailable ? null : batteryRow}
           </SettingsSection>
         ) : null}
 
-        <SettingsSection
-          title={gt`Special access`}
-          trailing={
-            status?.special ? (
-              <Text textRole="footnote" className="text-foreground-muted">
-                {`${specialAllowedCount}/${specialItems.length}`}
-              </Text>
-            ) : undefined
-          }
-          footer={gt`Tap any item to open its Android settings page. If a sideloaded setting is greyed out, open Android app info → ⋮ → Allow restricted settings.`}
-        >
-          {specialItems.map((item) => {
-            const granted = Boolean(specialMap[item.key]);
-            return (
-              <ListActionRow
-                key={item.key}
-                icon={item.icon}
-                label={m(item.label)}
-                description={m(item.description)}
-                detail={granted ? gt`Allowed` : gt`Off`}
-                loading={busyKey === `special:${item.key}`}
-                onPress={() => {
-                  void handleRequestSpecial(item.key);
-                }}
-              />
-            );
-          })}
-          <ListActionRow
-            icon="info.circle"
-            label={gt`Open Android app info`}
-            description={gt`Allow restricted settings or manage app-level defaults`}
-            onPress={() => {
-              void Linking.openSettings();
-            }}
+        {threadSyncAvailable ? (
+          <SettingsSection
+            title={gt`Background sync`}
+            footer={gt`Android keeps a quiet notification while this is on and uses a little more battery. A force stop in system settings ends it until the next open.`}
+          >
+            <SettingsSwitchRow
+              icon="arrow.triangle.2.circlepath"
+              label={gt`Keep threads in sync`}
+              subtitle={
+                threadSync.enabled && !threadSync.holding && !threadSyncStarting
+                  ? gt`The background service is not active right now. Turn this off and on, or check the battery settings.`
+                  : gt`Stay connected while the phone is locked or T3Code+ is closed`
+              }
+              value={threadSync.enabled}
+              disabled={busyKey === "thread-sync"}
+              onValueChange={handleToggleThreadSync}
+            />
+            {batteryRow}
+          </SettingsSection>
+        ) : null}
+
+        <SettingsSection title={gt`Permissions & privacy`}>
+          <SettingsRow
+            icon="exclamationmark.shield"
+            label={gt`Permissions & privacy`}
+            value={permissionsSummary}
+            target="SettingsAndroidPermissions"
           />
         </SettingsSection>
 
-        <SettingsSection
-          title={gt`Permissions`}
-          trailing={
-            groups.length > 0 ? (
-              <Text textRole="footnote" className="text-foreground-muted">
-                {`${allowedGroupsCount}/${groups.length}`}
-              </Text>
-            ) : undefined
-          }
-          footer={gt`Tap any permission group to grant it individually, or use guided setup for all remaining prompts.`}
-        >
-          {groups.map((group) => {
-            const granted = group.permissions.every((permission) => Boolean(perms[permission]));
-            return (
-              <ListActionRow
-                key={group.title}
-                icon={groupIcon(group.title)}
-                label={group.title}
-                description={group.why}
-                detail={granted ? gt`Allowed` : gt`Off`}
-                loading={busyKey === `group:${group.title}`}
-                onPress={() => {
-                  void handleRequestGroup(group.title, group.permissions);
-                }}
-              />
-            );
-          })}
-          <ListActionRow
-            icon="slider.horizontal.3"
-            label={gt`Run guided permission setup`}
-            description={gt`Step through all remaining runtime and special permissions`}
-            onPress={() => openAndroidControlScreen("permissions")}
-          />
-        </SettingsSection>
-
-        <SettingsSection
-          title={gt`Launcher & apps`}
-          footer={gt`Optional Android host surfaces built into T3Code+.`}
-        >
-          <ListActionRow
-            icon="house"
-            label={gt`Home role`}
-            description={gt`Use T3Code+ as your Android launcher`}
-            detail={homeHeld ? gt`On` : gt`Off`}
-            loading={busyKey === "role:home"}
-            onPress={() => {
-              void handleHomeRole();
-            }}
-          />
+        <SettingsSection title={gt`Launcher & apps`}>
+          {status !== null && !home ? null : (
+            <ListActionRow
+              icon="house"
+              label={gt`Home role`}
+              description={gt`Use T3Code+ as your Android launcher`}
+              detail={
+                !home
+                  ? gt`Checking…`
+                  : !home.available
+                    ? gt`Unavailable`
+                    : home.held
+                      ? gt`On`
+                      : gt`Off`
+              }
+              disabled={!home?.available}
+              loading={busyKey === "role:home"}
+              onPress={() => {
+                void runAction("role:home", async () =>
+                  (await requestAndroidRole("home")) ? null : incomplete(),
+                );
+              }}
+            />
+          )}
           <ListActionRow
             icon="square.grid.2x2"
             label={gt`App drawer`}
@@ -499,6 +478,66 @@ export function SettingsAndroidRouteScreen() {
             detail={webAppsDetail}
             onPress={() => openAndroidControlScreen("webapps")}
           />
+        </SettingsSection>
+
+        <SettingsSection title={gt`Related settings`}>
+          <SettingsRow icon="paintbrush" label={gt`Navigation style`} target="SettingsAppearance" />
+          <SettingsRow icon="waveform" label={gt`Dictation & voice`} target="SettingsVoice" />
+          <SettingsRow icon="bell.badge" label={gt`Notifications`} target="SettingsNotifications" />
+        </SettingsSection>
+
+        <SettingsSection>
+          <ListActionRow
+            icon={diagnosticsOpen ? "chevron.up" : "chevron.down"}
+            label={gt`Diagnostics`}
+            detail={diagnosticsOpen ? gt`Hide` : gt`Show`}
+            onPress={() => setDiagnosticsOpen((value) => !value)}
+          />
+          {diagnosticsOpen ? (
+            <>
+              {mailboxSupported ? (
+                <>
+                  <ListActionRow
+                    icon="checkmark.circle"
+                    label={gt`Run background update self-test`}
+                    description={selfTestDescription}
+                    detail={selfTestDetail}
+                    loading={busyKey === "mailbox:selftest"}
+                    onPress={() => {
+                      void runAction("mailbox:selftest", async () => {
+                        const result = await runAndroidMailboxSelfTest(null);
+                        if (!result) return incomplete();
+                        setMailboxStatus(result);
+                        return null;
+                      });
+                    }}
+                  />
+                  <View className="bg-grouped-card">
+                    <ListRowLayout
+                      icon="server.rack"
+                      label={gt`Update enrollments`}
+                      description={mailboxStatus?.lastSync?.lastError ?? undefined}
+                      detail={
+                        mailboxStatus === null ? gt`Checking…` : String(mailboxStatus.enrolledCount)
+                      }
+                    />
+                  </View>
+                </>
+              ) : null}
+              <View className="bg-grouped-card">
+                <ListRowLayout
+                  icon="wrench.and.screwdriver"
+                  label={gt`Advertised bridge methods`}
+                  detail={String(methodCount)}
+                />
+              </View>
+              <ListActionRow
+                icon="info.circle"
+                label={gt`Open Android app info`}
+                onPress={openAppInfo}
+              />
+            </>
+          ) : null}
         </SettingsSection>
       </ScrollView>
     </SettingsScreen>

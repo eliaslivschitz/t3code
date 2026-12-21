@@ -12,10 +12,11 @@ import { useGT } from "gt-react";
 import { Settings2Icon } from "lucide-react";
 
 import { serverEnvironment } from "../../state/server";
+import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 
-/** Quick pipeline, loop preset, destination, and gate controls inside the composer details panel. */
+/** Environment-wide quick defaults inside the composer details panel. */
 export function MagicComposerQuickConfig({
   environmentId,
 }: {
@@ -25,6 +26,7 @@ export function MagicComposerQuickConfig({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const environment = useEnvironment(environmentId);
   const mc = settings?.magicComposer;
   if (!mc) return null;
   const stages = mc.pipeline ?? ["engine"];
@@ -44,7 +46,7 @@ export function MagicComposerQuickConfig({
       case "agent-engine":
         return gt`Agent → Engine`;
       case "loop-verify":
-        return gt`Loop`;
+        return gt`Verify pass`;
     }
   };
 
@@ -63,28 +65,31 @@ export function MagicComposerQuickConfig({
     }
   };
 
-  const toggleDestination = (kind: MagicComposerDestinationKind) => {
-    const current = allowed ?? MAGIC_COMPOSER_DESTINATION_KINDS;
-    const checked = !current.includes(kind);
-    const next = checked
-      ? MAGIC_COMPOSER_DESTINATION_KINDS.filter(
-          (candidate) => candidate === kind || current.includes(candidate),
-        )
-      : current.filter((candidate) => candidate !== kind);
-    save({ allowedDestinations: next });
-  };
+  const activeDestinations =
+    allowed === undefined
+      ? gt`All destinations`
+      : allowed.length === 0
+        ? gt`No destinations`
+        : MAGIC_COMPOSER_DESTINATION_KINDS.filter((kind) => allowed.includes(kind))
+            .map(destinationLabel)
+            .join(", ");
+  const agentModelMissing = mc.agentModelSelection == null;
 
   return (
     <div className="space-y-2 border-b border-border pb-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs font-medium text-muted-foreground">
-          {gt`Pipeline`}:{" "}
-          {stages.map((stage) => (stage === "agent" ? gt`Agent` : gt`Engine`)).join(" → ")} →{" "}
-          {gt`Gate`}
+          {environment
+            ? gt`Magic Composer · Defaults for ${{ environment: environment.label }}`
+            : gt`Magic Composer · Defaults`}
         </span>
-        <Button size="xs" variant="ghost" render={<Link to="/settings/magic-composer" />}>
+        <Button
+          size="xs"
+          variant="ghost"
+          render={<Link to="/settings/magic-composer" search={{ machine: environmentId }} />}
+        >
           <Settings2Icon className="mr-1 size-3" />
-          {gt`Edit canvas`}
+          {gt`All settings →`}
         </Button>
       </div>
 
@@ -94,47 +99,30 @@ export function MagicComposerQuickConfig({
             key={preset.id}
             size="xs"
             variant={isSameMagicPipeline(stages, preset.stages) ? "default" : "secondary"}
-            disabled={!canUpdate}
+            disabled={
+              !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
+            }
             onClick={() => save({ pipeline: [...preset.stages] })}
           >
             {presetLabel(preset.id)}
           </Button>
         ))}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1">
-        {MAGIC_COMPOSER_DESTINATION_KINDS.map((kind) => {
-          const enabled = allowed === undefined || allowed.includes(kind);
-          return (
-            <Button
-              key={kind}
-              size="xs"
-              variant={enabled ? "secondary" : "ghost"}
-              disabled={!canUpdate}
-              aria-pressed={enabled}
-              onClick={() => toggleDestination(kind)}
-            >
-              {destinationLabel(kind)}
-            </Button>
-          );
-        })}
         <Button
           size="xs"
           variant={mc.requireConfirmation === true ? "default" : "outline"}
           disabled={!canUpdate}
+          aria-pressed={mc.requireConfirmation === true}
           onClick={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
         >
-          {mc.requireConfirmation === true ? gt`Confirm: On` : gt`Confirm: Auto`}
-        </Button>
-        <Button
-          size="xs"
-          variant={mc.onNoDecision === "hold" ? "default" : "outline"}
-          disabled={!canUpdate}
-          onClick={() => save({ onNoDecision: mc.onNoDecision === "hold" ? "continue" : "hold" })}
-        >
-          {mc.onNoDecision === "hold" ? gt`No decision: Hold` : gt`No decision: Continue`}
+          {gt`Always confirm`}
         </Button>
       </div>
+      {agentModelMissing ? (
+        <p className="text-2xs text-muted-foreground">{gt`Set agent model in Settings`}</p>
+      ) : null}
+      <p className="text-2xs text-muted-foreground">
+        {gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`}
+      </p>
     </div>
   );
 }

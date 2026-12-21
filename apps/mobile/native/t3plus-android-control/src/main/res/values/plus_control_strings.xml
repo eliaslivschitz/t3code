@@ -7,6 +7,9 @@
     <string name="permissions_allow">Allow</string>
     <string name="permissions_skip">Skip</string>
     <string name="permissions_skip_all">Skip all</string>
+    <string name="health_rationale_title">Health Connect access</string>
+    <string name="health_rationale_body">T3Code+ reads only the Health Connect metrics you allow, when you ask for them or ask a connected agent. It never writes or deletes health records. Background health reads are optional. You can revoke access at any time in Health Connect or Android Settings.</string>
+    <string name="health_rationale_close">Close</string>
     <string name="permission_notifications">Notifications</string>
     <string name="permission_notifications_why">Shows T3Code+ alerts and agent status.</string>
     <string name="permission_camera">Camera</string>
@@ -35,8 +38,6 @@
     <string name="permission_body_sensors_why">Heart rate and other body sensors.</string>
     <string name="permission_body_sensors_background">Body sensors all the time</string>
     <string name="permission_body_sensors_background_why">Body sensors while T3Code+ is in the background.</string>
-    <string name="permission_activity">Physical activity</string>
-    <string name="permission_activity_why">Steps and activity recognition.</string>
     <string name="webapps_title">Web Apps</string>
     <string name="webapps_intro">Run offline HTML/CSS/JS bundles or live preview URLs as independent Android windows, Recents tasks, and pinned Home-screen icons.</string>
     <string name="webapps_local_folder">Local folder: %1$s</string>
