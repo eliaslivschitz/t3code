@@ -6,16 +6,6 @@
   "0014fd338f658c7e": "请先退出浏览器，才能读取其 Cookie 数据库。",
   "00170ec99e166656": "Install",
   "002002033d8524aa": ["“", ["title"], "”将被移除。"],
-  "002469f8e2dfc87f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Send this somewhere else?",
-        "other": ["Split into ", ["count"], " tasks?"]
-      }
-    ]
-  ],
   "002e57c78faf6dad": [
     [
       "turns",
@@ -419,7 +409,6 @@
     ["port"],
     " 没有任何服务在监听。请在那里启动服务器，然后再试一次。"
   ],
-  "07731bef5d33741e": "Gortex is not installed",
   "0785d19a6f4077ec": "橙色",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "添加评论",
@@ -511,7 +500,7 @@
   "09c44e6aaef78c23": "无法检出该 PR。",
   "09c559484f1464e3": ["稍后处理 (", ["count"], ")"],
   "09c824c2dfe2fb8c": "通知",
-  "09cc6879720aa926": "Pipeline",
+  "09cc6879720aa926": "流程",
   "09dba95c26187baa": "在已连接的 T3 环境中运行的代理可通过此桥接查看设备状态、管理文件、读取通知和推送 APK。",
   "09df30a74c408235": "跳过",
   "09f80834666668e9": "检查提供方更新",
@@ -789,7 +778,6 @@
   "0e92865e18bc4a40": "无法更新自动搞定",
   "0eacc25529bfcee6": "正在加载跳过的活动…",
   "0eb6b4d6d8d550e8": ["中继无法配置托管端点（", ["reason"], "）。"],
-  "0ebba90105826ed0": "Fixes",
   "0ebc3a7fd7185e43": "检查待定",
   "0ed2ab439be022b6": [
     [
@@ -918,7 +906,6 @@
   ],
   "111a4167e43e7a12": "没有待合并的拉取请求。",
   "112aa42155af0019": "执行命令和修改文件前询问。",
-  "1137e95d12b339a5": "BB",
   "113ad15c1b69b21a": "已完成",
   "113b1ebbf6d4e2c6": "自动标为已搞定前的天数",
   "1151eed26257dc24": "No projects on this environment yet.",
@@ -1283,7 +1270,6 @@
   "193e90208baa9974": "Status details",
   "19457e00ddb1a4bb": "请求了更改",
   "19525502f7f9d83d": "原因",
-  "195408eb265c7db4": "关闭文件",
   "1957ad8996a70911": [
     "排队中 (#",
     ["position"],
@@ -1845,7 +1831,6 @@
   "20bcb51b72f81d18": "仍要加载",
   "20c5f881388e0d08": "无法完成启用通知",
   "20de429f218cecde": [["name"], " 负载过高"],
-  "20ef7845b99603bb": "Importing…",
   "20f346f2c784002c": [
     [
       "count",
@@ -2611,17 +2596,6 @@
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "切换检查器",
   "2ea75752b27ee653": ["在 ", ["path"], " 中打开未解决的讨论"],
-  "2eb7b795ef0ef286": [
-    "分段 ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% 已用, ",
-    ["elapsed"],
-    "% 的周期已过"
-  ],
   "2ecdd4e2c3c8e92d": "参与者",
   "2ed828f101ee52bf": "按标签筛选",
   "2ee673f4bfdda8d7": [
@@ -3051,6 +3025,8 @@
   "36171024ad9cc7f2": "附加所选输出",
   "3621b68bdaed7854": "Skipped",
   "3625049ca3119da9": "技能",
+  "135430031f8afe48": "设置中已关闭技能。",
+  "51261280172d860e": "此话题没有可用技能。",
   "3625dcd6c3fe7c45": "没有可用的限制",
   "362e364a5e90281f": "spacer",
   "3632732db1ce1416": [
@@ -3085,7 +3061,6 @@
   "36cb362e5532a52c": "关闭简洁侧边栏",
   "36dae310b3c1b364": "发送第一条消息后可用",
   "36db42173960d7a5": "Prompt was not sent here",
-  "36e611becc48c0fc": "没有项目脚本",
   "36e77667a9ed5c1a": "紫色",
   "36ece9a6a959f73c": "无法开始克隆。",
   "36f90da0385c22bf": ["正在连接到 ", ["target"], "…"],
@@ -3832,18 +3807,6 @@
   "439396cf73bd66d6": "这会移除此环境的离线会话、服务器元数据和缓存的分支。已保存的连接和凭据保持不变。",
   "43958d41c4759e96": "版本未知",
   "43a4f3d9d06615c9": "无法获取中继环境状态：",
-  "43aab09acd6dfaf3": [
-    ["provider"],
-    ", ",
-    ["window"],
-    ", ",
-    ["used"],
-    " 百分比已用. ",
-    ["reset"],
-    ". ",
-    ["detail"],
-    "."
-  ],
   "43acfa8e58d393a5": "没有未提交的更改",
   "43c5fbd02c6f330a": "收起",
   "43d4ed1d0f0b2b36": "打开父会话",
@@ -3883,7 +3846,7 @@
       }
     ]
   ],
-  "449e82f1ccc7973a": "Off",
+  "449e82f1ccc7973a": "关闭",
   "44ac2acedecb3119": "显示完整脚本",
   "44cce1ae2a0c6181": "整理会话…",
   "44cf6b259a833938": "打开终端以启动 shell。",
@@ -4100,7 +4063,6 @@
   "47e42af053fd291e": ["第 ", ["count"], " 轮"],
   "47e42d183b693f86": "允许一次",
   "47f91f5f7d17acdf": ["正在重新连接到 ", ["environment"], "..."],
-  "480d63300f626cb3": "Copy the model rotation, notes, instructions and effort levels from BB Magic Compose on the host machine.",
   "481373fbd4042755": "只有在这里拥有访问管理权限的连接才能处理此请求。",
   "482bf515e244b65c": [["cost"], " 溢价"],
   "48340d313b1ee61e": "浏览文件夹",
@@ -4174,6 +4136,13 @@
   "49bca132e5515463": "正在重写导览",
   "49be54dbb30869ff": [["hours"], " 小时 ", ["seconds"], " 秒"],
   "49c4cd88ca4d260a": "此时间范围内没有活动。",
+  "fe9666bc4447a192": "正在优化听写…",
+  "a935ffd2d513f712": "已优化短语",
+  "702e62defca99956": "已更新听写",
+  "9effe4291b0f061b": "听写修正失败。草稿未更改。",
+  "8c21a6302c4885b0": "已取消听写修正。草稿未更改。",
+  "8f34004b1bd34932": "修正后",
+  "76849f77dcd74b79": "修正前",
   "49c5e715b09877f2": ["播放速度：", ["speed"], "×"],
   "49c821ae4abe2294": "关联线程",
   "49c9b8a07b7e7cf2": ["隐藏 ", ["title"], " 的连接详情"],
@@ -4760,7 +4729,6 @@
     "。空间用尽后智能体会失败。请删除不再需要的工作树。"
   ],
   "5409427d66947407": "编辑描述",
-  "5409d8a4ce0e3cea": "On",
   "542dfedb71a8bb8d": "工作区为空。",
   "542ece2a99201145": "请先选择一行或一段差异。",
   "5431f3353811fbc6": [
@@ -4810,7 +4778,6 @@
   "54dc64ded641cab5": "请使用兼容版本的应用和服务器进行连接。",
   "54fd6e1ac343fa04": "主题",
   "55023ba0bf45e03e": "等待中",
-  "550b76132b5ece02": "Off",
   "55122b5dbc32e6d1": "提供方发现失败。",
   "551565c1486bab13": "过去 7 天内没有在启动时导致应用崩溃的问题。",
   "551ac50634a4b00e": "录制视频",
@@ -4890,6 +4857,7 @@
   "5743338afcf5b9ca": "让 T3 Code 中的智能体制作一个小组件",
   "57496b93966ad0f7": "此会话正等你处理。请先回复待处理的请求，再将会话设为稍后处理。",
   "5749963f7f6c2c11": "Fork of this thread",
+  "8b9ea86eedfa225e": "此话题的侧边聊天",
   "574f50e3062ab501": "检查需要处理",
   "574f651042027221": "最近的记忆",
   "575601234743a0b1": "主机版本",
@@ -5047,7 +5015,6 @@
       }
     ]
   ],
-  "5ac2cbef28041aab": "字幕已就绪",
   "5ac735f4140f3a07": ["无法发送排队消息。", ["reason"]],
   "5ad5aa4104cfe16f": "多个环境",
   "5ad6230195833b32": ["取消置顶 ", ["environment"]],
@@ -5087,21 +5054,6 @@
   "5b773c314d28d6ea": "无法加载堆叠。",
   "5b7a10450b9b39b8": "无结果",
   "5b811fe10c8da6b8": "暂不可用",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "已用"
-  ],
   "5b87f053a6eade85": "属于以下值之一",
   "5b8c82da953a2290": "应用切换到后台时语音输入已停止。",
   "5b9acf8a434c232e": "已安全保存并保密",
@@ -5421,6 +5373,15 @@
   "6262bd719c6b7cbc": "无法启用智能体通知。",
   "62665fcc9d0035d5": "无法撤销取消置顶",
   "626b4f5f250ab68b": "The result appears in the thread as a note.",
+  "a00f161bbbfef220": "基础",
+  "0f9c3b5acfe74c21": "引擎 → 智能体",
+  "74c885627cec1c26": "智能体 → 引擎",
+  "c8a57310f83d905e": "验证循环",
+  "774120466c8c49ac": "此处",
+  "ae995bf13359c919": "分支",
+  "0475363ab0dea4b0": "新建",
+  "84f46bbfb6d142e3": "输入",
+  "239e02315a53e240": "消息",
   "627487be0e11d5fd": "环境",
   "6274c9c302ffafc6": "侧边栏",
   "627b14be9aa10437": "设备无法保存你的视图。请重试。",
@@ -5567,7 +5528,6 @@
   "64cb46f72002c126": "出错",
   "64d07c90396d11ae": "无法添加该机器。",
   "64d6cefb9fc5361c": "期间结束日期",
-  "64d9dbb352948be4": "Install Gortex on this environment to enable the code map for this thread.",
   "64e49fe44234a4ab": "Cancelled",
   "64e950d19d0040cd": "无法渲染图表。",
   "64f1aeaf473ec492": "没有匹配的模型",
@@ -5656,6 +5616,7 @@
   "65dacd78e64ee408": "此浏览器无法解码该设备的画面（WebCodecs 不可用）。",
   "65ff4c2423e824b4": "断词",
   "66029954dc3532cb": "MCP servers",
+  "7f2d7529f237d92f": "未配置 MCP 服务器。",
   "660cc8dae49b790d": "无法发送排队消息",
   "660d4592c4e9501d": "提供方没有记录这次调用启动了哪些子智能体。",
   "66141d575a18fae5": "麦克风",
@@ -7076,18 +7037,12 @@
   "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]],
   "7bd4bc60d5154717": "正在加载更改",
   "7bdb59b266b78da7": "Allow existing threads",
+  "ceb9498a37418df7": "允许侧边聊天",
   "7bfe6d72241ff293": "筛选条件",
   "7c0b534987e91912": "未连接到电脑。",
   "7c0f0a7a9d297cfa": "刷新仓库状态",
   "7c10e63fae5e5f73": "相似主题：",
   "7c1807136c3a6c13": "所有 PR",
-  "7c1a43f10d7a2e5f": [
-    "Imported ",
-    ["count"],
-    " models and ",
-    ["instructions"],
-    " instruction fields."
-  ],
   "7c2012f984145017": "创建任务，在某个已连接的项目中启动新的编码运行环境。",
   "7c23536b145592bd": [["used"], " / ", ["budget"], " token"],
   "7c26f2228aa29862": "团队",
@@ -7228,11 +7183,9 @@
   "7f619b3b3aebc5d9": "No thread page yet",
   "7f6dda27bd0ba283": [["message"], " 请选择其他模型。"],
   "7f700cec3baf64a3": [["via"], " 可能需要更新后才能读取关联的会话。"],
-  "7f7171186eabcad6": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, Beads takes the main Git menu; Git stays inside it.",
   "7f749da297b2a09d": "分叉此会话",
   "7f75c7b4869e90d2": "有一个有效的访客链接。创建新链接会使当前链接失效。",
   "7f77eca3a806c5db": "已关联的会话",
-  "7f7849dee0282b15": "Live preview â€” nothing sent yet",
   "7f7ba88f807b5318": "Workflow",
   "7f7d9cafe0ef59ce": "设为普通会话",
   "7f82a2bdd249e4f9": "使用默认值",
@@ -8696,7 +8649,7 @@
     ]
   ],
   "95745db4630ee73f": [["description"], " 的大小元数据无法读取。"],
-  "9574bf8e7bfba116": "Engine",
+  "9574bf8e7bfba116": "引擎",
   "9574d65010ed8a83": "Its own key file",
   "95893f3af79e8bf9": [["provider"], " 模型不可用"],
   "958ec4f90d68fdc9": "版本控制操作失败。",
@@ -9624,7 +9577,6 @@
   ],
   "a24a6ab86b80bbe6": "最大化设备",
   "a24d19fb446705f6": "没有可用的模型",
-  "a2574f8f3909bcee": "下载",
   "a259d688b1eb38fe": [
     [
       "status",
@@ -10177,7 +10129,6 @@
   "abc04b5094bd38d5": "在锁屏和灵动岛上显示运行中的智能体和待处理的审批",
   "abd95723403df0ca": ["在 ", ["project"], " 中新建会话"],
   "abdd3697bff7369a": "Historical check: up to 3 recent prompts, at most 2 checks each.",
-  "abdd97ca952d13f7": "Routing now. Undo to keep it all here.",
   "abdfdaaa26c70a3c": ["Could not change ", ["title"]],
   "abe99a26b344810d": "批准工作流",
   "abea4309fea8f0d0": "导航",
@@ -10308,6 +10259,7 @@
   "aea94e4e9be4b93a": "Download edited video",
   "aeb1acfacb5f3ad1": "Skipped",
   "aeb972e11dbabcdc": "其他环境",
+  "aebb81387109e4e5": "ultra、ultracode、ultrathink 和 persistent 成本高得多，因此默认关闭。",
   "aebdcc0ed8a1d53c": [
     [
       "count",
@@ -10496,7 +10448,6 @@
     ["openCode"],
     "，更改将在 T3 Code 下次启动服务器时生效。在 Codex 测试中，暂停时间从 7–8 秒缩短至约 20 毫秒。Codex 需要远程压缩 v2，更改从下一轮生效。"
   ],
-  "b1434f54d71d6c86": "Import from BB",
   "b152a7ea4ea18e5b": "在 ChatGPT 中查看你的用量设置。",
   "b153ba11b13829e6": [
     "请在 ",
@@ -10539,7 +10490,7 @@
   "b21176a27c782f61": "搜索有权访问此仓库的人员和团队。",
   "b213f5211e3723aa": "Go to its prompt",
   "b2278352631abb42": "已请求修改",
-  "b23637a6f3b224c3": "No MCP servers configured.",
+  "b23637a6f3b224c3": "未配置 MCP 服务器。",
   "b23ce2dc32d34d3a": "主题关键词重叠",
   "b2411fafaa51b406": [["server"], " 应用已离开其页面并被停止"],
   "b24786c2d168ef2b": "打开会话。向左滑动可执行搞定和稍后处理操作。",
@@ -10702,7 +10653,6 @@
       }
     ]
   ],
-  "b4bf29246e2908d4": "Undo correction",
   "b4c1ea2f33787ddd": "需要衡量的取舍",
   "b4c2dee0d5d3fd86": "Suggestions are unavailable for this connection",
   "b4c6180d93ec8095": "转写位置",
@@ -10819,7 +10769,6 @@
       }
     ]
   ],
-  "b673e36ef258f705": "The Gortex setting could not be changed.",
   "b67b773912cc66c3": ["已达到用量限制。", ["date"], " 继续。"],
   "b68080a68e1a8229": "返回提供方",
   "b68af0dcf56ec1c2": [["count"], " 项失败"],
@@ -11016,12 +10965,16 @@
   "bb65b41e1b95fb8b": "直连",
   "bb69bfede12c1c8b": "删除",
   "bb70332d541f370b": "Default (Decision Engine)",
+  "e537b8dd0de5853a": "预设: 基础 (引擎)",
+  "b1ad64de46e3ee1f": "预设: 引擎 → 智能体",
+  "1ecbfb12b16bf43b": "预设: 智能体 → 引擎",
+  "00591ba2c142fb1d": "预设: 验证循环",
   "bb794d9162d42d48": "鸢尾",
   "bb85590a7cccb3ff": "不是 Git 仓库",
   "bb92b468263bf828": "无法加载环境授权密钥。",
   "bb9c368dd15e5118": "Send here",
+  "45b8a05dede9272e": "实时预览，尚未发送",
   "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "bba1d4a0bfd6da51": "Could not update Gortex code map",
   "bba28cfada090552": "有步骤失败。",
   "bba9ef3b17efa461": "Enable the wand for new thread prompts.",
   "bbb056dfb2f5537f": "构件",
@@ -11077,7 +11030,6 @@
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "bcd1d2e96d012db8": "解决冲突以合并",
   "bcd430635b6429e3": "This environment does not support Hex live dictation.",
-  "bcd46c08d3bc2315": "This environment's server does not support Gortex per thread yet. Update the server to use it.",
   "bcdbd67c1aa33eca": "已关闭",
   "bce46c5d2f9cb531": "rules",
   "bcf3678c7b69f65d": "有一个共享项不是受支持的图片。",
@@ -11377,7 +11329,6 @@
   "c28d4acb59f3bc45": "有待发送的排队消息",
   "c28f422543af48ca": "在此项目中始终允许",
   "c28f63d5f6bd956f": "无法继续此运行",
-  "c28feb3c5a83d8d5": [["window"], " · ", ["used"], "% 已用"],
   "c2907381c6545c71": "无法读取此文件",
   "c2998382ff71411f": "对话记录会随对话保留，文件仍留在原文件夹中。",
   "c29ec2de3a12ef89": "重命名主题",
@@ -11965,7 +11916,6 @@
   ],
   "cd7a23f7e9e5631f": "上报费用",
   "cd7b04b6cf312a8e": "已在缓存过期前自动压缩",
-  "cd8c44261e9bee38": "Reset pipeline to default",
   "cdae9f90f1045877": "车载麦克风",
   "cdaf8495788f5c45": "Git 操作进行中。",
   "cdb305d7c5065a39": "会话",
@@ -12608,7 +12558,7 @@
   "d8429a8868b599d8": "无法访问系统密钥环。请确认桌面密钥环正在运行且已解锁，然后重试。",
   "d842d00ea0b81447": "分支",
   "d84e696bb1658803": "登录",
-  "d8618823da58c0d2": "Allow all",
+  "d8618823da58c0d2": "全部允许",
   "d86785f65e61d31d": ["含 ", ["tokens"], " 推理"],
   "d87189f4efe88d9a": "请稍后重试。",
   "d87cb281a1a20bf3": "Magic Composer options",
@@ -12876,7 +12826,6 @@
       }
     ]
   ],
-  "dbc862a0c8f62916": "Ultra and ultracode cost far more, so they start off.",
   "dbd1df6ba1f7b7fa": "Building",
   "dbd3febb5f3e109a": "打开运行",
   "dbd54874f8c4c135": "路由顺序必须包含每条已保存的路由，且不能重复。",
@@ -13072,7 +13021,6 @@
   ],
   "df2361ee48971150": "项目源码",
   "df24e9b98e68ec95": ["第 ", ["position"], " 站，共 ", ["total"], " 站"],
-  "df33c3f70fa60ef9": "订阅用量",
   "df402692553d8fd4": "其他输出",
   "df4264a13829e7f0": "正在加载消息…",
   "df46d80683a60ebe": ["请在登录页面输入代码 ", ["code"], "。"],
@@ -13429,7 +13377,6 @@
   "e4a5c813644623b8": "已关联",
   "e4ae57e5f7524e2b": "选择导航中显示的链接。设置始终可见。保存在此设备上。",
   "e4b437458f47d6e7": "更新环境以使用此提供方",
-  "e4cc0c9d2dab4b7a": "此项目尚无已保存的脚本",
   "e4d853132a0d9f2a": "检查界面树、点按、滑动、输入文字并记录最近的操作",
   "e4d992a3791defa9": "小组件",
   "e4e3a0e32860a38a": "你在该机器上的登录状态无法创建配对码",
@@ -13776,7 +13723,6 @@
   "ea43bceb3c7ca3df": "无法通过中继注册移动设备。",
   "ea4c5dfc0f3a3e2a": "自你撰写评论后分支已更改。提交前请选择其当前所在行。",
   "ea5758af01cd62b9": "添加项目前，请先启动或重新连接一个环境。",
-  "ea580e7d8256dde4": "After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.",
   "ea582287833b8fde": "加入队列",
   "ea59a37d51ad7dd7": "分支命名指令",
   "ea5ada135b0ccf17": "无法通过中继交换 DPoP 访问 token。",
@@ -14336,6 +14282,11 @@
     ]
   ],
   "f4df93b2da86737f": "此处的智能体在那里获得的权限同样不会超过它在此处的模式。它在那里启动的会话无法更改该环境自身的会话、项目或设置。",
+  "a193f6de98279635": "编辑画布",
+  "45d85b62b6f1196d": "确认已开启",
+  "ec7d24cfed990064": "自动确认",
+  "87588dfe1e3dcfc8": "无决策时暂停",
+  "c2eca10ea742036d": "无决策时继续",
   "f4f273f98f62d092": "无法加载文件",
   "f4f6ceda3c10578f": ["从默认分支提交、推送并创建 ", ["shortLabel"], "？"],
   "f505b62311ba6476": "其他环境",
@@ -14363,6 +14314,9 @@
   "f5deed8066f7edd5": "移到分组",
   "f5e7433b460e2114": "项目未添加",
   "f5f626ff3683c670": "Gortex code map",
+  "41070e22fce3b358": "设置中已关闭技能",
+  "4e8eadd4298d7836": "开启",
+  "deffc484aa7876b8": "关闭",
   "f5fc4bc69775b43d": "已连接的环境未报告任何项目。",
   "f6000f71c73b475d": "Always",
   "f6073c3a3b8a7b7a": "同一会话，全新上下文",
@@ -14440,6 +14394,17 @@
   "f721d8b0131c9d36": [["label"], " · 剩余 ", ["count"], " 个 · ", ["expires"], " 后过期"],
   "f72966d8126a0630": "分支已更改 · 重新加载后评论",
   "f72cec1f7e18e8f7": "Route",
+  "78040368b105022f": "循环",
+  "85f744a71d54d810": "检查",
+  "ee05f70f549a7b7f": ["步骤 ", ["number"]],
+  "1279bcb833d70342": "快速智能体",
+  "4420899f1219a9c6": "转到智能体",
+  "316e2b1421a2db68": "转到引擎",
+  "f5fbdebd9d0cfc73": "左移",
+  "74e5d6f67adddcb2": "右移",
+  "19bc3637426166ac": "+ 引擎",
+  "4230615daa93fc1d": "+ 智能体",
+  "b35f3e01cce70c76": "重置",
   "f74bda2f439dc17e": [
     "此设备对 ",
     ["host"],

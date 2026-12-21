@@ -6,16 +6,6 @@
   "0014fd338f658c7e": "Feche o navegador primeiro para que o banco de dados de cookies possa ser lido.",
   "00170ec99e166656": "Install",
   "002002033d8524aa": ["“", ["title"], "” será removido."],
-  "002469f8e2dfc87f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Send this somewhere else?",
-        "other": ["Split into ", ["count"], " tasks?"]
-      }
-    ]
-  ],
   "002e57c78faf6dad": [
     "Resumo de ",
     [
@@ -444,7 +434,6 @@
     ["environment"],
     ". Inicie o servidor lá e tente novamente."
   ],
-  "07731bef5d33741e": "Gortex is not installed",
   "0785d19a6f4077ec": "Laranja",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Adicionar comentário",
@@ -545,7 +534,7 @@
   "09c44e6aaef78c23": "Não foi possível fazer checkout do pull request.",
   "09c559484f1464e3": ["Adiar (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Notificações",
-  "09cc6879720aa926": "Pipeline",
+  "09cc6879720aa926": "Fluxo",
   "09dba95c26187baa": "Os agentes em execução nos seus ambientes T3 conectados podem verificar o status do dispositivo, gerenciar arquivos, ler notificações e transferir APKs por esta ponte.",
   "09df30a74c408235": "Ignorar",
   "09f80834666668e9": "Verificar atualizações dos provedores",
@@ -860,7 +849,6 @@
     ["reason"],
     ")."
   ],
-  "0ebba90105826ed0": "Fixes",
   "0ebc3a7fd7185e43": "Verificações pendentes",
   "0ed2ab439be022b6": [
     [
@@ -994,7 +982,6 @@
   ],
   "111a4167e43e7a12": "Nenhum pull request aberto.",
   "112aa42155af0019": "Pergunta antes de comandos e alterações de arquivos.",
-  "1137e95d12b339a5": "BB",
   "113ad15c1b69b21a": "Concluídos",
   "113b1ebbf6d4e2c6": "Dias antes de concluir automaticamente",
   "1151eed26257dc24": "No projects on this environment yet.",
@@ -1378,7 +1365,6 @@
   "193e90208baa9974": "Status details",
   "19457e00ddb1a4bb": "solicitou alterações",
   "19525502f7f9d83d": "Causa",
-  "195408eb265c7db4": "Fechar arquivos",
   "1957ad8996a70911": [
     "Na fila (#",
     ["position"],
@@ -1980,7 +1966,6 @@
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "20c5f881388e0d08": "Não foi possível concluir a ativação das notificações",
   "20de429f218cecde": [["name"], " está sobrecarregado"],
-  "20ef7845b99603bb": "Importing…",
   "20f346f2c784002c": [
     [
       "count",
@@ -2788,17 +2773,6 @@
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Alternar inspetor",
   "2ea75752b27ee653": ["Abrir discussão não resolvida em ", ["path"]],
-  "2eb7b795ef0ef286": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% utilizado, ",
-    ["elapsed"],
-    "% do período transcorrido"
-  ],
   "2ecdd4e2c3c8e92d": "Participantes",
   "2ed828f101ee52bf": "Filtrar por rótulo",
   "2ee673f4bfdda8d7": [
@@ -3253,6 +3227,8 @@
   "36171024ad9cc7f2": "Anexar a saída selecionada",
   "3621b68bdaed7854": "Skipped",
   "3625049ca3119da9": "Skills",
+  "135430031f8afe48": "As habilidades estão desativadas nas configurações.",
+  "51261280172d860e": "Nenhuma habilidade disponível para esta conversa.",
   "3625dcd6c3fe7c45": "Nenhum limite disponível",
   "362e364a5e90281f": "spacer",
   "3632732db1ce1416": [
@@ -3287,7 +3263,6 @@
   "36cb362e5532a52c": "Desativar a barra lateral sem graça",
   "36dae310b3c1b364": "Disponível após a primeira mensagem",
   "36db42173960d7a5": "Prompt was not sent here",
-  "36e611becc48c0fc": "Nenhum script do projeto",
   "36e77667a9ed5c1a": "Roxo",
   "36ece9a6a959f73c": "Não foi possível iniciar a clonagem.",
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
@@ -4116,18 +4091,6 @@
   "439396cf73bd66d6": "Isso remove as threads offline, os metadados do servidor e os branches em cache deste ambiente. A conexão salva e as credenciais permanecem intactas.",
   "43958d41c4759e96": "Versão desconhecida",
   "43a4f3d9d06615c9": "Não foi possível obter o status do ambiente do relay:",
-  "43aab09acd6dfaf3": [
-    ["provider"],
-    ", ",
-    ["window"],
-    ", ",
-    ["used"],
-    " por cento utilizado. ",
-    ["reset"],
-    ". ",
-    ["detail"],
-    "."
-  ],
   "43acfa8e58d393a5": "Nenhuma alteração sem commit",
   "43c5fbd02c6f330a": "Mostrar menos",
   "43d4ed1d0f0b2b36": "Abrir thread pai",
@@ -4168,7 +4131,7 @@
       }
     ]
   ],
-  "449e82f1ccc7973a": "Off",
+  "449e82f1ccc7973a": "Desativado",
   "44ac2acedecb3119": "Mostrar script completo",
   "44cce1ae2a0c6181": "Organizar threads…",
   "44cf6b259a833938": "Abra o terminal para iniciar um shell.",
@@ -4402,7 +4365,6 @@
   "47e42af053fd291e": ["Turno ", ["count"]],
   "47e42d183b693f86": "Permitir uma vez",
   "47f91f5f7d17acdf": ["Reconectando a ", ["environment"], "..."],
-  "480d63300f626cb3": "Copy the model rotation, notes, instructions and effort levels from BB Magic Compose on the host machine.",
   "481373fbd4042755": "Só uma sessão que gerencia o acesso aqui pode responder a isto.",
   "482bf515e244b65c": [["cost"], " de adicional"],
   "48340d313b1ee61e": "Navegar pelas pastas",
@@ -4482,6 +4444,13 @@
   "49bca132e5515463": "Reescrevendo guia",
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "49c4cd88ca4d260a": "Nenhuma atividade nesta janela.",
+  "fe9666bc4447a192": "Aprimorando ditado…",
+  "a935ffd2d513f712": "Frase aprimorada",
+  "702e62defca99956": "Ditado atualizado",
+  "9effe4291b0f061b": "Falha ao corrigir o ditado. Seu rascunho permanece intacto.",
+  "8c21a6302c4885b0": "Correção do ditado cancelada. Seu rascunho permanece intacto.",
+  "8f34004b1bd34932": "Depois",
+  "76849f77dcd74b79": "Antes",
   "49c5e715b09877f2": ["Velocidade de reprodução: ", ["speed"], "×"],
   "49c821ae4abe2294": "Vincular threads",
   "49c9b8a07b7e7cf2": ["Ocultar detalhes da conexão de ", ["title"]],
@@ -5088,7 +5057,6 @@
     " onde o T3 Code guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
   ],
   "5409427d66947407": "Editar descrição",
-  "5409d8a4ce0e3cea": "On",
   "542dfedb71a8bb8d": "O workspace está vazio.",
   "542ece2a99201145": "Selecione uma linha ou um intervalo do diff primeiro.",
   "5431f3353811fbc6": [
@@ -5144,7 +5112,6 @@
   "54dc64ded641cab5": "Use versões compatíveis do app e do servidor para conectar.",
   "54fd6e1ac343fa04": "Assunto",
   "55023ba0bf45e03e": "Aguardando",
-  "550b76132b5ece02": "Off",
   "55122b5dbc32e6d1": "A descoberta de provedores falhou.",
   "551565c1486bab13": "Nada derrubou o app durante a inicialização nos últimos 7 dias.",
   "551ac50634a4b00e": "Gravar vídeo",
@@ -5234,6 +5201,7 @@
   "5743338afcf5b9ca": "Peça a um agente no T3 Code para criar um widget",
   "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",
   "5749963f7f6c2c11": "Fork of this thread",
+  "8b9ea86eedfa225e": "Chat lateral desta conversa",
   "574f50e3062ab501": "As verificações precisam de atenção",
   "574f651042027221": "Memórias recentes",
   "575601234743a0b1": "Versão do host",
@@ -5409,7 +5377,6 @@
       }
     ]
   ],
-  "5ac2cbef28041aab": "As legendas estão prontas",
   "5ac735f4140f3a07": ["Não foi possível enviar a mensagem na fila. ", ["reason"]],
   "5ad5aa4104cfe16f": "Vários ambientes",
   "5ad6230195833b32": ["Desafixar ", ["environment"]],
@@ -5454,21 +5421,6 @@
   "5b773c314d28d6ea": "Não foi possível carregar a pilha.",
   "5b7a10450b9b39b8": "Nenhum resultado",
   "5b811fe10c8da6b8": "Ainda não disponível",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "utilizado"
-  ],
   "5b87f053a6eade85": "é um de",
   "5b8c82da953a2290": "A entrada de voz parou quando o app foi para segundo plano.",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
@@ -5810,6 +5762,15 @@
   "6262bd719c6b7cbc": "Não foi possível ativar as notificações de agentes.",
   "62665fcc9d0035d5": "Não foi possível desfazer o desafixar",
   "626b4f5f250ab68b": "The result appears in the thread as a note.",
+  "a00f161bbbfef220": "Básico",
+  "0f9c3b5acfe74c21": "Motor → Agente",
+  "74c885627cec1c26": "Agente → Motor",
+  "c8a57310f83d905e": "Ciclo de verificação",
+  "774120466c8c49ac": "Aqui",
+  "ae995bf13359c919": "Ramificar",
+  "0475363ab0dea4b0": "Novo",
+  "84f46bbfb6d142e3": "Entrada",
+  "239e02315a53e240": "Mensagem",
   "627487be0e11d5fd": "Ambiente",
   "6274c9c302ffafc6": "Barra lateral",
   "627b14be9aa10437": "O dispositivo não conseguiu salvar suas visualizações. Tente novamente.",
@@ -5963,7 +5924,6 @@
   "64cb46f72002c126": "Com falha",
   "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
   "64d6cefb9fc5361c": "Fim do período",
-  "64d9dbb352948be4": "Install Gortex on this environment to enable the code map for this thread.",
   "64e49fe44234a4ab": "Cancelled",
   "64e950d19d0040cd": "Não foi possível renderizar o diagrama.",
   "64f1aeaf473ec492": "Nenhum modelo correspondente",
@@ -6056,6 +6016,7 @@
   "65dacd78e64ee408": "Este navegador não consegue decodificar o stream deste dispositivo (WebCodecs indisponível).",
   "65ff4c2423e824b4": "Quebra de palavras",
   "66029954dc3532cb": "MCP servers",
+  "7f2d7529f237d92f": "Nenhum servidor MCP configurado.",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
   "660d4592c4e9501d": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
   "66141d575a18fae5": "microfone",
@@ -7582,18 +7543,12 @@
   "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]],
   "7bd4bc60d5154717": "Carregando alterações",
   "7bdb59b266b78da7": "Allow existing threads",
+  "ceb9498a37418df7": "Permitir chats laterais",
   "7bfe6d72241ff293": "Filtros",
   "7c0b534987e91912": "Sem conexão com o computador.",
   "7c0f0a7a9d297cfa": "Atualizar status do repositório",
   "7c10e63fae5e5f73": "Tópico semelhante em",
   "7c1807136c3a6c13": "Todos os PRs",
-  "7c1a43f10d7a2e5f": [
-    "Imported ",
-    ["count"],
-    " models and ",
-    ["instructions"],
-    " instruction fields."
-  ],
   "7c2012f984145017": "Crie uma tarefa para iniciar um novo runtime de programação em um dos seus projetos conectados.",
   "7c23536b145592bd": [["used"], " / ", ["budget"], " tokens"],
   "7c26f2228aa29862": "Equipe",
@@ -7745,11 +7700,9 @@
     ["via"],
     " precise de uma atualização para ler threads vinculadas."
   ],
-  "7f7171186eabcad6": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, Beads takes the main Git menu; Git stays inside it.",
   "7f749da297b2a09d": "Fazer fork desta thread",
   "7f75c7b4869e90d2": "Há um link de convidado ativo. Um novo link desativa o atual.",
   "7f77eca3a806c5db": "Threads vinculadas",
-  "7f7849dee0282b15": "Live preview â€” nothing sent yet",
   "7f7ba88f807b5318": "Workflow",
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
   "7f82a2bdd249e4f9": "Usar padrões",
@@ -9351,7 +9304,7 @@
     ]
   ],
   "95745db4630ee73f": [["description"], " tem metadados de tamanho ilegíveis."],
-  "9574bf8e7bfba116": "Engine",
+  "9574bf8e7bfba116": "Motor",
   "9574d65010ed8a83": "Its own key file",
   "95893f3af79e8bf9": ["Modelo do ", ["provider"], " indisponível"],
   "958ec4f90d68fdc9": "A ação de controle de versão falhou.",
@@ -10327,7 +10280,6 @@
   ],
   "a24a6ab86b80bbe6": "Maximizar dispositivo",
   "a24d19fb446705f6": "Nenhum modelo disponível",
-  "a2574f8f3909bcee": "Baixar",
   "a259d688b1eb38fe": [
     [
       "status",
@@ -10916,7 +10868,6 @@
   "abc04b5094bd38d5": "Mostrar agentes em execução e aprovações pendentes na Tela Bloqueada e na Dynamic Island",
   "abd95723403df0ca": ["Nova thread em ", ["project"]],
   "abdd3697bff7369a": "Historical check: up to 3 recent prompts, at most 2 checks each.",
-  "abdd97ca952d13f7": "Routing now. Undo to keep it all here.",
   "abdfdaaa26c70a3c": ["Could not change ", ["title"]],
   "abe99a26b344810d": "Aprovar workflows",
   "abea4309fea8f0d0": "Navegação",
@@ -11060,6 +11011,7 @@
   "aea94e4e9be4b93a": "Download edited video",
   "aeb1acfacb5f3ad1": "Skipped",
   "aeb972e11dbabcdc": "Outros ambientes",
+  "aebb81387109e4e5": "Ultra, ultracode, ultrathink e persistent custam muito mais, por isso começam desativados.",
   "aebdcc0ed8a1d53c": [
     [
       "count",
@@ -11261,7 +11213,6 @@
     ["openCode"],
     ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
-  "b1434f54d71d6c86": "Import from BB",
   "b152a7ea4ea18e5b": "Revise suas configurações de uso no ChatGPT.",
   "b153ba11b13829e6": [
     "Aprove este dispositivo em ",
@@ -11304,7 +11255,7 @@
   "b21176a27c782f61": "Pesquise pessoas e equipes com acesso a este repositório.",
   "b213f5211e3723aa": "Go to its prompt",
   "b2278352631abb42": "Alterações solicitadas",
-  "b23637a6f3b224c3": "No MCP servers configured.",
+  "b23637a6f3b224c3": "Nenhum servidor MCP configurado.",
   "b23ce2dc32d34d3a": "Palavras-chave de tópico em comum",
   "b2411fafaa51b406": ["O app ", ["server"], " saiu da página e foi interrompido"],
   "b24786c2d168ef2b": "Abre a thread. Deslize para a esquerda para concluir e adiar.",
@@ -11482,7 +11433,6 @@
       }
     ]
   ],
-  "b4bf29246e2908d4": "Undo correction",
   "b4c1ea2f33787ddd": "Um tradeoff a ponderar",
   "b4c2dee0d5d3fd86": "Suggestions are unavailable for this connection",
   "b4c6180d93ec8095": "transcrever em",
@@ -11614,7 +11564,6 @@
       }
     ]
   ],
-  "b673e36ef258f705": "The Gortex setting could not be changed.",
   "b67b773912cc66c3": ["Limite de uso atingido. Retoma ", ["date"], "."],
   "b68080a68e1a8229": "Voltar aos provedores",
   "b68af0dcf56ec1c2": [["count"], " com falha"],
@@ -11815,12 +11764,16 @@
   "bb65b41e1b95fb8b": "Direta",
   "bb69bfede12c1c8b": "Excluir",
   "bb70332d541f370b": "Default (Decision Engine)",
+  "e537b8dd0de5853a": "Predefinição: Básico (Motor)",
+  "b1ad64de46e3ee1f": "Predefinição: Motor → Agente",
+  "1ecbfb12b16bf43b": "Predefinição: Agente → Motor",
+  "00591ba2c142fb1d": "Predefinição: Ciclo de verificação",
   "bb794d9162d42d48": "Íris",
   "bb85590a7cccb3ff": "Não é um repositório git",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "bb9c368dd15e5118": "Send here",
+  "45b8a05dede9272e": "Prévia ao vivo. Nada enviado ainda",
   "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "bba1d4a0bfd6da51": "Could not update Gortex code map",
   "bba28cfada090552": "Uma etapa falhou.",
   "bba9ef3b17efa461": "Enable the wand for new thread prompts.",
   "bbb056dfb2f5537f": "Artefatos",
@@ -11883,7 +11836,6 @@
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "bcd1d2e96d012db8": "Resolva os conflitos para mesclar",
   "bcd430635b6429e3": "This environment does not support Hex live dictation.",
-  "bcd46c08d3bc2315": "This environment's server does not support Gortex per thread yet. Update the server to use it.",
   "bcdbd67c1aa33eca": "Fechado",
   "bce46c5d2f9cb531": "rules",
   "bcf3678c7b69f65d": "Um item compartilhado não era uma imagem compatível.",
@@ -12211,7 +12163,6 @@
   "c28d4acb59f3bc45": "mensagens na fila para envio",
   "c28f422543af48ca": "Sempre permitir neste projeto",
   "c28f63d5f6bd956f": "Não foi possível retomar a execução",
-  "c28feb3c5a83d8d5": [["window"], " · ", ["used"], "% utilizado"],
   "c2907381c6545c71": "Não foi possível ler este arquivo",
   "c2998382ff71411f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "c29ec2de3a12ef89": "Renomear tópico",
@@ -12847,7 +12798,6 @@
   ],
   "cd7a23f7e9e5631f": "Custo informado",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
-  "cd8c44261e9bee38": "Reset pipeline to default",
   "cdae9f90f1045877": "O microfone do carro",
   "cdaf8495788f5c45": "Ação do Git em andamento.",
   "cdb305d7c5065a39": "Thread",
@@ -13534,7 +13484,7 @@
   "d8429a8868b599d8": "Não foi possível acessar o keyring do sistema. Verifique se o keyring da área de trabalho está em execução e desbloqueado e tente novamente.",
   "d842d00ea0b81447": "Branch",
   "d84e696bb1658803": "login",
-  "d8618823da58c0d2": "Allow all",
+  "d8618823da58c0d2": "Permitir todos",
   "d86785f65e61d31d": ["incl. ", ["tokens"], " de raciocínio"],
   "d87189f4efe88d9a": "Tente novamente em instantes.",
   "d87cb281a1a20bf3": "Magic Composer options",
@@ -13829,7 +13779,6 @@
       }
     ]
   ],
-  "dbc862a0c8f62916": "Ultra and ultracode cost far more, so they start off.",
   "dbd1df6ba1f7b7fa": "Building",
   "dbd3febb5f3e109a": "Abrir execução",
   "dbd54874f8c4c135": "A ordem das rotas precisa listar cada rota salva uma vez.",
@@ -14043,7 +13992,6 @@
   ],
   "df2361ee48971150": "Código-fonte do projeto",
   "df24e9b98e68ec95": ["Parada ", ["position"], " de ", ["total"]],
-  "df33c3f70fa60ef9": "Uso da assinatura",
   "df402692553d8fd4": "Outras saídas",
   "df4264a13829e7f0": "Carregando mensagens…",
   "df46d80683a60ebe": ["Digite o código ", ["code"], " na página de login."],
@@ -14484,7 +14432,6 @@
   "e4a5c813644623b8": "Já vinculada",
   "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
   "e4b437458f47d6e7": "Atualize o ambiente para usar este provedor",
-  "e4cc0c9d2dab4b7a": "Este projeto ainda não tem scripts salvos",
   "e4d853132a0d9f2a": "Inspecionar árvores da interface, tocar, deslizar, digitar e registrar ações recentes",
   "e4d992a3791defa9": "widget",
   "e4e3a0e32860a38a": "Sua sessão lá não pode criar códigos de pareamento",
@@ -14855,7 +14802,6 @@
   "ea43bceb3c7ca3df": "Não foi possível registrar o dispositivo móvel no relay.",
   "ea4c5dfc0f3a3e2a": "O branch mudou desde que você escreveu um comentário. Escolha a linha atual dele antes de enviar.",
   "ea5758af01cd62b9": "Inicie ou reconecte um ambiente antes de adicionar um projeto.",
-  "ea580e7d8256dde4": "After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.",
   "ea582287833b8fde": "Enfileirar",
   "ea59a37d51ad7dd7": "Instruções para nomear branches",
   "ea5ada135b0ccf17": "Não foi possível trocar o token de acesso DPoP do relay.",
@@ -15441,6 +15387,11 @@
     ]
   ],
   "f4df93b2da86737f": "Um agente daqui também nunca recebe lá mais do que o próprio modo dele aqui. As threads que ele inicia lá não podem alterar as threads, projetos ou configurações daquele ambiente.",
+  "a193f6de98279635": "Editar diagrama",
+  "45d85b62b6f1196d": "Confirmação ativa",
+  "ec7d24cfed990064": "Confirmação automática",
+  "87588dfe1e3dcfc8": "Sem decisão: pausar",
+  "c2eca10ea742036d": "Sem decisão: continuar",
   "f4f273f98f62d092": "Não foi possível carregar os arquivos",
   "f4f6ceda3c10578f": [
     "Fazer commit, push e criar ",
@@ -15472,6 +15423,9 @@
   "f5deed8066f7edd5": "Mover para o grupo",
   "f5e7433b460e2114": "Projeto não adicionado",
   "f5f626ff3683c670": "Gortex code map",
+  "41070e22fce3b358": "As habilidades estão desativadas nas configurações",
+  "4e8eadd4298d7836": "Ativado",
+  "deffc484aa7876b8": "Desativado",
   "f5fc4bc69775b43d": "O ambiente conectado não informou nenhum projeto.",
   "f6000f71c73b475d": "Always",
   "f6073c3a3b8a7b7a": "Uma thread, sessão nova",
@@ -15555,6 +15509,17 @@
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " restantes · expira em ", ["expires"]],
   "f72966d8126a0630": "O branch mudou · Recarregue para comentar",
   "f72cec1f7e18e8f7": "Route",
+  "78040368b105022f": "Repetição",
+  "85f744a71d54d810": "Controle",
+  "ee05f70f549a7b7f": ["Etapa ", ["number"]],
+  "1279bcb833d70342": "Agente rápido",
+  "4420899f1219a9c6": "Para o agente",
+  "316e2b1421a2db68": "Para o motor",
+  "f5fbdebd9d0cfc73": "Esquerda",
+  "74e5d6f67adddcb2": "Direita",
+  "19bc3637426166ac": "+ Motor",
+  "4230615daa93fc1d": "+ Agente",
+  "b35f3e01cce70c76": "Redefinir",
   "f74bda2f439dc17e": [
     "O acesso deste dispositivo a ",
     ["host"],

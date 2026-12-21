@@ -647,6 +647,11 @@ describe("MagicComposer route choice limits", () => {
     assert.notInclude(choices.map((choice) => choice.question).join(" "), task.text);
     const none = buildRoutePlan(task.text, [task], { ...context, allowedDestinations: [] });
     assert.strictEqual(none.destinations.size, 0);
+    const forkOnly = buildRoutePlan(task.text, [task], {
+      ...context,
+      allowedDestinations: ["fork"],
+    });
+    assert.deepStrictEqual([...forkOnly.destinations.keys()], ["fork"]);
     const workspace = buildRoutePlan(task.text, [task], {
       ...context,
       includeWorkspaceChoice: true,
@@ -1181,6 +1186,13 @@ describe("MagicComposer.assess", () => {
       ]);
       assert.ok(requests[0]?.state?.includes("Composer drafts"));
       assert.notOk(requests[0]?.state?.includes("Subagent work"));
+      yield* composer.assess({
+        text: BUG_PROMPT,
+        target: { kind: "existing", threadId: ThreadId.make("sub") },
+      });
+      const subagent = requests[1]?.questions.destination_0;
+      assert.ok(subagent?.type === "choice");
+      assert.notProperty(subagent.criteria, "sideChat");
     }).pipe(
       Effect.provide(makeTestLayer({ requests, answer: choose({ destination_0: "here" }, 0.9) })),
     );

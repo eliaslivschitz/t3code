@@ -6,16 +6,6 @@
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
   "00170ec99e166656": "Install",
   "002002033d8524aa": ["“", ["title"], "” will be removed."],
-  "002469f8e2dfc87f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Send this somewhere else?",
-        "other": ["Split into ", ["count"], " tasks?"]
-      }
-    ]
-  ],
   "002e57c78faf6dad": [
     "Outline of ",
     [
@@ -437,7 +427,6 @@
     ["environment"],
     ". Start the server there, then try again."
   ],
-  "07731bef5d33741e": "Gortex is not installed",
   "0785d19a6f4077ec": "Orange",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Add comment",
@@ -842,7 +831,6 @@
   "0e92865e18bc4a40": "Could not update auto-settle",
   "0eacc25529bfcee6": "Loading skipped activity…",
   "0eb6b4d6d8d550e8": ["Relay cannot provision the managed endpoint (", ["reason"], ")."],
-  "0ebba90105826ed0": "Fixes",
   "0ebc3a7fd7185e43": "Checks pending",
   "0ed2ab439be022b6": [
     [
@@ -973,7 +961,6 @@
   ],
   "111a4167e43e7a12": "No open pull requests.",
   "112aa42155af0019": "Ask before commands and file changes.",
-  "1137e95d12b339a5": "BB",
   "113ad15c1b69b21a": "Done",
   "113b1ebbf6d4e2c6": "Days before auto-settle",
   "1151eed26257dc24": "No projects on this environment yet.",
@@ -1352,7 +1339,6 @@
   "193e90208baa9974": "Status details",
   "19457e00ddb1a4bb": "requested changes",
   "19525502f7f9d83d": "Cause",
-  "195408eb265c7db4": "Close files",
   "1957ad8996a70911": [
     "Queued (#",
     ["position"],
@@ -1952,7 +1938,6 @@
   "20bcb51b72f81d18": "Load anyway",
   "20c5f881388e0d08": "Couldn't finish enabling notifications",
   "20de429f218cecde": [["name"], " is overloaded"],
-  "20ef7845b99603bb": "Importing…",
   "20f346f2c784002c": [
     [
       "count",
@@ -2741,17 +2726,6 @@
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Toggle inspector",
   "2ea75752b27ee653": ["Open unresolved discussion in ", ["path"]],
-  "2eb7b795ef0ef286": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% used, ",
-    ["elapsed"],
-    "% of the window elapsed"
-  ],
   "2ecdd4e2c3c8e92d": "Participants",
   "2ed828f101ee52bf": "Filter by label",
   "2ee673f4bfdda8d7": [
@@ -3206,6 +3180,8 @@
   "36171024ad9cc7f2": "Attach selected output",
   "3621b68bdaed7854": "Skipped",
   "3625049ca3119da9": "Skills",
+  "135430031f8afe48": "Skills are turned off in Settings.",
+  "51261280172d860e": "No skills available for this thread.",
   "3625dcd6c3fe7c45": "No limits available",
   "362e364a5e90281f": "spacer",
   "3632732db1ce1416": [
@@ -3240,7 +3216,6 @@
   "36cb362e5532a52c": "Turn off boring sidebar",
   "36dae310b3c1b364": "Available after the first message",
   "36db42173960d7a5": "Prompt was not sent here",
-  "36e611becc48c0fc": "No project scripts",
   "36e77667a9ed5c1a": "Purple",
   "36ece9a6a959f73c": "Could not start the clone.",
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
@@ -4057,18 +4032,6 @@
   "439396cf73bd66d6": "This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.",
   "43958d41c4759e96": "Version unknown",
   "43a4f3d9d06615c9": "Could not get relay environment status:",
-  "43aab09acd6dfaf3": [
-    ["provider"],
-    ", ",
-    ["window"],
-    ", ",
-    ["used"],
-    " percent used. ",
-    ["reset"],
-    ". ",
-    ["detail"],
-    "."
-  ],
   "43acfa8e58d393a5": "No uncommitted changes",
   "43c5fbd02c6f330a": "Show less",
   "43d4ed1d0f0b2b36": "Open parent",
@@ -4344,7 +4307,6 @@
   "47e42af053fd291e": ["Turn ", ["count"]],
   "47e42d183b693f86": "Allow once",
   "47f91f5f7d17acdf": ["Reconnecting to ", ["environment"], "..."],
-  "480d63300f626cb3": "Copy the model rotation, notes, instructions and effort levels from BB Magic Compose on the host machine.",
   "481373fbd4042755": "Only a session that manages access here can answer this.",
   "482bf515e244b65c": [["cost"], " premium"],
   "48340d313b1ee61e": "Browse folders",
@@ -4424,6 +4386,13 @@
   "49bca132e5515463": "Rewriting guide",
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "49c4cd88ca4d260a": "No activity in this window.",
+  "fe9666bc4447a192": "Refining dictation…",
+  "a935ffd2d513f712": "Phrase refined",
+  "702e62defca99956": "Dictation updated",
+  "9effe4291b0f061b": "Dictation correction failed. Your draft is unchanged.",
+  "8c21a6302c4885b0": "Dictation correction cancelled. Your draft is unchanged.",
+  "8f34004b1bd34932": "After",
+  "76849f77dcd74b79": "Before",
   "49c5e715b09877f2": ["Playback speed: ", ["speed"], "×"],
   "49c821ae4abe2294": "Link Threads",
   "49c9b8a07b7e7cf2": ["Hide connection details for ", ["title"]],
@@ -5029,7 +4998,6 @@
     " left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "5409427d66947407": "Edit description",
-  "5409d8a4ce0e3cea": "On",
   "542dfedb71a8bb8d": "The workspace is empty.",
   "542ece2a99201145": "Select a diff line or range first.",
   "5431f3353811fbc6": [
@@ -5085,7 +5053,6 @@
   "54dc64ded641cab5": "Use compatible versions of the app and server to connect.",
   "54fd6e1ac343fa04": "About",
   "55023ba0bf45e03e": "Waiting",
-  "550b76132b5ece02": "Off",
   "55122b5dbc32e6d1": "Provider discovery failed.",
   "551565c1486bab13": "Nothing has taken the app down during launch in the last 7 days.",
   "551ac50634a4b00e": "Record video",
@@ -5175,6 +5142,7 @@
   "5743338afcf5b9ca": "Ask an agent in T3 Code to make a widget",
   "57496b93966ad0f7": "This thread is waiting on you. Respond to the pending request before snoozing it.",
   "5749963f7f6c2c11": "Fork of this thread",
+  "8b9ea86eedfa225e": "Side chat of this thread",
   "574f50e3062ab501": "Checks need attention",
   "574f651042027221": "Recent memories",
   "575601234743a0b1": "Host version",
@@ -5346,7 +5314,6 @@
       }
     ]
   ],
-  "5ac2cbef28041aab": "Subtitles are ready",
   "5ac735f4140f3a07": ["Could not send queued message. ", ["reason"]],
   "5ad5aa4104cfe16f": "Multiple environments",
   "5ad6230195833b32": ["Unpin ", ["environment"]],
@@ -5387,21 +5354,6 @@
   "5b773c314d28d6ea": "Couldn't load the stack.",
   "5b7a10450b9b39b8": "No results",
   "5b811fe10c8da6b8": "Not available yet",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "used"
-  ],
   "5b87f053a6eade85": "is one of",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
   "5b9acf8a434c232e": "Saved securely and kept private",
@@ -5743,6 +5695,15 @@
   "6262bd719c6b7cbc": "Could not enable agent notifications.",
   "62665fcc9d0035d5": "Could not undo unpin",
   "626b4f5f250ab68b": "The result appears in the thread as a note.",
+  "a00f161bbbfef220": "Basic",
+  "0f9c3b5acfe74c21": "Engine → Agent",
+  "74c885627cec1c26": "Agent → Engine",
+  "c8a57310f83d905e": "Verify loop",
+  "774120466c8c49ac": "Here",
+  "ae995bf13359c919": "Fork",
+  "0475363ab0dea4b0": "New",
+  "84f46bbfb6d142e3": "Input",
+  "239e02315a53e240": "Message",
   "627487be0e11d5fd": "Environment",
   "6274c9c302ffafc6": "Sidebar",
   "627b14be9aa10437": "The device could not save your views. Try again.",
@@ -5897,7 +5858,6 @@
   "64cb46f72002c126": "Failing",
   "64d07c90396d11ae": "Could not add the machine.",
   "64d6cefb9fc5361c": "Period ending",
-  "64d9dbb352948be4": "Install Gortex on this environment to enable the code map for this thread.",
   "64e49fe44234a4ab": "Cancelled",
   "64e950d19d0040cd": "The diagram could not be rendered.",
   "64f1aeaf473ec492": "No matching models",
@@ -5990,6 +5950,7 @@
   "65dacd78e64ee408": "This browser cannot decode this device's stream (WebCodecs unavailable).",
   "65ff4c2423e824b4": "Word break",
   "66029954dc3532cb": "MCP servers",
+  "7f2d7529f237d92f": "No MCP servers configured.",
   "660cc8dae49b790d": "Could not send queued message",
   "660d4592c4e9501d": "The provider has no record of which subagents this call started.",
   "66141d575a18fae5": "microphone",
@@ -7492,18 +7453,12 @@
   "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]],
   "7bd4bc60d5154717": "Loading changes",
   "7bdb59b266b78da7": "Allow existing threads",
+  "ceb9498a37418df7": "Allow side chats",
   "7bfe6d72241ff293": "Filters",
   "7c0b534987e91912": "Not connected to the computer.",
   "7c0f0a7a9d297cfa": "Refresh repository status",
   "7c10e63fae5e5f73": "Similar topic in",
   "7c1807136c3a6c13": "All PRs",
-  "7c1a43f10d7a2e5f": [
-    "Imported ",
-    ["count"],
-    " models and ",
-    ["instructions"],
-    " instruction fields."
-  ],
   "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
   "7c23536b145592bd": [["used"], " / ", ["budget"], " tokens"],
   "7c26f2228aa29862": "Team",
@@ -7651,11 +7606,9 @@
   "7f619b3b3aebc5d9": "No thread page yet",
   "7f6dda27bd0ba283": [["message"], " Choose another model."],
   "7f700cec3baf64a3": [["via"], " may need an update before it can read linked threads."],
-  "7f7171186eabcad6": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, Beads takes the main Git menu; Git stays inside it.",
   "7f749da297b2a09d": "Fork this thread",
   "7f75c7b4869e90d2": "A guest link is active. A new link ends the current one.",
   "7f77eca3a806c5db": "Linked threads",
-  "7f7849dee0282b15": "Live preview â€” nothing sent yet",
   "7f7ba88f807b5318": "Workflow",
   "7f7d9cafe0ef59ce": "Make it a normal thread",
   "7f82a2bdd249e4f9": "Use defaults",
@@ -10212,7 +10165,6 @@
   ],
   "a24a6ab86b80bbe6": "Maximize device",
   "a24d19fb446705f6": "No models available",
-  "a2574f8f3909bcee": "Download",
   "a259d688b1eb38fe": [
     [
       "status",
@@ -10793,7 +10745,6 @@
   "abc04b5094bd38d5": "Show running agents and pending approvals on the Lock Screen and Dynamic Island",
   "abd95723403df0ca": ["New thread in ", ["project"]],
   "abdd3697bff7369a": "Historical check: up to 3 recent prompts, at most 2 checks each.",
-  "abdd97ca952d13f7": "Routing now. Undo to keep it all here.",
   "abdfdaaa26c70a3c": ["Could not change ", ["title"]],
   "abe99a26b344810d": "Approve workflows",
   "abea4309fea8f0d0": "Navigation",
@@ -10933,6 +10884,7 @@
   "aea94e4e9be4b93a": "Download edited video",
   "aeb1acfacb5f3ad1": "Skipped",
   "aeb972e11dbabcdc": "Other environments",
+  "aebb81387109e4e5": "Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.",
   "aebdcc0ed8a1d53c": [
     [
       "count",
@@ -11130,7 +11082,6 @@
     ["openCode"],
     ", changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
-  "b1434f54d71d6c86": "Import from BB",
   "b152a7ea4ea18e5b": "Review your usage settings in ChatGPT.",
   "b153ba11b13829e6": [
     "Approve this device on ",
@@ -11350,7 +11301,6 @@
       }
     ]
   ],
-  "b4bf29246e2908d4": "Undo correction",
   "b4c1ea2f33787ddd": "A tradeoff to weigh",
   "b4c2dee0d5d3fd86": "Suggestions are unavailable for this connection",
   "b4c6180d93ec8095": "transcribe on",
@@ -11473,7 +11423,6 @@
       }
     ]
   ],
-  "b673e36ef258f705": "The Gortex setting could not be changed.",
   "b67b773912cc66c3": ["Usage limit reached. Resumes ", ["date"], "."],
   "b68080a68e1a8229": "Back to providers",
   "b68af0dcf56ec1c2": [["count"], " failed"],
@@ -11674,12 +11623,16 @@
   "bb65b41e1b95fb8b": "Direct",
   "bb69bfede12c1c8b": "Delete",
   "bb70332d541f370b": "Default (Decision Engine)",
+  "e537b8dd0de5853a": "Preset: Basic (Engine)",
+  "b1ad64de46e3ee1f": "Preset: Engine → Agent",
+  "1ecbfb12b16bf43b": "Preset: Agent → Engine",
+  "00591ba2c142fb1d": "Preset: Verify loop",
   "bb794d9162d42d48": "Iris",
   "bb85590a7cccb3ff": "Not a git repository",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "bb9c368dd15e5118": "Send here",
+  "45b8a05dede9272e": "Live preview — nothing sent yet",
   "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "bba1d4a0bfd6da51": "Could not update Gortex code map",
   "bba28cfada090552": "A step failed.",
   "bba9ef3b17efa461": "Enable the wand for new thread prompts.",
   "bbb056dfb2f5537f": "Artifacts",
@@ -11736,7 +11689,6 @@
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "bcd1d2e96d012db8": "Resolve conflicts to merge",
   "bcd430635b6429e3": "This environment does not support Hex live dictation.",
-  "bcd46c08d3bc2315": "This environment's server does not support Gortex per thread yet. Update the server to use it.",
   "bcdbd67c1aa33eca": "Closed",
   "bce46c5d2f9cb531": "rules",
   "bcf3678c7b69f65d": "One shared item was not a supported image.",
@@ -12056,7 +12008,6 @@
   "c28d4acb59f3bc45": "messages queued to send",
   "c28f422543af48ca": "Always allow in this project",
   "c28f63d5f6bd956f": "Could not resume the run",
-  "c28feb3c5a83d8d5": [["window"], " · ", ["used"], "% used"],
   "c2907381c6545c71": "Couldn't read this file",
   "c2998382ff71411f": "The conversation stays with the thread. Files stay in their current folder.",
   "c29ec2de3a12ef89": "Rename topic",
@@ -12685,7 +12636,6 @@
   ],
   "cd7a23f7e9e5631f": "Reported cost",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
-  "cd8c44261e9bee38": "Reset pipeline to default",
   "cdae9f90f1045877": "The car’s microphone",
   "cdaf8495788f5c45": "Git action in progress.",
   "cdb305d7c5065a39": "Thread",
@@ -13660,7 +13610,6 @@
       }
     ]
   ],
-  "dbc862a0c8f62916": "Ultra and ultracode cost far more, so they start off.",
   "dbd1df6ba1f7b7fa": "Building",
   "dbd3febb5f3e109a": "Open run",
   "dbd54874f8c4c135": "The route order must list every saved route once.",
@@ -13866,7 +13815,6 @@
   ],
   "df2361ee48971150": "Project source",
   "df24e9b98e68ec95": ["Stop ", ["position"], " of ", ["total"]],
-  "df33c3f70fa60ef9": "Subscription usage",
   "df402692553d8fd4": "Other output",
   "df4264a13829e7f0": "Loading messages…",
   "df46d80683a60ebe": ["Enter code ", ["code"], " on the sign-in page."],
@@ -14300,7 +14248,6 @@
   "e4a5c813644623b8": "Already linked",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "e4b437458f47d6e7": "Update the environment to use this provider",
-  "e4cc0c9d2dab4b7a": "This project has no saved scripts yet",
   "e4d853132a0d9f2a": "Inspect UI trees, tap, swipe, type, and record recent actions",
   "e4d992a3791defa9": "widget",
   "e4e3a0e32860a38a": "Your session there cannot create pairing codes",
@@ -14658,7 +14605,6 @@
   "ea43bceb3c7ca3df": "Could not register relay mobile device.",
   "ea4c5dfc0f3a3e2a": "The branch changed since you wrote a comment. Choose its current line before submitting.",
   "ea5758af01cd62b9": "Start or reconnect an environment before adding a project.",
-  "ea580e7d8256dde4": "After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.",
   "ea582287833b8fde": "Queue",
   "ea59a37d51ad7dd7": "Branch naming instructions",
   "ea5ada135b0ccf17": "Could not exchange relay DPoP access token.",
@@ -15240,6 +15186,11 @@
     ]
   ],
   "f4df93b2da86737f": "An agent here never gets more there than its own mode here either. Threads it starts there cannot change that environment's own threads, projects or settings.",
+  "a193f6de98279635": "Edit canvas",
+  "45d85b62b6f1196d": "Confirm: On",
+  "ec7d24cfed990064": "Confirm: Auto",
+  "87588dfe1e3dcfc8": "No decision: Hold",
+  "c2eca10ea742036d": "No decision: Continue",
   "f4f273f98f62d092": "Couldn't load files",
   "f4f6ceda3c10578f": ["Commit, push & create ", ["shortLabel"], " from default branch?"],
   "f505b62311ba6476": "Other environments",
@@ -15267,6 +15218,9 @@
   "f5deed8066f7edd5": "Move to group",
   "f5e7433b460e2114": "Project not added",
   "f5f626ff3683c670": "Gortex code map",
+  "41070e22fce3b358": "Skills are turned off in Settings",
+  "4e8eadd4298d7836": "On",
+  "deffc484aa7876b8": "Off",
   "f5fc4bc69775b43d": "The connected environment did not report any projects.",
   "f6000f71c73b475d": "Always",
   "f6073c3a3b8a7b7a": "One thread, fresh session",
@@ -15346,6 +15300,17 @@
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " left · expires in ", ["expires"]],
   "f72966d8126a0630": "Branch changed · Reload to comment",
   "f72cec1f7e18e8f7": "Route",
+  "78040368b105022f": "Loop",
+  "85f744a71d54d810": "Gate",
+  "ee05f70f549a7b7f": ["Stage ", ["number"]],
+  "1279bcb833d70342": "Fast agent",
+  "4420899f1219a9c6": "To Agent",
+  "316e2b1421a2db68": "To Engine",
+  "f5fbdebd9d0cfc73": "Left",
+  "74e5d6f67adddcb2": "Right",
+  "19bc3637426166ac": "+ Engine",
+  "4230615daa93fc1d": "+ Agent",
+  "b35f3e01cce70c76": "Reset",
   "f74bda2f439dc17e": [
     "This device's access to ",
     ["host"],

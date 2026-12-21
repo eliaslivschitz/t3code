@@ -11,8 +11,9 @@ const home =
 const mediaRoot =
   process.env.T3_CAMERA_MEDIA_DIR || NodePath.join(NodeOS.homedir(), "Videos", "T3 Camera");
 
-let ticking = false;
-let statusWrites = 0;
+let tickStartedAt: number | null = null;
+let lastError: string | null = null;
+let statusWrite = Promise.resolve();
 
 /** Child-process entry. A second editor leaves the journal to the one that already holds the lock. */
 export async function runCameraEditWorker(): Promise<void> {
@@ -36,23 +37,24 @@ async function run(): Promise<boolean> {
   }
   await ensureOffset();
   console.log("[camera-edit] listening");
-  await tick();
+  const firstTick = tick();
+  setInterval(() => {
+    void writeStatus();
+  }, 15_000);
+  await firstTick;
   setInterval(() => {
     void tick().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "camera edit tick failed";
       console.error(`[camera-edit] ${message}`);
     });
   }, 5_000);
-  setInterval(() => {
-    void writeStatus("up");
-  }, 15_000);
   return true;
 }
 
 // A retry holds the cursor, while later videos can still finish independently.
 async function tick(): Promise<void> {
-  if (ticking) return;
-  ticking = true;
+  if (tickStartedAt !== null) return;
+  tickStartedAt = Date.now();
   try {
     const offsetFile = NodePath.join(home, "journal.offset");
     let advance = true;
@@ -60,13 +62,14 @@ async function tick(): Promise<void> {
       if (line.take && !(await editTake(line.take))) advance = false;
       if (advance) await NodeFSP.writeFile(offsetFile, String(line.end));
     }
-    await writeStatus("up");
+    lastError = null;
   } catch (error) {
     const message = error instanceof Error ? error.message : "camera edit tick failed";
     console.error(`[camera-edit] ${message}`);
-    await writeStatus("error", message);
+    lastError = message;
   } finally {
-    ticking = false;
+    tickStartedAt = null;
+    await writeStatus();
   }
 }
 
@@ -165,17 +168,22 @@ async function watcherIsAlive(pid: number): Promise<boolean> {
   }
 }
 
-async function writeStatus(phase: "up" | "error", error?: string): Promise<void> {
+function writeStatus(): Promise<void> {
+  // A heartbeat queued before a failed tick must never overwrite its result.
+  statusWrite = statusWrite.then(persistStatus);
+  return statusWrite;
+}
+
+async function persistStatus(): Promise<void> {
   const body = {
-    phase,
+    phase: lastError === null ? "up" : "error",
+    tickStartedAt,
     pid: process.pid,
     at: Date.now(),
-    ...(error ? { error } : {}),
+    ...(lastError === null ? {} : { error: lastError }),
   };
   const file = NodePath.join(home, "status.json");
-  // The interval and a tick can write at once; a shared temp name made one rename throw and
-  // the unhandled rejection took the whole server down.
-  const tmp = `${file}.${process.pid}.${++statusWrites}.tmp`;
+  const tmp = `${file}.${process.pid}.tmp`;
   try {
     await NodeFSP.mkdir(home, { recursive: true });
     await NodeFSP.writeFile(tmp, `${JSON.stringify(body)}\n`);

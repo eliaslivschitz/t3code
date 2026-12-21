@@ -6,16 +6,6 @@
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "00170ec99e166656": "Install",
   "002002033d8524aa": ["„", ["title"], "“ wird entfernt."],
-  "002469f8e2dfc87f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Send this somewhere else?",
-        "other": ["Split into ", ["count"], " tasks?"]
-      }
-    ]
-  ],
   "002e57c78faf6dad": [
     "Übersicht über ",
     [
@@ -440,7 +430,6 @@
     ["port"],
     ". Starte dort den Server und versuche es dann erneut."
   ],
-  "07731bef5d33741e": "Gortex is not installed",
   "0785d19a6f4077ec": "Orange",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Kommentar hinzufügen",
@@ -542,7 +531,7 @@
   "09c44e6aaef78c23": "Der Pull Request konnte nicht ausgecheckt werden.",
   "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Benachrichtigungen",
-  "09cc6879720aa926": "Pipeline",
+  "09cc6879720aa926": "Ablauf",
   "09dba95c26187baa": "Agenten in deinen verbundenen T3-Umgebungen können über diese Bridge den Status abfragen, Dateien verwalten, Benachrichtigungen lesen und APKs übertragen.",
   "09df30a74c408235": "Überspringen",
   "09f80834666668e9": "Anbieter-Updates prüfen",
@@ -860,7 +849,6 @@
     ["reason"],
     ")."
   ],
-  "0ebba90105826ed0": "Fixes",
   "0ebc3a7fd7185e43": "Checks ausstehend",
   "0ed2ab439be022b6": [
     [
@@ -994,7 +982,6 @@
   ],
   "111a4167e43e7a12": "Keine offenen Pull Requests.",
   "112aa42155af0019": "Vor Befehlen und Dateiänderungen nachfragen.",
-  "1137e95d12b339a5": "BB",
   "113ad15c1b69b21a": "Fertig",
   "113b1ebbf6d4e2c6": "Tage bis zum automatischen Erledigen",
   "1151eed26257dc24": "No projects on this environment yet.",
@@ -1383,7 +1370,6 @@
   "193e90208baa9974": "Status details",
   "19457e00ddb1a4bb": "hat Änderungen angefordert",
   "19525502f7f9d83d": "Ursache",
-  "195408eb265c7db4": "Dateien schließen",
   "1957ad8996a70911": [
     "In Warteschlange (#",
     ["position"],
@@ -1982,7 +1968,6 @@
   "20bcb51b72f81d18": "Trotzdem laden",
   "20c5f881388e0d08": "Aktivieren der Benachrichtigungen konnte nicht abgeschlossen werden",
   "20de429f218cecde": [["name"], " ist überlastet"],
-  "20ef7845b99603bb": "Importing…",
   "20f346f2c784002c": [
     [
       "count",
@@ -2782,17 +2767,6 @@
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "2ea232f9a98b7594": "Inspektor ein-/ausblenden",
   "2ea75752b27ee653": ["Ungelöste Diskussion in ", ["path"], " öffnen"],
-  "2eb7b795ef0ef286": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% verbraucht, ",
-    ["elapsed"],
-    "% des Zeitfensters verstrichen"
-  ],
   "2ecdd4e2c3c8e92d": "Teilnehmer",
   "2ed828f101ee52bf": "Nach Label filtern",
   "2ee673f4bfdda8d7": [
@@ -3246,6 +3220,8 @@
   "36171024ad9cc7f2": "Ausgewählte Ausgabe anhängen",
   "3621b68bdaed7854": "Skipped",
   "3625049ca3119da9": "Skills",
+  "135430031f8afe48": "Skills sind in den Einstellungen deaktiviert.",
+  "51261280172d860e": "Keine Skills für diesen Thread verfügbar.",
   "3625dcd6c3fe7c45": "Keine Limits verfügbar",
   "362e364a5e90281f": "spacer",
   "3632732db1ce1416": [
@@ -3280,7 +3256,6 @@
   "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
   "36dae310b3c1b364": "Nach der ersten Nachricht verfügbar",
   "36db42173960d7a5": "Prompt was not sent here",
-  "36e611becc48c0fc": "Keine Projektskripte",
   "36e77667a9ed5c1a": "Lila",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
@@ -4138,18 +4113,6 @@
   "439396cf73bd66d6": "Dadurch werden Offline-Threads, Server-Metadaten und zwischengespeicherte Branches dieser Umgebung entfernt. Die gespeicherte Verbindung und die Anmeldedaten bleiben erhalten.",
   "43958d41c4759e96": "Version unbekannt",
   "43a4f3d9d06615c9": "Der Status der Relay-Umgebung konnte nicht abgerufen werden:",
-  "43aab09acd6dfaf3": [
-    ["provider"],
-    ", ",
-    ["window"],
-    ", ",
-    ["used"],
-    " Prozent verbraucht. ",
-    ["reset"],
-    ". ",
-    ["detail"],
-    "."
-  ],
   "43acfa8e58d393a5": "Keine nicht committeten Änderungen",
   "43c5fbd02c6f330a": "Weniger anzeigen",
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
@@ -4190,7 +4153,7 @@
       }
     ]
   ],
-  "449e82f1ccc7973a": "Off",
+  "449e82f1ccc7973a": "Aus",
   "44ac2acedecb3119": "Vollständiges Skript anzeigen",
   "44cce1ae2a0c6181": "Threads anordnen…",
   "44cf6b259a833938": "Öffne das Terminal, um eine Shell zu starten.",
@@ -4429,7 +4392,6 @@
   "47e42af053fd291e": ["Runde ", ["count"]],
   "47e42d183b693f86": "Einmal erlauben",
   "47f91f5f7d17acdf": ["Verbindung zu ", ["environment"], " wird wiederhergestellt..."],
-  "480d63300f626cb3": "Copy the model rotation, notes, instructions and effort levels from BB Magic Compose on the host machine.",
   "481373fbd4042755": "Nur eine Sitzung, die hier den Zugriff verwaltet, kann darauf antworten.",
   "482bf515e244b65c": [["cost"], " Aufpreis"],
   "48340d313b1ee61e": "Ordner durchsuchen",
@@ -4509,6 +4471,13 @@
   "49bca132e5515463": "Leitfaden wird neu geschrieben",
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
+  "fe9666bc4447a192": "Diktat wird verbessert…",
+  "a935ffd2d513f712": "Formulierung verbessert",
+  "702e62defca99956": "Diktat aktualisiert",
+  "9effe4291b0f061b": "Diktatkorrektur fehlgeschlagen. Dein Entwurf bleibt unverändert.",
+  "8c21a6302c4885b0": "Diktatkorrektur abgebrochen. Dein Entwurf bleibt unverändert.",
+  "8f34004b1bd34932": "Danach",
+  "76849f77dcd74b79": "Vorher",
   "49c5e715b09877f2": ["Wiedergabegeschwindigkeit: ", ["speed"], "×"],
   "49c821ae4abe2294": "Threads verknüpfen",
   "49c9b8a07b7e7cf2": ["Verbindungsdetails für ", ["title"], " ausblenden"],
@@ -5111,7 +5080,6 @@
     " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
   "5409427d66947407": "Beschreibung bearbeiten",
-  "5409d8a4ce0e3cea": "On",
   "542dfedb71a8bb8d": "Der Arbeitsbereich ist leer.",
   "542ece2a99201145": "Wähle zuerst eine Diff-Zeile oder einen Bereich.",
   "5431f3353811fbc6": [
@@ -5167,7 +5135,6 @@
   "54dc64ded641cab5": "Verwende kompatible Versionen von App und Server, um dich zu verbinden.",
   "54fd6e1ac343fa04": "Betreff",
   "55023ba0bf45e03e": "Wartet",
-  "550b76132b5ece02": "Off",
   "55122b5dbc32e6d1": "Anbietererkennung fehlgeschlagen.",
   "551565c1486bab13": "In den letzten 7 Tagen ist die App beim Start nicht abgestürzt.",
   "551ac50634a4b00e": "Video aufnehmen",
@@ -5257,6 +5224,7 @@
   "5743338afcf5b9ca": "Bitte einen Agenten in T3 Code, ein Widget zu erstellen",
   "57496b93966ad0f7": "Dieser Thread wartet auf dich. Beantworte die ausstehende Anfrage, bevor du ihn zurückstellst.",
   "5749963f7f6c2c11": "Fork of this thread",
+  "8b9ea86eedfa225e": "Nebenchat dieses Threads",
   "574f50e3062ab501": "Checks erfordern Aufmerksamkeit",
   "574f651042027221": "Neueste Erinnerungen",
   "575601234743a0b1": "Host-Version",
@@ -5432,7 +5400,6 @@
       }
     ]
   ],
-  "5ac2cbef28041aab": "Untertitel sind fertig",
   "5ac735f4140f3a07": ["Eingereihte Nachricht konnte nicht gesendet werden. ", ["reason"]],
   "5ad5aa4104cfe16f": "Mehrere Umgebungen",
   "5ad6230195833b32": [["environment"], " loslösen"],
@@ -5477,21 +5444,6 @@
   "5b773c314d28d6ea": "Der Stack konnte nicht geladen werden.",
   "5b7a10450b9b39b8": "Keine Ergebnisse",
   "5b811fe10c8da6b8": "Noch nicht verfügbar",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "verbraucht"
-  ],
   "5b87f053a6eade85": "ist einer von",
   "5b8c82da953a2290": "Die Spracheingabe wurde beendet, als die App in den Hintergrund wechselte.",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
@@ -5832,6 +5784,15 @@
   "6262bd719c6b7cbc": "Agenten-Benachrichtigungen konnten nicht aktiviert werden.",
   "62665fcc9d0035d5": "Loslösen konnte nicht rückgängig gemacht werden",
   "626b4f5f250ab68b": "The result appears in the thread as a note.",
+  "a00f161bbbfef220": "Einfach",
+  "0f9c3b5acfe74c21": "Steuerung → Assistent",
+  "74c885627cec1c26": "Assistent → Steuerung",
+  "c8a57310f83d905e": "Prüfschleife",
+  "774120466c8c49ac": "Hier",
+  "ae995bf13359c919": "Abzweigen",
+  "0475363ab0dea4b0": "Neu",
+  "84f46bbfb6d142e3": "Eingabe",
+  "239e02315a53e240": "Nachricht",
   "627487be0e11d5fd": "Umgebung",
   "6274c9c302ffafc6": "Seitenleiste",
   "627b14be9aa10437": "Das Gerät konnte deine Ansichten nicht speichern. Versuche es erneut.",
@@ -5985,7 +5946,6 @@
   "64cb46f72002c126": "Fehlerhaft",
   "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
   "64d6cefb9fc5361c": "Zeitraum bis",
-  "64d9dbb352948be4": "Install Gortex on this environment to enable the code map for this thread.",
   "64e49fe44234a4ab": "Cancelled",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "64f1aeaf473ec492": "Keine passenden Modelle",
@@ -6076,6 +6036,7 @@
   "65dacd78e64ee408": "Dieser Browser kann den Stream dieses Geräts nicht decodieren (WebCodecs nicht verfügbar).",
   "65ff4c2423e824b4": "Wortumbruch",
   "66029954dc3532cb": "MCP servers",
+  "7f2d7529f237d92f": "Keine MCP-Server eingerichtet.",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
   "660d4592c4e9501d": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "66141d575a18fae5": "mikrofon",
@@ -7613,18 +7574,12 @@
   "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]],
   "7bd4bc60d5154717": "Änderungen werden geladen",
   "7bdb59b266b78da7": "Allow existing threads",
+  "ceb9498a37418df7": "Nebenchats erlauben",
   "7bfe6d72241ff293": "Filter",
   "7c0b534987e91912": "Keine Verbindung zum Computer.",
   "7c0f0a7a9d297cfa": "Repository-Status aktualisieren",
   "7c10e63fae5e5f73": "Ähnliches Thema in",
   "7c1807136c3a6c13": "Alle PRs",
-  "7c1a43f10d7a2e5f": [
-    "Imported ",
-    ["count"],
-    " models and ",
-    ["instructions"],
-    " instruction fields."
-  ],
   "7c2012f984145017": "Erstelle eine Aufgabe, um eine neue Coding-Laufzeit in einem deiner verbundenen Projekte zu starten.",
   "7c23536b145592bd": [["used"], " / ", ["budget"], " Tokens"],
   "7c26f2228aa29862": "Team",
@@ -7775,11 +7730,9 @@
     ["via"],
     " braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann."
   ],
-  "7f7171186eabcad6": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, Beads takes the main Git menu; Git stays inside it.",
   "7f749da297b2a09d": "Diesen Thread forken",
   "7f75c7b4869e90d2": "Ein Gastlink ist aktiv. Ein neuer Link ersetzt den aktuellen.",
   "7f77eca3a806c5db": "Verknüpfte Threads",
-  "7f7849dee0282b15": "Live preview â€” nothing sent yet",
   "7f7ba88f807b5318": "Workflow",
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "7f82a2bdd249e4f9": "Standards verwenden",
@@ -9363,7 +9316,7 @@
     ]
   ],
   "95745db4630ee73f": [["description"], " hat unlesbare Größenangaben."],
-  "9574bf8e7bfba116": "Engine",
+  "9574bf8e7bfba116": "Steuerung",
   "9574d65010ed8a83": "Its own key file",
   "95893f3af79e8bf9": [["provider"], "-Modell nicht verfügbar"],
   "958ec4f90d68fdc9": "Die Versionskontrollaktion ist fehlgeschlagen.",
@@ -10334,7 +10287,6 @@
   ],
   "a24a6ab86b80bbe6": "Gerät maximieren",
   "a24d19fb446705f6": "Keine Modelle verfügbar",
-  "a2574f8f3909bcee": "Herunterladen",
   "a259d688b1eb38fe": [
     [
       "status",
@@ -10927,7 +10879,6 @@
   "abc04b5094bd38d5": "Laufende Agenten und ausstehende Freigaben auf dem Sperrbildschirm und in der Dynamic Island anzeigen",
   "abd95723403df0ca": ["Neuer Thread in ", ["project"]],
   "abdd3697bff7369a": "Historical check: up to 3 recent prompts, at most 2 checks each.",
-  "abdd97ca952d13f7": "Routing now. Undo to keep it all here.",
   "abdfdaaa26c70a3c": ["Could not change ", ["title"]],
   "abe99a26b344810d": "Workflows genehmigen",
   "abea4309fea8f0d0": "Navigation",
@@ -11090,6 +11041,7 @@
   "aea94e4e9be4b93a": "Download edited video",
   "aeb1acfacb5f3ad1": "Skipped",
   "aeb972e11dbabcdc": "Andere Umgebungen",
+  "aebb81387109e4e5": "Ultra, ultracode, ultrathink und persistent kosten deutlich mehr und sind daher standardmäßig aus.",
   "aebdcc0ed8a1d53c": [
     [
       "count",
@@ -11291,7 +11243,6 @@
     ["openCode"],
     " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
   ],
-  "b1434f54d71d6c86": "Import from BB",
   "b152a7ea4ea18e5b": "Prüfe deine Nutzungseinstellungen in ChatGPT.",
   "b153ba11b13829e6": [
     "Genehmige dieses Gerät auf ",
@@ -11334,7 +11285,7 @@
   "b21176a27c782f61": "Suche Personen und Teams mit Zugriff auf dieses Repository.",
   "b213f5211e3723aa": "Go to its prompt",
   "b2278352631abb42": "Änderungen angefordert",
-  "b23637a6f3b224c3": "No MCP servers configured.",
+  "b23637a6f3b224c3": "Keine MCP-Server eingerichtet.",
   "b23ce2dc32d34d3a": "Überschneidende Themen-Schlüsselwörter",
   "b2411fafaa51b406": ["Die ", ["server"], "-App hat ihre Seite verlassen und wurde gestoppt"],
   "b24786c2d168ef2b": "Öffnet den Thread. Nach links wischen für Erledigen und Zurückstellen.",
@@ -11508,7 +11459,6 @@
       }
     ]
   ],
-  "b4bf29246e2908d4": "Undo correction",
   "b4c1ea2f33787ddd": "Ein Zielkonflikt zum Abwägen",
   "b4c2dee0d5d3fd86": "Suggestions are unavailable for this connection",
   "b4c6180d93ec8095": "transkribieren auf",
@@ -11640,7 +11590,6 @@
       }
     ]
   ],
-  "b673e36ef258f705": "The Gortex setting could not be changed.",
   "b67b773912cc66c3": ["Nutzungslimit erreicht. Wird am ", ["date"], " fortgesetzt."],
   "b68080a68e1a8229": "Zurück zu den Anbietern",
   "b68af0dcf56ec1c2": [["count"], " fehlgeschlagen"],
@@ -11846,12 +11795,16 @@
   "bb65b41e1b95fb8b": "Direkt",
   "bb69bfede12c1c8b": "Löschen",
   "bb70332d541f370b": "Default (Decision Engine)",
+  "e537b8dd0de5853a": "Vorlage: Einfach (Steuerung)",
+  "b1ad64de46e3ee1f": "Vorlage: Steuerung → Assistent",
+  "1ecbfb12b16bf43b": "Vorlage: Assistent → Steuerung",
+  "00591ba2c142fb1d": "Vorlage: Prüfschleife",
   "bb794d9162d42d48": "Iris",
   "bb85590a7cccb3ff": "Kein Git-Repository",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "bb9c368dd15e5118": "Send here",
+  "45b8a05dede9272e": "Live-Vorschau – noch nichts gesendet",
   "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "bba1d4a0bfd6da51": "Could not update Gortex code map",
   "bba28cfada090552": "Ein Schritt ist fehlgeschlagen.",
   "bba9ef3b17efa461": "Enable the wand for new thread prompts.",
   "bbb056dfb2f5537f": "Artefakte",
@@ -11914,7 +11867,6 @@
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "bcd1d2e96d012db8": "Löse Konflikte, um zu mergen",
   "bcd430635b6429e3": "This environment does not support Hex live dictation.",
-  "bcd46c08d3bc2315": "This environment's server does not support Gortex per thread yet. Update the server to use it.",
   "bcdbd67c1aa33eca": "Geschlossen",
   "bce46c5d2f9cb531": "rules",
   "bcf3678c7b69f65d": "Ein geteiltes Element war kein unterstütztes Bild.",
@@ -12240,7 +12192,6 @@
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "c28f63d5f6bd956f": "Die Ausführung konnte nicht fortgesetzt werden",
-  "c28feb3c5a83d8d5": [["window"], " · ", ["used"], "% verbraucht"],
   "c2907381c6545c71": "Diese Datei konnte nicht gelesen werden",
   "c2998382ff71411f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "c29ec2de3a12ef89": "Thema umbenennen",
@@ -12880,7 +12831,6 @@
   ],
   "cd7a23f7e9e5631f": "Gemeldete Kosten",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
-  "cd8c44261e9bee38": "Reset pipeline to default",
   "cdae9f90f1045877": "Das Mikrofon des Autos",
   "cdaf8495788f5c45": "Git-Aktion läuft.",
   "cdb305d7c5065a39": "Thread",
@@ -13573,7 +13523,7 @@
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
   "d842d00ea0b81447": "Branch",
   "d84e696bb1658803": "login",
-  "d8618823da58c0d2": "Allow all",
+  "d8618823da58c0d2": "Alle erlauben",
   "d86785f65e61d31d": ["inkl. ", ["tokens"], " Reasoning"],
   "d87189f4efe88d9a": "Versuch es gleich noch einmal.",
   "d87cb281a1a20bf3": "Magic Composer options",
@@ -13872,7 +13822,6 @@
       }
     ]
   ],
-  "dbc862a0c8f62916": "Ultra and ultracode cost far more, so they start off.",
   "dbd1df6ba1f7b7fa": "Building",
   "dbd3febb5f3e109a": "Ausführung öffnen",
   "dbd54874f8c4c135": "Die Routenreihenfolge muss jede gespeicherte Route genau einmal enthalten.",
@@ -14088,7 +14037,6 @@
   ],
   "df2361ee48971150": "Projektquelle",
   "df24e9b98e68ec95": ["Halt ", ["position"], " von ", ["total"]],
-  "df33c3f70fa60ef9": "Abonutzung",
   "df402692553d8fd4": "Sonstige Ausgabe",
   "df4264a13829e7f0": "Nachrichten werden geladen…",
   "df46d80683a60ebe": ["Gib auf der Anmeldeseite den Code ", ["code"], " ein."],
@@ -14528,7 +14476,6 @@
   "e4a5c813644623b8": "Bereits verknüpft",
   "e4ae57e5f7524e2b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "e4b437458f47d6e7": "Aktualisiere die Umgebung, um diesen Anbieter zu nutzen",
-  "e4cc0c9d2dab4b7a": "Dieses Projekt hat noch keine gespeicherten Skripte",
   "e4d853132a0d9f2a": "UI-Bäume untersuchen, tippen, wischen, Text eingeben und letzte Aktionen aufzeichnen",
   "e4d992a3791defa9": "widget",
   "e4e3a0e32860a38a": "Deine Sitzung dort kann keine Kopplungscodes erstellen",
@@ -14899,7 +14846,6 @@
   "ea43bceb3c7ca3df": "Das Mobilgerät konnte nicht beim Relay registriert werden.",
   "ea4c5dfc0f3a3e2a": "Der Branch hat sich geändert, seit du einen Kommentar geschrieben hast. Wähle vor dem Absenden die aktuelle Zeile.",
   "ea5758af01cd62b9": "Starte eine Umgebung oder verbinde sie erneut, bevor du ein Projekt hinzufügst.",
-  "ea580e7d8256dde4": "After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.",
   "ea582287833b8fde": "Einreihen",
   "ea59a37d51ad7dd7": "Anweisungen zur Branch-Benennung",
   "ea5ada135b0ccf17": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden.",
@@ -15497,6 +15443,11 @@
     ]
   ],
   "f4df93b2da86737f": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen dieser Umgebung nicht ändern.",
+  "a193f6de98279635": "Ablauf bearbeiten",
+  "45d85b62b6f1196d": "Bestätigung ein",
+  "ec7d24cfed990064": "Automatisch bestätigen",
+  "87588dfe1e3dcfc8": "Unklar: anhalten",
+  "c2eca10ea742036d": "Unklar: weiter",
   "f4f273f98f62d092": "Dateien konnten nicht geladen werden",
   "f4f6ceda3c10578f": [
     "Committen, pushen & ",
@@ -15528,6 +15479,9 @@
   "f5deed8066f7edd5": "In Gruppe verschieben",
   "f5e7433b460e2114": "Projekt nicht hinzugefügt",
   "f5f626ff3683c670": "Gortex code map",
+  "41070e22fce3b358": "Skills sind in den Einstellungen deaktiviert",
+  "4e8eadd4298d7836": "Ein",
+  "deffc484aa7876b8": "Aus",
   "f5fc4bc69775b43d": "Die verbundene Umgebung hat keine Projekte gemeldet.",
   "f6000f71c73b475d": "Always",
   "f6073c3a3b8a7b7a": "Ein Thread, neue Sitzung",
@@ -15611,6 +15565,17 @@
   "f721d8b0131c9d36": [["label"], " · noch ", ["count"], " · läuft ab in ", ["expires"]],
   "f72966d8126a0630": "Branch geändert · Zum Kommentieren neu laden",
   "f72cec1f7e18e8f7": "Route",
+  "78040368b105022f": "Schleife",
+  "85f744a71d54d810": "Prüfung",
+  "ee05f70f549a7b7f": ["Schritt ", ["number"]],
+  "1279bcb833d70342": "Schneller Assistent",
+  "4420899f1219a9c6": "Zum Assistenten",
+  "316e2b1421a2db68": "Zur Steuerung",
+  "f5fbdebd9d0cfc73": "Links",
+  "74e5d6f67adddcb2": "Rechts",
+  "19bc3637426166ac": "+ Steuerung",
+  "4230615daa93fc1d": "+ Assistent",
+  "b35f3e01cce70c76": "Zurücksetzen",
   "f74bda2f439dc17e": [
     "Der Zugriff dieses Geräts auf ",
     ["host"],

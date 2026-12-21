@@ -68,6 +68,7 @@ export interface RouteContext {
   readonly execOptions: ReadonlyArray<ExecOption>;
   readonly availableNewProjectIds?: ReadonlySet<ProjectId>;
   readonly allowFork?: boolean;
+  readonly allowSideChat?: boolean;
   /** Empty allows no destination. Absence means every destination the context can offer. */
   readonly allowedDestinations?: ReadonlyArray<MagicComposerDestination["_tag"]>;
   readonly includeWorkspaceChoice?: boolean;
@@ -231,11 +232,11 @@ function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestina
       ctx.availableNewProjectIds.has(ctx.currentProjectId));
   if (ctx.currentThread !== null && destinationAllowed(ctx, "here")) {
     options.set("here", { _tag: "here" });
-    if (destinationAllowed(ctx, "fork") && canBranchFromCurrent) {
-      options.set("fork", { _tag: "fork", projectId: ctx.currentProjectId });
-    }
   }
-  if (destinationAllowed(ctx, "sideChat") && canBranchFromCurrent) {
+  if (canBranchFromCurrent && destinationAllowed(ctx, "fork")) {
+    options.set("fork", { _tag: "fork", projectId: ctx.currentProjectId });
+  }
+  if (canBranchFromCurrent && ctx.allowSideChat !== false && destinationAllowed(ctx, "sideChat")) {
     options.set("sideChat", { _tag: "sideChat", projectId: ctx.currentProjectId });
   }
   for (const project of ctx.projects) {

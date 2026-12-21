@@ -430,6 +430,11 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     });
     const context: RouteContext = {
       currentThread: currentShell === null ? null : toRouteThread(currentShell),
+      allowSideChat:
+        currentShell !== null &&
+        !currentShell.lineage.sideChat &&
+        currentShell.lineage.relationshipToParent !== "subagent" &&
+        currentShell.delegatedFrom === undefined,
       currentProjectId: input.currentProjectId,
       projects,
       memory: memoryText,
