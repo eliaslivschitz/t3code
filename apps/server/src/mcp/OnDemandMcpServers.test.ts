@@ -45,27 +45,6 @@ function makeSettings(overrides: Record<string, unknown>): ServerSettingsType {
   return decodeServerSettings(overrides);
 }
 
-const makeFakeSettingsLayer = Effect.fn("makeFakeSettingsLayer")(function* (
-  initial: ServerSettingsType,
-) {
-  let current = initial;
-  const changes = yield* Queue.unbounded<ServerSettingsType>();
-  const layer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
-    getSettings: Effect.sync(() => current),
-    updateSettings: () => Effect.die("unused"),
-    updateProjectMcpServer: () => Effect.die("unused"),
-    streamChanges: Stream.fromQueue(changes),
-  } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
-  return {
-    layer,
-    setSettings: (next: ServerSettingsType) =>
-      Effect.gen(function* () {
-        current = next;
-        yield* Queue.offer(changes, next);
-      }),
-  };
-});
-
 const makeFakeOAuthLayer = Effect.fn("makeFakeOAuthLayer")(function* (
   initialStatuses: ReadonlyArray<McpServerOAuthStatusEntry> = [],
 ) {
@@ -110,7 +89,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let connectCount = 0;
-      const fakeSettings = yield* makeFakeSettingsLayer(
+      const settingsLayer = ServerSettingsService.layerTest(
         makeSettings({
           mcpServers: {
             docs: {
@@ -176,7 +155,7 @@ it.effect(
               close: () => Effect.void,
             };
           }),
-      }).pipe(Layer.provide(Layer.mergeAll(fakeSettings.layer, fakeOAuth.layer)));
+      }).pipe(Layer.provide(Layer.mergeAll(settingsLayer, fakeOAuth.layer)));
 
       const result = yield* Effect.gen(function* () {
         const service = yield* OnDemandMcpServers.OnDemandMcpServers;
@@ -230,7 +209,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let connectCount = 0;
-      const fakeSettings = yield* makeFakeSettingsLayer(
+      const settingsLayer = ServerSettingsService.layerTest(
         makeSettings({
           mcpServers: {
             docs: {
@@ -263,7 +242,7 @@ it.effect(
           connectCount += 1;
           return Effect.die("should not connect");
         },
-      }).pipe(Layer.provide(fakeSettings.layer));
+      }).pipe(Layer.provide(settingsLayer));
 
       const failures = yield* Effect.gen(function* () {
         const service = yield* OnDemandMcpServers.OnDemandMcpServers;
@@ -408,7 +387,7 @@ it.effect(
         return new Response("Not found", { status: 404 });
       };
 
-      const fakeSettings = yield* makeFakeSettingsLayer(
+      const settingsLayer = ServerSettingsService.layerTest(
         makeSettings({
           mcpServers: {
             docs: {
@@ -426,7 +405,7 @@ it.effect(
         idleTimeoutMs: 5_000,
         connect: (transport, opts) =>
           ExternalMcpClient.connect(transport, { ...opts, fetchImpl: fakeFetch }),
-      }).pipe(Layer.provide(Layer.mergeAll(fakeSettings.layer, fakeOAuth.layer)));
+      }).pipe(Layer.provide(Layer.mergeAll(settingsLayer, fakeOAuth.layer)));
 
       yield* Effect.gen(function* () {
         const service = yield* OnDemandMcpServers.OnDemandMcpServers;
@@ -538,7 +517,7 @@ it.live(
         "});",
       ].join("\n");
 
-      const fakeSettings = yield* makeFakeSettingsLayer(
+      const settingsLayer = ServerSettingsService.layerTest(
         makeSettings({
           mcpServers: {
             local_echo: {
@@ -556,7 +535,7 @@ it.live(
       );
 
       const layer = OnDemandMcpServers.makeLayer({ idleTimeoutMs: 150 }).pipe(
-        Layer.provide(Layer.mergeAll(fakeSettings.layer, NodeServices.layer)),
+        Layer.provide(Layer.mergeAll(settingsLayer, NodeServices.layer)),
       );
 
       const called = yield* Effect.gen(function* () {
@@ -582,37 +561,36 @@ it.live(
     }),
 );
 
-it.live(
-  "kills stdio MCP child process if interrupted during initialize",
-  () =>
-    Effect.gen(function* () {
-      const serverScript = "setInterval(() => {}, 60_000);";
-      const realSpawner = yield* Effect.provide(
-        ChildProcessSpawner.ChildProcessSpawner,
-        NodeServices.layer,
-      );
-      const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
-      const trackingSpawner = ChildProcessSpawner.make((command) =>
-        realSpawner.spawn(command).pipe(
-          Effect.tap((handle) => Deferred.succeed(spawned, handle).pipe(Effect.ignore)),
-        ),
-      );
+it.live("kills stdio MCP child process if interrupted during initialize", () =>
+  Effect.gen(function* () {
+    const serverScript = "setInterval(() => {}, 60_000);";
+    const realSpawner = yield* Effect.provide(
+      ChildProcessSpawner.ChildProcessSpawner,
+      NodeServices.layer,
+    );
+    const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+    const trackingSpawner = ChildProcessSpawner.make((command) =>
+      realSpawner
+        .spawn(command)
+        .pipe(Effect.tap((handle) => Deferred.succeed(spawned, handle).pipe(Effect.ignore))),
+    );
 
-      const outcome = yield* ExternalMcpClient.connect(
-        {
-          type: "stdio",
-          command: process.execPath,
-          args: ["-e", serverScript],
-          env: [],
-        },
-        { spawner: trackingSpawner, initTimeoutMs: 10_000 },
-      ).pipe(Effect.timeoutOption(Duration.millis(400)));
+    const outcome = yield* ExternalMcpClient.connect(
+      {
+        type: "stdio",
+        command: process.execPath,
+        args: ["-e", serverScript],
+        env: [],
+      },
+      { spawner: trackingSpawner, initTimeoutMs: 10_000 },
+    ).pipe(Effect.timeoutOption(Duration.millis(400)));
 
-      expect(Option.isNone(outcome)).toBe(true);
-      const handle = yield* Deferred.await(spawned);
-      const exitCode = yield* handle.exitCode.pipe(Effect.timeoutOption(Duration.seconds(5)));
-      expect(Option.isSome(exitCode)).toBe(true);
-    }),
+    expect(Option.isNone(outcome)).toBe(true);
+    const handle = yield* Deferred.await(spawned);
+    // A signal terminates the process without a numeric exit code on Unix.
+    yield* handle.exitCode.pipe(Effect.exit, Effect.timeout(Duration.seconds(5)));
+    expect(yield* handle.isRunning).toBe(false);
+  }),
 );
 
 it.live(
@@ -625,7 +603,7 @@ it.live(
       const connectStarted = yield* Deferred.make<void>();
       const closed = yield* Deferred.make<void>();
 
-      const fakeSettings = yield* makeFakeSettingsLayer(
+      const settingsLayer = ServerSettingsService.layerTest(
         makeSettings({
           mcpServers: {
             honcho: {
@@ -659,7 +637,7 @@ it.live(
                 }).pipe(Effect.tap(() => Deferred.succeed(closed, undefined).pipe(Effect.ignore))),
             };
           }),
-      }).pipe(Layer.provide(fakeSettings.layer));
+      }).pipe(Layer.provide(settingsLayer));
 
       const result = yield* Effect.gen(function* () {
         const service = yield* OnDemandMcpServers.OnDemandMcpServers;
@@ -712,34 +690,24 @@ it.effect(
         getById: () => Effect.succeedNone,
       } as unknown as ProjectService.ProjectService["Service"]);
 
-      const fakeOnDemand = Layer.succeed(OnDemandMcpServers.OnDemandMcpServers, {
-        memoryOverview: () => Effect.die("Unexpected settings request"),
-        withMemoryConnection: () => Effect.die("Unexpected continuity memory request"),
-        listServers: () =>
-          Effect.succeed({
-            servers: [
-              {
-                name: docsName,
-                availability: "on-demand",
-                definedBy: "settings",
-                transport: "http",
-                authStatus: "connected",
-                hasCustomOAuth: false,
+      const onDemand = OnDemandMcpServers.makeLayer({
+        connect: () => {
+          executed = true;
+          return Effect.die("A plan-mode request must never connect");
+        },
+      }).pipe(
+        Layer.provide(
+          ServerSettingsService.layerTest({
+            mcpServers: {
+              docs: {
+                enabled: false,
+                onDemand: true,
+                transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
               },
-            ],
-            nextCursor: null,
+            },
           }),
-        listTools: () =>
-          Effect.sync(() => {
-            executed = true;
-            return { server: docsName, tools: [], totalTools: 0, nextCursor: null };
-          }),
-        callTool: () =>
-          Effect.sync(() => {
-            executed = true;
-            return { server: docsName, tool: "x", isError: false, content: [] };
-          }),
-      });
+        ),
+      );
 
       const scope = McpInvocationContext.McpInvocationContext.of({
         environmentId: envId,
@@ -760,7 +728,7 @@ it.effect(
           Layer.mergeAll(
             fakeThreadManagement,
             fakeProjects,
-            fakeOnDemand,
+            onDemand,
             Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
           ),
         ),

@@ -61,7 +61,10 @@ vi.mock("../state/session", () => ({
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
+vi.mock("../state/server", () => ({ serverEnvironment: {} }));
+vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/entities", () => ({
+  readThreadMcpConfig: () => null,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readEnvironmentSupportsOpensOnPage: () => true,

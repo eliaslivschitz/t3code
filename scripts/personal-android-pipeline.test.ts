@@ -1992,9 +1992,6 @@ it("junctions a shortened Android build directory back to android/build", () => 
   expect(release).not.toContain("deferredDeletes.push(cleanup.fallbackDir)");
   expect(release).not.toContain("deferredDeletes.push(stale.fallbackDir)");
   expect(release).not.toContain("deferredDeletes.push(trashed.fallbackDir)");
-  const spaced = corepackCommand("win32", ["pnpm", "install", "--filter", "my package"]);
-  expect(spaced.command).toBe(process.execPath);
-  expect(spaced.args.at(-1)).toBe("my package");
   expect(release).toContain('stage: "native-deps"');
   expect(release).toContain('"--force", "--force"');
   expect(release.indexOf("assertWorktreeNativeDeps(worktreeDir)")).toBeLessThan(
@@ -2673,6 +2670,7 @@ it.live("passes a spaced corepack argument as one argv entry", () =>
       'require("node:fs").writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)));\n',
     );
     const spawn = corepackCommand("win32", [out, "my package", "%TEMP%\\a b"], script);
+    expect(spawn.command).toBe(process.execPath);
     const result = await runLoggedCommand({
       command: spawn.command,
       args: [...spawn.args],
@@ -2730,7 +2728,7 @@ it("names a git failure when the worktree directory is already gone", async () =
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
-it("keeps a new checkout when a held path cannot be quarantined", async () => {
+it("keeps a new checkout after quarantining a path with an open file", async () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-held-"));
   const repo = NodePath.join(root, "repo");
   const tree = NodePath.join(root, "0123456789");
@@ -2742,11 +2740,17 @@ it("keeps a new checkout when a held path cannot be quarantined", async () => {
   const held = NodeFS.openSync(NodePath.join(tree, "keep.txt"), "r");
   try {
     const cleanup = await quarantineReleaseWorktree(repo, tree);
-    expect(cleanup.status).toBe("pending");
-    expect(cleanup.pendingReason).toBe("present");
-    expect(cleanup.fallbackDir).toBe(tree);
-    expect(pathsDeletedAfterLockRelease(cleanup)).toEqual([]);
-    expect(worktreePendingMessage(tree, cleanup.pendingReason)).toContain("still in use");
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      expect(cleanup.status).toBe("pending");
+      expect(cleanup.pendingReason).toBe("present");
+      expect(cleanup.fallbackDir).toBe(tree);
+      expect(pathsDeletedAfterLockRelease(cleanup)).toEqual([]);
+      expect(worktreePendingMessage(tree, cleanup.pendingReason)).toContain("still in use");
+    } else {
+      expect(cleanup.status).toBe("renamed");
+      expect(pathsDeletedAfterLockRelease(cleanup)).toEqual([cleanup.trashDir]);
+      NodeFS.mkdirSync(tree);
+    }
     NodeFS.closeSync(held);
     NodeFS.writeFileSync(NodePath.join(tree, "marker.txt"), "new-checkout");
     for (const dir of pathsDeletedAfterLockRelease(cleanup)) {
