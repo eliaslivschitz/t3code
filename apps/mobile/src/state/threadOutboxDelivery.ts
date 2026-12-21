@@ -21,6 +21,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  isCameraThread,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -194,9 +195,19 @@ function findThread(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   message: QueuedThreadMessage,
 ): EnvironmentThreadShell | undefined {
-  return threads.find(
+  const listed = threads.find(
     (candidate) =>
       candidate.environmentId === message.environmentId && candidate.id === message.threadId,
+  );
+  if (listed !== undefined || !isCameraThread(message.threadId)) return listed;
+  // Camera threads stay out of threadShellsAtom for discovery; resolve them directly by id.
+  return (
+    appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom({
+        environmentId: message.environmentId,
+        threadId: message.threadId,
+      }),
+    ) ?? undefined
   );
 }
 

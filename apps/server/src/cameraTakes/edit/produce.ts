@@ -180,7 +180,11 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
       { cause: error },
     );
   } finally {
-    await Promise.all(temps.map((file) => NodeFSP.rm(file, { force: true })));
+    await Promise.all(
+      temps.map((file) =>
+        NodeFSP.rm(file, { force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}),
+      ),
+    );
   }
 }
 

@@ -101,8 +101,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       Effect.map(ProjectService.ProjectService, (service) =>
         ProjectService.ProjectService.of({
           ...service,
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-          getByWorkspaceRoot: () => Effect.succeedSome(project),
+          getById: (id) => (id === projectId ? Effect.succeedSome(project) : service.getById(id)),
+          getByWorkspaceRoot: (root, opts) =>
+            root === options.workspaceRoot
+              ? Effect.succeedSome(project)
+              : service.getByWorkspaceRoot(root, opts),
         }),
       ),
     ),
@@ -728,22 +731,18 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const workspaceRoot = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-camera-launch-test-" }),
       );
+      const mediaRoot = path.join(workspaceRoot, "camera");
       const fixture = makeLaunchFixture({
         workspaceRoot,
         serverSettings: { defaultModelSelection: modelSelection },
-        managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
-          ensureScratchProject: Effect.succeed({ projectId }),
-          isScratchProject: () => Effect.succeed(true),
-          folderForThread: () => Effect.succeedSome("/scratch/take"),
-        }),
       });
       let transcript = "";
       const takes = Layer.mock(CameraTakes.CameraTakes)({
-        mediaRoot: "/camera",
+        mediaRoot,
         readEdit: (takeId) =>
           Effect.succeed({
             takeId,
@@ -759,7 +758,7 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
             projectId,
             projectTitle: "Inbox",
             fileName: `${takeId}.mp4`,
-            path: `/camera/${takeId}.mp4`,
+            path: path.join(mediaRoot, `${takeId}.mp4`),
             sizeBytes: 1,
             sha256: "0".repeat(64),
             capturedAt: 0,
@@ -782,6 +781,7 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
       yield* Effect.gen(function* () {
         const gallery = yield* CameraThreads.make;
         const threads = yield* ThreadManagement.ThreadManagementService;
+        const projects = yield* ProjectService.ProjectService;
         for (const takeId of ["take-0001", "take-0002", "take-0001"]) {
           const opened = yield* gallery.read(takeId);
           const id = cameraThreadId(takeId);
@@ -792,6 +792,10 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
           assert.equal(thread?.latestRunId, null);
         }
         const threadId = cameraThreadId("take-0001");
+        const cameraThread = yield* threads.getThreadShell(threadId);
+        assert.isOk(cameraThread);
+        const cameraProject = yield* projects.getById(cameraThread!.projectId);
+        assert.equal(Option.getOrUndefined(cameraProject)?.title, "Camera");
         transcript = "A quiet start to the morning";
         yield* gallery.read("take-0001");
         const request = (yield* threads.getThreadShell(threadId))?.titleRegeneration;
@@ -807,7 +811,10 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
         yield* gallery.read("take-0001");
         assert.isNotOk((yield* threads.getThreadShell(threadId))?.titleRegeneration);
         assert.deepEqual(
-          yield* threads.listProjectThreads({ projectId, includeSubagents: true }),
+          yield* threads.listProjectThreads({
+            projectId: cameraThread!.projectId,
+            includeSubagents: true,
+          }),
           [],
         );
       }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
