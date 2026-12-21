@@ -164,6 +164,24 @@ it("builds Plus and skips Lite when only the Plus bridge changed", () => {
   ]);
 });
 
+it("ignores mobile-nitro files when planning personal Plus and Lite releases", () => {
+  expect(classifyAndroidReleasePath("apps/mobile-nitro/src/features/home/HomeScreen.tsx")).toBe(
+    "irrelevant",
+  );
+  expect(
+    collectPersonalAndroidRelease({
+      plus: {
+        paths: ["apps/mobile-nitro/src/features/home/HomeScreen.tsx"],
+        receipt: receipt.plus,
+      },
+      lite: {
+        paths: ["apps/mobile-nitro/src/features/home/HomeScreen.tsx"],
+        receipt: receipt.lite,
+      },
+    }),
+  ).toEqual({ kind: "none", reason: "no-android-surface" });
+});
+
 it("fails closed to an APK when a path is outside the known surfaces", () => {
   const collected = collectPersonalAndroidRelease({
     plus: { paths: ["pnpm-lock.yaml"], receipt: receipt.plus },
