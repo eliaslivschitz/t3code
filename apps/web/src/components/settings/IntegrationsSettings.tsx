@@ -117,6 +117,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { SharedChromeSettingsSection } from "./SharedChromeSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import type { ImportOutcome } from "./browserImportWizard.logic";
@@ -1695,6 +1696,7 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
+      <SharedChromeSettingsSection />
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />

@@ -114,5 +114,37 @@ export function createPreviewEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
     }),
+    sharedChromeStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:shared-chrome:status",
+      tag: WS_METHODS.sharedChromeStatus,
+      idleTtlMs: 0,
+      staleTimeMs: 30_000,
+    }),
+    sharedChromeConnect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shared-chrome:connect",
+      tag: WS_METHODS.sharedChromeConnect,
+    }),
+    sharedChromeDisconnect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shared-chrome:disconnect",
+      tag: WS_METHODS.sharedChromeDisconnect,
+    }),
+    sharedChromeApproveOrigin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shared-chrome:approve-origin",
+      tag: WS_METHODS.sharedChromeApproveOrigin,
+    }),
+    sharedChromeRevokeOrigin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shared-chrome:revoke-origin",
+      tag: WS_METHODS.sharedChromeRevokeOrigin,
+    }),
+    sharedChromePendingApprovals: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:shared-chrome:pending-approvals",
+      tag: WS_METHODS.sharedChromePendingApprovals,
+      idleTtlMs: 0,
+      staleTimeMs: 5_000,
+    }),
+    sharedChromeResolveApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shared-chrome:resolve-approval",
+      tag: WS_METHODS.sharedChromeResolveApproval,
+    }),
   };
 }

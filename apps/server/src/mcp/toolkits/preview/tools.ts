@@ -1,4 +1,7 @@
 import {
+  ApiActionCallInput,
+  ApiActionCallResult,
+  ApiActionDescriptor,
   BrowserNavigationTarget,
   OrchestratorMcpFailure,
   ToolActivityIcon,
@@ -27,6 +30,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import * as ApiAnything from "../../../preview/ApiAnything.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
@@ -234,6 +238,32 @@ const PreviewRecordingStopTool = safeBrowserTool(
   }).annotate(Tool.Title, "Stop browser recording"),
 );
 
+const PreviewApiListTool = readonlyBrowserTool(
+  Tool.make("preview_api_list", {
+    description:
+      "List learned background HTTP operations available via api-anything (with observed/verified trust status). Prefer these for fast reads before opening a browser tab.",
+    parameters: Schema.Struct({
+      site: Schema.optional(Schema.String),
+    }),
+    success: Schema.Struct({
+      operations: Schema.Array(ApiActionDescriptor),
+    }),
+    failure: PreviewToolFailure,
+    dependencies: [...dependencies, ApiAnything.ApiAnything],
+  }).annotate(Tool.Title, "List learned background API operations"),
+);
+
+const PreviewApiCallTool = browserTool(
+  Tool.make("preview_api_call", {
+    description:
+      "Run a learned background HTTP operation using in-memory cookies for user-approved Shared Chrome origins. Returns needs-approval for write operations (wait for the user to approve in T3 Settings, then retry once), or fallback-browser when you should use preview_* browser tools instead.",
+    parameters: ApiActionCallInput,
+    success: ApiActionCallResult,
+    failure: PreviewToolFailure,
+    dependencies: [...dependencies, ApiAnything.ApiAnything],
+  }).annotate(Tool.Title, "Call learned background API operation"),
+);
+
 export const PreviewToolkit = Toolkit.make(
   PreviewDialogTool,
   PreviewStatusTool,
@@ -247,6 +277,8 @@ export const PreviewToolkit = Toolkit.make(
   PreviewWaitForTool,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,
+  PreviewApiListTool,
+  PreviewApiCallTool,
 );
 
 export const PreviewStandardToolkit = Toolkit.make(
@@ -261,6 +293,8 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewWaitForTool,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,
+  PreviewApiListTool,
+  PreviewApiCallTool,
 );
 
 export const PreviewSnapshotToolkit = Toolkit.make(PreviewSnapshotTool);

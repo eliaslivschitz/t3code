@@ -163,6 +163,8 @@ import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as SharedChrome from "./preview/SharedChrome.ts";
+import * as ApiAnything from "./preview/ApiAnything.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
@@ -1148,9 +1150,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerIssueService),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
-    ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
-    ),
+    Layer.merge(
+      ServerBrowser.layer.pipe(
+        Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      ),
+      ApiAnything.layer,
+    ).pipe(Layer.provideMerge(SharedChrome.layer)),
   ),
   // The page store sits here, not with the core services, because it needs the preview browser.
   // One instance, so the WebSocket routes and the MCP tools record on the page the concierge answers.

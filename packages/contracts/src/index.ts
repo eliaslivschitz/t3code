@@ -72,6 +72,7 @@ export * from "./phoneBridge.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";
+export * from "./sharedChrome.ts";
 export * from "./usage.ts";
 export * from "./projectDashboard.ts";
 export * from "./whatsapp.ts";

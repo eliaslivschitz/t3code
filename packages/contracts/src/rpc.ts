@@ -465,6 +465,13 @@ import {
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
+  ApiPendingApproval,
+  ApiResolveApprovalInput,
+  SharedChromeError,
+  SharedChromeOriginInput,
+  SharedChromeStatus,
+} from "./sharedChrome.ts";
+import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
@@ -768,6 +775,13 @@ export const WS_METHODS = {
   previewReportProfiles: "preview.reportProfiles",
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
+  sharedChromeStatus: "sharedChrome.status",
+  sharedChromeConnect: "sharedChrome.connect",
+  sharedChromeDisconnect: "sharedChrome.disconnect",
+  sharedChromeApproveOrigin: "sharedChrome.approveOrigin",
+  sharedChromeRevokeOrigin: "sharedChrome.revokeOrigin",
+  sharedChromePendingApprovals: "sharedChrome.pendingApprovals",
+  sharedChromeResolveApproval: "sharedChrome.resolveApproval",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2724,6 +2738,48 @@ const WsPreviewReportStatusRpc = Rpc.make(WS_METHODS.previewReportStatus, {
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsSharedChromeStatusRpc = Rpc.make(WS_METHODS.sharedChromeStatus, {
+  payload: Schema.Struct({}),
+  success: SharedChromeStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSharedChromeConnectRpc = Rpc.make(WS_METHODS.sharedChromeConnect, {
+  payload: Schema.Struct({}),
+  success: SharedChromeStatus,
+  error: Schema.Union([SharedChromeError, EnvironmentAuthorizationError]),
+});
+
+const WsSharedChromeDisconnectRpc = Rpc.make(WS_METHODS.sharedChromeDisconnect, {
+  payload: Schema.Struct({}),
+  success: SharedChromeStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSharedChromeApproveOriginRpc = Rpc.make(WS_METHODS.sharedChromeApproveOrigin, {
+  payload: SharedChromeOriginInput,
+  success: SharedChromeStatus,
+  error: Schema.Union([SharedChromeError, EnvironmentAuthorizationError]),
+});
+
+const WsSharedChromeRevokeOriginRpc = Rpc.make(WS_METHODS.sharedChromeRevokeOrigin, {
+  payload: SharedChromeOriginInput,
+  success: SharedChromeStatus,
+  error: Schema.Union([SharedChromeError, EnvironmentAuthorizationError]),
+});
+
+const WsSharedChromePendingApprovalsRpc = Rpc.make(WS_METHODS.sharedChromePendingApprovals, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(ApiPendingApproval),
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSharedChromeResolveApprovalRpc = Rpc.make(WS_METHODS.sharedChromeResolveApproval, {
+  payload: ApiResolveApprovalInput,
+  success: Schema.Array(ApiPendingApproval),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribePreviewEventsRpc = Rpc.make(WS_METHODS.subscribePreviewEvents, {
   payload: Schema.Struct({}),
   success: PreviewEvent,
@@ -3715,6 +3771,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewClearProfileRpc,
   WsPreviewReportProfilesRpc,
   WsPreviewReportStatusRpc,
+  WsSharedChromeStatusRpc,
+  WsSharedChromeConnectRpc,
+  WsSharedChromeDisconnectRpc,
+  WsSharedChromeApproveOriginRpc,
+  WsSharedChromeRevokeOriginRpc,
+  WsSharedChromePendingApprovalsRpc,
+  WsSharedChromeResolveApprovalRpc,
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,

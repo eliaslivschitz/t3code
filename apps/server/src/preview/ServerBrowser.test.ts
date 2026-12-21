@@ -39,6 +39,7 @@ import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
+import * as SharedChrome from "./SharedChrome.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
@@ -377,6 +378,7 @@ let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
 let desktopRendersNext = false;
+let sharedChromeRuntimeOverride: SharedChrome.SharedChromeRuntime | null = null;
 let desktopPageUrl = "about:blank";
 /** Replaces the answer to the desktop page's size reads. */
 let desktopSizeAnswer: (() => Promise<Record<string, unknown>>) | null = null;
@@ -481,6 +483,25 @@ const dependencies = Layer.mergeAll(
     turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
+  SharedChrome.layer.pipe(
+    Layer.provide(
+      Layer.succeed(SharedChrome.SharedChromeRuntimeProvider, {
+        findExecutable: (platform) => sharedChromeRuntimeOverride?.findExecutable(platform) ?? null,
+        spawnChrome: (executable, profileDir) =>
+          sharedChromeRuntimeOverride?.spawnChrome(executable, profileDir),
+        readDevToolsEndpoint: async (profileDir) =>
+          (await sharedChromeRuntimeOverride?.readDevToolsEndpoint(profileDir)) ?? null,
+        connectOverCDP: async (wsEndpoint) => {
+          if (sharedChromeRuntimeOverride) {
+            return sharedChromeRuntimeOverride.connectOverCDP(wsEndpoint);
+          }
+          throw new Error("unexpected SharedChrome connect in default ServerBrowser tests");
+        },
+        isDefaultOnHost: (platform) =>
+          sharedChromeRuntimeOverride?.isDefaultOnHost?.(platform) ?? false,
+      }),
+    ),
+  ),
   fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
@@ -555,6 +576,7 @@ beforeEach(() => {
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
+  sharedChromeRuntimeOverride = null;
 });
 
 it.effect("preview_open reports its navigation timeout instead of the request budget", () =>
@@ -4134,6 +4156,79 @@ it.live(
           .pipe(Effect.flip);
         expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "on a default SharedChrome host, default tabs skip desktop with no fallback while incognito stays isolated",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sharedContext = makeContext(undefined, "about:blank");
+        let connectCalls = 0;
+        sharedChromeRuntimeOverride = {
+          findExecutable: () => "C:\\chrome.exe",
+          spawnChrome: () => {},
+          readDevToolsEndpoint: async () => "ws://127.0.0.1:9222/devtools/browser/fake",
+          connectOverCDP: async () => {
+            connectCalls += 1;
+            return {
+              contexts: () => [sharedContext as unknown as BrowserContext],
+              newBrowserCDPSession: async () => ({
+                send: async () => ({ cookies: [] }),
+                detach: async () => {},
+              }),
+              close: async () => {},
+              on: () => {},
+            };
+          },
+          isDefaultOnHost: () => true,
+        };
+
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const shared = yield* SharedChrome.SharedChrome;
+        yield* Effect.yieldNow;
+
+        // Default tab skips desktop even when available and auto-connects SharedChrome.
+        desktopRendersNext = true;
+        const defaultTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        expect(connectCalls).toBe(1);
+        expect(desktopConnections).toHaveLength(0);
+        expect(contextRequests).toHaveLength(0);
+        expect(defaultTab.profileWarning).toBeUndefined();
+        // Reset test flag that SharedChrome never consumed.
+        desktopRendersNext = false;
+
+        // Incognito stays isolated in T3's built-in browser without touching SharedChrome.
+        const incognitoTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "incognito" },
+        });
+        expect(incognitoTab.tabId).toBeDefined();
+        expect(connectCalls).toBe(1);
+        expect(contextRequests).toEqual([{ profileId: "incognito", isolated: true }]);
+
+        // Manual disconnect blocks default tabs with no fallback to desktop or built-in headless.
+        yield* shared.disconnect;
+        desktopRendersNext = true;
+        const failed = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { reuseExistingTab: false, show: false },
+          })
+          .pipe(Effect.flip);
+        expect(desktopConnections).toHaveLength(0);
+        expect(contextRequests).toHaveLength(1);
+        expect(JSON.stringify(failed)).toMatch(/disconnected manually/i);
+        expect(browser).toBeDefined();
       }),
     ).pipe(Effect.provide(layer)),
 );

@@ -366,6 +366,16 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "browser",
     "browser",
   ),
+  preview_api_list: tool(
+    ["List", "Listing", "Listed", "learned background API operations"],
+    "browser",
+    "browser",
+  ),
+  preview_api_call: tool(
+    ["Run", "Running", "Ran", "a background API operation"],
+    "browser",
+    "browser",
+  ),
   device_list: tool(["List", "Listing", "Listed", "simulators and emulators"], "device", "device"),
   device_open: tool(
     ["Open", "Opening", "Opened", "a device in the Device panel"],

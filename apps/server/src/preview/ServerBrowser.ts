@@ -96,6 +96,7 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
+import * as SharedChrome from "./SharedChrome.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
@@ -539,6 +540,7 @@ interface ServerTab {
   readonly isolatedContext: boolean;
 
   readonly desktop: { readonly close: () => Promise<void> } | null;
+  readonly sharedChrome: { readonly close: () => Promise<void> } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
@@ -785,6 +787,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const sharedChrome = yield* SharedChrome.SharedChrome;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -850,7 +853,7 @@ const make = Effect.gen(function* () {
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
-    if (tab.desktop) return dropTab(tab, true);
+    if (tab.desktop || tab.sharedChrome) return dropTab(tab, true);
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     const crash = {
@@ -1242,6 +1245,10 @@ const make = Effect.gen(function* () {
       offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
       return;
     }
+    if (tab.sharedChrome) {
+      await broadcastViewport(tab);
+      return;
+    }
     const size = fixedViewportSize(setting) ?? latest ?? UNATTACHED_FILL_VIEWPORT;
     await tab.page.setViewportSize({ width: size.width, height: size.height });
     await applyZoom(tab);
@@ -1255,7 +1262,7 @@ const make = Effect.gen(function* () {
       await tab.page.emulateMedia({ colorScheme: colorScheme === "system" ? null : colorScheme });
     }
     const zoomFactor = snapshot.zoomFactor ?? 1;
-    if (zoomFactor !== tab.zoomFactor && !tab.desktop) {
+    if (zoomFactor !== tab.zoomFactor && !tab.desktop && !tab.sharedChrome) {
       tab.zoomFactor = zoomFactor;
       await applyZoom(tab);
       await broadcastViewport(tab);
@@ -1321,7 +1328,12 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const dropTab = (tab: ServerTab, closeSession: boolean, reopening = false) => {
+  const dropTab = (
+    tab: ServerTab,
+    closeSession: boolean,
+    reopening = false,
+    options?: { readonly closePage?: boolean },
+  ) => {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
@@ -1334,7 +1346,12 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
     void tab.control.close().catch(constVoid);
     if (tab.desktop) void tab.desktop.close().catch(constVoid);
-    else {
+    else if (tab.sharedChrome) {
+      // Kill-switch disconnects without closing user tabs; explicit close closes only this agent tab.
+      if (options?.closePage !== false && closeSession) {
+        void tab.sharedChrome.close().catch(constVoid);
+      }
+    } else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
       // must wait for it. A pending dialog would block `beforeunload` from running at all.
@@ -1419,8 +1436,13 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    const wantsDisposableBuiltIn = snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID;
+    const shouldUseSharedChrome =
+      adopted === undefined &&
+      !wantsDisposableBuiltIn &&
+      (sharedChrome.isDefaultHost() || sharedChrome.isConnected());
     const desktop =
-      adopted === undefined && (await desktopRenders(snapshot))
+      adopted === undefined && !shouldUseSharedChrome && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
@@ -1434,23 +1456,31 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore),
       );
     }
+    // On Windows (default host) or when already connected, user tabs never fall back to Electron/headless.
+    const sharedAgent = shouldUseSharedChrome
+      ? await runPromise(sharedChrome.ensureAgentPage)
+      : null;
+    if (sharedAgent) opened.push(sharedAgent.close);
     const isolatedContext =
       adopted === undefined &&
       desktop === null &&
+      sharedAgent === null &&
       ((snapshot.automationOwner !== undefined && snapshot.profileId === undefined) ||
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
     const context =
       adopted?.page.context() ??
       desktop?.page.context() ??
+      sharedAgent?.context ??
       (await contexts.contextFor(
         snapshot.profileId ?? "default",
         isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
       ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
-    if (!desktop) await prepareContext(context);
-    const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
-    if (!desktop) opened.push(() => page.close());
+    if (!desktop && !sharedAgent) await prepareContext(context);
+    const page = adopted?.page ?? desktop?.page ?? sharedAgent?.page ?? (await context.newPage());
+    if (!desktop && !sharedAgent) opened.push(() => page.close());
+    const isExternal = desktop !== null || sharedAgent !== null;
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
@@ -1483,7 +1513,10 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      sharedChrome: sharedAgent === null ? null : { close: sharedAgent.close },
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (!shouldUseSharedChrome && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -1527,20 +1560,18 @@ const make = Effect.gen(function* () {
       captureLock: Promise.resolve(),
       capturing: 0,
     };
-    if (!desktop)
+    if (!isExternal)
       cdp.on("Fetch.authRequired", (event) =>
         requestAuth(tab, event.requestId, event.authChallenge),
       );
-    // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
-    // The desktop's page is already a normal browser. A popup's first request
-    // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
-    if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
-    if (!desktop) await recordCopies(cdp);
+    // External browser tabs keep their own handling of HTTP auth and identity.
+    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !isExternal });
+    if (!isExternal) await contextsProvider.presentAsChrome(cdp, host);
+    if (!isExternal) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
     });
-    if (!desktop) {
+    if (!isExternal) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
     await applyRendering(tab, snapshot);
@@ -4286,6 +4317,17 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
+  yield* sharedChrome.onDisconnected.pipe(
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        for (const tab of tabs.values()) {
+          if (tab.sharedChrome) dropTab(tab, false, false, { closePage: false });
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
+
   yield* Effect.sync(closeIdleAgentTabs).pipe(
     Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
     Effect.forkScoped,

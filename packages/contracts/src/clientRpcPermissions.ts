@@ -38,6 +38,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpOAuthComplete]: AuthProvidersManageScope,
   [WS_METHODS.mcpOAuthDisconnect]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
+  [WS_METHODS.sharedChromeConnect]: AuthPreviewOperateScope,
+  [WS_METHODS.sharedChromeDisconnect]: AuthPreviewOperateScope,
+  [WS_METHODS.sharedChromeApproveOrigin]: AuthPreviewOperateScope,
+  [WS_METHODS.sharedChromeRevokeOrigin]: AuthPreviewOperateScope,
+  [WS_METHODS.sharedChromeResolveApproval]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   // Moves personal skills between the library and trash.
