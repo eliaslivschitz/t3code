@@ -14,7 +14,7 @@ import { parseSrt, srtTimeToSeconds } from "./edit/srt.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
-export const VIDEO_THREAD_PAGE_MARKER = "<!--t3-video-page:v1-->";
+const VIDEO_THREAD_PAGE_MARKER = "<!--t3-video-page:v1-->";
 const SIG_PREFIX = "<!--t3-video-sig:";
 const FRAME_COUNT = 4;
 const FRAME_WIDTH = 320;
