@@ -1,5 +1,6 @@
-import { RegistryContext } from "@effect/atom-react";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { connectionRoutes, routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { peerLinkMetadata, peerLinkRow } from "@t3tools/client-runtime/peer-link-presentation";
 import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
@@ -8,13 +9,18 @@ import { AppState, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { isEmbeddedTailscaleAvailable } from "../../lib/native/android-control";
+import { isTailscaleHostUrl, useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
+import { useRetryEnvironment } from "./useRetryEnvironment";
 
 export function LinkedEnvironmentsSection(props: {
   readonly environmentId: EnvironmentId;
@@ -69,6 +75,7 @@ export function LinkedEnvironmentsSection(props: {
           links.data.links.map((link) => (
             <LinkedEnvironmentRow
               key={link.environmentId}
+              viaEnvironmentId={environmentId}
               link={link}
               nowMs={nowMs}
               checking={links.isPending}
@@ -83,6 +90,7 @@ export function LinkedEnvironmentsSection(props: {
 
 function LinkedEnvironmentRow(props: {
   readonly link: PeerLinkSummary;
+  readonly viaEnvironmentId: EnvironmentId;
   readonly nowMs: number;
   readonly checking: boolean;
 }) {
@@ -154,8 +162,64 @@ function LinkedEnvironmentRow(props: {
               </View>
             ))}
           </View>
+          {isEmbeddedTailscaleAvailable() &&
+          link.access === "full-access" &&
+          link.status !== "expired" &&
+          link.urls.some(isTailscaleHostUrl) ? (
+            <ConnectHost link={link} viaEnvironmentId={props.viaEnvironmentId} />
+          ) : null}
         </View>
       ) : null}
+    </View>
+  );
+}
+
+function ConnectHost(props: {
+  readonly link: PeerLinkSummary;
+  readonly viaEnvironmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { label, environmentId } = props.link;
+  const direct = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const retry = useRetryEnvironment();
+  const { connect, state } = useConnectLinkedEnvironment({
+    label,
+    environmentId,
+    viaEnvironmentId: props.viaEnvironmentId,
+  });
+  const saved = direct
+    ? connectionRoutes(direct.entry).some((route) =>
+        isTailscaleHostUrl(routeHttpBaseUrl(route) ?? ""),
+      )
+    : false;
+  const connected = saved && direct?.connection.phase === "connected";
+  const onPress = async () => {
+    if (saved) {
+      await retry(environmentId);
+      return;
+    }
+    const outcome = await connect();
+    if (outcome.type === "manual" && navigation.isFocused()) {
+      navigation.navigate("ConnectionsNew", { linked: environmentId });
+    }
+  };
+  return (
+    <View className="gap-2">
+      {state.phase === "unreachable" && !connected ? (
+        <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
+          {gt`Check that Tailscale is connected on this device and the host is online.`}
+        </Text>
+      ) : null}
+      <Button
+        tone="secondary"
+        label={connected ? gt`Connected` : saved ? gt`Reconnect` : gt`Connect directly`}
+        disabled={connected}
+        loading={
+          state.phase === "connecting" || (saved && direct?.connection.phase === "connecting")
+        }
+        onPress={() => void onPress()}
+      />
     </View>
   );
 }

@@ -14,6 +14,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
+import { TailscaleSection } from "../connection/TailscaleSection";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
@@ -210,6 +211,7 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        <TailscaleSection />
         {linkHosts.map((host) => (
           <LinkedEnvironmentsSection
             key={host.environmentId}

@@ -410,6 +410,7 @@
     " 没有任何服务在监听。请在那里启动服务器，然后再试一次。"
   ],
   "0785d19a6f4077ec": "橙色",
+  "078c8d7e8ad768ca": "直接连接",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "添加评论",
   "07b1dbe65df6a1c6": "Hidden by default",
@@ -1995,6 +1996,7 @@
     " 上，因此此处的请求使用你自己的 GitHub 登录及其较低的速率限制。"
   ],
   "24894c6827082fb9": "删除分支",
+  "248a3cdca46cadd8": "请确认此设备已连接到 Tailscale，并且主机在线。",
   "248c22f54b1a8665": "已达到用量上限。正在等待重试。",
   "24acaf6376f08666": [["theme"], " 主题"],
   "24ad1bebc3d6d26c": [
@@ -4158,6 +4160,7 @@
   "4a0fe16bbac8d9cf": "添加表情回应",
   "4a1a244bbe7dfc07": "Enter a workflow name.",
   "4a2528bddfc4b083": "请求失败。",
+  "4a4c99e046cb8e57": "在“环境”中检查 Tailscale",
   "4a5012f148aa9326": [
     [
       "status",
@@ -4767,6 +4770,7 @@
   "547f96861c267f10": "已读取文件",
   "5489739014bd2a51": ["实时活动更新需要 ", ["product"], "，以便中继将更新推送到此设备。"],
   "5494c0c76b288c83": ["Move to ", ["line"]],
+  "54a6c52993e13957": "忘记此网络",
   "54a91ff60df73f67": "运行环境",
   "54aa046892677e0e": "重试",
   "54b1dcb4f1e09e57": "正在加载 PDF...",
@@ -5203,6 +5207,7 @@
   "5ec2998fb2e355f4": "正在加载模型…",
   "5ec39810fe974f5c": ["T3 Connect 无法访问 ", ["host"], " 的隧道"],
   "5ed05240027442f0": "Health",
+  "5ed5627f52228a7b": "请为此网络启用 MagicDNS。",
   "5ed58f4bd714f5b2": "无法将任务保存到发件箱。",
   "5ede12d8455e7071": "更早的工作",
   "5ef0f0c490befdec": ["已拒绝 · ", ["label"]],
@@ -5620,6 +5625,7 @@
   "660cc8dae49b790d": "无法发送排队消息",
   "660d4592c4e9501d": "提供方没有记录这次调用启动了哪些子智能体。",
   "66141d575a18fae5": "麦克风",
+  "661685feb6e40026": "无法连接到 Tailscale，请重试。",
   "66185fb44d236449": "追踪 ID",
   "6622ca7bd0bfb109": "拒绝",
   "6627e1328ef432e2": "读取、写入和接收共享存储及下载目录中的文件",
@@ -7091,6 +7097,7 @@
   "7d4220a3e433711a": "Delete take",
   "7d57a302bcf7ca5d": "正在切换…",
   "7d58eea9b7b3617b": "无法同步环境数据。",
+  "7d6d1c74ce674d4f": "要忘记此网络吗？",
   "7d74a624fd65f8a2": "长按以复制。",
   "7d81dfc4935197f7": "关注更改",
   "7d822069545a9d88": ["此客户端比 ", ["environment"], " 上的服务器版本旧，其用量未计入总计。"],
@@ -8634,6 +8641,7 @@
   "9549028c19657d3b": "工作流",
   "956651298f452ba0": "你的消息会等待，并在当前轮次结束后运行。",
   "95690dfe04bff138": ["中继发生了内部错误（", ["reason"], "）。"],
+  "956ffcd007e32735": "在 Tailscale 中批准此设备，然后刷新。",
   "9570b80e9d58c1e2": [
     [
       "status",
@@ -9078,6 +9086,7 @@
     " · standby ",
     ["standbyBucket"]
   ],
+  "9ac58044a236f8f1": ["Tailscale、", ["detail"], "、", ["label"]],
   "9ad4ea96efcc1db8": [["name"], " is reserved for T3 Code."],
   "9ade536105186bfc": "此环境的服务器尚不支持置顶。请更新服务器后再使用“置顶”。",
   "9aea90dd2673afd1": "调整命令输出高度",
@@ -10462,6 +10471,7 @@
   "b18de8ccd6aeb49f": ["正在审查 ", ["sha"]],
   "b194c0c461e28712": ["已向 OpenAI 发送反馈。会话 ID：`", ["feedbackId"], "`"],
   "b1aa1415f4b1aef4": "读取待回答的问题",
+  "b1ac604757842866": "你需要在此设备上重新登录 Tailscale。",
   "b1af34ecfb358375": [["description"], " 不是有效的 JSON。"],
   "b1b6544a2908aef6": "问题",
   "b1b8ae88be7ecccd": [
@@ -12443,6 +12453,7 @@
   "d678714ed0f68e3a": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.",
   "d68199399de71451": "列出定时任务",
   "d68415f421614d0b": ["无法关联：", ["failure"]],
+  "d68b2b719ff69189": "请使用拥有这些 T3 Host 的账号完成登录。",
   "d69220a359d235f6": "显示图表",
   "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"],
   "d6b473a058bd2034": [
@@ -13176,6 +13187,7 @@
   "e08b80d1dd34d864": "无法加载引用。",
   "e0aa6fd386bfdbbc": "每次运行新建会话",
   "e0ab8426cc7201cd": "connection traces",
+  "e0adcc01e868a109": "只有连接到你的 T3 Host 时才会使用此网络。",
   "e0b74d6b4e32d3af": "重置会话筛选",
   "e0cd8da1b19a11bb": "Not yet",
   "e0d627d5f5e4c477": "Which project owns which kind of work",
@@ -13583,6 +13595,7 @@
   "e893a8622cbc024f": "概览",
   "e89422a28c0fd585": "共享内容已不在收件箱中。",
   "e899c19bd86a5f78": "无法创建用于无项目会话的文件夹。",
+  "e8a611151fb9bb4d": "打开下方已关联的 T3 Host，选择“直接连接”。",
   "e8b67a7f01a305ae": "Tried to update the thread page",
   "e8ca66826fa1869f": "显示已更改的文件",
   "e8d975809032103b": "Gemini Live 已断开连接。请检查麦克风权限和服务器上的 GEMINI_API_KEY。",
@@ -14822,6 +14835,7 @@
   ],
   "fdf05ae83a79abfe": "此环境已不再保存。",
   "fe07417ad744e88c": "Agent access",
+  "fe2704928c9f0189": "忘记",
   "fe315230bfb476ef": "转写模型",
   "fe32a4f151db99a4": "此讨论已不可用。",
   "fe37795066feca8e": "还没有工作流运行",

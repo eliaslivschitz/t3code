@@ -54,6 +54,11 @@ it.each([
   expect(generated.match(/override fun attachBaseContext/g)).toHaveLength(1);
   expect(generated).not.toContain("externalMediaDirs");
   expect(generated).not.toContain("PlusUpdateArchive.install");
+  const tailnet = " { com.t3tools.t3code.plus.control.Tailnet.configure(this, it) }";
+  expect(generated.includes(tailnet)).toBe(variant === "plus");
+  if (variant === "plus") {
+    expect(await apply(generated.replace(tailnet, ""))).toBe(generated);
+  }
   expect(await apply(generated)).toBe(generated);
   expect(await apply(template)).toBe(generated);
 });

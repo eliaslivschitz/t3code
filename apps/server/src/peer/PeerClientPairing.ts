@@ -1,5 +1,6 @@
 import {
   type AuthEnvironmentScope,
+  AuthPeerPairingV1Scopes,
   type AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentHttpApi,
@@ -128,7 +129,8 @@ const makeIssuer = Effect.gen(function* () {
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
     // Never more than the client holds where it asked, nor more than a pairing code grants.
-    const scopes = AuthStandardClientScopes.filter((scope) => request.scopes.includes(scope));
+    const held = request.permissions ?? request.scopes;
+    const scopes = AuthStandardClientScopes.filter((scope) => held.includes(scope));
     if (scopes.length === 0) {
       return yield* new PeerClientPairingRefused({
         reason: "no_scopes",
@@ -241,7 +243,11 @@ const make = Effect.gen(function* () {
   });
 
   const request: PeerClientPairing["Service"]["request"] = (input, client) =>
-    ask(input, client.sessionId, (clientLabel) => ({ scopes: client.scopes, clientLabel }));
+    ask(input, client.sessionId, (clientLabel) => ({
+      scopes: AuthPeerPairingV1Scopes.filter((scope) => client.scopes.includes(scope)),
+      permissions: client.scopes,
+      clientLabel,
+    }));
 
   const requestForLink: PeerClientPairing["Service"]["requestForLink"] = (input, client) =>
     ask(input, client.sessionId, (clientLabel) => ({

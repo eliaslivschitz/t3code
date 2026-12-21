@@ -13,6 +13,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
+import { TailscaleSection } from "./TailscaleSection";
 import { usePeerLinkHosts } from "../../state/peerLinks";
 
 export function ConnectionsRouteScreen() {
@@ -120,6 +121,7 @@ export function ConnectionsRouteScreen() {
             </View>
           ) : null}
         </View>
+        <TailscaleSection />
         {linkHosts.map((host) => (
           <LinkedEnvironmentsSection
             key={host.environmentId}

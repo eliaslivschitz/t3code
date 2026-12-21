@@ -31,7 +31,20 @@ export interface AndroidControlStatusSummary {
   };
 }
 
+export type TailnetStatus =
+  | "off"
+  | "paused"
+  | "connecting"
+  | "login"
+  | "approval"
+  | "connected"
+  | "dns"
+  | "unavailable";
+
+export type TailnetAction = "status" | "connect" | "disconnect" | "forget";
+
 interface NativeT3PlusAndroidControl {
+  tailnet?(action: TailnetAction): Promise<TailnetStatus>;
   getStatus(): Promise<string>;
   importExpoUpdate?(
     target: "plus" | "lite",
@@ -162,6 +175,14 @@ function getNativeModule(): NativeT3PlusAndroidControl | null {
 
 export function isAndroidControlAvailable(): boolean {
   return getNativeModule() !== null;
+}
+
+export function isEmbeddedTailscaleAvailable(): boolean {
+  return typeof getNativeModule()?.tailnet === "function";
+}
+
+export async function updateTailnet(action: TailnetAction): Promise<TailnetStatus> {
+  return (await getNativeModule()?.tailnet?.(action)) ?? "unavailable";
 }
 
 export function isThreadSyncControlAvailable(): boolean {

@@ -15,6 +15,15 @@ module.exports = function withSignedUpdateStartup(config, install) {
     const call = `    ${install}`;
     const anchor = "  override fun onCreate() {";
     if (source.includes(call)) return mod;
+    const previous =
+      '    com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")';
+    if (
+      call.startsWith(previous) &&
+      (source.includes(`${previous}\n`) || source.includes(`${previous}\r\n`))
+    ) {
+      mod.modResults.contents = source.replace(previous, call);
+      return mod;
+    }
     if (!source.includes(anchor) || source.includes("override fun attachBaseContext(")) {
       throw new Error("Cannot register the update interceptor before Android application startup");
     }

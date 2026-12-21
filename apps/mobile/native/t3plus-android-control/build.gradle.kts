@@ -14,6 +14,7 @@ fun intExtra(name: String, fallback: Int): Int =
 android {
     namespace = "com.t3tools.t3code.plus.control"
     compileSdk = intExtra("compileSdkVersion", 37)
+    ndkVersion = rootProject.extensions.extraProperties.properties["ndkVersion"]?.toString() ?: "27.1.12297006"
 
     defaultConfig {
         minSdk = intExtra("minSdkVersion", 29)
@@ -31,9 +32,37 @@ android {
         getByName("test").java.srcDir("../lite-update")
         getByName("main") {
             java.srcDir("../update-archive")
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/tailnet").get().asFile)
         }
     }
 }
+
+// The personal Plus APK targets arm64. Keep the toolchain and its outputs out of Lite.
+val buildTailnet by tasks.registering(Exec::class) {
+    val source = file("src/main/tailnet")
+    val library = layout.buildDirectory.file("generated/tailnet/arm64-v8a/libt3tailnet.so").get().asFile
+    val os = System.getProperty("os.name")
+    val host = when {
+        os.startsWith("Windows") -> "windows-x86_64"
+        os.startsWith("Mac") -> "darwin-x86_64"
+        else -> "linux-x86_64"
+    }
+    val compiler = "aarch64-linux-android29-clang" + if (host.startsWith("windows")) ".cmd" else ""
+    val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+    inputs.files(fileTree(source) { exclude("*_test.go") })
+    inputs.property("ndk", android.ndkVersion!!)
+    outputs.file(library)
+    workingDir(source)
+    environment("GOOS", "android")
+    environment("GOARCH", "arm64")
+    environment("CGO_ENABLED", "1")
+    environment("CC", ndk.resolve("toolchains/llvm/prebuilt/$host/bin/$compiler").absolutePath)
+    commandLine("go", "build", "-p=4", "-mod=readonly", "-trimpath", "-buildmode=c-shared",
+        "-tags=ts_omit_logtail,ts_omit_serve,ts_omit_webclient",
+        "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384", "-o", library.absolutePath, ".")
+}
+
+tasks.named("preBuild").configure { dependsOn(buildTailnet) }
 
 kotlin {
     compilerOptions {

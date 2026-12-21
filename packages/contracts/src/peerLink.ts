@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  ForwardCompatibleArray,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpThreadSendInput,
@@ -261,8 +267,10 @@ export type PeerLinkClientPairingResult = typeof PeerLinkClientPairingResult.Typ
 
 /** What a linking environment asks of the linked one, over the link, for one of its clients. */
 export const PeerLinkClientPairingRequest = Schema.Struct({
-  /** The client's scopes on the linking environment. The credential never carries more. */
+  /** The original peer protocol has a strict scope enum. */
   scopes: Schema.Array(AuthEnvironmentScope),
+  /** The client's full permissions when known, including a deliberate empty grant. */
+  permissions: Schema.optionalKey(ForwardCompatibleArray(AuthEnvironmentScope)),
   /** The client's name there, shown in Connections here. */
   clientLabel: TrimmedNonEmptyString,
   /**

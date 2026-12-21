@@ -4,12 +4,14 @@ import {
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
+import { isEmbeddedTailscaleAvailable } from "../lib/native/android-control";
 import { environmentPresentations } from "./presentation";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
@@ -54,14 +56,28 @@ export function useLinkedThreadReach(
 
 export type LinkedEnvironmentConnectState =
   | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string };
+  | { readonly phase: "unreachable"; readonly label: string; readonly tailnet: boolean };
+
+export function isTailscaleHostUrl(url: string) {
+  return /^https:\/\/t3host-[a-z0-9-]+\.[a-z0-9.-]+\.ts\.net(?::443)?\/?$/i.test(url);
+}
+
+function otherHostRoute(url: string) {
+  try {
+    return !isTailscaleHostUrl(url) && !isLocalLoopbackHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Connects this app to the environment `target` lives in. One step when the linking environment
  * can get a pairing for this app; otherwise the caller opens the add-environment screen, which
  * reads what was learned about the machine.
  */
-export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
+export function useConnectLinkedEnvironment(
+  target: Pick<LinkedThreadTarget, "viaEnvironmentId" | "environmentId" | "label">,
+) {
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
   const mayPair = useAtomValue(
     peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
@@ -73,6 +89,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const connect = async () => {
     setState({ phase: "connecting" });
+    let tailnet = false;
     const outcome = await connectLinkedEnvironment({
       label: target.label,
       requestPairing: async () => {
@@ -82,7 +99,15 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           environmentId: target.viaEnvironmentId,
           input: { environmentId: target.environmentId },
         });
-        return result._tag === "Success" ? result.value : null;
+        if (result._tag !== "Success") return null;
+        const pairing = result.value;
+        if (!isEmbeddedTailscaleAvailable()) return pairing;
+        // A host's USB forward belongs to the linking machine. Never redeem its code on this phone's loopback.
+        const direct = pairing.urls.filter(isTailscaleHostUrl);
+        tailnet = direct.length > 0;
+        return !tailnet
+          ? pairing
+          : { ...pairing, urls: [...direct, ...pairing.urls.filter(otherHostRoute)] };
       },
       reaches: async (host) => {
         const result = await reaches({ host, environmentId: target.environmentId });
@@ -98,7 +123,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
     });
     setState(
       outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
+        ? { phase: "unreachable", label: outcome.label, tailnet }
         : { phase: "idle" },
     );
     if (outcome.type === "manual") {

@@ -428,6 +428,7 @@
     ". Start the server there, then try again."
   ],
   "0785d19a6f4077ec": "Orange",
+  "078c8d7e8ad768ca": "Connect directly",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Add comment",
   "07b1dbe65df6a1c6": "Hidden by default",
@@ -2110,6 +2111,7 @@
     ", so requests here use your own GitHub login and its lower rate limit."
   ],
   "24894c6827082fb9": "Delete branch",
+  "248a3cdca46cadd8": "Check that Tailscale is connected on this device and the host is online.",
   "248c22f54b1a8665": "Usage limit reached. Waiting to retry.",
   "24acaf6376f08666": [["theme"], " theme"],
   "24ad1bebc3d6d26c": [
@@ -4408,6 +4410,7 @@
   "4a0fe16bbac8d9cf": "Add a reaction",
   "4a1a244bbe7dfc07": "Enter a workflow name.",
   "4a2528bddfc4b083": "The request failed.",
+  "4a4c99e046cb8e57": "Check Tailscale in Environments",
   "4a5012f148aa9326": [
     [
       "status",
@@ -5042,6 +5045,7 @@
     " so relay can deliver updates to this device."
   ],
   "5494c0c76b288c83": ["Move to ", ["line"]],
+  "54a6c52993e13957": "Forget this network",
   "54a91ff60df73f67": "Runs on",
   "54aa046892677e0e": "Try again",
   "54b1dcb4f1e09e57": "Loading PDF...",
@@ -5512,6 +5516,7 @@
   "5ec2998fb2e355f4": "Loading models…",
   "5ec39810fe974f5c": ["T3 Connect could not reach ", ["host"], "'s tunnel"],
   "5ed05240027442f0": "Health",
+  "5ed5627f52228a7b": "Enable MagicDNS for this network.",
   "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
   "5ede12d8455e7071": "Earlier work",
   "5ef0f0c490befdec": ["Declined · ", ["label"]],
@@ -5954,6 +5959,7 @@
   "660cc8dae49b790d": "Could not send queued message",
   "660d4592c4e9501d": "The provider has no record of which subagents this call started.",
   "66141d575a18fae5": "microphone",
+  "661685feb6e40026": "Could not connect to Tailscale. Try again.",
   "66185fb44d236449": "Trace ID",
   "6622ca7bd0bfb109": "Dismiss",
   "6627e1328ef432e2": "Read, write, and receive files in shared storage and Downloads",
@@ -7507,6 +7513,7 @@
   "7d4220a3e433711a": "Delete take",
   "7d57a302bcf7ca5d": "Switching…",
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
+  "7d6d1c74ce674d4f": "Forget this network?",
   "7d74a624fd65f8a2": "Long press to copy.",
   "7d81dfc4935197f7": "Watch for changes",
   "7d822069545a9d88": [
@@ -9176,6 +9183,7 @@
   "9549028c19657d3b": "Workflow",
   "956651298f452ba0": "Your message waits and runs after the current turn finishes.",
   "95690dfe04bff138": ["Relay encountered an internal error (", ["reason"], ")."],
+  "956ffcd007e32735": "Approve this device in Tailscale, then refresh.",
   "9570b80e9d58c1e2": [
     [
       "status",
@@ -9647,6 +9655,7 @@
     " · standby ",
     ["standbyBucket"]
   ],
+  "9ac58044a236f8f1": ["Tailscale · ", ["detail"], " · ", ["label"]],
   "9ad4ea96efcc1db8": [["name"], " is reserved for T3 Code."],
   "9ade536105186bfc": "This environment's server does not support pinning yet. Update the server to use Pin.",
   "9aea90dd2673afd1": "Resize command output",
@@ -11096,6 +11105,7 @@
   "b18de8ccd6aeb49f": ["reviewing ", ["sha"]],
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "b1aa1415f4b1aef4": "Read pending questions",
+  "b1ac604757842866": "You will need to sign in to Tailscale again on this device.",
   "b1af34ecfb358375": [["description"], " is not valid JSON."],
   "b1b6544a2908aef6": "Issues",
   "b1b8ae88be7ecccd": [
@@ -13197,6 +13207,7 @@
   "d678714ed0f68e3a": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.",
   "d68199399de71451": "List scheduled tasks",
   "d68415f421614d0b": ["Could not link: ", ["failure"]],
+  "d68b2b719ff69189": "Finish signing in with the account that owns your T3 Hosts.",
   "d69220a359d235f6": "Show diagram",
   "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"],
   "d6b473a058bd2034": [
@@ -14018,6 +14029,7 @@
   "e08b80d1dd34d864": "Failed to load refs.",
   "e0aa6fd386bfdbbc": "New thread each run",
   "e0ab8426cc7201cd": "connection traces",
+  "e0adcc01e868a109": "Only connections to your T3 Hosts use this network.",
   "e0b74d6b4e32d3af": "Reset thread filters",
   "e0cd8da1b19a11bb": "Not yet",
   "e0d627d5f5e4c477": "Which project owns which kind of work",
@@ -14461,6 +14473,7 @@
   "e893a8622cbc024f": "overview",
   "e89422a28c0fd585": "The shared content is no longer in the inbox.",
   "e899c19bd86a5f78": "The folder for threads without a project could not be created.",
+  "e8a611151fb9bb4d": "Open a linked T3 Host below and choose Connect directly.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
   "e8ca66826fa1869f": "Show changed files",
   "e8d975809032103b": "Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.",
@@ -15767,6 +15780,7 @@
   ],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "fe07417ad744e88c": "Agent access",
+  "fe2704928c9f0189": "Forget",
   "fe315230bfb476ef": "Transcription models",
   "fe32a4f151db99a4": "This discussion is no longer available.",
   "fe37795066feca8e": "No workflow runs yet",

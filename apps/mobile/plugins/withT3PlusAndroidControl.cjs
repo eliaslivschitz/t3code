@@ -186,7 +186,7 @@ module.exports = function withT3PlusAndroidControl(config) {
 
   config = require("./withSignedUpdateStartup.cjs")(
     config,
-    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")',
+    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid") { com.t3tools.t3code.plus.control.Tailnet.configure(this, it) }',
   );
   return withT3PlusAndroidBuildPaths(config);
 };

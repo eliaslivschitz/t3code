@@ -1,4 +1,5 @@
 -keep class com.t3tools.t3code.plus.control.BbAndroidControlPackage { *; }
+-keep class com.t3tools.t3code.plus.control.Tailnet { native <methods>; }
 -keep class ai.onnxruntime.** { *; }
 -keepclassmembers class com.t3tools.t3code.plus.control.VoiceTimelineView$Engine {
     @android.webkit.JavascriptInterface <methods>;

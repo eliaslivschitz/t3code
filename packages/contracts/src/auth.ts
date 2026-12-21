@@ -162,10 +162,9 @@ export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean
   );
 }
 
-// Shell and full-access agent scopes already confer access and relay authority.
-export const AuthStandardClientScopes = [
-  AuthWhatsAppReadScope,
-  AuthWhatsAppSendScope,
+// Older peers reject a pairing request containing even one unknown scope.
+// Keep the original wire set fixed and add new permissions to AuthStandardClientScopes.
+export const AuthPeerPairingV1Scopes = [
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -182,6 +181,13 @@ export const AuthStandardClientScopes = [
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthRelayWriteScope,
+] as const;
+
+// Shell and full-access agent scopes already confer access and relay authority.
+export const AuthStandardClientScopes = [
+  AuthWhatsAppReadScope,
+  AuthWhatsAppSendScope,
+  ...AuthPeerPairingV1Scopes,
 ] as const;
 
 export const AuthAdministrativeClientScopes = [

@@ -444,6 +444,7 @@
     ". Uruchom tam serwer, a następnie spróbuj ponownie."
   ],
   "0785d19a6f4077ec": "Pomarańczowy",
+  "078c8d7e8ad768ca": "Połącz bezpośrednio",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Dodaj komentarz",
   "07b1dbe65df6a1c6": "Hidden by default",
@@ -2197,6 +2198,7 @@
     ", więc żądania tutaj używają Twojego loginu GitHub i jego niższego limitu zapytań."
   ],
   "24894c6827082fb9": "Usuń gałąź",
+  "248a3cdca46cadd8": "Sprawdź, czy urządzenie jest połączone z Tailscale, a host jest online.",
   "248c22f54b1a8665": "Osiągnięto limit użycia. Oczekiwanie na ponowną próbę.",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "24ad1bebc3d6d26c": [
@@ -4656,6 +4658,7 @@
   "4a0fe16bbac8d9cf": "Dodaj reakcję",
   "4a1a244bbe7dfc07": "Enter a workflow name.",
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
+  "4a4c99e046cb8e57": "Sprawdź Tailscale w sekcji Środowiska",
   "4a5012f148aa9326": [
     [
       "status",
@@ -5319,6 +5322,7 @@
     ", aby relay mógł dostarczać aktualizacje na to urządzenie."
   ],
   "5494c0c76b288c83": ["Move to ", ["line"]],
+  "54a6c52993e13957": "Zapomnij tę sieć",
   "54a91ff60df73f67": "Uruchamia się",
   "54aa046892677e0e": "Spróbuj ponownie",
   "54b1dcb4f1e09e57": "Ładowanie PDF...",
@@ -5811,6 +5815,7 @@
   "5ec2998fb2e355f4": "Loading models…",
   "5ec39810fe974f5c": ["T3 Connect nie mógł połączyć się z tunelem ", ["host"]],
   "5ed05240027442f0": "Health",
+  "5ed5627f52228a7b": "Włącz MagicDNS dla tej sieci.",
   "5ed58f4bd714f5b2": "Nie udało się zapisać zadania do skrzynki nadawczej.",
   "5ede12d8455e7071": "Wcześniejsza praca",
   "5ef0f0c490befdec": ["Odrzucono · ", ["label"]],
@@ -6273,6 +6278,7 @@
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "660d4592c4e9501d": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "66141d575a18fae5": "mikrofon",
+  "661685feb6e40026": "Nie udało się połączyć z Tailscale. Spróbuj ponownie.",
   "66185fb44d236449": "Identyfikator trace'a",
   "6622ca7bd0bfb109": "Odrzuć",
   "6627e1328ef432e2": "Odczytuj, zapisuj i odbieraj pliki w pamięci współdzielonej i folderze Pobrane",
@@ -8019,6 +8025,7 @@
   "7d4220a3e433711a": "Delete take",
   "7d57a302bcf7ca5d": "Switching…",
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
+  "7d6d1c74ce674d4f": "Zapomnieć tę sieć?",
   "7d74a624fd65f8a2": "Przytrzymaj, aby skopiować.",
   "7d81dfc4935197f7": "Obserwuj zmiany",
   "7d822069545a9d88": [
@@ -9912,6 +9919,7 @@
   "9549028c19657d3b": "Workflow",
   "956651298f452ba0": "Twoja wiadomość czeka i zostanie uruchomiona po zakończeniu bieżącej tury.",
   "95690dfe04bff138": ["Relay napotkał błąd wewnętrzny (", ["reason"], ")."],
+  "956ffcd007e32735": "Zatwierdź to urządzenie w Tailscale, a następnie odśwież widok.",
   "9570b80e9d58c1e2": [
     [
       "status",
@@ -10399,6 +10407,7 @@
     " · standby ",
     ["standbyBucket"]
   ],
+  "9ac58044a236f8f1": ["Tailscale, ", ["detail"], ", ", ["label"]],
   "9ad4ea96efcc1db8": [["name"], " is reserved for T3 Code."],
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby używać funkcji Przypnij.",
   "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
@@ -11980,6 +11989,7 @@
     "`"
   ],
   "b1aa1415f4b1aef4": "Przeczytaj oczekujące pytania",
+  "b1ac604757842866": "Na tym urządzeniu trzeba będzie ponownie zalogować się do Tailscale.",
   "b1af34ecfb358375": [["description"], " nie jest prawidłowym formatem JSON."],
   "b1b6544a2908aef6": "Zgłoszenia",
   "b1b8ae88be7ecccd": [
@@ -14266,6 +14276,7 @@
   "d678714ed0f68e3a": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.",
   "d68199399de71451": "Wyświetl listę zaplanowanych zadań",
   "d68415f421614d0b": ["Nie udało się połączyć: ", ["failure"]],
+  "d68b2b719ff69189": "Dokończ logowanie na konto, do którego należą Twoje serwery T3 Host.",
   "d69220a359d235f6": "Pokaż diagram",
   "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"],
   "d6b473a058bd2034": [
@@ -15250,6 +15261,7 @@
   "e08b80d1dd34d864": "Nie udało się wczytać refów.",
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "e0ab8426cc7201cd": "connection traces",
+  "e0adcc01e868a109": "Tylko połączenia z Twoimi serwerami T3 Host korzystają z tej sieci.",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
   "e0cd8da1b19a11bb": "Not yet",
   "e0d627d5f5e4c477": "Which project owns which kind of work",
@@ -15719,6 +15731,7 @@
   "e893a8622cbc024f": "przegląd",
   "e89422a28c0fd585": "Udostępniona treść nie znajduje się już w skrzynce odbiorczej.",
   "e899c19bd86a5f78": "Nie udało się utworzyć folderu dla wątków bez projektu.",
+  "e8a611151fb9bb4d": "Otwórz poniżej połączony T3 Host i wybierz „Połącz bezpośrednio”.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
   "e8ca66826fa1869f": "Pokaż zmienione pliki",
   "e8d975809032103b": "Rozłączono z Gemini Live. Sprawdź dostęp do mikrofonu oraz GEMINI_API_KEY na serwerze.",
@@ -17107,6 +17120,7 @@
   ],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "fe07417ad744e88c": "Agent access",
+  "fe2704928c9f0189": "Zapomnij",
   "fe315230bfb476ef": "Modele transkrypcji",
   "fe32a4f151db99a4": "Ta dyskusja nie jest już dostępna.",
   "fe37795066feca8e": "Brak uruchomień workflow",

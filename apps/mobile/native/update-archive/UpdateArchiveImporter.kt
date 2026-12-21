@@ -33,7 +33,7 @@ object UpdateArchiveImporter {
     }
 
     @Synchronized
-    fun install(context: Context, host: String) {
+    fun install(context: Context, host: String, configure: (OkHttpClient.Builder) -> Unit = {}) {
         if (::staging.isInitialized) return
         originHost = host
         staging = ArchiveStaging(File(context.noBackupFilesDir, "updates"))
@@ -45,7 +45,7 @@ object UpdateArchiveImporter {
                     .onFailure { Log.w("T3Updates", "Could not clean interrupted import", it) }
             }
         }
-        SignedUpdateArchive.install(context, host) { staging.active }
+        SignedUpdateArchive.install(context, host, configure) { staging.active }
         // Expo's FileDownloader clones this singleton. Subsequent React factories must not replace it.
         com.facebook.react.modules.network.OkHttpClientProvider.getOkHttpClient()
     }

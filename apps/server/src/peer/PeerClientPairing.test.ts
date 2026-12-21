@@ -9,6 +9,7 @@ import {
   AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
+  AuthWhatsAppReadScope,
   type ExecutionEnvironmentDescriptor,
   ProviderInstanceId,
   ThreadId,
@@ -111,6 +112,7 @@ it.effect(
         yield* linkTo(a.links, b, "full-access");
         // Holds less than a pairing code grants, and one scope no pairing code grants.
         const held = [
+          AuthWhatsAppReadScope,
           AuthOrchestrationReadScope,
           AuthOrchestrationOperateScope,
           AuthAccessWriteScope,
@@ -135,6 +137,7 @@ it.effect(
         );
         expect(new Set(session.scope.split(" "))).toEqual(
           new Set([
+            AuthWhatsAppReadScope,
             AuthOrchestrationReadScope,
             AuthOrchestrationOperateScope,
             AuthAccessWriteScope,

@@ -436,6 +436,7 @@
     ". Démarre le serveur là-bas, puis réessaie."
   ],
   "0785d19a6f4077ec": "Orange",
+  "078c8d7e8ad768ca": "Connexion directe",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Ajouter un commentaire",
   "07b1dbe65df6a1c6": "Hidden by default",
@@ -2150,6 +2151,7 @@
     ", les requêtes utilisent donc ici votre propre identifiant GitHub et sa limite de débit plus basse."
   ],
   "24894c6827082fb9": "Supprimer la branche",
+  "248a3cdca46cadd8": "Vérifiez que cet appareil est connecté à Tailscale et que l’hôte est en ligne.",
   "248c22f54b1a8665": "Limite d’utilisation atteinte. En attente d’une nouvelle tentative.",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "24ad1bebc3d6d26c": [
@@ -4481,6 +4483,7 @@
   "4a0fe16bbac8d9cf": "Ajouter une réaction",
   "4a1a244bbe7dfc07": "Enter a workflow name.",
   "4a2528bddfc4b083": "La requête a échoué.",
+  "4a4c99e046cb8e57": "Vérifier Tailscale dans Environnements",
   "4a5012f148aa9326": [
     [
       "status",
@@ -5128,6 +5131,7 @@
     " pour que le relais puisse les envoyer sur cet appareil."
   ],
   "5494c0c76b288c83": ["Move to ", ["line"]],
+  "54a6c52993e13957": "Oublier ce réseau",
   "54a91ff60df73f67": "S’exécute sur",
   "54aa046892677e0e": "Réessayer",
   "54b1dcb4f1e09e57": "Chargement du PDF...",
@@ -5606,6 +5610,7 @@
   "5ec2998fb2e355f4": "Chargement des modèles…",
   "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
   "5ed05240027442f0": "Health",
+  "5ed5627f52228a7b": "Activez MagicDNS pour ce réseau.",
   "5ed58f4bd714f5b2": "La tâche n’a pas pu être enregistrée dans la boîte d’envoi.",
   "5ede12d8455e7071": "Travail antérieur",
   "5ef0f0c490befdec": ["Refusé · ", ["label"]],
@@ -6047,6 +6052,7 @@
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "660d4592c4e9501d": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
   "66141d575a18fae5": "microphone",
+  "661685feb6e40026": "Connexion à Tailscale impossible. Réessayez.",
   "66185fb44d236449": "ID de trace",
   "6622ca7bd0bfb109": "Refuser",
   "6627e1328ef432e2": "Lire, écrire et recevoir des fichiers dans le stockage partagé et Téléchargements",
@@ -7638,6 +7644,7 @@
   "7d4220a3e433711a": "Delete take",
   "7d57a302bcf7ca5d": "Changement…",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
+  "7d6d1c74ce674d4f": "Oublier ce réseau ?",
   "7d74a624fd65f8a2": "Appuyez longuement pour copier.",
   "7d81dfc4935197f7": "Surveiller les changements",
   "7d822069545a9d88": [
@@ -9328,6 +9335,7 @@
   "9549028c19657d3b": "Workflow",
   "956651298f452ba0": "Votre message attend et s’exécute une fois le tour actuel terminé.",
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
+  "956ffcd007e32735": "Approuvez cet appareil dans Tailscale, puis actualisez la page.",
   "9570b80e9d58c1e2": [
     [
       "status",
@@ -9799,6 +9807,7 @@
     " · standby ",
     ["standbyBucket"]
   ],
+  "9ac58044a236f8f1": ["Tailscale, ", ["detail"], ", ", ["label"]],
   "9ad4ea96efcc1db8": [["name"], " is reserved for T3 Code."],
   "9ade536105186bfc": "Le serveur de cet environnement ne permet pas encore l’épinglage. Mettez à jour le serveur pour utiliser Épingler.",
   "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
@@ -11274,6 +11283,7 @@
   "b18de8ccd6aeb49f": ["revue de ", ["sha"]],
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "b1aa1415f4b1aef4": "Lire les questions en attente",
+  "b1ac604757842866": "Vous devrez vous reconnecter à Tailscale sur cet appareil.",
   "b1af34ecfb358375": [["description"], " n’est pas un JSON valide."],
   "b1b6544a2908aef6": "Tickets",
   "b1b8ae88be7ecccd": [
@@ -13407,6 +13417,7 @@
   "d678714ed0f68e3a": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.",
   "d68199399de71451": "Lister les tâches planifiées",
   "d68415f421614d0b": ["Association impossible : ", ["failure"]],
+  "d68b2b719ff69189": "Terminez la connexion avec le compte auquel appartiennent vos T3 Hosts.",
   "d69220a359d235f6": "Afficher le diagramme",
   "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"],
   "d6b473a058bd2034": [
@@ -14251,6 +14262,7 @@
   "e08b80d1dd34d864": "Échec du chargement des refs.",
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "e0ab8426cc7201cd": "connection traces",
+  "e0adcc01e868a109": "Seules les connexions à vos T3 Hosts utilisent ce réseau.",
   "e0b74d6b4e32d3af": "Réinitialiser les filtres de fils",
   "e0cd8da1b19a11bb": "Not yet",
   "e0d627d5f5e4c477": "Which project owns which kind of work",
@@ -14712,6 +14724,7 @@
   "e893a8622cbc024f": "vue d’ensemble",
   "e89422a28c0fd585": "Le contenu partagé n’est plus dans la boîte de réception.",
   "e899c19bd86a5f78": "Le dossier des fils sans projet n’a pas pu être créé.",
+  "e8a611151fb9bb4d": "Ouvrez un T3 Host lié ci-dessous et choisissez « Connexion directe ».",
   "e8b67a7f01a305ae": "Tried to update the thread page",
   "e8ca66826fa1869f": "Afficher les fichiers modifiés",
   "e8d975809032103b": "Gemini Live déconnecté. Vérifiez l’accès au microphone et GEMINI_API_KEY sur le serveur.",
@@ -16048,6 +16061,7 @@
   ],
   "fdf05ae83a79abfe": "Cet environnement n’est plus enregistré.",
   "fe07417ad744e88c": "Agent access",
+  "fe2704928c9f0189": "Oublier",
   "fe315230bfb476ef": "Modèles de transcription",
   "fe32a4f151db99a4": "Cette discussion n’est plus disponible.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",

@@ -680,12 +680,20 @@ export function LinkedThreadView(props: {
                   <Text className="font-t3-medium text-sm text-danger-foreground">
                     {gt`${{ label: connectState.label }} is not reachable from this device`}
                   </Text>
-                  <Text className="text-sm text-danger-foreground">
-                    <T>
-                      Join a network it is on, such as its Tailscale network, and try again. You can
-                      keep reading here.
-                    </T>
-                  </Text>
+                  {connectState.tailnet ? (
+                    <Button
+                      tone="secondary"
+                      label={gt`Check Tailscale in Environments`}
+                      onPress={() => navigation.navigate("Connections")}
+                    />
+                  ) : (
+                    <Text className="text-sm text-danger-foreground">
+                      <T>
+                        Join a network it is on, such as its Tailscale network, and try again. You
+                        can keep reading here.
+                      </T>
+                    </Text>
+                  )}
                 </View>
               ) : null
             }

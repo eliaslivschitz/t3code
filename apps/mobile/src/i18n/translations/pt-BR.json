@@ -435,6 +435,7 @@
     ". Inicie o servidor lá e tente novamente."
   ],
   "0785d19a6f4077ec": "Laranja",
+  "078c8d7e8ad768ca": "Conectar diretamente",
   "0792ea3e02ee61fe": "Flexible rules",
   "07a774f89818bc8f": "Adicionar comentário",
   "07b1dbe65df6a1c6": "Hidden by default",
@@ -2139,6 +2140,7 @@
     ", então as requisições aqui usam seu próprio login do GitHub e o limite de requisições menor dele."
   ],
   "24894c6827082fb9": "Excluir branch",
+  "248a3cdca46cadd8": "Confira se o dispositivo está conectado ao Tailscale e se o host está online.",
   "248c22f54b1a8665": "Limite de uso atingido. Aguardando nova tentativa.",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "24ad1bebc3d6d26c": [
@@ -4466,6 +4468,7 @@
   "4a0fe16bbac8d9cf": "Adicionar uma reação",
   "4a1a244bbe7dfc07": "Enter a workflow name.",
   "4a2528bddfc4b083": "A solicitação falhou.",
+  "4a4c99e046cb8e57": "Verificar o Tailscale em Ambientes",
   "4a5012f148aa9326": [
     [
       "status",
@@ -5101,6 +5104,7 @@
     " para que o relay possa entregar atualizações a este dispositivo."
   ],
   "5494c0c76b288c83": ["Move to ", ["line"]],
+  "54a6c52993e13957": "Esquecer esta rede",
   "54a91ff60df73f67": "Executa em",
   "54aa046892677e0e": "Tentar novamente",
   "54b1dcb4f1e09e57": "Carregando PDF...",
@@ -5579,6 +5583,7 @@
   "5ec2998fb2e355f4": "Carregando modelos…",
   "5ec39810fe974f5c": ["O T3 Connect não conseguiu acessar o túnel de ", ["host"]],
   "5ed05240027442f0": "Health",
+  "5ed5627f52228a7b": "Ative o MagicDNS para esta rede.",
   "5ed58f4bd714f5b2": "Não foi possível salvar a tarefa na caixa de saída.",
   "5ede12d8455e7071": "Trabalho anterior",
   "5ef0f0c490befdec": ["Recusado · ", ["label"]],
@@ -6020,6 +6025,7 @@
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
   "660d4592c4e9501d": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
   "66141d575a18fae5": "microfone",
+  "661685feb6e40026": "Não foi possível conectar ao Tailscale. Tente novamente.",
   "66185fb44d236449": "ID de rastreamento",
   "6622ca7bd0bfb109": "Dispensar",
   "6627e1328ef432e2": "Ler, gravar e receber arquivos no armazenamento compartilhado e em Downloads",
@@ -7597,6 +7603,7 @@
   "7d4220a3e433711a": "Delete take",
   "7d57a302bcf7ca5d": "Trocando…",
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
+  "7d6d1c74ce674d4f": "Esquecer esta rede?",
   "7d74a624fd65f8a2": "Mantenha pressionado para copiar.",
   "7d81dfc4935197f7": "Acompanhar alterações",
   "7d822069545a9d88": [
@@ -9289,6 +9296,7 @@
   "9549028c19657d3b": "Workflow",
   "956651298f452ba0": "Sua mensagem aguarda e é executada depois que o turno atual termina.",
   "95690dfe04bff138": ["O relay encontrou um erro interno (", ["reason"], ")."],
+  "956ffcd007e32735": "Aprove este dispositivo no Tailscale e atualize a tela.",
   "9570b80e9d58c1e2": [
     [
       "status",
@@ -9760,6 +9768,7 @@
     " · standby ",
     ["standbyBucket"]
   ],
+  "9ac58044a236f8f1": ["Tailscale, ", ["detail"], ", ", ["label"]],
   "9ad4ea96efcc1db8": [["name"], " is reserved for T3 Code."],
   "9ade536105186bfc": "O servidor deste ambiente ainda não permite fixar threads. Atualize o servidor para usar Fixar.",
   "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
@@ -11227,6 +11236,7 @@
   "b18de8ccd6aeb49f": ["revisando ", ["sha"]],
   "b194c0c461e28712": ["Feedback enviado para a OpenAI.\n\nID da thread: `", ["feedbackId"], "`"],
   "b1aa1415f4b1aef4": "Ler perguntas pendentes",
+  "b1ac604757842866": "Você precisará entrar novamente no Tailscale neste dispositivo.",
   "b1af34ecfb358375": [["description"], " não é um JSON válido."],
   "b1b6544a2908aef6": "Issues",
   "b1b8ae88be7ecccd": [
@@ -13359,6 +13369,7 @@
   "d678714ed0f68e3a": "Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.",
   "d68199399de71451": "Listar as tarefas agendadas",
   "d68415f421614d0b": ["Não foi possível vincular: ", ["failure"]],
+  "d68b2b719ff69189": "Termine de entrar com a conta à qual seus T3 Hosts pertencem.",
   "d69220a359d235f6": "Mostrar diagrama",
   "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"],
   "d6b473a058bd2034": [
@@ -14195,6 +14206,7 @@
   "e08b80d1dd34d864": "Falha ao carregar as refs.",
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "e0ab8426cc7201cd": "connection traces",
+  "e0adcc01e868a109": "Somente as conexões com seus T3 Hosts usam esta rede.",
   "e0b74d6b4e32d3af": "Redefinir filtros de threads",
   "e0cd8da1b19a11bb": "Not yet",
   "e0d627d5f5e4c477": "Which project owns which kind of work",
@@ -14653,6 +14665,7 @@
   "e893a8622cbc024f": "visão geral",
   "e89422a28c0fd585": "O conteúdo compartilhado não está mais na caixa de entrada.",
   "e899c19bd86a5f78": "Não foi possível criar a pasta das threads sem projeto.",
+  "e8a611151fb9bb4d": "Abra um T3 Host vinculado abaixo e escolha Conectar diretamente.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
   "e8ca66826fa1869f": "Mostrar arquivos alterados",
   "e8d975809032103b": "Gemini Live desconectado. Verifique o acesso ao microfone e GEMINI_API_KEY no servidor.",
@@ -15980,6 +15993,7 @@
   ],
   "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
   "fe07417ad744e88c": "Agent access",
+  "fe2704928c9f0189": "Esquecer",
   "fe315230bfb476ef": "Modelos de transcrição",
   "fe32a4f151db99a4": "Esta discussão não está mais disponível.",
   "fe37795066feca8e": "Nenhuma execução de workflow ainda",
