@@ -1006,8 +1006,12 @@ export function resolveVariantUpdateKeyPath(variant: PersonalAndroidVariant): st
       ? process.env.T3CODE_LITE_UPDATE_KEY?.trim()
       : process.env.T3CODE_PLUS_UPDATE_KEY?.trim();
   if (envKey) return envKey;
-  const subdir = variant === "lite" ? "t3code-lite" : "t3code-plus";
-  return `${NodeOS.homedir()}/.t3/signing/${subdir}/expo-updates/private-key.pem`;
+  // The Plus key was minted with the expo-updates keys/ layout; Lite's sits flat.
+  const keyFile =
+    variant === "lite"
+      ? "t3code-lite/expo-updates/private-key.pem"
+      : "t3code-plus/expo-updates/keys/private-key.pem";
+  return `${NodeOS.homedir()}/.t3/signing/${keyFile}`;
 }
 
 export interface EscalationPayload {
