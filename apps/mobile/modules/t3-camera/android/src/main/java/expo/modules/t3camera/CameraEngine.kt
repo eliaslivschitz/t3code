@@ -83,6 +83,21 @@ object CameraEngine {
   private var audioChoice = "auto"
   private var audioRoutes = mutableListOf<String>()
 
+  private var aiVision: CameraAiVision? = null
+  private var aiLive: CameraAiLive? = null
+  private var aiSidecar: CameraAiSidecarStore? = null
+  @Volatile private var aiEffect: CameraAiEffect = CameraAiEffect.NONE
+  @Volatile private var aiEffectStrength: Float = 0.8f
+  @Volatile private var aiNightDenoise: Float = 0.5f
+  @Volatile private var aiMaskFeather: Float = 0.5f
+  @Volatile private var aiBlurRadius: Float = 0.65f
+  @Volatile private var aiInvertMask: Boolean = false
+  @Volatile private var aiVisionIntervalMs: Long = 100L
+  @Volatile private var aiAutoNight: Boolean = false
+  @Volatile private var aiVisionModelId: String? = null
+  @Volatile private var aiSidecarEnabled: Boolean = true
+  @Volatile private var aiLatestObservation: Map<String, Any?>? = null
+
   private class Recording(
     val take: TakeStore.OpenTake,
     val writer: TakeWriter,
@@ -104,6 +119,7 @@ object CameraEngine {
     manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     store = TakeStore(context)
     store.recover()
+    aiSidecar = CameraAiSidecarStore(context)
     initialized = true
   }
 
@@ -129,6 +145,13 @@ object CameraEngine {
   private fun ensureRenderer(): GlRenderer =
     renderer ?: GlRenderer { onFrameDrawn(it) }.also { created ->
       renderer = created
+      created.effect = aiEffect
+      created.effectStrength = aiEffectStrength
+      created.nightDenoise = aiNightDenoise
+      created.maskFeather = aiMaskFeather
+      created.blurRadius = aiBlurRadius
+      created.invertMask = aiInvertMask
+      syncFrameTap(created)
       previewTarget?.let { target ->
         created.displayRotationDegrees = target.rotation
         // A surface that died before adoption is dropped; its view attaches again when recreated.
@@ -136,6 +159,216 @@ object CameraEngine {
           .onFailure { previewTarget = null }
       }
     }
+
+  private fun ensureAiVision(): CameraAiVision =
+    aiVision ?: CameraAiVision(
+      context = context,
+      onMask = { data, w, h -> renderer?.uploadMask(data, w, h) },
+      onObservation = { obs -> handleAiObservation(obs) },
+    ).also { aiVision = it }
+
+  private fun ensureAiLive(): CameraAiLive =
+    aiLive ?: CameraAiLive(
+      context = context,
+      captureFrame = { renderer?.captureStill(512) },
+      onState = { state -> emit("onAiLiveState", state) },
+      onObservation = { obs -> handleAiObservation(obs) },
+    ).also { aiLive = it }
+
+  private fun handleAiObservation(observation: Map<String, Any?>) {
+    aiLatestObservation = observation
+    if (aiAutoNight && aiEffect == CameraAiEffect.NONE && observation["lowLight"] == true) {
+      setAiEffect("night", aiEffectStrength)
+    }
+    if (aiSidecarEnabled && isRecording) {
+      aiSidecar?.record(observation)
+    }
+    emit("onAiObservation", observation)
+  }
+
+  private fun syncFrameTap(target: GlRenderer? = renderer) {
+    val vision = aiVision
+    val active = vision?.activeModelId != null
+    if (target == null) return
+    if (!active) {
+      target.setFrameTap(0, 0, 0, null)
+      return
+    }
+    target.setFrameTap(
+      width = vision.targetInputWidth.coerceIn(128, 384),
+      height = vision.targetInputHeight.coerceIn(128, 384),
+      intervalMs = aiVisionIntervalMs.coerceIn(50L, 500L),
+    ) { rgba, w, h, _ -> vision.submitFrame(rgba, w, h) }
+  }
+
+  fun setAiEffect(wire: String, strength: Float): Map<String, Any?> {
+    aiEffect = CameraAiEffect.fromWire(wire)
+    aiEffectStrength = strength.coerceIn(0f, 1f)
+    renderer?.let {
+      it.effect = aiEffect
+      it.effectStrength = aiEffectStrength
+      if (!aiEffect.needsMask) it.clearMask()
+    }
+    return aiState()
+  }
+
+  fun setAiEffectOptions(
+    nightDenoise: Float,
+    maskFeather: Float,
+    blurRadius: Float,
+    invertMask: Boolean,
+    autoNight: Boolean,
+    visionIntervalMs: Long,
+  ): Map<String, Any?> {
+    aiNightDenoise = nightDenoise.coerceIn(0f, 1f)
+    aiMaskFeather = maskFeather.coerceIn(0f, 1f)
+    aiBlurRadius = blurRadius.coerceIn(0f, 1f)
+    aiInvertMask = invertMask
+    aiAutoNight = autoNight
+    aiVisionIntervalMs = visionIntervalMs.coerceIn(50L, 500L)
+    renderer?.let {
+      it.nightDenoise = aiNightDenoise
+      it.maskFeather = aiMaskFeather
+      it.blurRadius = aiBlurRadius
+      it.invertMask = aiInvertMask
+    }
+    syncFrameTap()
+    return aiState()
+  }
+
+  fun setAiVisionModel(modelId: String?): Map<String, Any?> {
+    val vision = ensureAiVision()
+    val ok = vision.load(modelId)
+    aiVisionModelId = if (ok) modelId else null
+    if (!ok || modelId == null) renderer?.clearMask()
+    syncFrameTap()
+    return aiState()
+  }
+
+  fun setAiLiveMode(wire: String) {
+    ensureAiLive().setMode(CameraAiLiveMode.fromWire(wire))
+  }
+
+  fun setAiSpeakReplies(enabled: Boolean) {
+    val live = ensureAiLive()
+    live.updateSettings(
+      live.settings.copy(
+        outputMode = if (enabled) CameraAiOutputMode.BOTH else CameraAiOutputMode.BUBBLE,
+      ),
+    )
+  }
+
+  fun setAiLiveSettings(
+    outputMode: String,
+    language: String,
+    customPrompt: String,
+    maxOutputTokens: Int,
+    scoutIntervalMs: Long,
+    keepMemory: Boolean,
+    fastVlmBackend: String,
+    gemmaBackend: String,
+  ): Map<String, Any?> {
+    val live = ensureAiLive()
+    live.updateSettings(
+      CameraAiLiveSettings(
+        outputMode = CameraAiOutputMode.fromWire(outputMode),
+        language = language,
+        customPrompt = customPrompt.take(500),
+        maxOutputTokens = maxOutputTokens.coerceIn(32, 512),
+        scoutIntervalMs = scoutIntervalMs.coerceIn(1_500L, 15_000L),
+        keepMemory = keepMemory,
+        fastVlmBackend = if (fastVlmBackend in setOf("npu", "gpu", "cpu")) fastVlmBackend else "npu",
+        gemmaBackend = if (gemmaBackend in setOf("gpu", "cpu")) gemmaBackend else "gpu",
+      ),
+    )
+    return aiState()
+  }
+
+  fun resetAiLiveConversation() {
+    aiLive?.resetConversation()
+  }
+
+  fun stopAiLiveListening() {
+    aiLive?.stopListening()
+  }
+
+  fun setAiSidecarEnabled(enabled: Boolean) {
+    aiSidecarEnabled = enabled
+  }
+
+  fun askAiLive(prompt: String?, audioSeconds: Int) {
+    // Avoid fighting CameraEngine's active AudioRecord during video recording.
+    val safeAudio = if (isRecording) 0 else audioSeconds
+    ensureAiLive().ask(prompt, safeAudio)
+  }
+
+  fun captureAiStill(): Map<String, Any?> {
+    val bitmap = renderer?.captureStill(1024) ?: error("Camera preview is not ready.")
+    val dir = java.io.File(context.cacheDir, "camera-ai/stills").apply { mkdirs() }
+    val file = java.io.File(dir, "still-${System.currentTimeMillis()}.jpg")
+    java.io.FileOutputStream(file).use { out ->
+      bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+    }
+    val w = bitmap.width
+    val h = bitmap.height
+    bitmap.recycle()
+    return mapOf(
+      "uri" to android.net.Uri.fromFile(file).toString(),
+      "width" to w,
+      "height" to h,
+    )
+  }
+
+  fun upscaleAiStill(): Map<String, Any?> {
+    val raw = renderer?.captureStill(512) ?: error("Camera preview is not ready.")
+    val upscaled = try {
+      CameraAiVision.upscaleStill(context, raw)
+    } finally {
+      raw.recycle()
+    }
+    val dir = java.io.File(context.cacheDir, "camera-ai/upscaled").apply { mkdirs() }
+    val file = java.io.File(dir, "esrgan-${System.currentTimeMillis()}.png")
+    java.io.FileOutputStream(file).use { out ->
+      upscaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+    }
+    val w = upscaled.width
+    val h = upscaled.height
+    upscaled.recycle()
+    return mapOf(
+      "uri" to android.net.Uri.fromFile(file).toString(),
+      "width" to w,
+      "height" to h,
+    )
+  }
+
+  fun readTakeAiSidecar(takeId: String): String? = aiSidecar?.read(takeId)
+
+  fun aiState(): Map<String, Any?> {
+    val liveSettings = aiLive?.settings ?: CameraAiLiveSettings()
+    return mapOf(
+      "effect" to aiEffect.wire,
+      "strength" to aiEffectStrength.toDouble(),
+      "nightDenoise" to aiNightDenoise.toDouble(),
+      "maskFeather" to aiMaskFeather.toDouble(),
+      "blurRadius" to aiBlurRadius.toDouble(),
+      "invertMask" to aiInvertMask,
+      "autoNight" to aiAutoNight,
+      "visionIntervalMs" to aiVisionIntervalMs.toDouble(),
+      "visionModel" to aiVisionModelId,
+      "visionBackend" to (aiVision?.activeBackend ?: "off"),
+      "visionLatencyMs" to (aiVision?.lastLatencyMs ?: 0L).toDouble(),
+      "luma" to (aiVision?.lastLuma ?: 0.5f).toDouble(),
+      "faces" to (aiVision?.lastFaceCount ?: 0),
+      "liveMode" to (aiLive?.mode?.wire ?: "off"),
+      "liveState" to (aiLive?.stateLabel ?: "idle"),
+      "outputMode" to liveSettings.outputMode.wire,
+      "speakReplies" to liveSettings.outputMode.speakAloud,
+      "language" to liveSettings.language,
+      "keepMemory" to liveSettings.keepMemory,
+      "sidecarEnabled" to aiSidecarEnabled,
+      "latestText" to (aiLatestObservation?.get("text") as? String ?: ""),
+    )
+  }
 
   @Synchronized
   fun attachPreview(surface: Surface, width: Int, height: Int, displayRotation: Int) {
@@ -481,6 +714,14 @@ object CameraEngine {
       .apply { acquire(4 * 60 * 60 * 1000L) }
     recording = Recording(take, writer, checkNotNull(video), SystemClock.elapsedRealtime(), wakeLock)
     CameraRecordingService.start(context)
+    if (aiSidecarEnabled) {
+      aiSidecar?.begin(
+        take.json.optString("takeId"),
+        aiEffect.wire,
+        aiVisionModelId,
+        aiLive?.mode?.wire ?: "off",
+      )
+    }
     return jsonToMap(take.json)
   }
 
@@ -501,6 +742,9 @@ object CameraEngine {
     } finally {
       runCatching { current.writer.close() }
       store.finish(current.take, current.writer.durationUs / 1_000, renderer?.droppedFrames ?: 0, audioRoutes)
+      if (aiSidecarEnabled) {
+        aiSidecar?.finish(current.take.json.optString("takeId"))
+      }
       if (current.wakeLock.isHeld) current.wakeLock.release()
       CameraRecordingService.stop(context)
     }
@@ -616,6 +860,11 @@ object CameraEngine {
     audio = null
     orientationListener?.disable()
     orientationListener = null
+    aiVision?.close()
+    aiVision = null
+    aiVisionModelId = null
+    aiLive?.close()
+    aiLive = null
     releaseRenderer()
   }
 

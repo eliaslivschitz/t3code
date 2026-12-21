@@ -21,5 +21,8 @@ dependencies {
   implementation 'androidx.media3:media3-muxer:1.9.1'
   implementation 'androidx.media3:media3-container:1.9.1'
   implementation 'io.tus.java.client:tus-java-client:0.5.1'
+  implementation 'com.google.ai.edge.litert:litert:2.5.0'
+  implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
+  implementation 'com.qualcomm.qti:qnn-runtime:2.53.0'
   testImplementation 'junit:junit:4.13.2'
 }

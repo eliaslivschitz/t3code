@@ -36,7 +36,15 @@ import {
   newTakeId,
   preferredMode,
 } from "./cameraFormat";
+import { CameraAiLabSheet } from "./CameraAiLabSheet";
+import {
+  DEFAULT_CAMERA_AI_SETTINGS,
+  loadCameraAiSettings,
+  saveCameraAiSettings,
+  type CameraAiSettings,
+} from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
+import { nativeImageGen } from "../image-gen/nativeImageGen";
 import {
   AudioMeter,
   CAMERA_COLORS,
@@ -52,6 +60,13 @@ import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./ca
 import {
   CameraPreview,
   nativeCamera,
+  type CameraAiEffect,
+  type CameraAiLiveMode,
+  type CameraAiLiveState,
+  type CameraAiModelInfo,
+  type CameraAiModelProgress,
+  type CameraAiObservation,
+  type CameraAiState,
   type CameraAudioInput,
   type CameraLens,
   type CameraMode,
@@ -109,7 +124,32 @@ export function CameraScreen() {
   const [mode, setMode] = useState<CameraMode | undefined>(lastMode);
   const [status, setStatus] = useState<CameraStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"none" | "settings">("none");
+  const [sheet, setSheet] = useState<"none" | "settings" | "ai">("none");
+  const [aiState, setAiState] = useState<CameraAiState>({
+    effect: "none",
+    strength: DEFAULT_CAMERA_AI_SETTINGS.strength,
+    visionModel: null,
+    visionBackend: "off",
+    visionLatencyMs: 0,
+    luma: 0.5,
+    faces: 0,
+    liveMode: "off",
+    liveState: "idle",
+    outputMode: DEFAULT_CAMERA_AI_SETTINGS.outputMode,
+    speakReplies: false,
+    sidecarEnabled: DEFAULT_CAMERA_AI_SETTINGS.sidecarEnabled,
+    latestText: "",
+  });
+  const [aiSettings, setAiSettings] = useState<CameraAiSettings>(DEFAULT_CAMERA_AI_SETTINGS);
+  const [aiModels, setAiModels] = useState<ReadonlyArray<CameraAiModelInfo>>([]);
+  const [aiProgress, setAiProgress] = useState<Record<string, CameraAiModelProgress>>({});
+  const [aiLiveState, setAiLiveState] = useState<CameraAiLiveState | null>(null);
+  const [aiObservation, setAiObservation] = useState<CameraAiObservation | null>(null);
+  const [bubbleHidden, setBubbleHidden] = useState(false);
+  const [stylizing, setStylizing] = useState(false);
+  const [upscaling, setUpscaling] = useState(false);
+  const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aiSettingsRef = useRef<CameraAiSettings>(DEFAULT_CAMERA_AI_SETTINGS);
   const [inputs, setInputs] = useState<ReadonlyArray<CameraAudioInput>>([]);
   const [audioChoice, setAudioChoice] = useState("auto");
   const [lastTake, setLastTake] = useState<LocalCameraTake | null>(null);
@@ -156,7 +196,78 @@ export function CameraScreen() {
         if (take.group) void refreshTakes();
         void uploadPendingTakes();
       }),
+      camera.addListener("onAiModelProgress", (progress) => {
+        setAiProgress((prev) => {
+          if (progress.phase === "done") {
+            const next = { ...prev };
+            delete next[progress.modelId];
+            return next;
+          }
+          return { ...prev, [progress.modelId]: progress };
+        });
+      }),
+      camera.addListener("onAiLiveState", (state) => {
+        setAiLiveState(state);
+        setAiState((prev) => ({
+          ...prev,
+          liveMode: state.mode,
+          liveState: state.state,
+          speakReplies: state.speakReplies,
+        }));
+      }),
+      camera.addListener("onAiObservation", (observation) => {
+        setAiObservation(observation);
+        setBubbleHidden(false);
+        if (bubbleTimerRef.current) {
+          clearTimeout(bubbleTimerRef.current);
+          bubbleTimerRef.current = null;
+        }
+        const holdSec = aiSettingsRef.current.bubbleHoldSec;
+        if (!observation.streaming && holdSec > 0) {
+          bubbleTimerRef.current = setTimeout(() => setBubbleHidden(true), holdSec * 1000);
+        }
+        setAiState((prev) => ({
+          ...prev,
+          visionBackend: observation.backend || prev.visionBackend,
+          visionLatencyMs: observation.latencyMs ?? prev.visionLatencyMs,
+          luma: observation.luma ?? prev.luma,
+          faces: observation.faces ?? prev.faces,
+          latestText: observation.text,
+        }));
+      }),
     ];
+    void loadCameraAiSettings().then((loaded) => {
+      if (cancelled) return;
+      aiSettingsRef.current = loaded;
+      setAiSettings(loaded);
+      camera.setAiSidecarEnabled(loaded.sidecarEnabled);
+      camera.setAiEffectOptions({
+        nightDenoise: loaded.nightDenoise,
+        maskFeather: loaded.maskFeather,
+        blurRadius: loaded.blurRadius,
+        invertMask: loaded.invertMask,
+        autoNight: loaded.autoNight,
+        visionIntervalMs: loaded.visionIntervalMs,
+      });
+      camera.setAiLiveSettings({
+        outputMode: loaded.outputMode,
+        language: loaded.language,
+        customPrompt: loaded.customPrompt,
+        maxOutputTokens: loaded.maxOutputTokens,
+        scoutIntervalMs: loaded.scoutIntervalMs,
+        keepMemory: loaded.keepMemory,
+        fastVlmBackend: loaded.fastVlmBackend,
+        gemmaBackend: loaded.gemmaBackend,
+      });
+    });
+    void camera
+      .getAiModels()
+      .then(setAiModels)
+      .catch(() => undefined);
+    void camera
+      .getAiState()
+      .then(setAiState)
+      .catch(() => undefined);
     void clipTapMode.load().then(setTapMode);
     void deleteAfterUpload.load().then(setRemoveAfterUpload);
     void (async () => {
@@ -174,6 +285,10 @@ export function CameraScreen() {
     );
     return () => {
       cancelled = true;
+      if (bubbleTimerRef.current) {
+        clearTimeout(bubbleTimerRef.current);
+        bubbleTimerRef.current = null;
+      }
       for (const subscription of subscriptions) subscription.remove();
       if (!camera.isRecording()) void enqueueCamera(() => camera.close());
     };
@@ -387,6 +502,150 @@ export function CameraScreen() {
         ? { tone: "warning", text: gt`The phone is hot. Recording may stop to cool down.` }
         : null;
 
+  const updateAiSettings = (patch: Partial<CameraAiSettings>) => {
+    const next = { ...aiSettingsRef.current, ...patch };
+    aiSettingsRef.current = next;
+    setAiSettings(next);
+    saveCameraAiSettings(next);
+    camera.setAiSidecarEnabled(next.sidecarEnabled);
+    camera.setAiEffectOptions({
+      nightDenoise: next.nightDenoise,
+      maskFeather: next.maskFeather,
+      blurRadius: next.blurRadius,
+      invertMask: next.invertMask,
+      autoNight: next.autoNight,
+      visionIntervalMs: next.visionIntervalMs,
+    });
+    camera.setAiLiveSettings({
+      outputMode: next.outputMode,
+      language: next.language,
+      customPrompt: next.customPrompt,
+      maxOutputTokens: next.maxOutputTokens,
+      scoutIntervalMs: next.scoutIntervalMs,
+      keepMemory: next.keepMemory,
+      fastVlmBackend: next.fastVlmBackend,
+      gemmaBackend: next.gemmaBackend,
+    });
+    if (
+      patch.depthModelId &&
+      (aiState.effect === "depthBokeh" ||
+        aiState.effect === "depthSpotlight" ||
+        aiState.effect === "depthMap")
+    ) {
+      void camera.setAiVisionModel(patch.depthModelId).then(setAiState).catch(showError);
+    }
+  };
+
+  const chooseAiEffect = (effect: CameraAiEffect, strength: number) => {
+    const next = camera.setAiEffect(effect, strength);
+    setAiState(next);
+    const needed =
+      effect === "subjectBlur" || effect === "subjectPop" || effect === "subjectStudio"
+        ? "selfie"
+        : effect === "depthBokeh" || effect === "depthSpotlight" || effect === "depthMap"
+          ? aiSettingsRef.current.depthModelId
+          : null;
+    if (needed !== next.visionModel) {
+      void camera.setAiVisionModel(needed).then(setAiState).catch(showError);
+    }
+  };
+  const chooseAiLiveMode = (nextMode: CameraAiLiveMode) => {
+    camera.setAiLiveMode(nextMode);
+    setAiState((prev) => ({ ...prev, liveMode: nextMode }));
+  };
+  const downloadAiModel = (modelId: string) => {
+    void camera
+      .downloadAiModel(modelId)
+      .then((models) => {
+        setAiModels(models);
+        ToastAndroid.show(gt`Model ready on device.`, ToastAndroid.SHORT);
+      })
+      .catch(showError);
+  };
+  const deleteAiModel = (modelId: string) => {
+    void camera
+      .deleteAiModel(modelId)
+      .then((models) => {
+        setAiModels(models);
+        void camera
+          .getAiState()
+          .then(setAiState)
+          .catch(() => undefined);
+      })
+      .catch(showError);
+  };
+  const stylizeShot = () => {
+    if (stylizing) return;
+    setStylizing(true);
+    void (async () => {
+      const still = await camera.captureAiStill();
+      if (nativeImageGen) {
+        const s = aiSettingsRef.current;
+        const prompt =
+          s.sdPromptSource === "custom" && s.sdCustomPrompt.trim()
+            ? s.sdCustomPrompt.trim()
+            : aiObservation?.text?.trim() || "cinematic stylized photo, vibrant lighting";
+        const result = await nativeImageGen.generate(
+          prompt,
+          s.sdNegativePrompt,
+          s.sdSteps,
+          Date.now() % 999999,
+        );
+        const seconds = Math.round(result.wallMs / 1000);
+        ToastAndroid.show(gt`SD generated in ${{ seconds }}s`, ToastAndroid.SHORT);
+      } else {
+        ToastAndroid.show(
+          gt`Saved AI snapshot: ${{ width: still.width }}×${{ height: still.height }}`,
+          ToastAndroid.SHORT,
+        );
+      }
+    })()
+      .catch(showError)
+      .finally(() => setStylizing(false));
+  };
+  const upscaleShot = () => {
+    if (upscaling) return;
+    setUpscaling(true);
+    void camera
+      .upscaleAiStill()
+      .then((result) => {
+        ToastAndroid.show(
+          gt`Upscaled snapshot: ${{ width: result.width }}×${{ height: result.height }}`,
+          ToastAndroid.SHORT,
+        );
+      })
+      .catch(showError)
+      .finally(() => setUpscaling(false));
+  };
+  const aiActive = aiState.effect !== "none" || aiState.liveMode !== "off";
+  const showBubble =
+    aiObservation !== null &&
+    !bubbleHidden &&
+    sheet === "none" &&
+    aiSettings.outputMode !== "tts" &&
+    (aiActive || aiObservation.lowLight === true);
+  const aiPill = (
+    <CameraPill
+      label={gt`AI Lab`}
+      onPress={() => {
+        void camera
+          .getAiModels()
+          .then(setAiModels)
+          .catch(() => undefined);
+        setSheet("ai");
+      }}
+    >
+      <AppSymbol name="wand.and.stars" size={15} tintColor={aiActive ? "#7CE8FF" : "white"} />
+      <AppText className="font-semibold text-white" numberOfLines={1}>
+        {aiState.liveMode !== "off"
+          ? aiState.liveMode.toUpperCase()
+          : aiState.effect !== "none"
+            ? aiState.effect
+            : gt`AI`}
+      </AppText>
+    </CameraPill>
+  );
+
   const micPill = (
     <CameraPill
       label={gt`Microphone: ${{ device: liveMicLabel ?? "" }}`}
@@ -594,6 +853,7 @@ export function CameraScreen() {
         )}
         <View pointerEvents="box-none" className="flex-row items-center gap-2">
           {micPill}
+          {!recording ? aiPill : null}
           <View pointerEvents="none" className="flex-1" />
           {!recording && activeMode ? (
             <CameraPill
@@ -662,6 +922,95 @@ export function CameraScreen() {
         </View>
       )}
 
+      {aiSettings.showDebugStats && sheet === "none" ? (
+        <View
+          pointerEvents="none"
+          className="absolute self-center rounded-full px-3 py-1"
+          style={{
+            top: insets.top + 96,
+            left: insets.left + 12,
+            backgroundColor: "rgba(0,0,0,0.58)",
+          }}
+        >
+          <AppText className="text-[10px] font-semibold text-white/90" style={TABULAR}>
+            {gt`${{ backend: aiState.visionBackend }} · ${{ ms: Math.round(aiState.visionLatencyMs) }}ms · L=${{ luma: aiState.luma.toFixed(2) }} · F=${{ faces: aiState.faces }}`}
+          </AppText>
+        </View>
+      ) : null}
+
+      {showBubble && aiObservation ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute items-center px-5"
+          style={{
+            bottom: insets.bottom + (wide ? 20 : 122),
+            left: insets.left,
+            right: (wide ? 128 : 0) + insets.right,
+          }}
+        >
+          <View
+            className="w-full max-w-[460px] gap-2 rounded-2xl px-3.5 py-2.5"
+            style={{ backgroundColor: "rgba(12,14,18,0.82)" }}
+          >
+            <View className="flex-row items-center gap-2">
+              <View
+                className="h-2 w-2 rounded-full"
+                style={{
+                  backgroundColor:
+                    aiObservation.streaming || aiLiveState?.state === "thinking"
+                      ? "#7CE8FF"
+                      : aiLiveState?.state === "listening"
+                        ? "#FF6B6B"
+                        : "#5CE08C",
+                }}
+              />
+              <AppText className="flex-1 text-[10px] font-semibold uppercase text-white/60">
+                {`${aiObservation.source}${aiObservation.backend ? ` · ${aiObservation.backend}` : ""}`}
+              </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Dismiss AI bubble`}
+                hitSlop={8}
+                onPress={() => setBubbleHidden(true)}
+              >
+                <AppSymbol name="xmark" size={12} tintColor="rgba(255,255,255,0.7)" />
+              </Pressable>
+            </View>
+            <AppText className="text-sm text-white" numberOfLines={5}>
+              {aiObservation.text}
+            </AppText>
+            {aiState.liveMode !== "off" ? (
+              <View className="flex-row gap-2 pt-0.5">
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => camera.askAiLive(null, 0)}
+                  className="flex-row items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 active:opacity-75"
+                >
+                  <AppSymbol name="eye" size={12} tintColor="white" />
+                  <AppText className="text-[11px] font-semibold text-white">{gt`Describe`}</AppText>
+                </Pressable>
+                {aiState.liveMode === "gemma4" || aiState.liveMode === "combo" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      aiLiveState?.state === "listening"
+                        ? camera.stopAiLiveListening()
+                        : camera.askAiLive(null, aiSettings.voiceSeconds)
+                    }
+                    className="flex-row items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 active:opacity-75"
+                  >
+                    <AppSymbol name="mic" size={12} tintColor="black" />
+                    <AppText className="text-[11px] font-semibold text-black">
+                      {aiLiveState?.state === "listening" ? gt`Stop` : gt`Ask`}
+                    </AppText>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {sheet === "settings" && lens ? (
         <CameraSettingsSheet
           lens={lens}
@@ -684,6 +1033,40 @@ export function CameraScreen() {
           onDeleteAfterUpload={(next) => {
             deleteAfterUpload.save(next);
             setRemoveAfterUpload(next);
+          }}
+          onClose={() => setSheet("none")}
+        />
+      ) : null}
+
+      {sheet === "ai" ? (
+        <CameraAiLabSheet
+          state={aiState}
+          settings={aiSettings}
+          models={aiModels}
+          progress={aiProgress}
+          liveState={aiLiveState}
+          canStylize={nativeImageGen !== null}
+          stylizing={stylizing}
+          upscaling={upscaling}
+          bottomInset={insets.bottom}
+          onUpdateSettings={updateAiSettings}
+          onEffect={chooseAiEffect}
+          onLiveMode={chooseAiLiveMode}
+          onResetConversation={() => camera.resetAiLiveConversation()}
+          onDownloadModel={downloadAiModel}
+          onDeleteModel={deleteAiModel}
+          onAskNow={(audioSeconds, promptOverride) => {
+            setSheet("none");
+            setBubbleHidden(false);
+            camera.askAiLive(promptOverride ?? null, audioSeconds);
+          }}
+          onStylizeShot={stylizeShot}
+          onUpscaleShot={upscaleShot}
+          onToggleFaceDetect={(enabled) => {
+            void camera
+              .setAiVisionModel(enabled ? "face" : null)
+              .then(setAiState)
+              .catch(showError);
           }}
           onClose={() => setSheet("none")}
         />

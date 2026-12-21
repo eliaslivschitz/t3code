@@ -1,5 +1,6 @@
 package expo.modules.t3camera
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -12,19 +13,43 @@ import android.opengl.GLES20
 import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+enum class CameraAiEffect(val wire: String, val id: Int) {
+  NONE("none", 0),
+  NIGHT("night", 1),
+  FILM("film", 2),
+  EDGE("edge", 3),
+  SUBJECT_BLUR("subjectBlur", 4),
+  SUBJECT_POP("subjectPop", 5),
+  SUBJECT_STUDIO("subjectStudio", 6),
+  DEPTH_BOKEH("depthBokeh", 7),
+  DEPTH_SPOTLIGHT("depthSpotlight", 8),
+  DEPTH_MAP("depthMap", 9);
+
+  val needsMask: Boolean
+    get() = id >= SUBJECT_BLUR.id
+
+  companion object {
+    fun fromWire(value: String?): CameraAiEffect =
+      entries.firstOrNull { it.wire == value } ?: NONE
+  }
+}
 
 /**
  * Camera frames land in one OES texture and are drawn to the preview and, while recording,
  * to the encoder. The camera session never sees the preview surface, so fold, unfold and
  * rotation only swap an EGL surface and never interrupt a take.
- * Later layers (filters, split screen, backgrounds) belong in [drawFrame]'s shader pass.
+ * AI effects run in the shader pass using optional async mask textures from the NPU worker.
  */
 class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   private val thread = HandlerThread("t3camera-gl").apply { start() }
@@ -36,11 +61,56 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
   private var program = 0
   private var textureId = 0
+  private var maskTextureId = 0
+  private var maskWidth = 0
+  private var maskHeight = 0
+  @Volatile private var hasMask = false
+  @Volatile private var pendingMask: PendingMask? = null
+
+  private var uPosLoc = -1
+  private var uTexLoc = -1
+  private var uEffectLoc = -1
+  private var uStrengthLoc = -1
+  private var uHasMaskLoc = -1
+  private var uTexelLoc = -1
+  private var uNightDenoiseLoc = -1
+  private var uMaskFeatherLoc = -1
+  private var uBlurRadiusLoc = -1
+  private var uInvertMaskLoc = -1
+  private var sTexLoc = -1
+  private var sMaskLoc = -1
+  private var aPosLoc = -1
+  private var aTexLoc = -1
+
+  private var tapFbo = 0
+  private var tapTex = 0
+  private var tapWidth = 0
+  private var tapHeight = 0
+  private var tapBuffer: ByteBuffer? = null
+  private var lastTapMs = 0L
+
+  @Volatile private var tapSpec: FrameTapSpec? = null
+  @Volatile var effect: CameraAiEffect = CameraAiEffect.NONE
+  @Volatile var effectStrength: Float = 0.8f
+  @Volatile var nightDenoise: Float = 0.5f
+  @Volatile var maskFeather: Float = 0.5f
+  @Volatile var blurRadius: Float = 0.65f
+  @Volatile var invertMask: Boolean = false
+
+  private class PendingMask(val data: ByteArray, val width: Int, val height: Int)
+  private class FrameTapSpec(
+    val width: Int,
+    val height: Int,
+    val intervalMs: Long,
+    val listener: (rgba: ByteArray, width: Int, height: Int, timestampNs: Long) -> Unit,
+  )
+
   private lateinit var surfaceTexture: SurfaceTexture
   lateinit var inputSurface: Surface
     private set
 
   private val stMatrix = FloatArray(16)
+  private val identityMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
   private val quad: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
   private val tex: FloatBuffer = floatBuffer(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
 
@@ -104,17 +174,87 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     )
     EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
     program = buildProgram()
-    val textures = IntArray(1)
-    GLES20.glGenTextures(1, textures, 0)
+    uPosLoc = GLES20.glGetUniformLocation(program, "uPos")
+    uTexLoc = GLES20.glGetUniformLocation(program, "uTex")
+    uEffectLoc = GLES20.glGetUniformLocation(program, "uEffect")
+    uStrengthLoc = GLES20.glGetUniformLocation(program, "uStrength")
+    uHasMaskLoc = GLES20.glGetUniformLocation(program, "uHasMask")
+    uTexelLoc = GLES20.glGetUniformLocation(program, "uTexel")
+    uNightDenoiseLoc = GLES20.glGetUniformLocation(program, "uNightDenoise")
+    uMaskFeatherLoc = GLES20.glGetUniformLocation(program, "uMaskFeather")
+    uBlurRadiusLoc = GLES20.glGetUniformLocation(program, "uBlurRadius")
+    uInvertMaskLoc = GLES20.glGetUniformLocation(program, "uInvertMask")
+    sTexLoc = GLES20.glGetUniformLocation(program, "sTex")
+    sMaskLoc = GLES20.glGetUniformLocation(program, "sMask")
+    aPosLoc = GLES20.glGetAttribLocation(program, "aPos")
+    aTexLoc = GLES20.glGetAttribLocation(program, "aTex")
+
+    val textures = IntArray(2)
+    GLES20.glGenTextures(2, textures, 0)
     textureId = textures[0]
     GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
     GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
     GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
     GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
     GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+    maskTextureId = textures[1]
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    val zero = ByteBuffer.allocateDirect(1).apply { put(255.toByte()); position(0) }
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, 1, 1, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, zero)
+    maskWidth = 1
+    maskHeight = 1
+
     surfaceTexture = SurfaceTexture(textureId)
     surfaceTexture.setOnFrameAvailableListener({ drawFrame() }, handler)
     inputSurface = Surface(surfaceTexture)
+  }
+
+  /** Publishes a normalized 0..255 single-channel mask (top-down row order) from the AI worker thread. */
+  fun uploadMask(data: ByteArray, width: Int, height: Int) {
+    if (width <= 0 || height <= 0 || data.size < width * height) return
+    pendingMask = PendingMask(data, width, height)
+  }
+
+  fun clearMask() {
+    pendingMask = null
+    hasMask = false
+  }
+
+  /** Registers an async downscaled upright RGBA frame tap; null disables readbacks with zero overhead. */
+  fun setFrameTap(
+    width: Int,
+    height: Int,
+    intervalMs: Long,
+    listener: ((rgba: ByteArray, width: Int, height: Int, timestampNs: Long) -> Unit)?,
+  ) {
+    tapSpec = if (listener == null || width <= 0 || height <= 0) {
+      null
+    } else {
+      FrameTapSpec(width, height, intervalMs.coerceAtLeast(33L), listener)
+    }
+  }
+
+  /** Captures an upright RGBA Bitmap from the live camera texture without interrupting recording. */
+  fun captureStill(maxSide: Int = 1024): Bitmap? {
+    var bitmap: Bitmap? = null
+    runBlocking {
+      val rotated = Math.floorMod(displayRotationDegrees, 180) == 90
+      val srcW = if (rotated) contentHeight else contentWidth
+      val srcH = if (rotated) contentWidth else contentHeight
+      val scale = maxSide.toFloat() / max(srcW, srcH).coerceAtLeast(1)
+      val outW = (srcW * scale).roundToInt().coerceAtLeast(1)
+      val outH = (srcH * scale).roundToInt().coerceAtLeast(1)
+      val bytes = readUprightRgba(outW, outH, applyCurrentEffect = true)
+      val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+      bmp.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
+      bitmap = bmp
+    }
+    return bitmap
   }
 
   fun setInputSize(width: Int, height: Int, sensorOrientation: Int) {
@@ -188,6 +328,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       encoder?.let { releaseTarget(it) }
       preview = null
       encoder = null
+      releaseTapFbo()
       surfaceTexture.release()
       inputSurface.release()
       EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -205,14 +346,64 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     return floatArrayOf((1f - sx) / 2f, (1f - sy) / 2f, sx, sy)
   }
 
+  private fun flushPendingMask() {
+    val mask = pendingMask ?: return
+    pendingMask = null
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+    val buffer = ByteBuffer.allocateDirect(mask.width * mask.height).apply {
+      put(mask.data, 0, mask.width * mask.height)
+      position(0)
+    }
+    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+    if (mask.width != maskWidth || mask.height != maskHeight) {
+      GLES20.glTexImage2D(
+        GLES20.GL_TEXTURE_2D,
+        0,
+        GLES20.GL_LUMINANCE,
+        mask.width,
+        mask.height,
+        0,
+        GLES20.GL_LUMINANCE,
+        GLES20.GL_UNSIGNED_BYTE,
+        buffer,
+      )
+      maskWidth = mask.width
+      maskHeight = mask.height
+    } else {
+      GLES20.glTexSubImage2D(
+        GLES20.GL_TEXTURE_2D,
+        0,
+        0,
+        0,
+        mask.width,
+        mask.height,
+        GLES20.GL_LUMINANCE,
+        GLES20.GL_UNSIGNED_BYTE,
+        buffer,
+      )
+    }
+    hasMask = true
+  }
+
   private fun drawFrame() {
     surfaceTexture.updateTexImage()
     surfaceTexture.getTransformMatrix(stMatrix)
     val timestampNs = surfaceTexture.timestamp
+    flushPendingMask()
     preview?.let { target ->
       if (!EGL14.eglMakeCurrent(display, target.egl, target.egl, context)) return@let
       val (sx, sy) = fitScale(target.width, target.height, displayRotationDegrees)
-      draw(target.width, target.height, sx, sy, -displayRotationDegrees, mirrorPreview, false)
+      draw(
+        target.width,
+        target.height,
+        sx,
+        sy,
+        -displayRotationDegrees,
+        mirrorPreview,
+        false,
+        effect,
+      )
       EGL14.eglSwapBuffers(display, target.egl)
     }
     encoder?.takeUnless { encoderPaused }?.let { target ->
@@ -225,12 +416,84 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         -encoderRotationDegrees,
         encoderMirrorX,
         encoderMirrorY,
+        effect,
       )
       EGLExt.eglPresentationTimeANDROID(display, target.egl, constantRateTimestamp(timestampNs))
       EGL14.eglSwapBuffers(display, target.egl)
     }
     EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
+    maybeTapFrame(timestampNs)
     onFrame(timestampNs)
+  }
+
+  private fun maybeTapFrame(timestampNs: Long) {
+    val spec = tapSpec ?: return
+    val now = SystemClock.elapsedRealtime()
+    if (now - lastTapMs < spec.intervalMs) return
+    lastTapMs = now
+    val rgba = readUprightRgba(spec.width, spec.height, applyCurrentEffect = false)
+    spec.listener(rgba, spec.width, spec.height, timestampNs)
+  }
+
+  private fun ensureTapFbo(width: Int, height: Int) {
+    if (tapFbo != 0 && tapWidth == width && tapHeight == height) return
+    releaseTapFbo()
+    val texIds = IntArray(1)
+    GLES20.glGenTextures(1, texIds, 0)
+    tapTex = texIds[0]
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tapTex)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+    val fbos = IntArray(1)
+    GLES20.glGenFramebuffers(1, fbos, 0)
+    tapFbo = fbos[0]
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tapFbo)
+    GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tapTex, 0)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+    tapWidth = width
+    tapHeight = height
+    tapBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+  }
+
+  private fun releaseTapFbo() {
+    if (tapFbo != 0) {
+      GLES20.glDeleteFramebuffers(1, intArrayOf(tapFbo), 0)
+      tapFbo = 0
+    }
+    if (tapTex != 0) {
+      GLES20.glDeleteTextures(1, intArrayOf(tapTex), 0)
+      tapTex = 0
+    }
+    tapWidth = 0
+    tapHeight = 0
+    tapBuffer = null
+  }
+
+  private fun readUprightRgba(width: Int, height: Int, applyCurrentEffect: Boolean): ByteArray {
+    ensureTapFbo(width, height)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tapFbo)
+    // Flip vertically so glReadPixels (bottom-up) yields top-down RGBA row order for Bitmaps/models.
+    draw(
+      width,
+      height,
+      1f,
+      1f,
+      -displayRotationDegrees,
+      mirrorPreview && applyCurrentEffect,
+      true,
+      if (applyCurrentEffect) effect else CameraAiEffect.NONE,
+    )
+    val buf = tapBuffer!!
+    buf.position(0)
+    GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+    val out = ByteArray(width * height * 4)
+    buf.position(0)
+    buf.get(out)
+    return out
   }
 
   /** Snaps sensor timestamps to the frame grid so the file is constant frame rate. */
@@ -262,6 +525,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     rotationDegrees: Int,
     mirrorX: Boolean,
     mirrorY: Boolean,
+    activeEffect: CameraAiEffect,
   ) {
     GLES20.glViewport(0, 0, width, height)
     GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -281,16 +545,26 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     }
     val texMatrix = FloatArray(16)
     Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotate, 0)
-    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uPos"), 1, false, position, 0)
-    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, texMatrix, 0)
-    val aPos = GLES20.glGetAttribLocation(program, "aPos")
-    val aTex = GLES20.glGetAttribLocation(program, "aTex")
-    GLES20.glEnableVertexAttribArray(aPos)
-    GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad)
-    GLES20.glEnableVertexAttribArray(aTex)
-    GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, tex)
+    GLES20.glUniformMatrix4fv(uPosLoc, 1, false, position, 0)
+    GLES20.glUniformMatrix4fv(uTexLoc, 1, false, texMatrix, 0)
+    GLES20.glUniform1i(uEffectLoc, activeEffect.id)
+    GLES20.glUniform1f(uStrengthLoc, effectStrength.coerceIn(0f, 1f))
+    GLES20.glUniform1i(uHasMaskLoc, if (hasMask) 1 else 0)
+    GLES20.glUniform2f(uTexelLoc, 1f / width.coerceAtLeast(1), 1f / height.coerceAtLeast(1))
+    GLES20.glUniform1f(uNightDenoiseLoc, nightDenoise.coerceIn(0f, 1f))
+    GLES20.glUniform1f(uMaskFeatherLoc, maskFeather.coerceIn(0f, 1f))
+    GLES20.glUniform1f(uBlurRadiusLoc, blurRadius.coerceIn(0f, 1f))
+    GLES20.glUniform1i(uInvertMaskLoc, if (invertMask) 1 else 0)
+    GLES20.glEnableVertexAttribArray(aPosLoc)
+    GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quad)
+    GLES20.glEnableVertexAttribArray(aTexLoc)
+    GLES20.glVertexAttribPointer(aTexLoc, 2, GLES20.GL_FLOAT, false, 0, tex)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+    GLES20.glUniform1i(sTexLoc, 0)
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+    GLES20.glUniform1i(sMaskLoc, 1)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
   }
 
@@ -334,9 +608,11 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       attribute vec4 aPos;
       attribute vec4 aTex;
       varying vec2 vTex;
+      varying vec2 vMask;
       void main() {
         gl_Position = uPos * aPos;
         vTex = (uTex * aTex).xy;
+        vMask = vec2(aTex.x, 1.0 - aTex.y);
       }
       """.trimIndent(),
     )
@@ -346,9 +622,159 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       #extension GL_OES_EGL_image_external : require
       precision mediump float;
       varying vec2 vTex;
+      varying vec2 vMask;
       uniform samplerExternalOES sTex;
+      uniform sampler2D sMask;
+      uniform int uEffect;
+      uniform float uStrength;
+      uniform int uHasMask;
+      uniform vec2 uTexel;
+      uniform float uNightDenoise;
+      uniform float uMaskFeather;
+      uniform float uBlurRadius;
+      uniform int uInvertMask;
+
+      float luma(vec3 c) {
+        return dot(c, vec3(0.299, 0.587, 0.114));
+      }
+
+      // Zero-DCE inspired iterative curve lift with highlight protection and tunable denoising.
+      vec3 nightBoost(vec3 c, float s) {
+        vec3 n = (
+          c * 4.0 +
+          texture2D(sTex, vTex + vec2(uTexel.x, 0.0)).rgb +
+          texture2D(sTex, vTex - vec2(uTexel.x, 0.0)).rgb +
+          texture2D(sTex, vTex + vec2(0.0, uTexel.y)).rgb +
+          texture2D(sTex, vTex - vec2(0.0, uTexel.y)).rgb
+        ) / 8.0;
+        vec3 base = mix(c, n, (0.2 + 0.7 * uNightDenoise) * s);
+        float alpha = 0.72 * s;
+        vec3 x = clamp(base, 0.0, 1.0);
+        for (int i = 0; i < 3; i++) {
+          x = x + alpha * x * (1.0 - x);
+        }
+        float y = luma(x);
+        x = mix(x, x * (1.0 + 0.18 * (1.0 - y)), s);
+        // Subtle chroma restore without amplifying dark noise.
+        float sat = mix(1.0, 1.12, smoothstep(0.08, 0.45, y) * s);
+        x = mix(vec3(y), x, sat);
+        return clamp(x, 0.0, 1.0);
+      }
+
+      vec3 filmGrade(vec3 c, float s) {
+        vec3 g = smoothstep(0.0, 1.0, c);
+        g = mix(c, g, 0.55);
+        g.r *= 1.06;
+        g.g *= 1.01;
+        g.b *= 0.94;
+        float shadow = 1.0 - smoothstep(0.0, 0.5, luma(g));
+        g += vec3(-0.02, 0.015, 0.04) * shadow;
+        float vig = 1.0 - 0.35 * dot(vMask - 0.5, vMask - 0.5) * 2.2;
+        g *= clamp(vig, 0.65, 1.0);
+        return mix(c, clamp(g, 0.0, 1.0), s);
+      }
+
+      vec3 edgeSketch(vec3 c, float s) {
+        vec2 dx = vec2(uTexel.x * 2.0, 0.0);
+        vec2 dy = vec2(0.0, uTexel.y * 2.0);
+        float tl = luma(texture2D(sTex, vTex - dx + dy).rgb);
+        float tr = luma(texture2D(sTex, vTex + dx + dy).rgb);
+        float bl = luma(texture2D(sTex, vTex - dx - dy).rgb);
+        float br = luma(texture2D(sTex, vTex + dx - dy).rgb);
+        float gx = tr + 2.0 * luma(texture2D(sTex, vTex + dx).rgb) + br - tl - 2.0 * luma(texture2D(sTex, vTex - dx).rgb) - bl;
+        float gy = bl + 2.0 * luma(texture2D(sTex, vTex - dy).rgb) + br - tl - 2.0 * luma(texture2D(sTex, vTex + dy).rgb) - tr;
+        float edge = smoothstep(0.08, 0.38, length(vec2(gx, gy)));
+        float gray = luma(c);
+        vec3 ink = mix(vec3(gray * 0.95 + 0.05), vec3(0.06, 0.08, 0.11), edge);
+        return mix(c, ink, s);
+      }
+
+      vec3 softBlur(vec3 center, float radius) {
+        vec2 r = uTexel * radius;
+        vec3 acc = center * 2.0;
+        acc += texture2D(sTex, vTex + vec2( r.x,  0.0)).rgb;
+        acc += texture2D(sTex, vTex + vec2(-r.x,  0.0)).rgb;
+        acc += texture2D(sTex, vTex + vec2( 0.0,  r.y)).rgb;
+        acc += texture2D(sTex, vTex + vec2( 0.0, -r.y)).rgb;
+        acc += texture2D(sTex, vTex + vec2( r.x * 0.7,  r.y * 0.7)).rgb;
+        acc += texture2D(sTex, vTex + vec2(-r.x * 0.7,  r.y * 0.7)).rgb;
+        acc += texture2D(sTex, vTex + vec2( r.x * 0.7, -r.y * 0.7)).rgb;
+        acc += texture2D(sTex, vTex + vec2(-r.x * 0.7, -r.y * 0.7)).rgb;
+        return acc / 10.0;
+      }
+
+      vec3 depthPalette(float d) {
+        vec3 a = vec3(0.08, 0.04, 0.24);
+        vec3 b = vec3(0.62, 0.14, 0.56);
+        vec3 c = vec3(0.98, 0.55, 0.15);
+        vec3 e = vec3(0.99, 0.98, 0.65);
+        if (d < 0.33) return mix(a, b, d * 3.0);
+        if (d < 0.66) return mix(b, c, (d - 0.33) * 3.0);
+        return mix(c, e, (d - 0.66) * 3.0);
+      }
+
       void main() {
-        gl_FragColor = texture2D(sTex, vTex);
+        vec3 base = texture2D(sTex, vTex).rgb;
+        if (uEffect == 0) {
+          gl_FragColor = vec4(base, 1.0);
+          return;
+        }
+        if (uEffect == 1) {
+          gl_FragColor = vec4(nightBoost(base, uStrength), 1.0);
+          return;
+        }
+        if (uEffect == 2) {
+          gl_FragColor = vec4(filmGrade(base, uStrength), 1.0);
+          return;
+        }
+        if (uEffect == 3) {
+          gl_FragColor = vec4(edgeSketch(base, uStrength), 1.0);
+          return;
+        }
+        float m = uHasMask == 1 ? texture2D(sMask, vMask).r : 1.0;
+        if (uInvertMask == 1) m = 1.0 - m;
+        float halfEdge = 0.04 + 0.24 * uMaskFeather;
+        float lo = clamp(0.5 - halfEdge, 0.0, 0.49);
+        float hi = clamp(0.5 + halfEdge, 0.51, 1.0);
+        if (uEffect == 4 || uEffect == 7) {
+          // Person blur / Depth bokeh: foreground crisp, background softly blurred.
+          float keep = smoothstep(lo, hi, m);
+          vec3 blurred = softBlur(base, 3.0 + 18.0 * uBlurRadius * uStrength);
+          gl_FragColor = vec4(mix(blurred, base, keep), 1.0);
+          return;
+        }
+        if (uEffect == 5) {
+          // Subject pop: person in color, background crisp B&W.
+          float keep = smoothstep(lo, hi, m);
+          float g = luma(base);
+          vec3 bw = mix(base, vec3(g * g * 0.25 + g * 0.78), uStrength);
+          gl_FragColor = vec4(mix(bw, base, keep), 1.0);
+          return;
+        }
+        if (uEffect == 6) {
+          // Studio backdrop replacement.
+          float keep = smoothstep(lo, hi, m);
+          float dist = length(vMask - vec2(0.5, 0.42));
+          vec3 studio = mix(vec3(0.16, 0.20, 0.28), vec3(0.03, 0.04, 0.06), smoothstep(0.1, 0.9, dist));
+          vec3 bg = mix(base, studio, uStrength);
+          gl_FragColor = vec4(mix(bg, base, keep), 1.0);
+          return;
+        }
+        if (uEffect == 8) {
+          // Depth spotlight: keep close foreground lit, dim & cool far background.
+          float keep = smoothstep(lo, hi, m);
+          vec3 far = base * vec3(0.28, 0.32, 0.44);
+          vec3 bg = mix(base, far, uStrength);
+          gl_FragColor = vec4(mix(bg, base * (1.0 + 0.08 * uStrength), keep), 1.0);
+          return;
+        }
+        if (uEffect == 9) {
+          // Depth / mask heatmap visualization.
+          vec3 heat = depthPalette(m);
+          gl_FragColor = vec4(mix(base, heat, 0.85 * uStrength), 1.0);
+          return;
+        }
+        gl_FragColor = vec4(base, 1.0);
       }
       """.trimIndent(),
     )

@@ -103,6 +103,110 @@ export interface UploadState {
   readonly remint?: boolean;
 }
 
+export type CameraAiEffect =
+  | "none"
+  | "night"
+  | "film"
+  | "edge"
+  | "subjectBlur"
+  | "subjectPop"
+  | "subjectStudio"
+  | "depthBokeh"
+  | "depthSpotlight"
+  | "depthMap";
+
+export type CameraAiLiveMode = "off" | "fastvlm" | "gemma4" | "combo";
+
+export type CameraAiOutputMode = "bubble" | "tts" | "both";
+
+export interface CameraAiEffectOptions {
+  readonly nightDenoise: number;
+  readonly maskFeather: number;
+  readonly blurRadius: number;
+  readonly invertMask: boolean;
+  readonly autoNight: boolean;
+  readonly visionIntervalMs: number;
+}
+
+export interface CameraAiLiveSettings {
+  readonly outputMode: CameraAiOutputMode;
+  readonly language: "auto" | "he" | "en";
+  readonly customPrompt: string;
+  readonly maxOutputTokens: number;
+  readonly scoutIntervalMs: number;
+  readonly keepMemory: boolean;
+  readonly fastVlmBackend: "npu" | "gpu" | "cpu";
+  readonly gemmaBackend: "gpu" | "cpu";
+}
+
+export interface CameraAiModelInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly kind: "vision_tflite" | "live_vlm" | "sidecar_cactus" | "audio_qnn";
+  readonly backend: string;
+  readonly sizeMb: number;
+  readonly description: string;
+  readonly ready: boolean;
+  readonly downloading: boolean;
+  readonly runnableNow: boolean;
+  readonly localBytes: number;
+}
+
+export interface CameraAiModelProgress {
+  readonly modelId: string;
+  readonly bytesDone: number;
+  readonly bytesTotal: number;
+  readonly phase: string;
+}
+
+export interface CameraAiLiveState {
+  readonly mode: CameraAiLiveMode;
+  readonly state: "idle" | "loading" | "ready" | "listening" | "thinking" | "error";
+  readonly detail: string;
+  readonly sceneContext: string;
+  readonly outputMode?: CameraAiOutputMode;
+  readonly speakReplies: boolean;
+  readonly language?: string;
+  readonly keepMemory?: boolean;
+}
+
+export interface CameraAiObservation {
+  readonly source: string;
+  readonly backend: string;
+  readonly text: string;
+  readonly streaming?: boolean;
+  readonly latencyMs?: number;
+  readonly luma?: number;
+  readonly faces?: number;
+  readonly lowLight?: boolean;
+  readonly timestampMs: number;
+}
+
+export interface CameraAiState {
+  readonly effect: CameraAiEffect;
+  readonly strength: number;
+  readonly nightDenoise?: number;
+  readonly maskFeather?: number;
+  readonly blurRadius?: number;
+  readonly invertMask?: boolean;
+  readonly autoNight?: boolean;
+  readonly visionIntervalMs?: number;
+  readonly visionModel: string | null;
+  readonly visionBackend: string;
+  readonly visionLatencyMs: number;
+  readonly luma: number;
+  readonly faces: number;
+  readonly liveMode: CameraAiLiveMode;
+  readonly liveState: string;
+  readonly outputMode?: CameraAiOutputMode;
+  readonly speakReplies: boolean;
+  readonly language?: string;
+  readonly keepMemory?: boolean;
+  readonly sidecarEnabled: boolean;
+  readonly latestText: string;
+}
+
 interface T3CameraModule {
   /** True only on the Galaxy Z Fold 8 (Android 16); everywhere else the camera is hidden. */
   readonly supported?: boolean;
@@ -146,6 +250,23 @@ interface T3CameraModule {
   shareEditedTake(phonePath: string): void;
   /** Asks the launcher to pin a home screen icon that opens `url` (this app's `camera` link). */
   pinToHomeScreen(url: string, label: string): Promise<"requested" | "pinned" | "unsupported">;
+  getAiModels(): Promise<CameraAiModelInfo[]>;
+  getAiState(): Promise<CameraAiState>;
+  downloadAiModel(modelId: string): Promise<CameraAiModelInfo[]>;
+  deleteAiModel(modelId: string): Promise<CameraAiModelInfo[]>;
+  setAiEffect(effect: CameraAiEffect, strength: number): CameraAiState;
+  setAiEffectOptions(options: CameraAiEffectOptions): CameraAiState;
+  setAiVisionModel(modelId: string | null): Promise<CameraAiState>;
+  setAiLiveMode(mode: CameraAiLiveMode): void;
+  setAiSpeakReplies(enabled: boolean): void;
+  setAiLiveSettings(options: CameraAiLiveSettings): CameraAiState;
+  resetAiLiveConversation(): void;
+  stopAiLiveListening(): void;
+  setAiSidecarEnabled(enabled: boolean): void;
+  askAiLive(prompt: string | null, audioSeconds: number): void;
+  captureAiStill(): Promise<{ uri: string; width: number; height: number }>;
+  upscaleAiStill(): Promise<{ uri: string; width: number; height: number }>;
+  getTakeAiSidecar(takeId: string): Promise<string | null>;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
     event: "onCameraError",
@@ -158,6 +279,18 @@ interface T3CameraModule {
   addListener(
     event: "onUploadProgress",
     listener: (progress: UploadProgress) => void,
+  ): EventSubscription;
+  addListener(
+    event: "onAiModelProgress",
+    listener: (progress: CameraAiModelProgress) => void,
+  ): EventSubscription;
+  addListener(
+    event: "onAiLiveState",
+    listener: (state: CameraAiLiveState) => void,
+  ): EventSubscription;
+  addListener(
+    event: "onAiObservation",
+    listener: (observation: CameraAiObservation) => void,
   ): EventSubscription;
 }
 

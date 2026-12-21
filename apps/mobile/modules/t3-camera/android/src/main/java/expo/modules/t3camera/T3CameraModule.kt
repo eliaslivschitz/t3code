@@ -46,7 +46,15 @@ class T3CameraModule : Module() {
 
     Constant("supported") { SUPPORTED }
 
-    Events("onCameraStatus", "onCameraError", "onTakeFinished", "onUploadProgress")
+    Events(
+      "onCameraStatus",
+      "onCameraError",
+      "onTakeFinished",
+      "onUploadProgress",
+      "onAiModelProgress",
+      "onAiLiveState",
+      "onAiObservation",
+    )
 
     OnCreate {
       if (!SUPPORTED) return@OnCreate
@@ -197,6 +205,111 @@ class T3CameraModule : Module() {
 
     AsyncFunction("removeTakeVideo").Coroutine { takeId: String ->
       withContext(Dispatchers.IO) { engine().store.removeVideo(takeId) }
+    }
+
+    AsyncFunction("getAiModels") {
+      CameraAiModels.listStatus(engine().run { requireNotNull(appContext.reactContext) })
+    }
+
+    AsyncFunction("getAiState") {
+      engine().aiState()
+    }
+
+    AsyncFunction("downloadAiModel").Coroutine { modelId: String ->
+      val ctx = requireNotNull(appContext.reactContext)
+      withContext(Dispatchers.IO) {
+        CameraAiModels.download(ctx, modelId) { id, done, total, phase ->
+          sendEvent(
+            "onAiModelProgress",
+            mapOf(
+              "modelId" to id,
+              "bytesDone" to done.toDouble(),
+              "bytesTotal" to total.toDouble(),
+              "phase" to phase,
+            ),
+          )
+        }
+        CameraAiModels.listStatus(ctx)
+      }
+    }
+
+    AsyncFunction("deleteAiModel").Coroutine { modelId: String ->
+      val ctx = requireNotNull(appContext.reactContext)
+      withContext(Dispatchers.IO) {
+        if (engine().aiState()["visionModel"] == modelId) {
+          engine().setAiVisionModel(null)
+        }
+        CameraAiModels.delete(ctx, modelId)
+        CameraAiModels.listStatus(ctx)
+      }
+    }
+
+    Function("setAiEffect") { effect: String, strength: Double ->
+      engine().setAiEffect(effect, strength.toFloat())
+    }
+
+    Function("setAiEffectOptions") { options: Map<String, Any?> ->
+      engine().setAiEffectOptions(
+        nightDenoise = (options["nightDenoise"] as? Number)?.toFloat() ?: 0.5f,
+        maskFeather = (options["maskFeather"] as? Number)?.toFloat() ?: 0.5f,
+        blurRadius = (options["blurRadius"] as? Number)?.toFloat() ?: 0.65f,
+        invertMask = (options["invertMask"] as? Boolean) ?: false,
+        autoNight = (options["autoNight"] as? Boolean) ?: false,
+        visionIntervalMs = (options["visionIntervalMs"] as? Number)?.toLong() ?: 100L,
+      )
+    }
+
+    AsyncFunction("setAiVisionModel").Coroutine { modelId: String? ->
+      withContext(Dispatchers.IO) { engine().setAiVisionModel(modelId) }
+    }
+
+    Function("setAiLiveMode") { mode: String ->
+      engine().setAiLiveMode(mode)
+    }
+
+    Function("setAiSpeakReplies") { enabled: Boolean ->
+      engine().setAiSpeakReplies(enabled)
+    }
+
+    Function("setAiLiveSettings") { options: Map<String, Any?> ->
+      engine().setAiLiveSettings(
+        outputMode = (options["outputMode"] as? String) ?: "bubble",
+        language = (options["language"] as? String) ?: "auto",
+        customPrompt = (options["customPrompt"] as? String) ?: "",
+        maxOutputTokens = (options["maxOutputTokens"] as? Number)?.toInt() ?: 160,
+        scoutIntervalMs = (options["scoutIntervalMs"] as? Number)?.toLong() ?: 3_500L,
+        keepMemory = (options["keepMemory"] as? Boolean) ?: false,
+        fastVlmBackend = (options["fastVlmBackend"] as? String) ?: "npu",
+        gemmaBackend = (options["gemmaBackend"] as? String) ?: "gpu",
+      )
+    }
+
+    Function("resetAiLiveConversation") {
+      engine().resetAiLiveConversation()
+    }
+
+    Function("stopAiLiveListening") {
+      engine().stopAiLiveListening()
+    }
+
+    Function("setAiSidecarEnabled") { enabled: Boolean ->
+      engine().setAiSidecarEnabled(enabled)
+    }
+
+    Function("askAiLive") { prompt: String?, audioSeconds: Int ->
+      engine().askAiLive(prompt, audioSeconds)
+    }
+
+    AsyncFunction("captureAiStill").Coroutine { ->
+      withContext(Dispatchers.IO) { engine().captureAiStill() }
+    }
+
+    AsyncFunction("upscaleAiStill").Coroutine { ->
+      withContext(Dispatchers.IO) { engine().upscaleAiStill() }
+    }
+
+    AsyncFunction("getTakeAiSidecar").Coroutine { takeId: String ->
+      withContext(Dispatchers.IO) { engine().readTakeAiSidecar(takeId) }
     }
 
     View(T3CameraView::class) {}
