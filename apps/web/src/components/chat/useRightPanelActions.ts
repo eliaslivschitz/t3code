@@ -61,6 +61,7 @@ interface RightPanelActionsInput {
   readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
+  readonly defaultThreadPanelInlineOpen?: boolean;
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
@@ -103,6 +104,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
+    defaultThreadPanelInlineOpen = true,
     isServerThread,
     embedded,
     diffAvailable,
@@ -140,18 +142,26 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
   const toggleThreadPageStable = useStableCallback(() => {
-    if (!activeThreadRef) return;
+    if (!activeThreadRef || !isServerThread) return;
     const { byThreadKey, open, close } = useRightPanelStore.getState();
     const { isOpen, activeSurfaceId } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
     if (isOpen && activeSurfaceId === "thread-page") close(activeThreadRef);
     else open(activeThreadRef, "thread-page");
   });
+  const addThreadPageSurfaceStable = useStableCallback(() => {
+    if (!activeThreadRef || !isServerThread) return;
+    useRightPanelStore.getState().open(activeThreadRef, "thread-page");
+  });
   const toggleBeadsStable = useStableCallback(() => {
-    if (!activeThreadRef) return;
+    if (!activeThreadRef || !isServerThread) return;
     const { byThreadKey, open, close } = useRightPanelStore.getState();
     const { isOpen, activeSurfaceId } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
     if (isOpen && activeSurfaceId === "beads") close(activeThreadRef);
     else open(activeThreadRef, "beads");
+  });
+  const addBeadsSurfaceStable = useStableCallback(() => {
+    if (!activeThreadRef || !isServerThread) return;
+    useRightPanelStore.getState().open(activeThreadRef, "beads");
   });
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
@@ -313,12 +323,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         store.threadPanelVisibilityByThreadKey,
         activeThreadRef,
         "inline",
+        defaultThreadPanelInlineOpen,
       );
       if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
-    store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
+    store.toggleThreadPanel(activeThreadRef, threadPanelPresentation, defaultThreadPanelInlineOpen);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
@@ -393,12 +404,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   return {
     shortcuts,
     activateRightPanelSurfaceStable,
+    addBeadsSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addThreadPageSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

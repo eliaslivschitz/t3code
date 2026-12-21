@@ -1128,6 +1128,22 @@ function ThreadRouteContent(
         worktreePath={selectedThreadWorktreePath}
         onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesFromActions : null}
         onOpenAgents={hasSubagents ? handleOpenAgentsInspector : null}
+        sideChats={
+          canShowSideChats
+            ? {
+                shown: activity?.kind === "side-chats",
+                onToggle: () => toggleActivity("side-chats"),
+              }
+            : null
+        }
+        backgroundWork={
+          canShowBackground
+            ? {
+                shown: activity?.kind === "background",
+                onToggle: () => toggleActivity("background"),
+              }
+            : null
+        }
         mergeBack={
           mergeBackTargetThreadId !== null && mergeBackRun !== null
             ? {
@@ -1530,14 +1546,6 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
-  if (hasSubagents && !props.inspectorPresentation) {
-    activityItems.push({
-      id: "thread-agents",
-      title: gt`Agents`,
-      icon: "person.2",
-      onPress: handleOpenAgentsInspector,
-    });
-  }
   if (canShowSideChats) {
     activityItems.push({
       id: "thread-side-chats",
@@ -1608,8 +1616,6 @@ function ThreadRouteContent(
               originLabel={headerOriginLabel}
               environmentId={selectedThread.environmentId}
               threadId={selectedThread.id}
-              thread={selectedThread}
-              activityMenu={activityMenu}
               projectId={selectedThread.projectId}
               inspectorMode={inspectorMode}
               onOpenThreadPage={handleOpenThreadPage}

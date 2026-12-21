@@ -1,5 +1,5 @@
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { use } from "react";
 import { ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -40,6 +40,14 @@ export function ThreadActionsPane(props: {
   readonly worktreePath: string | null;
   readonly onOpenFiles: (() => void) | null;
   readonly onOpenAgents: (() => void) | null;
+  readonly sideChats?: {
+    readonly shown: boolean;
+    readonly onToggle: () => void;
+  } | null;
+  readonly backgroundWork?: {
+    readonly shown: boolean;
+    readonly onToggle: () => void;
+  } | null;
   readonly mergeBack: {
     readonly targetTitle: string | null;
     readonly onPress: () => void;
@@ -114,6 +122,24 @@ export function ThreadActionsPane(props: {
               onPress: props.onOpenAgents,
             }
           : null,
+        props.sideChats
+          ? {
+              id: "thread-side-chats",
+              title: messages(msg("Side chats")),
+              icon: "bubble.left.and.bubble.right",
+              selected: props.sideChats.shown,
+              onPress: props.sideChats.onToggle,
+            }
+          : null,
+        props.backgroundWork
+          ? {
+              id: "thread-background-work",
+              title: gt`Background work`,
+              icon: "terminal",
+              selected: props.backgroundWork.shown,
+              onPress: props.backgroundWork.onToggle,
+            }
+          : null,
         props.mergeBack
           ? {
               id: "thread-merge-back",
@@ -145,6 +171,7 @@ export function ThreadActionsPane(props: {
         icon={icon}
         label={item.title}
         description={item.subtitle}
+        detail={item.selected ? gt({ context: "activity bar state" })`Shown` : undefined}
         disabled={item.disabled}
         tone={item.destructive ? "danger" : "default"}
         onPress={() => press(item)}

@@ -185,7 +185,6 @@ export function useOpenInDevinRow(
 /** A saved thread's bar: Beads, the thread page, and the Thread actions pane. */
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
-  readonly activityMenu?: AppBarMenu | null;
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
@@ -237,7 +236,6 @@ export function ThreadHeader(props: {
   return (
     <ThreadBar
       thread={props.thread}
-      menu={props.activityMenu}
       title={props.title}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}

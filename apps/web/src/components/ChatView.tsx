@@ -2533,8 +2533,14 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const detailsCardThread = embedded ? null : activeThreadRef;
+  const defaultDetailsCardInlineOpen = !isDraftHeroState;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
+    selectThreadPanelOpen(
+      state.threadPanelVisibilityByThreadKey,
+      detailsCardThread,
+      "inline",
+      defaultDetailsCardInlineOpen,
+    ),
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
@@ -2554,6 +2560,7 @@ export default function ChatView(props: ChatViewProps) {
       state.threadPanelVisibilityByThreadKey,
       activeThreadRef,
       threadPanelPresentation,
+      defaultDetailsCardInlineOpen,
     ),
   );
   const supportsThreadPullRequests = serverConfig !== null;
@@ -3049,12 +3056,14 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
+    addBeadsSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addThreadPageSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -3078,6 +3087,7 @@ export default function ChatView(props: ChatViewProps) {
     serverSettings: serverConfig?.settings ?? null,
     pullRequestPanelTarget,
     threadPanelPresentation,
+    defaultThreadPanelInlineOpen: defaultDetailsCardInlineOpen,
     isServerThread,
     embedded,
     diffAvailable,
@@ -4419,7 +4429,10 @@ export default function ChatView(props: ChatViewProps) {
   };
 
   const threadPageOpen = rightPanelOpen && activeRightPanelSurface?.kind === "thread-page";
-  const threadPageUpdated = useThreadPageUnseen(activeThreadRef, !threadPageOpen);
+  const threadPageUpdated = useThreadPageUnseen(
+    isServerThread ? activeThreadRef : null,
+    isServerThread && !threadPageOpen,
+  );
   const threadBeads = useSetUpThreadBeads(
     environmentId,
     isServerThread ? (activeProject?.id ?? null) : null,
@@ -4508,7 +4521,8 @@ export default function ChatView(props: ChatViewProps) {
             unhealthy: threadBeads.status.state !== "running",
             onToggle: toggleBeadsStable,
           },
-    threadPageAvailable: activeThreadRef !== null,
+    showThreadPageControl: isServerThread,
+    threadPageAvailable: isServerThread && activeThreadRef !== null,
     threadPageOpen,
     threadPageUpdated,
     threadPanelOpen,
@@ -4564,6 +4578,7 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
+      data-workspace-layout=""
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {embedded ? null : (
@@ -4605,7 +4620,7 @@ export default function ChatView(props: ChatViewProps) {
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-no-drag-width) [-webkit-app-region:no-drag]"
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
@@ -4649,6 +4664,7 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={detailsCardThread}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
+            defaultDetailsCardInlineOpen={defaultDetailsCardInlineOpen}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             data-chat-workspace-drop-target="true"
             onDragEnter={workspaceFileDropHandlers.onDragEnter}
@@ -5227,6 +5243,7 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadDetailsPanel
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
+                  defaultInlineOpen={defaultDetailsCardInlineOpen}
                   forceNewWorktree={multipleModelSelections !== null}
                   environmentId={detailsEnvironmentId}
                   threadId={detailsThreadId}
@@ -5288,6 +5305,11 @@ export default function ChatView(props: ChatViewProps) {
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
+                  onOpenTerminal={
+                    activeProject !== null && canOperateTerminal
+                      ? addTerminalSurfaceStable
+                      : undefined
+                  }
                   usage={{
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,
@@ -5354,7 +5376,7 @@ export default function ChatView(props: ChatViewProps) {
                   onToggle={toggleRightPanelMaximizedStable}
                   shortcutLabel={rightPanelMaximizeShortcutLabel}
                 />
-                {panelToggleControls}
+                <PanelLayoutControls {...panelToggleControlProps} showThreadPanelControl={false} />
               </div>
             ) : null
           }
@@ -5394,6 +5416,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddThreadPage={isServerThread ? addThreadPageSurfaceStable : undefined}
+          onAddBeads={isServerThread && threadBeads !== null ? addBeadsSurfaceStable : undefined}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
@@ -5403,6 +5427,8 @@ export default function ChatView(props: ChatViewProps) {
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
+          threadPageAvailable={isServerThread && activeThreadRef !== null}
+          beadsAvailable={isServerThread && threadBeads !== null}
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}

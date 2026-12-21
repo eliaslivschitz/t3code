@@ -10,6 +10,7 @@ import {
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
@@ -109,12 +110,18 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     </SharedTooltipTrigger>
   );
 
+  const hasRightPanelControls =
+    (showBeadsControl && beads !== null) || showThreadPageControl || showRightPanelControl;
+
   return (
     <div
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {showThreadPanelControl && hasRightPanelControls ? (
+        <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border/70" />
+      ) : null}
       {showBeadsControl && beads !== null ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
@@ -302,6 +309,27 @@ export function WorkspaceTitlebarControls(props: {
     );
     return () => animation.cancel();
   }, [rightPanelOpen, maximized]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the fixed titlebar controls via ResizeObserver and exposes their width to the chat header and right panel tabbar
+  useLayoutEffect(() => {
+    const element = controlsRef.current;
+    const host = element?.closest<HTMLElement>("[data-workspace-layout]");
+    if (!element || !host) return;
+    const sync = () => {
+      const width = Math.ceil(element.getBoundingClientRect().width);
+      host.style.setProperty("--workspace-titlebar-controls-inset", `calc(${width}px + 0.75rem)`);
+      host.style.setProperty(
+        "--workspace-titlebar-controls-no-drag-width",
+        `calc(${width}px + 0.25rem)`,
+      );
+    };
+    sync();
+    const stopObserving = observeResize(element, sync);
+    return () => {
+      stopObserving();
+      host.style.removeProperty("--workspace-titlebar-controls-inset");
+      host.style.removeProperty("--workspace-titlebar-controls-no-drag-width");
+    };
+  }, []);
 
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   return (

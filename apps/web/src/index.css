@@ -141,6 +141,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
+  --workspace-titlebar-controls-inset: 7.75rem;
+  --workspace-titlebar-controls-no-drag-width: 7.25rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
   --html-preview-max-width: var(--chat-content-max-width);

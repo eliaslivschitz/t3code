@@ -409,34 +409,29 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
             },
           ]
         : []),
-      {
-        id: "git-review",
-        title: gt`Review changes`,
-        icon: "text.bubble",
-        disabled: !(model.isRepo || repositoriesOnly) || props.hasThread === false,
-        subtitle:
-          props.hasThread === false
-            ? gt`Available after the first message`
-            : repositoriesOnly
-              ? gt`Turn diffs`
-              : gt`Turn diffs and worktree changes`,
-        onPress: model.openReview,
-      },
-      {
-        id: "git-more",
-        title: gt({ context: "menu item that opens more git actions" })`More`,
-        icon: "ellipsis",
-        disabled: props.hasThread === false,
-        subtitle:
-          props.hasThread === false
-            ? gt`Available after the first message`
-            : repositoriesOnly
-              ? gt`Repositories`
-              : props.tracksRepositories === true
-                ? gt`Commit, branches, repositories`
-                : gt`Commit, files, branches`,
-        onPress: model.openGitInspector,
-      },
+      ...(props.hasThread === false
+        ? []
+        : [
+            {
+              id: "git-review",
+              title: gt`Review changes`,
+              icon: "text.bubble",
+              disabled: !(model.isRepo || repositoriesOnly),
+              subtitle: repositoriesOnly ? gt`Turn diffs` : gt`Turn diffs and worktree changes`,
+              onPress: model.openReview,
+            },
+            {
+              id: "git-more",
+              title: gt({ context: "menu item that opens more git actions" })`More`,
+              icon: "ellipsis",
+              subtitle: repositoriesOnly
+                ? gt`Repositories`
+                : props.tracksRepositories === true
+                  ? gt`Commit, branches, repositories`
+                  : gt`Commit, files, branches`,
+              onPress: model.openGitInspector,
+            },
+          ]),
     ],
   };
 }

@@ -11668,7 +11668,6 @@
   "76b43259ce12e1d7": "T3 Code laddar ned och hanterar Codex åt dig.",
   "76b7c1e02f8274aa": ["Leverantören ", ["provider"], " är inte tillgänglig."],
   "76b95046237ec3d3": ["Kunde inte kontrollera projekt. ", ["error"]],
-  "76d05274e8c2318f": "Open here first",
   "76d0678dd81c7248": [
     [
       "count",
@@ -13703,7 +13702,6 @@
   "8b6b79702f5776bd": "Byt namn på tråd",
   "8b792eeab644546b": "Dialogsvar",
   "8b79c8446371a64c": "Det här RTF-dokumentet är skadat.",
-  "8b7bfd7efde872cb": "Opens here first",
   "8b7c490563b1d818": ["Ta bort miljövariabeln ", ["name"]],
   "8b7fa7359bc5eed1": "Startar inloggning…",
   "8b7fe7c0b46f87af": "Kunde inte kopiera mappsökväg",
@@ -15490,6 +15488,10 @@
   "9ebfbb25fac124f7": "Väntar på åtgärd",
   "9ec40be10697b223": "Konfigurerar worktree…",
   "9ec433045537acfc": "Kontrollera igen",
+  "c73779bb321335e3": "Sida",
+  "57bd50aba2b5aa69": "Översikt",
+  "0d865e87532344d0": "Öppna här först",
+  "9302c55be95b3a00": "Läs in trådsidan igen",
   "9ecd713745bf4623": "Datorer som är offline får inte den här inställningen",
   "9ed2e7d282523c0e": [
     ["environment"],
@@ -16903,6 +16905,8 @@
     ]
   ],
   "aca20337ca834101": "Reload thread page",
+  "dc90755316ccad83": "Vy för trådsida",
+  "3d7bbc303ccd2dd1": "Fler åtgärder",
   "aca49af80df5d1da": ["Behörigheter: ", ["mode"], ". ", ["description"]],
   "aca4c889e5db3cb9": [
     [
@@ -19068,6 +19072,7 @@
   "c269e209043238c5": "Visa mer",
   "c26bcadea290b1d5": ["Skydda alla (", ["count"], ")"],
   "c270450ea62cdf20": "Thread page is unavailable",
+  "3be1e11604bf0868": "Beads körs inte",
   "c27287920a7628e6": ["Ansluten · ", ["ms"], " ms"],
   "c275e5918cdc607e": "Uppdaterar...",
   "c275e8272e382a4b": "Ta bort ett projekt",
@@ -22967,7 +22972,6 @@
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e939b82d11ab1f54": "Även i det här stoppet",
   "e93aad3e46a96eaa": "Efter 2 minuter",
-  "e93df2bd061e87f5": "Terminal and scripts",
   "e93f78005207c7b9": [
     [
       "count",

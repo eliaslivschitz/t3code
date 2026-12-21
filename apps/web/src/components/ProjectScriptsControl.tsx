@@ -13,7 +13,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  PlusIcon,
+  SettingsIcon,
+  TerminalIcon,
+  WrenchIcon,
+} from "lucide-react";
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -83,6 +90,7 @@ interface ProjectScriptsControlProps {
     retryingCreation?: boolean,
   ) => Promise<ProjectScriptActionResult>;
   onDeleteScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
+  onOpenTerminal?: (() => void) | undefined;
 }
 
 export default function ProjectScriptsControl({
@@ -98,6 +106,7 @@ export default function ProjectScriptsControl({
   onAddScript,
   onUpdateScript,
   onDeleteScript,
+  onOpenTerminal,
 }: ProjectScriptsControlProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -289,6 +298,17 @@ export default function ProjectScriptsControl({
         <PlusIcon className="size-4" />
         <MenuItemLabel>{isPanel ? gt`Add project script` : gt`Add action`}</MenuItemLabel>
       </MenuItem>
+      {isPanel && onOpenTerminal ? (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={onOpenTerminal}>
+            <TerminalIcon className="size-4" />
+            <MenuItemLabel>
+              <T>Open new terminal</T>
+            </MenuItemLabel>
+          </MenuItem>
+        </>
+      ) : null}
     </>
   );
 
@@ -485,6 +505,65 @@ export default function ProjectScriptsControl({
             <MenuPopup align="end">{scriptItems}</MenuPopup>
           </Menu>
         )
+      ) : isPanel && onOpenTerminal ? (
+        <div
+          role="group"
+          aria-label={gt`Project scripts`}
+          className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}
+          ref={panelAnchorRef}
+        >
+          <SharedTooltipTrigger
+            render={
+              <ThreadDetailsControl
+                size="xs"
+                variant="ghost"
+                part="primary"
+                panel
+                aria-label={gt`Add project script`}
+                data-toolbar-control=""
+                onClick={openAddDialog}
+              />
+            }
+            label={gt`Add project script`}
+          >
+            <PlusIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            <span className={cn("min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+              {gt`Add project script`}
+            </span>
+          </SharedTooltipTrigger>
+          <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
+          <Menu
+            open={actionsMenuOpen.scripts}
+            onOpenChange={(open) => openActionsMenu({ scripts: open, imports: false })}
+          >
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <ThreadDetailsControl
+                      size="sm"
+                      variant="ghost"
+                      part="secondary"
+                      panel
+                      aria-label={gt`Script actions`}
+                      data-toolbar-control=""
+                    />
+                  }
+                />
+              }
+              label={
+                <>
+                  <T>Script actions</T>
+                </>
+              }
+            >
+              <ChevronDownIcon className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
+            </SharedTooltipTrigger>
+            <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
+              {scriptItems}
+            </MenuPopup>
+          </Menu>
+        </div>
       ) : (
         <SharedTooltipTrigger
           render={

@@ -47,8 +47,6 @@ export function DraftThreadHeader(props: {
       projectName: props.project.title,
     });
   };
-  const requiresThread = () =>
-    Dialog.alert(gt`Available after the first message`, gt`This action needs a saved thread.`);
   const gitMenu = useThreadGitMenuDefinition({
     environmentId,
     threadId: props.thread.id,
@@ -58,7 +56,6 @@ export function DraftThreadHeader(props: {
     gitStatus: status.data,
     gitOperationLabel: vcsActionLabelText(progress, messages),
     onOpenFilesInspector: openFiles,
-    onOpenGitInspector: requiresThread,
     onPull: async () => {
       if (!canWriteGit || !props.cwd) return;
       const result = await pull({ environmentId, input: { cwd: props.cwd } });

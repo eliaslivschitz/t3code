@@ -12487,7 +12487,6 @@
   "76b43259ce12e1d7": "T3 Code pobiera Codex i zarządza nim za Ciebie.",
   "76b7c1e02f8274aa": ["Dostawca ", ["provider"], " jest niedostępny."],
   "76b95046237ec3d3": ["Nie udało się sprawdzić projektów. ", ["error"]],
-  "76d05274e8c2318f": "Open here first",
   "76d0678dd81c7248": [
     [
       "count",
@@ -14652,7 +14651,6 @@
   "8b6b79702f5776bd": "Zmień nazwę wątku",
   "8b792eeab644546b": "Odpowiedź okna dialogowego",
   "8b79c8446371a64c": "Ten dokument tekstu sformatowanego jest uszkodzony.",
-  "8b7bfd7efde872cb": "Opens here first",
   "8b7c490563b1d818": ["Usuń zmienną środowiskową ", ["name"]],
   "8b7fa7359bc5eed1": "Rozpoczynanie logowania…",
   "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
@@ -16547,6 +16545,10 @@
   "9ebfbb25fac124f7": "Oczekujące na działanie",
   "9ec40be10697b223": "Konfigurowanie worktree…",
   "9ec433045537acfc": "Sprawdź ponownie",
+  "c73779bb321335e3": "Strona",
+  "57bd50aba2b5aa69": "Przegląd",
+  "0d865e87532344d0": "Otwórz tutaj najpierw",
+  "9302c55be95b3a00": "Przeładuj stronę wątku",
   "9ecd713745bf4623": "Komputery offline nie otrzymają tego ustawienia",
   "9ed2e7d282523c0e": [
     ["environment"],
@@ -18094,6 +18096,8 @@
     ]
   ],
   "aca20337ca834101": "Reload thread page",
+  "dc90755316ccad83": "Widok strony wątku",
+  "3d7bbc303ccd2dd1": "Więcej akcji",
   "aca49af80df5d1da": ["Uprawnienia: ", ["mode"], ". ", ["description"]],
   "aca4c889e5db3cb9": [
     [
@@ -20481,6 +20485,7 @@
   "c269e209043238c5": "Pokaż więcej",
   "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
   "c270450ea62cdf20": "Thread page is unavailable",
+  "3be1e11604bf0868": "Beads nie działa",
   "c27287920a7628e6": ["Połączono · ", ["ms"], " ms"],
   "c275e5918cdc607e": "Odświeżanie...",
   "c275e8272e382a4b": "Usuń projekt",
@@ -24686,7 +24691,6 @@
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e939b82d11ab1f54": "Także w tym przystanku",
   "e93aad3e46a96eaa": "Po 2 minutach",
-  "e93df2bd061e87f5": "Terminal and scripts",
   "e93f78005207c7b9": [
     [
       "count",

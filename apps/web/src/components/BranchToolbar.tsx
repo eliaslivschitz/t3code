@@ -866,10 +866,14 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   if (layout === "panel") {
     const showMachine =
-      activeEnvironmentOption !== null ||
-      !!autoEnvironmentLabel ||
-      showEnvironmentPicker ||
-      (!envLocked && addTargets.length > 0);
+      (hasMultipleEnvironments ||
+        Boolean(autoEnvironmentLabel) ||
+        !showGitControls ||
+        badgeWorkspaceMode) &&
+      (activeEnvironmentOption !== null ||
+        Boolean(autoEnvironmentLabel) ||
+        showEnvironmentPicker ||
+        (!machineLocked && addTargets.length > 0));
     const showMachineRow = showMachine && (panelSection === "all" || panelSection === "machine");
     const showWorkspaceRow =
       (showGitControls || !showMachine || machineRowHidden) &&

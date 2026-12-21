@@ -7,15 +7,15 @@ import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  HouseIcon,
   LayoutGridIcon,
   LayoutTemplateIcon,
+  MoreHorizontalIcon,
   PlayIcon,
-  PlusIcon,
   RefreshCwIcon,
   TerminalIcon,
 } from "lucide-react";
-import { Activity, use, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Activity, useEffect, useRef, useState } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -31,9 +32,8 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ThreadOpensOnPageToggle } from "./ThreadOpensOnPageToggle";
-import { ThreadPageToolbar } from "./threadPageToolbar";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { useThreadOpensOnPage } from "./ThreadOpensOnPageToggle";
 import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
 import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
@@ -50,7 +50,6 @@ export function ThreadPagePanel(props: {
   readonly terminal?: ThreadPageTerminalActions | undefined;
 }) {
   const gt = useGT();
-  const toolbar = use(ThreadPageToolbar);
   const { threadRef } = props;
   const shell = useThreadShell(threadRef);
   const [reloads, setReloads] = useState(0);
@@ -114,33 +113,27 @@ export function ThreadPagePanel(props: {
   });
 
   const reload = () => setReloads((count) => count + 1);
-  const terminalMenu =
-    props.terminal === undefined ? null : (
-      <ThreadPageTerminalMenu terminal={props.terminal} threadScripts={threadScripts} />
-    );
-  const opensOnPageToggle = <ThreadOpensOnPageToggle threadRef={threadRef} />;
+  const actionsMenu = (
+    <ThreadPageActionsMenu
+      threadRef={threadRef}
+      terminal={props.terminal}
+      threadScripts={threadScripts}
+      onReload={reload}
+    />
+  );
   if (page._tag === "Loading") return null;
   if (page._tag === "Missing")
     return (
       <ThreadOverview
         key={scopedThreadKey(threadRef)}
         threadRef={threadRef}
-        terminalMenu={
-          <>
-            {opensOnPageToggle}
-            {terminalMenu}
-          </>
-        }
-        reload={reload}
+        terminalMenu={actionsMenu}
       />
     );
   if (page._tag !== "Ready") {
     return (
       <div className="relative size-full">
-        <div className="absolute top-2 right-2 flex gap-1">
-          {opensOnPageToggle}
-          {terminalMenu}
-        </div>
+        <div className="absolute top-2 right-2 flex gap-1">{actionsMenu}</div>
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -161,111 +154,135 @@ export function ThreadPagePanel(props: {
       </div>
     );
   }
-  const destination = showOverview ? gt`Thread page` : gt`Thread overview`;
   return (
-    <div className="size-full">
-      {toolbar &&
-        createPortal(
-          <>
-            {opensOnPageToggle}
-            <SharedTooltipTrigger
-              label={destination}
-              side="bottom"
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={gt`Switch to ${{ label: destination }}`}
-                  onClick={() => setOverview({ key: threadKey, open: !showOverview })}
-                />
-              }
-            >
-              {showOverview ? <LayoutTemplateIcon /> : <LayoutGridIcon />}
-            </SharedTooltipTrigger>
-            {interactions.canOperate && !showOverview ? (
-              <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
-            ) : null}
-            {terminalMenu}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={gt`Reload thread page`}
-              onClick={reload}
-            >
-              <RefreshCwIcon />
-            </Button>
-          </>,
-          toolbar,
-        )}
-      {overview?.key === threadKey && (
-        <Activity mode={showOverview ? "visible" : "hidden"}>
-          <ThreadOverview key={threadKey} threadRef={threadRef} />
-        </Activity>
-      )}
-      <div className="size-full" hidden={showOverview}>
-        {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
-          until the file changes or they reload, which picks up the newest URL. */}
-        <HtmlRenderDocument
-          key={`${page.revision}:${reloads}`}
-          src={page.src}
-          title={shell?.title ?? gt`Thread page`}
-          threadRef={threadRef}
-          className="block size-full"
-          threadPage={{
-            state: interactions.state,
-            listening,
-            onRequest: interactions.onRequest,
+    <div className="flex size-full min-h-0 flex-col">
+      <div
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2.5"
+        data-thread-page-subbar
+      >
+        <ToggleGroup
+          aria-label={gt`Thread page view`}
+          value={[showOverview ? "overview" : "page"]}
+          onValueChange={(value) => {
+            const next = value[0];
+            if (next === "page" || next === "overview") {
+              setOverview({ key: threadKey, open: next === "overview" });
+            }
           }}
-        />
+        >
+          <ToggleGroupItem value="page">
+            <LayoutTemplateIcon className="size-3.5" aria-hidden />
+            <T context="thread page view switcher">Page</T>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="overview">
+            <LayoutGridIcon className="size-3.5" aria-hidden />
+            <T context="thread page view switcher">Overview</T>
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <div className="relative flex shrink-0 items-center gap-1">
+          {interactions.canOperate && !showOverview ? (
+            <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
+          ) : null}
+          {actionsMenu}
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {overview?.key === threadKey && (
+          <Activity mode={showOverview ? "visible" : "hidden"}>
+            <ThreadOverview key={threadKey} threadRef={threadRef} />
+          </Activity>
+        )}
+        <div className="size-full" hidden={showOverview}>
+          {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
+          until the file changes or they reload, which picks up the newest URL. */}
+          <HtmlRenderDocument
+            key={`${page.revision}:${reloads}`}
+            src={page.src}
+            title={shell?.title ?? gt`Thread page`}
+            threadRef={threadRef}
+            className="block size-full"
+            threadPage={{
+              state: interactions.state,
+              listening,
+              onRequest: interactions.onRequest,
+            }}
+          />
+        </div>
       </div>
     </div>
   );
 }
 
-function ThreadPageTerminalMenu(props: {
-  readonly terminal: ThreadPageTerminalActions;
+function ThreadPageActionsMenu(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly terminal: ThreadPageTerminalActions | undefined;
   readonly threadScripts: ReadonlyArray<ProjectScript>;
+  readonly onReload: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { terminal, threadScripts } = props;
+  const opensOnPage = useThreadOpensOnPage(props.threadRef);
+  const { terminal, threadScripts, onReload } = props;
   const scriptItem = (script: ProjectScript) => (
-    <MenuItem key={script.id} title={script.command} onClick={() => terminal.onRunScript(script)}>
+    <MenuItem key={script.id} title={script.command} onClick={() => terminal?.onRunScript(script)}>
       <PlayIcon aria-hidden />
       <MenuItemLabel>{projectScriptMenuLabel(script, messages)}</MenuItemLabel>
     </MenuItem>
   );
   return (
     <Menu>
-      <MenuTrigger
-        render={<Button variant="ghost" size="icon-xs" aria-label={gt`Terminal and scripts`} />}
-      >
-        <TerminalIcon />
+      <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={gt`More actions`} />}>
+        <MoreHorizontalIcon />
       </MenuTrigger>
-      <MenuPopup align="end" className="w-80">
-        {threadScripts.length > 0 ? (
-          <MenuGroup>
-            <MenuGroupLabel>
-              <T>Thread scripts</T>
-            </MenuGroupLabel>
-            {threadScripts.map(scriptItem)}
-          </MenuGroup>
+      <MenuPopup align="end" className="w-72">
+        {opensOnPage !== null ? (
+          <MenuCheckboxItem
+            checked={opensOnPage.enabled}
+            disabled={!opensOnPage.canOperate}
+            onCheckedChange={opensOnPage.setEnabled}
+          >
+            <HouseIcon aria-hidden />
+            <MenuItemLabel>
+              <T>Open here first</T>
+            </MenuItemLabel>
+          </MenuCheckboxItem>
         ) : null}
-        {terminal.projectScripts.length > 0 ? (
-          <MenuGroup>
-            <MenuGroupLabel>
-              <T>Project scripts</T>
-            </MenuGroupLabel>
-            {terminal.projectScripts.map(scriptItem)}
-          </MenuGroup>
-        ) : null}
-        {threadScripts.length > 0 || terminal.projectScripts.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem onClick={terminal.onOpenTerminal}>
-          <PlusIcon aria-hidden />
+        <MenuItem onClick={onReload}>
+          <RefreshCwIcon aria-hidden />
           <MenuItemLabel>
-            <T>Open new terminal</T>
+            <T>Reload thread page</T>
           </MenuItemLabel>
         </MenuItem>
+        {terminal !== undefined ? (
+          <>
+            <MenuSeparator />
+            {threadScripts.length > 0 ? (
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Thread scripts</T>
+                </MenuGroupLabel>
+                {threadScripts.map(scriptItem)}
+              </MenuGroup>
+            ) : null}
+            {terminal.projectScripts.length > 0 ? (
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Project scripts</T>
+                </MenuGroupLabel>
+                {terminal.projectScripts.map(scriptItem)}
+              </MenuGroup>
+            ) : null}
+            {threadScripts.length > 0 || terminal.projectScripts.length > 0 ? (
+              <MenuSeparator />
+            ) : null}
+            <MenuItem onClick={terminal.onOpenTerminal}>
+              <TerminalIcon aria-hidden />
+              <MenuItemLabel>
+                <T>Open new terminal</T>
+              </MenuItemLabel>
+            </MenuItem>
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

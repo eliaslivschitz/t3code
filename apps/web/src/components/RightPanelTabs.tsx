@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
-import { ThreadPageToolbar } from "./chat/threadPageToolbar";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -185,6 +184,10 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where thread pages are not offered (e.g. drafts and non-thread pages). */
+  onAddThreadPage?: (() => void) | undefined;
+  /** Absent where Beads is not set up or not offered. */
+  onAddBeads?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -196,6 +199,8 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  threadPageAvailable?: boolean;
+  beadsAvailable?: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
@@ -227,6 +232,8 @@ const SURFACE_DISABLED_REASONS = {
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
+  threadPage: msg("Thread page is unavailable"),
+  beads: msg("Beads is not running"),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
@@ -254,6 +261,8 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
+  threadPage: msg("Available after the first message."),
+  beads: msg("Beads is not running"),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
@@ -379,6 +388,10 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where thread pages are not offered. */
+  onAddThreadPage?: (() => void) | undefined;
+  /** Absent where Beads is not offered. */
+  onAddBeads?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -390,6 +403,8 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  threadPageAvailable: boolean;
+  beadsAvailable: boolean;
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
@@ -458,6 +473,30 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddThreadPage
+      ? [
+          {
+            label: msg("Thread page"),
+            icon: LayoutTemplate,
+            shortcut: "G",
+            available: props.threadPageAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.threadPage),
+            onClick: props.onAddThreadPage,
+          },
+        ]
+      : []),
+    ...(props.onAddBeads
+      ? [
+          {
+            label: msg("Beads"),
+            icon: CircleDotIcon,
+            shortcut: "K",
+            available: props.beadsAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.beads),
+            onClick: props.onAddBeads,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -1298,7 +1337,6 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
-  const [pageToolbar, setPageToolbar] = useState<HTMLDivElement | null>(null);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1432,6 +1470,30 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddThreadPage
+      ? [
+          {
+            label: msg("Thread page"),
+            icon: LayoutTemplate,
+            shortcut: "G",
+            available: props.threadPageAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.threadPage),
+            onClick: props.onAddThreadPage,
+          },
+        ]
+      : []),
+    ...(props.onAddBeads
+      ? [
+          {
+            label: msg("Beads"),
+            icon: CircleDotIcon,
+            shortcut: "K",
+            available: props.beadsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.beads),
+            onClick: props.onAddBeads,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -1755,7 +1817,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !props.layoutControls
+            ? "pr-(--workspace-titlebar-controls-inset)"
+            : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1977,20 +2041,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
-        {focusedSurface?.kind === "thread-page" && (
-          <div
-            ref={setPageToolbar}
-            className="flex shrink-0 items-center gap-0.5 empty:hidden [-webkit-app-region:no-drag]"
-          />
-        )}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
-          <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
+          <span
+            aria-hidden
+            className="hidden w-(--workspace-titlebar-controls-no-drag-width) shrink-0 wco:block"
+          />
         ) : null}
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-no-drag-width) [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>
@@ -2008,6 +2069,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddThreadPage={props.onAddThreadPage}
+            onAddBeads={props.onAddBeads}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
@@ -2017,12 +2080,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
+            threadPageAvailable={props.threadPageAvailable === true}
+            beadsAvailable={props.beadsAvailable === true}
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          <ThreadPageToolbar value={pageToolbar}>{props.children}</ThreadPageToolbar>
+          props.children
         )}
       </div>
     </PreviewPanelShell>

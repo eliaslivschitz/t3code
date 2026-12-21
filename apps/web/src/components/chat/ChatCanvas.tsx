@@ -60,6 +60,7 @@ export function ChatCanvas({
   preview,
   composerOverlayElement,
   detailsCardTopInset = 0,
+  defaultDetailsCardInlineOpen = true,
   rightPanelOpen,
   children,
   ...props
@@ -73,6 +74,7 @@ export function ChatCanvas({
   preview: ChatCanvasPreview | null;
   composerOverlayElement: HTMLElement | null;
   detailsCardTopInset?: number;
+  defaultDetailsCardInlineOpen?: boolean;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
@@ -184,7 +186,12 @@ export function ChatCanvas({
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
-      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+      : selectThreadPanelOpen(
+          state.threadPanelVisibilityByThreadKey,
+          threadRef,
+          "inline",
+          defaultDetailsCardInlineOpen,
+        ),
   );
   const model = resolveChatCanvasModel({
     measurements,

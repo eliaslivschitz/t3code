@@ -401,6 +401,27 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("honors defaultInlineOpen until toggled and preserves an explicit open across draft-to-server promotion", () => {
+    const store = useRightPanelStore.getState();
+    const inlineOpen = (defaultInlineOpen: boolean) =>
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+        defaultInlineOpen,
+      );
+    expect(inlineOpen(false)).toBe(false);
+    expect(inlineOpen(true)).toBe(true);
+
+    store.toggleThreadPanel(refA, "inline", false);
+    expect(inlineOpen(false)).toBe(true);
+    expect(inlineOpen(true)).toBe(true);
+
+    store.toggleThreadPanel(refA, "inline", false);
+    expect(inlineOpen(false)).toBe(false);
+    expect(inlineOpen(true)).toBe(false);
+  });
+
   it("keeps saved linked threads it can show and drops surfaces it cannot", () => {
     const linked = {
       id: "linked-thread:stale-id",

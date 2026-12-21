@@ -11800,7 +11800,6 @@
   "76b43259ce12e1d7": "T3 Code télécharge et gère Codex pour vous.",
   "76b7c1e02f8274aa": ["Le fournisseur ", ["provider"], " est indisponible."],
   "76b95046237ec3d3": ["Impossible de vérifier les projets. ", ["error"]],
-  "76d05274e8c2318f": "Open here first",
   "76d0678dd81c7248": [
     [
       "count",
@@ -13850,7 +13849,6 @@
   "8b6b79702f5776bd": "Renommer le fil",
   "8b792eeab644546b": "Réponse à la boîte de dialogue",
   "8b79c8446371a64c": "Ce document de texte enrichi est endommagé.",
-  "8b7bfd7efde872cb": "Opens here first",
   "8b7c490563b1d818": ["Supprimer la variable d’environnement ", ["name"]],
   "8b7fa7359bc5eed1": "Démarrage de la connexion…",
   "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
@@ -15647,6 +15645,10 @@
   "9ebfbb25fac124f7": "En attente d’action",
   "9ec40be10697b223": "Configuration du worktree…",
   "9ec433045537acfc": "Vérifier à nouveau",
+  "c73779bb321335e3": "Page",
+  "57bd50aba2b5aa69": "Vue d’ensemble",
+  "0d865e87532344d0": "Ouvrir ici en premier",
+  "9302c55be95b3a00": "Recharger la page du fil",
   "9ecd713745bf4623": "Les machines hors ligne ne recevront pas ce paramètre",
   "9ed2e7d282523c0e": [
     ["environment"],
@@ -17099,6 +17101,8 @@
     ]
   ],
   "aca20337ca834101": "Reload thread page",
+  "dc90755316ccad83": "Affichage de la page du fil",
+  "3d7bbc303ccd2dd1": "Plus d’actions",
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "aca4c889e5db3cb9": [
     [
@@ -19274,6 +19278,7 @@
   "c269e209043238c5": "Afficher plus",
   "c26bcadea290b1d5": ["Tout protéger (", ["count"], ")"],
   "c270450ea62cdf20": "Thread page is unavailable",
+  "3be1e11604bf0868": "Beads n’est pas en cours d’exécution",
   "c27287920a7628e6": ["Connecté · ", ["ms"], " ms"],
   "c275e5918cdc607e": "Actualisation...",
   "c275e8272e382a4b": "Supprimer un projet",
@@ -23209,7 +23214,6 @@
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e939b82d11ab1f54": "Aussi dans cette étape",
   "e93aad3e46a96eaa": "Après 2 minutes",
-  "e93df2bd061e87f5": "Terminal and scripts",
   "e93f78005207c7b9": [
     [
       "count",

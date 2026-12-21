@@ -10751,6 +10751,7 @@
   "a9346ae6fb2973e6": "Sitzungen",
   "a9406cb603a18154": "Angehängte Bilder",
   "a94c6cab2f6e990a": ["Merge back to ", ["title"]],
+  "e21422baae021f0e": "Angezeigt",
   "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
   "a94f4f487f873c7c": "Entwurf",
   "a959d634705a5dc5": "Neuer Chat",
@@ -12811,7 +12812,6 @@
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "cd29db2808e23bcb": ["Zurückgezogen von ", ["by"], "."],
   "cd31d4062208981f": "Alle Anbieter",
-  "cd33167e7c49cac0": "Diese Aktion braucht einen gespeicherten Thread.",
   "cd3933c4d1740135": "Worktree",
   "cd3f4759866a714c": [
     "Melde dich bei ",

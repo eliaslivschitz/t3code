@@ -11612,7 +11612,6 @@
   "76b43259ce12e1d7": "T3 Code downloads and manages Codex for you.",
   "76b7c1e02f8274aa": [["provider"], " provider is unavailable."],
   "76b95046237ec3d3": ["Could not check projects. ", ["error"]],
-  "76d05274e8c2318f": "Open here first",
   "76d0678dd81c7248": [
     [
       "count",
@@ -13632,7 +13631,6 @@
   "8b6b79702f5776bd": "Rename thread",
   "8b792eeab644546b": "Dialog response",
   "8b79c8446371a64c": "This rich text document is damaged.",
-  "8b7bfd7efde872cb": "Opens here first",
   "8b7c490563b1d818": ["Remove environment variable ", ["name"]],
   "8b7fa7359bc5eed1": "Starting sign-in…",
   "8b7fe7c0b46f87af": "Failed to copy folder path",
@@ -15412,6 +15410,10 @@
   "9ebfbb25fac124f7": "Awaiting action",
   "9ec40be10697b223": "Setting up worktree…",
   "9ec433045537acfc": "Check again",
+  "c73779bb321335e3": "Page",
+  "57bd50aba2b5aa69": "Overview",
+  "0d865e87532344d0": "Open here first",
+  "9302c55be95b3a00": "Reload thread page",
   "9ecd713745bf4623": "Offline machines will not get this setting",
   "9ed2e7d282523c0e": [
     ["environment"],
@@ -16838,6 +16840,8 @@
     ]
   ],
   "aca20337ca834101": "Reload thread page",
+  "dc90755316ccad83": "Thread page view",
+  "3d7bbc303ccd2dd1": "More actions",
   "aca49af80df5d1da": ["Permissions: ", ["mode"], ". ", ["description"]],
   "aca4c889e5db3cb9": [
     [
@@ -18960,6 +18964,7 @@
   "c269e209043238c5": "Show more",
   "c26bcadea290b1d5": ["Secure all (", ["count"], ")"],
   "c270450ea62cdf20": "Thread page is unavailable",
+  "3be1e11604bf0868": "Beads is not running",
   "c27287920a7628e6": ["Connected · ", ["ms"], " ms"],
   "c275e5918cdc607e": "Refreshing...",
   "c275e8272e382a4b": "Delete a project",
@@ -22837,7 +22842,6 @@
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e939b82d11ab1f54": "Also in this stop",
   "e93aad3e46a96eaa": "After 2 minutes",
-  "e93df2bd061e87f5": "Terminal and scripts",
   "e93f78005207c7b9": [
     [
       "count",

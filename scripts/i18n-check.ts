@@ -83,6 +83,7 @@ export const LOCALE_IDENTICAL: Readonly<Record<string, ReadonlySet<string>>> = {
     "Hex (local)",
     "Minimal",
     "Original",
+    "Page",
     "Participants",
     "Sessions",
     "Tokens",

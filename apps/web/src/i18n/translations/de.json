@@ -11768,7 +11768,6 @@
   "76b43259ce12e1d7": "T3 Code lädt Codex für dich herunter und verwaltet es.",
   "76b7c1e02f8274aa": ["Der Anbieter ", ["provider"], " ist nicht verfügbar."],
   "76b95046237ec3d3": ["Projekte konnten nicht geprüft werden. ", ["error"]],
-  "76d05274e8c2318f": "Open here first",
   "76d0678dd81c7248": [
     [
       "count",
@@ -13803,7 +13802,6 @@
   "8b6b79702f5776bd": "Thread umbenennen",
   "8b792eeab644546b": "Antwort auf Dialog",
   "8b79c8446371a64c": "Dieses Rich-Text-Dokument ist beschädigt.",
-  "8b7bfd7efde872cb": "Opens here first",
   "8b7c490563b1d818": ["Umgebungsvariable ", ["name"], " entfernen"],
   "8b7fa7359bc5eed1": "Anmeldung wird gestartet…",
   "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
@@ -15608,6 +15606,10 @@
   "9ebfbb25fac124f7": "Wartet auf Aktion",
   "9ec40be10697b223": "Worktree wird eingerichtet…",
   "9ec433045537acfc": "Erneut prüfen",
+  "c73779bb321335e3": "Seite",
+  "57bd50aba2b5aa69": "Übersicht",
+  "0d865e87532344d0": "Zuerst hier öffnen",
+  "9302c55be95b3a00": "Thread-Seite neu laden",
   "9ecd713745bf4623": "Offline-Rechner erhalten diese Einstellung nicht",
   "9ed2e7d282523c0e": [
     ["environment"],
@@ -17051,6 +17053,8 @@
     ]
   ],
   "aca20337ca834101": "Reload thread page",
+  "dc90755316ccad83": "Ansicht der Thread-Seite",
+  "3d7bbc303ccd2dd1": "Weitere Aktionen",
   "aca49af80df5d1da": ["Berechtigungen: ", ["mode"], ". ", ["description"]],
   "aca4c889e5db3cb9": [
     [
@@ -19243,6 +19247,7 @@
   "c269e209043238c5": "Mehr anzeigen",
   "c26bcadea290b1d5": ["Alle schützen (", ["count"], ")"],
   "c270450ea62cdf20": "Thread page is unavailable",
+  "3be1e11604bf0868": "Beads wird nicht ausgeführt",
   "c27287920a7628e6": ["Verbunden · ", ["ms"], " ms"],
   "c275e5918cdc607e": "Wird aktualisiert...",
   "c275e8272e382a4b": "Projekt löschen",
@@ -23182,7 +23187,6 @@
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e939b82d11ab1f54": "Auch in diesem Halt",
   "e93aad3e46a96eaa": "Nach 2 Minuten",
-  "e93df2bd061e87f5": "Terminal and scripts",
   "e93f78005207c7b9": [
     [
       "count",
