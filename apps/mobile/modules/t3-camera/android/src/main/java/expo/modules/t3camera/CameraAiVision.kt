@@ -13,370 +13,331 @@ import java.io.Closeable
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.Tensor
 
 private const val TAG = "CameraAiVision"
 
-/**
- * Runs vision TFLite models (MediaPipe Selfie Segmentation, Depth Anything V2/V3,
- * MediaPipe Face Detection) off the GL thread via LiteRT 2.5 CompiledModel:
- * tries Qualcomm Hexagon NPU first, then Adreno GPU, then CPU.
- */
+/** The first start on the NPU compiles the model on the phone: 11 s for Depth Anything on an S24. */
+private const val LOAD_LIMIT_SECONDS = 90L
+
+/** Sigmoid of 0.65 probability. */
+private const val FACE_LOGIT = 0.62f
+
+/** A part of the phone that can run a model, as the user picks it. */
+enum class CameraAiProcessor(val wire: String, val accelerator: Accelerator) {
+  NPU("npu", Accelerator.NPU),
+  GPU("gpu", Accelerator.GPU),
+  CPU("cpu", Accelerator.CPU);
+
+  companion object {
+    fun fromWire(value: String?): CameraAiProcessor = entries.firstOrNull { it.wire == value } ?: NPU
+  }
+}
+
+/** Runs one vision model (MediaPipe Selfie or Face, Depth Anything V2 or V3) off the GL thread. */
 class CameraAiVision(
   private val context: Context,
+  val modelId: String,
+  val wanted: CameraAiProcessor,
   private val onMask: (data: ByteArray, width: Int, height: Int) -> Unit,
   private val onObservation: (Map<String, Any?>) -> Unit,
 ) : Closeable {
+  /** One input or output, with the numbers that turn its bytes into values. */
+  private class Port(tensor: Tensor) {
+    val shape: IntArray = tensor.shape()
+    val type: DataType = tensor.dataType()
+    val scale = tensor.quantizationParams().scale.let { if (it == 0f) 1f else it }
+    val zeroPoint = tensor.quantizationParams().zeroPoint
+    val count = tensor.numElements()
+    val bytes: ByteBuffer = ByteBuffer.allocateDirect(tensor.numBytes()).order(ByteOrder.nativeOrder())
+
+    fun value(index: Int): Float = when (type) {
+      DataType.FLOAT32 -> bytes.getFloat(index * 4)
+      DataType.UINT8 -> ((bytes.get(index).toInt() and 0xFF) - zeroPoint) * scale
+      DataType.INT8 -> (bytes.get(index).toInt() - zeroPoint) * scale
+      else -> 0f
+    }
+  }
+
   private val executor = Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "t3camera-ai-vision").apply { priority = Thread.NORM_PRIORITY - 1 }
+    Thread(runnable, "t3camera-ai-$modelId").apply { priority = Thread.NORM_PRIORITY - 1 }
   }
   private val busy = AtomicBoolean(false)
-
-  @Volatile var activeModelId: String? = null
-    private set
-  @Volatile var activeBackend: String = "off"
-    private set
-  @Volatile var lastLatencyMs: Long = 0L
-    private set
-  @Volatile var lastLuma: Float = 0.5f
-    private set
-  @Volatile var lastFaceCount: Int = 0
-    private set
+  private val closed = AtomicBoolean(false)
 
   private var environment: Environment? = null
-  private var compiledModel: CompiledModel? = null
+  private var model: CompiledModel? = null
   private var inputBuffers: List<TensorBuffer> = emptyList()
   private var outputBuffers: List<TensorBuffer> = emptyList()
-  private var cpuFallback: Interpreter? = null
-  private var cpuOutputBuf: ByteBuffer? = null
+  private lateinit var input: Port
+  private lateinit var outputs: List<Port>
+  private var lastObservationMs = 0L
 
-  private var inputWidth = 256
-  private var inputHeight = 256
-  private var inputType: DataType = DataType.FLOAT32
-  private var inputScale = 1f
-  private var inputZeroPoint = 0
-  private var outputShape: IntArray = IntArray(0)
-  private var outputType: DataType = DataType.FLOAT32
-  private var outputScale = 1f
-  private var outputZeroPoint = 0
-  private var inputByteBuffer: ByteBuffer? = null
-  private var outputByteBuffer: ByteBuffer? = null
-  private var maskBytes: ByteArray? = null
-  private var lastObsEmitMs = 0L
+  /** Where the model really runs; null until it is loaded. */
+  @Volatile var processor: CameraAiProcessor? = null
+    private set
+  /** Why [wanted] did not take the model. */
+  @Volatile var refusal: String? = null
+    private set
+  @Volatile var luma = 0.5f
+    private set
+  @Volatile var faces = 0
+    private set
+  @Volatile var latencyMs = 0L
+    private set
 
-  val targetInputWidth: Int get() = inputWidth
-  val targetInputHeight: Int get() = inputHeight
+  val inputHeight: Int get() = input.shape[1]
+  val inputWidth: Int get() = input.shape[2]
 
-  fun load(modelId: String?): Boolean {
-    val loaded = AtomicBoolean(false)
-    val latch = CountDownLatch(1)
-    executor.execute {
-      try {
-        releaseModels()
-        if (modelId == null) {
-          activeModelId = null
-          activeBackend = "off"
-          loaded.set(true)
-          return@execute
-        }
-        val file = CameraAiModels.primaryFile(context, modelId)
-        if (file == null || !file.isFile) {
-          activeModelId = null
-          activeBackend = "missing"
-          return@execute
-        }
-        inspectMetadata(file)
-        val backendLabel = initCompiledModel(file) ?: initCpuFallback(file)
-        activeModelId = modelId
-        activeBackend = backendLabel
-        loaded.set(true)
-        Log.i(TAG, "Loaded $modelId (${inputWidth}x${inputHeight} $inputType) on $backendLabel")
-      } catch (error: Throwable) {
-        Log.e(TAG, "Failed to load vision model $modelId", error)
-        releaseModels()
-        activeModelId = null
-        activeBackend = "error"
-      } finally {
-        latch.countDown()
+  private val loading by lazy {
+    executor.submit {
+      val file = CameraAiModels.primaryFile(context, modelId) ?: error("The $modelId model is not on the phone.")
+      Interpreter(file, Interpreter.Options().apply { useXNNPACK = false }).use { header ->
+        input = Port(header.getInputTensor(0))
+        outputs = List(header.outputTensorCount) { Port(header.getOutputTensor(it)) }
       }
-    }
-    latch.await(15, TimeUnit.SECONDS)
-    return loaded.get()
-  }
-
-  private fun inspectMetadata(file: File) {
-    // Quick header read via Interpreter options with zero delegate overhead.
-    val opts = Interpreter.Options().apply { numThreads = 1 }
-    Interpreter(file, opts).use { interp ->
-      val inTensor = interp.getInputTensor(0)
-      val inShape = inTensor.shape()
-      inputHeight = inShape.getOrNull(1)?.coerceAtLeast(1) ?: 256
-      inputWidth = inShape.getOrNull(2)?.coerceAtLeast(1) ?: 256
-      inputType = inTensor.dataType()
-      inputScale = inTensor.quantizationParams().scale.let { if (it == 0f) 1f else it }
-      inputZeroPoint = inTensor.quantizationParams().zeroPoint
-      inputByteBuffer = ByteBuffer.allocateDirect(inputWidth * inputHeight * 3 * inputType.byteSize())
-        .order(ByteOrder.nativeOrder())
-
-      val outTensor = interp.getOutputTensor(0)
-      outputShape = outTensor.shape()
-      outputType = outTensor.dataType()
-      outputScale = outTensor.quantizationParams().scale.let { if (it == 0f) 1f else it }
-      outputZeroPoint = outTensor.quantizationParams().zeroPoint
-      val outCount = outputShape.fold(1) { acc, dim -> acc * dim.coerceAtLeast(1) }
-      outputByteBuffer = ByteBuffer.allocateDirect(outCount * outputType.byteSize())
-        .order(ByteOrder.nativeOrder())
-    }
-  }
-
-  private fun initCompiledModel(file: File): String? {
-    val nativeDir = context.applicationInfo.nativeLibraryDir
-    val env = runCatching {
-      Environment.create(
+      val libraries = context.applicationInfo.nativeLibraryDir
+      environment = Environment.create(
         context,
-        mapOf(Environment.Option.DispatchLibraryDir to nativeDir),
+        mapOf(
+          Environment.Option.DispatchLibraryDir to libraries,
+          Environment.Option.CompilerPluginLibraryDir to libraries,
+        ),
       )
-    }.getOrElse {
-      runCatching { Environment.create(context) }.getOrNull() ?: return null
-    }
-    val candidates = listOf(
-      Accelerator.NPU to "LiteRT NPU",
-      Accelerator.GPU to "LiteRT GPU",
-    )
-    for ((accel, label) in candidates) {
-      val model = runCatching {
-        val options = CompiledModel.Options(accel, Accelerator.CPU)
-        CompiledModel.create(file.absolutePath, options, env)
-      }.onFailure {
-        Log.w(TAG, "$label unavailable for ${file.name}: ${it.message}")
-      }.getOrNull() ?: continue
-      val ins = runCatching { model.createInputBuffers() }.getOrNull()
-      val outs = runCatching { model.createOutputBuffers() }.getOrNull()
-      if (ins != null && outs != null && ins.isNotEmpty() && outs.isNotEmpty()) {
-        environment = env
-        compiledModel = model
-        inputBuffers = ins
-        outputBuffers = outs
-        return if (model.isNonCpuFullyAccelerated()) label else "$label (hybrid)"
+      for (candidate in listOf(wanted) + (CameraAiProcessor.entries - wanted)) {
+        if (closed.get()) break
+        val failure = runCatching { start(file, candidate) }.exceptionOrNull() ?: break
+        Log.w(TAG, "$modelId does not run on ${candidate.wire}", failure)
+        releaseModel()
+        if (candidate == wanted) refusal = failure.message ?: failure.toString()
       }
-      runCatching { model.close() }
+      checkNotNull(processor) { refusal ?: "The $modelId model did not start." }
+      Log.i(TAG, "$modelId runs on ${processor?.wire}")
     }
-    runCatching { env.close() }
-    return null
   }
 
-  private fun initCpuFallback(file: File): String {
-    val opts = Interpreter.Options().apply {
-      numThreads = 4
-      useXNNPACK = true
+  /**
+   * Blocks until the model runs on [wanted], or on another processor when that one does not take it.
+   * It loads once, however many callers wait for it.
+   */
+  fun load() {
+    try {
+      loading.get(LOAD_LIMIT_SECONDS, TimeUnit.SECONDS)
+    } catch (error: ExecutionException) {
+      throw error.cause ?: error
+    } catch (_: TimeoutException) {
+      error("The $modelId model did not load in $LOAD_LIMIT_SECONDS seconds.")
     }
-    val interp = Interpreter(file, opts)
-    cpuFallback = interp
-    cpuOutputBuf = outputByteBuffer
-    return "CPU XNNPACK"
+    check(!closed.get()) { "The $modelId model was stopped while it was starting." }
   }
 
-  /** Submits an upright top-down RGBA frame; drops cleanly when the previous pass is still running. */
+  private fun start(file: File, candidate: CameraAiProcessor) {
+    val created = CompiledModel.create(
+      file.absolutePath,
+      CompiledModel.Options(candidate.accelerator),
+      checkNotNull(environment),
+    )
+    model = created
+    // LiteRT quietly runs on the CPU what the chosen processor does not take.
+    check(candidate == CameraAiProcessor.CPU || created.isNonCpuFullyAccelerated()) {
+      "The ${candidate.wire.uppercase()} does not take the $modelId model."
+    }
+    inputBuffers = created.createInputBuffers()
+    outputBuffers = created.createOutputBuffers()
+    infer()
+    processor = candidate
+  }
+
+  private fun infer() {
+    input.bytes.rewind()
+    inputBuffers[0].write(input.bytes)
+    checkNotNull(model).run(inputBuffers, outputBuffers)
+    for ((buffer, output) in outputBuffers.zip(outputs)) {
+      output.bytes.clear()
+      buffer.read(output.bytes)
+    }
+  }
+
+  /** Takes an upright top-down RGBA frame, or drops it while the last one is still being looked at. */
   fun submitFrame(rgba: ByteArray, width: Int, height: Int) {
-    val modelId = activeModelId ?: return
-    if (!busy.compareAndSet(false, true)) return
-    executor.execute {
+    if (processor == null || closed.get() || !busy.compareAndSet(false, true)) return
+    val task = Runnable {
       try {
-        val inBuf = inputByteBuffer ?: return@execute
-        val outBuf = outputByteBuffer ?: return@execute
         val startMs = SystemClock.elapsedRealtime()
-        fillInput(rgba, width, height, inBuf)
-
-        val model = compiledModel
-        if (model != null && inputBuffers.isNotEmpty() && outputBuffers.isNotEmpty()) {
-          inBuf.rewind()
-          inputBuffers[0].write(inBuf)
-          model.run(inputBuffers, outputBuffers)
-          outBuf.clear()
-          outputBuffers[0].read(outBuf)
-          outBuf.rewind()
-        } else {
-          val interp = cpuFallback ?: return@execute
-          val cpuOut = cpuOutputBuf ?: return@execute
-          cpuOut.clear()
-          interp.run(inBuf, cpuOut)
-          cpuOut.rewind()
-        }
-
-        val latency = SystemClock.elapsedRealtime() - startMs
-        lastLatencyMs = latency
+        fillInput(rgba, width, height)
+        infer()
+        latencyMs = SystemClock.elapsedRealtime() - startMs
         when (modelId) {
-          "selfie" -> emitMask(outBuf, isDepth = false, latencyMs = latency)
-          "depth_v2", "depth_v3" -> emitMask(outBuf, isDepth = true, latencyMs = latency)
-          "face" -> emitFaceSummary(outBuf, latencyMs = latency)
+          "face" -> {
+            faces = countFaces()
+            observe("faces=$faces")
+          }
+          "selfie" -> {
+            emitMask(isDepth = false)
+            observe("person")
+          }
+          else -> {
+            emitMask(isDepth = true)
+            observe("depth")
+          }
         }
       } catch (error: Throwable) {
-        Log.w(TAG, "Vision pass failed for $modelId: ${error.message}")
+        Log.w(TAG, "Vision pass failed for $modelId", error)
       } finally {
         busy.set(false)
       }
     }
+    // The GL thread may still hold a model that was closed a moment ago.
+    runCatching { executor.execute(task) }.onFailure { busy.set(false) }
   }
 
-  private fun fillInput(rgba: ByteArray, srcW: Int, srcH: Int, dst: ByteBuffer) {
-    dst.clear()
+  private fun fillInput(rgba: ByteArray, sourceWidth: Int, sourceHeight: Int) {
+    val target = input.bytes
+    target.clear()
     var lumaSum = 0.0
-    var sampleCount = 0
-    val dstW = inputWidth
-    val dstH = inputHeight
-    val invScale = 1f / inputScale
-    for (y in 0 until dstH) {
-      val sy = (y * srcH) / dstH
-      val rowOffset = sy * srcW
-      for (x in 0 until dstW) {
-        val sx = (x * srcW) / dstW
-        val idx = (rowOffset + sx) * 4
-        val r = rgba[idx].toInt() and 0xFF
-        val g = rgba[idx + 1].toInt() and 0xFF
-        val b = rgba[idx + 2].toInt() and 0xFF
+    var samples = 0
+    for (y in 0 until inputHeight) {
+      val row = (y * sourceHeight) / inputHeight * sourceWidth
+      for (x in 0 until inputWidth) {
+        val index = (row + (x * sourceWidth) / inputWidth) * 4
+        val r = rgba[index].toInt() and 0xFF
+        val g = rgba[index + 1].toInt() and 0xFF
+        val b = rgba[index + 2].toInt() and 0xFF
         if ((x and 3) == 0 && (y and 3) == 0) {
           lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-          sampleCount++
+          samples++
         }
-        when (inputType) {
-          DataType.UINT8 -> {
-            dst.put(r.toByte())
-            dst.put(g.toByte())
-            dst.put(b.toByte())
-          }
-          DataType.INT8 -> {
-            dst.put(((r / 255f) * invScale + inputZeroPoint).toInt().coerceIn(-128, 127).toByte())
-            dst.put(((g / 255f) * invScale + inputZeroPoint).toInt().coerceIn(-128, 127).toByte())
-            dst.put(((b / 255f) * invScale + inputZeroPoint).toInt().coerceIn(-128, 127).toByte())
-          }
-          else -> {
-            dst.putFloat(r / 255f)
-            dst.putFloat(g / 255f)
-            dst.putFloat(b / 255f)
-          }
-        }
+        putChannel(r)
+        putChannel(g)
+        putChannel(b)
       }
     }
-    if (sampleCount > 0) lastLuma = (lumaSum / sampleCount).toFloat()
-    dst.rewind()
+    if (samples > 0) luma = (lumaSum / samples).toFloat()
   }
 
-  private fun readValue(buf: ByteBuffer, index: Int): Float = when (outputType) {
-    DataType.FLOAT32 -> buf.getFloat(index * 4)
-    DataType.UINT8 -> ((buf.get(index).toInt() and 0xFF) - outputZeroPoint) * outputScale
-    DataType.INT8 -> (buf.get(index).toInt() - outputZeroPoint) * outputScale
-    else -> 0f
+  private fun putChannel(value: Int) {
+    when (input.type) {
+      DataType.UINT8 -> input.bytes.put(value.toByte())
+      DataType.INT8 -> input.bytes.put(
+        (value / 255f / input.scale + input.zeroPoint).toInt().coerceIn(-128, 127).toByte(),
+      )
+      else -> input.bytes.putFloat(value / 255f)
+    }
   }
 
-  private fun emitMask(outBuf: ByteBuffer, isDepth: Boolean, latencyMs: Long) {
-    val (mh, mw, channels) = resolveMaskDimensions()
-    val count = mh * mw
-    if (count <= 0) return
-    val out = maskBytes?.takeIf { it.size == count } ?: ByteArray(count).also { maskBytes = it }
+  private fun emitMask(isDepth: Boolean) {
+    val output = outputs[0]
+    val height = output.shape[1]
+    val width = output.shape[2]
+    val count = width * height
+    val channels = output.count / count
+    // The renderer reads the last mask from its own thread, so it is never written over.
+    val out = ByteArray(count)
     if (isDepth) {
-      var minVal = Float.POSITIVE_INFINITY
-      var maxVal = Float.NEGATIVE_INFINITY
+      var low = Float.POSITIVE_INFINITY
+      var high = Float.NEGATIVE_INFINITY
       for (i in 0 until count) {
-        val v = readValue(outBuf, i * channels)
-        if (v.isFinite()) {
-          if (v < minVal) minVal = v
-          if (v > maxVal) maxVal = v
+        val value = output.value(i * channels)
+        if (value.isFinite()) {
+          low = min(low, value)
+          high = max(high, value)
         }
       }
-      val span = max(1e-4f, maxVal - minVal)
+      val span = max(1e-4f, high - low)
       for (i in 0 until count) {
-        val v = readValue(outBuf, i * channels)
-        val norm = if (v.isFinite()) ((v - minVal) / span).coerceIn(0f, 1f) else 0f
-        out[i] = (norm * 255f).toInt().coerceIn(0, 255).toByte()
+        val value = output.value(i * channels)
+        val share = if (value.isFinite()) ((value - low) / span).coerceIn(0f, 1f) else 0f
+        // V2 answers how near a point is, V3 how far.
+        val near = if (modelId == "depth_v3") 1f - share else share
+        out[i] = (near * 255f).toInt().toByte()
       }
     } else {
       for (i in 0 until count) {
-        val raw = if (channels >= 2) {
-          readValue(outBuf, i * channels + 1)
-        } else {
-          readValue(outBuf, i * channels)
-        }
-        val prob = if (raw in 0f..1f) raw else (1f / (1f + exp(-raw)))
-        out[i] = (prob * 255f).toInt().coerceIn(0, 255).toByte()
+        val raw = output.value(i * channels + if (channels >= 2) 1 else 0)
+        val person = if (raw in 0f..1f) raw else 1f / (1f + exp(-raw))
+        out[i] = (person * 255f).toInt().coerceIn(0, 255).toByte()
       }
     }
-    onMask(out, mw, mh)
-    maybeEmitTelemetry(latencyMs, extra = if (isDepth) "depth" else "person")
+    onMask(out, width, height)
   }
 
-  private fun emitFaceSummary(outBuf: ByteBuffer, latencyMs: Long) {
-    val total = outputShape.fold(1) { acc, dim -> acc * dim.coerceAtLeast(1) }
-    var faces = 0
-    val last = outputShape.lastOrNull()?.coerceAtLeast(1) ?: 1
-    if (last == 1) {
-      for (i in 0 until total) {
-        val s = readValue(outBuf, i)
-        val prob = if (s in 0f..1f) s else 1f / (1f + exp(-s))
-        if (prob > 0.72f) faces++
+  private class Face(val score: Float, val x: Float, val y: Float, val size: Float)
+
+  /**
+   * BlazeFace answers for two anchors in each cell of a 16x16 grid, then for six in each cell of an
+   * 8x8 grid. One face lights up several of them, so only the best of those that overlap counts.
+   */
+  private fun countFaces(): Int {
+    val found = mutableListOf<Face>()
+    for ((boxes, scores, grid) in listOf(Triple(outputs[0], outputs[2], 16), Triple(outputs[1], outputs[3], 8))) {
+      val anchors = scores.count / (grid * grid)
+      for (i in 0 until scores.count) {
+        val score = scores.value(i)
+        if (score < FACE_LOGIT) continue
+        val cell = i / anchors
+        found += Face(
+          score,
+          x = (cell % grid + 0.5f) / grid + boxes.value(i * 16) / inputWidth,
+          y = (cell / grid + 0.5f) / grid + boxes.value(i * 16 + 1) / inputHeight,
+          size = boxes.value(i * 16 + 2) / inputWidth,
+        )
       }
-    } else {
-      // Fallback heuristic if boxes tensor arrived first: count non-zero anchors conservatively.
-      val side = sqrt(total.toDouble()).toInt().coerceAtLeast(1)
-      if (side > 0) faces = 0
     }
-    lastFaceCount = min(faces, 20)
-    maybeEmitTelemetry(latencyMs, extra = "faces=$lastFaceCount")
+    val kept = mutableListOf<Face>()
+    for (face in found.sortedByDescending { it.score }) {
+      if (kept.none { abs(it.x - face.x) < it.size / 2 && abs(it.y - face.y) < it.size / 2 }) kept += face
+    }
+    return kept.size
   }
 
-  private fun maybeEmitTelemetry(latencyMs: Long, extra: String) {
+  private fun observe(what: String) {
     val now = SystemClock.elapsedRealtime()
-    if (now - lastObsEmitMs < 650L) return
-    lastObsEmitMs = now
+    if (now - lastObservationMs < 650L) return
+    lastObservationMs = now
+    val lowLight = luma < 0.19f
     onObservation(
-      mapOf(
-        "source" to (activeModelId ?: "vision"),
-        "backend" to activeBackend,
-        "text" to if (lastLuma < 0.19f) "Low light detected · $extra · ${latencyMs}ms" else "$extra · ${latencyMs}ms",
-        "latencyMs" to latencyMs.toDouble(),
-        "luma" to lastLuma.toDouble(),
-        "faces" to lastFaceCount,
-        "lowLight" to (lastLuma < 0.19f),
-        "timestampMs" to System.currentTimeMillis().toDouble(),
-      ),
+      buildMap {
+        put("source", modelId)
+        put("backend", processor?.wire?.uppercase())
+        put("text", "${if (lowLight) "Low light detected · " else ""}$what · ${latencyMs}ms")
+        put("latencyMs", latencyMs.toDouble())
+        put("luma", luma.toDouble())
+        if (modelId == "face") put("faces", faces)
+        put("lowLight", lowLight)
+        put("timestampMs", System.currentTimeMillis().toDouble())
+      },
     )
   }
 
-  private fun resolveMaskDimensions(): Triple<Int, Int, Int> {
-    val s = outputShape
-    return when (s.size) {
-      4 -> Triple(s[1], s[2], s[3].coerceAtLeast(1))
-      3 -> Triple(s[1], s[2], 1)
-      2 -> Triple(s[0], s[1], 1)
-      else -> Triple(0, 0, 1)
-    }
-  }
-
-  private fun releaseModels() {
-    inputBuffers.forEach { runCatching { it.close() } }
-    outputBuffers.forEach { runCatching { it.close() } }
+  private fun releaseModel() {
+    (inputBuffers + outputBuffers).forEach { runCatching { it.close() } }
     inputBuffers = emptyList()
     outputBuffers = emptyList()
-    runCatching { compiledModel?.close() }
-    runCatching { environment?.close() }
-    runCatching { cpuFallback?.close() }
-    compiledModel = null
-    environment = null
-    cpuFallback = null
-    cpuOutputBuf = null
+    runCatching { model?.close() }
+    model = null
   }
 
+  /** Returns at once; the model goes when the work it is in the middle of ends. */
   override fun close() {
-    load(null)
-    executor.shutdownNow()
+    if (closed.getAndSet(true)) return
+    executor.execute {
+      processor = null
+      releaseModel()
+      runCatching { environment?.close() }
+      environment = null
+    }
+    executor.shutdown()
   }
 
   companion object {

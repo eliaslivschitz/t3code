@@ -236,9 +236,7 @@ class T3CameraModule : Module() {
     AsyncFunction("deleteAiModel").Coroutine { modelId: String ->
       val ctx = requireNotNull(appContext.reactContext)
       withContext(Dispatchers.IO) {
-        if (engine().aiState()["visionModel"] == modelId) {
-          engine().setAiVisionModel(null)
-        }
+        engine().stopAiVisionModel(modelId)
         CameraAiModels.delete(ctx, modelId)
         CameraAiModels.listStatus(ctx)
       }
@@ -259,8 +257,14 @@ class T3CameraModule : Module() {
       )
     }
 
-    AsyncFunction("setAiVisionModel").Coroutine { modelId: String? ->
-      withContext(Dispatchers.IO) { engine().setAiVisionModel(modelId) }
+    AsyncFunction("setAiVisionModels").Coroutine { models: Map<String, String>, maskModelId: String? ->
+      val request = CameraEngine.AiVisionRequest(
+        models.mapValues { CameraAiProcessor.fromWire(it.value) },
+        maskModelId,
+      )
+      // Requests are taken in the order of the calls; only the loads may overlap.
+      engine().requestAiVision(request)
+      withContext(Dispatchers.IO) { engine().loadAiVision(request) }
     }
 
     Function("setAiLiveMode") { mode: String ->

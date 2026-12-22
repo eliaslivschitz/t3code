@@ -183,6 +183,18 @@ export interface CameraAiObservation {
   readonly timestampMs: number;
 }
 
+/** Backends are lower case here, and upper case in the labels of an observation. */
+export interface CameraAiVisionModel {
+  readonly id: string;
+  /** The processor it was started for; null when it did not start on any. */
+  readonly wanted: "npu" | "gpu" | "cpu" | null;
+  /** Where it really runs; null until it does. */
+  readonly backend: "npu" | "gpu" | "cpu" | null;
+  /** Why it did not start, or not on the processor that was asked for. */
+  readonly problem: string | null;
+  readonly latencyMs: number;
+}
+
 export interface CameraAiState {
   readonly effect: CameraAiEffect;
   readonly strength: number;
@@ -192,9 +204,7 @@ export interface CameraAiState {
   readonly invertMask?: boolean;
   readonly autoNight?: boolean;
   readonly visionIntervalMs?: number;
-  readonly visionModel: string | null;
-  readonly visionBackend: string;
-  readonly visionLatencyMs: number;
+  readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
   readonly luma: number;
   readonly faces: number;
   readonly liveMode: CameraAiLiveMode;
@@ -256,7 +266,11 @@ interface T3CameraModule {
   deleteAiModel(modelId: string): Promise<CameraAiModelInfo[]>;
   setAiEffect(effect: CameraAiEffect, strength: number): CameraAiState;
   setAiEffectOptions(options: CameraAiEffectOptions): CameraAiState;
-  setAiVisionModel(modelId: string | null): Promise<CameraAiState>;
+  /** Makes exactly these models run, by id, and resolves once each has started or failed. */
+  setAiVisionModels(
+    models: Readonly<Record<string, "npu" | "gpu" | "cpu">>,
+    maskModelId: string | null,
+  ): Promise<CameraAiState>;
   setAiLiveMode(mode: CameraAiLiveMode): void;
   setAiSpeakReplies(enabled: boolean): void;
   setAiLiveSettings(options: CameraAiLiveSettings): CameraAiState;

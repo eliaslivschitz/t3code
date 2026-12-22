@@ -9,11 +9,15 @@ import type { CameraAiSettings } from "./cameraAiSettings";
 import { cameraErrorsToSend } from "./cameraErrorCaptureLogic";
 import { CameraErrorLog, useCameraErrors } from "./CameraErrorLog";
 import {
-  LIVE_MODELS,
+  liveModels,
   maskModelFor,
+  NODE_SPECS,
   type CameraAiChoice,
   type CameraAiEngine,
+  type ComputeBackend,
   type MaskEffect,
+  type VisionModelId,
+  type VisionRun,
 } from "./cameraPipelinesLogic";
 import {
   CameraSheet,
@@ -31,7 +35,7 @@ import type {
   CameraAiLiveState,
   CameraAiModelInfo,
   CameraAiModelProgress,
-  CameraAiState,
+  CameraAiVisionModel,
 } from "./nativeCamera";
 
 export type CameraAiTab = "filters" | "cutout" | "live" | "enhance" | "models" | "errors";
@@ -83,6 +87,56 @@ export function useMaskLabel(): (effect: MaskEffect) => string {
   return (effect) => labels[effect];
 }
 
+export function useVisionModelLabel(): (modelId: VisionModelId) => string {
+  const gt = useGT();
+  const labels: Record<VisionModelId, string> = {
+    selfie: gt`Person`,
+    depth_v2: gt`Depth V2`,
+    depth_v3: gt`Depth V3`,
+    face: gt`Faces`,
+  };
+  return (modelId) => labels[modelId];
+}
+
+export function ProcessorChoice<Backend extends ComputeBackend>(props: {
+  readonly options: ReadonlyArray<Backend>;
+  readonly value: Backend;
+  readonly onChange: (value: Backend) => void;
+}) {
+  return (
+    <Segmented
+      options={props.options.map((value) => ({ value, label: value.toUpperCase() }))}
+      value={props.value}
+      onChange={(value) => {
+        void Haptics.selectionAsync();
+        props.onChange(value);
+      }}
+    />
+  );
+}
+
+/** Which vision models are still starting, or run on another processor than was asked for. */
+export function VisionStatus(props: {
+  readonly wanted: ReadonlyArray<VisionRun>;
+  readonly models: ReadonlyArray<CameraAiVisionModel>;
+}) {
+  const gt = useGT();
+  const label = useVisionModelLabel();
+  return props.wanted.map(({ id, backend }) => {
+    const known = props.models.find((model) => model.id === id);
+    if (known?.backend === backend) return null;
+    const model = label(id);
+    const processor = backend.toUpperCase();
+    return (
+      <AppText key={id} className="text-xs text-amber-200">
+        {known?.backend && known.wanted === backend
+          ? gt`${{ model }} runs on the ${{ other: known.backend.toUpperCase() }}. The ${{ processor }} did not take it.`
+          : gt`${{ model }} is starting on the ${{ processor }}. The first time can take half a minute.`}
+      </AppText>
+    );
+  });
+}
+
 function formatModelSize(sizeMb: number): string {
   return sizeMb >= 1000 ? `${(sizeMb / 1024).toFixed(1)} GB` : `${sizeMb.toFixed(1)} MB`;
 }
@@ -110,7 +164,8 @@ export function CameraAiLabSheet(props: {
   readonly engine: CameraAiEngine;
   readonly choice: CameraAiChoice;
   readonly pipelineNames: ReadonlyArray<string>;
-  readonly vision: Pick<CameraAiState, "visionBackend" | "visionLatencyMs" | "luma">;
+  readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
+  readonly luma: number;
   readonly settings: CameraAiSettings;
   readonly models: ReadonlyArray<CameraAiModelInfo>;
   readonly progress: Record<string, CameraAiModelProgress>;
@@ -209,7 +264,7 @@ function FiltersTab(props: TabProps & { readonly effect: CameraAiEffect }) {
   return (
     <SheetSection
       title={gt`Filters & night boost`}
-      detail={props.vision.luma < 0.19 ? gt`Low light` : null}
+      detail={props.luma < 0.19 ? gt`Low light` : null}
     >
       <Segmented
         options={filters}
@@ -253,7 +308,10 @@ function CutoutTab(
   const levels = useLevelOptions();
   const rates = useMaskRateOptions();
   const maskLabel = useMaskLabel();
-  const { settings, vision } = props;
+  const { settings } = props;
+  const shown =
+    props.visionModels.find((model) => model.id === props.engine.maskModelId) ??
+    props.visionModels[0];
   const download = (modelId: string | null) => {
     if (modelId && props.missing.has(modelId) && !props.progress[modelId]) {
       props.onDownloadModel(modelId);
@@ -263,8 +321,8 @@ function CutoutTab(
     <SheetSection
       title={gt`Person cutout & depth`}
       detail={
-        props.engine.visionModelId && vision.visionBackend !== "off"
-          ? `${vision.visionBackend}${vision.visionLatencyMs > 0 ? ` · ${Math.round(vision.visionLatencyMs)} ms` : ""}`
+        shown?.backend
+          ? `${shown.backend.toUpperCase()}${shown.latencyMs > 0 ? ` · ${Math.round(shown.latencyMs)} ms` : ""}`
           : null
       }
     >
@@ -323,6 +381,14 @@ function CutoutTab(
           }}
         />
       </SheetField>
+      <SheetField label={gt`Processor for the cutout and the face count`}>
+        <ProcessorChoice
+          options={NODE_SPECS.vision_model.backends}
+          value={settings.visionBackend}
+          onChange={(visionBackend) => props.onUpdateSettings({ visionBackend })}
+        />
+      </SheetField>
+      <VisionStatus wanted={props.engine.visionModels} models={props.visionModels} />
       <SheetField label={gt`Edge feather`}>
         <Segmented
           options={levels}
@@ -352,10 +418,10 @@ function CutoutTab(
       />
       <SheetToggle
         label={gt`Count faces`}
-        detail={gt`Saved with the take. Runs while no cutout is on; the model is 0.7 MB.`}
+        detail={gt`Saved with the take. The model is 2.5 MB.`}
         value={
           props.pipelineNames.length > 0
-            ? props.engine.visionModelId === "face"
+            ? props.engine.visionModels.some((model) => model.id === "face")
             : props.choice.countFaces
         }
         onChange={(countFaces) => {
@@ -370,14 +436,17 @@ function CutoutTab(
 function LiveTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
   const gt = useGT();
   const { settings, engine, liveState } = props;
+  const canRun = (liveMode: CameraAiLiveMode, withSettings: CameraAiSettings) => {
+    if (!liveModels(liveMode, withSettings).some((modelId) => props.missing.has(modelId))) {
+      return true;
+    }
+    ToastAndroid.show(gt`Download the model first.`, ToastAndroid.SHORT);
+    props.onTab("models");
+    return false;
+  };
   const chooseMode = (liveMode: CameraAiLiveMode) => {
     void Haptics.selectionAsync();
-    if (LIVE_MODELS[liveMode].some((modelId) => props.missing.has(modelId))) {
-      ToastAndroid.show(gt`Download the model first.`, ToastAndroid.SHORT);
-      props.onTab("models");
-      return;
-    }
-    props.onChoose({ liveMode });
+    if (canRun(liveMode, settings)) props.onChoose({ liveMode });
   };
   return (
     <SheetSection
@@ -483,22 +552,20 @@ function LiveTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
         />
       </SheetField>
       <SheetField label={gt`FastVLM processor`}>
-        <Segmented
-          options={[
-            { value: "npu", label: "NPU" },
-            { value: "gpu", label: "GPU" },
-            { value: "cpu", label: "CPU" },
-          ]}
+        <ProcessorChoice
+          options={NODE_SPECS.fastvlm.backends}
           value={settings.fastVlmBackend}
-          onChange={(fastVlmBackend) => props.onUpdateSettings({ fastVlmBackend })}
+          onChange={(fastVlmBackend) => {
+            // The NPU has its own file, so the one that runs now may not be enough.
+            if (canRun(props.choice.liveMode, { ...settings, fastVlmBackend })) {
+              props.onUpdateSettings({ fastVlmBackend });
+            }
+          }}
         />
       </SheetField>
       <SheetField label={gt`Gemma 4 processor`}>
-        <Segmented
-          options={[
-            { value: "gpu", label: "GPU" },
-            { value: "cpu", label: "CPU" },
-          ]}
+        <ProcessorChoice
+          options={["gpu", "cpu"]}
           value={settings.gemmaBackend}
           onChange={(gemmaBackend) => props.onUpdateSettings({ gemmaBackend })}
         />

@@ -9,6 +9,7 @@ import {
   downloadProgress,
   LanguageChoice,
   nearestStep,
+  ProcessorChoice,
   PromptInput,
   ReplyLengthChoice,
   ScoutIntervalChoice,
@@ -16,6 +17,8 @@ import {
   useLevelOptions,
   useMaskLabel,
   useMaskRateOptions,
+  useVisionModelLabel,
+  VisionStatus,
   VoiceWindowChoice,
 } from "./CameraAiLabSheet";
 import type { CameraAiSettings } from "./cameraAiSettings";
@@ -30,6 +33,7 @@ import {
   NODE_SPECS,
   NODE_TYPES,
   removeNode,
+  requiredModel,
   toggleWire,
   wireStream,
   type CameraAiPipeline,
@@ -39,6 +43,7 @@ import {
   type PipelinePlan,
   type SkippedNode,
   type StreamKind,
+  type VisionModelId,
 } from "./cameraPipelinesLogic";
 import {
   CameraSheet,
@@ -50,7 +55,9 @@ import {
   SheetToggle,
   type CameraDock,
 } from "./CameraSheet";
-import type { CameraAiModelInfo, CameraAiModelProgress } from "./nativeCamera";
+import type { CameraAiModelInfo, CameraAiModelProgress, CameraAiVisionModel } from "./nativeCamera";
+
+const VISION_MODELS: ReadonlyArray<VisionModelId> = ["selfie", "depth_v2", "depth_v3", "face"];
 
 const NODE_HEIGHT = 48;
 const ROW_HEIGHT = 60;
@@ -76,8 +83,7 @@ export function CameraPipelineCanvasSheet(props: {
   readonly models: ReadonlyArray<CameraAiModelInfo>;
   readonly progress: Record<string, CameraAiModelProgress>;
   readonly isModelMissing: (modelId: string) => boolean;
-  /** Null while the model is still loading. */
-  readonly visionBackend: string | null;
+  readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
   readonly dock: CameraDock;
   readonly onPipelines: (pipelines: ReadonlyArray<CameraAiPipeline>) => void;
   readonly onToggle: (id: string) => void;
@@ -91,6 +97,7 @@ export function CameraPipelineCanvasSheet(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const visionLabel = useVisionModelLabel();
   const [selectedId, setSelectedId] = useState(props.activeIds[0] ?? props.pipelines[0]?.id);
   const [selectedType, setSelectedType] = useState<PipelineNodeType | null>(null);
   const [adding, setAdding] = useState(false);
@@ -135,12 +142,20 @@ export function CameraPipelineCanvasSheet(props: {
         return gt`${{ node }} needs its model on the phone.`;
       case "failed":
         return gt`${{ node }} did not start. Stop and start the pipeline to try again.`;
+      case "picture-taken":
+        return gt`${{ node }} waits: the picture takes one effect, and ${{
+          name:
+            item.holderId === item.pipelineId
+              ? NODE_SPECS.shader_effect.label
+              : nameOf(item.holderId),
+        }} has it.`;
       case "busy":
-        return item.holderId === item.pipelineId
-          ? gt`${{ node }} waits: the picture takes one effect, and the Filter has it.`
-          : gt`${{ node }} waits: ${{ name: nameOf(item.holderId) }} started first and uses it.`;
+        return gt`${{ node }} waits: ${{ name: nameOf(item.holderId) }} started first and uses it.`;
     }
   };
+  /** Where a vision model really runs; "…" while it is starting. */
+  const visionProcessor = (modelId: string | null) =>
+    props.visionModels.find((model) => model.id === modelId)?.backend?.toUpperCase() ?? "…";
   const change = (next: CameraAiPipeline) =>
     props.onPipelines(props.pipelines.map((item) => (item.id === next.id ? next : item)));
   const select = (id: string | undefined) => {
@@ -234,14 +249,19 @@ export function CameraPipelineCanvasSheet(props: {
       {props.plan && props.plan.running.length > 0 ? (
         <AppText className="pt-2 text-xs text-white/70">
           {gt`Running now: ${{
-            steps: props.plan.running
-              .map(
-                (item) =>
-                  `${NODE_SPECS[item.type].label} (${item.backend?.toUpperCase() ?? props.visionBackend ?? "…"})`,
-              )
-              .join(", "),
+            steps: [
+              ...props.plan.visionModels.map(
+                ({ id }) => `${visionLabel(id)} (${visionProcessor(id)})`,
+              ),
+              ...props.plan.running
+                .filter((item) => item.type !== "vision_model")
+                .map((item) => `${NODE_SPECS[item.type].label} (${item.backend.toUpperCase()})`),
+            ].join(", "),
           }}`}
         </AppText>
+      ) : null}
+      {props.plan ? (
+        <VisionStatus wanted={props.plan.visionModels} models={props.visionModels} />
       ) : null}
       {props.plan && props.canAsk ? (
         <View className="flex-row gap-2 pt-2">
@@ -275,8 +295,9 @@ export function CameraPipelineCanvasSheet(props: {
         pipeline={pipeline}
         selectedType={selected?.type ?? null}
         badge={(item) => {
-          if (item.type === "vision_model")
-            return running.has(item.type) ? (props.visionBackend ?? "…") : null;
+          if (item.type === "vision_model" && running.has(item.type)) {
+            return visionProcessor(requiredModel(item));
+          }
           return NODE_SPECS[item.type].column === 1 ? item.backend.toUpperCase() : null;
         }}
         isRunning={(type) => running.has(type)}
@@ -569,13 +590,10 @@ function NodeSettings(props: {
       {props.connections}
       {spec.backends.length > 1 ? (
         <SheetField label={gt`Processor`}>
-          <Segmented
-            options={spec.backends.map((value) => ({ value, label: value.toUpperCase() }))}
+          <ProcessorChoice
+            options={spec.backends}
             value={node.backend}
-            onChange={(backend) => {
-              void Haptics.selectionAsync();
-              props.onChange({ backend });
-            }}
+            onChange={(backend) => props.onChange({ backend })}
           />
         </SheetField>
       ) : null}
@@ -680,6 +698,7 @@ function VisionConfig(props: ConfigProps & { readonly node: PipelineNode }) {
   const levels = useLevelOptions();
   const rates = useMaskRateOptions();
   const maskLabel = useMaskLabel();
+  const modelLabel = useVisionModelLabel();
   const { settings } = props;
   const { config } = props.node;
   const modelId = config.visionModelId ?? "selfie";
@@ -688,12 +707,7 @@ function VisionConfig(props: ConfigProps & { readonly node: PipelineNode }) {
     <>
       <SheetField label={gt`Vision model`}>
         <Segmented
-          options={[
-            { value: "selfie", label: gt`Person` },
-            { value: "depth_v2", label: gt`Depth V2` },
-            { value: "depth_v3", label: gt`Depth V3` },
-            { value: "face", label: gt`Faces` },
-          ]}
+          options={VISION_MODELS.map((value) => ({ value, label: modelLabel(value) }))}
           value={modelId}
           onChange={(visionModelId) => {
             const next = maskEffectsFor(visionModelId);
@@ -704,9 +718,6 @@ function VisionConfig(props: ConfigProps & { readonly node: PipelineNode }) {
           }}
         />
       </SheetField>
-      <AppText className="text-xs text-white/60">
-        {gt`The phone picks the processor for this model by itself: NPU first, then GPU, then CPU.`}
-      </AppText>
       {effects.length > 0 ? (
         <>
           <SheetField label={gt`What it does to the picture`}>

@@ -65,8 +65,8 @@ export interface NodeSpec {
   readonly column: 0 | 1 | 2;
   readonly inputs: ReadonlyArray<StreamKind>;
   readonly outputs: ReadonlyArray<StreamKind>;
-  /** What the user may pick, best first. Empty: the phone picks the processor by itself. */
-  readonly backends: ReadonlyArray<ComputeBackend>;
+  /** What the user may pick, best first. */
+  readonly backends: readonly [ComputeBackend, ...ReadonlyArray<ComputeBackend>];
 }
 
 export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
@@ -85,7 +85,7 @@ export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
     column: 1,
     inputs: ["video"],
     outputs: ["mask", "meta"],
-    backends: [],
+    backends: ["npu", "gpu", "cpu"],
   },
   fastvlm: {
     label: "FastVLM",
@@ -124,11 +124,18 @@ export const NODE_TYPES = Object.keys(NODE_SPECS) as ReadonlyArray<PipelineNodeT
 const SELFIE_MASKS = ["subjectBlur", "subjectPop", "subjectStudio"] as const;
 const DEPTH_MASKS = ["depthBokeh", "depthSpotlight", "depthMap"] as const;
 
+export interface VisionRun {
+  readonly id: VisionModelId;
+  readonly backend: ComputeBackend;
+}
+
 /** What the camera engine is told to run, whether it was chosen by hand or by the pipelines. */
 export interface CameraAiEngine {
   readonly settings: CameraAiSettings;
   readonly effect: CameraAiEffect;
-  readonly visionModelId: VisionModelId | null;
+  readonly visionModels: ReadonlyArray<VisionRun>;
+  /** The vision model whose mask the effect uses. */
+  readonly maskModelId: VisionModelId | null;
   readonly liveMode: CameraAiLiveMode;
 }
 
@@ -147,12 +154,20 @@ export function maskModelFor(
   return DEPTH_MASKS.some((mask) => mask === effect) ? settings.depthModelId : null;
 }
 
-export const LIVE_MODELS: Record<CameraAiLiveMode, ReadonlyArray<string>> = {
-  off: [],
-  fastvlm: ["fastvlm"],
-  gemma4: ["gemma4"],
-  combo: ["fastvlm", "gemma4"],
-};
+/** FastVLM comes as one file for the NPU and another for the GPU and the CPU. */
+export function fastVlmModel(backend: ComputeBackend): string {
+  return backend === "npu" ? "fastvlm" : "fastvlm_gpu";
+}
+
+export function liveModels(
+  mode: CameraAiLiveMode,
+  settings: Pick<CameraAiSettings, "fastVlmBackend">,
+): ReadonlyArray<string> {
+  return [
+    ...(mode === "fastvlm" || mode === "combo" ? [fastVlmModel(settings.fastVlmBackend)] : []),
+    ...(mode === "gemma4" || mode === "combo" ? ["gemma4"] : []),
+  ];
+}
 
 /** The choice that is left once a model is deleted, or could not be downloaded or started. */
 export function choiceWithoutModel(
@@ -163,7 +178,7 @@ export function choiceWithoutModel(
   return {
     effect: maskModelFor(choice.effect, settings) === modelId ? "none" : choice.effect,
     countFaces: choice.countFaces && modelId !== "face",
-    liveMode: LIVE_MODELS[choice.liveMode].includes(modelId) ? "off" : choice.liveMode,
+    liveMode: liveModels(choice.liveMode, settings).includes(modelId) ? "off" : choice.liveMode,
   };
 }
 
@@ -173,13 +188,19 @@ export function engineForChoice(
   settings: CameraAiSettings,
   isModelMissing: (modelId: string) => boolean,
 ): CameraAiEngine {
-  const wanted =
-    maskModelFor(choice.effect, settings) ?? (choice.countFaces ? ("face" as const) : null);
-  const missing = wanted !== null && isModelMissing(wanted);
+  const mask = maskModelFor(choice.effect, settings);
+  const waiting = mask !== null && isModelMissing(mask);
+  const wanted: ReadonlyArray<VisionModelId> = [
+    ...(mask ? [mask] : []),
+    ...(choice.countFaces ? (["face"] as const) : []),
+  ];
   return {
     settings,
-    effect: missing && wanted !== "face" ? "none" : choice.effect,
-    visionModelId: missing ? null : wanted,
+    effect: waiting ? "none" : choice.effect,
+    visionModels: wanted
+      .filter((id) => !isModelMissing(id))
+      .map((id) => ({ id, backend: settings.visionBackend })),
+    maskModelId: waiting ? null : mask,
     liveMode: choice.liveMode,
   };
 }
@@ -199,7 +220,7 @@ function node(
   type: PipelineNodeType,
   config: PipelineNodeConfig = DEFAULT_CONFIG[type] ?? {},
 ): PipelineNode {
-  return { type, enabled: true, backend: NODE_SPECS[type].backends[0] ?? "npu", config };
+  return { type, enabled: true, backend: NODE_SPECS[type].backends[0], config };
 }
 
 function wires(
@@ -364,7 +385,7 @@ export function pipelinesToSave(
 }
 
 /** The phone runs one of each at a time; the pipeline that was started first keeps it. */
-type Slot = "picture" | "vision" | "fastvlm" | "gemma4";
+type Slot = "picture" | VisionModelId | "fastvlm" | "gemma4";
 
 export type ModelProblem = "no-model" | "failed";
 export type SkipReason =
@@ -375,6 +396,8 @@ export type SkipReason =
   | "no-effect"
   /** Its text goes only to Gemma, and Gemma does not run here. */
   | "waiting"
+  /** The picture takes one effect at a time. */
+  | "picture-taken"
   | "busy";
 
 export interface PipelineNodeRef {
@@ -383,8 +406,8 @@ export interface PipelineNodeRef {
 }
 
 export interface RunningNode extends PipelineNodeRef {
-  /** Null while the phone picks the processor by itself. */
-  readonly backend: ComputeBackend | null;
+  /** The processor that was asked for. */
+  readonly backend: ComputeBackend;
 }
 
 export interface SkippedNode extends PipelineNodeRef {
@@ -405,7 +428,8 @@ export interface PipelinePlan extends CameraAiEngine {
 
 export function requiredModel(item: PipelineNode): string | null {
   if (item.type === "vision_model") return item.config.visionModelId ?? "selfie";
-  return item.type === "fastvlm" || item.type === "gemma4" ? item.type : null;
+  if (item.type === "fastvlm") return fastVlmModel(item.backend);
+  return item.type === "gemma4" ? item.type : null;
 }
 
 /** Gemma is settled before FastVLM, whose text may go only to Gemma. */
@@ -429,7 +453,9 @@ export function compilePipelines(
   const overrides: Partial<CameraAiSettings>[] = [];
   const bubbleSources: string[] = [];
   let effect: CameraAiEffect = "none";
-  let visionModelId: VisionModelId | null = null;
+  const visionModels: VisionRun[] = [];
+  const visionIntervals: number[] = [];
+  let maskModelId: VisionModelId | null = null;
   let voice = false;
   let sidecarEnabled = false;
   const answers: Partial<Record<"fastvlm" | "gemma4", Partial<CameraAiSettings>>> = {};
@@ -466,11 +492,10 @@ export function compilePipelines(
         type === "shader_effect"
           ? ["picture"]
           : type === "vision_model"
-            ? mask
-              ? ["vision", "picture"]
-              : ["vision"]
+            ? [...(mask ? (["picture"] as const) : []), config.visionModelId ?? "selfie"]
             : [type];
-      const holderId = slots.map((slot) => taken.get(slot)).find((holder) => holder !== undefined);
+      const heldSlot = slots.find((slot) => taken.has(slot));
+      const holderId = heldSlot && taken.get(heldSlot);
 
       const reason: SkipReason | null = !wired("camera_video", type)
         ? "no-camera"
@@ -480,15 +505,17 @@ export function compilePipelines(
             : wired(type, "preview_out")
               ? "no-effect"
               : "no-output"
-          : holderId !== undefined
-            ? "busy"
+          : heldSlot
+            ? heldSlot === "picture"
+              ? "picture-taken"
+              : "busy"
             : problem;
       if (reason) {
         skipped.push({
           pipelineId: id,
           type,
           reason,
-          ...(reason === "busy" ? { holderId } : {}),
+          ...(reason === "busy" || reason === "picture-taken" ? { holderId } : {}),
           ...(reason === "no-model" && modelId ? { modelId } : {}),
         });
         continue;
@@ -509,13 +536,20 @@ export function compilePipelines(
         prompt,
         bubbleHoldSec: _hold,
         voiceSeconds: _seconds,
+        visionIntervalMs,
         ...tuning
       } = config;
-      overrides.push(tuning);
+      // A model that draws nothing has no say in how the picture of another looks.
+      if (type !== "vision_model" || mask) overrides.push(tuning);
       if (type === "shader_effect") effect = shaderEffect ?? "night";
       if (type === "vision_model") {
-        visionModelId = config.visionModelId ?? "selfie";
-        if (mask) effect = mask;
+        const id = config.visionModelId ?? "selfie";
+        visionModels.push({ id, backend: item.backend });
+        visionIntervals.push(visionIntervalMs ?? base.visionIntervalMs);
+        if (mask) {
+          effect = mask;
+          maskModelId = id;
+        }
       }
       if (type === "fastvlm" || type === "gemma4") {
         answers[type] = {
@@ -537,7 +571,7 @@ export function compilePipelines(
       running.push({
         pipelineId: id,
         type,
-        backend: NODE_SPECS[type].backends.length > 0 ? item.backend : null,
+        backend: item.backend,
       });
     }
   }
@@ -553,6 +587,8 @@ export function compilePipelines(
         { ...base },
       ),
       ...(running.length > 0 ? { sidecarEnabled, autoNight: false } : {}),
+      // One tap on the picture feeds every vision model, as often as the fastest of them asks.
+      ...(visionIntervals.length > 0 ? { visionIntervalMs: Math.min(...visionIntervals) } : {}),
       ...(fast || gemma
         ? {
             outputMode: !spoken.has(answering)
@@ -564,7 +600,8 @@ export function compilePipelines(
         : {}),
     },
     effect,
-    visionModelId,
+    visionModels,
+    maskModelId,
     liveMode: fast && gemma ? "combo" : fast ? "fastvlm" : gemma ? "gemma4" : "off",
     bubbleSources,
     voice,

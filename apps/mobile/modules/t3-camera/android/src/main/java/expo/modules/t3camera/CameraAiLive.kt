@@ -70,7 +70,7 @@ data class CameraAiLiveSettings(
 
 /**
  * Orchestrates live multimodal camera AI using LiteRT-LM 0.21:
- * - `fastvlm`: continuous low-latency scene scout on Fold 8 NPU (`FastVLM-0.5B.qualcomm.sm8850.litertlm`).
+ * - `fastvlm`: continuous low-latency scene scout on the chosen processor.
  * - `gemma4`: camera frame + 16kHz PCM mic audio -> Gemma 4 E2B -> live streaming bubble and/or Android TTS.
  * - `combo`: FastVLM provides fast scene context while Gemma 4 handles spoken Q&A and reasoning.
  */
@@ -191,8 +191,9 @@ class CameraAiLive(
         if (next == CameraAiLiveMode.FASTVLM || next == CameraAiLiveMode.COMBO) {
           if (fastEngine == null || fastEngineBackend != settings.fastVlmBackend) {
             closeEngine(fastEngine)
+            fastEngine = null
             fastEngine = initEngine(
-              modelId = "fastvlm",
+              modelId = CameraAiModels.fastVlmId(settings.fastVlmBackend),
               backendChoice = settings.fastVlmBackend,
               withAudio = false,
             )
@@ -207,6 +208,7 @@ class CameraAiLive(
         if (next == CameraAiLiveMode.GEMMA4 || next == CameraAiLiveMode.COMBO) {
           if (gemmaEngine == null || gemmaEngineBackend != settings.gemmaBackend) {
             closeEngine(gemmaEngine)
+            gemmaEngine = null
             gemmaEngine = initEngine(
               modelId = "gemma4",
               backendChoice = settings.gemmaBackend,
@@ -223,6 +225,8 @@ class CameraAiLive(
       } catch (error: Throwable) {
         Log.e(TAG, "Failed to initialize live mode $next", error)
         mode = CameraAiLiveMode.OFF
+        stopScoutLoop()
+        releaseEngines()
         emitState("error", error.message ?: "Live model failed to load")
       }
     }
@@ -320,16 +324,15 @@ class CameraAiLive(
   private fun initEngine(modelId: String, backendChoice: String, withAudio: Boolean): Engine {
     val file = CameraAiModels.primaryFile(context, modelId)
       ?: error("Download ${CameraAiModels.spec(modelId)?.name ?: modelId} first.")
-    val nativeLibDir = context.applicationInfo.nativeLibraryDir
     val backend = when (backendChoice) {
-      "npu" -> Backend.NPU(nativeLibraryDir = nativeLibDir)
+      "npu" -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
       "cpu" -> Backend.CPU()
       else -> Backend.GPU()
     }
     val config = EngineConfig(
       modelPath = file.absolutePath,
       backend = backend,
-      visionBackend = Backend.GPU(),
+      visionBackend = backend,
       audioBackend = if (withAudio) Backend.CPU() else null,
       cacheDir = context.cacheDir.path,
     )
@@ -579,7 +582,9 @@ class CameraAiSidecarStore(private val context: Context) {
 
   @Synchronized
   fun record(observation: Map<String, Any?>) {
-    if (activeTakeId == null || entries.size >= 120) return
+    // A vision model answers more than once a second and would leave no room for the others.
+    val source = observation["source"]
+    if (activeTakeId == null || entries.count { it.opt("source") == source } >= 120) return
     val obj = JSONObject()
     for ((key, value) in observation) {
       if (value != null) obj.put(key, value)

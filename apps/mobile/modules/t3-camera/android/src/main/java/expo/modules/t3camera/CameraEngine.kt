@@ -65,7 +65,7 @@ object CameraEngine {
   private val handler = Handler(thread.looper)
   private val executor = Executor { handler.post(it) }
 
-  private var renderer: GlRenderer? = null
+  @Volatile private var renderer: GlRenderer? = null
   private var device: CameraDevice? = null
   private var session: CameraCaptureSession? = null
   private var lenses: List<LensCapabilities> = emptyList()
@@ -83,7 +83,13 @@ object CameraEngine {
   private var audioChoice = "auto"
   private var audioRoutes = mutableListOf<String>()
 
-  private var aiVision: CameraAiVision? = null
+  /** The vision models that run now, by model id. Replaced as a whole, under [aiVisionLock]. */
+  @Volatile private var aiVisions: Map<String, CameraAiVision> = emptyMap()
+  /** The ones that are still starting. */
+  private var aiVisionStarts: Map<String, CameraAiVision> = emptyMap()
+  private var aiVisionProblems: Map<String, String> = emptyMap()
+  @Volatile private var aiVisionRequest: AiVisionRequest? = null
+  private val aiVisionLock = Any()
   private var aiLive: CameraAiLive? = null
   private var aiSidecar: CameraAiSidecarStore? = null
   @Volatile private var aiEffect: CameraAiEffect = CameraAiEffect.NONE
@@ -94,9 +100,11 @@ object CameraEngine {
   @Volatile private var aiInvertMask: Boolean = false
   @Volatile private var aiVisionIntervalMs: Long = 100L
   @Volatile private var aiAutoNight: Boolean = false
-  @Volatile private var aiVisionModelId: String? = null
   @Volatile private var aiSidecarEnabled: Boolean = true
   @Volatile private var aiLatestObservation: Map<String, Any?>? = null
+
+  /** The models that should run, each on its processor, and the one whose mask the effect uses. */
+  class AiVisionRequest(val wanted: Map<String, CameraAiProcessor>, val maskModelId: String?)
 
   private class Recording(
     val take: TakeStore.OpenTake,
@@ -160,13 +168,6 @@ object CameraEngine {
       }
     }
 
-  private fun ensureAiVision(): CameraAiVision =
-    aiVision ?: CameraAiVision(
-      context = context,
-      onMask = { data, w, h -> renderer?.uploadMask(data, w, h) },
-      onObservation = { obs -> handleAiObservation(obs) },
-    ).also { aiVision = it }
-
   private fun ensureAiLive(): CameraAiLive =
     aiLive ?: CameraAiLive(
       context = context,
@@ -186,19 +187,17 @@ object CameraEngine {
     emit("onAiObservation", observation)
   }
 
-  private fun syncFrameTap(target: GlRenderer? = renderer) {
-    val vision = aiVision
-    val active = vision?.activeModelId != null
-    if (target == null) return
-    if (!active) {
-      target.setFrameTap(0, 0, 0, null)
+  private fun syncFrameTap(target: GlRenderer? = renderer): Unit = synchronized(aiVisionLock) {
+    val visions = aiVisions.values.toList()
+    if (visions.isEmpty()) {
+      target?.setFrameTap(0, 0, 0, null)
       return
     }
-    target.setFrameTap(
-      width = vision.targetInputWidth.coerceIn(128, 384),
-      height = vision.targetInputHeight.coerceIn(128, 384),
+    target?.setFrameTap(
+      width = visions.maxOf { it.inputWidth }.coerceIn(128, 384),
+      height = visions.maxOf { it.inputHeight }.coerceIn(128, 384),
       intervalMs = aiVisionIntervalMs.coerceIn(50L, 500L),
-    ) { rgba, w, h, _ -> vision.submitFrame(rgba, w, h) }
+    ) { rgba, w, h, _ -> visions.forEach { it.submitFrame(rgba, w, h) } }
   }
 
   fun setAiEffect(wire: String, strength: Float): Map<String, Any?> {
@@ -236,13 +235,100 @@ object CameraEngine {
     return aiState()
   }
 
-  fun setAiVisionModel(modelId: String?): Map<String, Any?> {
-    val vision = ensureAiVision()
-    val ok = vision.load(modelId)
-    aiVisionModelId = if (ok) modelId else null
-    if (!ok || modelId == null) renderer?.clearMask()
-    syncFrameTap()
+  /** Replaces what was asked for before, and lets go of the models that are no longer in it. */
+  fun requestAiVision(request: AiVisionRequest) {
+    synchronized(aiVisionLock) {
+      aiVisionRequest = request
+      aiVisionProblems = emptyMap()
+      aiVisions = aiVisions.closeUnless { it.modelId in request.wanted }
+      aiVisionStarts = aiVisionStarts.closeUnless { it.wanted == request.wanted[it.modelId] }
+      if (request.maskModelId !in aiVisions) renderer?.clearMask()
+      syncFrameTap()
+    }
+  }
+
+  private fun Map<String, CameraAiVision>.closeUnless(keep: (CameraAiVision) -> Boolean) =
+    filterValues { vision -> keep(vision).also { if (!it) vision.close() } }
+
+  /**
+   * Blocks until each model of the request runs or failed; [close] or a newer request ends it. A
+   * model that is already on its processor is left alone, one that is starting there is waited for,
+   * and one that moves to another keeps working until the new start is ready.
+   */
+  fun loadAiVision(request: AiVisionRequest): Map<String, Any?> {
+    for ((modelId, processor) in request.wanted) {
+      val vision = synchronized(aiVisionLock) {
+        if (request !== aiVisionRequest) return aiState()
+        if (aiVisions[modelId]?.wanted == processor) return@synchronized null
+        aiVisionStarts[modelId]?.takeIf { it.wanted == processor }
+          ?: createAiVision(modelId, processor).also { aiVisionStarts = aiVisionStarts + (modelId to it) }
+      } ?: continue
+      val failure = runCatching { vision.load() }.exceptionOrNull()
+      synchronized(aiVisionLock) {
+        if (aiVisionStarts[modelId] === vision) aiVisionStarts = aiVisionStarts - modelId
+        if (failure != null) {
+          vision.close()
+          if (request === aiVisionRequest) {
+            aiVisionProblems = aiVisionProblems + (modelId to (failure.message ?: "$failure"))
+          }
+        } else if (aiVisionRequest?.wanted?.get(modelId) != processor) {
+          vision.close()
+        } else if (aiVisions[modelId] !== vision) {
+          aiVisions[modelId]?.close()
+          aiVisions = aiVisions + (modelId to vision)
+        }
+      }
+      syncFrameTap()
+    }
     return aiState()
+  }
+
+  private fun createAiVision(modelId: String, processor: CameraAiProcessor): CameraAiVision {
+    lateinit var vision: CameraAiVision
+    vision = CameraAiVision(
+      context = context,
+      modelId = modelId,
+      wanted = processor,
+      onMask = { data, w, h ->
+        // The last mask of a model that was let go must not land after the picture was cleared.
+        synchronized(aiVisionLock) {
+          if (modelId == aiVisionRequest?.maskModelId && aiVisions[modelId] === vision) {
+            renderer?.uploadMask(data, w, h)
+          }
+        }
+      },
+      onObservation = { obs -> handleAiObservation(obs) },
+    )
+    return vision
+  }
+
+  /** Before its file goes; the other models keep running. */
+  fun stopAiVisionModel(modelId: String): Unit = synchronized(aiVisionLock) {
+    val request = aiVisionRequest ?: return
+    if (modelId !in request.wanted) return
+    requestAiVision(AiVisionRequest(request.wanted - modelId, request.maskModelId.takeIf { it != modelId }))
+  }
+
+  private fun aiVisionState(): List<Map<String, Any?>> = synchronized(aiVisionLock) {
+    val running = aiVisions.values.map {
+      mapOf(
+        "id" to it.modelId,
+        "wanted" to it.wanted.wire,
+        "backend" to it.processor?.wire,
+        "problem" to (aiVisionProblems[it.modelId] ?: it.refusal),
+        "latencyMs" to it.latencyMs.toDouble(),
+      )
+    }
+    running + (aiVisionRequest?.wanted.orEmpty() - aiVisions.keys).map { (id, processor) ->
+      val problem = aiVisionProblems[id]
+      mapOf(
+        "id" to id,
+        "wanted" to if (problem == null) processor.wire else null,
+        "backend" to null,
+        "problem" to problem,
+        "latencyMs" to 0.0,
+      )
+    }
   }
 
   fun setAiLiveMode(wire: String) {
@@ -354,11 +440,9 @@ object CameraEngine {
       "invertMask" to aiInvertMask,
       "autoNight" to aiAutoNight,
       "visionIntervalMs" to aiVisionIntervalMs.toDouble(),
-      "visionModel" to aiVisionModelId,
-      "visionBackend" to (aiVision?.activeBackend ?: "off"),
-      "visionLatencyMs" to (aiVision?.lastLatencyMs ?: 0L).toDouble(),
-      "luma" to (aiVision?.lastLuma ?: 0.5f).toDouble(),
-      "faces" to (aiVision?.lastFaceCount ?: 0),
+      "visionModels" to aiVisionState(),
+      "luma" to (aiVisions.values.firstOrNull()?.luma ?: 0.5f).toDouble(),
+      "faces" to (aiVisions["face"]?.faces ?: 0),
       "liveMode" to (aiLive?.mode?.wire ?: "off"),
       "liveState" to (aiLive?.stateLabel ?: "idle"),
       "outputMode" to liveSettings.outputMode.wire,
@@ -718,7 +802,7 @@ object CameraEngine {
       aiSidecar?.begin(
         take.json.optString("takeId"),
         aiEffect.wire,
-        aiVisionModelId,
+        aiVisions.keys.joinToString("+").ifEmpty { null },
         aiLive?.mode?.wire ?: "off",
       )
     }
@@ -860,9 +944,12 @@ object CameraEngine {
     audio = null
     orientationListener?.disable()
     orientationListener = null
-    aiVision?.close()
-    aiVision = null
-    aiVisionModelId = null
+    synchronized(aiVisionLock) {
+      aiVisionRequest = null
+      aiVisionProblems = emptyMap()
+      aiVisions = aiVisions.closeUnless { false }
+      aiVisionStarts = aiVisionStarts.closeUnless { false }
+    }
     aiLive?.close()
     aiLive = null
     releaseRenderer()

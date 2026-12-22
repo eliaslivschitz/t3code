@@ -11,6 +11,7 @@ export interface CameraAiSettings {
   readonly blurRadius: number;
   readonly invertMask: boolean;
   readonly visionIntervalMs: number;
+  readonly visionBackend: "npu" | "gpu" | "cpu";
   readonly outputMode: CameraAiOutputMode;
   readonly bubbleHoldSec: number;
   readonly voiceSeconds: number;
@@ -38,6 +39,7 @@ export const DEFAULT_CAMERA_AI_SETTINGS: CameraAiSettings = {
   blurRadius: 0.65,
   invertMask: false,
   visionIntervalMs: 100,
+  visionBackend: "npu",
   outputMode: "bubble",
   bubbleHoldSec: 8,
   voiceSeconds: 4,

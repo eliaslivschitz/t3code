@@ -28,6 +28,8 @@ data class CameraAiModelSpec(
   val fileExtension: String,
   val description: String,
   val runnableNow: Boolean = true,
+  /** The one file that counts, when the download holds more or an older one may still be there. */
+  val fileName: String? = null,
 )
 
 /**
@@ -41,7 +43,7 @@ object CameraAiModels {
       name = "MediaPipe Selfie Seg",
       category = "Person cutout",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "LiteRT + QNN HTP",
+      backend = "NPU / GPU / CPU",
       sizeMb = 0.1,
       url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mediapipe_selfie/releases/v0.70.0/mediapipe_selfie-tflite-w8a8.zip",
       fileExtension = "tflite",
@@ -52,10 +54,12 @@ object CameraAiModels {
       name = "MediaPipe Face Detect",
       category = "Vision sidecar",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "LiteRT + QNN HTP",
-      sizeMb = 0.7,
-      url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mediapipe_face/releases/v0.70.0/mediapipe_face-tflite-w8a8.zip",
+      backend = "NPU / GPU / CPU",
+      sizeMb = 2.5,
+      // The w8a8 build of this model sees faces in empty pictures.
+      url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mediapipe_face/releases/v0.70.0/mediapipe_face-tflite-float.zip",
       fileExtension = "tflite",
+      fileName = "mediapipe_face-tflite-float/face_detector.tflite",
       description = "Lightweight face presence detector for take metadata sidecars.",
     ),
     CameraAiModelSpec(
@@ -63,7 +67,7 @@ object CameraAiModels {
       name = "Real-ESRGAN x4v3",
       category = "Enhancement",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "LiteRT + QNN HTP",
+      backend = "CPU",
       sizeMb = 0.8,
       url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.70.0/real_esrgan_general_x4v3-tflite-w8a8.zip",
       fileExtension = "tflite",
@@ -75,7 +79,7 @@ object CameraAiModels {
       name = "Depth Anything V2",
       category = "Cinema depth",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "LiteRT + QNN HTP",
+      backend = "NPU / GPU / CPU",
       sizeMb = 87.6,
       url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/depth_anything_v2/releases/v0.70.0/depth_anything_v2-tflite-float.zip",
       fileExtension = "tflite",
@@ -86,7 +90,7 @@ object CameraAiModels {
       name = "Depth Anything V3",
       category = "Cinema depth",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "LiteRT + QNN HTP",
+      backend = "NPU / GPU / CPU",
       sizeMb = 100.8,
       url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/depth_anything_v3/releases/v0.70.0/depth_anything_v3-tflite-float.zip",
       fileExtension = "tflite",
@@ -97,21 +101,34 @@ object CameraAiModels {
       name = "FastVLM 0.5B (SM8850)",
       category = "Live VLM scout",
       kind = CameraAiModelKind.LIVE_VLM,
-      backend = "LiteRT-LM NPU",
+      backend = "NPU",
       sizeMb = 898.7,
       url = "https://huggingface.co/litert-community/FastVLM-0.5B/resolve/main/FastVLM-0.5B.qualcomm.sm8850.litertlm",
       fileExtension = "litertlm",
       description = "Precompiled specifically for Fold 8 (SM8850) NPU for fast continuous scene captions.",
     ),
     CameraAiModelSpec(
+      id = "fastvlm_gpu",
+      name = "FastVLM 0.5B (GPU / CPU)",
+      category = "Live VLM scout",
+      kind = CameraAiModelKind.LIVE_VLM,
+      backend = "GPU / CPU",
+      sizeMb = 1102.8,
+      url = "https://huggingface.co/litert-community/FastVLM-0.5B/resolve/main/FastVLM-0.5B.litertlm",
+      fileExtension = "litertlm",
+      description = "The same model for the GPU and the CPU, which cannot run the NPU file.",
+    ),
+    CameraAiModelSpec(
       id = "gemma4",
       name = "Gemma 4 E2B Live",
       category = "Vision + voice",
       kind = CameraAiModelKind.LIVE_VLM,
-      backend = "LiteRT-LM GPU",
-      sizeMb = 2276.3,
-      url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
+      backend = "GPU / CPU",
+      sizeMb = 2366.9,
+      // Not the "-gpu" file: that one is for browsers and does not start on the CPU.
+      url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
       fileExtension = "litertlm",
+      fileName = "gemma-4-E2B-it.litertlm",
       description = "Multimodal model (camera + 16kHz mic audio + text -> Android TTS reply).",
     ),
     CameraAiModelSpec(
@@ -144,6 +161,9 @@ object CameraAiModels {
 
   fun spec(id: String): CameraAiModelSpec? = catalog.firstOrNull { it.id == id }
 
+  /** FastVLM comes as one file for the NPU and another for the GPU and the CPU. */
+  fun fastVlmId(processor: String): String = if (processor == "npu") "fastvlm" else "fastvlm_gpu"
+
   fun modelDir(context: Context, id: String): File =
     File(context.filesDir, "camera-ai/$id").apply { mkdirs() }
 
@@ -151,6 +171,7 @@ object CameraAiModels {
     val spec = spec(id) ?: return null
     val dir = File(context.filesDir, "camera-ai/$id")
     if (!dir.isDirectory) return null
+    if (spec.fileName != null) return File(dir, spec.fileName).takeIf { it.isFile }
     return dir.walkTopDown()
       .firstOrNull { it.isFile && it.name.endsWith(".${spec.fileExtension}", ignoreCase = true) && !it.name.endsWith(".part") }
   }
@@ -176,6 +197,12 @@ object CameraAiModels {
 
   fun delete(context: Context, id: String): Boolean {
     require(spec(id) != null) { "Unknown model: $id" }
+    // What was compiled from it for a processor goes too; for FastVLM on the CPU that is another 1 GB.
+    primaryFile(context, id)?.let { file ->
+      context.cacheDir.listFiles { entry ->
+        entry.name == file.nameWithoutExtension || entry.name.startsWith(file.name)
+      }?.forEach { it.deleteRecursively() }
+    }
     val dir = File(context.filesDir, "camera-ai/$id")
     return !dir.exists() || dir.deleteRecursively()
   }
@@ -189,6 +216,8 @@ object CameraAiModels {
     primaryFile(context, id)?.let { return it }
     check(downloading.add(id)) { "Model ${spec.name} is already downloading." }
     try {
+      // A build of the model that is no longer used makes room for this one.
+      delete(context, id)
       val dir = modelDir(context, id)
       val isZip = spec.url.substringBefore('?').endsWith(".zip", ignoreCase = true)
       val target = if (isZip) File(context.cacheDir, "camera-ai-$id.zip") else File(dir, spec.url.substringAfterLast('/').substringBefore('?'))

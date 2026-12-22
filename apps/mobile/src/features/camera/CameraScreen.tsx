@@ -53,13 +53,12 @@ import {
   choiceWithoutModel,
   compilePipelines,
   engineForChoice,
-  LIVE_MODELS,
+  liveModels,
   maskModelFor,
   requiredModel,
   type CameraAiChoice,
   type CameraAiEngine,
   type CameraAiPipeline,
-  type VisionModelId,
 } from "./cameraPipelinesLogic";
 import {
   DEFAULT_CAMERA_AI_SETTINGS,
@@ -85,6 +84,7 @@ import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./ca
 import {
   CameraPreview,
   nativeCamera,
+  type CameraAiLiveMode,
   type CameraAiLiveSettings,
   type CameraAiLiveState,
   type CameraAiModelInfo,
@@ -107,14 +107,12 @@ const enqueueCamera = <T,>(task: () => Promise<T>): Promise<T> => {
   cameraQueue = next.catch(() => undefined);
   return next;
 };
-// Native loads of the vision model may overtake each other, so they run one at a time.
-let visionQueue: Promise<unknown> = Promise.resolve();
 let lastLensId: string | undefined;
 // A take goes on when the screen closes, and so do the pipelines it runs with.
 let lastPipelineIds: ReadonlyArray<string> = [];
 
 const AI_OFF: CameraAiChoice = { effect: "none", countFaces: false, liveMode: "off" };
-type VisionStats = Pick<CameraAiState, "visionBackend" | "visionLatencyMs" | "luma" | "faces">;
+type VisionStats = Pick<CameraAiState, "visionModels" | "luma" | "faces">;
 
 const NOTICE_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const NOTICE_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
@@ -189,13 +187,12 @@ function CameraScreenInner() {
   const downloadsRef = useRef(new Set<string>());
   const [dark, setDark] = useState(false);
   const [vision, setVision] = useState<VisionStats>({
-    visionBackend: "off",
-    visionLatencyMs: 0,
+    visionModels: [],
     luma: 0.5,
     faces: 0,
   });
-  // Each request is its own object, so of two for the same model only the later one counts.
-  const visionRequestRef = useRef<{ readonly modelId: string | null } | null>(null);
+  // Each request is its own object, so of two for the same models only the later one counts.
+  const visionRequestRef = useRef<{ readonly key: string } | null>(null);
   const pushedLiveRef = useRef<{ key: string; settings: CameraAiLiveSettings } | null>(null);
   const [aiLiveState, setAiLiveState] = useState<CameraAiLiveState | null>(null);
   const liveFailedRef = useRef(false);
@@ -252,6 +249,9 @@ function CameraScreenInner() {
   // The camera turns Night on by itself in the dark; following it here lets the user turn it off.
   const autoNight = dark && chosen.effect === "none" && chosen.settings.autoNight;
   const engine: CameraAiEngine = autoNight ? { ...chosen, effect: "night" } : chosen;
+  const visionWanted = JSON.stringify([engine.visionModels, engine.maskModelId]);
+  const visionNames =
+    engine.visionModels.map(({ id, backend }) => `${id}@${backend}`).join("+") || null;
 
   const reportError = useStableCallback((source: CameraErrorSource, cause: unknown) => {
     captureCameraError(source, cause);
@@ -270,8 +270,9 @@ function CameraScreenInner() {
     format: activeMode ? formatMode(activeMode) : null,
     pipelines: activePipelineIds.join("+") || null,
     effect: engine.effect,
-    visionModel: engine.visionModelId,
-    visionBackend: vision.visionBackend,
+    visionModel: visionNames,
+    visionRuns:
+      vision.visionModels.map(({ id, backend }) => `${id}@${backend ?? "off"}`).join("+") || null,
     liveMode: engine.liveMode,
     fastVlmBackend: engine.settings.fastVlmBackend,
     gemmaBackend: engine.settings.gemmaBackend,
@@ -288,16 +289,15 @@ function CameraScreenInner() {
     if (state.state !== "error" || failedBefore || !state.detail.trim()) return;
     reportError("ai-live", state.detail);
     // It turns itself off when a model does not load.
-    if (state.mode === "off") dropModels(LIVE_MODELS[engine.liveMode]);
+    if (state.mode === "off") dropModels(liveModels(engine.liveMode, engine.settings));
   });
   const onObservation = useStableCallback((observation: CameraAiObservation) => {
-    if (observation.source !== "fastvlm" && observation.source !== "gemma4") {
-      setVision((last) => ({
-        visionBackend: observation.backend || last.visionBackend,
-        visionLatencyMs: observation.latencyMs ?? last.visionLatencyMs,
-        luma: observation.luma ?? last.luma,
-        faces: observation.faces ?? last.faces,
-      }));
+    const { source } = observation;
+    if (source !== "fastvlm" && source !== "gemma4") {
+      // Several models answer more than once a second each; only the panels and the pill show it.
+      if (sheet !== "none" || aiSettings.showDebugStats) {
+        void nativeCamera?.getAiState().then(setVision, () => undefined);
+      }
       if (observation.lowLight && chosen.effect === "none" && chosen.settings.autoNight) {
         setDark(true);
       }
@@ -313,30 +313,37 @@ function CameraScreenInner() {
       bubbleTimerRef.current = setTimeout(() => setBubbleHidden(true), holdSec * 1000);
     }
   });
-  const loadVisionModel = useStableCallback((modelId: VisionModelId | null) => {
-    // Asking for the model that already runs would load it again and drop frames.
-    if (!nativeCamera || (visionRequestRef.current?.modelId ?? null) === modelId) return;
-    const request = { modelId };
+  const loadVisionModels = useStableCallback((key: string) => {
+    const { visionModels, maskModelId } = engine;
+    const request = { key };
     visionRequestRef.current = request;
-    const failed = (cause: unknown) => {
-      if (visionRequestRef.current !== request) return;
-      // Dropping it asks for no model next, which also stops one that loads after native gave up.
-      if (modelId) dropModels([modelId]);
-      reportError("ai", cause);
-    };
-    const load = visionQueue.then(() =>
-      // Only the latest request is worth the load.
-      visionRequestRef.current === request ? nativeCamera?.setAiVisionModel(modelId) : undefined,
+    const wanted = Object.fromEntries(visionModels.map(({ id, backend }) => [id, backend]));
+    void nativeCamera?.setAiVisionModels(wanted, maskModelId).then(
+      (state) => {
+        if (visionRequestRef.current !== request) return;
+        setVision(state);
+        for (const { id, backend } of visionModels) {
+          const model = state.visionModels.find((item) => item.id === id);
+          // Not there: its file was deleted while it was starting.
+          if (!model) continue;
+          if (model.wanted !== backend) {
+            dropModels([id]);
+            reportError("ai", new Error(`The ${id} model did not start: ${model.problem ?? ""}`));
+          } else if (backend === "npu" && model.backend && model.backend !== "npu") {
+            // It works, and the panels say where. The GPU does not take every model; the NPU should.
+            captureCameraError(
+              "ai",
+              new Error(`${id} runs on ${model.backend}, not npu: ${model.problem ?? ""}`),
+            );
+          }
+        }
+      },
+      (cause: unknown) => {
+        if (visionRequestRef.current !== request) return;
+        dropModels(visionModels.map(({ id }) => id));
+        reportError("ai", cause);
+      },
     );
-    visionQueue = load.catch(() => undefined);
-    void load.then((state) => {
-      if (!state || visionRequestRef.current !== request) return;
-      setVision(state);
-      // A model that cannot load comes back as "none loaded", not as an error.
-      if (state.visionModel !== modelId) {
-        failed(new Error(`The ${modelId} model did not start (${state.visionBackend}).`));
-      }
-    }, failed);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the native camera session and its event stream for this screen's lifetime
@@ -372,27 +379,25 @@ function CameraScreenInner() {
       loadCameraAiSettings(),
       loadPipelines(),
       camera.getAiModels().catch((): CameraAiModelInfo[] => []),
-      // The camera this screen replaced may still be closing, or loading a model.
-      cameraQueue
-        .then(() => visionQueue)
-        .then(() => camera.getAiState())
-        .catch(() => null),
+      // The camera this screen replaced may still be closing.
+      cameraQueue.then(() => camera.getAiState()).catch(() => null),
     ]).then(([settings, savedPipelines, models, state]) => {
       if (cancelled) return;
       setAiSettings(settings);
       setPipelines(savedPipelines);
       setAiModels(models);
       if (state) {
-        visionRequestRef.current = { modelId: state.visionModel };
         liveFailedRef.current = state.liveState === "error";
         setVision(state);
         // What the pipelines ran is theirs, not something chosen by hand.
         if (lastPipelineIds.length === 0) {
+          const isOn = (modelId: string) =>
+            state.visionModels.some(({ id, wanted }) => id === modelId && wanted !== null);
+          const mask = maskModelFor(state.effect, settings);
           setAiChoice({
             // A filter outlives closing the camera; a cutout does not, its model was let go.
-            effect:
-              maskModelFor(state.effect, settings) && !state.visionModel ? "none" : state.effect,
-            countFaces: state.visionModel === "face",
+            effect: mask && !isOn(mask) ? "none" : state.effect,
+            countFaces: isOn("face"),
             liveMode: state.liveMode,
           });
         }
@@ -418,7 +423,6 @@ function CameraScreenInner() {
     return () => {
       cancelled = true;
       // The camera lets its models go on close; a load that ends after that has not failed.
-      const visionWasOn = visionRequestRef.current?.modelId != null;
       visionRequestRef.current = null;
       setCameraErrorContext(null);
       if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
@@ -426,9 +430,6 @@ function CameraScreenInner() {
       for (const subscription of subscriptions) subscription.remove();
       if (camera.isRecording()) return;
       void enqueueCamera(() => camera.close());
-      if (!visionWasOn) return;
-      // A load that was still running ends after the close and would leave its model on.
-      visionQueue = visionQueue.then(() => camera.setAiVisionModel(null)).catch(() => undefined);
     };
   }, [
     errorContext,
@@ -451,7 +452,7 @@ function CameraScreenInner() {
               ...errorContext(),
               recording,
               effect: engine.effect,
-              visionModel: engine.visionModelId,
+              visionModel: visionNames,
               liveMode: engine.liveMode,
             }
           : null,
@@ -462,7 +463,7 @@ function CameraScreenInner() {
       subscription.remove();
       markCameraOpen(null);
     };
-  }, [engine.effect, engine.liveMode, engine.visionModelId, errorContext, recording]);
+  }, [engine.effect, engine.liveMode, errorContext, recording, visionNames]);
 
   const { sidecarEnabled } = engine.settings;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the native engine whether to write notes next to the take
@@ -500,8 +501,9 @@ function CameraScreenInner() {
   useEffect(() => {
     if (!nativeCamera || !aiReady) return;
     const pushed = pushedLiveRef.current?.settings;
-    const runs = LIVE_MODELS[engine.liveMode];
     const { settings } = engine;
+    const runs = (model: CameraAiLiveMode) =>
+      engine.liveMode === model || engine.liveMode === "combo";
     const live: CameraAiLiveSettings = {
       outputMode: settings.outputMode,
       language: settings.language,
@@ -510,10 +512,10 @@ function CameraScreenInner() {
       scoutIntervalMs: settings.scoutIntervalMs,
       keepMemory: settings.keepMemory,
       // Another processor loads a model again, even one that is about to stop.
-      fastVlmBackend: runs.includes("fastvlm")
+      fastVlmBackend: runs("fastvlm")
         ? settings.fastVlmBackend
         : (pushed?.fastVlmBackend ?? settings.fastVlmBackend),
-      gemmaBackend: runs.includes("gemma4")
+      gemmaBackend: runs("gemma4")
         ? settings.gemmaBackend
         : (pushed?.gemmaBackend ?? settings.gemmaBackend),
     };
@@ -528,10 +530,10 @@ function CameraScreenInner() {
     if (aiReady) nativeCamera?.setAiEffect(engine.effect, engine.settings.strength);
   }, [aiReady, engine.effect, engine.settings.strength]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads and unloads the native vision model
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads and unloads the native vision models
   useEffect(() => {
-    if (aiReady) loadVisionModel(engine.visionModelId);
-  }, [aiReady, engine.visionModelId, loadVisionModel]);
+    if (aiReady) loadVisionModels(visionWanted);
+  }, [aiReady, loadVisionModels, visionWanted]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts and stops the native live models
   useEffect(() => {
@@ -863,7 +865,9 @@ function CameraScreenInner() {
   const listening = aiLiveState?.state === "listening";
   // Only Gemma hears, and native ignores the sound during a take, which owns the microphone.
   const canHear =
-    LIVE_MODELS[engine.liveMode].includes("gemma4") && !recording && (plan?.voice ?? true);
+    liveModels(engine.liveMode, engine.settings).includes("gemma4") &&
+    !recording &&
+    (plan?.voice ?? true);
   const toggleVoice = () => {
     if (listening) camera.stopAiLiveListening();
     else ask(engine.settings.voiceSeconds);
@@ -1204,7 +1208,14 @@ function CameraScreenInner() {
           }}
         >
           <AppText className="text-[10px] font-semibold text-white/90" style={TABULAR}>
-            {gt`${{ backend: vision.visionBackend }} · ${{ ms: Math.round(vision.visionLatencyMs) }}ms · L=${{ luma: vision.luma.toFixed(2) }} · F=${{ faces: vision.faces }}`}
+            {[
+              ...vision.visionModels.map(
+                ({ id, backend, latencyMs }) =>
+                  `${id} ${backend?.toUpperCase() ?? "…"} ${Math.round(latencyMs)}ms`,
+              ),
+              `L=${vision.luma.toFixed(2)}`,
+              `F=${vision.faces}`,
+            ].join(" · ")}
           </AppText>
         </View>
       ) : null}
@@ -1314,7 +1325,8 @@ function CameraScreenInner() {
             pipelineNames={pipelines
               .filter((pipeline) => activePipelineIds.includes(pipeline.id))
               .map((pipeline) => pipeline.name)}
-            vision={vision}
+            visionModels={vision.visionModels}
+            luma={vision.luma}
             settings={aiSettings}
             models={aiModels}
             progress={aiProgress}
@@ -1349,7 +1361,7 @@ function CameraScreenInner() {
             models={aiModels}
             progress={aiProgress}
             isModelMissing={isModelMissing}
-            visionBackend={vision.visionBackend === "off" ? null : vision.visionBackend}
+            visionModels={vision.visionModels}
             dock={dock}
             onPipelines={updatePipelines}
             onToggle={togglePipeline}

@@ -44,7 +44,7 @@ const EXPECTED = [
   /Camera disconnected/,
   /Camera error [12]\b/,
   /permission/i,
-  /No camera frame available|preview is not ready|deleted from the phone|did not start \(missing\)/,
+  /No camera frame available|preview is not ready|deleted from the phone|model is not on the phone/,
   /network|timed? ?out|unable to resolve host|failed to connect|connection (abort|reset|closed|refused|lost)|end of stream|offline|disconnected|not connected|unreachable|no route to host|broken pipe|handshake|socket/i,
   // A tunnel answers with these for a computer that is asleep.
   /HTTP (429|50[234]|52\d)\b/,

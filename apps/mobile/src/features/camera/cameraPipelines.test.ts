@@ -7,10 +7,13 @@ import {
   builtInPipeline,
   compilePipelines,
   createPipeline,
+  engineForChoice,
   pipelinesToSave,
   removeNode,
   restorePipelines,
   toggleWire,
+  type ComputeBackend,
+  type PipelineNodeConfig,
 } from "./cameraPipelinesLogic";
 
 const BASE = {
@@ -33,7 +36,8 @@ describe("compilePipelines", () => {
     const plan = compile("builtin-portrait", "builtin-director");
     expect(plan).toMatchObject({
       effect: "subjectBlur",
-      visionModelId: "selfie",
+      visionModels: [{ id: "selfie", backend: "npu" }],
+      maskModelId: "selfie",
       liveMode: "combo",
       voice: true,
       bubbleSources: ["gemma4"],
@@ -42,18 +46,69 @@ describe("compilePipelines", () => {
     });
   });
 
-  it("keeps the first of two pipelines that need the same part, with its own model and effect", () => {
+  it("keeps the first of two pipelines that change the picture, with its own model and effect", () => {
     const plan = compile("builtin-portrait", "builtin-depth");
-    expect(plan).toMatchObject({ effect: "subjectBlur", visionModelId: "selfie" });
+    expect(plan).toMatchObject({ effect: "subjectBlur", maskModelId: "selfie" });
+    expect(plan.visionModels).toHaveLength(1);
     expect(plan.settings.blurRadius).toBe(BASE.blurRadius);
     expect(plan.skipped).toEqual([
       {
         pipelineId: "builtin-depth",
         type: "vision_model",
-        reason: "busy",
+        reason: "picture-taken",
         holderId: "builtin-portrait",
       },
     ]);
+  });
+
+  it("runs two vision models side by side, each on its own processor", () => {
+    const on = (id: string, backend: ComputeBackend, config: PipelineNodeConfig) => ({
+      ...builtInPipeline(id)!,
+      id: `${id}-${backend}`,
+      nodes: builtInPipeline(id)!.nodes.map((node) =>
+        node.type === "vision_model"
+          ? { ...node, backend, config: { ...node.config, ...config } }
+          : node,
+      ),
+    });
+    const depth = on("builtin-depth", "gpu", { visionIntervalMs: 120 });
+    const faces = removeNode(
+      on("builtin-creator", "cpu", { visionIntervalMs: 60, blurRadius: 0.1 }),
+      "shader_effect",
+    );
+    const plan = compilePipelines([depth, faces], [depth.id, faces.id], BASE);
+    expect(plan).toMatchObject({
+      effect: "depthBokeh",
+      visionModels: [
+        { id: "depth_v2", backend: "gpu" },
+        { id: "face", backend: "cpu" },
+      ],
+      maskModelId: "depth_v2",
+      skipped: [],
+      settings: { visionIntervalMs: 60, blurRadius: 0.75 },
+    });
+
+    const twice = compilePipelines([faces, { ...faces, id: "again" }], [faces.id, "again"], BASE);
+    expect(twice).toMatchObject({
+      visionModels: [{ id: "face" }],
+      skipped: [{ pipelineId: "again", reason: "busy", holderId: faces.id }],
+    });
+  });
+
+  it("asks for the FastVLM file of the chosen processor", () => {
+    const scout = builtInPipeline("builtin-scout")!;
+    const onGpu = {
+      ...scout,
+      nodes: scout.nodes.map((node) =>
+        node.type === "fastvlm" ? { ...node, backend: "gpu" as const } : node,
+      ),
+    };
+    const missing = (modelId: string) => (modelId === "fastvlm_gpu" ? "no-model" : null);
+    expect(compilePipelines([scout], [scout.id], BASE, missing).skipped).toEqual([]);
+    expect(compilePipelines([onGpu], [onGpu.id], BASE, missing)).toMatchObject({
+      liveMode: "off",
+      skipped: [{ type: "fastvlm", reason: "no-model", modelId: "fastvlm_gpu" }],
+    });
   });
 
   it("follows the wires", () => {
@@ -71,13 +126,13 @@ describe("compilePipelines", () => {
 
     const creator = builtInPipeline("builtin-creator")!;
     const unfiltered = run(toggleWire(creator, "shader_effect", "preview_out")!);
-    expect(unfiltered).toMatchObject({ effect: "none", visionModelId: "face" });
+    expect(unfiltered).toMatchObject({ effect: "none", visionModels: [{ id: "face" }] });
 
     const facesOnPicture = run(
       toggleWire(removeNode(creator, "sidecar_out"), "vision_model", "preview_out")!,
     );
     expect(facesOnPicture).toMatchObject({
-      visionModelId: null,
+      visionModels: [],
       skipped: [{ type: "vision_model", reason: "no-effect" }],
     });
   });
@@ -115,6 +170,26 @@ describe("compilePipelines", () => {
   it("gives the AI Lab settings back once nothing runs", () => {
     expect(compile("builtin-director").settings.customPrompt).not.toBe("mine");
     expect(compile().settings).toEqual(BASE);
+  });
+});
+
+describe("engineForChoice", () => {
+  it("counts faces beside a cutout, and holds back only what is not downloaded", () => {
+    const settings = { ...BASE, visionBackend: "gpu", depthModelId: "depth_v2" } as const;
+    const choice = { effect: "depthBokeh", countFaces: true, liveMode: "off" } as const;
+    expect(engineForChoice(choice, settings, () => false)).toMatchObject({
+      effect: "depthBokeh",
+      visionModels: [
+        { id: "depth_v2", backend: "gpu" },
+        { id: "face", backend: "gpu" },
+      ],
+      maskModelId: "depth_v2",
+    });
+    expect(engineForChoice(choice, settings, (id) => id === "depth_v2")).toMatchObject({
+      effect: "none",
+      visionModels: [{ id: "face", backend: "gpu" }],
+      maskModelId: null,
+    });
   });
 });
 
