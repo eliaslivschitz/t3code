@@ -467,8 +467,9 @@ interface ViewerState {
     readonly objectId: string;
     readonly session: CDPSession;
   } | null;
-  /** The next left press picks the element under it for the composer instead of clicking. */
-  picking: boolean;
+  /** While set, the next left press picks the element under it instead of clicking. */
+  picking: { readonly image: boolean } | null;
+  pickedAt: number;
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
@@ -549,6 +550,7 @@ interface ServerTab {
   readonly sharedChrome: { readonly close: () => Promise<void> } | null;
   /** Whether a My Chrome tab is kept drawing while the user looks at something else. */
   drawing: boolean;
+  drawnAt: number;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
@@ -632,6 +634,7 @@ const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
 /** Longer than any single tool call, whose page must keep drawing until it ends. */
 const DRAWING_IDLE_MS = 2 * 60 * 1000;
+const PICK_REPEAT_MS = 500;
 
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
@@ -1249,6 +1252,7 @@ const make = Effect.gen(function* () {
   // screencast is that capture: its frames stay unacknowledged, so Chrome stops encoding after two.
   // Left on, one animated page takes a CPU core until it closes.
   const setDrawing = async (tab: ServerTab, drawing: boolean) => {
+    if (drawing) tab.drawnAt = Date.now();
     if (!tab.sharedChrome || tab.drawing === drawing || tab.closing) return;
     tab.drawing = drawing;
     await Promise.all([
@@ -1279,16 +1283,21 @@ const make = Effect.gen(function* () {
     if (tab.sharedChrome) {
       // Through this session, unlike Playwright's, the size can be cleared again, so the user's
       // window goes back to normal once nobody watches the stream.
-      const watched = fixedViewportSize(setting) ?? latest;
       const zoom = tab.zoomFactor;
-      await (watched
-        ? tab.cdp.send("Emulation.setDeviceMetricsOverride", {
-            width: Math.max(1, Math.round(watched.width / zoom)),
-            height: Math.max(1, Math.round(watched.height / zoom)),
-            deviceScaleFactor: zoom === 1 ? 0 : RENDER_SCALE * zoom,
-            mobile: false,
-          })
-        : tab.cdp.send("Emulation.clearDeviceMetricsOverride"));
+      let watched = fixedViewportSize(setting) ?? latest ?? null;
+      if (!watched) {
+        await tab.cdp.send("Emulation.clearDeviceMetricsOverride");
+        // A viewer without control sends no size, and still sees the zoom its menu shows.
+        if (zoom !== 1 && tab.viewers.size > 0) watched = await layoutSize(tab);
+      }
+      if (watched) {
+        await tab.cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: Math.max(1, Math.round(watched.width / zoom)),
+          height: Math.max(1, Math.round(watched.height / zoom)),
+          deviceScaleFactor: zoom === 1 ? 0 : RENDER_SCALE * zoom,
+          mobile: false,
+        });
+      }
       tab.desktopViewportStale = true;
       tab.desktopViewportChanges += 1;
       await broadcastViewport(tab);
@@ -1374,6 +1383,14 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // Listeners of a dropped tab close its popups and accept its unsaved-changes prompts.
+  const leavePageToUser = ({ page, cdp }: ServerTab) => {
+    page.removeAllListeners("popup");
+    page.removeAllListeners("dialog");
+    // The size, zoom and drawing set for T3 end with their session.
+    void cdp.detach().catch(constVoid);
+  };
+
   const dropTab = (
     tab: ServerTab,
     closeSession: boolean,
@@ -1394,7 +1411,8 @@ const make = Effect.gen(function* () {
     if (tab.desktop) void tab.desktop.close().catch(constVoid);
     else if (tab.sharedChrome) {
       // Disconnecting leaves the tab open in the user's window; closing it in T3 closes it there.
-      if (options?.closePage !== false) void tab.sharedChrome.close().catch(constVoid);
+      if (options?.closePage === false) leavePageToUser(tab);
+      else void tab.sharedChrome.close().catch(constVoid);
     } else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
@@ -1561,6 +1579,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       sharedChrome: sharedAgent === null ? null : { close: sharedAgent.close },
       drawing: false,
+      drawnAt: 0,
       desktopMissed:
         adopted?.desktopMissed ?? (!inMyChrome && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
@@ -1956,34 +1975,53 @@ const make = Effect.gen(function* () {
   /** Lists a file My Chrome saved in the user's own download folder, where it stays. */
   const noteSharedChromeDownload = async (download: SharedChrome.SharedChromeDownload) => {
     // A helper frame can be gone once the download ends, so find its tab first.
-    const startedBy = async (tab: ServerTab) => {
-      const { frameTree } = await tab.cdp.send("Page.getFrameTree");
+    const hasFrame = async (cdp: CDPSession) => {
+      const { frameTree } = await cdp.send("Page.getFrameTree");
       const frames = [frameTree];
       for (const node of frames) frames.push(...(node.childFrames ?? []));
       return frames.some(({ frame }) => frame.id === download.frameId);
     };
+    // Only its own session lists a frame from another site; other frames have none.
+    const hasCrossSiteFrame = async (page: Page, frame: Frame) => {
+      const cdp = await page.context().newCDPSession(frame);
+      return hasFrame(cdp).finally(() => void cdp.detach().catch(constVoid));
+    };
+    const startedBy = async ({ page, cdp }: ServerTab) =>
+      (await hasFrame(cdp)) ||
+      (
+        await Promise.all(
+          page
+            .frames()
+            .slice(1)
+            .map((frame) => hasCrossSiteFrame(page, frame).catch(() => false)),
+        )
+      ).includes(true);
     const candidates = [...tabs.values()].filter((tab) => tab.sharedChrome !== null);
     const matches = await Promise.all(candidates.map((tab) => startedBy(tab).catch(() => false)));
     const tab = candidates.find((_, index) => matches[index]);
-    const file = tab && (await download.finished);
-    if (!tab || !file) return;
-    const saved: ServerDownload = {
-      id: NodeCrypto.randomUUID(),
-      fileName: download.fileName.slice(0, 255) || NodePath.basename(file.path),
-      path: file.path,
-      sizeBytes: file.sizeBytes,
-      url: ServerBrowserPage.withoutDataPayload(download.url).slice(0, 2048),
-      completedAt: new Date().toISOString(),
-    };
-    tab.downloads.push(saved);
-    tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT);
+    if (!tab) return;
+    // Taken before the file is complete: a slow one would outlast the wait and read as a failed page.
     const navigation = tab.abortedNavigation?.url === download.url ? tab.abortedNavigation : null;
-    if (navigation) {
-      clearAbortedNavigation(tab);
-      settleAbortedNavigation(tab, navigation.generation, download.url, saved);
-      if (tab.page.url() === "about:blank") return;
+    if (navigation) clearAbortedNavigation(tab);
+    const file = await download.finished;
+    if (tab.closing) return;
+    const saved: ServerDownload | undefined = file
+      ? {
+          id: NodeCrypto.randomUUID(),
+          fileName: download.fileName.slice(0, 255) || NodePath.basename(file.path),
+          path: file.path,
+          sizeBytes: file.sizeBytes,
+          url: ServerBrowserPage.withoutDataPayload(download.url).slice(0, 2048),
+          completedAt: new Date().toISOString(),
+        }
+      : undefined;
+    if (saved) {
+      tab.downloads.push(saved);
+      tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT);
     }
-    offerDownload(tab, saved);
+    if (navigation) settleAbortedNavigation(tab, navigation.generation, download.url, saved);
+    const shownInTab = navigation !== null && tab.page.url() === "about:blank";
+    if (saved && !shownInTab) offerDownload(tab, saved);
   };
 
   const fileChooserMessage = (tab: ServerTab): ServerBrowserViewerOutput | null =>
@@ -2379,7 +2417,7 @@ const make = Effect.gen(function* () {
     const cutoff = Date.now() - DRAWING_IDLE_MS;
     for (const tab of tabs.values()) {
       const watched = tab.recording !== null || [...tab.viewers].some((viewer) => !viewer.paused);
-      if (!watched && tab.usedAt < cutoff) void setDrawing(tab, false);
+      if (!watched && tab.drawnAt < cutoff) void setDrawing(tab, false);
     }
   };
 
@@ -2682,6 +2720,12 @@ const make = Effect.gen(function* () {
   const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
     tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
 
+  const downloadedInstead = (url: string) =>
+    new ServerBrowserPage.ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: `${url} is a file this browser cannot show, so it was downloaded instead. preview_status lists it under downloads.`,
+    });
+
   const navigate = async (
     tab: ServerTab,
     url: string,
@@ -2714,12 +2758,7 @@ const make = Effect.gen(function* () {
       })
       .catch((cause: unknown) => {
         const message = cause instanceof Error ? cause.message : String(cause);
-        if (message.includes("Download is starting")) {
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationExecutionError",
-            message: `${url} is a file this browser cannot show, so it was downloaded instead. preview_status lists it under downloads.`,
-          });
-        }
+        if (message.includes("Download is starting")) throw downloadedInstead(url);
         if (/ERR_[A-Z_]+/.test(message)) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -3269,7 +3308,7 @@ const make = Effect.gen(function* () {
                 .catch(async (cause: unknown) => {
                   // Playwright rejects downloads too; their tab must survive to save the file.
                   if (cause instanceof Error && cause.message.includes("Download is starting")) {
-                    throw cause;
+                    throw downloadedInstead(url ?? "This page");
                   }
                   await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
                   dropTab(tab, false);
@@ -3680,12 +3719,17 @@ const make = Effect.gen(function* () {
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
     withdrawSelectMenu(viewer);
-    await setPicking(tab, viewer, false).catch(constVoid);
+    await setPicking(tab, viewer, null).catch(constVoid);
   };
 
-  const setPicking = async (tab: ServerTab, viewer: ViewerState, active: boolean) => {
-    if (viewer.picking === active) return;
-    viewer.picking = active;
+  const setPicking = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    picking: ViewerState["picking"],
+  ) => {
+    const active = picking !== null;
+    if ((viewer.picking !== null) === active) return;
+    viewer.picking = picking;
     viewer.push({ _tag: "picking", active });
     await ServerBrowserPage.setElementPicking(tab.cdp, active);
   };
@@ -3745,19 +3789,30 @@ const make = Effect.gen(function* () {
     switch (message.type) {
       case "mouse": {
         const action = message.action;
-        const left = message.button === "left";
-        if (viewer.picking && !tab.dialog) {
+        const button = ["none", "left", "middle", "right"].includes(String(message.button))
+          ? (message.button as "none" | "left" | "middle" | "right")
+          : "none";
+        const left = button === "left";
+        const picking = viewer.picking;
+        if (picking) {
+          // An open dialog holds up the page script a pick needs.
+          if (tab.dialog) return;
           const point = { x: num(message.x), y: num(message.y) };
           if (action === "move") await ServerBrowserPage.highlightElement(tab.cdp, point);
           if (!left || action !== "down") return;
-          const annotation = await ServerBrowserPage.pickElement(tab.page, tab.cdp, point);
+          const annotation = await withCaptureLock(tab, () =>
+            ServerBrowserPage.pickElement(tab.page, tab.cdp, point, picking),
+          );
           if (!annotation) return;
-          await setPicking(tab, viewer, false);
+          viewer.pickedAt = Date.now();
+          await setPicking(tab, viewer, null);
           viewer.push({ _tag: "picked", annotation });
           return;
         }
-        // The press that picked an element never reached the page, so neither does its release.
-        if (left && action === "up" && !viewer.pressedButtons.has("left")) return;
+        // The release of a press that picked, or a second click right after it, must not press the
+        // picked element.
+        if (action === "up" && (button === "none" || !viewer.pressedButtons.has(button))) return;
+        if (action === "down" && Date.now() - viewer.pickedAt < PICK_REPEAT_MS) return;
         if (left && action === "down") {
           const stale = viewer.selectPress;
           viewer.selectPress = null;
@@ -3773,9 +3828,6 @@ const make = Effect.gen(function* () {
         const guarded = left && action === "down" ? viewer.selectPress : null;
         const type =
           action === "down" ? "mousePressed" : action === "up" ? "mouseReleased" : "mouseMoved";
-        const button = ["none", "left", "middle", "right"].includes(String(message.button))
-          ? (message.button as "none" | "left" | "middle" | "right")
-          : "none";
         try {
           await session.send("Input.dispatchMouseEvent", {
             type,
@@ -3826,11 +3878,14 @@ const make = Effect.gen(function* () {
         const key = typeof message.key === "string" ? message.key : "";
         const code = typeof message.code === "string" ? message.code : "";
         const text = typeof message.text === "string" ? message.text : undefined;
-        if (viewer.picking && key === "Escape") return void (await setPicking(tab, viewer, false));
         if (message.action === "up") {
           if (!viewer.pressedKeys.has(code || key)) return;
           await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
           viewer.pressedKeys.delete(code || key);
+          return;
+        }
+        if (viewer.picking) {
+          if (key === "Escape") await setPicking(tab, viewer, null);
           return;
         }
         const command = editingCommand(key, modifiers);
@@ -3868,6 +3923,7 @@ const make = Effect.gen(function* () {
         return () => read;
       }
       case "text":
+        if (viewer.picking) return;
         if (typeof message.text === "string" && message.text.length > 0) {
           await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
         }
@@ -3967,7 +4023,11 @@ const make = Effect.gen(function* () {
         return;
       }
       case "pick":
-        await setPicking(tab, viewer, message.active === true);
+        await setPicking(
+          tab,
+          viewer,
+          message.active === true ? { image: message.image !== false } : null,
+        );
         return;
       case "probe": {
         const x = num(message.x);
@@ -4121,7 +4181,8 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
-      picking: false,
+      picking: null,
+      pickedAt: 0,
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
@@ -4195,6 +4256,7 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           Effect.promise(async () => {
             if (!streamPaused) await setDrawing(tab, true);
+            if (tab.sharedChrome && tab.zoomFactor !== 1) await applySetting(tab, tab.setting);
           }),
         ),
       ),

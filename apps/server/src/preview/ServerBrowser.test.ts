@@ -3163,7 +3163,7 @@ it.live("picking an element describes it to the viewer without pressing it", () 
       );
       expect(yield* events, "the page never saw the press").toBe("");
       yield* click(140, 75);
-      expect(yield* events, "the next press is a normal click").toContain("click");
+      expect(yield* events, "nor a double-click's second press").toBe("");
     }),
   ).pipe(Effect.provide(layer)),
 );

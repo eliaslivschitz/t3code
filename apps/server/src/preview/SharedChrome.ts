@@ -193,10 +193,23 @@ const watchDownloads = async (
     string,
     PromiseWithResolvers<Awaited<SharedChromeDownload["finished"]>>
   >();
-  // A download link that opens a new tab closes that tab before the download is announced.
-  cdp.on("Target.targetCreated", ({ targetInfo }) => {
-    if (targetInfo.openerId) openers.set(targetInfo.targetId, targetInfo.openerId);
-  });
+  // A download link can open a new tab, which stays blank and closes by itself, so that download
+  // belongs to the opener. A tab that shows a page owns its downloads.
+  const trackOpener = ({
+    targetInfo: { targetId, openerId, url },
+  }: {
+    readonly targetInfo: {
+      readonly targetId: string;
+      readonly openerId?: string;
+      readonly url: string;
+    };
+  }) => {
+    if (openerId && (url === "" || url === "about:blank")) openers.set(targetId, openerId);
+    else openers.delete(targetId);
+  };
+  cdp.on("Target.targetCreated", trackOpener);
+  cdp.on("Target.targetInfoChanged", trackOpener);
+  cdp.on("Target.targetDestroyed", ({ targetId }) => void openers.delete(targetId));
   cdp.on("Browser.downloadWillBegin", ({ frameId, guid, url, suggestedFilename }) => {
     const finished = Promise.withResolvers<Awaited<SharedChromeDownload["finished"]>>();
     finishing.set(guid, finished);

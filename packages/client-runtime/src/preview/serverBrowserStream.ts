@@ -112,7 +112,12 @@ export type PreviewStreamInput =
   | { readonly type: "probe"; readonly x: number; readonly y: number }
   | { readonly type: "selectMenu"; readonly id: string; readonly index: number }
   /** While active, a left press picks the element under it instead of reaching the page. */
-  | { readonly type: "pick"; readonly active: boolean };
+  | {
+      readonly type: "pick";
+      readonly active: boolean;
+      /** False when the client does not show the element's image, so it is not captured. */
+      readonly image?: boolean;
+    };
 
 export interface PreviewStreamDownload {
   readonly fileName: string;

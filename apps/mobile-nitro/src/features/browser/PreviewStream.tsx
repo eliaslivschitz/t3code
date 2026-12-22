@@ -251,6 +251,7 @@ function PreviewStreamDocumentView(
     run.current?.("window.T3PreviewStream?.stop();");
     handlers.current.onStreamingChange?.(false);
     setControl(null);
+    setPicking(false);
     handlers.current.onControl?.(null);
     setError(message);
     setStatus("error");

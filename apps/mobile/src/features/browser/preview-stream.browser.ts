@@ -177,10 +177,12 @@ export function start(configuration: PreviewStreamConfiguration) {
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
-        onPicking: (active) => post({ type: "picking", active }),
-        // The chip shows no image, and its bytes are slow to pass to the app.
-        onPicked: (annotation) =>
-          post({ type: "picked", annotation: { ...annotation, screenshot: null } }),
+        onPicking: (active) => {
+          // Taps answer differently while picking: a pick never opens the keyboard.
+          probeCache = null;
+          post({ type: "picking", active });
+        },
+        onPicked: (annotation) => post({ type: "picked", annotation }),
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;

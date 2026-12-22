@@ -332,6 +332,7 @@ function PreviewStreamDocumentView({
     setControl(null);
     setFileChooser(null);
     setSelectMenu(null);
+    setPicking(false);
     onControl?.(null);
     setError(message);
     setStatus("error");

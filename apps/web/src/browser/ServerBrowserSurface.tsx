@@ -320,6 +320,8 @@ export function ServerBrowserSurface(props: {
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
   const [picking, setPicking] = useState(false);
   const pickingChanged = useEffectEvent((active: boolean) => {
+    // Taps answer differently while picking: a pick never opens the keyboard.
+    lastProbeRef.current = null;
     setPicking(active);
     onPicking?.(active);
   });

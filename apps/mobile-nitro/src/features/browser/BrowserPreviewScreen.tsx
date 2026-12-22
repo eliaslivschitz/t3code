@@ -181,7 +181,11 @@ export function BrowserPreviewScreen(props?: {
                 {...(ready
                   ? {
                       onPaste: () => streamRef.current?.paste(),
-                      onPick: () => command({ type: "pick", active: true }),
+                      ...(pdfUri === null
+                        ? {
+                            onPick: () => command({ type: "pick", active: true, image: false }),
+                          }
+                        : {}),
                       onReleaseControl: () => command({ type: "releaseControl" }),
                     }
                   : {})}

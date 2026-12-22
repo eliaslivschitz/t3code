@@ -279,6 +279,10 @@ export function PreviewView({
   const refreshDisabled = navStatus._tag === "Idle";
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
+  const serverPdfUrl =
+    isServerTab && navStatus._tag === "Success"
+      ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
+      : null;
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -1057,13 +1061,15 @@ export function PreviewView({
         }
         pickActive={pickActive || serverPickActive}
         pickHint={isServerTab ? gt`Pick an element for your message` : undefined}
-        pickDisabled={!tabId || isUnreachable || serverInputDisabled}
+        pickDisabled={!tabId || isUnreachable || serverInputDisabled || serverPdfUrl !== null}
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
             : serverInputDisabled
               ? gt`Take control to annotate the page`
-              : undefined
+              : serverPdfUrl !== null
+                ? gt`You can't pick an element in a PDF`
+                : undefined
         }
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
@@ -1139,11 +1145,7 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={serverPdfUrl}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}

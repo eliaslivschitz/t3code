@@ -207,7 +207,11 @@ function BrowserPreviewScreen({
                   tab={tab}
                   streaming={streaming}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
-                  onPick={ready ? () => command({ type: "pick", active: true }) : undefined}
+                  onPick={
+                    ready && pdfUri === null
+                      ? () => command({ type: "pick", active: true, image: false })
+                      : undefined
+                  }
                   onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
                 />
               ) : null}

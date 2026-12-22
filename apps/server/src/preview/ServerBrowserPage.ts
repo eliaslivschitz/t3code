@@ -1325,6 +1325,7 @@ const PICKED_CROP_MAX_PX = 1_200;
 const PICKED_CROP_MAX_CHARS = 5_000_000;
 const PICK_HIGHLIGHT = {
   showInfo: true,
+  showAccessibilityInfo: false,
   contentColor: { r: 59, g: 130, b: 246, a: 0.25 },
   borderColor: { r: 59, g: 130, b: 246, a: 0.9 },
 };
@@ -1414,6 +1415,7 @@ export const pickElement = async (
   page: Page,
   cdp: CDPSession,
   point: ViewportPoint,
+  options: { readonly image: boolean },
 ): Promise<PreviewAnnotationPayload | null> => {
   const objectId = await elementAtPoint(cdp, point);
   if (!objectId) return null;
@@ -1447,16 +1449,18 @@ export const pickElement = async (
     width: Math.min(viewport.clientWidth, rect.x + rect.width + PICKED_CROP_MARGIN_PX) - left,
     height: Math.min(viewport.clientHeight, rect.y + rect.height + PICKED_CROP_MARGIN_PX) - top,
   };
-  const image = await captureViewport(cdp, {
-    format: "png",
-    clip: { ...crop, x: crop.x + viewport.pageX, y: crop.y + viewport.pageY },
-  })
-    .then((full) => {
-      const { width, height } = pngSize(full);
-      const scale = PICKED_CROP_MAX_PX / Math.max(width, height);
-      return scale < 1 ? shrinkPng(cdp, full, scale) : full;
-    })
-    .catch(() => null);
+  const image = options.image
+    ? await captureViewport(cdp, {
+        format: "png",
+        clip: { ...crop, x: crop.x + viewport.pageX, y: crop.y + viewport.pageY },
+      })
+        .then((full) => {
+          const { width, height } = pngSize(full);
+          const scale = PICKED_CROP_MAX_PX / Math.max(width, height);
+          return scale < 1 ? shrinkPng(cdp, full, scale) : full;
+        })
+        .catch(() => null)
+    : null;
   const pageUrl = withoutDataPayload(page.url()).slice(0, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS);
   const pageTitle = truncatePreviewTitle(await page.title().catch(() => "")) || null;
   const createdAt = new Date().toISOString();
