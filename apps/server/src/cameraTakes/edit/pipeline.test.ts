@@ -10,8 +10,10 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import { edgeTrim, joinClips, parseSilencedetect } from "./join.ts";
 import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
 import { readSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
+import { styleToAss, captionStyleFor } from "./textStyle.ts";
 import { transcribeVideo } from "./transcribe.ts";
 import { displayCues, runVideo, timedCues } from "./video.ts";
+import { cueWords } from "./words.ts";
 
 const base = {
   version: 1 as const,
@@ -101,6 +103,32 @@ describe("camera edit queue", () => {
       [2, 4.5],
       [4.5, 7],
     ]);
+  });
+
+  it("keeps spoken times for a corrected cue and draws Hebrew runs right to left", () => {
+    const spoken = [
+      { text: "או", start: 1, end: 1.4 },
+      { text: "לעשות", start: 1.4, end: 2.5 },
+    ];
+    const cue = { start: 1, end: 2.5, text: "לא לעשות" };
+    expect(cueWords(cue, spoken)).toMatchObject({
+      exact: true,
+      words: [
+        { text: "לא", start: 1 },
+        { text: "לעשות", start: 1.4 },
+      ],
+    });
+    expect(cueWords({ ...cue, text: "לא לעשות כלום" }, spoken)).toMatchObject({
+      exact: false,
+      words: [{ start: 1 }, { start: 1.5 }, { start: 2 }],
+    });
+    // libass places runs left to right, so the first Hebrew word has to be written last.
+    const ass = styleToAss({
+      style: captionStyleFor("highlight"),
+      dims: { w: 1080, h: 1920 },
+      events: [{ ...cue, spoken: 0 }],
+    });
+    expect(ass.indexOf("לעשות")).toBeLessThan(ass.indexOf("לא"));
   });
 
   it("saves only a transcript per clip and leaves the original untouched", async () => {
@@ -211,6 +239,8 @@ describe("camera clip join", () => {
       const burn = await runVideo({ op: "burn", source: cut.output, subtitles: saved.subtitles });
       if (!("output" in burn) || !burn.output) throw new Error("Missing export");
       expect(durationOf(burn.output)).toBeCloseTo(1.6, 1);
+      // An undefined field cannot be sent to the agent, which then sees an error.
+      expect(burn).toStrictEqual(JSON.parse(JSON.stringify(burn)));
       expect(durationOf(source)).toBeCloseTo(4, 1);
     },
   );

@@ -7,9 +7,10 @@ import * as NodeUtil from "node:util";
 
 import { keptTimeline, probeClip } from "./join.ts";
 import type { EditPlan } from "./plan.ts";
-import { parseSrt, secToSrt, srtTimeToSeconds } from "./srt.ts";
-import { captionStyleFor, DEFAULT_HOOK_STYLE, styleToAss } from "./textStyle.ts";
-import { retimeHooks, retimeSrt } from "./retime.ts";
+import { captionFilter } from "./captionFilter.ts";
+import { parseSrt, secToSrt } from "./srt.ts";
+import { normalizeKeep, retimeHooks, retimeSrt } from "./retime.ts";
+import { readWords, retimeWords } from "./words.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const PREVIEW_LONG_SIDE = 640;
@@ -124,11 +125,31 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
   const temps: Array<string> = [];
   const script = NodePath.join(directory, `._render_${stamp}.filters`);
   temps.push(script);
+  const caption = (
+    name: string,
+    srt: string,
+    look: Pick<Parameters<typeof captionFilter>[0], "style" | "position" | "words">,
+  ) => {
+    const fileName = `._${name}_${stamp}.ass`;
+    temps.push(NodePath.join(directory, fileName));
+    return captionFilter({
+      ...look,
+      directory,
+      fileName,
+      dims: { w: probe.width, h: probe.height },
+      srt,
+    });
+  };
   try {
     const videoFilters: Array<string> = [];
     if (srt.trim() && parseSrt(srt).some((cue) => cue.text.trim())) {
+      const words = plan.subtitles ? await readWords(plan.subtitles) : [];
       videoFilters.push(
-        await assFilter(directory, stamp, "captions", probe, srt, plan.style, plan.position, temps),
+        await caption("captions", srt, {
+          style: plan.style,
+          position: plan.position,
+          words: onOutput || !plan.keep ? words : retimeWords(words, normalizeKeep(plan.keep)),
+        }),
       );
     }
     if (hooks.length) {
@@ -138,9 +159,7 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
             `${index + 1}\n${secToSrt(hook.start)} --> ${secToSrt(hook.end)}\n${hook.text.replaceAll("\n", " ")}`,
         )
         .join("\n\n");
-      videoFilters.push(
-        await assFilter(directory, stamp, "hooks", probe, `${hookSrt}\n`, "hook", null, temps),
-      );
+      videoFilters.push(await caption("hooks", `${hookSrt}\n`, { style: "hook" }));
     }
     if (preview) {
       const scale = previewScale(probe.width, probe.height);
@@ -211,38 +230,6 @@ function cutGraph(
   });
   lines.push(audio ? `[ac]${audio}[a]` : "[ac]anull[a]");
   return lines.join(";");
-}
-
-async function assFilter(
-  directory: string,
-  stamp: string,
-  name: string,
-  probe: { width: number; height: number },
-  srt: string,
-  style: string,
-  position: number | null,
-  temps: Array<string>,
-): Promise<string> {
-  const events = parseSrt(srt)
-    .filter((cue) => cue.text.trim())
-    .map((cue) => ({
-      start: srtTimeToSeconds(cue.startTime),
-      end: srtTimeToSeconds(cue.endTime),
-      text: cue.text,
-    }));
-  const fileName = `._${name}_${stamp}.ass`;
-  const file = NodePath.join(directory, fileName);
-  temps.push(file);
-  await NodeFSP.writeFile(
-    file,
-    styleToAss({
-      style: style === "hook" ? DEFAULT_HOOK_STYLE : captionStyleFor(style, position ?? undefined),
-      dims: { w: probe.width, h: probe.height },
-      events,
-    }),
-    "utf8",
-  );
-  return `ass=${fileName}`;
 }
 
 function audioFilter(denoise: boolean, loudness: boolean): string {

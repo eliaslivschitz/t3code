@@ -2,8 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+
+import { parseWords, srtFromWords } from "./words.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -30,11 +33,39 @@ export async function extractSpeech(source: string, output: string) {
   }
 }
 
-export async function transcribeVideo(videoPath: string): Promise<string> {
+/**
+ * Whisper with real word times when the video-studio skill's script can run here, else Vibe.
+ * Only the first writes `wordsFile`, so an older one is removed.
+ */
+export async function transcribeVideo(videoPath: string, wordsFile?: string): Promise<string> {
   if (transcriptionHost())
     throw new Error(
       "This machine does not transcribe. Pass the file to video_transcribe as source to run it on the linked machine.",
     );
+  if (!wordsFile) return transcribeWithVibe(videoPath);
+  await NodeFS.promises.rm(wordsFile, { force: true });
+  const script =
+    process.env.T3_TRANSCRIBE_SCRIPT ||
+    NodePath.join(NodeOS.homedir(), ".t3", "skills", "video-studio", "scripts", "asr.py");
+  if (NodeFS.existsSync(script)) {
+    try {
+      await exec(process.env.T3_PYTHON || "python", [script, videoPath, wordsFile], {
+        windowsHide: true,
+        timeout: 30 * 60_000,
+      });
+      const srt = srtFromWords(
+        parseWords(JSON.parse(await NodeFS.promises.readFile(wordsFile, "utf8"))),
+      );
+      if (srt) return srt;
+    } catch {
+      // Python or its model is missing; Vibe still gives a transcript.
+    }
+    await NodeFS.promises.rm(wordsFile, { force: true });
+  }
+  return transcribeWithVibe(videoPath);
+}
+
+async function transcribeWithVibe(videoPath: string): Promise<string> {
   const vibeCliPath = process.env.VIBE_CLI_PATH || NodePath.join(local, "vibe", "vibe.exe");
   const modelPath =
     process.env.VIBE_MODEL_PATH ||

@@ -11,11 +11,11 @@ import { cutVideo, detectSilence, joinClips, keepSpeech, probeClip } from "./joi
 import { presentPlan, readPlan, rollbackPlan, savePlan } from "./plan.ts";
 import { processTake } from "./pipeline.ts";
 import { enhanceAudio, extractFrames, previewFile, renderPlan } from "./produce.ts";
-import { retimeHooks, retimeSrt } from "./retime.ts";
+import { normalizeKeep, retimeHooks, retimeSrt, type TimedText } from "./retime.ts";
 import { parseJournalTake, readSidecar, writeSidecar } from "./sidecar.ts";
 import { parseSrt, secToSrt, srtTimeToSeconds } from "./srt.ts";
-import { captionStyleFor } from "./textStyle.ts";
 import { transcribeVideo } from "./transcribe.ts";
+import { cueWords, readWords, retimeWords, wordsPath, writeWords } from "./words.ts";
 
 const FilePath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const Source = { source: Schema.optionalKey(FilePath) };
@@ -27,7 +27,15 @@ const Cue = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
 });
 const count = Schema.isMaxLength(500);
-const StyleName = Schema.Literals(["classic", "tiktok", "box", "pill", "bold", "soft"]);
+const StyleName = Schema.Literals([
+  "classic",
+  "tiktok",
+  "box",
+  "pill",
+  "bold",
+  "soft",
+  "highlight",
+]);
 const Hook = Schema.Struct({
   ...RangeFields,
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -63,7 +71,7 @@ export const Subtitles = Schema.Struct({
 export const Burn = Schema.Struct({
   ...Source,
   subtitles: Schema.optionalKey(FilePath),
-  style: Schema.optionalKey(Schema.Literals(["classic", "tiktok", "box", "pill", "bold", "soft"])),
+  style: Schema.optionalKey(StyleName),
   position: Schema.optionalKey(
     Schema.Number.check(Schema.isBetween({ minimum: 0.05, maximum: 0.95 })),
   ),
@@ -139,22 +147,25 @@ export function timedCues(srt: string) {
   }));
 }
 
-// Whisper supplies segment boundaries. Divide long segments only for display, keeping the original SRT intact.
-export function displayCues(srt: string) {
-  return timedCues(srt).flatMap(({ start, end, text }) => {
-    const words = text.trim().split(/\s+/u);
+// Divide long segments only for display, keeping the original SRT intact.
+export function displayCues(srt: string, spoken: ReadonlyArray<TimedText> = []) {
+  return timedCues(srt).flatMap((cue) => {
+    const { start, end, text } = cue;
+    const { words } = cueWords(cue, spoken);
     const parts = Math.min(
       words.length,
       Math.max(Math.ceil(words.length / 5), Math.ceil(text.length / 28)),
     );
-    const step = (end - start) / words.length;
     return Array.from({ length: parts }, (_, index) => {
       const first = Math.round((index * words.length) / parts);
       const after = Math.round(((index + 1) * words.length) / parts);
       return {
-        start: start + first * step,
-        end: start + after * step,
-        text: words.slice(first, after).join(" "),
+        start: index === 0 ? start : (words[first]?.start ?? start),
+        end: words[after]?.start ?? end,
+        text: words
+          .slice(first, after)
+          .map((word) => word.text)
+          .join(" "),
       };
     });
   });
@@ -193,11 +204,11 @@ async function transcript(source: string, take: CameraTakeRecord | undefined, re
     if (result.status === "failed") throw new Error("Local transcription failed.");
     return { file, srt: await NodeFSP.readFile(file, "utf8") };
   }
-  const srt = await transcribeVideo(source);
   const path = NodePath.join(
     NodePath.dirname(source),
     `transcript-${NodeCrypto.randomBytes(16).toString("hex")}.srt`,
   );
+  const srt = await transcribeVideo(source, wordsPath(path));
   await NodeFSP.writeFile(path, srt, { flag: "wx" });
   return { file: path, srt };
 }
@@ -207,7 +218,12 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
     request.op === "join" ? request.clips[0] : (request.source ?? take?.path),
   );
   const folder = NodePath.dirname(take?.path ?? source);
-  const output = NodePath.join(folder, `edit-${NodeCrypto.randomBytes(16).toString("hex")}.mp4`);
+  // The recording's name comes first, so its thread page can tell its edits from another take's.
+  const original = take?.path ?? source;
+  const output = NodePath.join(
+    folder,
+    `${NodePath.basename(original, NodePath.extname(original))}_${request.op === "preview" ? "preview" : "edit"}-${NodeCrypto.randomBytes(16).toString("hex")}.mp4`,
+  );
   switch (request.op) {
     case "probe":
       return { source, ...(await probeClip(source, false)) };
@@ -218,17 +234,10 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
       if (!saved.srt) return { source, status: saved.status ?? "no-speech" };
       const all = timedCues(saved.srt);
       const offset = request.offset ?? 0;
+      const spoken = await readWords(saved.file);
       const cues = all.slice(offset, offset + 80).map((cue) => {
-        const words = cue.text.trim().split(/\s+/u);
-        const step = (cue.end - cue.start) / words.length;
-        return {
-          ...cue,
-          estimatedWords: words.map((text, i) => ({
-            text,
-            start: cue.start + i * step,
-            end: cue.start + (i + 1) * step,
-          })),
-        };
+        const { exact, words } = cueWords(cue, spoken);
+        return { ...cue, ...(exact ? { words } : { estimatedWords: words }) };
       });
       return {
         source,
@@ -253,12 +262,15 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
       };
     }
     case "subtitles": {
-      const cues = request.cues ?? displayCues(await NodeFSP.readFile(`${source}.srt`, "utf8"));
+      const spoken = await readWords(`${source}.srt`);
+      const cues =
+        request.cues ?? displayCues(await NodeFSP.readFile(`${source}.srt`, "utf8"), spoken);
       const subtitles = NodePath.join(
         folder,
         `subtitles-${NodeCrypto.randomBytes(16).toString("hex")}.srt`,
       );
       await NodeFSP.writeFile(subtitles, makeSrt(cues), { flag: "wx" });
+      await writeWords(subtitles, spoken);
       return { subtitles, count: cues.length };
     }
     case "plan": {
@@ -296,7 +308,11 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
         folder,
         `retimed-${NodeCrypto.randomBytes(16).toString("hex")}.srt`,
       );
-      if (retimed.trim()) await NodeFSP.writeFile(subtitles, retimed, { flag: "wx" });
+      if (retimed.trim()) {
+        await NodeFSP.writeFile(subtitles, retimed, { flag: "wx" });
+        const spoken = await readWords(request.subtitles ?? `${source}.srt`);
+        await writeWords(subtitles, retimeWords(spoken, normalizeKeep(request.keep)));
+      }
       return { source, subtitles: retimed.trim() ? subtitles : null, hooks };
     }
     case "frames":
@@ -319,7 +335,7 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
     case "render":
       break;
   }
-  let timeline;
+  let timeline: Awaited<ReturnType<typeof cutVideo>> | undefined;
   try {
     if (request.op === "cut") {
       timeline = await cutVideo(source, output, request.keep);
@@ -337,15 +353,17 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
     } else {
       const subtitles = request.subtitles ?? `${source}.srt`;
       const supplied = await readSubtitles(subtitles);
-      const srt = request.subtitles ? supplied : makeSrt(displayCues(supplied));
+      const words = await readWords(subtitles);
+      const srt =
+        request.subtitles || request.style === "highlight"
+          ? supplied
+          : makeSrt(displayCues(supplied, words));
       if (!timedCues(srt).some((cue) => cue.text)) throw new Error("Empty subtitles.");
-      await burnCaptioned(
-        source,
-        output,
-        srt,
-        request.hook ?? null,
-        captionStyleFor(request.style, request.position),
-      );
+      await burnCaptioned(source, output, srt, request.hook ?? null, {
+        style: request.style,
+        position: request.position,
+        words,
+      });
     }
   } catch (error) {
     await NodeFSP.rm(output, { force: true });
@@ -369,5 +387,6 @@ export async function runVideo(request: VideoRequest, take?: CameraTakeRecord) {
       true,
     );
   }
-  return { source, output, timeline, availableInGallery: !!take };
+  // An undefined field is not JSON, and the agent would get an error for a finished video.
+  return { source, output, ...(timeline ? { timeline } : {}), availableInGallery: !!take };
 }

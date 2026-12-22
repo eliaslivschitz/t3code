@@ -135,6 +135,16 @@ const toKind = (raw: unknown): MemoryKind | undefined => {
   return undefined;
 };
 
+const honchoMessageRows = (payload: unknown): ReadonlyArray<unknown> =>
+  Array.isArray(payload)
+    ? payload
+    : typeof payload === "object" &&
+        payload !== null &&
+        "messages" in payload &&
+        Array.isArray(payload.messages)
+      ? payload.messages
+      : [];
+
 const makeHonchoAdapter = (
   withConnection: OnDemandMcpServers.OnDemandMcpServersShape["withMemoryConnection"],
 ): MemoryBackendAdapter => {
@@ -197,14 +207,7 @@ const makeHonchoAdapter = (
         ),
       );
 
-      const rows = Array.isArray(payload)
-        ? payload
-        : typeof payload === "object" &&
-            payload !== null &&
-            "messages" in payload &&
-            Array.isArray((payload as { readonly messages?: unknown }).messages)
-          ? (payload as { readonly messages: ReadonlyArray<unknown> }).messages
-          : [];
+      const rows = honchoMessageRows(payload);
 
       const candidates: RecallCandidate[] = [];
       let rank = 1;
@@ -274,10 +277,18 @@ const makeHonchoAdapter = (
               },
             ],
           }).pipe(
-            Effect.catchIf(
-              (err) =>
-                /duplicate key|unique constraint|t3_continuity_message_key/i.test(err.message),
-              () => Effect.succeed(null),
+            // Honcho reports a t3_key uniqueness conflict as a generic 500, so ask whether it is stored.
+            Effect.catch((error) =>
+              call(conn, "upsert", "get_session_messages", {
+                session_id: HONCHO_CONTINUITY_SESSION_ID,
+                filters: { metadata: { t3_key: t3Key } },
+                size: 1,
+              }).pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.flatMap((page) =>
+                  honchoMessageRows(page).length > 0 ? Effect.succeed(null) : Effect.fail(error),
+                ),
+              ),
             ),
           );
           return t3Key;
@@ -382,13 +393,15 @@ const makeLobuAdapter = (
         if (typeof row !== "object" || row === null) continue;
         const rec = row as Record<string, unknown>;
         const text =
-          typeof rec.snippet === "string"
-            ? rec.snippet.trim()
-            : typeof rec.content === "string"
-              ? rec.content.trim()
-              : typeof rec.body === "string"
-                ? rec.body.trim()
-                : "";
+          typeof rec.text_content === "string"
+            ? rec.text_content.trim()
+            : typeof rec.snippet === "string"
+              ? rec.snippet.trim()
+              : typeof rec.content === "string"
+                ? rec.content.trim()
+                : typeof rec.body === "string"
+                  ? rec.body.trim()
+                  : "";
         if (text.length === 0) continue;
         const sourceUrl = typeof rec.source_url === "string" ? rec.source_url : undefined;
         const parsed = parseSourceUrl(sourceUrl);

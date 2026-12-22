@@ -220,9 +220,19 @@ export const make = Effect.gen(function* () {
       const take = yield* takes.nextUpload;
       if (yield* ensure(take)) yield* follow(take).pipe(Effect.forkChild);
     }).pipe(Effect.forever),
+    listenForEdits: Effect.gen(function* () {
+      const take = yield* takes.nextEdit;
+      yield* read(take.takeId).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not refresh the video page", cause)),
+      );
+    }).pipe(Effect.forever),
   };
 });
 
 export const layer = Layer.effectDiscard(
-  make.pipe(Effect.flatMap(({ listen }) => Effect.forkScoped(listen))),
+  make.pipe(
+    Effect.flatMap(({ listen, listenForEdits }) =>
+      Effect.all([Effect.forkScoped(listen), Effect.forkScoped(listenForEdits)]),
+    ),
+  ),
 );

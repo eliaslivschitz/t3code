@@ -109,7 +109,7 @@ export class HtmlRenderImageTooLargeError extends Schema.TaggedError<HtmlRenderI
   { path: Schema.String, sizeBytes: Schema.Number },
 ) {
   override get message(): string {
-    return `${this.path} is ${formatMib(this.sizeBytes)}; each local image must be at most ${formatMib(MAX_IMAGE_BYTES)}.`;
+    return `${this.path} is ${formatMib(this.sizeBytes)}; each local image or clip must be at most ${formatMib(MAX_IMAGE_BYTES)}.`;
   }
 }
 
@@ -378,11 +378,14 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   bmp: "image/bmp",
   ico: "image/x-icon",
 };
+const VIDEO_MIME_TYPES: Record<string, string> = { mp4: "video/mp4" };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
 const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
+    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)` +
+    // A clip is inlined only where it plays: pages also quote the paths of full-size recordings.
+    String.raw`|(?<=\ssrc=)(["'])(${ABSOLUTE_PATH}(?:(?!\4)[^\r\n]){0,2048}?\.mp4)\4`,
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
@@ -409,7 +412,8 @@ const findLocalImages = (html: string) => {
   const images: Array<{ readonly start: number; readonly end: number; readonly path: string }> = [];
   const scan = (offset: number, source: string, inTag: boolean) => {
     for (const match of source.matchAll(LOCAL_IMAGE_PATTERN)) {
-      const span = match.indices?.[2] ?? match.indices?.[3];
+      const span =
+        match.indices?.[2] ?? match.indices?.[3] ?? (inTag ? match.indices?.[5] : undefined);
       if (!span) continue;
       const start = offset + span[0];
       const end = offset + span[1];
@@ -484,8 +488,11 @@ const filePathCandidatesFor = (reference: string) => {
   );
 };
 
-const dataUriPrefix = (path: string) =>
-  `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
+const dataUriPrefix = (path: string) => {
+  const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  const mimeType = IMAGE_MIME_TYPES[extension] ?? VIDEO_MIME_TYPES[extension];
+  return `data:${mimeType ?? "application/octet-stream"};base64,`;
+};
 
 const latin1 = (bytes: Uint8Array, start: number, end: number) =>
   String.fromCharCode(...bytes.subarray(start, end));
@@ -500,7 +507,7 @@ const isImageBytes = (bytes: Uint8Array) => {
     head.startsWith("\0\0\x01\0") ||
     (head.startsWith("BM") && head.slice(6, 10) === "\0\0\0\0") ||
     (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP") ||
-    /^ftyp(?:avif|avis|mif1)$/.test(head.slice(4, 12))
+    /^ftyp(?:avif|avis|mif1|isom|iso[2-6]|mp4[12]|avc1)$/.test(head.slice(4, 12))
   ) {
     return true;
   }

@@ -5,8 +5,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { parseSrt, secToSrt, srtTimeToSeconds } from "./srt.ts";
-import { captionStyleFor, DEFAULT_HOOK_STYLE, styleToAss, type TextStyle } from "./textStyle.ts";
+import { captionFilter } from "./captionFilter.ts";
+import type { TimedText } from "./retime.ts";
+import { secToSrt } from "./srt.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -15,7 +16,11 @@ export async function burnCaptioned(
   output: string,
   captionsSrt: string,
   hookText: string | null,
-  captionStyle: TextStyle = captionStyleFor(),
+  caption: {
+    readonly style?: string | undefined;
+    readonly position?: number | undefined;
+    readonly words?: ReadonlyArray<TimedText> | undefined;
+  } = {},
 ): Promise<void> {
   const directory = NodePath.dirname(output);
   await NodeFSP.mkdir(directory, { recursive: true });
@@ -24,14 +29,14 @@ export async function burnCaptioned(
     `._caption_${NodeCrypto.randomBytes(16).toString("hex")}.mp4`,
   );
   try {
-    await burnSrt(input, stamped, captionsSrt, captionStyle);
+    await burnSrt(input, stamped, captionsSrt, caption);
     const hook = hookText?.trim();
     if (!hook) {
       await NodeFSP.rename(stamped, output);
       return;
     }
     const hookSrt = `1\n${secToSrt(0)} --> ${secToSrt(3)}\n${hook}\n`;
-    await burnSrt(stamped, output, hookSrt, DEFAULT_HOOK_STYLE);
+    await burnSrt(stamped, output, hookSrt, { style: "hook" });
   } finally {
     await NodeFSP.rm(stamped, { force: true });
   }
@@ -41,23 +46,19 @@ async function burnSrt(
   input: string,
   output: string,
   srt: string,
-  style: TextStyle,
+  caption: NonNullable<Parameters<typeof burnCaptioned>[4]>,
 ): Promise<void> {
   const directory = NodePath.dirname(output);
   const dims = await probeDims(input);
-  const events = parseSrt(srt)
-    .filter((entry) => entry.text.trim().length > 0)
-    .map((entry) => ({
-      start: srtTimeToSeconds(entry.startTime),
-      end: srtTimeToSeconds(entry.endTime),
-      text: entry.text,
-    }));
   const assName = `._burn_${NodeCrypto.randomBytes(16).toString("hex")}.ass`;
-  await NodeFSP.writeFile(
-    NodePath.join(directory, assName),
-    styleToAss({ style, dims, events }),
-    "utf8",
-  );
+  const filter = await captionFilter({
+    ...caption,
+    directory,
+    fileName: assName,
+    dims,
+    srt,
+    style: caption.style ?? "classic",
+  });
   try {
     await exec(
       "ffmpeg",
@@ -66,7 +67,7 @@ async function burnSrt(
         "-i",
         NodePath.resolve(input),
         "-vf",
-        `ass=${assName}`,
+        filter,
         "-c:v",
         "libx264",
         "-preset",
