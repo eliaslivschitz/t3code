@@ -29,13 +29,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as HttpBody from "effect/http/HttpBody";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
-import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -48,6 +44,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { uploadToPeer } from "../uploadToPeer.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
@@ -206,7 +203,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const httpClient = yield* HttpClient.HttpClient;
+  const peerServices = yield* Effect.context<Effect.Services<ReturnType<typeof uploadToPeer>>>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -555,69 +552,16 @@ const make = Effect.gen(function* () {
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
-    packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
+    packed: Pick<HandoffGit.HandoffPackage, "bundlePath"> & {
       readonly snapshot?: string;
     },
   ) {
-    const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
-    const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name:
-            packed.snapshot === undefined
-              ? "scratch.tar"
-              : `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType,
-          sizeBytes: packed.bundleBytes,
-        },
-      })
-      .pipe(Effect.mapError(fromRemote));
-    const resolved = yield* links
-      .resolve(environmentId)
-      .pipe(
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-        ),
-      );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ThreadHandoffError({
-            reason: "failed",
-            message: "The bundle could not be read.",
-            cause,
-          }),
-      ),
-    );
-    const response = yield* httpClient
-      .execute(
-        HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
-          HttpClientRequest.setBody(HttpBody.uint8Array(bytes, mimeType)),
-        ),
-      )
-      .pipe(
-        Effect.mapError(
-          () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- the request error names the signed upload URL
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The linked environment stopped answering mid-upload.",
-            }),
-        ),
-      );
-    if (response.status !== 204) {
-      // The route answers a refusal with its reason as text.
-      const detail = (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).trim();
-      return yield* new ThreadHandoffError({
-        reason: "failed",
-        message: `The linked environment refused the upload (HTTP ${response.status})${
-          detail === "" ? "." : `: ${detail.slice(0, 300)}`
-        }`,
-      });
-    }
-    return prepared.attachmentId;
+    return yield* uploadToPeer(scope, environmentId, {
+      path: packed.bundlePath,
+      name:
+        packed.snapshot === undefined ? "scratch.tar" : `${packed.snapshot.slice(0, 12)}.bundle`,
+      mimeType: packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle",
+    }).pipe(Effect.provide(peerServices), Effect.mapError(fromRemote));
   });
 
   /** The move itself, from `departing`: package, send, import, then mark departed. */

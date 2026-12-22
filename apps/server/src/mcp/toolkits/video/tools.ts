@@ -29,7 +29,24 @@ const videoTool = <const Name extends string, P extends Schema.Struct.Fields>(
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+/** The receiving half of `video_transcribe` on a machine whose transcription runs on this one. */
+const TranscribeUploadTool = Tool.make("t3_transcribe_upload", {
+  description:
+    "Transcribe a pending upload to SRT. `srt` is null while it still runs: call again with the same `attachmentId`.",
+  parameters: Schema.Struct({ attachmentId: Schema.String }),
+  success: Schema.Struct({ srt: Schema.NullOr(Schema.String) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const VideoToolkit = Toolkit.make(
+  TranscribeUploadTool,
   videoTool(
     "video_probe",
     Video.Probe,

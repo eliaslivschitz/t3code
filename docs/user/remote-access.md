@@ -102,6 +102,12 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
+### Transcribe on a linked machine
+
+A server without a graphics card can hand recordings to a linked computer. That computer needs Vibe with a downloaded model. Update both machines and link the server to that computer with Full access. On the server, install `ffmpeg`, add `T3CODE_TRANSCRIPTION_ENVIRONMENT_ID=<that computer's environment ID>` to [`service.env`](./background-service.md#configure-the-service-environment), and restart T3 Code. An agent on the server can list its linked environments to give you the ID.
+
+When an agent on the server uses `video_transcribe`, only the audio is sent, and the transcript is saved next to the recording on the server. If the computer is off, the transcription fails instead of running on the server. Videos recorded into the server's own gallery are not transcribed.
+
 ### Reply to a linked machine's thread
 
 Open a delegated task or thread link to follow the conversation live. If you and the link can send messages to that thread, type a reply in the box below it. Your current machine forwards the text, so your phone or browser only needs to reach that machine. If delivery is uncertain, send the same draft again to retry.

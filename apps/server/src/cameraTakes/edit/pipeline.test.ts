@@ -5,11 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { CameraTakeRecord } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import { edgeTrim, joinClips, parseSilencedetect } from "./join.ts";
 import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
 import { readSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
+import { transcribeVideo } from "./transcribe.ts";
 import { displayCues, runVideo, timedCues } from "./video.ts";
 
 const base = {
@@ -63,6 +64,16 @@ describe("camera edit queue", () => {
     const now = 1_000 + 31 * 60_000;
     expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), 1_000)).toBe(false);
     expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), now)).toBe(true);
+  });
+
+  // Whisper on a server without a GPU takes every core, so no engine may start there.
+  it("never transcribes on a machine that hands it to a linked one", async () => {
+    vi.stubEnv("T3CODE_TRANSCRIPTION_ENVIRONMENT_ID", "environment-laptop");
+    try {
+      await expect(transcribeVideo("talk.wav")).rejects.toThrow("does not transcribe");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("cuts silence only where it touches a clip's start or end", () => {

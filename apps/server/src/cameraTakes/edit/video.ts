@@ -121,7 +121,7 @@ export type VideoRequest =
   | ({ op: "render" } & typeof Render.Type)
   | ({ op: "plan" } & typeof Plan.Type);
 
-function mediaPath(file: string | undefined) {
+export function mediaPath(file: string | undefined) {
   if (
     !file ||
     !NodePath.isAbsolute(file) ||
