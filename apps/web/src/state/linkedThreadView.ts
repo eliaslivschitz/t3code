@@ -51,8 +51,8 @@ export function useLinkedThreadOpen(
 
 /**
  * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
- * is connected there, else through `panelRef`'s environment, in its right panel or on
- * the main screen as the click asks. A saved environment whose link is gone opens in place.
+ * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
+ * the main screen as the click asks.
  */
 export function useLinkedThreadOpener(
   panelRef: ScopedThreadRef,

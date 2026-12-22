@@ -127,7 +127,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       "apps": "square.grid.2x2", "usage": "chart.bar.xaxis", "beads": "circle.inset.filled",
       "settings": "gearshape",
     ]
-    for (tab, label) in labels {
+    for tab in labels.keys {
       let icon: UIImage?
       switch tab {
       case "pullRequests": icon = pullRequestIcon

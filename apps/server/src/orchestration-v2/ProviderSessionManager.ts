@@ -616,7 +616,12 @@ export const layerWithOptions = (
           const expanded = yield* withEnvironmentReferences(threadId, withGortex);
           if (Option.isNone(mcpServerOAuth) || expanded.servers.length === 0) return expanded;
           const injected = yield* mcpServerOAuth.value.injectTokens(expanded.servers, projectId);
-          return agentTools(injected, expanded.disabledSkills, [], expanded.allSkillsOff);
+          return agentTools(
+            injected,
+            expanded.disabledSkills,
+            expanded.disabledAgentMcpServers,
+            expanded.allSkillsOff,
+          );
         },
       );
       const eventSink = yield* EventSink.EventSinkV2;

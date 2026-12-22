@@ -1334,7 +1334,8 @@ const make = Effect.gen(function* () {
     const isExternal = desktop !== null || sharedAgent !== null;
     const cdp = await context.newCDPSession(page);
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
-    const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
+    const setPainting =
+      isExternal || host.platform !== "linux" ? undefined : await pagePainting(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const control = new SessionControl(

@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { hasM4aHeader } from "@t3tools/shared/m4a";
+import { hasM4aHeader, makeVoiceDecoder } from "@t3tools/shared/m4a";
 import { decodeSpeechUpload, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
@@ -201,6 +201,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         );
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
     const draftCorrection = yield* SpeechDraftCorrection.SpeechDraftCorrection;
+    const decodeVoice = yield* makeVoiceDecoder;
     const hexOption = yield* Effect.serviceOption(HexService.HexService);
     const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const readSpeechEngine = () =>
@@ -639,21 +640,27 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const { audio, encoding, options } = decoded.value;
           const engine = yield* readSpeechEngine();
-          // Hex hears dictation PCM only; compressed recordings go to the regular engine.
-          if (engine === "hex" && Option.isSome(hexOption) && encoding !== "m4a") {
+          if (engine === "hex" && Option.isSome(hexOption)) {
             const principal = yield* EnvironmentAuthenticatedPrincipal;
-            const text = yield* hexOption.value
-              .transcribeFloat32Pcm(
-                encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio,
-                principal.sessionId,
-              )
-              .pipe(
-                Effect.catchTags({
-                  SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
-                  HexServiceError: (error) =>
-                    failEnvironmentInternal("internal_error", error, error.message),
-                }),
-              );
+            let pcm: Uint8Array;
+            if (encoding === "m4a") {
+              if (!hasM4aHeader(audio))
+                return yield* failEnvironmentInvalidRequest("invalid_audio");
+              // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+              const samples = yield* decodeVoice(audio, 512 * 1024 * 1024);
+              if (Option.isNone(samples))
+                return yield* failEnvironmentInvalidRequest("invalid_audio");
+              pcm = speechPcm16ToFloat32(samples.value);
+            } else {
+              pcm = encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio;
+            }
+            const text = yield* hexOption.value.transcribeFloat32Pcm(pcm, principal.sessionId).pipe(
+              Effect.catchTags({
+                SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+                HexServiceError: (error) =>
+                  failEnvironmentInternal("internal_error", error, error.message),
+              }),
+            );
             return { text };
           }
           const text = yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);

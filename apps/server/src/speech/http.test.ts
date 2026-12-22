@@ -1,4 +1,5 @@
-import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 // oxlint-disable effecttsgo/global-fetch-in-effect -- real HTTP streaming boundary test.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -29,7 +30,9 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -45,6 +48,7 @@ import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as HexService from "./hex/HexService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -325,7 +329,7 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
         unloadModel: () => Effect.die("Settings write scope is required"),
         transcribe,
       },
-    });
+    }).pipe(Layer.provide(NodeServices.layer));
     yield* Effect.gen(function* () {
       yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
       const server = yield* HttpServer.HttpServer;
@@ -842,5 +846,151 @@ effectIt.effect(
       expect(rawDecoded.message).toBe(
         "The environment failed to answer this request (internal_error).",
       );
+    }),
+);
+
+effectIt.effect(
+  "routes Hex PCM16 and valid M4A uploads to Hex and rejects invalid M4A uploads",
+  () =>
+    Effect.gen(function* () {
+      const hexCalls: Uint8Array[] = [];
+      const hexLayer = Layer.succeed(
+        HexService.HexService,
+        HexService.HexService.of({
+          status: Effect.die("not used"),
+          transcribeFloat32Pcm: (pcm) => {
+            hexCalls.push(pcm);
+            return Effect.succeed("hex transcript");
+          },
+          openLiveSession: () => Effect.die("not used"),
+        }),
+      );
+      const speechTranscribe = vi.fn<SpeechService.SpeechService["Service"]["transcribe"]>(() =>
+        Effect.succeed("builtin transcript"),
+      );
+      const pcm16Samples = new Uint8Array([0x00, 0x20, 0x00, 0xc0]);
+      const decodedM4aSamples = new Uint8Array([0x00, 0x10, 0x00, 0xe0]);
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(decodedM4aSamples),
+              stderr: Stream.empty,
+              all: Stream.make(decodedM4aSamples),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      );
+      const hexSettingsLayer = ServerSettings.ServerSettingsService.layerTest({
+        speechEngine: "hex",
+      });
+      const cloudLayer = makeCloudSpeech();
+      const routes = HttpApiBuilder.layer(
+        HttpApi.make("environment").add(EnvironmentVoiceHttpApi),
+      ).pipe(
+        Layer.provide(speechHttpApiLayer),
+        Layer.provide(
+          OpenRouterSignIn.layer.pipe(
+            Layer.provide(cloudLayer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+        Layer.provide(cloudLayer),
+        Layer.provide(makeLocalSpeechSynthesis()),
+        Layer.provide(makeSpeechSynthesisStreams()),
+        Layer.provide(makeSpeechService({ transcribe: speechTranscribe })),
+        Layer.provide(hexLayer),
+        Layer.provide(principal(AuthOrchestrationOperateScope)),
+        Layer.provide(Layer.mock(DecisionEngine.DecisionEngine)({})),
+        Layer.provide(
+          Layer.mock(LiveThreadAsk.LiveThreadAsk)({ answer: () => Effect.die("not used") }),
+        ),
+        Layer.provide(ProviderRegistry.layerEmpty),
+        Layer.provide(hexSettingsLayer),
+        Layer.provide(MathSpeech.layer),
+        Layer.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(hexSettingsLayer),
+            Layer.provide(serverConfigLayer),
+            Layer.provide(nodeLayer),
+          ),
+        ),
+        Layer.provide(
+          TextGeneration.layer.pipe(
+            Layer.provide(ProviderInstanceRegistry.layerEmpty),
+            Layer.provide(sourceControlRegistryLayer),
+            Layer.provide(ProviderInstallationGate.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(hexSettingsLayer),
+            Layer.provide(nodeLayer),
+          ),
+        ),
+        Layer.provide(spawnerLayer),
+        Layer.provide(Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/ffmpeg")),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(HttpServer.layerServices),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const context = yield* Layer.build(NodeServices.layer);
+      const send = (body: Uint8Array) =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://localhost/api/voice/transcribe", {
+              method: "POST",
+              headers: { "content-type": "application/octet-stream" },
+              body,
+            }),
+            context,
+          ),
+        );
+
+      const pcm16Response = yield* send(
+        encodeSpeechPcmRequest({ s16le: pcm16Samples }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+      );
+      expect(pcm16Response.status).toBe(200);
+      expect(yield* Effect.promise(() => pcm16Response.json())).toEqual({
+        text: "hex transcript",
+      });
+      expect(hexCalls[0]).toEqual(speechPcm16ToFloat32(pcm16Samples));
+      expect(speechTranscribe).not.toHaveBeenCalled();
+
+      const invalidM4aResponse = yield* send(
+        encodeSpeechPcmRequest(
+          { m4a: new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
+      );
+      expect(invalidM4aResponse.status).toBe(400);
+      expect(hexCalls).toHaveLength(1);
+      expect(speechTranscribe).not.toHaveBeenCalled();
+
+      const validM4aResponse = yield* send(
+        encodeSpeechPcmRequest(
+          { m4a: new TextEncoder().encode("....ftypM4A ...") },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
+      );
+      expect(validM4aResponse.status).toBe(200);
+      expect(yield* Effect.promise(() => validM4aResponse.json())).toEqual({
+        text: "hex transcript",
+      });
+      expect(hexCalls[1]).toEqual(speechPcm16ToFloat32(decodedM4aSamples));
+      expect(speechTranscribe).not.toHaveBeenCalled();
     }),
 );

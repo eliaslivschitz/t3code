@@ -51,4 +51,48 @@ describe("canPerformPullRequestAction", () => {
       canPerformPullRequestAction(subject({ baseComparison: "up-to-date" }), "update-branch"),
     ).toBe(false);
   });
+
+  it("gates merge on passing required checks when mergeRequiresPassingChecks is set", () => {
+    const gated = {
+      actions: ACTIONS,
+      mergeMethods: ["squash" as const],
+      updateMethods: ["merge" as const],
+      mergeRequiresPassingChecks: true,
+    };
+    expect(
+      canPerformPullRequestAction(
+        subject({
+          capabilities: gated,
+          checks: [{ name: "ci", status: "failure", description: null, url: null, required: true }],
+        }),
+        "merge",
+      ),
+    ).toBe(false);
+    expect(
+      canPerformPullRequestAction(
+        subject({
+          capabilities: gated,
+          checks: [{ name: "ci", status: "pending", description: null, url: null, required: true }],
+        }),
+        "merge",
+      ),
+    ).toBe(false);
+    expect(
+      canPerformPullRequestAction(
+        subject({
+          capabilities: gated,
+          checks: [{ name: "ci", status: "success", description: null, url: null, required: true }],
+        }),
+        "merge",
+      ),
+    ).toBe(true);
+    expect(
+      canPerformPullRequestAction(
+        subject({
+          checks: [{ name: "ci", status: "failure", description: null, url: null, required: true }],
+        }),
+        "merge",
+      ),
+    ).toBe(true);
+  });
 });
