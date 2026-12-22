@@ -83,6 +83,7 @@ import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
+import * as GeminiKey from "./speech/GeminiKey.ts";
 import * as LiveThreadAsk from "./speech/liveThreadAsk.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
@@ -1097,7 +1098,12 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(PullRequestHttp.layer),
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
-      Layer.provide(speechHttpApiLayer.pipe(Layer.provide(LiveThreadAsk.layer))),
+      Layer.provide(
+        speechHttpApiLayer.pipe(
+          Layer.provide(LiveThreadAsk.layer),
+          Layer.provide(GeminiKey.layer.pipe(Layer.provide(SecretResolver.layer))),
+        ),
+      ),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),

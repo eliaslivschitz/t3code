@@ -6,6 +6,7 @@ import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as GeminiKey from "../../apps/server/src/speech/GeminiKey.ts";
 import * as LiveThreadAsk from "../../apps/server/src/speech/liveThreadAsk.ts";
 
 const threadId = ThreadId.make("thread-live-voice-eval");
@@ -66,6 +67,7 @@ export async function answerEvalThread(lines: readonly string[], question: strin
     }).pipe(
       Effect.provide(
         LiveThreadAsk.layer.pipe(
+          Layer.provide(GeminiKey.layerEnvironment),
           Layer.provideMerge(FetchHttpClient.layer),
           Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
         ),

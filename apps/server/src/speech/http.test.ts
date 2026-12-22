@@ -61,6 +61,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as GeminiKey from "./GeminiKey.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -170,6 +171,7 @@ const sourceControlRegistryLayer = Layer.effect(
   Layer.provide(nodeLayer),
 );
 const baseDependencies = Layer.mergeAll(
+  GeminiKey.layerEnvironment,
   Layer.mock(DecisionEngine.DecisionEngine)({}),
   Layer.mock(LiveThreadAsk.LiveThreadAsk)({ answer: () => Effect.die("not used") }),
   ProviderRegistry.layerEmpty,
@@ -916,6 +918,7 @@ effectIt.effect(
         Layer.provide(hexLayer),
         Layer.provide(principal(AuthOrchestrationOperateScope)),
         Layer.provide(Layer.mock(DecisionEngine.DecisionEngine)({})),
+        Layer.provide(GeminiKey.layerEnvironment),
         Layer.provide(
           Layer.mock(LiveThreadAsk.LiveThreadAsk)({ answer: () => Effect.die("not used") }),
         ),

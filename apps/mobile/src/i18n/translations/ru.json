@@ -17459,7 +17459,7 @@
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8a611151fb9bb4d": "Откройте связанный T3 Host ниже и выберите «Подключиться напрямую».",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Соединение с Gemini Live прервано. Проверьте доступ к микрофону и GEMINI_API_KEY на сервере.",
+  "fa35fa1a986146ab": "Соединение с Gemini Live прервано. Проверьте доступ к микрофону и ключ Gemini в разделе «Настройки → Decision Engine».",
   "e8dfddc3adffa1fe": "Как оценивается время",
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e93df2bd061e87f5": "Terminal and scripts",

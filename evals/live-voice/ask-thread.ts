@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { mintGeminiLiveToken } from "../../apps/server/src/speech/geminiLive.ts";
 import {
@@ -45,7 +46,9 @@ if (setup.includes("amber ledger")) {
 }
 
 const audio = await NodeFSP.readFile(values.question);
-const { token, threadSearch } = await Effect.runPromise(mintGeminiLiveToken(true, true));
+const { token, threadSearch } = await Effect.runPromise(
+  Effect.flatMap(Config.Redacted("GEMINI_API_KEY"), (key) => mintGeminiLiveToken(key, true, true)),
+);
 const controller = new AbortController();
 const recorded = Promise.withResolvers<LiveCallRecord>();
 let sends = 0;

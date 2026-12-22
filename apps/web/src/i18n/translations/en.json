@@ -25309,7 +25309,7 @@
   "e876010ded029674": "Get a new code",
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.",
+  "fa35fa1a986146ab": "Gemini Live disconnected. Check microphone access and the Gemini key in Settings → Decision Engine.",
   "e8dfddc3adffa1fe": "How hours are estimated",
   "e9085fbd8dc5e697": "Partial failure",
   "e935d40f6c98b5ee": "Answered thread page reactions",

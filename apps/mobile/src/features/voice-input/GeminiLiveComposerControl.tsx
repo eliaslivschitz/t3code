@@ -373,7 +373,7 @@ function errorMessage(
     case "connection_failed":
       return provider === "openai"
         ? gt`ChatGPT Live disconnected. Check microphone access and the OpenAI speech key.`
-        : gt`Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.`;
+        : gt`Gemini Live disconnected. Check microphone access and the Gemini key in Settings → Decision Engine.`;
     case "screen_unavailable":
       return gt`Screen sharing is unavailable.`;
     case "image_failed":

@@ -15378,7 +15378,7 @@
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8a611151fb9bb4d": "打开下方已关联的 T3 Host，选择“直接连接”。",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Gemini Live 已断开连接。请检查麦克风权限和服务器上的 GEMINI_API_KEY。",
+  "fa35fa1a986146ab": "Gemini Live 已断开连接。请检查麦克风权限，以及“设置 → Decision Engine”中的 Gemini 密钥。",
   "e8dfddc3adffa1fe": "时长估算方法",
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e93df2bd061e87f5": "Terminal and scripts",

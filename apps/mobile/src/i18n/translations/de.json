@@ -16620,7 +16620,7 @@
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8a611151fb9bb4d": "Öffne unten einen verknüpften T3 Host und wähle „Direkt verbinden“.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Gemini Live getrennt. Prüfe den Mikrofonzugriff und GEMINI_API_KEY auf dem Server.",
+  "fa35fa1a986146ab": "Gemini Live getrennt. Prüfe den Mikrofonzugriff und den Gemini-Schlüssel unter Einstellungen → Decision Engine.",
   "e8dfddc3adffa1fe": "So werden die Stunden geschätzt",
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e93df2bd061e87f5": "Terminal and scripts",

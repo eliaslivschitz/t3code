@@ -15794,7 +15794,7 @@
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8a611151fb9bb4d": "下のリンク済みの T3 Host を開き、「直接接続」を選択します。",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Gemini Liveが切断されました。マイクの権限とサーバーのGEMINI_API_KEYを確認してください。",
+  "fa35fa1a986146ab": "Gemini Liveが切断されました。マイクの権限と、設定 → Decision EngineのGeminiキーを確認してください。",
   "e8dfddc3adffa1fe": "時間の推定方法",
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e93df2bd061e87f5": "Terminal and scripts",

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,8 @@ import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/h
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerSettings from "../serverSettings.ts";
+import * as GeminiKey from "./GeminiKey.ts";
 import { LiveThreadAsk, layer, spokenThreadAnswer, threadAskLines } from "./liveThreadAsk.ts";
 
 const threadId = ThreadId.make("thread-ask");
@@ -77,12 +80,21 @@ const jsonReply = (request: HttpClientRequest.HttpClientRequest, text: string, s
   );
 
 const provide =
-  (http: HttpClient.HttpClient, env: Record<string, string>) =>
+  (http: HttpClient.HttpClient, env: Record<string, string>, savedKey = "") =>
   <A, E>(effect: Effect.Effect<A, E, LiveThreadAsk | SqlClient.SqlClient>) =>
     schema.pipe(
       Effect.andThen(() => effect),
       Effect.provide(
         layer.pipe(
+          Layer.provide(GeminiKey.layer),
+          Layer.provide(ServerSettings.layerTest({ decisionEngine: { geminiKey: savedKey } })),
+          Layer.provide(
+            Layer.succeed(SecretResolver.SecretResolver, {
+              read: () => Effect.die("a saved literal needs no secret provider"),
+              invalidate: () => Effect.void,
+              label: (provider) => Effect.succeed(provider),
+            }),
+          ),
           Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http)),
           Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
           Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -151,7 +163,7 @@ it.effect("answers from the thread and does not invent when the model is not nee
       .pipe(Effect.flip);
     assert.equal(deleted._tag, "LiveThreadAskNotFoundError");
     assert.equal(prompts.length, 1);
-  }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
+  }).pipe(provide(http, { GEMINI_API_KEY: "environment-key" }, "test-key"));
 });
 
 it.effect("reads an early decision past the recent window and reports a model failure", () => {

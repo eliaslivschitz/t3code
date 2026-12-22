@@ -46,7 +46,7 @@ function MobileDecisionKeyBlock(props: {
   readonly canWrite: boolean;
   readonly canTest: boolean;
   readonly saving: boolean;
-  readonly onSave: (value: SettingsSecretValue) => Promise<void>;
+  readonly onSave: (patch: DecisionEngineSettingsPatch) => Promise<void>;
 }) {
   const gt = useGT();
   const { environmentId, engine, label, savedValue, canWrite, canTest, saving, onSave } = props;
@@ -57,10 +57,11 @@ function MobileDecisionKeyBlock(props: {
   const isRef = isSecretReference(savedValue);
   const isSaved = isRef || savedValue !== "";
   const trimmed = draft.trim();
+  const save = (key: string) => onSave(engine === "jev" ? { jevKey: key } : { geminiKey: key });
 
   const submit = async () => {
     if (!canWrite || saving || trimmed === "") return;
-    await onSave(trimmed);
+    await save(trimmed);
     setDraft("");
     setTestState({ kind: "idle" });
   };
@@ -137,7 +138,7 @@ function MobileDecisionKeyBlock(props: {
             disabled={!canWrite || saving}
             onPress={() => {
               setTestState({ kind: "idle" });
-              void onSave("");
+              void save("");
             }}
           />
         ) : null}
@@ -348,7 +349,7 @@ export function SettingsDecisionEngineRouteScreen() {
             canWrite={canWriteSettings}
             canTest={canTest}
             saving={saving}
-            onSave={(jevKey) => savePatch({ jevKey })}
+            onSave={savePatch}
           />
           <MobileDecisionKeyBlock
             key={`${environmentId}-jev`}
@@ -359,7 +360,7 @@ export function SettingsDecisionEngineRouteScreen() {
             canWrite={canWriteSettings}
             canTest={canTest}
             saving={saving}
-            onSave={(geminiKey) => savePatch({ geminiKey })}
+            onSave={savePatch}
           />
         </SettingsSection>
       </ScrollView>

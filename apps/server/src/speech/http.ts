@@ -16,7 +16,6 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -36,6 +35,7 @@ import {
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechDraftCorrection from "./draftCorrection.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
+import * as GeminiKey from "./GeminiKey.ts";
 import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
 import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -218,8 +218,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* annotateEnvironmentRequest(endpoint);
       yield* requireEnvironmentScope(scope);
     });
-    const voices = yield* Effect.cachedWithTTL(listGeminiLiveVoices(), (exit) =>
-      Exit.isSuccess(exit) ? "1 hour" : 0,
+    const geminiKey = yield* GeminiKey.GeminiKey;
+    const voices = yield* Effect.cachedWithTTL(
+      Effect.flatMap(geminiKey.read, (key) => listGeminiLiveVoices(key)),
+      (exit) => (Exit.isSuccess(exit) ? "1 hour" : 0),
     );
     const threadAsk = yield* LiveThreadAsk.LiveThreadAsk;
     return handlers
@@ -234,10 +236,16 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "geminiLiveToken",
         Effect.fn("environment.voice.geminiLiveToken")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* mintGeminiLiveToken(
-            args.query.threadMessage === "1",
-            args.query.threadSearch === "1",
-          ).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+          return yield* geminiKey.read.pipe(
+            Effect.flatMap((key) =>
+              mintGeminiLiveToken(
+                key,
+                args.query.threadMessage === "1",
+                args.query.threadSearch === "1",
+              ),
+            ),
+            Effect.catch(() => failEnvironmentInternal("internal_error")),
+          );
         }),
       )
       .handle(
@@ -263,7 +271,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             .mintRealtimeToken()
             .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
           // ask_thread answers with the Gemini key, so an OpenAI-only server must not offer it.
-          const gemini = yield* Config.Redacted("GEMINI_API_KEY").pipe(Effect.option);
+          const gemini = yield* geminiKey.read.pipe(Effect.option);
           return { token, threadSearch: args.query.threadSearch === "1" && Option.isSome(gemini) };
         }),
       )

@@ -17696,7 +17696,7 @@
   "e88061f5d3fa4447": "OpenWA did not complete the request. Check the dashboard for details.",
   "e8a611151fb9bb4d": "Otwórz poniżej połączony T3 Host i wybierz „Połącz bezpośrednio”.",
   "e8b67a7f01a305ae": "Tried to update the thread page",
-  "e8d975809032103b": "Rozłączono z Gemini Live. Sprawdź dostęp do mikrofonu oraz GEMINI_API_KEY na serwerze.",
+  "fa35fa1a986146ab": "Rozłączono z Gemini Live. Sprawdź dostęp do mikrofonu oraz klucz Gemini w Ustawienia → Decision Engine.",
   "e8dfddc3adffa1fe": "Jak szacujemy liczbę godzin",
   "e935d40f6c98b5ee": "Answered thread page reactions",
   "e93df2bd061e87f5": "Terminal and scripts",

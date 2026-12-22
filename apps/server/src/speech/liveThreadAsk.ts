@@ -1,6 +1,5 @@
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { ThreadId } from "@t3tools/contracts";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +7,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as GeminiKey from "./GeminiKey.ts";
 
 const THREAD_ASK_MODEL = "gemini-3.5-flash-lite";
 const QUESTION_CHARS = 500;
@@ -150,6 +151,7 @@ export class LiveThreadAsk extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const http = yield* HttpClient.HttpClient;
+  const geminiKey = yield* GeminiKey.GeminiKey;
 
   // Dialogue text only. A thread snapshot would also load tool output, which a spoken answer never needs.
   const readDialogue = Effect.fn("LiveThreadAsk.readDialogue")(function* (threadId: ThreadId) {
@@ -253,7 +255,7 @@ const make = Effect.gen(function* () {
     const rows = yield* readDialogue(input.threadId);
     const lines = threadAskLines(rows);
     if (!question || lines.length === 0) return "The thread does not say.";
-    const key = yield* Config.Redacted("GEMINI_API_KEY").pipe(
+    const key = yield* geminiKey.read.pipe(
       Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
     );

@@ -1,6 +1,5 @@
 import { GEMINI_LIVE_MODEL, geminiLiveThreadTools } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -9,8 +8,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 const Token = Schema.Struct({ name: Schema.NonEmptyString });
 
 export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
-  function* (allowThreadMessage: boolean, threadSearch = false) {
-    const key = yield* Config.Redacted("GEMINI_API_KEY");
+  function* (key: Redacted.Redacted<string>, allowThreadMessage: boolean, threadSearch = false) {
     const now = yield* DateTime.now;
     const request = HttpClientRequest.post(
       "https://generativelanguage.googleapis.com/v1beta/auth_tokens",
@@ -51,8 +49,7 @@ const VoicesPage = Schema.Struct({
 });
 
 export const listGeminiLiveVoices = Effect.fn("GeminiLive.listVoices")(
-  function* () {
-    const key = yield* Config.Redacted("GEMINI_API_KEY");
+  function* (key: Redacted.Redacted<string>) {
     const http = yield* HttpClient.HttpClient;
     const voices: { id: string; name: string; language: string }[] = [];
     const seen = new Set<string>();
