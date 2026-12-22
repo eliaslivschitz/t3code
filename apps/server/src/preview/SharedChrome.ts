@@ -91,9 +91,8 @@ export interface SharedChromeRuntime {
   readonly connectOverCDP: (wsEndpoint: string) => Promise<SharedChromeBrowserLike>;
 }
 
-const defaultFindExecutable = (platform: NodeJS.Platform) => {
+export const findMyChromeExecutable = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => {
   if (platform !== "win32") return null;
-  const { env } = process;
   const roots = [
     env.ProgramFiles ?? "C:\\Program Files",
     env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)",
@@ -143,7 +142,7 @@ const defaultSpawnChrome = (executable: string, profileDir: string) => {
 };
 
 const defaultRuntime: SharedChromeRuntime = {
-  findExecutable: defaultFindExecutable,
+  findExecutable: (platform) => findMyChromeExecutable(platform, process.env),
   spawnChrome: defaultSpawnChrome,
   readDevToolsEndpoint: defaultReadDevToolsEndpoint,
   connectOverCDP: async (wsEndpoint) => {

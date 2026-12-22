@@ -224,6 +224,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { findMyChromeExecutable } from "../../preview/SharedChrome.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -6684,6 +6685,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         claudeLaunchArgParseOptions,
       ).flags;
       if (launchArgs.chrome !== undefined || launchArgs["no-chrome"] !== undefined) return false;
+      // My Chrome is the one signed-in browser here. With both, Claude picks either, and the user
+      // cannot watch Claude in Chrome from another client.
+      if (findMyChromeExecutable(hostPlatform, hostEnvironment) !== null) return false;
       const host = { platform: hostPlatform, home: hostHome, environment: hostEnvironment };
       if (!(yield* hasClaudeInChromeExtension(host))) return false;
       // Claude resolves a relative CLAUDE_CONFIG_DIR against its own cwd, the server cwd when null.

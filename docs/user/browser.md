@@ -22,7 +22,7 @@ Configure defaults in **Settings → Browser**:
 
 **My Chrome** is a separate Google Chrome window on the Windows computer that runs T3 Code, for pages that need your own accounts. It starts without any sign-ins.
 
-1. Open **Settings → Integrations → My Chrome** and choose **Open**.
+1. Open **Settings → Browser → My Chrome** and choose **Open**.
 2. Sign in to the sites you need in that window. The sign-ins stay there.
 3. Ask an agent for something that needs one of those accounts, or open a tab with the **My Chrome** profile yourself. You can watch and control the tab from desktop, web, and mobile.
 

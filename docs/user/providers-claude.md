@@ -53,6 +53,8 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is installed in a common Chrome, Edge, Brave, or other Chromium browser profile on the machine that runs Claude, new Claude sessions start with Claude in Chrome on. Ask Claude to use your browser when a task needs your signed-in sites. Claude still uses T3 Code's own browser for normal preview work.
 
+On a Windows computer with Google Chrome, Claude uses [My Chrome](./browser.md#my-chrome-windows) for signed-in sites instead, like every other agent. Add `--chrome` to **Launch arguments** if you also want Claude in Chrome.
+
 - You need a direct Anthropic `/login` plan. The extension must be on and signed in to the same Claude account. Claude Code keeps Chrome off for API keys, `setup-token`, Bedrock/Vertex, WSL, and organizations that block it. The first connection can ask you to restart your browser.
 - T3 Code looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
 - If T3 Code does not find your browser profile, add `--chrome` to **Launch arguments**.

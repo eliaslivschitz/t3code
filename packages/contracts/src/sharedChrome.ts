@@ -45,7 +45,7 @@ export class SharedChromeError extends Schema.TaggedError<SharedChromeError>()(
       case "disconnected":
         return "My Chrome is not connected.";
       case "manually-disconnected":
-        return "The user disconnected My Chrome. Ask them to reconnect it in Settings → Integrations; no other browser has their sign-ins.";
+        return "The user disconnected My Chrome. Ask them to reconnect it in Settings → Browser; no other browser has their sign-ins.";
     }
   }
 }

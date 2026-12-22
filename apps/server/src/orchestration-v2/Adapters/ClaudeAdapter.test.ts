@@ -2190,6 +2190,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           readonly environment?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
           readonly browserAccess?: boolean;
+          readonly windowsHost?: NodeJS.ProcessEnv;
         }) =>
           Effect.scoped(
             Effect.gen(function* () {
@@ -2199,8 +2200,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
                 runtimePolicy: { cwd },
               }).pipe(
                 Effect.provideService(HostProcess.HomeDirectory, home),
-                Effect.provideService(HostProcess.Platform, "linux"),
-                Effect.provideService(HostProcess.Environment, {}),
+                Effect.provideService(HostProcess.Platform, opts?.windowsHost ? "win32" : "linux"),
+                Effect.provideService(HostProcess.Environment, opts?.windowsHost ?? {}),
               );
               const browserAccess = opts?.browserAccess ?? true;
               yield* (yield* McpProviderSessions.McpProviderSessions).set(
@@ -2240,6 +2241,26 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
             ?.CLAUDE_CODE_ENABLE_CFC,
           "0",
         );
+
+        // A Windows host with Google Chrome has My Chrome, so Claude in Chrome stays off there.
+        const windowsHost = {
+          ProgramFiles: path.join(home, "programs"),
+          "ProgramFiles(x86)": path.join(home, "programs"),
+          LOCALAPPDATA: path.join(home, "local"),
+        };
+        yield* fileSystem.makeDirectory(
+          path.join(
+            home,
+            "local/Microsoft/Edge/User Data/Default/Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn",
+          ),
+          { recursive: true },
+        );
+        assert.equal((yield* opened({ windowsHost })).env?.CLAUDE_CODE_ENABLE_CFC, "1");
+        const chrome = path.join(home, "programs/Google/Chrome/Application");
+        yield* fileSystem.makeDirectory(chrome, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(chrome, "chrome.exe"), "");
+        assert.isUndefined((yield* opened({ windowsHost })).env?.CLAUDE_CODE_ENABLE_CFC);
+
         yield* fileSystem.writeFileString(
           path.join(home, ".claude.json"),
           '{"claudeInChromeDefaultEnabled":false}',
