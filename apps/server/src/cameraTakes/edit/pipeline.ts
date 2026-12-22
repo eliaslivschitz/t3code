@@ -5,14 +5,15 @@ import * as NodeFSP from "node:fs/promises";
 import { readSidecar, writeSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
 import { parseSrt } from "./srt.ts";
 import { transcribeVideo } from "./transcribe.ts";
+import { wordsPath } from "./words.ts";
 
 const MAX_ATTEMPTS = 2;
 const STALE_MS = 30 * 60_000;
 
 export async function saveTranscript(source: string, transcribe = transcribeVideo) {
-  const srt = await transcribe(source);
-  if (!parseSrt(srt).some((cue) => cue.text)) throw new Error("No speech was detected.");
   const file = `${source}.srt`;
+  const srt = await transcribe(source, wordsPath(file));
+  if (!parseSrt(srt).some((cue) => cue.text)) throw new Error("No speech was detected.");
   const tmp = `${file}.${NodeCrypto.randomBytes(16).toString("hex")}.tmp`;
   try {
     await NodeFSP.writeFile(tmp, srt);

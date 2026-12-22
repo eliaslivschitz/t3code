@@ -164,6 +164,8 @@ export class CameraTakes extends Context.Service<
       request: VideoRequest,
     ) => Effect.Effect<Awaited<ReturnType<typeof runVideo>>, VideoError | CameraTakeStorageError>;
     readonly nextUpload: Effect.Effect<CameraTakeRecord>;
+    /** The next take that got a new edit. */
+    readonly nextEdit: Effect.Effect<CameraTakeRecord>;
     readonly findTake: (
       takeId: TakeId,
     ) => Effect.Effect<CameraTakeRecord | undefined, CameraTakeStorageError>;
@@ -206,6 +208,7 @@ const make = Effect.gen(function* () {
   // One phone uploads one chunk at a time; a single lock keeps append, verify and publish atomic.
   const lock = yield* Semaphore.make(1);
   const uploads = yield* Queue.unbounded<CameraTakeRecord>();
+  const edits = yield* Queue.unbounded<CameraTakeRecord>();
 
   const partPath = (takeId: string) => path.join(incomingDir, `${takeId}.part`);
   // @tus/file-store keeps the bytes at `<id>` and the upload info at `<id>.json`.
@@ -719,16 +722,19 @@ const make = Effect.gen(function* () {
       : undefined;
     if (isCameraThread(threadId) && !take)
       return yield* new VideoError({ operation: "lookup", cause: "missing take" });
-    return yield* Effect.tryPromise({
+    const result = yield* Effect.tryPromise({
       try: () => runVideo(request, take),
       catch: (cause) => new VideoError({ operation: request.op, cause }),
     }).pipe(mediaLock.withPermits(1));
+    if (take && "availableInGallery" in result) yield* Queue.offer(edits, take);
+    return result;
   });
 
   return CameraTakes.of({
     video,
     mediaRoot,
     nextUpload: Queue.take(uploads),
+    nextEdit: Queue.take(edits),
     findTake,
     createUploadUrl,
     validateToken,

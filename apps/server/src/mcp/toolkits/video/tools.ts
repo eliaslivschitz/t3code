@@ -56,7 +56,7 @@ export const VideoToolkit = Toolkit.make(
   videoTool(
     "video_transcribe",
     Video.Transcribe,
-    "Read the gallery transcript or transcribe local audio/video with Whisper. Omit source here for the original. Seconds per cue, word times estimated. Page via offset and returned subtitles path. Refresh to retry.",
+    "Read the gallery transcript or transcribe local audio/video with Whisper. Omit source here for the original. Seconds per cue; words has spoken times, estimatedWords is a guess. Page via offset and returned subtitles path. Refresh to retry.",
   ),
   videoTool(
     "video_silence",
@@ -77,7 +77,7 @@ export const VideoToolkit = Toolkit.make(
   videoTool(
     "video_burn",
     Video.Burn,
-    "Burn SRT subtitles and optional hook into a new MP4. Defaults to this take and its transcript, classic at 0.72 height. For a cut, pass its output as source and retimed subtitles. Updates gallery download.",
+    "Burn SRT subtitles and optional hook into a new MP4. Defaults to this take and its transcript, classic at 0.72 height. highlight marks the word being spoken. For a cut, pass its output as source and retimed subtitles. Updates gallery download.",
   ),
   videoTool(
     "video_join",

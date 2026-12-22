@@ -315,6 +315,13 @@ export const CAPTION_STYLE_PRESETS = {
     outlinePct: 0.6,
     shadowPct: 0,
   },
+  /** The word being spoken turns yellow. */
+  highlight: {
+    ...CLASSIC_CAPTION_STYLE,
+    fontSizePct: 7.5,
+    outlinePct: 0.45,
+    shadowPct: 0.15,
+  },
   soft: {
     ...CLASSIC_CAPTION_STYLE,
     bold: false,
@@ -447,6 +454,32 @@ interface AssEvent {
    * speaker's face, so those cues move to the seam between the two regions.
    */
   posY?: number;
+  /** Index of the word being spoken; it is drawn in `SPOKEN_COLOR` on a line that never wraps. */
+  spoken?: number;
+}
+
+const SPOKEN_COLOR = "#FFD700";
+/** Measured average advance of a bold Hebrew letter, as a share of libass font size. */
+const GLYPH_WIDTH = 0.36;
+
+/**
+ * libass lays out each colour run on its own, always left to right, so the runs of a Hebrew line
+ * are written in the order they appear on screen: the words still to come first.
+ */
+function spokenWordText(text: string, spoken: number, color: string): string {
+  const words = text.split(" ");
+  const run = (part: ReadonlyArray<string>, fill: string) =>
+    part.length
+      ? [
+          `{\\c${hexToAssColor(fill).replace("&H00", "&H")}&}${escapeAssText(embedRtlLines(part.join(" ")))}`,
+        ]
+      : [];
+  const runs = [
+    ...run(words.slice(0, spoken), color),
+    ...run(words.slice(spoken, spoken + 1), SPOKEN_COLOR),
+    ...run(words.slice(spoken + 1), color),
+  ];
+  return (RTL_CHAR.test(text) ? runs.toReversed() : runs).join(" ");
 }
 
 /** seconds → ASS `H:MM:SS.CC` (centiseconds, unpadded hours per spec). */
@@ -664,7 +697,10 @@ export function styleToAss(opts: StyleToAssOptions): string {
   const px = Math.round(posX * w);
   const py = Math.round(posY * h);
   const dialogueLines = events.map((e) => {
-    const text = escapeAssText(embedRtlLines(e.text || ""));
+    const text =
+      e.spoken === undefined
+        ? escapeAssText(embedRtlLines(e.text || ""))
+        : `{\\q2\\fs${Math.min(fontSize, Math.floor((0.9 * w) / (GLYPH_WIDTH * Math.max(1, e.text.length))))}}${spokenWordText(e.text, e.spoken, style.color)}`;
     // Per-event vertical override (split windows — see AssEvent.posY). Every
     // event already carries its own \pos, so this costs nothing structurally.
     const epy =

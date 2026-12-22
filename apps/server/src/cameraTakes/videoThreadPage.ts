@@ -219,7 +219,7 @@ export async function listTakeOutputs(videoPath: string): Promise<Array<VideoPag
   const dir = NodePath.dirname(videoPath);
   const stem = NodePath.basename(videoPath, NodePath.extname(videoPath));
   const editsDir = NodePath.join(dir, "edits");
-  const candidates: VideoPageOutput[] = [];
+  const candidates: Array<VideoPageOutput & { readonly modifiedAt: number }> = [];
   const normalizedVideoPath = NodePath.resolve(videoPath).toLowerCase();
   for (const folder of [editsDir, dir]) {
     let entries: string[];
@@ -228,21 +228,33 @@ export async function listTakeOutputs(videoPath: string): Promise<Array<VideoPag
     } catch {
       continue;
     }
+    // Files an agent named itself still belong to the take when it is the folder's only one.
+    const isOnlyTake =
+      folder === dir && entries.filter((name) => name.endsWith(".t3take.json")).length === 1;
     for (const name of entries) {
-      if (!name.toLowerCase().endsWith(".mp4")) continue;
+      if (!name.toLowerCase().endsWith(".mp4") || name.startsWith("._")) continue;
+      if (name.includes("_preview-")) continue;
       const fullPath = NodePath.join(folder, name);
       if (NodePath.resolve(fullPath).toLowerCase() === normalizedVideoPath) continue;
-      if (!name.startsWith(stem)) continue;
+      if (!isOnlyTake && !name.startsWith(stem)) continue;
       try {
         const stat = await NodeFSP.stat(fullPath);
         if (!stat.isFile()) continue;
-        candidates.push({ fileName: name, path: fullPath, sizeBytes: stat.size });
+        candidates.push({
+          fileName: name,
+          path: fullPath,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtimeMs,
+        });
       } catch {
         continue;
       }
     }
   }
-  return candidates.slice(0, MAX_OUTPUTS);
+  return candidates
+    .toSorted((left, right) => right.modifiedAt - left.modifiedAt)
+    .slice(0, MAX_OUTPUTS)
+    .map(({ fileName, path, sizeBytes }) => ({ fileName, path, sizeBytes }));
 }
 
 export async function extractCompactFrameDataUris(
