@@ -2,7 +2,11 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type PreviewAnnotationPayload, ThreadId } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  pickedElementContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -18,6 +22,7 @@ import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
+import { insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
@@ -115,6 +120,19 @@ function BrowserPreviewScreen({
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
   };
+  const attachPicked = (annotation: PreviewAnnotationPayload) => {
+    const record = pickedElementContextRecord(annotation);
+    if (!record) return;
+    const attached = insertComposerDraftContext(`${environmentId}:${threadId}`, {
+      text: formatComposerContextReference(record),
+      context: { version: 1, records: [record] },
+    });
+    if (attached) return onClose();
+    Dialog.alert(
+      resolveMessage(msg("Too many context items")),
+      resolveMessage(msg("Remove some context from the draft and try again.")),
+    );
+  };
   const live = (focused && foreground) || pictureInPicture.active;
 
   const ready = streaming && canControl;
@@ -189,6 +207,7 @@ function BrowserPreviewScreen({
                   tab={tab}
                   streaming={streaming}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
+                  onPick={ready ? () => command({ type: "pick", active: true }) : undefined}
                   onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
                 />
               ) : null}
@@ -209,6 +228,7 @@ function BrowserPreviewScreen({
                 interactive
                 background={themeVariables["--color-sheet-solid"]}
                 onPictureInPicture={onPictureInPicture}
+                onPicked={attachPicked}
                 onStreamingChange={setStreaming}
                 onScrollDirection={onScrollDirection}
                 onControl={(control) => setCanControl(control?.controller === "you")}

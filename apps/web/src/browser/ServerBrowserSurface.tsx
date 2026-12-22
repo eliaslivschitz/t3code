@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
   EnvironmentId,
+  PreviewAnnotationPayload,
   PreviewStreamHostSetup,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -55,6 +56,7 @@ export interface ServerBrowserHandle {
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
+  readonly pick: (active: boolean) => void;
   readonly canvas: () => HTMLCanvasElement | null;
 }
 
@@ -205,6 +207,8 @@ export function ServerBrowserSurface(props: {
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPopup?: (tabId: string) => void;
+  readonly onPicking?: (active: boolean) => void;
+  readonly onPicked?: (annotation: PreviewAnnotationPayload) => void;
   readonly className?: string;
   readonly pdfUrl?: string | null;
   readonly ref?: Ref<ServerBrowserHandle>;
@@ -221,6 +225,8 @@ export function ServerBrowserSurface(props: {
     onViewport,
     onControl,
     onPopup,
+    onPicking,
+    onPicked,
     className,
     pdfUrl = null,
     ref,
@@ -312,6 +318,14 @@ export function ServerBrowserSurface(props: {
   );
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
+  const [picking, setPicking] = useState(false);
+  const pickingChanged = useEffectEvent((active: boolean) => {
+    setPicking(active);
+    onPicking?.(active);
+  });
+  const elementPicked = useEffectEvent((annotation: PreviewAnnotationPayload) =>
+    onPicked?.(annotation),
+  );
   // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
   // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
@@ -453,6 +467,11 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
+      pick: (active) => {
+        // Escape cancels a pick, so the page has to hold the keyboard.
+        if (active) focusInput();
+        send({ type: "pick", active });
+      },
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
     [pdfUrl, send],
@@ -570,6 +589,8 @@ export function ServerBrowserSurface(props: {
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
+        onPicking: pickingChanged,
+        onPicked: elementPicked,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
           viewportChanged(viewport);
@@ -998,7 +1019,7 @@ export function ServerBrowserSurface(props: {
         ) : null}
         <canvas
           ref={canvasRef}
-          className="block size-full touch-none object-contain"
+          className={cn("block size-full touch-none object-contain", picking && "cursor-crosshair")}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}

@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 
 import * as ServerConfig from "../config.ts";
 import * as SharedChrome from "./SharedChrome.ts";
@@ -50,7 +50,6 @@ function makeFakeBrowser(
   let nextAgent = 0;
   const context = {
     pages: () => [userTab],
-    newPage: async () => makePage(`agent-tab-${++nextAgent}`),
     on: () => {},
     close: async () => {
       contextCloseCalls += 1;
@@ -59,6 +58,8 @@ function makeFakeBrowser(
 
   const browser: SharedChrome.SharedChromeBrowserLike = {
     contexts: () => [context],
+    openBackgroundPage: async () => makePage(`agent-tab-${++nextAgent}`) as unknown as Page,
+    watchDownloads: async () => {},
     newBrowserCDPSession: async () => ({
       send: async () => ({ cookies }),
       detach: async () => {

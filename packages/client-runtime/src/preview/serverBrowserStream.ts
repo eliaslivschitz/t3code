@@ -3,6 +3,7 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+  type PreviewAnnotationPayload,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -109,7 +110,9 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
   | { readonly type: "probe"; readonly x: number; readonly y: number }
-  | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
+  | { readonly type: "selectMenu"; readonly id: string; readonly index: number }
+  /** While active, a left press picks the element under it instead of reaching the page. */
+  | { readonly type: "pick"; readonly active: boolean };
 
 export interface PreviewStreamDownload {
   readonly fileName: string;
@@ -187,6 +190,14 @@ const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["
       typeof option.disabled === "boolean",
   );
 
+const isPreviewAnnotation = (value: unknown): value is PreviewAnnotationPayload =>
+  typeof value === "object" &&
+  value !== null &&
+  "pageUrl" in value &&
+  typeof value.pageUrl === "string" &&
+  "elements" in value &&
+  Array.isArray(value.elements);
+
 export interface PreviewStreamProbe {
   readonly x: number;
   readonly y: number;
@@ -236,6 +247,8 @@ export interface PreviewStreamEvents {
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
   readonly onSelectMenu?: (menu: PreviewStreamSelectMenu | null) => void;
+  readonly onPicking?: (active: boolean) => void;
+  readonly onPicked?: (annotation: PreviewAnnotationPayload) => void;
   readonly onConnectedChange: (connected: boolean) => void;
   /** The upgrade was refused; refresh access and start a new client. */
   readonly onUnauthorized: () => void;
@@ -285,6 +298,7 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  let picking = false;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
   let pausedFrame: ArrayBuffer | null = null;
 
@@ -299,6 +313,11 @@ export function createPreviewStreamClient(
     if (selectMenu === null) return;
     selectMenu = null;
     events.onSelectMenu?.(null);
+  };
+  const setPicking = (active: boolean) => {
+    if (picking === active) return;
+    picking = active;
+    events.onPicking?.(active);
   };
 
   const connect = () => {
@@ -358,6 +377,8 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        active,
+        annotation,
         message: reason,
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
@@ -391,6 +412,10 @@ export function createPreviewStreamClient(
       ) {
         selectMenu = id;
         events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
+      } else if (type === "picking" && typeof active === "boolean") {
+        setPicking(active);
+      } else if (type === "picked" && isPreviewAnnotation(annotation)) {
+        events.onPicked?.(annotation);
       } else if (type === "selectMenuClosed" && typeof id === "string") {
         if (selectMenu === id) withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && typeof id === "string") {
@@ -457,6 +482,7 @@ export function createPreviewStreamClient(
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
+      setPicking(false);
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
       if (event.code === 4404) {
@@ -524,6 +550,7 @@ export function createPreviewStreamClient(
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
+      setPicking(false);
       ws?.close();
     },
   };

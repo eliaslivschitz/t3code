@@ -26,11 +26,13 @@ Configure defaults in **Settings → Browser**:
 2. Sign in to the sites you need in that window. The sign-ins stay there.
 3. Ask an agent for something that needs one of those accounts, or open a tab with the **My Chrome** profile yourself. You can watch and control the tab from desktop, web, and mobile.
 
+Agent tabs open in the background, without bringing the window forward or taking your keyboard. Files they download go to your usual download folder, and T3 Code never moves or deletes them.
+
 Tests, previews, and public pages keep using the built-in browser. **Disconnect** stops agents from using the window and leaves your tabs open.
 
 ## Pick elements, annotate, and record
 
-- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
+- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips. In a tab you watch as a stream, such as My Chrome or any tab on mobile, choose **Take control** first; the pick then marks one element and never clicks it.
 - **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
 
 ## Agent browser access

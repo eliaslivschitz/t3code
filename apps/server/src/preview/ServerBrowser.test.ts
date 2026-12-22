@@ -12,6 +12,7 @@ import {
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
+  type PreviewAnnotationPayload,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
@@ -3137,6 +3138,36 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("picking an element describes it to the viewer without pressing it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { page, viewer, click, output, evaluate } = yield* realSelectPage(
+        `<div id="host" style="position: absolute; left: 40px; top: 60px"></div>
+        <script>
+          const root = document.querySelector("#host").attachShadow({ mode: "open" });
+          root.innerHTML = '<p style="margin: 0"><button style="width: 200px; height: 30px">Delete</button></p>';
+          for (const type of ["pointerdown", "mousedown", "mouseup", "click"])
+            addEventListener(type, () => { document.body.dataset.events = (document.body.dataset.events ?? "") + type + " "; }, true);
+        </script>`,
+      );
+      const events = evaluate(`document.body.dataset.events ?? ""`);
+      yield* viewer.input({ type: "pick", active: true });
+      yield* click(140, 75);
+      const [picked] = (yield* output("picked")) as unknown as ReadonlyArray<{
+        readonly annotation: PreviewAnnotationPayload;
+      }>;
+      const { element } = picked!.annotation.elements[0]!;
+      expect(element).toMatchObject({ tagName: "button", selector: "#host p > button" });
+      expect(yield* Effect.promise(() => page.locator(element.selector!).textContent())).toBe(
+        "Delete",
+      );
+      expect(yield* events, "the page never saw the press").toBe("");
+      yield* click(140, 75);
+      expect(yield* events, "the next press is a normal click").toContain("click");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4175,6 +4206,8 @@ it.effect(
             connectCalls += 1;
             return {
               contexts: () => [sharedContext as unknown as BrowserContext],
+              openBackgroundPage: () => (sharedContext as unknown as BrowserContext).newPage(),
+              watchDownloads: async () => {},
               newBrowserCDPSession: async () => ({
                 send: async () => ({ cookies: [] }),
                 detach: async () => {},

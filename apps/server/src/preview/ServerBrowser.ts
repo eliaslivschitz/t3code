@@ -48,6 +48,7 @@ import {
   type PreviewViewportSetting,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+  type PreviewAnnotationPayload,
   type PreviewAppearancePreference,
   PREVIEW_TITLE_MAX_LENGTH,
   truncatePreviewTitle,
@@ -392,6 +393,8 @@ export type ServerBrowserViewerOutput =
       readonly height: number;
     }
   | { readonly _tag: "selectMenuClosed"; readonly id: string }
+  | { readonly _tag: "picking"; readonly active: boolean }
+  | { readonly _tag: "picked"; readonly annotation: PreviewAnnotationPayload }
   | { readonly _tag: "popup"; readonly tabId: string }
   | {
       readonly _tag: "download";
@@ -464,6 +467,8 @@ interface ViewerState {
     readonly objectId: string;
     readonly session: CDPSession;
   } | null;
+  /** The next left press picks the element under it for the composer instead of clicking. */
+  picking: boolean;
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
@@ -542,6 +547,8 @@ interface ServerTab {
 
   readonly desktop: { readonly close: () => Promise<void> } | null;
   readonly sharedChrome: { readonly close: () => Promise<void> } | null;
+  /** Whether a My Chrome tab is kept drawing while the user looks at something else. */
+  drawing: boolean;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
@@ -623,6 +630,8 @@ const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
+/** Longer than any single tool call, whose page must keep drawing until it ends. */
+const DRAWING_IDLE_MS = 2 * 60 * 1000;
 
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
@@ -1235,6 +1244,26 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // A covered My Chrome tab draws only under focus emulation, which streams and animation-frame
+  // waits need, and a minimized window answers a screenshot only while something captures it. This
+  // screencast is that capture: its frames stay unacknowledged, so Chrome stops encoding after two.
+  // Left on, one animated page takes a CPU core until it closes.
+  const setDrawing = async (tab: ServerTab, drawing: boolean) => {
+    if (!tab.sharedChrome || tab.drawing === drawing || tab.closing) return;
+    tab.drawing = drawing;
+    await Promise.all([
+      tab.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: drawing }),
+      drawing
+        ? tab.cdp.send("Page.startScreencast", {
+            format: "jpeg",
+            quality: 1,
+            maxWidth: 16,
+            maxHeight: 16,
+          })
+        : tab.cdp.send("Page.stopScreencast"),
+    ]).catch(constVoid);
+  };
+
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
 
@@ -1251,11 +1280,12 @@ const make = Effect.gen(function* () {
       // Through this session, unlike Playwright's, the size can be cleared again, so the user's
       // window goes back to normal once nobody watches the stream.
       const watched = fixedViewportSize(setting) ?? latest;
+      const zoom = tab.zoomFactor;
       await (watched
         ? tab.cdp.send("Emulation.setDeviceMetricsOverride", {
-            width: watched.width,
-            height: watched.height,
-            deviceScaleFactor: 0,
+            width: Math.max(1, Math.round(watched.width / zoom)),
+            height: Math.max(1, Math.round(watched.height / zoom)),
+            deviceScaleFactor: zoom === 1 ? 0 : RENDER_SCALE * zoom,
             mobile: false,
           })
         : tab.cdp.send("Emulation.clearDeviceMetricsOverride"));
@@ -1277,8 +1307,9 @@ const make = Effect.gen(function* () {
       await tab.page.emulateMedia({ colorScheme: colorScheme === "system" ? null : colorScheme });
     }
     const zoomFactor = snapshot.zoomFactor ?? 1;
-    if (zoomFactor !== tab.zoomFactor && !tab.desktop && !tab.sharedChrome) {
+    if (zoomFactor !== tab.zoomFactor && !tab.desktop) {
       tab.zoomFactor = zoomFactor;
+      if (tab.sharedChrome) return applySetting(tab, tab.setting);
       await applyZoom(tab);
       await broadcastViewport(tab);
     }
@@ -1529,6 +1560,7 @@ const make = Effect.gen(function* () {
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
       sharedChrome: sharedAgent === null ? null : { close: sharedAgent.close },
+      drawing: false,
       desktopMissed:
         adopted?.desktopMissed ?? (!inMyChrome && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
@@ -1588,8 +1620,7 @@ const make = Effect.gen(function* () {
     if (!isExternal) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
-    // Keeps a tab streaming while another tab or window covers it, without touching the user's tabs.
-    if (sharedAgent) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await setDrawing(tab, true);
     await applyRendering(tab, snapshot);
     if (desktop || sharedAgent) {
       // The desktop resizes and zooms its webview itself; viewers map input with the new size.
@@ -1770,7 +1801,7 @@ const make = Effect.gen(function* () {
       };
       broadcastControl(tab);
     });
-    page.on("download", (download) => void saveDownload(tab, download));
+    if (!sharedAgent) page.on("download", (download) => void saveDownload(tab, download));
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
@@ -1868,6 +1899,11 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const offerDownload = (tab: ServerTab, { id, fileName, sizeBytes }: ServerDownload) =>
+    [...tab.viewers]
+      .find((viewer) => viewer.id === tab.control.controller)
+      ?.push({ _tag: "download", id, fileName, sizeBytes });
+
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
     const path = NodePath.join(downloadDir(tab), id);
@@ -1904,13 +1940,7 @@ const make = Effect.gen(function* () {
       const shownInTab =
         navigation === tab.navigationGeneration && tab.page.url() === "about:blank";
       if (shownInTab) return;
-      const controller = [...tab.viewers].find((viewer) => viewer.id === tab.control.controller);
-      controller?.push({
-        _tag: "download",
-        id,
-        fileName: saved.fileName,
-        sizeBytes: saved.sizeBytes,
-      });
+      offerDownload(tab, saved);
     } catch (cause) {
       await NodeFSP.rm(path, { force: true }).catch(constVoid);
       runFork(Effect.logWarning("server preview download failed", { cause }));
@@ -1921,6 +1951,39 @@ const make = Effect.gen(function* () {
       // saveAs copies the artifact; cached profile contexts otherwise retain the original.
       await download.delete().catch(constVoid);
     }
+  };
+
+  /** Lists a file My Chrome saved in the user's own download folder, where it stays. */
+  const noteSharedChromeDownload = async (download: SharedChrome.SharedChromeDownload) => {
+    // A helper frame can be gone once the download ends, so find its tab first.
+    const startedBy = async (tab: ServerTab) => {
+      const { frameTree } = await tab.cdp.send("Page.getFrameTree");
+      const frames = [frameTree];
+      for (const node of frames) frames.push(...(node.childFrames ?? []));
+      return frames.some(({ frame }) => frame.id === download.frameId);
+    };
+    const candidates = [...tabs.values()].filter((tab) => tab.sharedChrome !== null);
+    const matches = await Promise.all(candidates.map((tab) => startedBy(tab).catch(() => false)));
+    const tab = candidates.find((_, index) => matches[index]);
+    const file = tab && (await download.finished);
+    if (!tab || !file) return;
+    const saved: ServerDownload = {
+      id: NodeCrypto.randomUUID(),
+      fileName: download.fileName.slice(0, 255) || NodePath.basename(file.path),
+      path: file.path,
+      sizeBytes: file.sizeBytes,
+      url: ServerBrowserPage.withoutDataPayload(download.url).slice(0, 2048),
+      completedAt: new Date().toISOString(),
+    };
+    tab.downloads.push(saved);
+    tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT);
+    const navigation = tab.abortedNavigation?.url === download.url ? tab.abortedNavigation : null;
+    if (navigation) {
+      clearAbortedNavigation(tab);
+      settleAbortedNavigation(tab, navigation.generation, download.url, saved);
+      if (tab.page.url() === "about:blank") return;
+    }
+    offerDownload(tab, saved);
   };
 
   const fileChooserMessage = (tab: ServerTab): ServerBrowserViewerOutput | null =>
@@ -2221,8 +2284,6 @@ const make = Effect.gen(function* () {
     return [...tabs.values()].filter(
       (tab) =>
         tab.control.agentId !== null &&
-        // The user can be working in this tab in their own window, where T3 cannot see it.
-        tab.sharedChrome === null &&
         !reclaimingTabs.has(tab) &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
@@ -2238,6 +2299,8 @@ const make = Effect.gen(function* () {
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
       try {
+        // The user can be working in this tab in their own window, so T3 only lets go of it.
+        if (longestIdle.sharedChrome) dropTab(longestIdle, false, false, { closePage: false });
         await runPromise(
           manager.close({ threadId: longestIdle.threadId, tabId: longestIdle.tabId }),
         );
@@ -2308,7 +2371,16 @@ const make = Effect.gen(function* () {
   // Desktop browsing bypasses streamed viewers and server input tracking,
   // so these idle signals only apply to headless tabs.
   const closeIdleAgentTabs = () => {
-    for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
+    for (const tab of idleAgentTabs())
+      if (tab.desktop === null && tab.sharedChrome === null) dropTab(tab, true);
+  };
+
+  const restIdleTabs = () => {
+    const cutoff = Date.now() - DRAWING_IDLE_MS;
+    for (const tab of tabs.values()) {
+      const watched = tab.recording !== null || [...tab.viewers].some((viewer) => !viewer.paused);
+      if (!watched && tab.usedAt < cutoff) void setDrawing(tab, false);
+    }
   };
 
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
@@ -3164,6 +3236,7 @@ const make = Effect.gen(function* () {
               { reclaimIdleSlot: true },
             ),
           ));
+        await setDrawing(tab, true);
         if (existing?.dialog)
           throw new BrowserControlInterrupted({
             message:
@@ -3303,6 +3376,8 @@ const make = Effect.gen(function* () {
       return statusWithTitle(tab, request.agentSessionId);
     }
     const agentSessionId = request.agentSessionId!;
+    tab.usedAt = Date.now();
+    await setDrawing(tab, true);
 
     if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
       return tab.control.observe(async () => {
@@ -3584,7 +3659,7 @@ const make = Effect.gen(function* () {
       }
     });
 
-  const releaseViewerInput = async (viewer: ViewerState, session: CDPSession) => {
+  const releaseViewerInput = async (tab: ServerTab, viewer: ViewerState, session: CDPSession) => {
     for (const { key, code } of viewer.pressedKeys.values()) {
       await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code }).catch(constVoid);
     }
@@ -3605,6 +3680,14 @@ const make = Effect.gen(function* () {
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
     withdrawSelectMenu(viewer);
+    await setPicking(tab, viewer, false).catch(constVoid);
+  };
+
+  const setPicking = async (tab: ServerTab, viewer: ViewerState, active: boolean) => {
+    if (viewer.picking === active) return;
+    viewer.picking = active;
+    viewer.push({ _tag: "picking", active });
+    await ServerBrowserPage.setElementPicking(tab.cdp, active);
   };
 
   const releaseSelectHandle = (viewer: ViewerState, session: CDPSession, objectId: string) => {
@@ -3663,6 +3746,18 @@ const make = Effect.gen(function* () {
       case "mouse": {
         const action = message.action;
         const left = message.button === "left";
+        if (viewer.picking && !tab.dialog) {
+          const point = { x: num(message.x), y: num(message.y) };
+          if (action === "move") await ServerBrowserPage.highlightElement(tab.cdp, point);
+          if (!left || action !== "down") return;
+          const annotation = await ServerBrowserPage.pickElement(tab.page, tab.cdp, point);
+          if (!annotation) return;
+          await setPicking(tab, viewer, false);
+          viewer.push({ _tag: "picked", annotation });
+          return;
+        }
+        // The press that picked an element never reached the page, so neither does its release.
+        if (left && action === "up" && !viewer.pressedButtons.has("left")) return;
         if (left && action === "down") {
           const stale = viewer.selectPress;
           viewer.selectPress = null;
@@ -3731,7 +3826,9 @@ const make = Effect.gen(function* () {
         const key = typeof message.key === "string" ? message.key : "";
         const code = typeof message.code === "string" ? message.code : "";
         const text = typeof message.text === "string" ? message.text : undefined;
+        if (viewer.picking && key === "Escape") return void (await setPicking(tab, viewer, false));
         if (message.action === "up") {
+          if (!viewer.pressedKeys.has(code || key)) return;
           await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
           viewer.pressedKeys.delete(code || key);
           return;
@@ -3869,9 +3966,14 @@ const make = Effect.gen(function* () {
         releaseSelectHandle(viewer, session, offer.objectId);
         return;
       }
+      case "pick":
+        await setPicking(tab, viewer, message.active === true);
+        return;
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
+        // A pick never focuses the page, so the tap must not raise a phone's keyboard.
+        if (viewer.picking) return viewer.push({ _tag: "probe", x, y, editable: false });
         const result = await session.send("Runtime.evaluate", {
           expression: `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`,
           returnByValue: true,
@@ -3986,7 +4088,8 @@ const make = Effect.gen(function* () {
           return Promise.resolve(null);
         }
         captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
+        // A capture from another session resets the zoom that tab.cdp emulates in My Chrome.
+        return ServerBrowserPage.captureViewport(tab.sharedChrome ? tab.cdp : session, {
           format: "jpeg",
           quality,
           timeoutMs: VIEWER_STILL_TIMEOUT_MS,
@@ -4018,6 +4121,7 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
+      picking: false,
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
@@ -4039,6 +4143,8 @@ const make = Effect.gen(function* () {
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
+            "picking",
+            "picked",
           ].includes(next._tag)
         ) {
           const dropped = runSyncExit(Queue.clear(output));
@@ -4085,11 +4191,17 @@ const make = Effect.gen(function* () {
         tab.viewerAttached?.resolve();
         tab.viewerAttached = null;
         reportLiveTabs();
-      }),
+      }).pipe(
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (!streamPaused) await setDrawing(tab, true);
+          }),
+        ),
+      ),
       () =>
         Effect.promise(async () => {
           await tab.control.disconnect(viewer.id, async () => {
-            await releaseViewerInput(viewer, session);
+            await releaseViewerInput(tab, viewer, session);
             viewer.requestedSize = null;
           });
           tab.viewers.delete(viewer);
@@ -4189,13 +4301,14 @@ const make = Effect.gen(function* () {
             const releasing =
               tab.control.controller === viewer.id
                 ? tab.control
-                    .human(viewer.id, () => releaseViewerInput(viewer, session))
+                    .human(viewer.id, () => releaseViewerInput(tab, viewer, session))
                     .catch(constVoid)
                 : Promise.resolve();
             await Promise.all([stopping, releasing]);
             return;
           }
           lastFrameData = null;
+          await setDrawing(tab, true);
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(1);
           if (
@@ -4247,7 +4360,7 @@ const make = Effect.gen(function* () {
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, async () => {
-                await releaseViewerInput(viewer, session);
+                await releaseViewerInput(tab, viewer, session);
                 viewer.requestedSize = null;
                 // The released viewer's size no longer applies to a hidden desktop tab.
                 if ((tab.desktop || tab.sharedChrome) && !tab.closing)
@@ -4369,10 +4482,17 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  yield* Effect.sync(closeIdleAgentTabs).pipe(
-    Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
+  yield* sharedChrome.onDownload.pipe(
+    Stream.runForEach((download) =>
+      Effect.sync(() => void noteSharedChromeDownload(download).catch(constVoid)),
+    ),
     Effect.forkScoped,
   );
+
+  yield* Effect.sync(() => {
+    closeIdleAgentTabs();
+    restIdleTabs();
+  }).pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(
