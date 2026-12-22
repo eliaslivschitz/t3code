@@ -58,7 +58,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -1191,7 +1191,7 @@ function HookRunRow(props: {
       control={
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            {formatRelativeTimeLabel(run.createdAt, nowMs, m)}
+            {formatRelativeTimeLabel(run.createdAt, m, nowMs)}
           </span>
           {hookRunIsActive(run.status) ? (
             <HookCancelButton

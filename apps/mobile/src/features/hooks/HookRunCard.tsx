@@ -5,7 +5,7 @@ import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { hookRunIsActive, hookStatusTone } from "@t3tools/client-runtime/lifecycle-hooks";
 import { HOOK_STATUS_TEXT_CLASS, useHookLabels } from "./useHookLabels";
 
@@ -67,7 +67,7 @@ export function HookRunCard(props: {
         </Text>
       </View>
       <Text className="text-xs text-foreground-muted">
-        {gt`${{ action: labels.action(run.action) }} · after ${{ outcome: labels.outcome(run.outcome).toLowerCase() }} · ${{ time: relativeTime(run.updatedAt, undefined, messages) }}`}
+        {gt`${{ action: labels.action(run.action) }} · after ${{ outcome: labels.outcome(run.outcome).toLowerCase() }} · ${{ time: formatRelativeTimeLabel(run.updatedAt, messages) }}`}
       </Text>
       {run.reason ? <Text className="text-sm text-foreground-muted">{run.reason}</Text> : null}
       <LinkRow label={gt`Source thread`} onPress={() => props.onOpenThread(run.threadId)} />

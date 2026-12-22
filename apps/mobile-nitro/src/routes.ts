@@ -1,3 +1,4 @@
+import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -64,7 +65,6 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
-  MagicComposer: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -151,6 +151,9 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadReview: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    /** A turn's diff to open on, at its changed file `path`, from a chat file link's Open diff. */
+    readonly turnCount?: number;
+    readonly path?: string;
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
@@ -347,9 +350,17 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
-  Hooks: undefined;
+  Tools: undefined;
+  /** The MCP server form, on the draft `startMcpServerEditor` made. */
+  McpServer: undefined;
+  McpServerVariable: { readonly variableId: number };
   HomeWidgets: undefined;
-  ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
+  ScheduledTask: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: string | null;
+    /** A new task prefilled from this example. */
+    readonly templateId?: ScheduledTaskTemplate["id"];
+  };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
   Projects: undefined;
@@ -361,16 +372,6 @@ export type SettingsRoutes = {
   LicenseDetail: { readonly entryKey: string };
   Legal: undefined;
   Labs: undefined;
-  MagicComposer: undefined;
-  Skills: undefined;
-  /** One skill's SKILL.md and files; the name, description and `deletable` come from the list row. */
-  Skill: {
-    readonly environmentId: EnvironmentId;
-    readonly name: string;
-    readonly path: string;
-    readonly description: string | null;
-    readonly deletable: boolean;
-  };
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
   ConnectOnboarding: undefined;

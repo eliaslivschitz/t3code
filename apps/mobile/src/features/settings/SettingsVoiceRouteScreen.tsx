@@ -34,7 +34,12 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+import {
+  EnvironmentVoiceStatus,
+  LocalModelChoice,
+  ModelMemorySection,
+  VoiceStatusRow,
+} from "./VoiceModelSection";
 import { HexVoiceSection } from "./HexVoiceSection";
 import {
   chooseDraftCorrection,
@@ -223,6 +228,7 @@ function EnvironmentMethodSections({
       {hexCapable && destination?.kind === "environment" ? (
         <HexVoiceSection environment={environment} />
       ) : null}
+      <ModelMemorySection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>
           <CloudVoiceChoice

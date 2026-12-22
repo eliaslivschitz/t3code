@@ -29,9 +29,8 @@ import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
-import { HooksScreen } from "./HooksScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
-import { MagicComposerScreen } from "./MagicComposerScreen.tsx";
+import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
@@ -42,9 +41,9 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { SkillScreen, SkillsScreen } from "./SkillsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
+import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import {
   CloudVoiceScreen,
   VoiceAdvancedScreen,
@@ -87,7 +86,6 @@ const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
-const StandardHooksScreen = standardSettings(HooksScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
@@ -95,8 +93,6 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
-const StandardMagicComposerScreen = standardSettings(MagicComposerScreen);
-const StandardSkillScreen = standardSettings(SkillScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -232,10 +228,20 @@ export function SettingsTab() {
         options={{ title: m(msg("Scheduled tasks")) }}
       />
       <SettingsStack.Screen
-        name="Hooks"
-        component={StandardHooksScreen}
-        getId={() => "Hooks"}
-        options={{ title: m(msg("Hooks")) }}
+        name="Tools"
+        component={ToolsScreen}
+        getId={() => "Tools"}
+        options={{ title: m(TOOLS_TITLE) }}
+      />
+      <SettingsStack.Screen
+        name="McpServer"
+        component={McpServerScreen}
+        options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="McpServerVariable"
+        component={McpServerVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
         name="HomeWidgets"
@@ -313,23 +319,6 @@ export function SettingsTab() {
         component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
-      />
-      <SettingsStack.Screen
-        name="MagicComposer"
-        component={StandardMagicComposerScreen}
-        getId={() => "MagicComposer"}
-        options={{ title: m(msg("Magic Composer")) }}
-      />
-      <SettingsStack.Screen
-        name="Skills"
-        component={SkillsScreen}
-        getId={() => "Skills"}
-        options={{ title: m(msg("Skills")) }}
-      />
-      <SettingsStack.Screen
-        name="Skill"
-        component={StandardSkillScreen}
-        options={{ title: m(msg("Skill")) }}
       />
       <SettingsStack.Screen
         name="Archive"

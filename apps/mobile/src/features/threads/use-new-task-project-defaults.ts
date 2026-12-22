@@ -36,11 +36,17 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
   // While t3.json loads, the environment default is provisional; t3.json may replace it.
   const defaultWorkspaceModeSettled =
     projectSettings.sources.defaultThreadEnvMode !== "environment" || !t3ProjectFile.isPending;
+  const retryFailedProjectFile = () => {
+    if (t3ProjectFile.error !== null && !t3ProjectFile.isPending) {
+      t3ProjectFile.refresh();
+    }
+  };
   return {
     serverConfig,
     isScratch,
     projectSettings,
     defaultWorkspaceMode,
     defaultWorkspaceModeSettled,
+    retryFailedProjectFile,
   };
 }

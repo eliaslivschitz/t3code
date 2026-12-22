@@ -1,5 +1,6 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { decodeSpeechPcmRequestRaw, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import { hasM4aHeader } from "@t3tools/shared/m4a";
+import { decodeSpeechUpload, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -46,8 +47,9 @@ import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
+import { rawAsset } from "../rawAsset.ts";
 
-const parseAudio = Option.liftThrowable(decodeSpeechPcmRequestRaw);
+const parseAudio = Option.liftThrowable(decodeSpeechUpload);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
@@ -152,8 +154,12 @@ const SIGN_IN_PAGE_HEADERS = {
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
+const signInTemplate = rawAsset("speech/signIn.raw.html");
+
 function signInPage(title: string, detail: string) {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`;
+  return signInTemplate.replace(/__(title|detail)__/g, (_, key) =>
+    escapeHtml(key === "title" ? title : detail),
+  );
 }
 
 export const speechHttpApiLayer = HttpApiBuilder.group(
@@ -465,6 +471,8 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+          if (decoded.value.encoding === "m4a" && !hasM4aHeader(decoded.value.audio))
+            return yield* failEnvironmentInvalidRequest("invalid_audio");
           const text = yield* cloud
             .transcribe(
               args.params.provider,
@@ -629,14 +637,14 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+          const { audio, encoding, options } = decoded.value;
           const engine = yield* readSpeechEngine();
-          if (engine === "hex" && Option.isSome(hexOption)) {
+          // Hex hears dictation PCM only; compressed recordings go to the regular engine.
+          if (engine === "hex" && Option.isSome(hexOption) && encoding !== "m4a") {
             const principal = yield* EnvironmentAuthenticatedPrincipal;
             const text = yield* hexOption.value
               .transcribeFloat32Pcm(
-                decoded.value.encoding === "pcm16"
-                  ? speechPcm16ToFloat32(decoded.value.audio)
-                  : decoded.value.audio,
+                encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio,
                 principal.sessionId,
               )
               .pipe(
@@ -648,9 +656,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               );
             return { text };
           }
-          const text = yield* speech
-            .transcribe(decoded.value.audio, decoded.value.options, decoded.value.encoding)
-            .pipe(mapSpeechError);
+          const text = yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
           return { text };
         }),
       )

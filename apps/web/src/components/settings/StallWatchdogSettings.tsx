@@ -22,7 +22,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { ensureLocalApi } from "../../localApi";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -571,8 +571,8 @@ function WatchdogStatusSection(props: {
                   ? gt`The watchdog is off.`
                   : gt`Waiting for the first pass.`
                 : status.lastPassMs === null
-                  ? formatRelativeTimeLabel(status.lastPassAt, nowMs, m)
-                  : `${formatRelativeTimeLabel(status.lastPassAt, nowMs, m)} · ${duration(status.lastPassMs)}`
+                  ? formatRelativeTimeLabel(status.lastPassAt, m, nowMs)
+                  : `${formatRelativeTimeLabel(status.lastPassAt, m, nowMs)} · ${duration(status.lastPassMs)}`
             }
           />
           <SettingsRow
@@ -604,8 +604,8 @@ function WatchdogStatusSection(props: {
                       />
                       <span>
                         {suspect.stage === "cleared"
-                          ? gt`${{ trigger: triggerLabel(suspect.trigger) }} · cleared · since ${{ since: formatRelativeTimeLabel(suspect.sinceAt, nowMs, m) }}`
-                          : gt`${{ trigger: triggerLabel(suspect.trigger) }} · watching · since ${{ since: formatRelativeTimeLabel(suspect.sinceAt, nowMs, m) }}`}
+                          ? gt`${{ trigger: triggerLabel(suspect.trigger) }} · cleared · since ${{ since: formatRelativeTimeLabel(suspect.sinceAt, m, nowMs) }}`
+                          : gt`${{ trigger: triggerLabel(suspect.trigger) }} · watching · since ${{ since: formatRelativeTimeLabel(suspect.sinceAt, m, nowMs) }}`}
                       </span>
                     </li>
                   ))}
@@ -628,7 +628,7 @@ function WatchdogStatusSection(props: {
                         title={nudged.title}
                       />
                       <span>
-                        {gt`Nudges ${{ count: nudged.count }} · last ${{ last: formatRelativeTimeLabel(nudged.lastAt, nowMs, m) }}`}
+                        {gt`Nudges ${{ count: nudged.count }} · last ${{ last: formatRelativeTimeLabel(nudged.lastAt, m, nowMs) }}`}
                       </span>
                       {nudged.givenUp ? (
                         <Badge variant="warning" size="sm">
@@ -821,7 +821,7 @@ function WatchdogHistoryPage(props: {
           control={
             <div className="flex shrink-0 items-center gap-2">
               <span className="text-xs text-muted-foreground">
-                {formatRelativeTimeLabel(entry.at, nowMs, m)}
+                {formatRelativeTimeLabel(entry.at, m, nowMs)}
               </span>
               <Badge variant={entry.kind === "error" ? "error" : "secondary"} size="sm">
                 {kindLabel(entry.kind)}

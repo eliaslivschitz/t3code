@@ -4,23 +4,6 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
-  MAGIC_ROUTE_UNDO_MS,
-  mergeDraftFillWithExplicitChoices,
-} from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  MagicComposerDeliveryOutcome,
-  MagicComposerSessionIdentity,
-  MagicComposerSessionInput,
-} from "../../state/magicComposer.ts";
-import {
-  clearMagicComposerPickerStatus,
-  createMagicComposerSession,
-  magicComposerEnvironment,
-  magicComposerSessionDisplay,
-  magicComposerRemainingDraft,
-  publishMagicComposerPickerStatus,
-} from "../../state/magicComposer.ts";
-import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -47,12 +30,10 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type ComposerContextRecord,
-  DEFAULT_SERVER_SETTINGS,
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
-  type ThreadId,
 } from "@t3tools/contracts";
 import {
   collectAssistantCitations,
@@ -83,6 +64,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
+import { Atom } from "effect/reactivity";
 import {
   memo,
   type RefObject,
@@ -97,7 +79,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -134,7 +116,9 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   freshSessionAtom,
+  keepUnsentMessage,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
@@ -157,6 +141,8 @@ import {
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
+  keptQueuedEditAttachments,
+  readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -164,15 +150,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import {
-  composerSettingsAtom,
-  environmentProjects,
-  selectThreadModel,
-  sendMessage,
-} from "../../state/threads.ts";
-import { newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
+import { sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -184,9 +162,17 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
+import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
+import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
+import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
+import {
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import {
   assistantCitationDraftWithinLimit,
   openAssistantCitationSheet,
@@ -218,6 +204,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -322,21 +309,6 @@ function RoundButton(props: {
         />
       )}
       {props.menu}
-    </Pressable>
-  );
-}
-
-function MagicAction(props: { readonly label: string; readonly onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={props.onPress}
-      layout={{ minHeight: 30, justifyContent: "center", paddingLeft: 9, paddingRight: 9 }}
-      style={{ background: theme.groupedCard, cornerRadius: 10 }}
-    >
-      <Text fontSize={12} color={theme.primaryText}>
-        {props.label}
-      </Text>
     </Pressable>
   );
 }
@@ -518,18 +490,12 @@ function ComposerNotice(props: {
 }
 
 /** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
-function ModelChip(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly compact: boolean;
-  readonly onOpen: () => void;
-}) {
+function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
   return (
     <Pressable
-      onPress={() => {
-        props.onOpen();
-      }}
+      onPress={() => openModelPicker(props.threadRef)}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -542,7 +508,9 @@ function ModelChip(props: {
         minWidth: 0,
       }}
     >
-      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
+      {summary.driver === null ? null : (
+        <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
+      )}
       {props.compact ? null : (
         <Text
           fontSize={13}
@@ -564,6 +532,8 @@ function ModelChip(props: {
 const draftLoaders = new Map<
   string,
   {
+    /** The draft in the editor: the thread's, or that of a queued message being edited. */
+    readonly draftKey: string;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -572,6 +542,13 @@ const draftLoaders = new Map<
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+
+/** Puts `text` in the thread's composer if that shows the draft now, else in the saved draft. */
+function writeDraft(composerKey: string, draftKey: string, text: string) {
+  const loader = draftLoaders.get(composerKey);
+  if (loader?.draftKey === draftKey) loader.replace(text);
+  else setComposerDraftText(draftKey, text);
+}
 
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
@@ -595,9 +572,7 @@ export function queueComposerDraft(
     return;
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
-  const loader = draftLoaders.get(key);
-  if (loader) loader.replace(text);
-  else setComposerDraftText(key, text);
+  writeDraft(key, key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -652,6 +627,7 @@ export const Composer = memo(function Composer(props: {
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
+  const barLine = useBarLineBeside();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
     Platform.OS === "ios" && usesLargeIOSComposerControls(chromePosture, splitExpanded);
@@ -674,12 +650,13 @@ export const Composer = memo(function Composer(props: {
               (chromePosture === "phone" || chromePosture === "duo-folded" ? 6 : 0)) +
             duoPortraitOffset,
         )
-      : splitExpanded
+      : barLine !== undefined
         ? // Level with the tab bar at the bottom of the split's sidebar: both 48 dp tall around one center.
-          androidBottomChromeLine() + 2
+          barLine + 2
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
+  const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
@@ -687,6 +664,14 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
+  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
+  const latestDraftKey = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    latestDraftKey.current = draftKey;
+    return () => {
+      latestDraftKey.current = null;
+    };
+  });
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -697,6 +682,8 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const [sendInFlight, setSendInFlight] = useState(false);
+  const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -777,18 +764,19 @@ export const Composer = memo(function Composer(props: {
     setTrigger((current) => (sameTrigger(current, next) ? current : next));
   };
 
-  const replaceDraft = (
-    text: string,
-    selectionStart = text.length,
-    selectionEnd = selectionStart,
-  ) => {
+  const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
     editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
-    void magicSession.sync(makeMagicInput());
+  };
+  // A send can end after this composer closed, or while it shows another draft, such as a queued
+  // message being edited. Then the text goes where the draft is now.
+  const replaceDraft: typeof showDraft = (text, ...range) => {
+    if (latestDraftKey.current === draftKey) showDraft(text, ...range);
+    else writeDraft(composerKey, draftKey, text);
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
@@ -796,8 +784,19 @@ export const Composer = memo(function Composer(props: {
     clearComposerDraft(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
-  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
-    restoreComposerDraft(draftKey, text, records);
+  const restoreDraft = (
+    text: string,
+    records: ReadonlyArray<ComposerContextRecord>,
+    attachmentsToRestore: ReadonlyArray<DraftAttachment> = [],
+    restoreReviewComments?: () => void,
+  ) => {
+    Atom.batch(() => {
+      restoreComposerDraft(draftKey, text, records);
+      if (attachmentsToRestore.length > 0) {
+        restoreDraftAttachments(draftKey, environmentId, attachmentsToRestore);
+      }
+      restoreReviewComments?.();
+    });
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
@@ -871,8 +870,95 @@ export const Composer = memo(function Composer(props: {
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStorePastedSecret = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(environmentId),
+  );
+  const canAddSecret = canOperate && mayStorePastedSecret && supportsPastedSecretFiles;
+  const latestAddSecret = useRef(() => {});
+  useLayoutEffect(() => {
+    // The sheet is async; the reference goes where the caret was if the draft is unchanged.
+    latestAddSecret.current = () => {
+      const key = draftKey;
+      const captured = draftRef.current;
+      const at = Math.min(selection.current?.start ?? captured.length, captured.length);
+      openComposerSecretSheet({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        takenNames: pastedSecretReferenceFiles(captured).map((ref) => ref.name),
+        onAdded: (reference) => {
+          if (latestDraftKey.current !== key) return;
+          const current = draftRef.current;
+          const position = current === captured ? at : current.length;
+          const before = current[position - 1];
+          const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${reference} `;
+          latestReplaceDraft.current(
+            current.slice(0, position) + text + current.slice(position),
+            position + text.length,
+          );
+        },
+      });
+    };
+  });
+  const [addSecret] = useState(() => () => latestAddSecret.current());
+  const securingPaste = useRef(false);
+  // While pasted keys save, the draft holds neither the key nor its reference; sending waits.
+  const [savingPaste, setSavingPaste] = useState(false);
+  const offerToSecurePastedKeys = (previous: string, next: string) => {
+    if ((!canAddSecret && !canOperate) || securingPaste.current) return;
+    const paste = pastedSecretsInEdit(previous, next);
+    if (paste === null) return;
+    const key = draftKey;
+    const [only] = paste.secrets;
+    // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
+    if (
+      canOperate &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
+        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
+        if (latestDraftKey.current !== key || draftRef.current !== next) return;
+        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+      })
+    ) {
+      return;
+    }
+    if (!canAddSecret) return;
+    securingPaste.current = true;
+    void confirmSecurePaste(paste)
+      .then(async (confirmed) => {
+        // An edit made while the alert was up leaves the paste as typed.
+        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
+        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
+        const caret = paste.start + paste.text.length;
+        latestReplaceDraft.current(removed, caret);
+        setSavingPaste(true);
+        const references = await storePastedKeys({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          paste,
+          draft: removed,
+        }).finally(() => setSavingPaste(false));
+        if (references.length === 0 || latestDraftKey.current !== key) return;
+        const current = draftRef.current;
+        const position = current === removed ? caret : current.length;
+        const before = current[position - 1];
+        const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `;
+        latestReplaceDraft.current(
+          current.slice(0, position) + text + current.slice(position),
+          position + text.length,
+        );
+      })
+      .finally(() => {
+        securingPaste.current = false;
+      });
+  };
 
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const audioModel =
     queuedEdit && !queuedEdit.followsThreadSelection
@@ -890,11 +976,16 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? async (path, { signal }) =>
+        ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
               key: composerDraftKey(props.threadRef),
               environmentId,
-              pcm: await getNativeVoice().decodeRecording(path),
+              path,
+              driver: audioModel?.driver,
+              durationMillis,
+              capabilities: picks.config?.environment.capabilities,
+              selectableModels: picks.options,
+              decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
@@ -925,7 +1016,7 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  const editable = canEdit && !dictation.sendQueued;
+  const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
@@ -1050,15 +1141,9 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
-  const sendOpen =
-    !workspaceBlocked &&
-    !importsPending &&
-    attachmentBlock === null &&
-    !operateDenied &&
-    !modelUnavailable &&
-    !savingEdit &&
-    !uploading &&
-    !handingOff;
+  const sendBlocked =
+    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1105,18 +1190,15 @@ export const Composer = memo(function Composer(props: {
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
-  const sendNormal = async (followUp?: ActiveTurnComposerAction): Promise<boolean> => {
-    if ((!canSend && !(voiceSubmitRef.current && hasContent && sendOpen)) || !attachmentsCurrent()) return false;
+  const performSend = async (
+    followUp: ActiveTurnComposerAction | undefined,
+    sending: typeof attachments,
+    typed: string,
+    text: string,
+    records: ReturnType<typeof composerDraftContext>,
+    sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
+  ) => {
     setError(null);
-    const sending = attachments;
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
-    const records = composerDraftContext(draftKey, text);
-    const sendingReviewCommentIds = new Set(
-      appAtomRegistry
-        .get(pendingReviewCommentsAtom(props.threadRef))
-        .map((comment) => comment.record.contextId),
-    );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1129,12 +1211,12 @@ export const Composer = memo(function Composer(props: {
         "Queued message not updated",
         "A queued message can't move to a side chat. Remove /side or /btw to save it.",
       );
-      return false;
+      return;
     }
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
       clearDraft();
       setUsageOpenedAt(Date.now());
-      return false;
+      return;
     }
     if (
       local.handlesFork &&
@@ -1144,7 +1226,7 @@ export const Composer = memo(function Composer(props: {
     ) {
       if (!local.forkLatest) {
         setError(m(FORK_UNAVAILABLE));
-        return false;
+        return;
       }
       await local.forkLatest(() => {
         if (
@@ -1157,13 +1239,13 @@ export const Composer = memo(function Composer(props: {
         clearDraft();
         return true;
       });
-      return false;
+      return;
     }
     const sideChat = threadCommand ? parseSideChatCommand(text) : null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
-        return false;
+        return;
       }
       if (
         sideChat.prompt === "" &&
@@ -1172,7 +1254,7 @@ export const Composer = memo(function Composer(props: {
         sendingReviewCommentIds.size === 0
       ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
-        return false;
+        return;
       }
     }
     if (
@@ -1184,7 +1266,7 @@ export const Composer = memo(function Composer(props: {
     ) {
       setFreshSessionPending(composerKey, true);
       clearDraft();
-      return false;
+      return;
     }
     const feedbackCommand =
       threadCommand && local.codexFeedback && sending.length === 0
@@ -1193,7 +1275,7 @@ export const Composer = memo(function Composer(props: {
     if (feedbackCommand) {
       if (local.activeProviderThreadId === null) {
         void showAlert("Start a Codex thread first", "Send a message before you submit feedback.");
-        return false;
+        return;
       }
       void sendCodexFeedback({
         threadRef: props.threadRef,
@@ -1202,38 +1284,44 @@ export const Composer = memo(function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
-      return false;
+      return;
+    }
+    if (queuedEdit !== null) {
+      if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+      const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
+      if (failure !== null) setError(failure);
+      return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
-      // The queue can switch edits or reopen the same message while its attachment uploads.
-      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return false;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
-        return false;
+        return;
       }
       references = uploaded.references;
     }
-    if (queuedEdit !== null) {
-      // The edit's draft keeps its text and attachments until the save lands, so an edit whose
-      // message started meanwhile still has them to hand back to the thread's draft.
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure !== null) setError(failure);
-      return failure === null;
-    }
-    const release = takeDraftAttachments(draftKey, environmentId, sending);
-    const settle = (failure: string | null) => {
+    const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
+    let messageSent =
+      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+    const release = () => {
+      messageSent();
+      releaseAttachments();
+    };
+    const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
-      if (failure === null) {
+      // A message can wait while its server is removed, which cleared the drafts of its threads.
+      const serverRemoved =
+        appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
+      if (failure === null || serverRemoved) {
         discardAttachmentFiles(sending);
         return;
       }
       setError(failure);
-      restoreDraft(text, records);
-      restoreDraftAttachments(draftKey, environmentId, sending);
+      restoreDraft(text, records, sending, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
@@ -1249,14 +1337,14 @@ export const Composer = memo(function Composer(props: {
         setError(error instanceof Error ? error.message : String(error));
         return undefined;
       });
-      if (failure === undefined) return false;
+      if (failure === undefined) return;
       if (failure === null) {
         release();
         return true;
       }
       setHandingOff(false);
       settle(failure);
-      return false;
+      return;
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
@@ -1266,29 +1354,30 @@ export const Composer = memo(function Composer(props: {
         props.threadRef,
         sideChat.prompt,
         sendingReviewCommentIds,
+        records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
+        draftAttachments: sending,
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {
-        reviewComments.restore();
-        settle(started.message ?? "Could not start a side chat.");
-        return false;
+        settle(started.message ?? "Could not start a side chat.", reviewComments.restore);
+        return;
       }
+      reviewComments.commit();
       settle(null);
-      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
         subtitle: "",
       });
-      return true;
+      return;
     }
     if (approvals.length > 0) {
       const declined = await declineForSend(props.threadRef, approvals, text);
@@ -1296,26 +1385,39 @@ export const Composer = memo(function Composer(props: {
       if (declined === "responded") {
         release();
         restoreDraftAttachments(draftKey, environmentId, sending);
-        return false;
+        return;
       }
       if (!declined) {
         release();
-        restoreDraft(text, records);
-        restoreDraftAttachments(draftKey, environmentId, sending);
-        return false;
+        restoreDraft(text, records, sending);
+        return;
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
+    const reviewComments = takeReviewComments(
+      props.threadRef,
+      text,
+      sendingReviewCommentIds,
+      records.length,
+    );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    // The comments just left their own file, so the saved message carries them from here.
+    messageSent();
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
+    if (reviewComments.context !== undefined) void flushComposerDrafts();
+    if (reviewComments.text.length === 0 && references.length === 0) {
+      settle(null);
+      return;
+    }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =
       !freshContext &&
       approvals.length === 0 &&
       followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text);
+      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1327,6 +1429,7 @@ export const Composer = memo(function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      onSent: messageSent,
     });
     const failure =
       result === null
@@ -1335,441 +1438,88 @@ export const Composer = memo(function Composer(props: {
           ? failureText(result.cause)
           : null;
     if (failure !== null) {
-      reviewComments.restore();
       setSentOverSuggestion(composerKey, null);
     } else {
+      reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
+      // A toggle made while this send was in flight belongs to the next message.
+      if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
       );
     }
-    settle(failure);
-    return failure === null;
+    settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
-
-  const magicSettings =
-    picks.config?.settings.magicComposer ?? DEFAULT_SERVER_SETTINGS.magicComposer;
-  const [wandOverrideState, setWandOverrideState] = useState<
-    { readonly scope: string; readonly enabled: boolean } | undefined
-  >();
-  const [magicDetailsState, setMagicDetailsState] = useState<
-    | {
-        readonly scope: string;
-        readonly detailLevel: "compact" | "expanded";
-        readonly open: boolean;
-      }
-    | undefined
-  >();
-  const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
-  const voiceSubmitRef = useRef(false);
-  const sendNormalRef = useRef(sendNormal);
-  sendNormalRef.current = sendNormal;
-  const currentDraftContextRef = useRef({ attachmentKey: "", isNew: false });
-  const magicLiveFillAppliedTextRef = useRef<string | null>(null);
-  const magicLiveFillSelectionRef = useRef<string | null>(null);
-  const latestMagicLiveFillRef = useRef<{
-    readonly text: string;
-    readonly identity: string;
-    readonly allowed: boolean;
-  }>({ text: "", identity: "", allowed: false });
-  const activeNewChatDraft = appAtomRegistry.get(newChatDraftAtom);
-  currentDraftContextRef.current = {
-    attachmentKey: attachments.map((item) => item.id).join("\u0000"),
-    isNew: props.onSend !== undefined && activeNewChatDraft?.threadId === props.threadRef.threadId,
-  };
-  const magicUiScope = `${composerKey}:${currentDraftContextRef.current.isNew ? "new" : "thread"}`;
-  const wandOverride =
-    wandOverrideState?.scope === magicUiScope ? wandOverrideState.enabled : undefined;
-  const setWandOverride = (enabled: boolean) =>
-    setWandOverrideState({ scope: magicUiScope, enabled });
-  const wandEnabled =
-    wandOverride ??
-    (currentDraftContextRef.current.isNew ? magicSettings.newThreadEnabled : magicSettings.enabled);
-  const magicSendRef = useRef<{
-    readonly identity: MagicComposerSessionIdentity;
-    readonly attachmentKey: string;
-  } | null>(null);
-  const magicSessionRef = useRef<ReturnType<typeof createMagicComposerSession> | null>(null);
-  if (magicSessionRef.current === null) {
-    const value = async <A, E>(
-      result: Promise<import("@t3tools/client-runtime/state/runtime").AtomCommandResult<A, E>>,
-    ) => {
-      const response = await result;
-      if (response._tag !== "Success") throw new Error("Magic Composer request failed.");
-      return response.value;
-    };
-    magicSessionRef.current = createMagicComposerSession({
-      sendHere: async (_outcome, identity) => {
-        const pending = magicSendRef.current;
-        if (
-          !pending ||
-          pending.identity.revision !== identity.revision ||
-          pending.identity.text !== identity.text ||
-          pending.identity.draftKey !== identity.draftKey ||
-          pending.identity.environmentId !== identity.environmentId ||
-          magicIdentityRef.current?.revision !== identity.revision ||
-          draftRef.current !== identity.text ||
-          pending.attachmentKey !== currentDraftContextRef.current.attachmentKey
-        )
-          throw new Error("The draft changed before it could be sent.");
-        if (!(await sendNormalRef.current(queuedFollowUp.current))) {
-          throw new Error("The message was not accepted.");
-        }
-        queuedFollowUp.current = undefined;
-        return currentDraftContextRef.current.isNew ? "handed-off" : "accepted";
-      },
-      transport: {
-        candidate: (environmentId, input) =>
-          value(
-            runAtomCommand(appAtomRegistry, magicComposerEnvironment.candidate, {
-              environmentId,
-              input,
-            }),
-          ),
-        prepareNew: (environmentId, input) =>
-          value(
-            runAtomCommand(appAtomRegistry, magicComposerEnvironment.prepareNew, {
-              environmentId,
-              input,
-            }),
-          ),
-        deliver: (environmentId, input) =>
-          value(
-            runAtomCommand(appAtomRegistry, magicComposerEnvironment.deliver, {
-              environmentId,
-              input,
-            }),
-          ),
-      },
-    });
-  }
-  const magicSession = magicSessionRef.current;
-  const magicSnapshot = useSyncExternalStore(magicSession.subscribe, magicSession.getSnapshot);
-  const magicDisplay = magicComposerSessionDisplay(magicSnapshot);
-  const defaultDetailsOpen = magicDisplay.showStatus && wandEnabled && canOperate && magicSettings.detailLevel === "expanded";
-  const magicDetailsOpen =
-    magicDetailsState?.scope === magicUiScope &&
-    magicDetailsState.detailLevel === magicSettings.detailLevel
-      ? magicDetailsState.open
-      : defaultDetailsOpen;
-  const setMagicDetailsOpen = (value: boolean | ((open: boolean) => boolean)) =>
-    setMagicDetailsState({
-      scope: magicUiScope,
-      detailLevel: magicSettings.detailLevel,
-      open: typeof value === "function" ? value(magicDetailsOpen) : value,
-    });
-
-  const [undoClock, setUndoClock] = useState(Date.now());
-  useEffect(() => {
-    const undoUntil = magicSnapshot.undoUntil;
-    if (magicSnapshot.status !== "holding" || undoUntil === undefined) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = () => {
-      const now = Date.now();
-      setUndoClock(now);
-      const remaining = undoUntil - now;
-      if (remaining > 0) timer = setTimeout(tick, Math.min(1000, remaining));
-    };
-    tick();
-    return () => {
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [magicSnapshot.status, magicSnapshot.undoUntil]);
-  const configuredUndoMs =
-    magicSnapshot.outcome?._tag === "review"
-      ? (magicSnapshot.outcome.undoMs ?? MAGIC_ROUTE_UNDO_MS)
-      : MAGIC_ROUTE_UNDO_MS;
-  const undoSeconds =
-    magicSnapshot.undoUntil === undefined
-      ? 0
-      : Math.min(
-          Math.ceil(configuredUndoMs / 1000),
-          Math.max(0, Math.ceil((magicSnapshot.undoUntil - undoClock) / 1000)),
-        );
-  const magicUnmountGeneration = useRef(0);
-  const magicRevisionRef = useRef({ signature: "", revision: 0 });
-  const magicIdentityRef = useRef<MagicComposerSessionIdentity | null>(null);
-  const openComposerModelPicker = () => {
-    magicLiveFillSelectionRef.current = null;
-    magicLiveFillAppliedTextRef.current = null;
-    openModelPicker(props.threadRef);
-  };
-  const makeMagicInput = (): MagicComposerSessionInput => {
-    const attachmentKey = attachments.map((item) => item.id).join("\u0000");
-    const maybeDraft = appAtomRegistry.get(newChatDraftAtom);
-    const draft = maybeDraft?.threadId === props.threadRef.threadId ? maybeDraft : null;
-    const isNew = currentDraftContextRef.current.isNew;
-    const manual = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
-    const settingsKey = JSON.stringify(magicSettings);
-    const target = isNew
-      ? { kind: "new" as const, ...(picks.projectId ? { projectId: picks.projectId } : {}) }
-      : { kind: "existing" as const, threadId: props.threadRef.threadId };
-    const liveFillModelSelection = JSON.stringify(manual.modelSelection ?? null);
-    const isLiveFillModel =
-      magicLiveFillSelectionRef.current !== null &&
-      magicLiveFillSelectionRef.current === liveFillModelSelection;
-    const explicitModel = manual.modelSelection !== undefined && !isLiveFillModel;
-    const explicitEffort =
-      !isLiveFillModel &&
-      (manual.modelSelection?.options?.some((option) =>
-        REASONING_EFFORT_OPTION_IDS.includes(option.id),
-      ) ??
-        false);
-    const signature = JSON.stringify([
-      composerKey,
-      draftRef.current,
-      attachmentKey,
-      environmentId,
-      target,
-      settingsKey,
-      canOperate,
-      wandOverride,
-      picks.selection,
-      explicitModel,
-      explicitEffort,
-      draft?.workspaceMode,
-      draft?.baseBranch,
-      draft?.repositories,
-    ]);
-    if (magicRevisionRef.current.signature !== signature) {
-      magicRevisionRef.current = { signature, revision: magicRevisionRef.current.revision + 1 };
-    }
-    const input: MagicComposerSessionInput = {
-      draftKey: composerKey,
-      revision: magicRevisionRef.current.revision,
-      text: draftRef.current,
-      environmentId,
-      target,
-      settingsKey,
-      enabled: isNew ? magicSettings.newThreadEnabled : magicSettings.enabled,
-      ...(wandOverride !== undefined ? { wandOverride } : {}),
-      canAssess: appAtomRegistry.get(magicComposerEnvironment.assess.permissionAtom(environmentId)),
-      hasAttachments: attachments.length > 0,
-      guest: !canOperate,
-      previewEnabled: magicDetailsOpen || isNew,
-      onPreviewResult: (text, result) => {
-        if (result.outcome !== "propose") return;
-        const current = latestMagicLiveFillRef.current;
-        if (!current.allowed || current.text !== text || draftRef.current !== text) return;
-        if (magicLiveFillAppliedTextRef.current === text) return;
-        const candidate = appAtomRegistry.get(newChatDraftAtom);
-        const liveDraft = candidate?.threadId === props.threadRef.threadId ? candidate : null;
-        const manual = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
-        const liveFillModel = JSON.stringify(manual.modelSelection ?? null);
-        const isLiveFillModel =
-          magicLiveFillSelectionRef.current !== null &&
-          magicLiveFillSelectionRef.current === liveFillModel;
-        const fill = mergeDraftFillWithExplicitChoices(result.fill, {
-          project: liveDraft?.projectExplicit === true,
-          model: manual.modelSelection !== undefined && !isLiveFillModel,
-          effort:
-            !isLiveFillModel &&
-            (manual.modelSelection?.options?.some((option) =>
-              REASONING_EFFORT_OPTION_IDS.includes(option.id),
-            ) ??
-              false),
-        });
-        if (!fill) return;
-        magicLiveFillAppliedTextRef.current = text;
-        if (fill.modelSelection) {
-          magicLiveFillSelectionRef.current = JSON.stringify(fill.modelSelection);
-          selectThreadModel(props.threadRef, fill.modelSelection);
-        }
-        if (
-          fill.projectId &&
-          fill.projectId !== liveDraft?.projectId &&
-          !liveDraft?.projectExplicit
-        ) {
-          updateNewChat({ projectId: fill.projectId }, { projectExplicit: false });
-        }
-        if (fill.envMode && fill.envMode !== liveDraft?.workspaceMode) {
-          updateNewChat({ workspaceMode: fill.envMode }, { workspaceModeExplicit: false });
-        }
-      },
-      unsupportedTarget:
-        queuedEdit !== null ||
-        props.run?.userInput != null ||
-        (props.run?.approvals.length ?? 0) > 0 ||
-        /^\s*\//.test(draftRef.current) ||
-        (props.onSend !== undefined && !isNew) ||
-        handingOff ||
-        !editable ||
-        queuedFollowUp.current !== undefined ||
-        (isNew &&
-          draft !== null &&
-          (draft.baseBranch !== null ||
-            draft.repositories !== null ||
-            draft.pullRequestReference !== undefined)),
-      ...(picks.projectId ? { projectId: picks.projectId } : {}),
-      ...(picks.selection ? { modelSelection: picks.selection } : {}),
-      ...(isNew && draft?.workspaceMode ? { envMode: draft.workspaceMode } : {}),
-      explicitModel,
-      explicitEffort,
-      explicitProject: draft?.projectExplicit ?? false,
-      explicitEnvironment: false,
-      explicitWorkspace: draft?.workspaceModeExplicit ?? false,
-      runtimeMode: picks.runtimeMode,
-      creationSource: "mobile",
-      detailLevel: magicSettings.detailLevel,
-      assess: (request) =>
-        runAtomCommand(appAtomRegistry, magicComposerEnvironment.assess, {
-          environmentId: request.environmentId,
-          input: request.input,
-        }),
-    };
-    const identity = {
-      draftKey: input.draftKey,
-      revision: input.revision,
-      text: input.text,
-      environmentId: input.environmentId,
-    };
-    magicIdentityRef.current = identity;
-    magicSendRef.current = { identity, attachmentKey };
-    return input;
-  };
-  useLayoutEffect(() => {
-    magicSession.sync(makeMagicInput());
-    publishMagicComposerPickerStatus(composerKey, magicSession.getSnapshot(), wandEnabled);
-  });
-  useLayoutEffect(() => {
-    const candidate = appAtomRegistry.get(newChatDraftAtom);
-    const draft = candidate?.threadId === props.threadRef.threadId ? candidate : null;
-    const manual = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
-    const settingsDefault = magicSettings.newThreadEnabled;
-    const effectiveEnabled = (wandOverride ?? settingsDefault) && canOperate;
-    const text = draftRef.current;
-    const allowed =
-      currentDraftContextRef.current.isNew &&
-      effectiveEnabled &&
-      appAtomRegistry.get(magicComposerEnvironment.assess.permissionAtom(environmentId)) &&
-      attachments.length === 0 &&
-      queuedEdit === null &&
-      !handingOff &&
-      !/^\s*\//.test(text) &&
-      !(draft?.baseBranch || draft?.repositories || draft?.pullRequestReference) &&
-      !draft?.workspaceModeExplicit;
-    const identity = JSON.stringify([
-      composerKey,
-      props.threadRef.threadId,
-      environmentId,
-      text,
-      magicSettings,
-      wandOverride,
-      picks.projectId,
-      manual.modelSelection,
-      draft?.projectExplicit,
-      draft?.workspaceMode,
-      draft?.workspaceModeExplicit,
-      attachments.map((item) => item.id),
-      allowed,
-    ]);
-    latestMagicLiveFillRef.current = { text, identity, allowed };
-    if (magicLiveFillAppliedTextRef.current !== text) {
-      magicLiveFillAppliedTextRef.current = null;
-    }
-  });
-  useEffect(() => {
-    const generation = ++magicUnmountGeneration.current;
-    return () => {
-      void Promise.resolve().then(() => {
-        if (magicUnmountGeneration.current !== generation) return;
-        magicSession.dispose();
-        clearMagicComposerPickerStatus(composerKey);
-      });
-    };
-  }, [composerKey, magicSession]);
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if ((!canSend && !(voiceSubmitRef.current && hasContent && sendOpen)) || !attachmentsCurrent()) return;
-    queuedFollowUp.current = followUp;
-    await magicSession.submit(makeMagicInput());
-  };
-  const lastAppliedMagicDeliveryRef = useRef<MagicComposerDeliveryOutcome | null>(null);
-  useEffect(() => {
-    const delivery = magicSnapshot.delivery;
-    const identity = magicIdentityRef.current;
-    const currentDelivery = magicSession.getSnapshot().delivery;
+    if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
+    const sending = attachments;
+    const typed = draftRef.current;
+    const text = trimMessageText(typed);
+    const records = composerDraftContext(draftKey, text);
+    const sendingReviewCommentIds = new Set(
+      appAtomRegistry
+        .get(pendingReviewCommentsAtom(props.threadRef))
+        .map((comment) => comment.record.contextId),
+    );
     if (
-      !delivery ||
-      currentDelivery !== delivery ||
-      magicSnapshot.status === "sending" ||
-      lastAppliedMagicDeliveryRef.current === delivery ||
-      !identity ||
-      identity.draftKey !== composerKey ||
-      identity.text !== draftRef.current ||
-      delivery.review.draftKey !== identity.draftKey ||
-      delivery.review.revision !== identity.revision ||
-      delivery.review.text !== identity.text ||
-      delivery.review.environmentId !== identity.environmentId
-    )
+      text.length === 0 &&
+      sending.length === 0 &&
+      keptAttachments.length === 0 &&
+      (props.run === undefined || queuedEdit !== null || sendingReviewCommentIds.size === 0)
+    ) {
       return;
-    const remaining = magicComposerRemainingDraft(delivery);
-    if (remaining === undefined) return;
-    lastAppliedMagicDeliveryRef.current = delivery;
-    setComposerDraftText(composerKey, remaining);
-    replaceDraft(remaining, remaining.length, remaining.length);
-    if (remaining === "" && delivery.review.assessment?.openDestination === true) {
-      const destinations = new Map<
-        string,
-        { environmentId: typeof environmentId; threadId: ThreadId }
-      >();
-      for (const receipt of delivery.receipts) {
-        if (receipt.status !== "accepted") continue;
-        const threadId = receipt.delivery?.threadId;
-        if (threadId === undefined) continue;
-        const destinationEnvironmentId =
-          receipt.delivery?.environmentId ?? delivery.review.environmentId;
-        if (
-          destinationEnvironmentId === props.threadRef.environmentId &&
-          threadId === props.threadRef.threadId
-        )
-          continue;
-        destinations.set(`${destinationEnvironmentId}:${threadId}`, {
-          environmentId: destinationEnvironmentId,
-          threadId,
-        });
-      }
-      if (destinations.size === 1) {
-        const destination = [...destinations.values()][0];
-        if (destination) {
-          navigation.push("Thread", {
-            environmentId: destination.environmentId,
-            threadId: destination.threadId,
-            title: "",
-            subtitle: "",
-          });
-        }
+    }
+    sendInFlightRef.current = true;
+    setSendInFlight(true);
+    let handOffSucceeded = false;
+    try {
+      handOffSucceeded =
+        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
+        true;
+    } finally {
+      if (!handOffSucceeded) {
+        sendInFlightRef.current = false;
+        setSendInFlight(false);
       }
     }
-  }, [
-    composerKey,
-    magicSnapshot.delivery,
-    magicSnapshot.status,
-    navigation,
-    props.threadRef.environmentId,
-    props.threadRef.threadId,
-  ]);
+  };
+
+  const queuedFollowUp = useRef<{
+    readonly draftKey: string;
+    readonly followUp: ActiveTurnComposerAction | undefined;
+  } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = followUp;
+      queuedFollowUp.current = { draftKey, followUp };
     }
   };
+  // Cancel only the queued send so the transcript can still reach the editable draft.
+  useEffect(() => {
+    if (dictation.sendQueued && sendBlocked) {
+      queuedFollowUp.current = null;
+      globalVoiceSession.cancelPendingSend(composerKey);
+    }
+  }, [dictation.sendQueued, sendBlocked, composerKey]);
   const sendAfterDictation = useEffectEvent(() => {
-    if (!attachmentsCurrent() || !dictation.takeQueuedSend()) return;
-    const followUp = queuedFollowUp.current;
-    queuedFollowUp.current = undefined;
-    voiceSubmitRef.current = true;
-    void send(followUp).finally(() => {
-      voiceSubmitRef.current = false;
-    });
+    if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
+    const queued = queuedFollowUp.current;
+    if (!dictation.takeQueuedSend()) return;
+    queuedFollowUp.current = null;
+    if (queued !== null && queued.draftKey !== draftKey) return;
+    void send(queued?.followUp);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
-    if (dictation.sendReady && !importsPending && attachments === readDraftAttachments(draftKey)) {
+    if (
+      dictation.sendReady &&
+      sendOpen &&
+      !importsPending &&
+      attachments === readDraftAttachments(draftKey)
+    ) {
       sendAfterDictation();
     }
-  }, [dictation.sendReady, importsPending, attachments, draftKey]);
+  }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;
@@ -1801,6 +1551,34 @@ export const Composer = memo(function Composer(props: {
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const suggestionHint = m(msg("Space to use"));
+  // A new offer is sized from a native measure before it draws. The editor's own report lands
+  // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
+  useLayoutEffect(() => {
+    const handle = editor.current;
+    const row = pillRow.current;
+    if (offeredPromptSuggestion === null || handle === null || row === null) return;
+    if (textSize.inlineWidth === 0) return;
+    const inline = handle.measurePlaceholder(
+      offeredPromptSuggestion,
+      suggestionHint,
+      textSize.inlineWidth,
+    );
+    const fitsInline = inline.height <= LINE_HEIGHT * 1.5;
+    // Expanded, the editor spans the row between its insets.
+    const measured = fitsInline
+      ? inline
+      : handle.measurePlaceholder(
+          offeredPromptSuggestion,
+          suggestionHint,
+          row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
+        );
+    setTextSize((size) =>
+      size.height === measured.height && size.expanded === !fitsInline
+        ? size
+        : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
+    );
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -1876,6 +1654,11 @@ export const Composer = memo(function Composer(props: {
 
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
   const openChip = (source: string, start: number, end: number) => {
+    const [secret] = pastedSecretReferenceFiles(source);
+    if (secret !== undefined) {
+      void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+      return;
+    }
     const cited = collectAssistantCitations(source)[0];
     if (cited !== undefined) {
       const citation = cited.citation;
@@ -1959,7 +1742,15 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId, source })}
+      {...(canAddSecret ? { onAddSecret: addSecret } : {})}
+      onPick={(source) =>
+        void pickDraftAttachments({
+          key: draftKey,
+          environmentId,
+          source,
+          readExistingCount: () => readQueuedEditAttachmentCount(props.threadRef, draftKey),
+        })
+      }
     />
   );
   const compactControl =
@@ -1971,195 +1762,12 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
-
-  const retryAssessment =
-    magicSnapshot.outcome?._tag === "retry" ? magicSnapshot.outcome.assessment : undefined;
-  const visibleDecisions =
-    magicDisplay.decisions.length > 0
-      ? magicDisplay.decisions
-      : (retryAssessment?.decisions ?? []);
-  const visibleRoutes = magicDisplay.routeSummary;
-  const visibleDisposition = magicDisplay.disposition ?? retryAssessment?.disposition;
-  const visibleRulesRevision = magicDisplay.rulesRevision ?? retryAssessment?.rulesRevision;
-  const detachedUnknown =
-    magicSnapshot.detachedDelivery?.receipts.some((receipt) => receipt.status === "unresolved") ===
-    true;
-  const visibleReceipt = magicDisplay.receipt ?? magicDisplay.detachedReceipt;
-  const detachedSendLabel = (() => {
-    switch (magicDisplay.detachedSendReceipt?.status) {
-      case "sending":
-        return m(msg("Sending prompt here"));
-      case "accepted":
-        return m(msg("Prompt sent here"));
-      case "handed-off":
-        return m(msg("Prompt handed off"));
-      case "retry":
-        return m(msg("Prompt was not sent here"));
-      default:
-        return undefined;
-    }
-  })();
-  const receiptCounts = visibleReceipt?.receipts.reduce(
-    (counts, receipt) => ({ ...counts, [receipt.status]: counts[receipt.status] + 1 }),
-    { accepted: 0, "not-sent": 0, unresolved: 0 },
-  );
-  const magicVisible = magicDisplay.showStatus || magicDetailsOpen;
-  const reviewedPlan = magicSnapshot.outcome?._tag === "review" ? magicSnapshot.outcome : undefined;
-  const reviewExecutable =
-    reviewedPlan !== undefined &&
-    reviewedPlan.tasks.length > 0 &&
-    reviewedPlan.assessment?.prepared !== undefined;
-  const knownProjects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const knownEnvironments = appAtomRegistry.get(environmentPresentations.presentationsAtom);
-  const reviewedTaskDetails = reviewedPlan?.tasks.map((task) => {
-    const destinationValue = task.destination;
-    const targetEnvironment = task.environmentId ?? props.threadRef.environmentId;
-    const environmentLabel =
-      knownEnvironments.get(targetEnvironment)?.entry.target.label ?? String(targetEnvironment);
-    const destinationProjectId =
-      destinationValue._tag === "here" || destinationValue._tag === "thread"
-        ? undefined
-        : destinationValue.projectId;
-    const projectTitle = knownProjects.find(
-      (candidate) =>
-        candidate.environmentId === targetEnvironment && candidate.id === destinationProjectId,
-    )?.title;
-    const destination =
-      destinationValue._tag === "here"
-        ? m(msg("This thread"))
-        : destinationValue._tag === "thread"
-          ? destinationValue.title
-          : `${environmentLabel} · ${projectTitle ?? String(destinationProjectId)}`;
-    const selection = task.modelSelection ?? reviewedPlan.launchContext.modelSelection;
-    const effort = selection?.options?.find(({ id }) =>
-      REASONING_EFFORT_OPTION_IDS.includes(id),
-    )?.value;
-    return {
-      id: task.id,
-      text: task.text.replace(/\s+/g, " ").trim().slice(0, 140),
-      destination,
-      relation: task.relation === "independent" ? m(msg("Independent")) : m(msg("Kept together")),
-      model: selection
-        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` · ${effort}` : ""}`
-        : m(msg("Current model")),
-      workspaceStrategy: task.workspaceStrategy,
-      dependsOn: task.dependsOn,
-    };
-  });
-  const previewResult =
-    magicSnapshot.status === "idle" && magicDisplay.preview?.status === "ready"
-      ? magicDisplay.preview.result
-      : undefined;
-  const previewTaskDetails = previewResult?.tasks?.map((task) => {
-    const destinationValue = task.destination;
-    const targetEnvironment = task.environmentId ?? props.threadRef.environmentId;
-    const environmentLabel =
-      knownEnvironments.get(targetEnvironment)?.entry.target.label ?? String(targetEnvironment);
-    const destinationProjectId =
-      destinationValue._tag === "here" || destinationValue._tag === "thread"
-        ? undefined
-        : destinationValue.projectId;
-    const projectTitle = knownProjects.find(
-      (candidate) =>
-        candidate.environmentId === targetEnvironment && candidate.id === destinationProjectId,
-    )?.title;
-    const destination =
-      destinationValue._tag === "here"
-        ? m(msg("This thread"))
-        : destinationValue._tag === "thread"
-          ? destinationValue.title
-          : `${environmentLabel} · ${projectTitle ?? String(destinationProjectId)}`;
-    const selection = task.modelSelection ?? picks.selection;
-    const effort = selection?.options?.find(({ id }) =>
-      REASONING_EFFORT_OPTION_IDS.includes(id),
-    )?.value;
-    return {
-      id: task.id,
-      text: task.text.replace(/\s+/g, " ").trim().slice(0, 140),
-      destination,
-      model: selection
-        ? `${formatComposerModelMention(selection.instanceId, selection.model)}${effort ? ` · ${effort}` : ""}`
-        : m(msg("Current model")),
-      workspaceStrategy: task.workspaceStrategy,
-      dependsOn: task.dependsOn,
-    };
-  });
-  const magicStatusLabel = (() => {
-    if (magicSnapshot.status === "idle" && draftRef.current.length === 0 && detachedSendLabel)
-      return detachedSendLabel;
-    const preview = magicDisplay.preview;
-    if (magicSnapshot.status === "idle" && preview !== undefined) {
-      if (preview.status === "checking") return m(msg("Checking draft preview…"));
-      if (preview.status === "error") return m(msg("Preview unavailable"));
-      if (preview.status === "ready" && preview.result !== undefined) {
-        const result = preview.result;
-        if (result.disposition === "hold") return m(msg("Preview: Hold"));
-        const tasks = result.tasks ?? [];
-        if (tasks.length === 1 && tasks[0]?.destination._tag === "here")
-          return m(msg("Preview: Stays here"));
-        if (tasks.length > 0) return m(msg`Preview: ${{ count: tasks.length }} tasks`);
-        if (result.outcome === "send") return m(msg("Preview: Stays here"));
-      }
-    }
-    switch (magicSnapshot.status) {
-      case "assessing":
-        return m(msg("Checking this prompt"));
-      case "holding":
-        return m(msg("Ready to run on its own"));
-      case "review":
-        return m(msg("Review the routing plan"));
-      case "sending":
-        return m(msg("Sending approved tasks"));
-      case "accepted":
-        return m(msg("Tasks sent"));
-      case "handed-off":
-        return m(msg("Prompt handed off"));
-      case "unknown":
-        return m(msg("Delivery status is unknown"));
-      case "not-sent":
-        return m(msg("Some tasks were not sent"));
-      case "retry":
-        return m(msg("Ready to retry"));
-      case "bypassed":
-        return m(msg("Sending here"));
-      default:
-        return detachedUnknown
-          ? m(msg("An earlier delivery needs a status check"))
-          : m(msg("Magic Composer is on"));
-    }
-  })();
   const trailingControls = (
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} onOpen={openComposerModelPicker} />
+      <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      <RoundButton
-        icon="wand.and.stars"
-        onPress={() => setWandOverride(!wandEnabled)}
-        filled={wandEnabled}
-        large={usesLargeControls}
-        enabled={canOperate && !dictating && !handingOff}
-        menu={
-          <MenuOverlay
-            accessibilityTitle={m(msg("Magic Composer options"))}
-            onPress={() => {
-              if (canOperate && !dictating && !handingOff) setWandOverride(!wandEnabled);
-            }}
-            items={[
-              {
-                id: "details",
-                title: m(msg("Details")),
-                subtitle: m(msg("View routing status and available choices")),
-                group: "",
-                on: false,
-              },
-            ]}
-            onSelect={() => setMagicDetailsOpen(true)}
-          />
-        }
-      />
-      {/* apps/mobile hides dictation where no transcriber is available. */}
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
@@ -2201,7 +1809,7 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSend}
-          busy={dictation.sendQueued}
+          busy={dictation.sendQueued || sendInFlight}
           onSend={(followUp) => void send(followUp)}
         />
       )}
@@ -2245,7 +1853,7 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
+        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -2267,258 +1875,10 @@ export const Composer = memo(function Composer(props: {
         cwd={cwd}
         onEdit={menuEdit}
         onExpandSkill={menuExpandSkill}
+        onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
-      {magicVisible ? (
-        <View layout={{ gap: 6, paddingLeft: 14, paddingRight: 14, paddingTop: 4 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Icon name="wand.and.stars" size={13} color={theme.secondary} />
-            <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
-              {magicStatusLabel}
-              {magicDisplay.elapsedMs === undefined
-                ? ""
-                : ` · ${Math.round(magicDisplay.elapsedMs)} ms`}
-            </Text>
-            <Pressable onPress={() => setMagicDetailsOpen((open) => !open)} layout={{ padding: 4 }}>
-              <Text fontSize={12} color={theme.primaryText}>
-                {m(msg("Details"))}
-              </Text>
-            </Pressable>
-          </View>
-          {magicDisplay.reason ? (
-            <Text fontSize={11} color={theme.secondary}>
-              {magicDisplay.reason}
-            </Text>
-          ) : null}
-          {visibleDisposition || visibleRulesRevision ? (
-            <Text fontSize={11} color={theme.secondary}>
-              {`${visibleDisposition ?? ""}${visibleDisposition && visibleRulesRevision ? " · " : ""}${visibleRulesRevision ? visibleRulesRevision.slice(0, 8) : ""}`}
-            </Text>
-          ) : null}
-          {magicSnapshot.status === "holding" || magicSnapshot.status === "review" ? (
-            <View layout={{ gap: 6 }}>
-              {reviewedTaskDetails?.map((task) => (
-                <View key={task.id} layout={{ gap: 2 }}>
-                  <Text fontSize={11} color={theme.primaryText}>
-                    {task.text}
-                  </Text>
-                  <Text fontSize={10} color={theme.secondary}>
-                    {`${task.relation} · ${task.destination} · ${task.model}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}`}
-                  </Text>
-                </View>
-              ))}
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {magicSnapshot.status === "review" && reviewExecutable ? (
-                  <MagicAction
-                    label={m(msg("Confirm"))}
-                    onPress={() => void magicSession.confirm()}
-                  />
-                ) : null}
-                {magicSnapshot.status === "review" &&
-                reviewExecutable &&
-                reviewedPlan.tasks.some((task) => task.relation === "independent") &&
-                reviewedPlan.tasks.some((task) => task.relation !== "independent") ? (
-                  <MagicAction
-                    label={m(msg("Confirm independent"))}
-                    onPress={() => void magicSession.confirmIndependent()}
-                  />
-                ) : null}
-                {magicSnapshot.status === "review" && !reviewExecutable ? (
-                  <Text fontSize={11} color={theme.secondary}>
-                    {m(
-                      msg(
-                        "No prepared routing action is available. Send the original here or cancel.",
-                      ),
-                    )}
-                  </Text>
-                ) : null}
-                {magicDisplay.actions.undo ? (
-                  <MagicAction
-                    label={
-                      magicSnapshot.status === "holding"
-                        ? m(msg`Undo (${{ seconds: undoSeconds }}s)`)
-                        : m(msg("Undo"))
-                    }
-                    onPress={() => {
-                      const identity = magicIdentityRef.current;
-                      if (identity) void magicSession.undo(identity);
-                    }}
-                  />
-                ) : null}
-              </View>
-            </View>
-          ) : magicDisplay.actions.undo ? (
-            <MagicAction
-              label={m(msg("Undo"))}
-              onPress={() => {
-                const identity = magicIdentityRef.current;
-                if (identity) void magicSession.undo(identity);
-              }}
-            />
-          ) : null}
-          {Object.values(magicDisplay.actions).some(Boolean) ? (
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {magicDisplay.actions.retryAssessment ? (
-                <MagicAction
-                  label={m(msg("Retry assessment"))}
-                  onPress={() => void magicSession.submit(makeMagicInput())}
-                />
-              ) : null}
-              {magicDisplay.actions.retrySendHere ? (
-                <MagicAction
-                  label={m(msg("Retry send here"))}
-                  onPress={() => {
-                    const identity = magicIdentityRef.current;
-                    if (identity) void magicSession.retrySendHere(identity);
-                  }}
-                />
-              ) : null}
-              {magicDisplay.actions.retryNotSent ? (
-                <MagicAction
-                  label={m(msg("Retry unsent tasks"))}
-                  onPress={() => void magicSession.retry()}
-                />
-              ) : null}
-              {magicDisplay.actions.refreshStatus ? (
-                <MagicAction
-                  label={m(msg("Check delivery status"))}
-                  onPress={() => void magicSession.refreshStatus()}
-                />
-              ) : null}
-              {magicDisplay.actions.sendHere ? (
-                <MagicAction
-                  label={m(msg("Send here"))}
-                  onPress={() => {
-                    const identity = magicIdentityRef.current;
-                    if (identity) void magicSession.sendHere(identity);
-                  }}
-                />
-              ) : null}
-              {magicDisplay.actions.cancel ? (
-                <MagicAction label={m(msg("Cancel"))} onPress={() => magicSession.cancel()} />
-              ) : null}
-            </View>
-          ) : null}
-          {magicDetailsOpen ? (
-            <View layout={{ gap: 3, paddingLeft: 21 }}>
-              {detachedSendLabel ? (
-                <Text fontSize={11} color={theme.secondary}>
-                  {detachedSendLabel}
-                </Text>
-              ) : null}
-              {magicSnapshot.status === "idle" && magicDisplay.preview !== undefined ? (
-                <View layout={{ gap: 2 }}>
-                  {magicDisplay.preview.status === "checking" ? (
-                    <Text fontSize={11} color={theme.secondary}>
-                      {m(msg("Checking draft preview…"))}
-                    </Text>
-                  ) : null}
-                  {magicDisplay.preview.status === "error" ? (
-                    <Text fontSize={11} color={theme.secondary}>
-                      {m(msg("Preview unavailable"))}
-                    </Text>
-                  ) : null}
-                  {magicDisplay.preview.status === "ready" && previewResult !== undefined ? (
-                    <>
-                      <Text fontSize={11} color={theme.secondary}>
-                        {m(msg("Live preview — nothing sent yet"))}
-                      </Text>
-                      {previewResult.disposition !== undefined ? (
-                        <Text fontSize={11} color={theme.secondary}>
-                          {previewResult.disposition}
-                        </Text>
-                      ) : null}
-                      {previewResult.reason !== undefined ? (
-                        <Text fontSize={11} color={theme.secondary}>
-                          {previewResult.reason}
-                        </Text>
-                      ) : null}
-                      {previewResult.confidence !== undefined ? (
-                        <Text fontSize={11} color={theme.secondary}>
-                          {`${Math.round(previewResult.confidence * 100)}%`}
-                        </Text>
-                      ) : null}
-                      <Text fontSize={11} color={theme.secondary}>
-                        {`${Math.round(previewResult.latencyMs)} ms${previewResult.rulesRevision ? ` · ${previewResult.rulesRevision.slice(0, 8)}` : ""}`}
-                      </Text>
-                      {previewResult.decisions?.map((decision, index) => (
-                        <View key={`preview:${decision.stage}:${index}`} layout={{ gap: 2 }}>
-                          <Text fontSize={11} color={theme.secondary}>
-                            {`${decision.participant ?? "engine"} · ${decision.model ?? decision.engine ?? "engine"}`}
-                          </Text>
-                          {decision.choices?.map((choice, choiceIndex) => (
-                            <Text
-                              key={`${choice.question}:${choiceIndex}`}
-                              fontSize={11}
-                              color={theme.secondary}
-                            >
-                              {`${choice.question}: ${choice.selected} (${choice.options.join(", ")})`}
-                            </Text>
-                          ))}
-                        </View>
-                      ))}
-                      {previewTaskDetails?.map((task) => (
-                        <View key={task.id} layout={{ gap: 2 }}>
-                          <Text fontSize={11} color={theme.primaryText}>
-                            {task.text}
-                          </Text>
-                          <Text fontSize={10} color={theme.secondary}>
-                            {`${task.destination} · ${task.model}${task.workspaceStrategy ? ` · ${task.workspaceStrategy.type}` : ""}${task.dependsOn?.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}`}
-                          </Text>
-                        </View>
-                      ))}
-                    </>
-                  ) : null}
-                </View>
-              ) : null}
-              {magicSnapshot.status === "idle" && magicDisplay.preview?.status === "ready"
-                ? null
-                : visibleDecisions.map((decision, index) => (
-                <View key={`${decision.stage}:${index}`} layout={{ gap: 2 }}>
-                  <Text fontSize={11} color={theme.secondary}>
-                    {`${decision.stage} · ${decision.participant ?? "engine"} · ${decision.model ?? decision.engine ?? "engine"} · ${Math.round(decision.latencyMs)} ms · ${decision.questionCount} questions · ${decision.optionCount} options`}
-                  </Text>
-                  {decision.choices?.map((choice, choiceIndex) => (
-                    <Text
-                      key={`${choice.question}:${choiceIndex}`}
-                      fontSize={11}
-                      color={theme.secondary}
-                    >
-                      {`${choice.question}: ${choice.selected} (${choice.options.join(", ")})`}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-              {magicSnapshot.status === "idle" && magicDisplay.preview?.status === "ready"
-                ? null
-                : visibleRoutes.map((route) => (
-                <Text key={route.taskId} fontSize={11} color={theme.secondary}>
-                  {`${route.destinationIds.join(", ") || "No offered destination"} · ${route.modelOptions.map((selection) => `${selection.instanceId}/${selection.model}`).join(", ") || "No model alternatives"}${route.confidence === undefined ? "" : ` · ${Math.round(route.confidence * 100)}%`}`}
-                </Text>
-              ))}
-              {detachedUnknown ? (
-                <MagicAction
-                  label={m(msg("Check earlier delivery"))}
-                  onPress={() => void magicSession.refreshDetachedStatus()}
-                />
-              ) : null}
-              {receiptCounts ? (
-                <Text fontSize={11} color={theme.secondary}>
-                  {`${receiptCounts.accepted} accepted · ${receiptCounts["not-sent"]} not sent · ${receiptCounts.unresolved} unresolved`}
-                </Text>
-              ) : null}
-              {magicSnapshot.remainingText.length > 0 ? (
-                <Text fontSize={11} color={theme.secondary}>
-                  {m(
-                    msg`${{ count: magicSnapshot.remainingText.length }} task portions are being held for review.`,
-                  )}
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}
@@ -2578,9 +1938,7 @@ export const Composer = memo(function Composer(props: {
       ) : null}
       {modelUnavailable ? (
         <Pressable
-          onPress={() => {
-            openComposerModelPicker();
-          }}
+          onPress={() => openModelPicker(props.threadRef)}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
@@ -2653,15 +2011,13 @@ export const Composer = memo(function Composer(props: {
             />
           </View>
         ) : null}
-        <View layout={pillContainerLayout}>
+        <View ref={pillRow} layout={pillContainerLayout}>
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
             {expanded ? null : attachButton}
             <View layout={textLayout}>
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
-                placeholderHint={
-                  offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
-                }
+                placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
                 fontSize={FONT_SIZE}
@@ -2700,19 +2056,23 @@ export const Composer = memo(function Composer(props: {
                 }}
                 onChange={(state) => {
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                  if (offeredPromptSuggestion !== null && state.text === " ") {
+                  if (
+                    offeredPromptSuggestion !== null &&
+                    (state.text === " " || state.text === "\u3000")
+                  ) {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
                     // UIKit places its caret after the typed space once this edit returns.
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
+                  const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
-                  void magicSession.sync(makeMagicInput());
+                  offerToSecurePastedKeys(previous, state.text);
                 }}
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
@@ -2732,6 +2092,7 @@ export const Composer = memo(function Composer(props: {
                     void addPastedImages({
                       key: draftKey,
                       environmentId,
+                      existingCount: keptAttachments.length,
                       fileURLs,
                       providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),

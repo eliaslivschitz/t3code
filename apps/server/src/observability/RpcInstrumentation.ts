@@ -122,6 +122,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetResourceTelemetryHistory]: "server",
   [WS_METHODS.serverRetryResourceTelemetry]: "server",
   [WS_METHODS.serverCheckOtlpEndpoint]: "server",
+  [WS_METHODS.serverSetTelemetryTier]: "server",
+  [WS_METHODS.serverReportClientError]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.whatsappDraft]: "server",
@@ -319,6 +321,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
   [WS_METHODS.previewStopLocalServer]: "preview",
+  [WS_METHODS.sharedChromeStatus]: "preview",
+  [WS_METHODS.sharedChromeConnect]: "preview",
+  [WS_METHODS.sharedChromeDisconnect]: "preview",
+  [WS_METHODS.sharedChromeApproveOrigin]: "preview",
+  [WS_METHODS.sharedChromeRevokeOrigin]: "preview",
+  [WS_METHODS.sharedChromePendingApprovals]: "preview",
+  [WS_METHODS.sharedChromeResolveApproval]: "preview",
   [WS_METHODS.deviceConfigure]: "device",
   [WS_METHODS.deviceTestHost]: "device",
   [WS_METHODS.deviceEasAccount]: "device",
@@ -359,6 +368,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.lifecycleHooksListRuns]: "lifecycle-hooks",
   [WS_METHODS.lifecycleHooksCancelRun]: "lifecycle-hooks",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
+
+/** Every RPC method name. A method tag outside this set is not a name from the code. */
+export const RPC_METHOD_NAMES: ReadonlySet<string> = new Set(Object.keys(RPC_AGGREGATES));
 
 const RPC_SPAN_PREFIX = "ws.rpc";
 const DEFAULT_RPC_SPAN_ATTRIBUTES = {

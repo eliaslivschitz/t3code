@@ -32,6 +32,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { ProjectPickerDirectory } from "../projects/ProjectDashboardScreen";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -326,7 +327,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(project);
+    void selectProject(readNewThreadProject(project));
   }
 
   async function startScratch(): Promise<void> {
@@ -395,7 +396,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         onSearchTextChange={setSearchText}
       />
 
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         {scratchOption !== null && listScopes.length > 0 && (
           <View
             className="mx-4 mb-2 overflow-hidden rounded-[24px] bg-grouped-card"

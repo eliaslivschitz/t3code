@@ -32,7 +32,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -335,7 +335,9 @@ function EnvironmentOpenWaSections(props: {
         .map((part) => `\u2068${part}\u2069`)
         .join(" · ")
     : null;
-  const lastActive = session?.lastActive ? relativeTime(session.lastActive, nowMs, m) : "";
+  const lastActive = session?.lastActive
+    ? formatRelativeTimeLabel(session.lastActive, m, nowMs)
+    : "";
 
   return (
     <>

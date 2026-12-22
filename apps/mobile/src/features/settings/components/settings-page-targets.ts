@@ -30,6 +30,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsMagicComposer",
   "SettingsDecisionEngine",
   "SettingsScheduledTasks",
+  "SettingsTools",
   "SettingsProjectGrouping",
   "SettingsClientStorage",
   "SettingsDiagnostics",

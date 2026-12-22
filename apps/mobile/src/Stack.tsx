@@ -152,6 +152,7 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
   ScheduledTaskModelPickerRouteScreen,
   ScheduledTaskBranchPickerRouteScreen,
@@ -248,6 +249,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsMagicComposer: msg("Magic Composer"),
   SettingsDecisionEngine: msg("Decision Engine"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsTools: msg("Tools"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -511,6 +513,11 @@ const SETTINGS_SCREENS = {
   SettingsDecisionEngine: createNativeStackScreen({
     screen: SettingsDecisionEngineRouteScreen,
     linking: "settings/decision-engine",
+    options: settingsPage(),
+  }),
+  SettingsTools: createNativeStackScreen({
+    screen: SettingsToolsRouteScreen,
+    linking: "settings/tools",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

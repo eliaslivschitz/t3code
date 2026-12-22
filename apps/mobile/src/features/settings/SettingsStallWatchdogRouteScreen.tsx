@@ -27,7 +27,7 @@ import { NumberField } from "../../components/ui/NumberField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SliderRow } from "../../components/ui/SliderRow";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -358,7 +358,7 @@ function EnvironmentStallWatchdogSection(props: {
                     ? gt`${{ trigger: labels.trigger(suspect.trigger) }} · cleared`
                     : labels.trigger(suspect.trigger)
                 }
-                detail={relativeTime(suspect.sinceAt, undefined, messages)}
+                detail={formatRelativeTimeLabel(suspect.sinceAt, messages)}
                 onPress={() => openThread({ environmentId, threadId: suspect.threadId })}
               />
             );
@@ -382,7 +382,7 @@ function EnvironmentStallWatchdogSection(props: {
                     ? gt`${{ count: thread.count }} nudges · gave up`
                     : gt`${{ count: thread.count }} nudges`
                 }
-                detail={relativeTime(thread.lastAt, undefined, messages)}
+                detail={formatRelativeTimeLabel(thread.lastAt, messages)}
                 onPress={() => openThread({ environmentId, threadId: thread.threadId })}
               />
             );
@@ -710,7 +710,7 @@ function HistoryRow(props: {
   const content = {
     label: entry.threadTitle ?? gt`Whole pass`,
     description: parts.join(" · "),
-    detail: relativeTime(entry.at, undefined, messages),
+    detail: formatRelativeTimeLabel(entry.at, messages),
     meta,
   };
   return (

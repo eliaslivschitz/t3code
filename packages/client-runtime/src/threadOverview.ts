@@ -114,6 +114,7 @@ export function overviewMessage(
   return {
     text,
     attachments: [],
+    draftAttachments: [],
     titleSeed: chosen.map((action) => action.label).join(" · "),
     overviewSideChat: true as const,
   };

@@ -49,6 +49,7 @@ export function useT3ProjectFile(project: EnvironmentProject | null) {
     file,
     invalid: contents !== null && file === null,
     isPending: query.isPending || (hasWorkspace && fileAccess.isPending),
+    error: query.error,
     refresh: query.refresh,
   };
 }

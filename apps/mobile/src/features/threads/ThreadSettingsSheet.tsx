@@ -1432,7 +1432,7 @@ function ThreadSettingsModelsScreen() {
         hideBarWithBottomSearch
         hideBottomBorder
       />
-      <ScreenContent surface="screen">
+      <ScreenContent surface="screen" avoidsKeyboard>
         <ModelInfoContext value={showModelInfo}>
           <ThreadSettingsMainContent
             topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}

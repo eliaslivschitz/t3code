@@ -36,7 +36,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -314,7 +314,7 @@ function ConnectionDetails(props: {
       .join(" · ");
     if (who) lines.push(who);
     const when = session.lastActive
-      ? formatRelativeTimeLabel(session.lastActive, nowMs, mSource)
+      ? formatRelativeTimeLabel(session.lastActive, mSource, nowMs)
       : "";
     if (when) lines.push(gt`Last active ${{ when }}`);
     if (session.lastError) lines.push(session.lastError);

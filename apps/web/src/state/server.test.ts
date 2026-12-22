@@ -42,6 +42,7 @@ function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean)
   return {
     keybindings: compileResolvedKeybindingsConfig(rules),
     providers: [],
+    settings: {},
     observability: { relayTracingAllowed },
   } as unknown as ServerConfig;
 }
@@ -330,6 +331,27 @@ it("clears relay tracing permission when the primary session ends", () => {
   registry.set(sessionConfig, config([], false));
 
   expect(answers).toEqual([true, null, false]);
+});
+
+it("resumes relay tracing when the session's server goes from Off to Minimal", () => {
+  const off = config([], false);
+  using _session = vi
+    .spyOn(environmentSession, "initialConfigValueAtom")
+    .mockReturnValue(Atom.make<ServerConfig | null>(off));
+  const liveConfig = Atom.make<ServerConfig | null>(off);
+  using _live = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(liveConfig);
+  const registry = AtomRegistry.make({ initialValues: [[primaryEnvironmentIdAtom, PRIMARY]] });
+  registries.push(registry);
+  const answers: Array<boolean | null> = [];
+  registry.subscribe(primaryRelayTracingAllowedAtom, (answer) => answers.push(answer), {
+    immediate: true,
+  });
+
+  // The server's status push allows tracing, and a later opt-out withdraws it again.
+  registry.set(liveConfig, config([], true));
+  registry.set(liveConfig, config([], false));
+
+  expect(answers).toEqual([false, true, false]);
 });
 
 describe("web server config subscription options", () => {

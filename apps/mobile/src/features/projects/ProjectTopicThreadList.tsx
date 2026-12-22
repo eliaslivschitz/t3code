@@ -22,7 +22,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { uuidv4 } from "../../lib/uuid";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
@@ -111,7 +111,7 @@ function TopicHeader(props: {
   ].filter(Boolean);
   const updated =
     group.latestUpdatedAt && Number.isFinite(Date.parse(group.latestUpdatedAt))
-      ? relativeTime(group.latestUpdatedAt, props.now, props.messages)
+      ? formatRelativeTimeLabel(group.latestUpdatedAt, props.messages, props.now)
       : null;
   const tone = TOPIC_TONE_COLORS[group.tone % TOPIC_TONE_COLORS.length];
   return (
@@ -318,10 +318,8 @@ export function ProjectTopicThreadList(props: {
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const projectShells = props.shells.filter((shell) => shell.environmentId === environmentId);
   const now = useThreadListNow(projectShells);
-  const { presetsByEnvironment: resolvedSnoozePresets } = useThreadListSnoozePresets(
-    listEnvironments.snoozePresetsByEnvironmentId,
-    now,
-  );
+  const { minute: snoozePresetMinute, presetsByEnvironment: resolvedSnoozePresets } =
+    useThreadListSnoozePresets(listEnvironments.snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(
     listEnvironments.providersByEnvironmentId,
   );
@@ -365,7 +363,6 @@ export function ProjectTopicThreadList(props: {
         items: rowItems,
         pendingTasks: [],
         snoozeLabelNow: now,
-        snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
         queuedThreadKeys,
       }).flatMap((item) =>
         item.type === "list-thread" ? [[item.item.thread.id as string, item]] : [],
@@ -458,12 +455,8 @@ export function ProjectTopicThreadList(props: {
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
-        snoozePresetMinute={item.snoozePresetMinute}
-        resolvedSnoozePresets={
-          item.snoozePresetMinute === undefined
-            ? undefined
-            : resolvedSnoozePresets.get(thread.environmentId)
-        }
+        snoozePresetMinute={snoozePresetMinute}
+        resolvedSnoozePresets={resolvedSnoozePresets.get(thread.environmentId)}
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
