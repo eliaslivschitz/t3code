@@ -31,6 +31,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadListRow } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
@@ -124,9 +125,9 @@ function TopicHeader(props: {
       {/* Sits in the column the thread rows draw their status icon in, so a topic is not a parent of its threads. */}
       <View className="mt-0.5 size-[17px] rounded-md" style={{ backgroundColor: `${tone}59` }} />
       <View className="min-w-0 flex-1 gap-1">
-        <View className="flex-row items-baseline gap-3">
+        <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <Text
-            className="min-w-0 flex-1 text-base font-t3-bold text-foreground"
+            className="min-w-0 grow basis-28 text-base font-t3-bold text-foreground"
             style={{ writingDirection: "auto" }}
           >
             {name}
@@ -205,9 +206,9 @@ function TopicFooter(props: {
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        className="flex-row items-center gap-2 px-5 py-3 active:opacity-70"
+        className="flex-row flex-wrap items-center gap-2 px-5 py-3 active:opacity-70"
       >
-        <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
+        <Text numberOfLines={1} className="min-w-0 grow basis-24 text-xs text-foreground-muted">
           {summary}
         </Text>
         <Text className="text-xs text-primary">
@@ -220,11 +221,11 @@ function TopicFooter(props: {
             <View className="gap-1">
               <Text className="text-xs font-t3-bold text-foreground-muted">{labels.scripts}</Text>
               {scripts.map((script) => (
-                <View key={script.id} className="flex-row items-baseline gap-2">
-                  <Text className="text-sm text-foreground">{script.name}</Text>
+                <View key={script.id} className="flex-row flex-wrap items-baseline gap-2">
+                  <Text className="max-w-full text-sm text-foreground">{script.name}</Text>
                   <Text
                     numberOfLines={1}
-                    className="min-w-0 flex-1 font-mono text-xs text-foreground-muted"
+                    className="min-w-0 grow basis-24 font-mono text-xs text-foreground-muted"
                   >
                     {script.command}
                   </Text>
@@ -306,6 +307,7 @@ export function ProjectTopicThreadList(props: {
   const { environmentId, labels, locale, showUsage, openKeys } = props;
   const groups = props.openOnly ? props.groups.filter((group) => group.open > 0) : props.groups;
   const messages = useMessages();
+  const paneWidth = useWorkspaceSettledContentWidth();
   const listRowLayout = useThreadRowLayout();
   const rowLayout = useMemo(() => wrappedTitleLayout(listRowLayout), [listRowLayout]);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -468,6 +470,7 @@ export function ProjectTopicThreadList(props: {
         environmentLabel={null}
         environmentMachine={listEnvironments.machineByEnvironmentId.get(thread.environmentId)}
         pane="screen"
+        fullSwipeWidth={paneWidth === null ? undefined : paneWidth - 20}
         onSelectThread={selectThread}
         onOpenThreadPullRequests={openThreadPullRequests}
         onNewThreadOnBranch={(shell) =>
@@ -533,7 +536,14 @@ export function ProjectTopicThreadList(props: {
           data={items}
           drawDistance={500}
           estimatedItemSize={64}
-          extraData={{ openKeys, showUsage, rowLayout, rowPermissionsByEnvironmentId, now }}
+          extraData={{
+            openKeys,
+            showUsage,
+            rowLayout,
+            rowPermissionsByEnvironmentId,
+            now,
+            paneWidth,
+          }}
           getItemType={(item) =>
             item.type === "list-thread" ? threadListRecycleType(item.item.variant) : item.type
           }

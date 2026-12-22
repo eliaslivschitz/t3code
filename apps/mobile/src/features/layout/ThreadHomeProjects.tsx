@@ -28,8 +28,8 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   const navigation = useNavigation();
   const { state } = useWorkspaceState();
   const { projects, groups, drilled, exit, enter } = useProjectPane();
-  const { density, collapseSearch } = useProjectDirectoryLayout();
-  const { setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
+  const { density, collapseSearch, projectHeader } = useProjectDirectoryLayout();
+  const { setPrimarySidebarVisible, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const [query, setQuery] = useState("");
@@ -70,8 +70,10 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
     }
   };
 
-  useHardwareBack(expandedSearch && drilled === undefined, () => {
-    closeSearch();
+  const maximized = sidebarToggleable && !panes.primarySidebarVisible;
+  useHardwareBack(exit === undefined && (expandedSearch || maximized), () => {
+    if (expandedSearch) closeSearch();
+    else revealPrimarySidebar();
     return true;
   });
 
@@ -97,7 +99,6 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
       drilled.representative);
 
   const select = (project: (typeof projects)[number]) => {
-    const restoreSidebar = searchHidSidebar;
     if (expandedSearch) {
       Keyboard.dismiss();
       setQuery("");
@@ -114,12 +115,10 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
         environmentId: project.environmentId,
         projectId: project.id,
       });
-      if (restoreSidebar) setPrimarySidebarVisible(true);
       return;
     }
     setPicked({ environmentId: project.environmentId, projectId: project.id });
     enter(group);
-    if (restoreSidebar) setPrimarySidebarVisible(true);
   };
 
   const hasQuery = query.trim().length > 0;
@@ -127,6 +126,11 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
 
   return (
     <View className="flex-1 bg-screen">
+      {drilled && exit && projectHeader === "rail" ? (
+        <View className="items-center pt-2">
+          <IconButton accessibilityLabel={gt`All projects`} icon="arrow.left" onPress={exit} />
+        </View>
+      ) : null}
       {/* Android puts this in the pane's bar; iOS draws no bar here. */}
       {Platform.OS === "ios" && drilled && exit ? (
         <Pressable

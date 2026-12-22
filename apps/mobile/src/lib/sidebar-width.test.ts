@@ -25,13 +25,10 @@ const landscapeFold = {
 };
 
 describe("sidebarPostureKey", () => {
-  it("separates orientation, variant and list, project or detail", () => {
+  it("separates orientation, variant and list or detail", () => {
     expect(sidebarPostureKey(portraitFold)).toBe("portrait-medium-detail");
     expect(sidebarPostureKey({ ...landscapeFold, detailOpen: false })).toBe(
       "landscape-expanded-list",
-    );
-    expect(sidebarPostureKey({ ...portraitFold, detailOpen: false, projectOpen: true })).toBe(
-      "portrait-medium-project",
     );
   });
 });
@@ -58,24 +55,18 @@ describe("resolveSidebarWidth", () => {
     expect(resolveSidebarWidth({ ...landscapeFold, width: 500 }, 240, 0.6)).toBe(240);
   });
 
-  it("allows dragging past half width beside a compact directory, while keeping strip room for an open project", () => {
-    const portraitDirectory = {
+  it("keeps the Home split from a wide project pane down to the icon rail", () => {
+    const home = {
       ...portraitFold,
       detailOpen: false,
       floating: false,
       compactContent: true,
     };
-    expect(sidebarWidthBounds(portraitDirectory)).toEqual({ min: 240, max: 585 });
-    expect(resolveSidebarWidth(portraitDirectory, 240, 0.85)).toBe(565);
-
-    const portraitProject = {
-      ...portraitFold,
-      detailOpen: false,
-      projectOpen: true,
-      floating: false,
-    };
-    expect(sidebarPostureKey(portraitProject)).toBe("portrait-medium-project");
-    expect(sidebarWidthBounds(portraitProject)).toEqual({ min: 240, max: 345 });
+    expect(sidebarPostureKey(home)).toBe("portrait-medium-list");
+    expect(sidebarWidthBounds(home)).toEqual({ min: 240, max: 585 });
+    for (const width of [240, 420, 585]) {
+      expect(resolveSidebarWidth(home, 240, sidebarWidthFraction(width, home.width))).toBe(width);
+    }
   });
 });
 

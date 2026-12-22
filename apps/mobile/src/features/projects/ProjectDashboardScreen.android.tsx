@@ -19,10 +19,15 @@ import { threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { useProjectWork } from "./useProjectWork";
+import { useProjectDirectoryLayout } from "./useProjectDirectoryLayout";
+import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { AppText } from "../../components/ui/AppText";
+import { IconButton } from "../../components/ui/IconButton";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -401,6 +406,9 @@ export function Dashboard({
   const locale = useLocale();
   const navigation = useNavigation();
   const [localSettingsOpen, setLocalSettingsOpen] = useState(false);
+  const { projectHeader } = useProjectDirectoryLayout();
+  const { togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
+  const rail = embedded && projectHeader === "rail";
   const embeddedSettingsOpen = useAtomValue(embeddedProjectSettingsOpenAtom);
   const setEmbeddedSettingsOpen = useAtomSet(embeddedProjectSettingsOpenAtom);
   const settingsOpen = embedded ? embeddedSettingsOpen : localSettingsOpen;
@@ -602,7 +610,45 @@ export function Dashboard({
       list
     );
   const pageView = embedded ? (
-    <View className="min-h-0 flex-1">{content}</View>
+    <>
+      {rail ? (
+        <View className="items-center gap-2 px-1 pt-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${gt`Maximize content`}, ${title}`}
+            onPress={togglePrimarySidebar}
+            className="w-full items-center gap-2 rounded-xl bg-subtle px-1 py-3 active:opacity-70"
+          >
+            <ProjectFavicon
+              environmentId={environmentId}
+              projectTitle={title}
+              workspaceRoot={project?.workspaceRoot}
+              faviconPath={project?.faviconPath}
+              projectIcon={project?.projectIcon}
+              size={30}
+            />
+            <AppText
+              numberOfLines={2}
+              className="text-center text-sm font-t3-bold text-foreground"
+              style={{ writingDirection: "auto" }}
+            >
+              {title}
+            </AppText>
+            <AppText numberOfLines={2} className="text-center text-xs text-foreground-muted">
+              {projectCountLabels(m).threads(presented.data.threads.length)}
+            </AppText>
+          </Pressable>
+          <IconButton accessibilityLabel={labels.newThread} icon="plus" onPress={newThread} />
+          <IconButton
+            accessibilityLabel={labels.projectSettings}
+            icon="gearshape"
+            onPress={() => setSettingsOpen(true)}
+          />
+        </View>
+      ) : null}
+      {/* Keep the task editor and the topic list mounted when the divider reaches the rail. */}
+      <View className={rail ? "hidden" : "min-h-0 flex-1"}>{content}</View>
+    </>
   ) : (
     <SettingsScreen
       title={title}
@@ -616,7 +662,7 @@ export function Dashboard({
     <>
       <MobileProjectVisitRecorder
         projectKey={projectKey}
-        seen={liveSettled ? presented.data.threads : null}
+        seen={liveSettled && !rail ? presented.data.threads : null}
       />
       {pageView}
       <ProjectSettingsSheet

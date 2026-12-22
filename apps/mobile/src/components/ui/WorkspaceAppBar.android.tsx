@@ -17,6 +17,7 @@ import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
+import { usePaneRole } from "./Pane";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
@@ -140,6 +141,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const { search, projects, filter } = props;
+  const projectsSlot = usePaneRole() === "sidebar" && !projects ? 0 : ACTION_SIZE;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
@@ -237,7 +239,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
                   <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
                 </Box>
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
+                <Box contentAlignment="center" modifiers={[size(projectsSlot, ACTION_SIZE)]}>
                   <Icon source={FOLDER_ICON} size={24} tint={projects ? tint : "transparent"} />
                 </Box>
                 <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
@@ -258,7 +260,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               onPress={search.onOpen}
               className="absolute"
               style={{
-                right: ACTION_END_INSET + 2 * ACTION_SIZE,
+                right: ACTION_END_INSET + ACTION_SIZE + projectsSlot,
                 top: (height - ACTION_SIZE) / 2,
                 width: ACTION_SIZE,
                 height: ACTION_SIZE,

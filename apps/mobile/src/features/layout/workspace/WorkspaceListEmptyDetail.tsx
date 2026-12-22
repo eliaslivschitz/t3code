@@ -24,8 +24,10 @@ export function WorkspaceListEmptyDetail(props: {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
   const { drilled, exit } = useProjectPane();
-  const { hideBarTitle } = useProjectDirectoryLayout();
+  const { hideBarTitle, projectHeader } = useProjectDirectoryLayout();
   const header = useEmbeddedProjectHeader();
+  const rail = drilled !== undefined && projectHeader === "rail";
+  const actions = drilled && !rail ? header?.actions : undefined;
   // A drilled project is a level of this pane, so Back climbs out of it before it leaves Home.
   useHardwareBack(exit !== undefined, () => {
     exit?.();
@@ -52,11 +54,15 @@ export function WorkspaceListEmptyDetail(props: {
       </Toolbar>
       <AppBar
         embedded
-        title={!drilled && hideBarTitle ? "" : (drilled?.title ?? gt`Projects`)}
-        subtitle={drilled ? header?.subtitle : undefined}
-        actions={drilled ? header?.actions : undefined}
+        title={hideBarTitle ? "" : (drilled?.title ?? gt`Projects`)}
+        subtitle={drilled && !rail ? header?.subtitle : undefined}
+        actions={
+          projectHeader === "menu"
+            ? actions?.map((action) => ({ ...action, overflowOnly: true }))
+            : actions
+        }
         titleContent={
-          drilled && exit ? (
+          drilled && exit && projectHeader === "breadcrumb" ? (
             <ProjectPaneBreadcrumb
               title={drilled.title}
               subtitle={header?.subtitle}
@@ -64,7 +70,7 @@ export function WorkspaceListEmptyDetail(props: {
             />
           ) : undefined
         }
-        onBack={exit}
+        onBack={rail ? undefined : exit}
       />
       <WorkspaceEmptyDetail
         onAddConnection={

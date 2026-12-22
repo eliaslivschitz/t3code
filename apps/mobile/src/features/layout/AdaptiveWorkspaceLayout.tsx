@@ -55,6 +55,7 @@ import {
   sidebarWidthFraction,
 } from "../../lib/sidebar-width";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
@@ -130,7 +131,6 @@ import {
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
-import { useProjectPane } from "./useProjectPane";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 export { Inspector } from "./WorkspaceInspector";
@@ -288,13 +288,13 @@ function AdaptiveWorkspaceLayoutContent(
     if (Platform.OS === "android" && pathname === "/") setPrimarySidebarPreferredVisible(true);
   }
   // The projects pane beside the thread list can take the whole width, as a thread can.
-  const sidebarHideable =
-    !primarySidebarPinned ||
-    (Platform.OS === "android" &&
-      baseLayout.usesSplitView &&
-      pathname === "/" &&
-      threadsTabSelected === true &&
-      !androidSettingsOpen);
+  const projectPaneOpen =
+    Platform.OS === "android" &&
+    baseLayout.usesSplitView &&
+    pathname === "/" &&
+    threadsTabSelected === true &&
+    !androidSettingsOpen;
+  const sidebarHideable = !primarySidebarPinned || projectPaneOpen;
   const showPrimarySidebar = !workspacePage && (!sidebarHideable || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =
@@ -310,7 +310,7 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  const { projects, groups, drilled } = useProjectPane();
+  const projects = useProjects();
   const alignedLayout = useMemo(
     () =>
       alignListPaneToHinge({
@@ -321,25 +321,20 @@ function AdaptiveWorkspaceLayoutContent(
       }),
     [baseLayout, hinge, navigationRailWidth, viewportWidth],
   );
-  const projectPaneOpen =
-    Platform.OS === "android" &&
-    alignedLayout.usesSplitView &&
-    pathname === "/" &&
-    threadsTabSelected === true &&
-    !androidSettingsOpen;
-  const projectDashboardOpen = projectPaneOpen && drilled !== undefined;
-  const compactDirectoryContent = projectPaneOpen && groups.length > 0 && drilled === undefined;
   // The user sizes the Android sidebar, except beside a hinge (the crease places it) and under a
   // workspace page (Settings lays its own list out at this width).
-  const sidebarPosture = {
-    width: viewportWidth - navigationRailWidth,
-    height,
-    variant: baseLayout.variant,
-    detailOpen: !primarySidebarPinned,
-    projectOpen: projectDashboardOpen,
-    floating: sidebarFloats,
-    compactContent: compactDirectoryContent,
-  };
+  const width = viewportWidth - navigationRailWidth;
+  const sidebarPosture = useMemo(
+    () => ({
+      width,
+      height,
+      variant: baseLayout.variant,
+      detailOpen: !primarySidebarPinned,
+      floating: sidebarFloats,
+      compactContent: projectPaneOpen,
+    }),
+    [width, height, baseLayout.variant, primarySidebarPinned, sidebarFloats, projectPaneOpen],
+  );
   const sidebarWidthKey = sidebarPostureKey(sidebarPosture);
   const sidebarBounds = sidebarWidthBounds(sidebarPosture);
   const sidebarResizable =
@@ -356,33 +351,13 @@ function AdaptiveWorkspaceLayoutContent(
         ? {
             ...alignedLayout,
             listPaneWidth: resolveSidebarWidth(
-              {
-                width: viewportWidth - navigationRailWidth,
-                height,
-                variant: baseLayout.variant,
-                detailOpen: !primarySidebarPinned,
-                projectOpen: projectDashboardOpen,
-                floating: sidebarFloats,
-                compactContent: compactDirectoryContent,
-              },
+              sidebarPosture,
               alignedLayout.listPaneWidth,
               savedSidebarFraction,
             ),
           }
         : alignedLayout,
-    [
-      alignedLayout,
-      baseLayout.variant,
-      compactDirectoryContent,
-      height,
-      navigationRailWidth,
-      primarySidebarPinned,
-      projectDashboardOpen,
-      savedSidebarFraction,
-      sidebarFloats,
-      sidebarResizable,
-      viewportWidth,
-    ],
+    [alignedLayout, sidebarPosture, savedSidebarFraction, sidebarResizable],
   );
   const savePreferences = useAtomCommand(saveMobilePreferences);
   // The strip's slot takes the new width in the commit, so the rendered width must land with it.
@@ -401,17 +376,12 @@ function AdaptiveWorkspaceLayoutContent(
               ? others
               : {
                   ...others,
-                  [sidebarWidthKey]: sidebarWidthFraction(
-                    nextWidth,
-                    viewportWidth - navigationRailWidth,
-                  ),
+                  [sidebarWidthKey]: sidebarWidthFraction(nextWidth, width),
                 },
         };
       },
     });
   };
-  // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
-  const width = viewportWidth - navigationRailWidth;
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
   const shouldRenderPrimarySidebar = layout.usesSplitView;
   const fileInspector = useMemo(

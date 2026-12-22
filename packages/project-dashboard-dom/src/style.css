@@ -1824,7 +1824,7 @@ button.pd-automation-row:active {
     min-height: 2rem;
   }
 }
-@media (max-width: 360px) {
+@container (max-width: 360px) {
   .t3-projects .pd-pulse-cell {
     padding-inline: 0.4rem;
   }
@@ -1835,5 +1835,43 @@ button.pd-automation-row:active {
 @container (max-width: 340px) {
   .pd-work-settled {
     display: none;
+  }
+  .pd-work-bar {
+    flex-wrap: wrap;
+  }
+  .pd-work-left {
+    flex: 1 1 auto;
+  }
+  .pd-work-left:empty {
+    display: none;
+  }
+  .pd-work-switch {
+    flex-wrap: wrap;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .t3-projects .pd-work-switch > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding-inline: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .pd-task-head,
+  .pd-task-row .pd-row-line,
+  .pd-task-abandon-actions {
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .pd-task-head > .pd-task-row,
+  .pd-task-row .pd-row-title {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 18rem) {
+  .pd-pulse-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pd-work-switch {
+    width: 100%;
   }
 }

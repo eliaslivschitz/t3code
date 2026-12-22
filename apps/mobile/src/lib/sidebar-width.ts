@@ -4,8 +4,8 @@ export const SIDEBAR_MIN_WIDTH = 240;
 // A floating sidebar leaves this much page visible to tap and dismiss it.
 const FLOATING_SIDEBAR_SCRIM = 72;
 const STRIP_CONTENT_MIN_WIDTH = 320;
-// The projects directory collapses to an icon rail beside the thread list.
-export const COMPACT_DIRECTORY_MIN_WIDTH = 80;
+// Both the directory and the selected project can collapse to a rail.
+const PROJECT_PANE_MIN_WIDTH = 80;
 // A floating portrait sidebar opens over more than half the window.
 const FLOATING_SIDEBAR_DEFAULT_FRACTION = 0.58;
 const SAVED_FRACTION_RANGE = { min: 0.05, max: 0.95 } as const;
@@ -17,12 +17,11 @@ export interface SidebarPosture {
   readonly variant: LayoutVariant;
   /** A page is open over the list, so the sidebar sits beside or over it. */
   readonly detailOpen: boolean;
-  readonly projectOpen?: boolean;
 }
 
 export function sidebarPostureKey(posture: SidebarPosture) {
   const orientation = posture.width > posture.height ? "landscape" : "portrait";
-  const surface = posture.detailOpen ? "detail" : posture.projectOpen ? "project" : "list";
+  const surface = posture.detailOpen ? "detail" : "list";
   return `${orientation}-${posture.variant}-${surface}`;
 }
 
@@ -34,7 +33,7 @@ export function sidebarWidthBounds(input: {
   const reserved = input.floating
     ? FLOATING_SIDEBAR_SCRIM
     : input.compactContent
-      ? COMPACT_DIRECTORY_MIN_WIDTH
+      ? PROJECT_PANE_MIN_WIDTH
       : STRIP_CONTENT_MIN_WIDTH;
   const max = Math.floor(input.width - reserved);
   return max < SIDEBAR_MIN_WIDTH ? null : { min: SIDEBAR_MIN_WIDTH, max };
