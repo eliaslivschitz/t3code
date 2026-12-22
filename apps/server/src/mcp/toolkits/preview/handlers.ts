@@ -34,7 +34,6 @@ import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import * as ApiAnything from "../../../preview/ApiAnything.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -287,20 +286,6 @@ const handlers = {
       );
       const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
       return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
-    }),
-  ),
-  preview_api_list: McpToolAccess.readsAsCaller(() =>
-    Effect.gen(function* () {
-      yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const api = yield* ApiAnything.ApiAnything;
-      return { operations: yield* api.list };
-    }),
-  ),
-  preview_api_call: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const api = yield* ApiAnything.ApiAnything;
-      return yield* api.call(input);
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;

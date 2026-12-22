@@ -33,6 +33,16 @@ export const BUILT_IN_BROWSER_PROFILES: ReadonlyArray<BrowserProfile> = [
   { id: INCOGNITO_BROWSER_PROFILE_ID, name: "Incognito", kind: "incognito" },
 ];
 
+/**
+ * The Chrome window T3 manages on a Windows host, holding the user's real sign-ins. Hosts list it
+ * themselves, and a tab runs there only when it names this profile, so tests and searches never do.
+ */
+export const MY_CHROME_BROWSER_PROFILE: BrowserProfile = {
+  id: "my-chrome",
+  name: "My Chrome",
+  kind: "persistent",
+};
+
 export function isBuiltInBrowserProfileId(id: string): boolean {
   return BUILT_IN_BROWSER_PROFILES.some((profile) => profile.id === id);
 }

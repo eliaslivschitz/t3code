@@ -18,6 +18,16 @@ Configure defaults in **Settings → Browser**:
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
 - **Links & search**: Configure **Open links in** and **Search engine**.
 
+## My Chrome (Windows)
+
+**My Chrome** is a separate Google Chrome window on the Windows computer that runs T3 Code, for pages that need your own accounts. It starts without any sign-ins.
+
+1. Open **Settings → Integrations → My Chrome** and choose **Open**.
+2. Sign in to the sites you need in that window. The sign-ins stay there.
+3. Ask an agent for something that needs one of those accounts, or open a tab with the **My Chrome** profile yourself. You can watch and control the tab from desktop, web, and mobile.
+
+Tests, previews, and public pages keep using the built-in browser. **Disconnect** stops agents from using the window and leaves your tabs open.
+
 ## Pick elements, annotate, and record
 
 - **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.

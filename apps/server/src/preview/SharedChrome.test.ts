@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext } from "playwright-core";
 
 import * as ServerConfig from "../config.ts";
 import * as SharedChrome from "./SharedChrome.ts";
@@ -51,6 +51,7 @@ function makeFakeBrowser(
   const context = {
     pages: () => [userTab],
     newPage: async () => makePage(`agent-tab-${++nextAgent}`),
+    on: () => {},
     close: async () => {
       contextCloseCalls += 1;
     },
@@ -231,9 +232,6 @@ it.effect("closes only the opened agent page handle returned by openAgentPage", 
     yield* Effect.promise(() => page1.close());
     expect((yield* shared.status).activeAgentTabs).toBe(1);
     expect(fake.userTab.isClosed()).toBe(false);
-    // Avoid unused type import lint warning.
-    const _typed: Page = page2.page;
-    expect(_typed).toBeDefined();
   }).pipe(
     Effect.provide(
       makeTestLayer({
@@ -246,12 +244,12 @@ it.effect("closes only the opened agent page handle returned by openAgentPage", 
   );
 });
 
-it.effect("auto-connects on ensureAgentPage and respects manual disconnect kill-switch", () => {
+it.effect("auto-connects on openAgentPage and respects manual disconnect kill-switch", () => {
   const fake = makeFakeBrowser();
   let connectCalls = 0;
   return Effect.gen(function* () {
     const shared = yield* SharedChrome.SharedChrome;
-    const first = yield* shared.ensureAgentPage;
+    const first = yield* shared.openAgentPage;
     expect(connectCalls).toBe(1);
     expect((yield* shared.status).state).toBe("connected");
     expect((yield* shared.status).manuallyDisconnected).toBe(false);
@@ -260,12 +258,12 @@ it.effect("auto-connects on ensureAgentPage and respects manual disconnect kill-
     const afterDisconnect = yield* shared.disconnect;
     expect(afterDisconnect.manuallyDisconnected).toBe(true);
 
-    const blocked = yield* Effect.exit(shared.ensureAgentPage);
+    const blocked = yield* Effect.exit(shared.openAgentPage);
     expect(blocked._tag).toBe("Failure");
     expect(connectCalls).toBe(1);
 
     yield* shared.connect;
-    const second = yield* shared.ensureAgentPage;
+    const second = yield* shared.openAgentPage;
     expect(connectCalls).toBe(2);
     yield* Effect.promise(() => second.close());
   }).pipe(
@@ -278,7 +276,6 @@ it.effect("auto-connects on ensureAgentPage and respects manual disconnect kill-
           connectCalls += 1;
           return fake.browser;
         },
-        isDefaultOnHost: () => true,
       }),
     ),
   );

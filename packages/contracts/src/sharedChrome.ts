@@ -33,19 +33,19 @@ export class SharedChromeError extends Schema.TaggedError<SharedChromeError>()(
   override get message(): string {
     switch (this.reason) {
       case "chrome-not-found":
-        return "Google Chrome was not found on this host.";
+        return "My Chrome needs Google Chrome on a Windows host, and this host has none. Tell the user; no other browser has their sign-ins.";
       case "launch-failed":
         return "T3 could not launch the managed Chrome profile.";
       case "connect-failed":
-        return "T3 could not connect to the managed Chrome browser.";
+        return "T3 could not connect to My Chrome. Ask the user to close that Chrome window and try again; no other browser has their sign-ins.";
       case "invalid-origin":
         return "Enter a valid http(s) origin without a path, query, or credentials.";
       case "origin-not-approved":
         return "This origin is not approved for cookie access.";
       case "disconnected":
-        return "Shared Chrome is not connected.";
+        return "My Chrome is not connected.";
       case "manually-disconnected":
-        return "Shared Chrome was disconnected manually. Reconnect it in Settings to use your signed-in browser, or use the incognito profile for isolated browsing.";
+        return "The user disconnected My Chrome. Ask them to reconnect it in Settings → Integrations; no other browser has their sign-ins.";
     }
   }
 }
@@ -54,7 +54,6 @@ export const SharedChromeStatus = Schema.Struct({
   state: SharedChromeConnectionState,
   profileName: Schema.String,
   chromeAvailable: Schema.Boolean,
-  defaultOnHost: Schema.Boolean,
   manuallyDisconnected: Schema.Boolean,
   approvedOrigins: Schema.Array(Schema.String),
   activeAgentTabs: Schema.Int,

@@ -118,7 +118,8 @@ export function createPreviewEnvironmentAtoms<R, E>(
       label: "environment-data:shared-chrome:status",
       tag: WS_METHODS.sharedChromeStatus,
       idleTtlMs: 0,
-      staleTimeMs: 30_000,
+      // Agents and the Chrome window itself change this without telling clients.
+      refreshIntervalMs: 5_000,
     }),
     sharedChromeConnect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:shared-chrome:connect",

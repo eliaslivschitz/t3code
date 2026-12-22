@@ -12,6 +12,7 @@ import {
   findBrowserProfile,
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
+  MY_CHROME_BROWSER_PROFILE,
   resolveBrowserProfiles,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
@@ -916,7 +917,8 @@ const make = Effect.gen(function* () {
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
-    const intercept = !tab.desktop || tab.agentOperating || tab.control.controller !== null;
+    const intercept =
+      !(tab.desktop || tab.sharedChrome) || tab.agentOperating || tab.control.controller !== null;
     if (intercept === tab.fileChooserIntercepted) return;
     tab.fileChooserIntercepted = intercept;
     if (intercept) tab.page.on("filechooser", tab.onFileChooser);
@@ -1176,7 +1178,7 @@ const make = Effect.gen(function* () {
 
   const layoutSize = async (tab: ServerTab) => {
     // A dialog blocks page script; its close measures again.
-    if (tab.desktop) {
+    if (tab.desktop || tab.sharedChrome) {
       return tab.dialog
         ? tab.desktopViewport
         : ((await measureDesktopViewport(tab)) ?? tab.desktopViewport);
@@ -1246,6 +1248,19 @@ const make = Effect.gen(function* () {
       return;
     }
     if (tab.sharedChrome) {
+      // Through this session, unlike Playwright's, the size can be cleared again, so the user's
+      // window goes back to normal once nobody watches the stream.
+      const watched = fixedViewportSize(setting) ?? latest;
+      await (watched
+        ? tab.cdp.send("Emulation.setDeviceMetricsOverride", {
+            width: watched.width,
+            height: watched.height,
+            deviceScaleFactor: 0,
+            mobile: false,
+          })
+        : tab.cdp.send("Emulation.clearDeviceMetricsOverride"));
+      tab.desktopViewportStale = true;
+      tab.desktopViewportChanges += 1;
       await broadcastViewport(tab);
       return;
     }
@@ -1347,10 +1362,8 @@ const make = Effect.gen(function* () {
     void tab.control.close().catch(constVoid);
     if (tab.desktop) void tab.desktop.close().catch(constVoid);
     else if (tab.sharedChrome) {
-      // Kill-switch disconnects without closing user tabs; explicit close closes only this agent tab.
-      if (options?.closePage !== false && closeSession) {
-        void tab.sharedChrome.close().catch(constVoid);
-      }
+      // Disconnecting leaves the tab open in the user's window; closing it in T3 closes it there.
+      if (options?.closePage !== false) void tab.sharedChrome.close().catch(constVoid);
     } else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
@@ -1436,13 +1449,9 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
-    const wantsDisposableBuiltIn = snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID;
-    const shouldUseSharedChrome =
-      adopted === undefined &&
-      !wantsDisposableBuiltIn &&
-      (sharedChrome.isDefaultHost() || sharedChrome.isConnected());
+    const inMyChrome = snapshot.profileId === MY_CHROME_BROWSER_PROFILE.id;
     const desktop =
-      adopted === undefined && !shouldUseSharedChrome && (await desktopRenders(snapshot))
+      adopted === undefined && !inMyChrome && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
@@ -1456,10 +1465,16 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore),
       );
     }
-    // On Windows (default host) or when already connected, user tabs never fall back to Electron/headless.
-    const sharedAgent = shouldUseSharedChrome
-      ? await runPromise(sharedChrome.ensureAgentPage)
-      : null;
+    // No fallback: any other browser would open the page without the user's sign-ins.
+    const sharedAgent = !inMyChrome
+      ? null
+      : adopted
+        ? {
+            page: adopted.page,
+            context: adopted.page.context(),
+            close: () => adopted.page.close(),
+          }
+        : await runPromise(sharedChrome.openAgentPage);
     if (sharedAgent) opened.push(sharedAgent.close);
     const isolatedContext =
       adopted === undefined &&
@@ -1515,8 +1530,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       sharedChrome: sharedAgent === null ? null : { close: sharedAgent.close },
       desktopMissed:
-        adopted?.desktopMissed ??
-        (!shouldUseSharedChrome && desktopChannel.available && desktop === null),
+        adopted?.desktopMissed ?? (!inMyChrome && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -1574,8 +1588,10 @@ const make = Effect.gen(function* () {
     if (!isExternal) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
+    // Keeps a tab streaming while another tab or window covers it, without touching the user's tabs.
+    if (sharedAgent) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await applyRendering(tab, snapshot);
-    if (desktop) {
+    if (desktop || sharedAgent) {
       // The desktop resizes and zooms its webview itself; viewers map input with the new size.
       const remeasure = () => {
         tab.desktopViewportStale = true;
@@ -1676,10 +1692,11 @@ const make = Effect.gen(function* () {
       }
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
-      if (!desktop) void recordFrameCopies(tab, frame);
+      if (!isExternal) void recordFrameCopies(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    if (adopted && !isExternal)
+      for (const frame of page.frames()) void recordFrameCopies(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
@@ -2204,6 +2221,8 @@ const make = Effect.gen(function* () {
     return [...tabs.values()].filter(
       (tab) =>
         tab.control.agentId !== null &&
+        // The user can be working in this tab in their own window, where T3 cannot see it.
+        tab.sharedChrome === null &&
         !reclaimingTabs.has(tab) &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
@@ -2429,8 +2448,13 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const openableProfiles = () => [
+    ...(reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES),
+    ...(sharedChrome.isAvailable() ? [MY_CHROME_BROWSER_PROFILE] : []),
+  ];
+
   const profileStatus = () => {
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = openableProfiles();
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
@@ -2443,7 +2467,7 @@ const make = Effect.gen(function* () {
 
   const resolveOpenProfile = (requested: string | undefined): string | undefined => {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+    const profiles = openableProfiles();
     const wanted = requested.toLowerCase();
     const match =
       findBrowserProfile(profiles, requested) ??
@@ -2519,7 +2543,7 @@ const make = Effect.gen(function* () {
     const statusUrl = statusUrlOf(tab, loadError);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
-      tab.desktop
+      tab.desktop || tab.sharedChrome
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
         : tab.page.viewportSize(),
       statusUrl === null || tab.dialog
@@ -2646,7 +2670,7 @@ const make = Effect.gen(function* () {
 
   // Pointer positions are page CSS pixels, so zoom shrinks the width they scale against.
   const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) => {
-    if (tab.desktop) {
+    if (tab.desktop || tab.sharedChrome) {
       return tab.desktopViewportMeasuredChanges === tab.desktopViewportChanges
         ? tab.desktopViewport?.width
         : undefined;
@@ -2659,7 +2683,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab,
     capture: () => Promise<string | undefined>,
   ) => {
-    if (tab.desktop) await layoutSize(tab);
+    if (tab.desktop || tab.sharedChrome) await layoutSize(tab);
     const width = recordingCssWidth(tab);
     if (width === undefined) return;
     const changes = tab.desktopViewportChanges;
@@ -3110,12 +3134,20 @@ const make = Effect.gen(function* () {
           });
         }
         // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
+        const requestedProfile = resolveOpenProfile(open.profileId);
+        // Reusing a tab across this line would show a sign-in page, or the user's accounts, unasked.
+        const crossesMyChrome =
+          open.profileId !== undefined &&
+          found !== undefined &&
+          (requestedProfile === MY_CHROME_BROWSER_PROFILE.id) !== (found.sharedChrome !== null);
         const existing =
-          found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
+          found &&
+          (request.tabIdExplicit ||
+            (found.control.agentId === request.agentSessionId && !crossesMyChrome))
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing ? undefined : requestedProfile;
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3338,7 +3370,9 @@ const make = Effect.gen(function* () {
           return {
             tabId: tab.tabId,
             setting,
-            viewport: tab.page.viewportSize() ?? UNATTACHED_FILL_VIEWPORT,
+            viewport:
+              (tab.sharedChrome ? await layoutSize(tab) : tab.page.viewportSize()) ??
+              UNATTACHED_FILL_VIEWPORT,
           };
         }
         const changed =
@@ -3407,7 +3441,7 @@ const make = Effect.gen(function* () {
         const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
         const rendering = {
           ...tab,
-          renderScale: tab.desktop ? "display" : RENDER_SCALE,
+          renderScale: tab.desktop || tab.sharedChrome ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>
@@ -3534,8 +3568,10 @@ const make = Effect.gen(function* () {
             if (!viewportSettingsEqual(setting, applied)) await applySetting(tab, setting);
             await applyRendering(tab, event.snapshot);
             const request = event.request;
-            if (request?.clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
-            if (request?.clear === "cache") await tab.cdp.send("Network.clearBrowserCache");
+            // In My Chrome this would sign the user out of every site, so no client offers it.
+            const clear = tab.sharedChrome ? undefined : request?.clear;
+            if (clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
+            if (clear === "cache") await tab.cdp.send("Network.clearBrowserCache");
             if (request?.hardReload) {
               tab.pendingInitialRequestUrl = null;
               await leaveBusyPage(tab, tab.cdp);
@@ -3702,7 +3738,9 @@ const make = Effect.gen(function* () {
         }
         const command = editingCommand(key, modifiers);
         const copying =
-          !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
+          !tab.desktop &&
+          !tab.sharedChrome &&
+          (command?.commands[0] === "copy" || command?.commands[0] === "cut");
 
         // Copy keys get disjoint millisecond windows so each frame's copy belongs to one key.
         if (copying)
@@ -3747,6 +3785,7 @@ const make = Effect.gen(function* () {
           offerViewerSize(tab, { width, height });
           return;
         }
+        if (tab.sharedChrome) return applySetting(tab, tab.setting);
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
@@ -4054,7 +4093,8 @@ const make = Effect.gen(function* () {
             viewer.requestedSize = null;
           });
           tab.viewers.delete(viewer);
-          if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+          if ((tab.desktop || tab.sharedChrome) && !tab.closing)
+            await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();
         }),
@@ -4210,7 +4250,8 @@ const make = Effect.gen(function* () {
                 await releaseViewerInput(viewer, session);
                 viewer.requestedSize = null;
                 // The released viewer's size no longer applies to a hidden desktop tab.
-                if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+                if ((tab.desktop || tab.sharedChrome) && !tab.closing)
+                  await applySetting(tab, tab.setting);
               });
               broadcastControl(tab);
               await releasing;
@@ -4321,7 +4362,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach(() =>
       Effect.sync(() => {
         for (const tab of tabs.values()) {
-          if (tab.sharedChrome) dropTab(tab, false, false, { closePage: false });
+          if (tab.sharedChrome) dropTab(tab, true, false, { closePage: false });
         }
       }),
     ),

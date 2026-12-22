@@ -1,17 +1,21 @@
-import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthPreviewOperateScope,
   type EnvironmentId,
   type SharedChromeStatus,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { previewEnvironment } from "../../../state/preview";
+import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsSection } from "./SettingsSection";
@@ -30,145 +34,64 @@ function statusText(gt: ReturnType<typeof useGT>, status: SharedChromeStatus | n
   }
 }
 
+function statusDescription(
+  gt: ReturnType<typeof useGT>,
+  status: SharedChromeStatus | null,
+): string {
+  if (status?.state === "error")
+    return gt`Could not connect. Close the My Chrome window on the computer, then open it again.`;
+  if (status?.manuallyDisconnected)
+    return gt`Agents cannot use this window until you open it again. Your tabs stay open.`;
+  return gt`A separate Chrome window on this computer for sites that need your accounts. Agents use it only when a page needs your sign-ins.`;
+}
+
 export function SharedChromeSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
-  const [originDraft, setOriginDraft] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const connect = useAtomCommand(previewEnvironment.sharedChromeConnect);
-  const disconnect = useAtomCommand(previewEnvironment.sharedChromeDisconnect);
-  const approveOrigin = useAtomCommand(previewEnvironment.sharedChromeApproveOrigin);
-  const revokeOrigin = useAtomCommand(previewEnvironment.sharedChromeRevokeOrigin);
-  const resolveApproval = useAtomCommand(previewEnvironment.sharedChromeResolveApproval);
-
-  const statusResult = useAtomValue(
+  const connect = useAtomCommand(previewEnvironment.sharedChromeConnect, { reportFailure: false });
+  const disconnect = useAtomCommand(previewEnvironment.sharedChromeDisconnect, {
+    reportFailure: false,
+  });
+  const query = useEnvironmentQuery(
     previewEnvironment.sharedChromeStatus({ environmentId, input: {} }),
   );
-  const approvalsResult = useAtomValue(
-    previewEnvironment.sharedChromePendingApprovals({ environmentId, input: {} }),
-  );
-  const status = AsyncResult.isSuccess(statusResult) ? statusResult.value : null;
-  const pendingApprovals = AsyncResult.isSuccess(approvalsResult) ? approvalsResult.value : [];
+  const status = query.data;
+  // Only Windows hosts with Chrome have this window.
+  if (status && !status.chromeAvailable) return null;
   const connected = status?.state === "connected";
-  const connecting = status?.state === "connecting";
 
-  const runAction = async (work: () => Promise<unknown>) => {
+  const toggle = async () => {
     setBusy(true);
-    try {
-      await work();
-    } finally {
-      setBusy(false);
-    }
+    const result = await (connected ? disconnect : connect)({ environmentId, input: {} });
+    setBusy(false);
+    query.refresh();
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    Dialog.alert(
+      connected ? gt`Could not disconnect My Chrome` : gt`Could not open My Chrome`,
+      error instanceof Error ? error.message : undefined,
+    );
   };
 
   return (
-    <SettingsSection title={gt`Shared Chrome`}>
-      <View className="gap-3 px-4 py-3">
-        <View className="flex-row items-center justify-between gap-3">
-          <View className="flex-1 gap-0.5">
-            <AppText textRole="body" className="text-foreground">
-              {statusText(gt, status)}
-            </AppText>
-            <AppText textRole="caption" className="text-foreground-muted">
-              {status?.manuallyDisconnected
-                ? gt`Manually disconnected. Reconnect to use your signed-in browser; incognito stays isolated.`
-                : status?.defaultOnHost
-                  ? gt`Default browser on this host. Incognito uses T3's built-in isolated browser.`
-                  : gt`Disconnecting never closes your Chrome window or tabs.`}
-            </AppText>
-          </View>
-          <Button
-            size="compact"
-            tone={connected ? "danger" : "secondary"}
-            label={connected ? gt`Disconnect` : gt`Connect`}
-            disabled={!canOperate || busy || connecting}
-            onPress={() =>
-              void runAction(() =>
-                connected
-                  ? disconnect({ environmentId, input: {} })
-                  : connect({ environmentId, input: {} }),
-              )
-            }
-          />
+    <SettingsSection title={gt`My Chrome`}>
+      <View className="flex-row items-center justify-between gap-3 px-4 py-3">
+        <View className="flex-1 gap-0.5">
+          <AppText textRole="body" className="text-foreground">
+            {statusText(gt, status)}
+          </AppText>
+          <AppText textRole="caption" className="text-foreground-muted">
+            {statusDescription(gt, status)}
+          </AppText>
         </View>
-        <View className="flex-row items-center gap-2">
-          <TextInput
-            value={originDraft}
-            onChangeText={setOriginDraft}
-            placeholder="https://example.com"
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={canOperate && !busy}
-            className="flex-1 rounded-xl bg-subtle px-3 py-2 text-foreground"
-          />
-          <Button
-            size="compact"
-            label={gt`Approve`}
-            disabled={!canOperate || busy || originDraft.trim().length === 0}
-            onPress={() => {
-              const trimmed = originDraft.trim();
-              if (!trimmed) return;
-              void runAction(async () => {
-                await approveOrigin({ environmentId, input: { origin: trimmed } });
-                setOriginDraft("");
-              });
-            }}
-          />
-        </View>
-        {status?.approvedOrigins.map((origin) => (
-          <View key={origin} className="flex-row items-center justify-between gap-2">
-            <AppText textRole="caption" className="flex-1 text-foreground-muted" numberOfLines={1}>
-              {origin}
-            </AppText>
-            <Button
-              size="compact"
-              tone="text"
-              label={gt`Remove`}
-              disabled={!canOperate || busy}
-              onPress={() =>
-                void runAction(() => revokeOrigin({ environmentId, input: { origin } }))
-              }
-            />
-          </View>
-        ))}
-        {pendingApprovals.map((approval) => (
-          <View key={approval.fingerprint} className="gap-1.5 rounded-xl bg-subtle px-3 py-2">
-            <AppText textRole="caption" className="text-foreground" numberOfLines={2}>
-              {approval.preview.method} {approval.preview.url}
-            </AppText>
-            <View className="flex-row gap-2">
-              <Button
-                size="compact"
-                tone="secondary"
-                label={gt`Approve`}
-                disabled={!canOperate || busy}
-                onPress={() =>
-                  void runAction(() =>
-                    resolveApproval({
-                      environmentId,
-                      input: { fingerprint: approval.fingerprint, approve: true },
-                    }),
-                  )
-                }
-              />
-              <Button
-                size="compact"
-                tone="text"
-                label={gt`Deny`}
-                disabled={!canOperate || busy}
-                onPress={() =>
-                  void runAction(() =>
-                    resolveApproval({
-                      environmentId,
-                      input: { fingerprint: approval.fingerprint, approve: false },
-                    }),
-                  )
-                }
-              />
-            </View>
-          </View>
-        ))}
+        <Button
+          size="compact"
+          tone={connected ? "danger" : "secondary"}
+          label={connected ? gt`Disconnect` : gt`Open`}
+          disabled={!canOperate || busy || status === null}
+          onPress={() => void toggle()}
+        />
       </View>
     </SettingsSection>
   );

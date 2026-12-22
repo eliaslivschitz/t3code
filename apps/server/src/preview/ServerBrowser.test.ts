@@ -497,8 +497,6 @@ const dependencies = Layer.mergeAll(
           }
           throw new Error("unexpected SharedChrome connect in default ServerBrowser tests");
         },
-        isDefaultOnHost: (platform) =>
-          sharedChromeRuntimeOverride?.isDefaultOnHost?.(platform) ?? false,
       }),
     ),
   ),
@@ -4161,11 +4159,13 @@ it.live(
 );
 
 it.effect(
-  "on a default SharedChrome host, default tabs skip desktop with no fallback while incognito stays isolated",
+  "only a tab that names My Chrome opens there, and it never falls back to another browser",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const sharedContext = makeContext(undefined, "about:blank");
+        const sharedContext = Object.assign(makeContext(undefined, "about:blank"), {
+          on: () => {},
+        });
         let connectCalls = 0;
         sharedChromeRuntimeOverride = {
           findExecutable: () => "C:\\chrome.exe",
@@ -4183,52 +4183,47 @@ it.effect(
               on: () => {},
             };
           },
-          isDefaultOnHost: () => true,
         };
 
-        const browser = yield* ServerBrowser.ServerBrowser;
+        yield* ServerBrowser.ServerBrowser;
         const broker = yield* Broker.PreviewAutomationBroker;
         const shared = yield* SharedChrome.SharedChrome;
         yield* Effect.yieldNow;
 
-        // Default tab skips desktop even when available and auto-connects SharedChrome.
-        desktopRendersNext = true;
-        const defaultTab = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "open",
-          input: { reuseExistingTab: false, show: false },
-        });
-        expect(connectCalls).toBe(1);
-        expect(desktopConnections).toHaveLength(0);
-        expect(contextRequests).toHaveLength(0);
-        expect(defaultTab.profileWarning).toBeUndefined();
-        // Reset test flag that SharedChrome never consumed.
-        desktopRendersNext = false;
-
-        // Incognito stays isolated in T3's built-in browser without touching SharedChrome.
-        const incognitoTab = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "open",
-          input: { reuseExistingTab: false, show: false, profileId: "incognito" },
-        });
-        expect(incognitoTab.tabId).toBeDefined();
-        expect(connectCalls).toBe(1);
-        expect(contextRequests).toEqual([{ profileId: "incognito", isolated: true }]);
-
-        // Manual disconnect blocks default tabs with no fallback to desktop or built-in headless.
-        yield* shared.disconnect;
-        desktopRendersNext = true;
-        const failed = yield* broker
-          .invoke<PreviewAutomationStatus>({
+        const open = (input: Record<string, unknown>) =>
+          broker.invoke<PreviewAutomationStatus>({
             scope,
             operation: "open",
-            input: { reuseExistingTab: false, show: false },
-          })
-          .pipe(Effect.flip);
+            input: { show: false, ...input },
+          });
+
+        const testTab = yield* open({});
+        expect(connectCalls).toBe(0);
+        expect(contextRequests).toHaveLength(1);
+        expect(testTab.profiles?.map((profile) => profile.id)).toContain("my-chrome");
+
+        // The agent's current tab has none of the user's sign-ins, so it is not reused.
+        desktopRendersNext = true;
+        const signedInTab = yield* open({ profileId: "My Chrome" });
+        expect(signedInTab.tabId).not.toBe(testTab.tabId);
+        expect(connectCalls).toBe(1);
         expect(desktopConnections).toHaveLength(0);
         expect(contextRequests).toHaveLength(1);
-        expect(JSON.stringify(failed)).toMatch(/disconnected manually/i);
-        expect(browser).toBeDefined();
+        const { sessions } = yield* (yield* Manager.PreviewManager).list({
+          threadId: scope.thread.threadId,
+        });
+        expect(sessions.find((session) => session.tabId === signedInTab.tabId)?.headless).toBe(
+          true,
+        );
+
+        yield* shared.disconnect;
+        const failed = yield* open({ profileId: "my-chrome", reuseExistingTab: false }).pipe(
+          Effect.flip,
+        );
+        expect(desktopConnections).toHaveLength(0);
+        expect(contextRequests).toHaveLength(1);
+        expect(JSON.stringify(failed)).toMatch(/disconnected My Chrome/);
+        desktopRendersNext = false;
       }),
     ).pipe(Effect.provide(layer)),
 );

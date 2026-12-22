@@ -16,6 +16,7 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
+  MY_CHROME_BROWSER_PROFILE,
   FILL_PREVIEW_VIEWPORT,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
@@ -287,7 +288,10 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
+  const inMyChrome = activeProfileId === MY_CHROME_BROWSER_PROFILE.id;
+  const activeProfileName = inMyChrome
+    ? MY_CHROME_BROWSER_PROFILE.name
+    : previewProfileName(browserDefaults.profiles, activeProfileId, messages);
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
@@ -546,8 +550,14 @@ export function PreviewView({
         zoomIn: handleZoomIn,
         zoomOut: handleZoomOut,
         resetZoom: handleResetZoom,
-        clearCookies: () => void adjustServerTab({ clear: "cookies" }),
-        clearCache: () => void adjustServerTab({ clear: "cache" }),
+        ...(inMyChrome
+          ? {}
+          : {
+              clearSiteData: {
+                cookies: () => void adjustServerTab({ clear: "cookies" }),
+                cache: () => void adjustServerTab({ clear: "cache" }),
+              },
+            }),
         ...(nativeServerTab && previewBridge
           ? {
               openDevTools: desktopCall(previewBridge.openDevTools),
@@ -566,14 +576,16 @@ export function PreviewView({
           zoomIn: handleZoomIn,
           zoomOut: handleZoomOut,
           resetZoom: handleResetZoom,
-          clearCookies: () =>
-            void previewBridge
-              ?.clearCookies(threadRef.environmentId, activeProfileId)
-              .catch(() => undefined),
-          clearCache: () =>
-            void previewBridge
-              ?.clearCache(threadRef.environmentId, activeProfileId)
-              .catch(() => undefined),
+          clearSiteData: {
+            cookies: () =>
+              void previewBridge
+                ?.clearCookies(threadRef.environmentId, activeProfileId)
+                .catch(() => undefined),
+            cache: () =>
+              void previewBridge
+                ?.clearCache(threadRef.environmentId, activeProfileId)
+                .catch(() => undefined),
+          },
           openDevTools: desktopCall(previewBridge.openDevTools),
           toggleNativePictureInPicture: () => handleNativePictureInPicture(),
           ...(canFindInPage ? { find: handleFind } : {}),

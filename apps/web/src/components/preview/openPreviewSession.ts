@@ -1,12 +1,13 @@
-import type {
-  EnvironmentId,
-  PreviewAppearancePreference,
-  PreviewOpenInput,
-  PreviewRuntime,
-  PreviewSessionSnapshot,
-  PreviewViewportSetting,
-  PreviewZoomFactor,
-  ScopedThreadRef,
+import {
+  MY_CHROME_BROWSER_PROFILE,
+  type EnvironmentId,
+  type PreviewAppearancePreference,
+  type PreviewOpenInput,
+  type PreviewRuntime,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+  type PreviewZoomFactor,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
@@ -41,7 +42,11 @@ export async function openPreviewSession<E>(
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
-  const runtime = input.runtime ?? previewRuntimeFor(input.threadRef.environmentId);
+  // My Chrome runs on the environment's host, so this desktop cannot draw it for a remote one.
+  const runtime =
+    input.profileId === MY_CHROME_BROWSER_PROFILE.id
+      ? "server"
+      : (input.runtime ?? previewRuntimeFor(input.threadRef.environmentId));
   const result = await input.openPreview({
     environmentId: input.threadRef.environmentId,
     input: {

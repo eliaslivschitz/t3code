@@ -89,39 +89,21 @@ export interface SharedChromeRuntime {
   readonly spawnChrome: (executable: string, profileDir: string) => void;
   readonly readDevToolsEndpoint: (profileDir: string) => Promise<string | null>;
   readonly connectOverCDP: (wsEndpoint: string) => Promise<SharedChromeBrowserLike>;
-  readonly isDefaultOnHost?: (platform: NodeJS.Platform) => boolean;
 }
 
-const chromeCandidates = (
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-): ReadonlyArray<string> => {
-  const override = env.T3CODE_SHARED_CHROME_EXECUTABLE?.trim();
-  const list: Array<string> = override ? [override] : [];
-  if (platform === "win32") {
-    const programFiles = env.ProgramFiles ?? "C:\\Program Files";
-    const programFilesX86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
-    const localAppData = env.LOCALAPPDATA;
-    list.push(
-      NodePath.join(programFiles, "Google", "Chrome", "Application", "chrome.exe"),
-      NodePath.join(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"),
-    );
-    if (localAppData) {
-      list.push(NodePath.join(localAppData, "Google", "Chrome", "Application", "chrome.exe"));
-    }
-  } else if (platform === "darwin") {
-    list.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-  } else {
-    list.push("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser");
-  }
-  return list;
-};
-
 const defaultFindExecutable = (platform: NodeJS.Platform) => {
-  for (const candidate of chromeCandidates(platform, process.env)) {
-    if (NodeFS.existsSync(candidate)) return candidate;
-  }
-  return null;
+  if (platform !== "win32") return null;
+  const { env } = process;
+  const roots = [
+    env.ProgramFiles ?? "C:\\Program Files",
+    env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)",
+    ...(env.LOCALAPPDATA ? [env.LOCALAPPDATA] : []),
+  ];
+  return (
+    roots
+      .map((root) => NodePath.join(root, "Google", "Chrome", "Application", "chrome.exe"))
+      .find((candidate) => NodeFS.existsSync(candidate)) ?? null
+  );
 };
 
 const defaultReadDevToolsEndpoint = async (profileDir: string) => {
@@ -148,11 +130,15 @@ const defaultSpawnChrome = (executable: string, profileDir: string) => {
       `--user-data-dir=${profileDir}`,
       "--no-first-run",
       "--no-default-browser-check",
+      // Port 0 makes Chrome report navigator.webdriver, and sites then refuse the user's sign-in.
+      "--disable-blink-features=AutomationControlled",
       "about:blank",
     ],
-    { stdio: "ignore" },
+    // Windows ends a child that is not detached with the server, closing the user's window.
+    { stdio: "ignore", detached: true },
   );
-  // Let the managed Chrome window survive CDP disconnects and server restarts.
+  // An unhandled spawn error would crash the server; connect already reports the missing endpoint.
+  child.on("error", constVoid);
   child.unref();
 };
 
@@ -164,9 +150,10 @@ const defaultRuntime: SharedChromeRuntime = {
     const { chromium } = loadPlaywright();
     return (await chromium.connectOverCDP(wsEndpoint, {
       timeout: CDP_CONNECT_TIMEOUT_MS,
+      // The defaults apply to every tab: they move the user's own downloads to a temp folder.
+      noDefaults: true,
     })) as unknown as SharedChromeBrowserLike;
   },
-  isDefaultOnHost: (platform) => platform === "win32",
 };
 
 export const SharedChromeRuntimeProvider = Context.Reference<SharedChromeRuntime>(
@@ -211,11 +198,11 @@ export class SharedChrome extends Context.Service<
     readonly connect: Effect.Effect<SharedChromeStatus, SharedChromeError>;
     /** Kill-switch: disconnects CDP without closing the user's Chrome window or tabs. */
     readonly disconnect: Effect.Effect<SharedChromeStatus>;
-    readonly isConnected: () => boolean;
-    readonly isDefaultHost: () => boolean;
+    /** Whether this host has a Chrome that T3 can manage. */
+    readonly isAvailable: () => boolean;
     readonly onDisconnected: Stream.Stream<void>;
+    /** Opens a tab, connecting first unless the user disconnected. */
     readonly openAgentPage: Effect.Effect<SharedChromeAgentPage, SharedChromeError>;
-    readonly ensureAgentPage: Effect.Effect<SharedChromeAgentPage, SharedChromeError>;
     readonly approveOrigin: (
       origin: string,
     ) => Effect.Effect<SharedChromeStatus, SharedChromeError>;
@@ -248,13 +235,12 @@ const make = Effect.gen(function* () {
   const agentPages = new Set<Page>();
   const approvedOrigins = yield* Effect.promise(() => loadApprovedOrigins(originsFile));
 
-  const isDefaultHost = () => (runtime.isDefaultOnHost ?? ((p) => p === "win32"))(platform);
+  const isAvailable = () => runtime.findExecutable(platform) !== null;
 
   const snapshotStatus = (): SharedChromeStatus => ({
     state,
     profileName: SHARED_CHROME_PROFILE_NAME,
-    chromeAvailable: runtime.findExecutable(platform) !== null,
-    defaultOnHost: isDefaultHost(),
+    chromeAvailable: isAvailable(),
     manuallyDisconnected,
     approvedOrigins: [...approvedOrigins].sort(),
     activeAgentTabs: agentPages.size,
@@ -293,11 +279,13 @@ const make = Effect.gen(function* () {
     return snapshotStatus();
   });
 
-  const waitForEndpoint = async () => {
+  // Chrome rewrites the endpoint file when it starts. The stale one stays until then, because a
+  // Chrome that is still running keeps it, and without it nothing could connect to that Chrome.
+  const waitForEndpoint = async (stale: string | null) => {
     const deadline = Date.now() + DEVTOOLS_PORT_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const endpoint = await runtime.readDevToolsEndpoint(profileDir);
-      if (endpoint !== null) return endpoint;
+      if (endpoint !== null && endpoint !== stale) return endpoint;
       await new Promise<void>((resolve) => setTimeout(resolve, DEVTOOLS_POLL_INTERVAL_MS));
     }
     return null;
@@ -317,6 +305,8 @@ const make = Effect.gen(function* () {
           browser = attached;
           state = "connected";
           lastError = undefined;
+          // Without a listener Playwright dismisses every dialog, even in the user's own tabs.
+          attached.contexts()[0]?.on("dialog", constVoid);
           attached.on("disconnected", () => {
             if (browser !== attached) return;
             browser = null;
@@ -330,66 +320,64 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const connect = Effect.fn("SharedChrome.connect")(function* () {
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        manuallyDisconnected = false;
-        if (browser !== null && state === "connected") return snapshotStatus();
-        state = "connecting";
-        lastError = undefined;
-        const myGen = ++generation;
+  // Callers hold the lock.
+  const attach = Effect.fn("SharedChrome.attach")(function* () {
+    if (browser !== null && state === "connected") return;
+    state = "connecting";
+    lastError = undefined;
+    const myGen = ++generation;
 
-        // Reuse an already-running managed Chrome before spawning a new one.
-        const existingEndpoint = yield* Effect.promise(() =>
-          runtime.readDevToolsEndpoint(profileDir),
-        );
-        if (existingEndpoint !== null) {
-          const reused = yield* attachBrowser(existingEndpoint, myGen).pipe(Effect.option);
-          if (reused._tag === "Some" && browser !== null) return snapshotStatus();
-        }
+    // Reuse an already-running managed Chrome before spawning a new one.
+    const existingEndpoint = yield* Effect.promise(() => runtime.readDevToolsEndpoint(profileDir));
+    if (existingEndpoint !== null) {
+      const reused = yield* attachBrowser(existingEndpoint, myGen).pipe(Effect.option);
+      if (reused._tag === "Some" && browser !== null) return;
+    }
 
-        const executable = runtime.findExecutable(platform);
-        if (executable === null) {
+    const executable = runtime.findExecutable(platform);
+    if (executable === null) {
+      state = "error";
+      lastError = "chrome-not-found";
+      return yield* new SharedChromeError({ reason: "chrome-not-found" });
+    }
+
+    yield* Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.mkdir(profileDir, { recursive: true });
+        runtime.spawnChrome(executable, profileDir);
+      },
+      catch: (cause) => new SharedChromeError({ reason: "launch-failed", cause }),
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
           state = "error";
-          lastError = "chrome-not-found";
-          return yield* new SharedChromeError({ reason: "chrome-not-found" });
-        }
+          lastError = "launch-failed";
+        }),
+      ),
+    );
 
-        yield* Effect.tryPromise({
-          try: async () => {
-            await NodeFSP.mkdir(profileDir, { recursive: true });
-            await NodeFSP.rm(NodePath.join(profileDir, "DevToolsActivePort"), { force: true });
-            runtime.spawnChrome(executable, profileDir);
-          },
-          catch: (cause) => new SharedChromeError({ reason: "launch-failed", cause }),
-        }).pipe(
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              state = "error";
-              lastError = "launch-failed";
-            }),
-          ),
-        );
+    const endpoint = yield* Effect.promise(() => waitForEndpoint(existingEndpoint));
+    if (endpoint === null) {
+      state = "error";
+      lastError = "connect-failed";
+      return yield* new SharedChromeError({ reason: "connect-failed" });
+    }
 
-        const endpoint = yield* Effect.promise(waitForEndpoint);
-        if (endpoint === null) {
+    yield* attachBrowser(endpoint, myGen).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
           state = "error";
           lastError = "connect-failed";
-          return yield* new SharedChromeError({ reason: "connect-failed" });
-        }
-
-        yield* attachBrowser(endpoint, myGen).pipe(
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              state = "error";
-              lastError = "connect-failed";
-            }),
-          ),
-        );
-        return snapshotStatus();
-      }),
+        }),
+      ),
     );
   });
+
+  const connect = Effect.fn("SharedChrome.connect")(function* () {
+    manuallyDisconnected = false;
+    yield* attach();
+    return snapshotStatus();
+  }, lock.withPermits(1));
 
   const disconnect = Effect.fn("SharedChrome.disconnect")(function* () {
     return yield* lock.withPermits(1)(
@@ -400,7 +388,12 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // The lock keeps a disconnect from landing between the check and the new tab.
   const openAgentPage = Effect.fn("SharedChrome.openAgentPage")(function* () {
+    if (manuallyDisconnected) {
+      return yield* new SharedChromeError({ reason: "manually-disconnected" });
+    }
+    yield* attach();
     const active = browser;
     if (active === null || state !== "connected") {
       return yield* new SharedChromeError({ reason: "disconnected" });
@@ -425,17 +418,7 @@ const make = Effect.gen(function* () {
         if (!page.isClosed()) await page.close().catch(constVoid);
       },
     };
-  });
-
-  const ensureAgentPage = Effect.fn("SharedChrome.ensureAgentPage")(function* () {
-    if (manuallyDisconnected) {
-      return yield* new SharedChromeError({ reason: "manually-disconnected" });
-    }
-    if (browser === null || state !== "connected") {
-      yield* connect();
-    }
-    return yield* openAgentPage();
-  });
+  }, lock.withPermits(1));
 
   const approveOrigin: SharedChrome["Service"]["approveOrigin"] = Effect.fn(
     "SharedChrome.approveOrigin",
@@ -515,11 +498,9 @@ const make = Effect.gen(function* () {
     status: Effect.sync(snapshotStatus),
     connect: connect(),
     disconnect: disconnect(),
-    isConnected: () => browser !== null && state === "connected",
-    isDefaultHost,
+    isAvailable,
     onDisconnected: Stream.fromPubSub(disconnectedEvents),
     openAgentPage: openAgentPage(),
-    ensureAgentPage: ensureAgentPage(),
     approveOrigin,
     revokeOrigin,
     cookiesForOrigin,

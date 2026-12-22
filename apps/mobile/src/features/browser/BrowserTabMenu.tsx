@@ -5,6 +5,7 @@ import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   type EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
+  MY_CHROME_BROWSER_PROFILE,
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
@@ -138,15 +139,20 @@ export function BrowserTabMenu({
         state: option.id === viewportId ? "on" : "off",
       })),
     },
-    {
-      id: "site-data",
-      title: gt`Site data`,
-      image: "trash",
-      subactions: [
-        { id: "clear:cookies", title: gt`Clear cookies`, attributes: { destructive: true } },
-        { id: "clear:cache", title: gt`Clear cache`, attributes: { destructive: true } },
-      ],
-    },
+    // Clearing My Chrome would sign the user out of every site.
+    ...(tab.profileId === MY_CHROME_BROWSER_PROFILE.id
+      ? []
+      : [
+          {
+            id: "site-data",
+            title: gt`Site data`,
+            image: "trash",
+            subactions: [
+              { id: "clear:cookies", title: gt`Clear cookies`, attributes: { destructive: true } },
+              { id: "clear:cache", title: gt`Clear cache`, attributes: { destructive: true } },
+            ],
+          },
+        ]),
     closeAction,
   ];
 

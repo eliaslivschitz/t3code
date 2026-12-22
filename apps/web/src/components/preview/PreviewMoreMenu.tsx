@@ -35,8 +35,11 @@ export interface PreviewMoreMenuActions {
   readonly zoomIn: () => void;
   readonly zoomOut: () => void;
   readonly resetZoom: () => void;
-  readonly clearCookies: () => void;
-  readonly clearCache: () => void;
+  /** Absent in My Chrome, where clearing would sign the user out of every site. */
+  readonly clearSiteData?: {
+    readonly cookies: () => void;
+    readonly cache: () => void;
+  };
   readonly openDevTools?: () => void;
   readonly toggleNativePictureInPicture?: () => void;
   readonly find?: () => void;
@@ -196,12 +199,16 @@ export function PreviewMoreMenu({
               </span>
             </MenuGroupLabel>
           ) : null}
-          <MenuItem onClick={actions.clearCookies}>
-            <T>Clear cookies</T>
-          </MenuItem>
-          <MenuItem onClick={actions.clearCache}>
-            <T>Clear cache</T>
-          </MenuItem>
+          {actions.clearSiteData ? (
+            <>
+              <MenuItem onClick={actions.clearSiteData.cookies}>
+                <T>Clear cookies</T>
+              </MenuItem>
+              <MenuItem onClick={actions.clearSiteData.cache}>
+                <T>Clear cache</T>
+              </MenuItem>
+            </>
+          ) : null}
         </MenuGroup>
       </MenuPopup>
     </Menu>

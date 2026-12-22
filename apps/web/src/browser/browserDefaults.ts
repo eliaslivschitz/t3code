@@ -1,18 +1,22 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  MY_CHROME_BROWSER_PROFILE,
   resolveBrowserProfiles,
   type BrowserProfile,
   type DesktopPreviewTabDefaults,
+  type EnvironmentId,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 
 import {
   ensureClientSettingsHydrated,
   getClientSettings,
   useClientSettings,
 } from "~/hooks/useSettings";
+import { serverEnvironment } from "~/state/server";
 
 import { resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
 
@@ -60,6 +64,18 @@ export async function resolveBrowserDefaults(): Promise<BrowserDefaults> {
 
 export function useBrowserDefaults(): BrowserDefaults {
   return useClientSettings(toBrowserDefaults);
+}
+
+/** The profiles a new tab on this environment can use: the client's own, and My Chrome on Windows. */
+export function useOpenableBrowserProfiles(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<BrowserProfile> {
+  const { profiles } = useBrowserDefaults();
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
+  return windowsHost ? [...profiles, MY_CHROME_BROWSER_PROFILE] : profiles;
 }
 
 export function browserDefaultTabState(defaults: BrowserDefaults): DesktopPreviewTabDefaults {
