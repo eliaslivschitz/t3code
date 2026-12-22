@@ -1,11 +1,30 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { ActivityIndicator, Pressable, TextInput, View } from "react-native";
+import type { ReactNode } from "react";
+import { ActivityIndicator, Pressable, TextInput, ToastAndroid, View } from "react-native";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import type { CameraAiSettings } from "./cameraAiSettings";
-import { CameraSheet, Segmented, SheetSection, SheetToggle } from "./CameraSheet";
+import { cameraErrorsToSend } from "./cameraErrorCaptureLogic";
+import { CameraErrorLog, useCameraErrors } from "./CameraErrorLog";
+import {
+  LIVE_MODELS,
+  maskModelFor,
+  type CameraAiChoice,
+  type CameraAiEngine,
+  type MaskEffect,
+} from "./cameraPipelinesLogic";
+import {
+  CameraSheet,
+  Segmented,
+  SheetButton,
+  SheetField,
+  SheetSection,
+  SheetTabs,
+  SheetToggle,
+  type CameraDock,
+} from "./CameraSheet";
 import type {
   CameraAiEffect,
   CameraAiLiveMode,
@@ -15,36 +34,60 @@ import type {
   CameraAiState,
 } from "./nativeCamera";
 
-const MASK_EFFECTS: ReadonlyArray<{
-  value: CameraAiEffect;
-  model: "selfie" | "depth_v2" | "depth_v3";
-}> = [
-  { value: "subjectBlur", model: "selfie" },
-  { value: "subjectPop", model: "selfie" },
-  { value: "subjectStudio", model: "selfie" },
-  { value: "depthBokeh", model: "depth_v2" },
-  { value: "depthSpotlight", model: "depth_v2" },
-  { value: "depthMap", model: "depth_v2" },
-];
+export type CameraAiTab = "filters" | "cutout" | "live" | "enhance" | "models" | "errors";
 
-const STRENGTH_STEPS: ReadonlyArray<{ value: number; label: string }> = [
+const MASK_EFFECTS = [
+  "subjectBlur",
+  "subjectPop",
+  "subjectStudio",
+  "depthBokeh",
+  "depthSpotlight",
+  "depthMap",
+] as const satisfies ReadonlyArray<MaskEffect>;
+
+export const STRENGTH_STEPS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 0.3, label: "30%" },
   { value: 0.6, label: "60%" },
   { value: 0.8, label: "80%" },
   { value: 1.0, label: "100%" },
 ];
 
-const THREE_LEVELS: ReadonlyArray<{ value: number; key: "low" | "mid" | "high" }> = [
-  { value: 0.25, key: "low" },
-  { value: 0.55, key: "mid" },
-  { value: 0.9, key: "high" },
-];
+export function useLevelOptions(): ReadonlyArray<{ value: number; label: string }> {
+  const gt = useGT();
+  return [
+    { value: 0.25, label: gt`Low` },
+    { value: 0.55, label: gt`Mid` },
+    { value: 0.9, label: gt`High` },
+  ];
+}
+
+export function useMaskRateOptions(): ReadonlyArray<{ value: number; label: string }> {
+  const gt = useGT();
+  return [
+    { value: 60, label: gt`Fast` },
+    { value: 120, label: gt`Balanced` },
+    { value: 250, label: gt`Battery` },
+  ];
+}
+
+export function useMaskLabel(): (effect: MaskEffect) => string {
+  const gt = useGT();
+  const labels: Record<MaskEffect, string> = {
+    subjectBlur: gt`Person Blur`,
+    subjectPop: gt`Person B&W`,
+    subjectStudio: gt`Studio BG`,
+    depthBokeh: gt`Depth Bokeh`,
+    depthSpotlight: gt`Spotlight`,
+    depthMap: gt`Depth Map`,
+  };
+  return (effect) => labels[effect];
+}
 
 function formatModelSize(sizeMb: number): string {
   return sizeMb >= 1000 ? `${(sizeMb / 1024).toFixed(1)} GB` : `${sizeMb.toFixed(1)} MB`;
 }
 
-function progressPercent(
+export function downloadProgress(
   progress: CameraAiModelProgress | undefined,
   gt: ReturnType<typeof useGT>,
 ): string | null {
@@ -54,235 +97,362 @@ function progressPercent(
   return `${Math.min(100, Math.round((progress.bytesDone / progress.bytesTotal) * 100))}%`;
 }
 
-function nearestStep(value: number, steps: ReadonlyArray<{ value: number }>): number {
+export function nearestStep(value: number, steps: ReadonlyArray<{ value: number }>): number {
   return steps.reduce((best, step) =>
     Math.abs(step.value - value) < Math.abs(best.value - value) ? step : best,
   ).value;
 }
 
 export function CameraAiLabSheet(props: {
-  readonly state: CameraAiState;
+  readonly tab: CameraAiTab;
+  readonly onTab: (tab: CameraAiTab) => void;
+  /** What runs now; the pipelines decide it while any of them is on. */
+  readonly engine: CameraAiEngine;
+  readonly choice: CameraAiChoice;
+  readonly pipelineNames: ReadonlyArray<string>;
+  readonly vision: Pick<CameraAiState, "visionBackend" | "visionLatencyMs" | "luma">;
   readonly settings: CameraAiSettings;
   readonly models: ReadonlyArray<CameraAiModelInfo>;
   readonly progress: Record<string, CameraAiModelProgress>;
   readonly liveState: CameraAiLiveState | null;
+  /** Starts listening, or stops it; null while nothing can hear. */
+  readonly onVoice: (() => void) | null;
   readonly canStylize: boolean;
   readonly stylizing: boolean;
   readonly upscaling: boolean;
-  readonly bottomInset: number;
+  readonly dock: CameraDock;
   readonly onUpdateSettings: (patch: Partial<CameraAiSettings>) => void;
-  readonly onEffect: (effect: CameraAiEffect, strength: number) => void;
-  readonly onLiveMode: (mode: CameraAiLiveMode) => void;
+  readonly onChoose: (patch: Partial<CameraAiChoice>) => void;
+  readonly onStopPipelines: () => void;
   readonly onResetConversation: () => void;
   readonly onDownloadModel: (id: string) => void;
   readonly onDeleteModel: (id: string) => void;
-  readonly onAskNow: (audioSeconds: number, promptOverride?: string) => void;
+  readonly onDescribe: () => void;
   readonly onStylizeShot: () => void;
   readonly onUpscaleShot: () => void;
-  readonly onToggleFaceDetect: (enabled: boolean) => void;
+  readonly onOpenCanvas: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const s = props.settings;
-  const shaderEffects: ReadonlyArray<{ value: CameraAiEffect; label: string }> = [
+  const { records } = useCameraErrors();
+  const { engine, settings } = props;
+  const pipelinesOn = props.pipelineNames.length > 0;
+  // A choice that still downloads its model is not in the engine yet; Night in the dark is only there.
+  const effect =
+    pipelinesOn || props.choice.effect === "none" ? engine.effect : props.choice.effect;
+  const maskOn = maskModelFor(effect, settings) !== null;
+  const missing = new Set(props.models.filter((model) => !model.ready).map((model) => model.id));
+
+  return (
+    <CameraSheet
+      title={gt`AI Lab`}
+      closeLabel={gt`Close AI Lab`}
+      dock={props.dock}
+      onClose={props.onClose}
+      action={
+        <SheetButton
+          label={gt`Canvas`}
+          icon="point.3.connected.trianglepath.dotted"
+          tone={pipelinesOn ? "active" : "plain"}
+          onPress={props.onOpenCanvas}
+        />
+      }
+      tabs={
+        <SheetTabs
+          value={props.tab}
+          onChange={props.onTab}
+          tabs={[
+            { value: "filters", label: gt`Filters`, on: effect !== "none" && !maskOn },
+            { value: "cutout", label: gt`Cutout`, on: maskOn },
+            { value: "live", label: gt`Live`, on: engine.liveMode !== "off" },
+            { value: "enhance", label: gt`Photo` },
+            { value: "models", label: gt`Models` },
+            {
+              value: "errors",
+              label: records.length > 0 ? gt`Errors ${{ count: records.length }}` : gt`Errors`,
+              alert: cameraErrorsToSend(records).length > 0,
+            },
+          ]}
+        />
+      }
+    >
+      {pipelinesOn && props.tab !== "models" && props.tab !== "errors" ? (
+        <View className="mt-2 flex-row items-center gap-3 rounded-xl bg-white/10 py-2 pl-3 pr-2">
+          <AppText className="flex-1 text-sm text-white/85">
+            {gt`Running from the canvas: ${{ names: props.pipelineNames.join(", ") }}. Changing what runs here stops them.`}
+          </AppText>
+          <SheetButton label={gt`Stop`} icon="stop.fill" onPress={props.onStopPipelines} />
+        </View>
+      ) : null}
+      {props.tab === "filters" ? <FiltersTab {...props} effect={effect} /> : null}
+      {props.tab === "cutout" ? <CutoutTab {...props} effect={effect} missing={missing} /> : null}
+      {props.tab === "live" ? <LiveTab {...props} missing={missing} /> : null}
+      {props.tab === "enhance" ? <PhotoTab {...props} missing={missing} /> : null}
+      {props.tab === "models" ? <ModelsTab {...props} /> : null}
+      {props.tab === "errors" ? <CameraErrorLog /> : null}
+    </CameraSheet>
+  );
+}
+
+type TabProps = Parameters<typeof CameraAiLabSheet>[0];
+
+function FiltersTab(props: TabProps & { readonly effect: CameraAiEffect }) {
+  const gt = useGT();
+  const levels = useLevelOptions();
+  const { settings } = props;
+  const filters: ReadonlyArray<{ value: CameraAiEffect; label: string }> = [
     { value: "none", label: gt`Off` },
     { value: "night", label: gt`Night` },
     { value: "film", label: gt`Film` },
     { value: "edge", label: gt`Sketch` },
   ];
-  const levelLabels = THREE_LEVELS.map((step) => ({
-    value: step.value,
-    label: step.key === "low" ? gt`Low` : step.key === "mid" ? gt`Mid` : gt`High`,
-  }));
-  const maskLabel = (effect: CameraAiEffect) => {
-    switch (effect) {
-      case "subjectBlur":
-        return gt`Person Blur`;
-      case "subjectPop":
-        return gt`Person B&W`;
-      case "subjectStudio":
-        return gt`Studio BG`;
-      case "depthBokeh":
-        return gt`Depth Bokeh`;
-      case "depthSpotlight":
-        return gt`Spotlight`;
-      default:
-        return gt`Depth Map`;
-    }
-  };
-  const modelMap = new Map(props.models.map((m) => [m.id, m]));
-  const esrganReady = modelMap.get("esrgan")?.ready === true;
-  const faceReady = modelMap.get("face")?.ready === true;
-
-  const chooseMaskEffect = (
-    effect: CameraAiEffect,
-    preferredModel: "selfie" | "depth_v2" | "depth_v3",
-  ) => {
-    const modelId = preferredModel === "selfie" ? "selfie" : s.depthModelId;
-    const ready = modelMap.get(modelId)?.ready === true;
-    void Haptics.selectionAsync();
-    if (!ready) {
-      props.onDownloadModel(modelId);
-      return;
-    }
-    props.onEffect(effect, s.strength);
-  };
-
   return (
-    <CameraSheet
-      title={gt`AI Lab · Fold 8 NPU`}
-      closeLabel={gt`Close AI Lab`}
-      bottomInset={props.bottomInset}
-      onClose={props.onClose}
+    <SheetSection
+      title={gt`Filters & night boost`}
+      detail={props.vision.luma < 0.19 ? gt`Low light` : null}
     >
-      <SheetSection
-        title={gt`Filters & night boost`}
-        detail={props.state.luma < 0.19 ? gt`Low light` : null}
-      >
-        <Segmented
-          options={shaderEffects}
-          value={
-            shaderEffects.some((e) => e.value === props.state.effect)
-              ? props.state.effect
-              : undefined
-          }
-          onChange={(next) => {
-            void Haptics.selectionAsync();
-            props.onEffect(next, s.strength);
-          }}
-        />
-        <AppText className="text-xs text-white/55">{gt`Effect strength`}</AppText>
+      <Segmented
+        options={filters}
+        value={props.effect}
+        onChange={(effect) => {
+          void Haptics.selectionAsync();
+          props.onChoose({ effect });
+        }}
+      />
+      <SheetField label={gt`Effect strength`}>
         <Segmented
           options={STRENGTH_STEPS}
-          value={nearestStep(s.strength, STRENGTH_STEPS)}
-          onChange={(next) => {
-            props.onUpdateSettings({ strength: next });
-            props.onEffect(props.state.effect, next);
-          }}
+          value={nearestStep(settings.strength, STRENGTH_STEPS)}
+          onChange={(strength) => props.onUpdateSettings({ strength })}
         />
-        <AppText className="text-xs text-white/55">{gt`Night denoise smoothing`}</AppText>
+      </SheetField>
+      <SheetField label={gt`Night denoise smoothing`}>
         <Segmented
-          options={levelLabels}
-          value={nearestStep(s.nightDenoise, THREE_LEVELS)}
-          onChange={(next) => props.onUpdateSettings({ nightDenoise: next })}
+          options={levels}
+          value={nearestStep(settings.nightDenoise, levels)}
+          onChange={(nightDenoise) => props.onUpdateSettings({ nightDenoise })}
         />
-        <SheetToggle
-          label={gt`Auto-enable Night in dark rooms`}
-          detail={gt`Turns on Night Boost automatically when a vision model detects low light`}
-          value={s.autoNight}
-          onChange={(next) => props.onUpdateSettings({ autoNight: next })}
-        />
-      </SheetSection>
+      </SheetField>
+      <SheetToggle
+        label={gt`Turn on Night in dark rooms`}
+        detail={gt`Works while a cutout or face model is on, since that is what sees the dark`}
+        value={settings.autoNight}
+        onChange={(autoNight) => props.onUpdateSettings({ autoNight })}
+      />
+    </SheetSection>
+  );
+}
 
-      <SheetSection
-        title={gt`Person cutout & depth`}
-        detail={
-          props.state.visionBackend !== "off"
-            ? `${props.state.visionBackend}${props.state.visionLatencyMs > 0 ? ` · ${Math.round(props.state.visionLatencyMs)} ms` : ""}`
-            : null
-        }
-      >
+function CutoutTab(
+  props: TabProps & {
+    readonly effect: CameraAiEffect;
+    readonly missing: ReadonlySet<string>;
+  },
+) {
+  const gt = useGT();
+  const levels = useLevelOptions();
+  const rates = useMaskRateOptions();
+  const maskLabel = useMaskLabel();
+  const { settings, vision } = props;
+  const download = (modelId: string | null) => {
+    if (modelId && props.missing.has(modelId) && !props.progress[modelId]) {
+      props.onDownloadModel(modelId);
+    }
+  };
+  return (
+    <SheetSection
+      title={gt`Person cutout & depth`}
+      detail={
+        props.engine.visionModelId && vision.visionBackend !== "off"
+          ? `${vision.visionBackend}${vision.visionLatencyMs > 0 ? ` · ${Math.round(vision.visionLatencyMs)} ms` : ""}`
+          : null
+      }
+    >
+      <View className="flex-row flex-wrap gap-2">
+        {MASK_EFFECTS.map((effect) => {
+          const modelId = maskModelFor(effect, settings);
+          const active = props.effect === effect;
+          return (
+            <Pressable
+              key={effect}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                if (!active) download(modelId);
+                props.onChoose({ effect: active ? "none" : effect });
+              }}
+              className="min-w-[30%] flex-1 items-center rounded-xl px-2 py-2.5 active:opacity-80"
+              style={{
+                backgroundColor: active ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.1)",
+              }}
+            >
+              <AppText
+                className={
+                  active ? "text-sm font-semibold text-black" : "text-sm font-semibold text-white"
+                }
+                numberOfLines={1}
+              >
+                {maskLabel(effect)}
+              </AppText>
+              <AppText
+                className={active ? "text-xs text-black/70" : "text-xs text-white/60"}
+                numberOfLines={1}
+              >
+                {downloadProgress(props.progress[modelId ?? ""], gt) ??
+                  (modelId && props.missing.has(modelId)
+                    ? gt`Download`
+                    : active
+                      ? gt`Tap to turn off`
+                      : gt`Ready`)}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+      <SheetField label={gt`Depth model`}>
         <Segmented
           options={[
             { value: "depth_v2", label: gt`Depth V2` },
             { value: "depth_v3", label: gt`Depth V3` },
           ]}
-          value={s.depthModelId}
-          onChange={(next) => props.onUpdateSettings({ depthModelId: next })}
-        />
-        <View className="flex-row flex-wrap gap-2">
-          {MASK_EFFECTS.map((item) => {
-            const needed = item.model === "selfie" ? "selfie" : s.depthModelId;
-            const info = modelMap.get(needed);
-            const active = props.state.effect === item.value;
-            const ready = info?.ready === true;
-            const prog = progressPercent(props.progress[needed], gt);
-            return (
-              <Pressable
-                key={item.value}
-                accessibilityRole="button"
-                onPress={() => chooseMaskEffect(item.value, item.model)}
-                className="min-w-[30%] flex-1 items-center rounded-xl px-2 py-2.5 active:opacity-80"
-                style={{
-                  backgroundColor: active ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.1)",
-                }}
-              >
-                <AppText
-                  className={
-                    active ? "text-xs font-semibold text-black" : "text-xs font-semibold text-white"
-                  }
-                  numberOfLines={1}
-                >
-                  {maskLabel(item.value)}
-                </AppText>
-                <AppText
-                  className={active ? "text-[10px] text-black/70" : "text-[10px] text-white/60"}
-                  numberOfLines={1}
-                >
-                  {prog ?? (ready ? gt`Ready` : gt`Download`)}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-        <AppText className="text-xs text-white/55">{gt`Edge feather`}</AppText>
-        <Segmented
-          options={levelLabels}
-          value={nearestStep(s.maskFeather, THREE_LEVELS)}
-          onChange={(next) => props.onUpdateSettings({ maskFeather: next })}
-        />
-        <AppText className="text-xs text-white/55">{gt`Bokeh blur radius`}</AppText>
-        <Segmented
-          options={levelLabels}
-          value={nearestStep(s.blurRadius, THREE_LEVELS)}
-          onChange={(next) => props.onUpdateSettings({ blurRadius: next })}
-        />
-        <AppText className="text-xs text-white/55">{gt`Mask refresh rate`}</AppText>
-        <Segmented
-          options={[
-            { value: 60, label: gt`Fast` },
-            { value: 120, label: gt`Balanced` },
-            { value: 250, label: gt`Battery` },
-          ]}
-          value={s.visionIntervalMs}
-          onChange={(next) => props.onUpdateSettings({ visionIntervalMs: next })}
-        />
-        <SheetToggle
-          label={gt`Invert mask / depth`}
-          detail={gt`Swap foreground and background if near/far looks reversed`}
-          value={s.invertMask}
-          onChange={(next) => props.onUpdateSettings({ invertMask: next })}
-        />
-      </SheetSection>
-
-      <SheetSection
-        title={gt`Gemma 4 Live & FastVLM`}
-        detail={props.liveState?.state ?? props.state.liveState}
-      >
-        <Segmented
-          options={[
-            { value: "off", label: gt`Off` },
-            { value: "fastvlm", label: gt`FastVLM` },
-            { value: "gemma4", label: gt`Gemma 4` },
-            { value: "combo", label: gt`Combo` },
-          ]}
-          value={props.state.liveMode}
-          onChange={(next) => {
-            void Haptics.selectionAsync();
-            props.onLiveMode(next);
+          value={settings.depthModelId}
+          onChange={(depthModelId) => {
+            download(depthModelId);
+            props.onUpdateSettings({ depthModelId });
           }}
         />
-        <AppText className="text-xs text-white/55">{gt`Reply output`}</AppText>
+      </SheetField>
+      <SheetField label={gt`Edge feather`}>
+        <Segmented
+          options={levels}
+          value={nearestStep(settings.maskFeather, levels)}
+          onChange={(maskFeather) => props.onUpdateSettings({ maskFeather })}
+        />
+      </SheetField>
+      <SheetField label={gt`Bokeh blur radius`}>
+        <Segmented
+          options={levels}
+          value={nearestStep(settings.blurRadius, levels)}
+          onChange={(blurRadius) => props.onUpdateSettings({ blurRadius })}
+        />
+      </SheetField>
+      <SheetField label={gt`Mask refresh rate`}>
+        <Segmented
+          options={rates}
+          value={nearestStep(settings.visionIntervalMs, rates)}
+          onChange={(visionIntervalMs) => props.onUpdateSettings({ visionIntervalMs })}
+        />
+      </SheetField>
+      <SheetToggle
+        label={gt`Invert mask / depth`}
+        detail={gt`Swap foreground and background if near/far looks reversed`}
+        value={settings.invertMask}
+        onChange={(invertMask) => props.onUpdateSettings({ invertMask })}
+      />
+      <SheetToggle
+        label={gt`Count faces`}
+        detail={gt`Saved with the take. Runs while no cutout is on; the model is 0.7 MB.`}
+        value={
+          props.pipelineNames.length > 0
+            ? props.engine.visionModelId === "face"
+            : props.choice.countFaces
+        }
+        onChange={(countFaces) => {
+          if (countFaces) download("face");
+          props.onChoose({ countFaces });
+        }}
+      />
+    </SheetSection>
+  );
+}
+
+function LiveTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
+  const gt = useGT();
+  const { settings, engine, liveState } = props;
+  const chooseMode = (liveMode: CameraAiLiveMode) => {
+    void Haptics.selectionAsync();
+    if (LIVE_MODELS[liveMode].some((modelId) => props.missing.has(modelId))) {
+      ToastAndroid.show(gt`Download the model first.`, ToastAndroid.SHORT);
+      props.onTab("models");
+      return;
+    }
+    props.onChoose({ liveMode });
+  };
+  return (
+    <SheetSection
+      title={gt`Gemma 4 Live & FastVLM`}
+      detail={engine.liveMode === "off" ? null : liveState?.state}
+    >
+      <Segmented
+        options={[
+          { value: "off", label: gt`Off` },
+          { value: "fastvlm", label: gt`FastVLM` },
+          { value: "gemma4", label: gt`Gemma 4` },
+          { value: "combo", label: gt`Combo` },
+        ]}
+        value={engine.liveMode}
+        onChange={chooseMode}
+      />
+      {engine.liveMode !== "off" ? (
+        <View className="flex-row flex-wrap gap-2">
+          <SheetButton
+            label={gt`Describe view`}
+            icon="eye"
+            tone="primary"
+            onPress={props.onDescribe}
+          />
+          {props.onVoice ? (
+            <SheetButton
+              label={liveState?.state === "listening" ? gt`Stop listening` : gt`Ask by voice`}
+              icon="mic"
+              tone="primary"
+              onPress={props.onVoice}
+            />
+          ) : null}
+          {engine.settings.keepMemory ? (
+            <SheetButton label={gt`Clear memory`} onPress={props.onResetConversation} />
+          ) : null}
+        </View>
+      ) : null}
+      <SheetField label={gt`Custom prompt (optional)`}>
+        <PromptInput
+          value={settings.customPrompt}
+          placeholder={gt`e.g. Read any text in view or critique framing`}
+          onChange={(customPrompt) => props.onUpdateSettings({ customPrompt })}
+        />
+      </SheetField>
+      <View className="flex-row flex-wrap gap-2">
+        {[
+          { label: gt`Describe`, text: "" },
+          { label: gt`OCR`, text: gt`Read all visible text accurately.` },
+          { label: gt`Director`, text: gt`Give one quick framing or lighting tip.` },
+        ].map((preset) => (
+          <SheetButton
+            key={preset.label}
+            label={preset.label}
+            onPress={() => props.onUpdateSettings({ customPrompt: preset.text })}
+          />
+        ))}
+      </View>
+      <SheetField label={gt`Reply output`}>
         <Segmented
           options={[
             { value: "bubble", label: gt`Bubble` },
             { value: "tts", label: gt`Voice` },
             { value: "both", label: gt`Both` },
           ]}
-          value={s.outputMode}
-          onChange={(next) => props.onUpdateSettings({ outputMode: next })}
+          value={settings.outputMode}
+          onChange={(outputMode) => props.onUpdateSettings({ outputMode })}
         />
-        <AppText className="text-xs text-white/55">{gt`Bubble stay duration`}</AppText>
+      </SheetField>
+      <SheetField label={gt`Response language`}>
+        <LanguageChoice
+          value={settings.language}
+          onChange={(language) => props.onUpdateSettings({ language })}
+        />
+      </SheetField>
+      <SheetField label={gt`Bubble stay duration`}>
         <Segmented
           options={[
             { value: 4, label: "4s" },
@@ -290,268 +460,275 @@ export function CameraAiLabSheet(props: {
             { value: 15, label: "15s" },
             { value: 0, label: gt`Stay` },
           ]}
-          value={s.bubbleHoldSec}
-          onChange={(next) => props.onUpdateSettings({ bubbleHoldSec: next })}
+          value={settings.bubbleHoldSec}
+          onChange={(bubbleHoldSec) => props.onUpdateSettings({ bubbleHoldSec })}
         />
-        <AppText className="text-xs text-white/55">{gt`Response language`}</AppText>
-        <Segmented
-          options={[
-            { value: "auto", label: gt`Auto` },
-            { value: "he", label: gt`עברית` },
-            { value: "en", label: gt`English` },
-          ]}
-          value={s.language}
-          onChange={(next) => props.onUpdateSettings({ language: next })}
+      </SheetField>
+      <SheetField label={gt`Voice listen window`}>
+        <VoiceWindowChoice
+          value={settings.voiceSeconds}
+          onChange={(voiceSeconds) => props.onUpdateSettings({ voiceSeconds })}
         />
-        <AppText className="text-xs text-white/55">{gt`Custom prompt (optional)`}</AppText>
-        <TextInput
-          value={s.customPrompt}
-          onChangeText={(text) => props.onUpdateSettings({ customPrompt: text })}
-          placeholder={gt`e.g. Read any text in view or critique framing`}
-          placeholderTextColor="rgba(255,255,255,0.35)"
-          className="rounded-xl bg-white/10 px-3 py-2.5 text-sm text-white"
+      </SheetField>
+      <SheetField label={gt`FastVLM scout interval`}>
+        <ScoutIntervalChoice
+          value={settings.scoutIntervalMs}
+          onChange={(scoutIntervalMs) => props.onUpdateSettings({ scoutIntervalMs })}
         />
-        <View className="flex-row flex-wrap gap-2">
-          {[
-            { label: gt`Describe`, text: "" },
-            { label: gt`OCR`, text: gt`Read all visible text accurately.` },
-            { label: gt`Director`, text: gt`Give one quick framing or lighting tip.` },
-          ].map((preset) => (
-            <Pressable
-              key={preset.label}
-              accessibilityRole="button"
-              onPress={() => props.onUpdateSettings({ customPrompt: preset.text })}
-              className="rounded-full bg-white/10 px-3 py-1.5 active:opacity-75"
-            >
-              <AppText className="text-xs font-semibold text-white">{preset.label}</AppText>
-            </Pressable>
-          ))}
-        </View>
-        <AppText className="text-xs text-white/55">{gt`Voice listen window`}</AppText>
-        <Segmented
-          options={[
-            { value: 2, label: "2s" },
-            { value: 4, label: "4s" },
-            { value: 6, label: "6s" },
-            { value: 8, label: "8s" },
-          ]}
-          value={s.voiceSeconds}
-          onChange={(next) => props.onUpdateSettings({ voiceSeconds: next })}
+      </SheetField>
+      <SheetField label={gt`Max reply length (tokens)`}>
+        <ReplyLengthChoice
+          value={settings.maxOutputTokens}
+          onChange={(maxOutputTokens) => props.onUpdateSettings({ maxOutputTokens })}
         />
-        <AppText className="text-xs text-white/55">{gt`FastVLM scout interval`}</AppText>
-        <Segmented
-          options={[
-            { value: 2000, label: "2s" },
-            { value: 3500, label: "3.5s" },
-            { value: 6000, label: "6s" },
-            { value: 10000, label: "10s" },
-          ]}
-          value={s.scoutIntervalMs}
-          onChange={(next) => props.onUpdateSettings({ scoutIntervalMs: next })}
-        />
-        <AppText className="text-xs text-white/55">{gt`Max reply length (tokens)`}</AppText>
-        <Segmented
-          options={[
-            { value: 64, label: "64" },
-            { value: 160, label: "160" },
-            { value: 320, label: "320" },
-          ]}
-          value={s.maxOutputTokens}
-          onChange={(next) => props.onUpdateSettings({ maxOutputTokens: next })}
-        />
-        <AppText className="text-xs text-white/55">{gt`FastVLM backend`}</AppText>
+      </SheetField>
+      <SheetField label={gt`FastVLM processor`}>
         <Segmented
           options={[
             { value: "npu", label: "NPU" },
             { value: "gpu", label: "GPU" },
             { value: "cpu", label: "CPU" },
           ]}
-          value={s.fastVlmBackend}
-          onChange={(next) => props.onUpdateSettings({ fastVlmBackend: next })}
+          value={settings.fastVlmBackend}
+          onChange={(fastVlmBackend) => props.onUpdateSettings({ fastVlmBackend })}
         />
-        <AppText className="text-xs text-white/55">{gt`Gemma 4 backend`}</AppText>
+      </SheetField>
+      <SheetField label={gt`Gemma 4 processor`}>
         <Segmented
           options={[
             { value: "gpu", label: "GPU" },
             { value: "cpu", label: "CPU" },
           ]}
-          value={s.gemmaBackend}
-          onChange={(next) => props.onUpdateSettings({ gemmaBackend: next })}
+          value={settings.gemmaBackend}
+          onChange={(gemmaBackend) => props.onUpdateSettings({ gemmaBackend })}
         />
-        <SheetToggle
-          label={gt`Keep conversation memory`}
-          detail={gt`Remember earlier camera questions in Gemma 4 until cleared`}
-          value={s.keepMemory}
-          onChange={(next) => props.onUpdateSettings({ keepMemory: next })}
+      </SheetField>
+      <SheetToggle
+        label={gt`Keep conversation memory`}
+        detail={gt`Remember earlier camera questions in Gemma 4 until cleared`}
+        value={settings.keepMemory}
+        onChange={(keepMemory) => props.onUpdateSettings({ keepMemory })}
+      />
+      <SheetToggle
+        label={gt`Save AI notes with takes`}
+        detail={gt`Stores the effect, face count and live notes as JSON next to each take`}
+        value={settings.sidecarEnabled}
+        onChange={(sidecarEnabled) => props.onUpdateSettings({ sidecarEnabled })}
+      />
+      <SheetToggle
+        label={gt`Show live telemetry pill`}
+        detail={gt`Displays the processor, latency, brightness and face count`}
+        value={settings.showDebugStats}
+        onChange={(showDebugStats) => props.onUpdateSettings({ showDebugStats })}
+      />
+    </SheetSection>
+  );
+}
+
+export function PromptInput(props: {
+  readonly value: string;
+  readonly placeholder: string;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <TextInput
+      value={props.value}
+      onChangeText={props.onChange}
+      placeholder={props.placeholder}
+      placeholderTextColor="rgba(255,255,255,0.35)"
+      className="rounded-xl bg-white/10 px-3 py-2.5 text-sm text-white"
+    />
+  );
+}
+
+export function LanguageChoice(props: {
+  readonly value: CameraAiSettings["language"];
+  readonly onChange: (value: CameraAiSettings["language"]) => void;
+}) {
+  const gt = useGT();
+  return (
+    <Segmented
+      options={[
+        { value: "auto", label: gt`Auto` },
+        { value: "he", label: gt`עברית` },
+        { value: "en", label: gt`English` },
+      ]}
+      value={props.value}
+      onChange={props.onChange}
+    />
+  );
+}
+
+export function ScoutIntervalChoice(props: {
+  readonly value: number;
+  readonly onChange: (value: number) => void;
+}) {
+  return (
+    <Segmented
+      options={[
+        { value: 2000, label: "2s" },
+        { value: 3500, label: "3.5s" },
+        { value: 6000, label: "6s" },
+        { value: 10000, label: "10s" },
+      ]}
+      value={props.value}
+      onChange={props.onChange}
+    />
+  );
+}
+
+export function VoiceWindowChoice(props: {
+  readonly value: number;
+  readonly onChange: (value: number) => void;
+}) {
+  return (
+    <Segmented
+      options={[
+        { value: 2, label: "2s" },
+        { value: 4, label: "4s" },
+        { value: 6, label: "6s" },
+        { value: 8, label: "8s" },
+      ]}
+      value={props.value}
+      onChange={props.onChange}
+    />
+  );
+}
+
+const REPLY_LENGTHS = [
+  { value: 64, label: "64" },
+  { value: 160, label: "160" },
+  { value: 320, label: "320" },
+];
+
+export function ReplyLengthChoice(props: {
+  readonly value: number;
+  readonly onChange: (value: number) => void;
+}) {
+  return (
+    <Segmented
+      options={REPLY_LENGTHS}
+      value={nearestStep(props.value, REPLY_LENGTHS)}
+      onChange={props.onChange}
+    />
+  );
+}
+
+function PhotoTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
+  const gt = useGT();
+  const { settings } = props;
+  const upscaleMissing = props.missing.has("esrgan");
+  const upscaleProgress = downloadProgress(props.progress.esrgan, gt);
+  return (
+    <SheetSection title={gt`Snapshot from the camera`}>
+      <View className="flex-row gap-2">
+        <ShotButton
+          label={props.canStylize ? gt`Stylize (SD)` : gt`Snapshot`}
+          busy={props.stylizing}
+          onPress={props.onStylizeShot}
+          icon={<AppSymbol name="wand.and.stars" size={16} tintColor="white" />}
         />
-        {props.state.liveMode !== "off" ? (
-          <View className="flex-row gap-2">
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => props.onAskNow(0)}
-              className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white/15 py-2.5 active:opacity-80"
-            >
-              <AppSymbol name="eye" size={16} tintColor="white" />
-              <AppText className="font-semibold text-white">{gt`Describe view`}</AppText>
-            </Pressable>
-            {props.state.liveMode === "gemma4" || props.state.liveMode === "combo" ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => props.onAskNow(s.voiceSeconds)}
-                className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white py-2.5 active:opacity-80"
-              >
-                <AppSymbol name="mic" size={16} tintColor="black" />
-                <AppText className="font-semibold text-black">{gt`Ask by voice`}</AppText>
-              </Pressable>
-            ) : null}
+        <ShotButton
+          label={upscaleProgress ?? (upscaleMissing ? gt`Get ESRGAN` : gt`Upscale x4`)}
+          busy={props.upscaling || upscaleProgress !== null}
+          onPress={() => (upscaleMissing ? props.onDownloadModel("esrgan") : props.onUpscaleShot())}
+          icon={<AppSymbol name="arrow.up.left.and.arrow.down.right" size={15} tintColor="white" />}
+        />
+      </View>
+      {props.canStylize ? (
+        <>
+          <SheetField label={gt`SD prompt source`}>
+            <Segmented
+              options={[
+                { value: "live", label: gt`Live caption` },
+                { value: "custom", label: gt`Custom` },
+              ]}
+              value={settings.sdPromptSource}
+              onChange={(sdPromptSource) => props.onUpdateSettings({ sdPromptSource })}
+            />
+          </SheetField>
+          {settings.sdPromptSource === "custom" ? (
+            <PromptInput
+              value={settings.sdCustomPrompt}
+              placeholder={gt`Prompt for SD generation`}
+              onChange={(sdCustomPrompt) => props.onUpdateSettings({ sdCustomPrompt })}
+            />
+          ) : null}
+          <SheetField label={gt`SD steps`}>
+            <Segmented
+              options={[
+                { value: 8, label: "8" },
+                { value: 12, label: "12" },
+                { value: 20, label: "20" },
+              ]}
+              value={settings.sdSteps}
+              onChange={(sdSteps) => props.onUpdateSettings({ sdSteps })}
+            />
+          </SheetField>
+        </>
+      ) : null}
+    </SheetSection>
+  );
+}
+
+function ShotButton(props: {
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly busy: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ busy: props.busy, disabled: props.busy }}
+      disabled={props.busy}
+      onPress={props.onPress}
+      className="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white/15 active:opacity-80"
+      style={{ opacity: props.busy ? 0.6 : 1 }}
+    >
+      {props.busy ? <ActivityIndicator color="white" size="small" /> : props.icon}
+      <AppText className="text-sm font-semibold text-white">{props.label}</AppText>
+    </Pressable>
+  );
+}
+
+function ModelsTab(props: TabProps) {
+  const gt = useGT();
+  return (
+    <SheetSection title={gt`On-device models`}>
+      {props.models.map((model) => {
+        const progress = downloadProgress(props.progress[model.id], gt);
+        return (
+          <View
+            key={model.id}
+            className="flex-row items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5"
+          >
+            <View className="flex-1 gap-0.5">
+              <AppText className="font-semibold text-white" numberOfLines={1}>
+                {model.name}
+              </AppText>
+              <AppText className="text-xs text-white/60" numberOfLines={2}>
+                {[
+                  model.backend,
+                  formatModelSize(model.sizeMb),
+                  ...(model.runnableNow ? [] : [gt`Download only`]),
+                ].join(" · ")}
+              </AppText>
+            </View>
+            {model.downloading || progress !== null ? (
+              <AppText className="text-sm font-semibold text-white">{progress ?? "…"}</AppText>
+            ) : model.ready ? (
+              <SheetButton label={gt`Delete`} onPress={() => props.onDeleteModel(model.id)} />
+            ) : (
+              <SheetButton
+                label={gt`Get`}
+                tone="primary"
+                onPress={() => props.onDownloadModel(model.id)}
+              />
+            )}
           </View>
-        ) : null}
-        {s.keepMemory && props.state.liveMode !== "off" ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={props.onResetConversation}
-            className="items-center rounded-xl bg-white/10 py-2 active:opacity-75"
-          >
-            <AppText className="text-xs font-semibold text-white">{gt`Clear Gemma 4 chat memory`}</AppText>
-          </Pressable>
-        ) : null}
-      </SheetSection>
-
-      <SheetSection title={gt`Enhancement, SD & sidecar`}>
-        <AppText className="text-xs text-white/55">{gt`SD prompt source`}</AppText>
-        <Segmented
-          options={[
-            { value: "live", label: gt`Live caption` },
-            { value: "custom", label: gt`Custom` },
-          ]}
-          value={s.sdPromptSource}
-          onChange={(next) => props.onUpdateSettings({ sdPromptSource: next })}
-        />
-        {s.sdPromptSource === "custom" ? (
-          <TextInput
-            value={s.sdCustomPrompt}
-            onChangeText={(text) => props.onUpdateSettings({ sdCustomPrompt: text })}
-            placeholder={gt`Prompt for SD generation`}
-            placeholderTextColor="rgba(255,255,255,0.35)"
-            className="rounded-xl bg-white/10 px-3 py-2.5 text-sm text-white"
-          />
-        ) : null}
-        <AppText className="text-xs text-white/55">{gt`SD steps`}</AppText>
-        <Segmented
-          options={[
-            { value: 8, label: "8" },
-            { value: 12, label: "12" },
-            { value: 20, label: "20" },
-          ]}
-          value={s.sdSteps}
-          onChange={(next) => props.onUpdateSettings({ sdSteps: next })}
-        />
-        <View className="flex-row gap-2">
-          <Pressable
-            accessibilityRole="button"
-            disabled={props.stylizing}
-            onPress={props.onStylizeShot}
-            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white/15 py-2.5 active:opacity-80"
-            style={{ opacity: props.stylizing ? 0.6 : 1 }}
-          >
-            {props.stylizing ? (
-              <ActivityIndicator color="white" size="small" />
-            ) : (
-              <AppSymbol name="wand.and.stars" size={16} tintColor="white" />
-            )}
-            <AppText className="text-xs font-semibold text-white">
-              {props.canStylize ? gt`Stylize (SD)` : gt`Snapshot`}
-            </AppText>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={props.upscaling}
-            onPress={() => (esrganReady ? props.onUpscaleShot() : props.onDownloadModel("esrgan"))}
-            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white/15 py-2.5 active:opacity-80"
-            style={{ opacity: props.upscaling ? 0.6 : 1 }}
-          >
-            {props.upscaling ? (
-              <ActivityIndicator color="white" size="small" />
-            ) : (
-              <AppSymbol name="arrow.up.left.and.arrow.down.right" size={15} tintColor="white" />
-            )}
-            <AppText className="text-xs font-semibold text-white">
-              {esrganReady ? gt`Upscale x4` : gt`Get ESRGAN`}
-            </AppText>
-          </Pressable>
-        </View>
-        <SheetToggle
-          label={gt`Face counter sidecar`}
-          detail={
-            faceReady
-              ? gt`Runs MediaPipe Face Detection for take metadata`
-              : gt`Downloads MediaPipe Face Detection (0.7 MB)`
-          }
-          value={props.state.visionModel === "face"}
-          onChange={(enabled) =>
-            enabled && !faceReady
-              ? props.onDownloadModel("face")
-              : props.onToggleFaceDetect(enabled)
-          }
-        />
-        <SheetToggle
-          label={gt`Save AI sidecar with takes`}
-          detail={gt`Stores effect, face count, and live notes as JSON next to each take`}
-          value={s.sidecarEnabled}
-          onChange={(next) => props.onUpdateSettings({ sidecarEnabled: next })}
-        />
-        <SheetToggle
-          label={gt`Show live telemetry pill`}
-          detail={gt`Displays active backend, latency ms, brightness, and face count`}
-          value={s.showDebugStats}
-          onChange={(next) => props.onUpdateSettings({ showDebugStats: next })}
-        />
-      </SheetSection>
-
-      <SheetSection title={gt`On-device models`}>
-        <View className="gap-2">
-          {props.models.map((model) => {
-            const prog = progressPercent(props.progress[model.id], gt);
-            const busy = model.downloading || prog !== null;
-            return (
-              <View
-                key={model.id}
-                className="flex-row items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5"
-              >
-                <View className="flex-1 gap-0.5">
-                  <AppText className="font-semibold text-white" numberOfLines={1}>
-                    {model.name}
-                  </AppText>
-                  <AppText className="text-xs text-white/60" numberOfLines={2}>
-                    {`${model.backend} · ${formatModelSize(model.sizeMb)}${model.runnableNow ? "" : " · download only"}`}
-                  </AppText>
-                </View>
-                {busy ? (
-                  <View className="rounded-full bg-white/15 px-3 py-1.5">
-                    <AppText className="text-xs font-semibold text-white">{prog ?? "…"}</AppText>
-                  </View>
-                ) : model.ready ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => props.onDeleteModel(model.id)}
-                    className="rounded-full bg-white/15 px-3 py-1.5 active:opacity-75"
-                  >
-                    <AppText className="text-xs font-semibold text-white">{gt`Delete`}</AppText>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => props.onDownloadModel(model.id)}
-                    className="rounded-full bg-white px-3 py-1.5 active:opacity-75"
-                  >
-                    <AppText className="text-xs font-semibold text-black">{gt`Get`}</AppText>
-                  </Pressable>
-                )}
-              </View>
-            );
-          })}
-        </View>
-      </SheetSection>
-    </CameraSheet>
+        );
+      })}
+    </SheetSection>
   );
 }

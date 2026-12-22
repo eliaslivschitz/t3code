@@ -11,7 +11,14 @@ import {
   modeFor,
   resolutionLabel,
 } from "./cameraFormat";
-import { CameraSheet, Segmented, SheetChoice, SheetSection, SheetToggle } from "./CameraSheet";
+import {
+  CameraSheet,
+  Segmented,
+  SheetChoice,
+  SheetSection,
+  SheetToggle,
+  type CameraDock,
+} from "./CameraSheet";
 import { ExposureSlider } from "./ExposureSlider";
 import type {
   CameraAudioInput,
@@ -44,7 +51,7 @@ export function CameraSettingsSheet(props: {
   readonly mode: CameraMode | undefined;
   readonly inputs: ReadonlyArray<CameraAudioInput>;
   readonly audioChoice: string;
-  readonly bottomInset: number;
+  readonly dock: CameraDock;
   readonly onMode: (mode: CameraMode) => void;
   readonly onControls: (update: CameraControlUpdate) => void;
   readonly onAudio: (uid: string) => void;
@@ -80,7 +87,7 @@ export function CameraSettingsSheet(props: {
     <CameraSheet
       title={gt`Camera settings`}
       closeLabel={gt`Close settings`}
-      bottomInset={props.bottomInset}
+      dock={props.dock}
       onClose={props.onClose}
     >
       <SheetSection title={gt`Brightness`} detail={evText}>

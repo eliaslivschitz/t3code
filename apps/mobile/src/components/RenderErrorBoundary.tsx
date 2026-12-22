@@ -12,6 +12,7 @@ interface RenderErrorBoundaryProps {
   readonly children: ReactNode;
   readonly resetKeys?: ReadonlyArray<unknown>;
   readonly renderFallback?: (props: RenderFailureProps) => ReactNode;
+  readonly onError?: (error: unknown) => void;
 }
 
 interface RenderErrorBoundaryState {
@@ -70,6 +71,7 @@ export class RenderErrorBoundary extends Component<
   override componentDidCatch(error: unknown, info: { componentStack?: string }) {
     // A caught render error never reaches Observe's global handler.
     Observe.reportError(error);
+    this.props.onError?.(error);
     this.setState({ componentStack: info.componentStack });
   }
 

@@ -15,6 +15,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { deleteAfterUpload } from "./cameraToggles";
+import { captureCameraError } from "./cameraErrorCapture";
 import { nativeCamera } from "./nativeCamera";
 
 export const cameraTakeEnvironment = createCameraTakeEnvironmentAtoms(connectionAtomRuntime);
@@ -117,6 +118,7 @@ async function uploadTake(take: LocalCameraTake): Promise<CameraUploadOutcome> {
       );
       if (minted._tag === "Failure") {
         const error = squashAtomCommandFailure(minted);
+        captureCameraError("upload", error, { takeId: take.takeId, step: "upload address" });
         return {
           takeId: take.takeId,
           status: "failed",
@@ -133,9 +135,13 @@ async function uploadTake(take: LocalCameraTake): Promise<CameraUploadOutcome> {
       if (state.remint && attempt === 0) continue;
       if (state.complete) return { takeId: take.takeId, status: "verified", path: state.path };
       const reason = state.error ? { message: state.error } : "incomplete";
+      if (state.remint && state.error) {
+        captureCameraError("upload", state.error, { takeId: take.takeId, step: "second attempt" });
+      }
       return { takeId: take.takeId, status: state.remint ? "failed" : "waiting", reason };
     }
   } catch (error) {
+    captureCameraError("upload", error, { takeId: take.takeId, step: "sending" });
     return {
       takeId: take.takeId,
       status: "failed",

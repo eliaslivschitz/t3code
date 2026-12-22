@@ -1,10 +1,11 @@
 import { Image } from "expo-image";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { cubicBezier, useReducedMotion } from "react-native-reanimated";
 
 import { SymbolView as AppSymbol, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { meterLevel } from "./cameraFormat";
 
 export const CAMERA_COLORS = {
@@ -28,8 +29,14 @@ export function ShutterButton(props: {
   readonly onPress: () => void;
   readonly onLongPress?: () => void;
   readonly onPressOut?: () => void;
+  readonly size?: number;
 }) {
   const reducedMotion = useReducedMotion();
+  const size = props.size ?? 84;
+  const dot = Math.round(size * 0.76);
+  const release = useStableCallback(() => props.onPressOut?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a held button that goes away with its layout never sees the finger lift
+  useEffect(() => release, [release]);
   return (
     <Pressable
       accessibilityRole="button"
@@ -37,20 +44,25 @@ export function ShutterButton(props: {
       accessibilityHint={props.hint}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
-      onPressOut={props.onPressOut}
+      onPressOut={release}
       delayLongPress={250}
       disabled={props.disabled}
       hitSlop={8}
-      className="h-[84px] w-[84px] items-center justify-center rounded-full border-[5px] border-white"
-      style={{ opacity: props.disabled || props.busy ? 0.4 : 1 }}
+      className="items-center justify-center rounded-full border-white"
+      style={{
+        width: size,
+        height: size,
+        borderWidth: Math.round(size * 0.06),
+        opacity: props.disabled || props.busy ? 0.4 : 1,
+      }}
     >
       {({ pressed }) => (
         <Animated.View
           style={{
-            width: 64,
-            height: 64,
+            width: dot,
+            height: dot,
             backgroundColor: CAMERA_COLORS.record,
-            borderRadius: props.recording ? 16 : 32,
+            borderRadius: props.recording ? dot / 4 : dot / 2,
             transform: [{ scale: props.recording ? 0.5 : pressed ? 0.92 : 1 }],
             transitionProperty: ["transform", "borderRadius"],
             transitionDuration: reducedMotion ? 0 : 220,

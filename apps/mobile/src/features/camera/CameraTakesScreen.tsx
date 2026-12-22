@@ -40,6 +40,8 @@ import {
   formatTakeDuration,
   micLabel,
 } from "./cameraFormat";
+import { CameraErrorBoundary } from "./CameraErrorBoundary";
+import { captureCameraError } from "./cameraErrorCapture";
 import { CAMERA_COLORS } from "./CameraControls";
 import {
   cameraTakeEnvironment,
@@ -70,6 +72,15 @@ const VIEWER_EXITING = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
 
 /** The phone's take journal as a camera roll: every take, and whether the computer has it. */
 export function CameraTakesScreen() {
+  const navigation = useNavigation();
+  return (
+    <CameraErrorBoundary onExit={() => navigation.goBack()}>
+      <CameraTakesScreenInner />
+    </CameraErrorBoundary>
+  );
+}
+
+function CameraTakesScreenInner() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -80,8 +91,10 @@ export function CameraTakesScreen() {
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
 
-  const showError = (cause: unknown) =>
+  const showError = (cause: unknown) => {
+    captureCameraError("takes", cause);
     setError(cause instanceof Error ? cause.message : String(cause));
+  };
 
   const reload = () =>
     nativeCamera
