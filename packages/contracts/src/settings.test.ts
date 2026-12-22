@@ -598,6 +598,13 @@ describe("Magic Composer server settings", () => {
       decodeServerSettings({ magicComposer: { pipeline: stages } }).magicComposer.pipeline,
     ).toEqual(stages);
 
+    // A client older than the server must still connect when a saved destination is new to it.
+    expect(
+      decodeServerSettings({
+        magicComposer: { allowedDestinations: ["here", "futureDestination", "new"] },
+      }).magicComposer.allowedDestinations,
+    ).toEqual(["here", "new"]);
+
     const saved = decodeServerSettings({
       magicComposer: {
         pipeline: ["agent", "engine", "agent"],

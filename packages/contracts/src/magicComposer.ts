@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   CommandId,
   EnvironmentId,
+  ForwardCompatibleArray,
   IsoDateTime,
   MessageId,
   NonBlankString,
@@ -64,6 +65,8 @@ const MagicComposerParticipant = Schema.Literals(["agent", "engine"]);
 const MagicComposerPipeline = Schema.Array(MagicComposerParticipant).check(Schema.isMinLength(1));
 const MagicComposerDestinationKind = Schema.Literals(["here", "thread", "new", "fork", "sideChat"]);
 const AllowedDestinations = Schema.Array(MagicComposerDestinationKind).check(Schema.isMaxLength(5));
+/** Clients decode saved settings to connect, so a newer server's destination must not reject them. */
+const SavedDestinations = ForwardCompatibleArray(MagicComposerDestinationKind);
 const UndoMs = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAGIC_COMPOSER_MAX_UNDO_MS }),
 );
@@ -148,7 +151,7 @@ const MagicComposerSettingsFields = Schema.Struct({
   recordTasks: Schema.optionalKey(Schema.Boolean),
   openDestination: Schema.optionalKey(Schema.Boolean),
   /** Empty allows no destinations. Absence means unset, not every destination. */
-  allowedDestinations: Schema.optionalKey(AllowedDestinations),
+  allowedDestinations: Schema.optionalKey(SavedDestinations),
   ...MagicComposerPolicyKeys,
 });
 
@@ -173,7 +176,7 @@ const MagicComposerSettingsInput = Schema.Struct({
   useMemory: Schema.optionalKey(Schema.Boolean),
   recordTasks: Schema.optionalKey(Schema.Boolean),
   openDestination: Schema.optionalKey(Schema.Boolean),
-  allowedDestinations: Schema.optionalKey(AllowedDestinations),
+  allowedDestinations: Schema.optionalKey(Schema.toEncoded(SavedDestinations)),
   ...MagicComposerPolicyKeys,
 });
 
