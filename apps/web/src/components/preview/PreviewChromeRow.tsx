@@ -46,6 +46,8 @@ interface Props {
   pictureInPictureDisabled?: boolean | undefined;
   onPickElement?: (() => void) | undefined;
   pickActive?: boolean | undefined;
+  /** What a pick can mark; defaults to the desktop tab's annotation tools. */
+  pickHint?: string | undefined;
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
   trailingActions?: ReactNode;
@@ -76,6 +78,7 @@ export function PreviewChromeRow({
   pictureInPictureDisabled,
   onPickElement,
   pickActive,
+  pickHint,
   pickDisabled,
   pickDisabledReason,
   trailingActions,
@@ -246,7 +249,7 @@ export function PreviewChromeRow({
                 ? pickDisabledReason
                 : pickActive
                   ? gt`Cancel annotation (Esc)`
-                  : gt`Annotate elements, regions, and drawings`
+                  : (pickHint ?? gt`Annotate elements, regions, and drawings`)
             }
           >
             <MousePointerClick className={cn(pickActive && "text-primary")} />

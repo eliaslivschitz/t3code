@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, PreviewAnnotationPayload, ThreadId } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  pickedElementContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -8,12 +12,14 @@ import { View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { addComposerDraftRecord, readComposerDraft } from "../../state/composerDrafts.ts";
 import { useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
@@ -81,6 +87,27 @@ export function BrowserPreviewScreen(props?: {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
     if (inspector === undefined) navigation.setParams({ tabId: next });
+  };
+  const attachPicked = (annotation: PreviewAnnotationPayload) => {
+    const record = pickedElementContextRecord(annotation);
+    if (!record) return;
+    const draftKey = `${environmentId}:${threadId}`;
+    if (!addComposerDraftRecord(draftKey, record)) {
+      alert(
+        resolveNow(msg("Too many context items")),
+        resolveNow(msg("Remove some context from the draft and try again.")),
+      );
+      return;
+    }
+    const draft = readComposerDraft(draftKey).text;
+    const separator = draft === "" || /\s$/.test(draft) ? "" : " ";
+    queueComposerDraft(
+      { environmentId, threadId },
+      `${draft}${separator}${formatComposerContextReference(record)} `,
+      "append",
+    );
+    // Beside the thread, the composer that now holds the chip is already in view.
+    if (inspector === undefined) navigation.goBack();
   };
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;
@@ -154,6 +181,11 @@ export function BrowserPreviewScreen(props?: {
                 {...(ready
                   ? {
                       onPaste: () => streamRef.current?.paste(),
+                      ...(pdfUri === null
+                        ? {
+                            onPick: () => command({ type: "pick", active: true, image: false }),
+                          }
+                        : {}),
                       onReleaseControl: () => command({ type: "releaseControl" }),
                     }
                   : {})}
@@ -175,6 +207,7 @@ export function BrowserPreviewScreen(props?: {
             interactive
             background={theme.sheet}
             onPictureInPicture={onPictureInPicture}
+            onPicked={attachPicked}
             onStreamingChange={setStreaming}
             onControl={(control) => setCanControl(control?.controller === "you")}
           />

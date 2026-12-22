@@ -177,6 +177,12 @@ export function start(configuration: PreviewStreamConfiguration) {
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
+        onPicking: (active) => {
+          // Taps answer differently while picking: a pick never opens the keyboard.
+          probeCache = null;
+          post({ type: "picking", active });
+        },
+        onPicked: (annotation) => post({ type: "picked", annotation }),
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;

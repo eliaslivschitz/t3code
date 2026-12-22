@@ -6,7 +6,11 @@ import {
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PreviewAnnotationPayload,
+  PreviewStreamHostSetup,
+} from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -49,6 +53,7 @@ type StreamBridge = {
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
   readonly onScrollDirection?: (direction: "up" | "down") => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
+  readonly onPicked?: (annotation: PreviewAnnotationPayload) => void;
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
@@ -213,6 +218,7 @@ function PreviewStreamDocumentView(
   const [gone, setGone] = useState(false);
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const [picking, setPicking] = useState(false);
   const dialogRef = useRef<PreviewStreamControl["dialog"]>(null);
   const promptDraft = useRef("");
   const handlers = useRef(props);
@@ -245,6 +251,7 @@ function PreviewStreamDocumentView(
     run.current?.("window.T3PreviewStream?.stop();");
     handlers.current.onStreamingChange?.(false);
     setControl(null);
+    setPicking(false);
     handlers.current.onControl?.(null);
     setError(message);
     setStatus("error");
@@ -401,6 +408,12 @@ function PreviewStreamDocumentView(
         });
         return;
       }
+      case "picking":
+        setPicking(message.active);
+        return;
+      case "picked":
+        current.onPicked?.(message.annotation);
+        return;
       case "pictureInPicture":
         current.onPictureInPicture?.(message, message.detail);
         return;
@@ -425,7 +438,7 @@ function PreviewStreamDocumentView(
   return (
     <View layout={{ flex: 1 }} style={{ background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
-      {!compact && control?.controller !== "you" ? (
+      {!compact && (picking || control?.controller !== "you") ? (
         <View
           layout={{
             flexDirection: "row",
@@ -439,9 +452,18 @@ function PreviewStreamDocumentView(
           }}
         >
           <Text fontSize={12} color={theme.muted} layout={{ flexShrink: 1 }}>
-            {previewStreamControlLabel(control, m)}
+            {picking
+              ? m(msg("Tap an element to add it to your message"))
+              : previewStreamControlLabel(control, m)}
           </Text>
-          {control?.canOperate ? (
+          {picking ? (
+            <Button
+              label={m(msg("Cancel"))}
+              tone="secondary"
+              compact
+              onPress={() => command({ type: "pick", active: false })}
+            />
+          ) : control?.canOperate ? (
             <Button
               label={m(msg("Take control"))}
               tone="secondary"

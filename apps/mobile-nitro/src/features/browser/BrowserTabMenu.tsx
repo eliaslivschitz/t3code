@@ -63,9 +63,10 @@ export function BrowserTabMenu(props: {
   readonly scheme: "light" | "dark";
   readonly onOpenOnDevice: (url: string) => void;
   readonly onPaste?: () => void;
+  readonly onPick?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
-  const { environmentId, tab, streaming, onPaste, onReleaseControl } = props;
+  const { environmentId, tab, streaming, onPaste, onPick, onReleaseControl } = props;
   const m = useMessages();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const canClose = useAtomValue(previewEnvironment.close.permissionAtom(environmentId));
@@ -113,6 +114,9 @@ export function BrowserTabMenu(props: {
                 systemImage: "doc.on.clipboard",
               }),
             ]
+          : []),
+        ...(onPick
+          ? [item("", "pick", m(msg("Pick an element")), { systemImage: "cursorarrow.click" })]
           : []),
         ...(onReleaseControl
           ? [item("", "release-control", m(msg("Release control")), { systemImage: "hand.raised" })]
@@ -163,6 +167,7 @@ export function BrowserTabMenu(props: {
     }
     if (id === "open-on-device" && deviceUrl) return props.onOpenOnDevice(deviceUrl);
     if (id === "paste") return onPaste?.();
+    if (id === "pick") return onPick?.();
     if (id === "release-control") return onReleaseControl?.();
     if (id === "hard-reload") return void adjust({ hardReload: true });
     if (id === "zoom:in") return void adjust({ zoomFactor: zoomTo(1) });

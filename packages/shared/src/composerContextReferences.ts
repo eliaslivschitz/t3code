@@ -4,10 +4,12 @@ import {
   type ComposerContextKind,
   type ComposerContextRecord,
   type ElementContextDetails,
+  type ElementContextRecord,
   type EnvironmentId,
   type WhatsAppConversation,
   type EnvironmentContextRecord,
   type KnownComposerContextRecord,
+  type PreviewAnnotationPayload,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -58,6 +60,22 @@ export function toKindScopedComposerContextId(
 ): ComposerContextId {
   const prefix = `${kind}_`;
   return toComposerContextId(`${prefix}${producerId}`);
+}
+
+/** The composer record for an element picked in a server browser tab. */
+export function pickedElementContextRecord({
+  id,
+  elements: [target],
+}: PreviewAnnotationPayload): ElementContextRecord | null {
+  if (!target) return null;
+  const { stack: _stack, pickedAt: _pickedAt, ...element } = target.element;
+  return {
+    version: 1,
+    kind: "element",
+    contextId: toComposerContextId(id),
+    label: `<${element.tagName}>`,
+    ...element,
+  };
 }
 
 export function formatComposerContextHref(kind: ComposerContextKind, contextId: ComposerContextId) {

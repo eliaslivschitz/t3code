@@ -58,12 +58,14 @@ export function BrowserTabMenu({
   tab,
   streaming,
   onPaste,
+  onPick,
   onReleaseControl,
 }: {
   readonly environmentId: EnvironmentId;
   readonly tab: PreviewSessionSnapshot;
   readonly streaming: boolean;
   readonly onPaste?: () => void;
+  readonly onPick?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
   const openLocalPreview = useOpenLocalPreview();
@@ -105,6 +107,7 @@ export function BrowserTabMenu({
     ...(onPaste
       ? [{ id: "paste", title: gt({ context: "verb" })`Paste`, image: "doc.on.clipboard" }]
       : []),
+    ...(onPick ? [{ id: "pick", title: gt`Pick an element`, image: "cursorarrow.click" }] : []),
     ...(onReleaseControl
       ? [{ id: "release-control", title: gt`Release control`, image: "hand.raised" }]
       : []),
@@ -174,6 +177,7 @@ export function BrowserTabMenu({
       return openLocalPreview({ environmentId, threadId: tab.threadId }, deviceUrl);
     }
     if (id === "paste") return onPaste?.();
+    if (id === "pick") return onPick?.();
     if (id === "release-control") return onReleaseControl?.();
     if (id === "hard-reload") return void run({ hardReload: true });
     if (id === "zoom:in") return void run({ zoomFactor: zoomTo(1) });

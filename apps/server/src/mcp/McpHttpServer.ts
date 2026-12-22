@@ -1868,7 +1868,9 @@ export const layerTools = Layer.mergeAll(
   layerDecisionToolkit,
   layerMagicComposerToolkit,
   layerBeadsToolkit,
-  toolkitRegistration(VideoToolkit, VideoHandlers.layer),
+  toolkitRegistration(VideoToolkit, VideoHandlers.layer).pipe(
+    Layer.provide(PendingUploadOwners.layer),
+  ),
   layerThemeToolkit,
   layerAndroidToolkit,
   layerHomeWidgetToolkit,

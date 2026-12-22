@@ -2,6 +2,8 @@
 
 import {
   type BrowserRecordingFrameRate,
+  COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationClickInput,
   type PreviewAutomationConsoleEntry,
@@ -19,6 +21,9 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
+  type PreviewAnnotationPayload,
+  type PreviewAnnotationRect,
+  truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
 import * as Schema from "effect/Schema";
@@ -573,6 +578,8 @@ export const captureViewport = async (
     readonly maxWidth?: number;
     readonly maxHeight?: number;
     readonly timeoutMs?: number;
+    /** A part of the page, in its CSS pixels from the top of the document. */
+    readonly clip?: PreviewAnnotationRect;
   },
 ) => {
   const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
@@ -580,6 +587,7 @@ export const captureViewport = async (
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
+    ...(options.clip === undefined ? {} : { clip: { ...options.clip, scale: 1 } }),
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -1465,6 +1473,186 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput, ti
     return;
   }
   await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, { timeout });
+};
+
+const PICKED_HTML_CHARS = 2_000;
+const PICKED_CROP_MARGIN_PX = 24;
+const PICKED_CROP_MAX_PX = 1_200;
+/** Leaves room in the viewer's 8 MB socket bound. */
+const PICKED_CROP_MAX_CHARS = 5_000_000;
+const PICK_HIGHLIGHT = {
+  showInfo: true,
+  showAccessibilityInfo: false,
+  contentColor: { r: 59, g: 130, b: 246, a: 0.25 },
+  borderColor: { r: 59, g: 130, b: 246, a: 0.9 },
+};
+// Selectors reach the agent, whose tools read them with Playwright: its CSS steps into open shadow
+// roots by itself, and into an iframe with a step of its own.
+const DESCRIBE_PICKED_FUNCTION = `function (htmlLimit, selectorLimit) {
+  const pathIn = (element) => {
+    const root = element.getRootNode();
+    const steps = [];
+    for (let node = element; node; node = node.parentElement) {
+      const testId = node.getAttribute("data-testid");
+      const unique = [node.id && "#" + CSS.escape(node.id), testId && '[data-testid="' + CSS.escape(testId) + '"]']
+        .find((selector) => selector && root.querySelectorAll(selector).length === 1);
+      if (unique) {
+        steps.unshift(unique);
+        break;
+      }
+      const twins = [...(node.parentNode?.children ?? [])].filter((other) => other.localName === node.localName);
+      steps.unshift(CSS.escape(node.localName) + (twins.length > 1 ? ":nth-of-type(" + (twins.indexOf(node) + 1) + ")" : ""));
+    }
+    const path = steps.join(" > ");
+    return root.host ? pathIn(root.host) + " " + path : path;
+  };
+  const selectorOf = (element) => {
+    const view = element.ownerDocument.defaultView;
+    if (view === view.top) return pathIn(element);
+    const frame = view.frameElement && selectorOf(view.frameElement);
+    return frame && frame + " >> internal:control=enter-frame >> " + pathIn(element);
+  };
+  const selector = selectorOf(this);
+  return {
+    tagName: this.localName,
+    selector: selector && selector.length <= selectorLimit ? selector : null,
+    html: this.outerHTML.slice(0, htmlLimit).toWellFormed(),
+  };
+}`;
+
+// Finds the element that draws a ::before icon, which CDP's own hit test answers with a node that
+// cannot be resolved.
+const ELEMENT_AT_POINT_FUNCTION = `(x, y) => {
+  let element = null;
+  for (let root = document; root; ) {
+    const inner = root.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+    root = element.shadowRoot;
+    if (root || !element.contentDocument) continue;
+    root = element.contentDocument;
+    const box = element.getBoundingClientRect();
+    x -= box.x + element.clientLeft;
+    y -= box.y + element.clientTop;
+  }
+  return element;
+}`;
+const PICK_OBJECT_GROUP = "t3-element-pick";
+
+type ViewportPoint = { readonly x: number; readonly y: number };
+
+const elementAtPoint = async (cdp: CDPSession, { x, y }: ViewportPoint) => {
+  const { result } = await cdp.send("Runtime.evaluate", {
+    expression: `(${ELEMENT_AT_POINT_FUNCTION})(${x}, ${y})`,
+    objectGroup: PICK_OBJECT_GROUP,
+  });
+  return result.objectId;
+};
+
+export const setElementPicking = async (cdp: CDPSession, active: boolean) => {
+  if (active) {
+    await cdp.send("DOM.enable");
+    await cdp.send("Overlay.enable");
+    return;
+  }
+  await cdp.send("Overlay.disable");
+  await cdp.send("DOM.disable");
+  await cdp.send("Runtime.releaseObjectGroup", { objectGroup: PICK_OBJECT_GROUP });
+};
+
+export const highlightElement = async (cdp: CDPSession, point: ViewportPoint) => {
+  const objectId = await elementAtPoint(cdp, point);
+  if (objectId) {
+    await cdp.send("Overlay.highlightNode", { objectId, highlightConfig: PICK_HIGHLIGHT });
+  }
+};
+
+/** Describes the element at a viewport point without sending the page any input. */
+export const pickElement = async (
+  page: Page,
+  cdp: CDPSession,
+  point: ViewportPoint,
+  options: { readonly image: boolean },
+): Promise<PreviewAnnotationPayload | null> => {
+  const objectId = await elementAtPoint(cdp, point);
+  if (!objectId) return null;
+  await cdp.send("Overlay.hideHighlight");
+  const { result } = await cdp.send("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration: DESCRIBE_PICKED_FUNCTION,
+    arguments: [{ value: PICKED_HTML_CHARS }, { value: COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS }],
+    returnByValue: true,
+  });
+  const picked = result.value as {
+    readonly tagName: string;
+    readonly selector: string | null;
+    readonly html: string;
+  };
+  const rect = await cdp.send("DOM.getBoxModel", { objectId }).then(
+    ({ model: { border } }) => {
+      const xs = border.filter((_, index) => index % 2 === 0);
+      const ys = border.filter((_, index) => index % 2 === 1);
+      const [x, y] = [Math.min(...xs), Math.min(...ys)];
+      return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+    },
+    () => ({ ...point, width: 0, height: 0 }),
+  );
+  const { cssVisualViewport: viewport } = await cdp.send("Page.getLayoutMetrics");
+  const left = Math.max(0, rect.x - PICKED_CROP_MARGIN_PX);
+  const top = Math.max(0, rect.y - PICKED_CROP_MARGIN_PX);
+  const crop = {
+    x: left,
+    y: top,
+    width: Math.min(viewport.clientWidth, rect.x + rect.width + PICKED_CROP_MARGIN_PX) - left,
+    height: Math.min(viewport.clientHeight, rect.y + rect.height + PICKED_CROP_MARGIN_PX) - top,
+  };
+  const image = options.image
+    ? await captureViewport(cdp, {
+        format: "png",
+        clip: { ...crop, x: crop.x + viewport.pageX, y: crop.y + viewport.pageY },
+      })
+        .then((full) => {
+          const { width, height } = pngSize(full);
+          const scale = PICKED_CROP_MAX_PX / Math.max(width, height);
+          return scale < 1 ? shrinkPng(cdp, full, scale) : full;
+        })
+        .catch(() => null)
+    : null;
+  const pageUrl = withoutDataPayload(page.url()).slice(0, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS);
+  const pageTitle = truncatePreviewTitle(await page.title().catch(() => "")) || null;
+  const createdAt = new Date().toISOString();
+  return {
+    id: NodeCrypto.randomUUID(),
+    pageUrl,
+    pageTitle,
+    comment: "",
+    elements: [
+      {
+        id: NodeCrypto.randomUUID(),
+        rect,
+        element: {
+          pageUrl,
+          pageTitle,
+          tagName: picked.tagName,
+          selector: picked.selector,
+          htmlPreview: picked.html,
+          componentName: null,
+          source: null,
+          stack: [],
+          styles: "",
+          pickedAt: createdAt,
+        },
+      },
+    ],
+    regions: [],
+    strokes: [],
+    styleChanges: [],
+    screenshot:
+      image === null || image.length > PICKED_CROP_MAX_CHARS
+        ? null
+        : { dataUrl: `data:image/png;base64,${image}`, ...pngSize(image), cropRect: crop },
+    createdAt,
+  };
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;

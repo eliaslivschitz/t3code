@@ -12,7 +12,11 @@ import {
   type PreviewStreamInput,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PreviewAnnotationPayload,
+  PreviewStreamHostSetup,
+} from "@t3tools/contracts";
 import {
   useEffectEvent,
   useImperativeHandle,
@@ -64,6 +68,7 @@ type NativeStreamBridge = {
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
   readonly onScrollDirection?: (direction: "up" | "down") => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
+  readonly onPicked?: (annotation: PreviewAnnotationPayload) => void;
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
@@ -248,6 +253,7 @@ function PreviewStreamDocumentView({
   onViewport,
   onScrollDirection,
   onControl,
+  onPicked,
   onPictureInPicture,
   onStreamingChange,
   onRetry,
@@ -298,6 +304,7 @@ function PreviewStreamDocumentView({
       .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
   };
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+  const [picking, setPicking] = useState(false);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
       `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
@@ -325,6 +332,7 @@ function PreviewStreamDocumentView({
     setControl(null);
     setFileChooser(null);
     setSelectMenu(null);
+    setPicking(false);
     onControl?.(null);
     setError(message);
     setStatus("error");
@@ -371,12 +379,20 @@ function PreviewStreamDocumentView({
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
-      {!compact && control?.controller !== "you" ? (
+      {!compact && (picking || control?.controller !== "you") ? (
         <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
-          <AppText className="text-xs text-foreground-muted">
-            {previewStreamControlLabel(control, messages)}
+          <AppText className="shrink text-xs text-foreground-muted">
+            {picking
+              ? gt`Tap an element to add it to your message`
+              : previewStreamControlLabel(control, messages)}
           </AppText>
-          {control?.canOperate ? (
+          {picking ? (
+            <Button
+              label={gt`Cancel`}
+              tone="secondary"
+              onPress={() => command({ type: "pick", active: false })}
+            />
+          ) : control?.canOperate ? (
             <Button
               label={gt`Take control`}
               tone="secondary"
@@ -465,6 +481,12 @@ function PreviewStreamDocumentView({
                 return;
               case "selectMenu":
                 setSelectMenu(message.menu);
+                return;
+              case "picking":
+                setPicking(message.active);
+                return;
+              case "picked":
+                onPicked?.(message.annotation);
                 return;
               case "pictureInPicture":
                 onPictureInPicture?.(message, message.detail);

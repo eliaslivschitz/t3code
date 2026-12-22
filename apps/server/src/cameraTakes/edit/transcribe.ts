@@ -9,7 +9,32 @@ const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 const local = process.env.LOCALAPPDATA ?? "";
 
+/** The linked machine that transcribes for this one. Set it where Whisper must never run. */
+export const transcriptionHost = () => process.env.T3CODE_TRANSCRIPTION_ENVIRONMENT_ID || undefined;
+
+/** Writes the speech in `source` to `output` as mono Opus, small enough to send to another machine. */
+export async function extractSpeech(source: string, output: string) {
+  try {
+    await exec(
+      "ffmpeg",
+      ["-i", source, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", output],
+      { windowsHide: true },
+    );
+  } catch (cause) {
+    throw new Error(
+      cause instanceof Error && "code" in cause && cause.code === "ENOENT"
+        ? "ffmpeg is not installed on this machine."
+        : "ffmpeg could not read audio from this file.",
+      { cause },
+    );
+  }
+}
+
 export async function transcribeVideo(videoPath: string): Promise<string> {
+  if (transcriptionHost())
+    throw new Error(
+      "This machine does not transcribe. Pass the file to video_transcribe as source to run it on the linked machine.",
+    );
   const vibeCliPath = process.env.VIBE_CLI_PATH || NodePath.join(local, "vibe", "vibe.exe");
   const modelPath =
     process.env.VIBE_MODEL_PATH ||
@@ -55,7 +80,7 @@ function transcribeWav(
       windowsHide: true,
     });
     vibe.stderr.resume();
-    const timeout = setTimeout(() => finish(new Error("Vibe timed out.")), 15 * 60_000);
+    const timeout = setTimeout(() => finish(new Error("Vibe timed out.")), 60 * 60_000);
     let finished = false;
     const finish = (error?: Error, text?: string) => {
       if (finished) return;
