@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import expo.modules.updates.IUpdatesController.FetchUpdateResult
@@ -70,6 +71,9 @@ object UpdateArchiveImporter {
     fun importRelease(context: Context, file: File, sha256: String): String =
         importRelease(context, sha256, file.length()) { file.inputStream() }
 
+    fun importRelease(context: Context, archive: ParcelFileDescriptor, sha256: String, size: Long): String =
+        importRelease(context, sha256, size) { ParcelFileDescriptor.AutoCloseInputStream(archive) }
+
     private fun importRelease(context: Context, sha256: String, size: Long, open: () -> InputStream): String {
         val runtime = context.assets.open("fingerprint").bufferedReader().use { it.readText().trim() }
         require(runtime.isNotEmpty()) { "Missing native runtime fingerprint" }
@@ -111,7 +115,7 @@ object UpdateArchiveImporter {
         })
     }
 
-    private fun download(url: String): InputStream {
+    internal fun download(url: String): InputStream {
         val response = client.newCall(Request.Builder().url(url).build()).execute()
         val body = response.body
         if (!response.isSuccessful || body == null) {

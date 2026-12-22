@@ -2,8 +2,10 @@ package com.t3tools.t3code.plus.control
 
 import android.content.Context
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.updates.UpdatePeer
+import java.io.File
 
 object PlusUpdateArchive {
     fun importRelease(context: Context, target: String, url: String, sha256: String, size: Long): String {
@@ -17,16 +19,41 @@ object PlusUpdateArchive {
             UpdatePeer.signedBy(pm, LitePairGate.PACKAGE, LitePairGate.CERT_SHA256)) {
             "Untrusted Lite update provider"
         }
-        val client = context.contentResolver.acquireUnstableContentProviderClient(UpdatePeer.AUTHORITY)
-            ?: error("Install the updated T3 Lite APK to import signed updates")
-        client.use {
-            val offer = Bundle().apply {
-                putString("url", url)
-                putString("sha256", sha256)
-                putLong("size", size)
+        require(sha256.matches(Regex("[0-9a-f]{64}"))) { "Invalid release digest" }
+        require(size in 1L..256L * 1024 * 1024) { "Invalid release size (maximum 256 MiB)" }
+        // Lite runs headless when Plus calls it and Android often denies that process network access.
+        val file = File.createTempFile("lite-", ".t3update", context.cacheDir)
+        try {
+            UpdateArchiveImporter.download(url).use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var count = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n == -1) break
+                        count += n
+                        check(count <= size) { "Lite update archive exceeds offered size" }
+                        output.write(buffer, 0, n)
+                    }
+                    check(count == size) { "Incomplete Lite update archive" }
+                }
             }
-            return it.call(UpdatePeer.METHOD, null, offer)?.getString("status")
-                ?: error("Lite returned no update status")
+            val client = context.contentResolver.acquireUnstableContentProviderClient(UpdatePeer.AUTHORITY)
+                ?: error("Install the updated T3 Lite APK to import signed updates")
+            client.use {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { archive ->
+                    val offer = Bundle().apply {
+                        putString("url", url)
+                        putParcelable("archive", archive)
+                        putString("sha256", sha256)
+                        putLong("size", size)
+                    }
+                    return it.call(UpdatePeer.METHOD, null, offer)?.getString("status")
+                        ?: error("Lite returned no update status")
+                }
+            }
+        } finally {
+            file.delete()
         }
     }
 }

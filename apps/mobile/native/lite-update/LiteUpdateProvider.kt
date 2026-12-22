@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 
 class LiteUpdateProvider : ContentProvider() {
     override fun onCreate() = true
@@ -19,8 +20,13 @@ class LiteUpdateProvider : ContentProvider() {
         require(method == UpdatePeer.METHOD && extras != null) { "Unknown update request" }
         val identity = Binder.clearCallingIdentity()
         try {
-            val status = UpdateArchiveImporter.importRelease(app, requireNotNull(extras.getString("url")),
-                requireNotNull(extras.getString("sha256")), extras.getLong("size"))
+            // Plus downloads for us: a provider-started Lite process often has no network.
+            @Suppress("DEPRECATION")
+            val archive = extras.getParcelable<ParcelFileDescriptor>("archive")
+            val sha256 = extras.getString("sha256") ?: run { archive?.close(); error("Missing release digest") }
+            val status = archive?.use { UpdateArchiveImporter.importRelease(app, it, sha256, extras.getLong("size")) }
+                ?: UpdateArchiveImporter.importRelease(app, requireNotNull(extras.getString("url")), sha256,
+                    extras.getLong("size"))
             return Bundle().apply { putString("status", status) }
         } catch (error: Exception) {
             // ContentProvider transports only a subset of exception types across Binder.
