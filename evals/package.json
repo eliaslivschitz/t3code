@@ -20,6 +20,7 @@
     "live-voice:late-result": "node --env-file-if-exists=../.env live-voice/late-result.ts",
     "live-voice:resume-pending": "node --env-file-if-exists=../.env live-voice/resume-pending.ts",
     "live-voice:hebrew": "node --env-file-if-exists=../.env live-voice/hebrew-turns.ts",
+    "my-chrome": "node my-chrome/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "test": "vp test run --config ../vite.config.ts --dir ."
