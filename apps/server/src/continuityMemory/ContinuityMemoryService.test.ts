@@ -843,6 +843,7 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
           let createSessionCalls = 0;
           const seenPeers: Array<unknown> = [];
           const seenSearchQueries: Array<unknown> = [];
+          let saveFails = false;
 
           const fakeConnection = {
             callTool: (tool: string, args: Record<string, unknown>) => {
@@ -867,7 +868,21 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
               if (tool === "add_messages_to_session") {
                 const messages = args.messages as ReadonlyArray<{ readonly peer_id: string }>;
                 seenPeers.push(messages[0]?.peer_id);
+                if (saveFails) {
+                  return Effect.succeed({
+                    isError: true,
+                    content: [{ text: "Failed to add messages: An unexpected error occurred" }],
+                  });
+                }
                 return Effect.succeed({ isError: false, content: [{ text: "{}" }] });
+              }
+              if (tool === "get_session_messages") {
+                const { metadata } = args.filters as { readonly metadata: { t3_key: string } };
+                const messages = metadata.t3_key === "t3:test:1@3" ? [{ id: "stored" }] : [];
+                return Effect.succeed({
+                  isError: false,
+                  content: [{ text: JSON.stringify({ messages }) }],
+                });
               }
               return Effect.succeed({ isError: false, content: [{ text: "[]" }] });
             },
@@ -917,6 +932,14 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
               "alice_dev",
               "alice_dev",
             ]);
+
+            // Honcho answers a repeated t3_key with a generic error; only a stored key counts as saved.
+            saveFails = true;
+            expect(yield* honcho.upsert({ ...item, version: 3 }, null)).toEqual({
+              remoteId: "t3:test:1@3",
+            });
+            const unsaved = yield* honcho.upsert({ ...item, version: 4 }, null).pipe(Effect.flip);
+            expect(unsaved.message).toContain("An unexpected error occurred");
 
             // Recall strips punctuation, deduplicates keywords, and caps at 16 words for FTS.
             yield* honcho.recall(
