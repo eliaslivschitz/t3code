@@ -19,6 +19,7 @@ import { useThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadResponseTimes } from "./ThreadResponseTimes";
+import { ThreadStatistics } from "./ThreadStatistics";
 import { useStartSideChat } from "./useStartSideChat";
 import { BeadsTaskRow } from "../beads/ThreadBeadsPane";
 import { useThreadBeads, useThreadBeadsLabels } from "../beads/useThreadBeads";
@@ -175,6 +176,7 @@ export function ThreadOverview({
           />
         </Pressable>
       </View>
+      {!sectionId && <ThreadStatistics threadRef={threadRef} />}
       {!sectionId && <ThreadResponseTimes threadRef={threadRef} />}
       {requests.length > 0 && (
         <View className="flex-row items-center gap-2">

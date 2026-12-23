@@ -119,6 +119,15 @@ export type UsageContribution = (
   price: ReturnType<typeof priceUsageWithCacheSavings>,
 ) => void;
 
+/** The usage that has an owner, one record at a time. */
+export interface OwnedUsage {
+  /** Files with none of these sessions are passed over whole. */
+  readonly sessionIds: ReadonlySet<string>;
+  /** Asked before copies merge: a copy without an owner must not stand in for one that has one. */
+  readonly accepts: (record: UsageRecord) => boolean;
+  readonly visit: UsageContribution;
+}
+
 export interface AggregateOptions {
   readonly onContribution?: UsageContribution;
   readonly timeZone: string;

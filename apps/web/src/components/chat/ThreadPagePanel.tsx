@@ -35,6 +35,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { useThreadOpensOnPage } from "./ThreadOpensOnPageToggle";
 import { ThreadOverview } from "./ThreadOverview";
+import { ThreadStatisticsLine } from "./ThreadStatistics";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
 import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
 import { useThreadPageInteractions } from "./useThreadPageInteractions";
@@ -176,6 +177,7 @@ export function ThreadPagePanel(props: {
             <T context="thread page view switcher">Overview</T>
           </ToggleGroupItem>
         </ToggleGroup>
+        {!showOverview && <ThreadStatisticsLine threadRef={threadRef} />}
         <div className="relative flex shrink-0 items-center gap-1">
           {interactions.canOperate && !showOverview ? (
             <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />

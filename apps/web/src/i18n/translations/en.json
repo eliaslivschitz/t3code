@@ -2653,6 +2653,10 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "bf1b41e239f48456": [["text"], " (partial)"],
+  "0af35d9fe4033428": ["Worked ", ["duration"]],
+  "dd33e0c1f91618c6": "Tokens unavailable",
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
   "654df89ca5d0cb31": "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
   "b29ec552c308203a": "T3 Code signs out unless another configuration uses this sign-in.",
   "4f168b63675a02e1": "Agents stop getting it from T3 Code.",
@@ -10464,6 +10468,8 @@
   "6db1a671fe0d556c": "Machine load",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Unavailable",
+  "d9e1765307098ba6": "Started",
+  "9e20218ff6ba8e60": "Agent worked",
   "9086c514bf648d6b": [
     [
       "count",
@@ -10817,6 +10823,7 @@
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
   "3c7763243445b28d": "Stop server",
+  "fe0eb900070652f4": "Thread statistics",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
   "16a8dea865f34121": "Destination project",
@@ -22089,6 +22096,22 @@
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "d57eef71f53204b9": "Cost",
+  "fe1c1f28d52ecb5c": "Your messages",
+  "450e72893a053e58": "Dev time (daily span)",
+  "74eafea6c9e2332e": "Dev time (sessions)",
+  "4eee7053d8064d87": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " helper agent"],
+        "other": [["count"], " helper agents"]
+      }
+    ]
+  ],
+  "13c3a9a3e8f0a9a2": "How this is measured",
+  "dda69633907c9ca7": "Agent worked adds up the agent's turns, without the time they waited for you.",
+  "d457072dd54afa82": "Helper agents that ran in their own session are counted only in their own line.",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
   "ccc3d1ee721610e0": "Per 1M tokens",
@@ -24234,6 +24257,8 @@
   "4d02a15432fc70ba": "Recall",
   "4d6b2c1967db0a00": "stall watchdog interval quiet minutes judge threshold confidence nudges cooldown triggers",
   "4d79859f17bd5845": "Sessions start after a gap of more than 30 minutes between prompts and include nearby replies.",
+  "eeb5241f0dd54c8a": "Tokens and cost cover finished turns. A cost marked ~ is an estimate at list prices, not what a subscription charges.",
+  "83368a4825981f67": "Some turns are missing from tokens or cost. They may have run on another computer, be older than the usage history T3 Code keeps, belong to an agent without usage access, or have used a model without a list price.",
   "4dab72264cd55ea6": "Showing concise intent. Click to restore original request wording.",
   "4dc78f33fdd2031b": "Camera unavailable",
   "5deee0a9651b08a8": ["End ", ["name"], " call"],

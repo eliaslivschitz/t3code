@@ -7176,6 +7176,10 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "bf1b41e239f48456": [["text"], " (partial)"],
+  "0af35d9fe4033428": ["Worked ", ["duration"]],
+  "dd33e0c1f91618c6": "Tokens unavailable",
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
   "654df89ca5d0cb31": "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
   "cbf47c59b0ae22c4": "Signed in",
   "a41f942a5d5544d7": "Needs sign-in",
@@ -10463,6 +10467,8 @@
   "27b24e3e8eaada60": ["Read ", ["path"], " +", ["count"], " more"],
   "1eda8f0046341481": ["Read ", ["path"]],
   "15166c1be00d83be": "Unavailable",
+  "d9e1765307098ba6": "Started",
+  "9e20218ff6ba8e60": "Agent worked",
   "9934be8a15d616f3": [["amount"], " (partial)"],
   "730cbd27813906fc": [
     [
@@ -15159,6 +15165,8 @@
   "4d0210586d9bbbb0": "First to respond",
   "4d02a15432fc70ba": "Recall",
   "4d79859f17bd5845": "Sessions start after a gap of more than 30 minutes between prompts and include nearby replies.",
+  "eeb5241f0dd54c8a": "Tokens and cost cover finished turns. A cost marked ~ is an estimate at list prices, not what a subscription charges.",
+  "83368a4825981f67": "Some turns are missing from tokens or cost. They may have run on another computer, be older than the usage history T3 Code keeps, belong to an agent without usage access, or have used a model without a list price.",
   "4de7d68e6266afac": "Stored in this environment's secret store and sent directly to Jev or Gemini.",
   "3d9be2639396c675": "Gemini Decision 2 API key",
   "4e10c3529d9e6b8a": "tokens",
@@ -16198,6 +16206,22 @@
   "d49e107d8c78c912": "Shared",
   "d4f94a6b6a4ce84d": "From a secret provider (edit in web Secrets settings).",
   "d57eef71f53204b9": "Cost",
+  "fe1c1f28d52ecb5c": "Your messages",
+  "450e72893a053e58": "Dev time (daily span)",
+  "74eafea6c9e2332e": "Dev time (sessions)",
+  "4eee7053d8064d87": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " helper agent"],
+        "other": [["count"], " helper agents"]
+      }
+    ]
+  ],
+  "13c3a9a3e8f0a9a2": "How this is measured",
+  "dda69633907c9ca7": "Agent worked adds up the agent's turns, without the time they waited for you.",
+  "d457072dd54afa82": "Helper agents that ran in their own session are counted only in their own line.",
   "d58e0182f0f170d1": "Install unknown apps",
   "f159e9c73f546363": "Install pushed APK updates directly on this device.",
   "d5a3446bf933a52e": "Access key",

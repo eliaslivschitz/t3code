@@ -583,6 +583,7 @@ import {
 } from "./whatsapp.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
+import { ThreadStatistics, ThreadStatisticsInput } from "./threadStatistics.ts";
 import {
   ProjectTopicRenameInput,
   ProjectTopicRenameResult,
@@ -1049,6 +1050,7 @@ export const WS_METHODS = {
 
   threadsResponseTimes: "threads.responseTimes",
   threadsCheckResponseTime: "threads.checkResponseTime",
+  threadsStatistics: "threads.statistics",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3019,6 +3021,12 @@ const WsThreadsCheckResponseTimeRpc = Rpc.make(WS_METHODS.threadsCheckResponseTi
   error: responseTimesRpcError,
 });
 
+const WsThreadsStatisticsRpc = Rpc.make(WS_METHODS.threadsStatistics, {
+  payload: ThreadStatisticsInput,
+  success: ThreadStatistics,
+  error: Schema.Union([UsageReadError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3881,6 +3889,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadPageFlushRpc,
   WsThreadsResponseTimesRpc,
   WsThreadsCheckResponseTimeRpc,
+  WsThreadsStatisticsRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

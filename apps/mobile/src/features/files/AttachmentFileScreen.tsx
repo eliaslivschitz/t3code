@@ -28,6 +28,7 @@ import { useRefreshAssetUrl, useRefreshAssetUrlSuccess } from "../../state/asset
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadOverview } from "../threads/ThreadOverview";
+import { useThreadStatistics } from "../threads/useThreadStatistics";
 import { threadTerminalMenu } from "../threads/ThreadGitControls";
 import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
 import { useOpensOnPageMenuItem } from "../threads/useOpenOnThreadPage";
@@ -94,6 +95,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
   const showOverview =
     pageKey !== null && (document.errorMissing || (overview?.key === pageKey && overview.open));
+  const { view: statistics } = useThreadStatistics(showOverview ? null : pageRef);
   const [pageScripts, setPageScripts] = useState<{
     readonly uri: string;
     readonly scripts: ReadonlyArray<ProjectScript>;
@@ -269,7 +271,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle = threadPage
     ? showOverview
       ? gt`Thread overview`
-      : gt`Thread page`
+      : (statistics?.line ?? gt`Thread page`)
     : sizeBytes > 0
       ? draftKey
         ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`

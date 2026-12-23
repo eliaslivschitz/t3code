@@ -4,7 +4,6 @@ import {
   type RunId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
@@ -17,6 +16,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
+import { threadWorkSignal } from "./threadWorkSignal.ts";
 
 /** How long a thread's responses took, and the checks of why one took long. */
 export function createResponseTimeAtoms<R, E>(
@@ -27,20 +27,7 @@ export function createResponseTimeAtoms<R, E>(
     label: "environment-data:thread:response-times",
     tag: WS_METHODS.threadsResponseTimes,
     staleTimeMs: 0,
-    refreshTrigger: ({ environmentId, input }) =>
-      Atom.make((get) => {
-        const thread = get(snapshotAtom(environmentId))?.threads.find(
-          ({ id }) => id === input.threadId,
-        );
-        if (thread === undefined) return null;
-        return [
-          thread.activeRunId,
-          thread.latestRunId,
-          thread.latestRunStartedAt != null,
-          thread.latestRunCompletedAt != null,
-          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-        ].join(" ");
-      }),
+    refreshTrigger: threadWorkSignal(snapshotAtom),
   });
   /** This client's own request for a response's check, while it runs and after it failed. */
   const responseCheckState = Atom.family((runId: RunId) =>

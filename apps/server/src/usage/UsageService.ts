@@ -18,6 +18,8 @@ import {
   UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
+  type ThreadStatistics,
+  type ThreadStatisticsInput,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -53,7 +55,8 @@ import type {
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { readPersonalAndroidRelease } from "./personalAndroidRelease.ts";
-import { readProjectDashboard } from "./projectDashboard.ts";
+import { readProjectDashboard, type ScanUsage } from "./projectDashboard.ts";
+import { readThreadStatistics } from "./threadStatistics.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -61,7 +64,7 @@ import {
   resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
-  type UsageContribution,
+  type OwnedUsage,
   type PreAggregatedFileRollup,
 } from "./usageAggregation.ts";
 import {
@@ -343,6 +346,10 @@ export class UsageService extends Context.Service<
       allowTranscriptUsage?: boolean,
       includeLocalAutomations?: boolean,
     ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
+    readonly threadStatistics: (
+      input: ThreadStatisticsInput,
+      allowUsage: boolean,
+    ) => Effect.Effect<ThreadStatistics, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1869,7 +1876,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-    onContribution?: UsageContribution,
+    owned?: OwnedUsage,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1958,7 +1965,7 @@ export const make = Effect.gen(function* () {
 
     yield* ensureScanCacheLoaded;
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
-    if (maxStaleMs !== undefined && maxStaleMs > 0) {
+    if (owned === undefined && maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
@@ -1971,13 +1978,17 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const windowStartMs =
-      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
-
     const retentionCutoffMs =
       settings.usageHistoryRetentionDays === "unlimited"
         ? 0
         : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+
+    // An earlier scan's files answer for a thread, and none past retention are kept. Reading such
+    // files again would take long and count usage that the next answer has not got.
+    const windowStartMs = Math.max(
+      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS,
+      owned !== undefined && input.maxStaleMs !== undefined ? retentionCutoffMs : 0,
+    );
 
     const inWindow = usageTimestampFilter({ ...input, ...hourlyWindow });
     const windowEndMs =
@@ -2108,6 +2119,18 @@ export const make = Effect.gen(function* () {
         }
         const kept: DirFileEntry[] = [];
         for (const file of retainedFiles) {
+          if (owned !== undefined) {
+            if (
+              file.cached !== undefined &&
+              !getFileMeta(file.cached).sessionIds.some((id) => owned.sessionIds.has(id))
+            )
+              continue;
+            const records = file.records.filter(owned.accepts);
+            if (records.length > 0) {
+              kept.push({ ...file, records, malformedRecords: [], preFiltered: true });
+            }
+            continue;
+          }
           if (isDaily && file.cached !== undefined) {
             const meta = getFileMeta(file.cached);
             if (
@@ -2228,7 +2251,7 @@ export const make = Effect.gen(function* () {
       providerRateModels.get(provider)?.(model);
 
     const aggregator = new UsageAggregator({
-      ...(onContribution ? { onContribution } : {}),
+      ...(owned ? { onContribution: owned.visit } : {}),
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -2395,10 +2418,10 @@ export const make = Effect.gen(function* () {
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
-        // Project dashboards read every record through onContribution; rollups skip it.
+        // Owned usage is read record by record; rollups skip that.
         const canUseRollup =
           isDaily &&
-          onContribution === undefined &&
+          owned === undefined &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
@@ -2581,6 +2604,7 @@ export const make = Effect.gen(function* () {
     } satisfies UsageSummary;
 
     const isSettledSummary =
+      owned === undefined &&
       !fromMemory &&
       !pricingSkipped &&
       !staleFileSnapshot &&
@@ -2685,6 +2709,36 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
+  const scanOwnedUsage = (settings: ServerSettingsValue): ScanUsage =>
+    Effect.fn("UsageService.scanOwnedUsage")(function* (sinceMs, owned, freshSinceMs) {
+      const now = yield* Clock.currentTimeMillis;
+      const day = (ms: number) =>
+        UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10));
+      const modelFilter = canonicalModelFilter(settings.usageModelFilter);
+      yield* scanSummary(
+        {
+          sinceDay: day(sinceMs),
+          untilDay: day(Math.max(now, sinceMs)),
+          timeZone: "UTC",
+          ...(modelFilter ? { modelFilter } : {}),
+          ...(freshSinceMs === undefined ? {} : { maxStaleMs: Math.max(0, now - freshSinceMs) }),
+        },
+        settings,
+        false,
+        owned,
+      );
+      yield* schedulePersist;
+    });
+
+  const threadStatistics = Effect.fn("UsageService.threadStatistics")(function* (
+    input: ThreadStatisticsInput,
+    allowUsage: boolean,
+  ) {
+    return yield* allowUsage && !input.withoutUsage
+      ? readThreadStatistics(input, scanOwnedUsage(yield* readSettings))
+      : readThreadStatistics(input);
+  });
+
   const projectDashboard = Effect.fn("UsageService.projectDashboard")(function* (
     input: ProjectDashboardInput,
     allowBbHistory?: boolean,
@@ -2695,26 +2749,7 @@ export const make = Effect.gen(function* () {
     const dashboard = yield* readProjectDashboard(
       input,
       allowBbHistory,
-      allowTranscriptUsage
-        ? (start, end, onContribution) =>
-            Effect.gen(function* () {
-              const day = (ms: number) =>
-                UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10));
-              const modelFilter = canonicalModelFilter(settings.usageModelFilter);
-              yield* scanSummary(
-                {
-                  sinceDay: day(start),
-                  untilDay: day(end),
-                  timeZone: "UTC",
-                  ...(modelFilter ? { modelFilter } : {}),
-                },
-                settings,
-                false,
-                onContribution,
-              );
-              yield* schedulePersist;
-            })
-        : undefined,
+      allowTranscriptUsage ? scanOwnedUsage(settings) : undefined,
     );
     if (!includeLocalAutomations) return dashboard;
     const sql = yield* SqlClient.SqlClient;
@@ -2735,7 +2770,13 @@ export const make = Effect.gen(function* () {
     );
     return androidRelease ? { ...dashboard, androidRelease } : dashboard;
   });
-  return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;
+  return {
+    readSummary,
+    refreshRates,
+    awaitPersisted,
+    projectDashboard,
+    threadStatistics,
+  } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

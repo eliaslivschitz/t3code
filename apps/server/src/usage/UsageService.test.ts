@@ -19,6 +19,7 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
+  ThreadId,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -495,10 +496,11 @@ describe("Codex usage history", () => {
 
 describe("UsageService", () => {
   it.effect(
-    "uses the same filtered and priced transcript records for project and environment usage",
+    "uses the same filtered and priced transcript records for thread, project and environment usage",
     () =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-01T10:01:00Z"));
         const line = claudeLine(1, 5, "priced");
         yield* Effect.promise(() =>
           NodeFSP.writeFile(transcript, line + line + claudeLine(2, 9, "excluded")),
@@ -507,8 +509,9 @@ describe("UsageService", () => {
           const sql = yield* SqlClient.SqlClient;
           const service = yield* UsageService.make;
           const projectId = ProjectId.make("project");
-          const start = "2026-08-01T09:59:00Z";
-          const end = "2026-08-01T10:01:00Z";
+          const start = "2026-08-01T09:58:00Z";
+          // Its last request is recorded a minute later.
+          const end = "2026-08-01T09:59:00Z";
           yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
           VALUES (${projectId},'Project','/repo','[]',${start},${end})`;
           yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -521,6 +524,15 @@ describe("UsageService", () => {
           const summary = yield* service.readSummary({
             ...WINDOW,
             modelFilter: { exclude: [{ model: "excluded" }] },
+          });
+          // A resumed session starts with a copy of the old one's records. No turn refers to this
+          // copy, and it is read first once the old file is gone.
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(
+              NodePath.join(NodePath.dirname(transcript), "copy.jsonl"),
+              claudeLine(1, 5, "priced", "copy"),
+            );
+            await NodeFSP.unlink(transcript);
           });
           const dashboard = yield* service.projectDashboard(request, false, true);
           assert.strictEqual(summary.buckets.length, 1);
@@ -535,6 +547,12 @@ describe("UsageService", () => {
             (yield* service.projectDashboard(request, false, false)).usage.costUsd,
             null,
           );
+          const thread = { threadId: ThreadId.make("thread"), timeZone: "UTC" };
+          assert.deepStrictEqual(
+            (yield* service.threadStatistics(thread, true)).usage?.thread,
+            dashboard.usage,
+          );
+          assert.strictEqual((yield* service.threadStatistics(thread, false)).usage, null);
         }).pipe(
           Effect.provide(
             layerService({

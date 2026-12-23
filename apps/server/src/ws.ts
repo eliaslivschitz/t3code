@@ -5455,6 +5455,10 @@ const layerWsRpc = (
           [WS_METHODS.threadPageState]: ({ threadId }) => threadPage.state(threadId),
           [WS_METHODS.threadPageInteract]: (input) => threadPage.interact(input),
           [WS_METHODS.threadPageFlush]: ({ threadId }) => threadPage.flush(threadId),
+          [WS_METHODS.threadsStatistics]: (input) =>
+            usage
+              .threadStatistics(input, currentSession.scopes.includes(AuthDiagnosticsReadScope))
+              .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
           [WS_METHODS.threadsResponseTimes]: ({ threadId }) => responseTimes.list(threadId),
           [WS_METHODS.threadsCheckResponseTime]: (input) => responseTimes.check(input),
           [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
