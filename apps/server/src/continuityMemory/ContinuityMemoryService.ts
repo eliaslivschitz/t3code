@@ -49,7 +49,11 @@ const BACKEND_RECALL_TIMEOUT_MS = 4_500;
 const BACKEND_RECALL_COOLDOWN_MS = 60_000;
 const RECALL_CACHE_TTL_MS = 30_000;
 const MAX_RECALL_CACHE_ENTRIES = 32;
+const BACKENDS = ["honcho", "lobu"] as const satisfies ReadonlyArray<MemoryBackendId>;
 const MAX_SYNC_ATTEMPTS = 10;
+const SYNC_BATCH = 32;
+/** Bounded, so that a row that cannot be marked as sent never keeps the sync going. */
+const MAX_SYNC_PASSES = 50;
 const MAX_DIAGNOSTIC_EVENTS = 25;
 const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
 const MAX_LOCAL_ITEMS_PER_TURN = 500;
@@ -256,9 +260,13 @@ export const makeLayer = (
         backend: MemoryBackendId,
       ): boolean => {
         const entry = settings?.mcpServers?.[backend];
-        if (entry === undefined) return true;
-        return entry.enabled === true || entry.onDemand === true;
+        return entry?.enabled === true || entry?.onDemand === true;
       };
+
+      const usedBackends = (settings: Effect.Success<typeof readSettings>) =>
+        settings?.enableContinuityMemory === true
+          ? BACKENDS.filter((backend) => isBackendEnabledInSettings(settings, backend))
+          : [];
 
       const recordDiagnosticEvent = Effect.fn("ContinuityMemoryService.recordDiagnosticEvent")(
         function* (event: Omit<ContinuityMemoryDiagnosticEvent, "id" | "at">) {
@@ -322,10 +330,13 @@ export const makeLayer = (
         return rows.map(mapRow);
       });
 
+      /** Answers whether it arrived. */
       const syncOneRow = Effect.fn("ContinuityMemoryService.syncOneRow")(function* (row: SyncRow) {
-        if (Option.isNone(adaptersOpt)) return;
+        if (Option.isNone(adaptersOpt)) return false;
         const adapter = adaptersOpt.value.all.find((a) => a.backend === row.backend);
-        if (adapter === undefined) return;
+        if (adapter === undefined) return false;
+        // The owner can switch the service off while the rest of the batch waits its turn.
+        if (!usedBackends(yield* readSettings).includes(row.backend)) return false;
         const item: LocalMemoryItem = {
           id: row.item_id,
           sourceRef: row.source_ref,
@@ -361,7 +372,7 @@ export const makeLayer = (
           const pred = predRows[0];
           if (pred !== undefined && pred.state === "pending") {
             // Defer until predecessor completes so supersedes_event_id stays ordered.
-            return;
+            return false;
           }
           supersedesRemoteId = pred?.remote_id ?? null;
         }
@@ -401,7 +412,7 @@ export const makeLayer = (
             SELECT status FROM memory_items WHERE id = ${row.item_id}
           `.pipe(Effect.orElseSucceed(() => []));
           const status = current[0]?.status;
-          if (status === undefined) return;
+          if (status === undefined) return false;
           if (status === "forgotten") {
             yield* sql`
               DELETE FROM memory_sync
@@ -416,7 +427,7 @@ export const makeLayer = (
               ),
               Effect.ignore,
             );
-            return;
+            return false;
           }
         }
 
@@ -473,6 +484,7 @@ export const makeLayer = (
             WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = ${row.op}
           `.pipe(Effect.ignore);
         }
+        return attemptResult._tag === "Success";
       });
 
       const syncPending: ContinuityMemoryServiceShape["syncPending"] = Effect.fn(
@@ -487,9 +499,8 @@ export const makeLayer = (
             : [state.done, { ...state, rerun: true }],
         );
         if (inFlight !== undefined) return yield* Deferred.await(inFlight);
-        const syncPass = Effect.gen(function* () {
-          const currentSettings = yield* readSettings;
-          if (currentSettings?.enableContinuityMemory !== true) return;
+        /** Answers whether there may be more to send, to a service that takes it. */
+        const syncBackend = Effect.fnUntraced(function* (backend: MemoryBackendId) {
           const ts = yield* nowIso;
           const due = yield* sql<SyncRow>`
             SELECT
@@ -509,8 +520,9 @@ export const makeLayer = (
             FROM memory_sync ms
             JOIN memory_items mi ON mi.id = ms.item_id
             WHERE ms.state = 'pending' AND ms.next_attempt_at <= ${ts}
+              AND ms.backend = ${backend}
             ORDER BY mi.created_at ASC, mi.version ASC
-            LIMIT 32
+            LIMIT ${SYNC_BATCH}
           `.pipe(
             Effect.tapError((cause) =>
               Effect.logWarning("ContinuityMemory failed to query pending memory_sync rows", {
@@ -519,19 +531,18 @@ export const makeLayer = (
             ),
             Effect.orElseSucceed(() => []),
           );
-          if (due.length === 0) return;
-
-          const byBackend = new Map<MemoryBackendId, SyncRow[]>();
-          for (const row of due) {
-            if (!isBackendEnabledInSettings(currentSettings, row.backend)) continue;
-            const list = byBackend.get(row.backend) ?? [];
-            list.push(row);
-            byBackend.set(row.backend, list);
-          }
-
+          const arrived = yield* Effect.forEach(due, syncOneRow);
+          return due.length === SYNC_BATCH && arrived.includes(true);
+        });
+        // Each service has a line of its own, so one that is away does not hold up the other.
+        const syncPass = Effect.gen(function* () {
           yield* Effect.forEach(
-            [...byBackend.values()],
-            (rows) => Effect.forEach(rows, syncOneRow, { discard: true }),
+            usedBackends(yield* readSettings),
+            (backend) =>
+              Effect.repeat(syncBackend(backend), {
+                while: (more) => more,
+                times: MAX_SYNC_PASSES,
+              }),
             { concurrency: "unbounded", discard: true },
           );
         });
@@ -557,7 +568,7 @@ export const makeLayer = (
 
       const enqueueSyncRows = (itemId: string, op: "upsert" | "forget", ts: string) =>
         Effect.forEach(
-          ["honcho", "lobu"] as const satisfies ReadonlyArray<MemoryBackendId>,
+          BACKENDS,
           (backend) =>
             sql`
               INSERT OR IGNORE INTO memory_sync (
@@ -1296,8 +1307,21 @@ export const makeLayer = (
         };
       });
 
+      // A copy is given up after a few tries, and a service can be away for longer than they take.
+      yield* sql`
+        UPDATE memory_sync SET state = 'pending', attempts = 0 WHERE state = 'failed'
+      `.pipe(Effect.ignore);
       // Kick off initial sync drain once at service startup for any pending rows.
       yield* triggerBackgroundSync;
+      // What waited for a service leaves when it is switched on, and not only with the next fact.
+      if (Option.isSome(serverSettings)) {
+        yield* serverSettings.value.streamChanges.pipe(
+          Stream.map((settings) => usedBackends(settings).join()),
+          Stream.changes,
+          Stream.runForEach((used) => (used ? syncPending() : Effect.void)),
+          Effect.forkIn(serviceScope),
+        );
+      }
 
       return ContinuityMemoryService.of({
         contextForTurn,

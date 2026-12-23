@@ -7,6 +7,7 @@ import {
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   type MagicComposerRotationEntry,
+  type ManagedPolicyDocument,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -24,6 +25,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -141,6 +143,7 @@ function makeTestLayer(options: {
   readonly capture?: { dispatched: string[]; beads: Array<Record<string, unknown>> };
   readonly historyFiles?: Map<string, string>;
   readonly historyStateDir?: string;
+  readonly policy?: ManagedPolicyDocument;
 }) {
   const sent: Array<{ commandId: string; threadId: string; messageId: string; text: string }> = [];
   const settingsLayer = ServerSettings.layerTest({
@@ -156,6 +159,7 @@ function makeTestLayer(options: {
   });
   const baseLayers = Layer.mergeAll(
     settingsLayer,
+    ManagedPolicy.layerTest(options.policy),
     Layer.succeed(
       DecisionEngine.DecisionEngine,
       DecisionEngine.DecisionEngine.of({
@@ -1970,6 +1974,33 @@ it.effect("follows onNoDecision and skips memory when useMemory is false", () =>
   );
 });
 
+it.effect("refuses to try a setting that the organization's policy locks", () => {
+  const requests: DecisionEngineDecideInput[] = [];
+  return Effect.gen(function* () {
+    const composer = yield* MagicComposer.MagicComposer;
+    const attempt = { ...existing(BUG_PROMPT), dryRun: true };
+    const refused = yield* composer
+      .assess({ ...attempt, settings: { pipeline: ["engine", "agent"] } })
+      .pipe(Effect.flip);
+    assert.include(refused.message, "magicComposer.pipeline");
+    assert.strictEqual(requests.length, 0);
+    yield* composer.assess({ ...attempt, settings: { requireConfirmation: true } });
+    assert.isAbove(requests.length, 0);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer({
+        answer: answerEvery("here"),
+        requests,
+        policy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: { "magicComposer.pipeline": { value: ["engine"], locked: true } },
+        },
+      }),
+    ),
+  );
+});
+
 describe("history persistence", () => {
   it.effect("persists redacted history entries across service restarts", () => {
     const historyFiles = new Map<string, string>();
@@ -2003,6 +2034,7 @@ describe("history persistence", () => {
       const saved = historyFiles.get(historyPath);
       assert.isDefined(saved);
       assert.notInclude(saved!, secretPrompt);
+      assert.notInclude(saved!, "T3 Code");
 
       const second = yield* Effect.gen(function* () {
         const composer = yield* MagicComposer.MagicComposer;

@@ -19,7 +19,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { SoundStudioWorkspace } from "../components/sound/SoundStudioWorkspace";
+import { StudioWorkspace } from "../components/studio/StudioWorkspace";
 import { WhatsAppWorkspace } from "../components/whatsapp/WhatsAppWorkspace";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
@@ -52,7 +52,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { environmentShell } from "../state/shell";
 import { environmentThreadStateAtom } from "../state/threads";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
-import { isShellLessPage } from "../components/sidebar/mainAppLocation";
+import { isShellLessPage, isStudioPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
@@ -263,7 +263,7 @@ function RootRouteBranch() {
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <WhatsAppWorkspace visible={pathname === "/whatsapp"} />
-        <SoundStudioWorkspace visible={pathname === "/sound-studio"} />
+        <StudioWorkspace visible={isStudioPage(pathname)} />
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}

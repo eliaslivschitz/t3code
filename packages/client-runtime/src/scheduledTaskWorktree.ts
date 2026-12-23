@@ -1,4 +1,9 @@
-import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
+import {
+  trimAsciiWhitespace,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ScheduledTask,
+  type VcsRef,
+} from "@t3tools/contracts";
 import { refSearchMatcher, sanitizeNewRefName } from "@t3tools/shared/git";
 
 /** An empty base is automatic: the project's default branch, else `main` or `master`. */
@@ -15,6 +20,21 @@ export function scheduledTaskWorktreeBaseRef(
     if (match) return match.name;
   }
   return "main";
+}
+
+/** The forms do not show a task's branch and picked folders, so saving keeps them while they fit. */
+export function scheduledTaskCheckout(
+  saved: Pick<ScheduledTask, "projectId" | "workspaceStrategy"> | null | undefined,
+  projectId: string | null,
+  next: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+): OrchestrationV2ThreadLaunchWorkspaceStrategy {
+  if (!saved || saved.projectId !== projectId) return next;
+  const was = saved.workspaceStrategy;
+  const fits =
+    was.type === "existing_worktree"
+      ? next.type === was.type && next.worktreePath === was.worktreePath
+      : next.type === was.type;
+  return fits ? { ...was, ...next } : next;
 }
 
 // Git refs cannot hold ASCII whitespace, so `feature login` searches as `feature-login`.

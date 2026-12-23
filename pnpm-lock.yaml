@@ -2644,6 +2644,12 @@ importers:
 
   packages/sound-studio:
     devDependencies:
+      '@t3tools/client-runtime':
+        specifier: workspace:*
+        version: link:../client-runtime
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

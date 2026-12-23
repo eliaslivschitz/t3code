@@ -29,6 +29,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
@@ -122,6 +123,7 @@ function EnvironmentMemorySection({
           disabled={!allowed || extractionLocked || saving}
           onPress={() => setPickingModel(true)}
         />
+        <StudioSettingsRow feature="memory" environmentId={environmentId} />
       </SettingsSection>
 
       <SettingsSection title={gt`Memory engines`}>

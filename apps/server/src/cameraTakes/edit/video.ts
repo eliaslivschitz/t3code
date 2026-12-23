@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { CameraTakeRecord } from "@t3tools/contracts";
+import { CameraCaptionStyle, type CameraTakeRecord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { burnCaptioned } from "./burn.ts";
@@ -27,15 +27,6 @@ const Cue = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
 });
 const count = Schema.isMaxLength(500);
-const StyleName = Schema.Literals([
-  "classic",
-  "tiktok",
-  "box",
-  "pill",
-  "bold",
-  "soft",
-  "highlight",
-]);
 const Hook = Schema.Struct({
   ...RangeFields,
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -71,7 +62,7 @@ export const Subtitles = Schema.Struct({
 export const Burn = Schema.Struct({
   ...Source,
   subtitles: Schema.optionalKey(FilePath),
-  style: Schema.optionalKey(StyleName),
+  style: Schema.optionalKey(CameraCaptionStyle),
   position: Schema.optionalKey(
     Schema.Number.check(Schema.isBetween({ minimum: 0.05, maximum: 0.95 })),
   ),
@@ -109,7 +100,7 @@ export const Plan = Schema.Struct({
   hooks: Schema.optionalKey(Schema.Array(Hook).check(Schema.isMaxLength(20))),
   denoise: Schema.optionalKey(Schema.Boolean),
   loudness: Schema.optionalKey(Schema.Boolean),
-  style: Schema.optionalKey(StyleName),
+  style: Schema.optionalKey(CameraCaptionStyle),
   position: Schema.optionalKey(Position),
   rollback: Schema.optionalKey(Schema.Boolean),
 });
@@ -196,7 +187,12 @@ async function transcript(source: string, take: CameraTakeRecord | undefined, re
       const saved = await NodeFSP.readFile(file, "utf8").catch(() => null);
       if (saved) return { file, srt: saved };
     }
-    if (status?.status === "transcribing" && Date.now() - status.updatedAt < 30 * 60_000)
+    // The worker always returns to a take it began, however long that takes. A transcript saved
+    // here meanwhile would replace its note and lose the edit.
+    if (
+      (status?.status === "transcribing" || status?.status === "rendering") &&
+      (status.worker || Date.now() - status.updatedAt < 30 * 60_000)
+    )
       return { status: "transcribing" as const };
     const journal = parseJournalTake(JSON.stringify(take));
     if (!journal) throw new Error("Invalid camera recording.");

@@ -37,6 +37,7 @@ import {
   DecisionEngineSettingsPatch,
 } from "./decisionEngine.ts";
 import { BeadsSettings, BeadsSettingsPatch, DEFAULT_BEADS_SETTINGS } from "./beads.ts";
+import { CameraTakesSettings, CameraTakesSettingsPatch } from "./cameraTakes.ts";
 import {
   DEFAULT_LIFECYCLE_HOOK_SETTINGS,
   LifecycleHookSettings,
@@ -1531,6 +1532,9 @@ const UsageHistoryRetentionDays = Schema.Union([
   Schema.Literal("unlimited"),
 ]);
 
+export const SPEECH_CORRECTION_THRESHOLDS = { always: 0, doubtful: 0.45, certain: 0.75 } as const;
+const SpeechCorrectionThreshold = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 const CloudSpeechCredential = SettingsSecretValue.pipe(
   Schema.withDecodingDefault(Effect.succeed("")),
 );
@@ -1639,6 +1643,10 @@ export const ServerSettings = Schema.Struct({
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** How likely a mistake has to be before the draft correction model runs. 0 runs it without asking. */
+  speechCorrectionThreshold: SpeechCorrectionThreshold.pipe(
+    Schema.withDecodingDefault(Effect.succeed(SPEECH_CORRECTION_THRESHOLDS.doubtful)),
   ),
   projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -1879,6 +1887,8 @@ export const ServerSettings = Schema.Struct({
   magicComposer: MagicComposerSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
   ),
+  /** What this machine does with a video from the phone's camera; a take keeps the steps it arrived with. */
+  cameraTakes: CameraTakesSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Server-owned Top Git checkout. Clients can change `personalView`, and cannot send `path`. */
   topGit: Schema.Struct({
     path: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -2479,6 +2489,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  speechCorrectionThreshold: Schema.optionalKey(SpeechCorrectionThreshold),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
@@ -2635,6 +2646,7 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
   skillsEnabled: Schema.optionalKey(Schema.Boolean),
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
+  cameraTakes: Schema.optionalKey(CameraTakesSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({
       path: Schema.optionalKey(Schema.String),
@@ -2681,6 +2693,11 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 
 function carriesHookActions(patch: ServerSettingsPatch): boolean {
   return (patch.lifecycleHooks?.rules ?? []).some(lifecycleHookRuleStartsWork);
+}
+
+/** The host sends this prompt to an agent for every video that arrives. */
+function carriesCameraAgent(patch: ServerSettingsPatch): boolean {
+  return patch.cameraTakes?.agent !== undefined && patch.cameraTakes.agent !== null;
 }
 
 export function requiredScopesForServerSettingsPatch(
@@ -2731,7 +2748,7 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) || carriesHookActions(patch)
+    ...(carriesProjectScripts(patch) || carriesHookActions(patch) || carriesCameraAgent(patch)
       ? [AuthOrchestrationOperateScope]
       : []),
   ];

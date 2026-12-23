@@ -19,6 +19,7 @@ import { Button } from "../../components/ui/Button";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { hasStudio, openStudioAt } from "../studio/openStudio";
 
 /** Environment-wide quick defaults inside the composer's wand long-press panel. */
 export function MagicComposerQuickConfig(props: {
@@ -85,6 +86,14 @@ export function MagicComposerQuickConfig(props: {
             ? gt`Magic Composer · Defaults for ${{ environment: environmentLabel }}`
             : gt`Magic Composer · Defaults`}
         </Text>
+        {hasStudio() ? (
+          <Button
+            size="compact"
+            tone="text"
+            label={gt`Open studio`}
+            onPress={() => openStudioAt({ feature: "magic", env: environmentId })}
+          />
+        ) : null}
         <Button
           size="compact"
           tone="text"

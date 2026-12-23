@@ -1,0 +1,76 @@
+import {
+  CommonActions,
+  getStateFromPath,
+  StackActions,
+  type LinkingOptions,
+  type NavigationAction,
+  type ParamListBase,
+} from "@react-navigation/native";
+import type { StudioHost } from "@t3tools/client-runtime/studio/host";
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { environmentCatalog } from "../../connection/catalog";
+import { isAndroidControlAvailable } from "../../lib/native/android-control";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { magicComposerEnvironment } from "../../state/magicComposer";
+import { connectedEnvironmentIdsAtom, environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
+import { cameraTakeEnvironment } from "../camera/cameraUploads";
+import { nativeCamera } from "../camera/nativeCamera";
+import { studioPhone } from "../camera/studioPhone";
+import { isSettingsRoute } from "../settings/settings-navigation";
+import { studioVoice } from "../voice-input/studioVoice";
+import { openSoundWindow } from "./openStudio";
+
+export function createStudioHost(app: {
+  readonly navigation: {
+    readonly dispatch: (action: NavigationAction) => void;
+    readonly canGoBack: () => boolean;
+    readonly goBack: () => void;
+  };
+  readonly linking: LinkingOptions<ParamListBase>["config"];
+  readonly chosenEnvironment: () => EnvironmentId | null;
+  readonly chooseSettingsEnvironment: (environmentId: EnvironmentId) => void;
+}): StudioHost {
+  const { navigation } = app;
+  return {
+    registry: appAtomRegistry,
+    catalog: environmentCatalog,
+    presentations: environmentPresentations,
+    session: environmentSession,
+    server: serverEnvironment,
+    magicComposer: magicComposerEnvironment,
+    cameraTakes: cameraTakeEnvironment,
+    projects: environmentProjects,
+    threads: environmentThreadShells,
+    phone: studioPhone,
+    voice: studioVoice,
+    sound: isAndroidControlAvailable() ? "window" : "none",
+    preferredEnvironment: () =>
+      app.chosenEnvironment() ?? appAtomRegistry.get(connectedEnvironmentIdsAtom)[0] ?? null,
+    // Everything opens on top of the studio, so Back returns to it.
+    open: (target, environmentId) => {
+      if (target.to === "sound") openSoundWindow();
+      else if (target.to === "camera") {
+        // Two camera screens would share one camera, so an open one is used again.
+        if (nativeCamera)
+          navigation.dispatch(CommonActions.navigate("Camera", undefined, { pop: true }));
+      } else if (target.to === "thread") {
+        if (environmentId)
+          navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: target.id }));
+      } else {
+        const page = getStateFromPath(`settings/${target.page}`, app.linking)?.routes.at(-1);
+        if (!page || page.name === "Settings" || !isSettingsRoute(page.name)) return;
+        navigation.dispatch(CommonActions.navigate(page.name, page.params));
+        if (environmentId) app.chooseSettingsEnvironment(environmentId);
+      }
+    },
+    leave: () => {
+      if (navigation.canGoBack()) navigation.goBack();
+      else navigation.dispatch(StackActions.replace("Home"));
+    },
+  };
+}

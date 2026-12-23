@@ -20,7 +20,11 @@ import * as MemoryExtractor from "./MemoryExtractor.ts";
 const decodeServerSettings = Schema.decodeSync(ServerSettings);
 
 const makeSettingsLayer = (enableContinuityMemory: boolean) => {
-  const settings = decodeServerSettings({ enableContinuityMemory });
+  const server = { enabled: true, transport: { type: "stdio" as const, command: "node" } };
+  const settings = decodeServerSettings({
+    enableContinuityMemory,
+    mcpServers: { honcho: server, lobu: server },
+  });
   return Layer.succeed(ServerSettingsService.ServerSettingsService, {
     start: Effect.void,
     ready: Effect.void,
@@ -1061,7 +1065,24 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
 
         yield* Effect.gen(function* () {
           yield* runMigrations();
+          const sql = yield* SqlClient.SqlClient;
           const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          // Older than the note below, and more than one pass takes.
+          yield* sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+            INSERT INTO memory_items (
+              id, source_ref, version, supersedes_id, kind, text, text_key, project_id, status, origin_ref, created_at
+            )
+            SELECT 'old_' || i, 't3:test:' || i, 1, NULL, 'note', 'Old ' || i, 'old ' || i, NULL, 'active',
+              't3:test', '1970-01-01T00:00:00.000Z'
+            FROM n
+          `;
+          yield* sql`
+            INSERT INTO memory_sync (
+              item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+            )
+            SELECT id, 'honcho', 'upsert', 'pending', 0, NULL, NULL, created_at, created_at FROM memory_items
+          `;
           yield* mem.remember({
             text: "Sync only to enabled backends",
             kind: "preference",

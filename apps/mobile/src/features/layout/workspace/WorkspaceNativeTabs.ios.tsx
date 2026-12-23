@@ -28,6 +28,7 @@ import { useCompactWorkspaceTabs, useSystemWorkspaceTabBar } from "./useSystemWo
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
+import { openStudio } from "../../studio/openStudio";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
@@ -216,8 +217,8 @@ export function WorkspaceNativeTabs(props: {
       navigation.navigate(workspaceAppRoute(app));
       return;
     }
-    // The sound studio's window exists only on Android.
-    if (app !== "sound") selectTab(app);
+    if (app === "sound") openStudio();
+    else selectTab(app);
   };
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (

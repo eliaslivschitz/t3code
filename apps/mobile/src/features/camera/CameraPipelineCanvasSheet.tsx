@@ -1,3 +1,26 @@
+import {
+  addNode,
+  builtInPipeline,
+  compilePipelines,
+  createPipeline,
+  duplicatePipeline,
+  maskEffectsFor,
+  NODE_SPECS,
+  NODE_TYPES,
+  removeNode,
+  requiredModel,
+  toggleWire,
+  wireStream,
+  type CameraAiPipeline,
+  type CameraAiSettings,
+  type PipelineNode,
+  type PipelineNodeConfig,
+  type PipelineNodeType,
+  type PipelinePlan,
+  type SkippedNode,
+  type StreamKind,
+  type VisionModelId,
+} from "@t3tools/client-runtime/camera/pipelines";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
@@ -5,6 +28,7 @@ import { Alert, Pressable, View, type ScrollViewInstance } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { AppText } from "../../components/ui/AppText";
+import { openStudioAt } from "../studio/openStudio";
 import {
   downloadProgress,
   LanguageChoice,
@@ -21,30 +45,7 @@ import {
   VisionStatus,
   VoiceWindowChoice,
 } from "./CameraAiLabSheet";
-import type { CameraAiSettings } from "./cameraAiSettings";
 import { CAMERA_COLORS } from "./CameraControls";
-import {
-  addNode,
-  builtInPipeline,
-  compilePipelines,
-  createPipeline,
-  duplicatePipeline,
-  maskEffectsFor,
-  NODE_SPECS,
-  NODE_TYPES,
-  removeNode,
-  requiredModel,
-  toggleWire,
-  wireStream,
-  type CameraAiPipeline,
-  type PipelineNode,
-  type PipelineNodeConfig,
-  type PipelineNodeType,
-  type PipelinePlan,
-  type SkippedNode,
-  type StreamKind,
-  type VisionModelId,
-} from "./cameraPipelinesLogic";
 import {
   CameraSheet,
   Segmented,
@@ -85,7 +86,8 @@ export function CameraPipelineCanvasSheet(props: {
   readonly isModelMissing: (modelId: string) => boolean;
   readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
   readonly dock: CameraDock;
-  readonly onPipelines: (pipelines: ReadonlyArray<CameraAiPipeline>) => void;
+  readonly onSave: (pipeline: CameraAiPipeline) => void;
+  readonly onDelete: (id: string) => void;
   readonly onToggle: (id: string) => void;
   readonly canAsk: boolean;
   readonly listening: boolean;
@@ -156,20 +158,18 @@ export function CameraPipelineCanvasSheet(props: {
   /** Where a vision model really runs; "…" while it is starting. */
   const visionProcessor = (modelId: string | null) =>
     props.visionModels.find((model) => model.id === modelId)?.backend?.toUpperCase() ?? "…";
-  const change = (next: CameraAiPipeline) =>
-    props.onPipelines(props.pipelines.map((item) => (item.id === next.id ? next : item)));
   const select = (id: string | undefined) => {
     setSelectedId(id);
     setSelectedType(null);
     setAdding(false);
   };
   const append = (created: CameraAiPipeline) => {
-    props.onPipelines([...props.pipelines, created]);
+    props.onSave(created);
     select(created.id);
   };
   const remove = () => {
     if (active) props.onToggle(pipeline.id);
-    props.onPipelines(props.pipelines.filter((item) => item.id !== pipeline.id));
+    props.onDelete(pipeline.id);
     select(props.pipelines[0]?.id);
   };
   const askToRemove = () =>
@@ -219,15 +219,16 @@ export function CameraPipelineCanvasSheet(props: {
           icon="plus"
           onPress={() => append(createPipeline(props.pipelines))}
         />
-        <SheetButton
-          label={gt`Duplicate`}
-          onPress={() => append(duplicatePipeline(pipeline, props.pipelines))}
-        />
+        <SheetButton label={gt`Duplicate`} onPress={() => append(duplicatePipeline(pipeline))} />
         {!preset ? (
           <SheetButton label={gt`Delete`} tone="danger" onPress={askToRemove} />
         ) : preset !== pipeline ? (
-          <SheetButton label={gt`Reset`} onPress={() => change(preset)} />
+          <SheetButton label={gt`Reset`} onPress={() => props.onSave(preset)} />
         ) : null}
+        <SheetButton
+          label={gt`Open studio`}
+          onPress={() => openStudioAt({ feature: "camera", at: pipeline.id })}
+        />
       </View>
 
       {adding ? (
@@ -237,7 +238,7 @@ export function CameraPipelineCanvasSheet(props: {
               key={type}
               label={NODE_SPECS[type].label}
               onPress={() => {
-                change(addNode(pipeline, type));
+                props.onSave(addNode(pipeline, type));
                 setSelectedType(type);
                 setAdding(false);
               }}
@@ -327,12 +328,12 @@ export function CameraPipelineCanvasSheet(props: {
                 type={selected.type}
                 onToggle={(other) => {
                   const next = toggleWire(pipeline, selected.type, other);
-                  if (next) change(next);
+                  if (next) props.onSave(next);
                 }}
               />
             }
             onChange={(patch) =>
-              change({
+              props.onSave({
                 ...pipeline,
                 nodes: pipeline.nodes.map((item) =>
                   item.type === selected.type ? { ...item, ...patch } : item,
@@ -340,7 +341,7 @@ export function CameraPipelineCanvasSheet(props: {
               })
             }
             onRemove={() => {
-              change(removeNode(pipeline, selected.type));
+              props.onSave(removeNode(pipeline, selected.type));
               setSelectedType(null);
             }}
           />
@@ -355,7 +356,7 @@ export function CameraPipelineCanvasSheet(props: {
               <PromptInput
                 value={pipeline.name}
                 placeholder={gt`Pipeline name`}
-                onChange={(name) => change({ ...pipeline, name })}
+                onChange={(name) => props.onSave({ ...pipeline, name })}
               />
             </SheetField>
           )}

@@ -26,6 +26,7 @@ import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  SPEECH_CORRECTION_THRESHOLDS,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
   type ProjectId,
@@ -154,6 +155,7 @@ import {
   useSettingsControlLock,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { StudioSettingsRow } from "./StudioSettingsRow";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -698,6 +700,50 @@ function CleanupModelRow() {
             />
           </div>
         )
+      }
+    />
+  );
+}
+
+/** The check runs on the draft's environment, so its strictness is an environment setting there. */
+function CorrectionCheckRow() {
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const threshold = useScopedSettings().speechCorrectionThreshold;
+  const updateSettings = useUpdateScopedSettings();
+  const choices: readonly (readonly [number, string])[] = [
+    [SPEECH_CORRECTION_THRESHOLDS.always, gt`Fix every phrase`],
+    [SPEECH_CORRECTION_THRESHOLDS.doubtful, gt`When a mistake is likely`],
+    [SPEECH_CORRECTION_THRESHOLDS.certain, gt`Only a clear mistake`],
+  ];
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["speechCorrectionThreshold"]}
+      title={gt`Check before fixing`}
+      description={gt`How sure the check must be of a mistake before a phrase goes to the model.`}
+      control={
+        <Select
+          value={String(threshold)}
+          disabled={connectedEnvironments.length === 0}
+          onValueChange={(value) => {
+            if (value) updateSettings({ speechCorrectionThreshold: Number(value) });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Check before fixing`} className="max-w-72">
+            <SelectValue>
+              {choices.find(([value]) => value === threshold)?.[1] ??
+                gt`From ${{ percent: Math.round(threshold * 100) }}% likely`}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {choices.map(([value, label]) => (
+              <SelectItem key={value} value={String(value)}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
       }
     />
   );
@@ -1445,6 +1491,8 @@ export function VoiceSettingsPanel() {
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
+  const studioEnvironmentId =
+    settingsScope?.environment?.environmentId ?? destination.environmentId;
   const appleSpeechLocales = useAppleSpeechLocales();
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&
@@ -2136,6 +2184,7 @@ export function VoiceSettingsPanel() {
 
       <SettingsSection title={gt`Dictation fixes`}>
         <SettingsRow
+          {...setting("speech-draft-correction")}
           title={gt`Fix dictated phrases`}
           description={gt`Off by default. After a phrase settles, a direct model API can replace a mistaken word in the composer. The unsent draft around that phrase is sent. Code, paths, and mentions stay put.`}
           control={
@@ -2146,6 +2195,10 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        {draftCorrectionEnabled && settingsScope !== null ? <CorrectionCheckRow /> : null}
+        {studioEnvironmentId ? (
+          <StudioSettingsRow feature="dictation" environmentId={studioEnvironmentId} />
+        ) : null}
       </SettingsSection>
       <ReadAloudSettingsSection />
     </SettingsPageContainer>

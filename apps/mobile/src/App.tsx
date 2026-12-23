@@ -1,3 +1,4 @@
+import { installEditDownloads } from "./features/camera/editDownloads";
 import { installLitePairHost } from "./features/connection/litePairHost";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
@@ -136,6 +137,7 @@ import {
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
+import { studioLinkAction } from "./features/studio/openStudio";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
   attachRootNavigation,
@@ -189,17 +191,6 @@ const foldURLSubscription = isPlusFold
   : undefined;
 
 const appLinking = {
-  ...(isPlusFold
-    ? {
-        subscribe(listener: (url: string) => void) {
-          workspaceURLListener = listener;
-          for (const url of pendingFoldURLs.splice(0)) listener(url);
-          return () => {
-            if (workspaceURLListener === listener) workspaceURLListener = undefined;
-          };
-        },
-      }
-    : {}),
   prefixes: [
     Linking.createURL("/"),
     "t3code://",
@@ -212,10 +203,18 @@ const appLinking = {
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
   ...(Platform.OS === "android" && {
     subscribe(listener: (url: string) => void) {
-      const subscription = Linking.addEventListener("url", ({ url }) => {
+      const receive = (url: string) => {
         if (rootNavigationRef.isReady()) takeCachedAndroidNotificationPath(Linking, url);
         listener(url);
-      });
+      };
+      if (isPlusFold) {
+        workspaceURLListener = receive;
+        for (const url of pendingFoldURLs.splice(0)) receive(url);
+        return () => {
+          if (workspaceURLListener === receive) workspaceURLListener = undefined;
+        };
+      }
+      const subscription = Linking.addEventListener("url", ({ url }) => receive(url));
       return () => subscription.remove();
     },
   }),
@@ -240,6 +239,7 @@ const appLinking = {
       (selection as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
       settingsLinkAction(state, current) ??
+      studioLinkAction(state) ??
       getActionFromState(state, options)
     );
   },
@@ -323,6 +323,7 @@ const appServiceDisposers = [
   installThreadOutboxDelivery(),
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
+  installEditDownloads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installDoneThreadAppBadge(),

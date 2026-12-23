@@ -99,7 +99,7 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 
 export function buildWorkspaceAppEntries(input: {
   /**
-   * `camera` and `sound` are set only where their native module is built in (Android).
+   * `camera` is set only where its native module is built in (Android). `sound` is the studio.
    * `projects` is omitted where Projects already lives in the header or split pane; `settings`
    * is included from the workspace dock now that Settings is hosted inside Apps.
    */

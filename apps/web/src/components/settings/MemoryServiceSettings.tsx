@@ -53,6 +53,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { StudioSettingsRow } from "./StudioSettingsRow";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -634,6 +635,7 @@ export function EnvironmentMemorySettings({
           environment={environment}
           disabled={!allowed || extractionLocked || saving}
         />
+        <StudioSettingsRow feature="memory" environmentId={environment.environmentId} />
       </SettingsSection>
 
       <SettingsSection

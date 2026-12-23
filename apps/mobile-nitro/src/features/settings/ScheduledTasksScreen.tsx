@@ -18,7 +18,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskCheckout,
+  scheduledTaskWorktreeBaseRef,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -57,6 +60,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { openStudio } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -71,6 +75,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
+import { StudioSettingsRow } from "../studio/StudioSettingsRow.tsx";
 import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -222,6 +227,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
+      <StudioSettingsRow key="studio" feature="tasks" environmentId={environmentId} />
       {tasks.map((task) => (
         <View
           key={task.id}
@@ -265,10 +271,13 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               ...(task.schedule.type === "webhook"
                 ? []
                 : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+              { id: "studio", title: m(msg("Open in studio")) },
               { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
             ]}
             onSelect={(id) => {
               if (id === "edit") edit(task);
+              else if (id === "studio")
+                openStudio({ feature: "tasks", env: environmentId, at: task.id });
               else if (id === "delete") {
                 void showAlert(m(msg("Delete task?")), task.title, [
                   { title: m(msg("Cancel")), style: "cancel" },
@@ -779,7 +788,9 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
-      workspaceStrategy:
+      workspaceStrategy: scheduledTaskCheckout(
+        task,
+        currentDraft.projectId,
         currentDraft.workspace === "root"
           ? { type: "root" }
           : currentDraft.workspace === "existing_worktree"
@@ -789,6 +800,7 @@ function ScheduledTaskEditor(props: {
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
+      ),
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,

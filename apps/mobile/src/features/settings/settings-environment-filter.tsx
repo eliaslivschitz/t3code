@@ -124,6 +124,21 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
+/** The computer that Settings is limited to, when it is exactly one, and a way to choose one. */
+export function useSettingsEnvironmentChoice() {
+  const selection = useContext(SettingsEnvironmentSelectionContext);
+  if (selection === null) throw new Error("Settings environment filter provider is missing.");
+  const { selectedIds, setSelectedIds, selectProject } = selection;
+  const [chosenEnvironmentId = null] = selectedIds?.size === 1 ? selectedIds : [];
+  return {
+    chosenEnvironmentId,
+    chooseEnvironment: (environmentId: EnvironmentId) => {
+      setSelectedIds(new Set([environmentId]));
+      selectProject(null);
+    },
+  };
+}
+
 export function useSettingsEnvironmentFilter() {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");

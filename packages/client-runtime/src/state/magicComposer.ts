@@ -29,7 +29,11 @@ import * as Hex from "effect/encoding/Hex";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand, type AtomCommandResult } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  type AtomCommandResult,
+} from "./runtime.ts";
 import { readSelectedEffortValue, REASONING_EFFORT_OPTION_IDS } from "./threadExecution.ts";
 import {
   chooseVerifiedLoadBalancedEnvironment,
@@ -1610,6 +1614,13 @@ export function createMagicComposerEnvironmentAtoms<R, E>(
     history: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:magic-composer:history",
       tag: WS_METHODS.magicComposerHistory,
+    }),
+    /** The message being decided right now, or the last one. */
+    runs: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:magic-composer:runs",
+      tag: WS_METHODS.magicComposerSubscribeRuns,
+      // Every preview sends snapshots, so stop as soon as nobody looks.
+      idleTtlMs: 0,
     }),
   };
 }

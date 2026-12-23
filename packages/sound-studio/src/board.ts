@@ -14,8 +14,12 @@ export interface Port {
   readonly id: string;
   readonly kind: string;
   readonly label: string;
-  /** Takes any number of wires. Without it a new wire replaces the old one. */
+  /** An input that takes any number of wires. Without it a new wire replaces the old one. */
   readonly many?: true;
+  /** An output with one way on. A new step after it goes in between. */
+  readonly one?: true;
+  /** An input whose wires always stand for something true, so they cannot be cut or moved. */
+  readonly fixed?: true;
   /** Fine without a wire. */
   readonly optional?: true;
 }
@@ -27,6 +31,8 @@ interface FieldBase {
   readonly hint?: string;
   /** Shown only while the node's other settings make it matter. */
   readonly when?: (params: Params) => boolean;
+  /** Set when the field may stay empty (`null`): what happens then, such as "כמו בהגדרה הכללית". */
+  readonly unset?: string;
 }
 /** Fixed choices, or choices that depend on the server or on the node's other settings. */
 type Choices = Options | ((params: Params) => Options);
@@ -51,13 +57,35 @@ export type Field = FieldBase &
       }
     | { readonly type: "select"; readonly options: Choices; readonly value: string }
     | { readonly type: "many"; readonly options: Choices; readonly value: readonly string[] }
-    | { readonly type: "text"; readonly value: string; readonly placeholder: string }
+    | {
+        readonly type: "text";
+        readonly value: string;
+        readonly placeholder: string;
+        /** Opens the clock or the calendar of the device. The value is what an input of that kind holds. */
+        readonly input?: "time" | "datetime-local";
+      }
     | { readonly type: "area"; readonly value: string; readonly placeholder: string }
     | { readonly type: "toggle"; readonly value: boolean }
     /** Picks one of the saved voices. */
     | { readonly type: "voice"; readonly value: string }
-    /** A model of one of the server's providers. `none` is what leaving it empty means. */
-    | { readonly type: "model"; readonly value: null; readonly none?: string }
+    /** A model of one of the server's providers. `none` is what leaving it empty means, if it can be. */
+    | {
+        readonly type: "model";
+        readonly value: null;
+        readonly none?: string;
+        /** Leaves out the models that cannot answer the server's own questions. */
+        readonly answers?: true;
+      }
+    /** Rows of a model and when to use it. */
+    | { readonly type: "models"; readonly value: readonly Value[] }
+    /** One conversation, by its id. `none` is what leaving it empty means. */
+    | {
+        readonly type: "thread";
+        readonly value: string;
+        readonly none: string;
+        /** The field of the same card that holds the project, when only its chats fit. */
+        readonly project?: string;
+      }
   );
 export interface NodeDef {
   readonly type: string;
@@ -72,6 +100,14 @@ export interface NodeDef {
   readonly single?: true;
   /** A step the system always takes: it can be moved, not deleted. */
   readonly fixed?: true;
+  /** On the main line of the canvas. Tidying keeps all of these in one straight column. */
+  readonly main?: true;
+  /** Tidying puts it, and all that comes after it, below everything else. */
+  readonly floor?: true;
+  /** The kind of wire along which it is one link of a chain, so it can trade places with the next. */
+  readonly step?: string;
+  /** The toggle field that turns it on and off. The card shows it too. */
+  readonly power?: string;
 }
 export interface BoardNode {
   readonly id: string;
@@ -133,18 +169,27 @@ export function wireProblem(kit: Kit, graph: Graph, wire: Wire, via?: NodeDef): 
     a = from && kit.defs.get(from.type)?.outputs.find((p) => p.id === wire.out),
     b = to && kit.defs.get(to.type)?.inputs.find((p) => p.id === wire.in);
   if (!a || !b) return "החיבור לא קיים";
+  if (b.fixed && !b.many && graph.wires.some((w) => w.to === wire.to && w.in === wire.in))
+    return "החיבור הזה קבוע";
   if (a.kind !== b.kind && !via) return `כאן מתחבר רק ${kit.kinds[b.kind]!.name}`;
   const seen = new Set([wire.to]);
   for (const id of seen) for (const w of graph.wires) if (w.from === id) seen.add(w.to);
   if (seen.has(wire.from)) return "החיבור הזה היה סוגר מעגל";
   return undefined;
 }
+const portOf = (kit: Kit, graph: Graph, id: string, side: "inputs" | "outputs", port: string) =>
+  kit.defs.get(graph.nodes.find((n) => n.id === id)?.type ?? "")?.[side].find((p) => p.id === port);
+/** A wire that always stands for something true, so nobody can cut it. */
+export const isFixed = (kit: Kit, graph: Graph, wire: Wire) =>
+  portOf(kit, graph, wire.to, "inputs", wire.in)?.fixed === true;
 /** Adds a wire. A port that takes one wire lets go of the one it had. */
 function plug(kit: Kit, graph: Graph, wire: Wire) {
-  const def = kit.defs.get(graph.nodes.find((n) => n.id === wire.to)!.type)!,
-    many = def.inputs.find((p) => p.id === wire.in)!.many;
-  graph.wires = graph.wires.filter((w) =>
-    many ? !sameWire(w, wire) : w.to !== wire.to || w.in !== wire.in,
+  const many = portOf(kit, graph, wire.to, "inputs", wire.in)!.many,
+    one = portOf(kit, graph, wire.from, "outputs", wire.out)!.one;
+  graph.wires = graph.wires.filter(
+    (w) =>
+      !(many ? sameWire(w, wire) : w.to === wire.to && w.in === wire.in) &&
+      !(one && w.from === wire.from && w.out === wire.out),
   );
   graph.wires.push(wire);
 }
@@ -168,8 +213,28 @@ export function clean<N extends BoardNode>(kit: Kit, graph: Graph<N>): Graph<N> 
   return out;
 }
 
+/** Puts back the fixed steps and wires that a canvas from another version does not have. */
+export function mend(kit: Kit, graph: Graph, like: Graph) {
+  for (const n of like.nodes)
+    if (kit.defs.get(n.type)?.fixed && !graph.nodes.some((o) => o.id === n.id))
+      graph.nodes.push(structuredClone(n));
+  for (const w of like.wires)
+    if (
+      isFixed(kit, graph, w) &&
+      graph.nodes.some((n) => n.id === w.from) &&
+      !graph.wires.some((o) => sameWire(o, w))
+    )
+      graph.wires.push(w);
+  return graph;
+}
+
 /** Rows follow the flow; inside a row nodes sit under what feeds them, without overlapping. */
-export function tidy(graph: Graph, heightOf: (id: string) => number) {
+export function tidy(
+  graph: Graph,
+  heightOf: (id: string) => number,
+  isMain: (id: string) => boolean = () => false,
+  isFloor: (id: string) => boolean = () => false,
+) {
   const row = new Map<string, number>(),
     feeds = (id: string) => graph.wires.filter((w) => w.to === id).map((w) => w.from);
   const depth = (id: string): number => {
@@ -186,28 +251,43 @@ export function tidy(graph: Graph, heightOf: (id: string) => number) {
       const next = graph.wires.filter((w) => w.from === n.id).map((w) => row.get(w.to)!);
       if (next.length) row.set(n.id, Math.min(...next) - 1);
     }
-  const rows: string[][] = [];
-  for (const [id, r] of row) (rows[r] ??= []).push(id);
+  const below = new Set(graph.nodes.filter((n) => isFloor(n.id)).map((n) => n.id));
+  for (const id of below) for (const w of graph.wires) if (w.from === id) below.add(w.to);
+  const depths = (inside: boolean) =>
+      [...row].flatMap(([id, r]) => (below.has(id) === inside ? [r] : [])),
+    lower = Math.max(0, ...depths(false).map((r) => r + 1)) - Math.min(...depths(true));
+  if (lower > 0) for (const id of below) row.set(id, row.get(id)! + lower);
+  const levels: string[][] = [];
+  for (const [id, r] of row) (levels[r] ??= []).push(id);
+  const rows = levels.filter(Boolean);
   const x = new Map(graph.nodes.map((n) => [n.id, n.x]));
   const place = (ids: string[], want: (id: string) => number) => {
-    const wanted = ids.map((id) => ({ id, at: want(id) })).toSorted((a, b) => a.at - b.at);
+    // Cards that want the same place keep the order that they had.
+    const wanted = ids
+      .map((id) => ({ id, at: want(id) }))
+      .toSorted((a, b) => a.at - b.at || x.get(a.id)! - x.get(b.id)!);
     let shift = 0;
     wanted.forEach((w, i) => {
       if (i) w.at = Math.max(w.at, wanted[i - 1]!.at + COLUMN);
     });
-    for (const w of wanted) shift += want(w.id) - w.at;
-    shift /= wanted.length || 1;
+    const main = wanted.filter((w) => isMain(w.id)),
+      leading = main.length ? main : wanted;
+    for (const w of leading) shift += want(w.id) - w.at;
+    shift /= leading.length || 1;
     for (const w of wanted) x.set(w.id, w.at + shift);
   };
-  const middle = (ids: string[], fallback: number) =>
-    ids.length ? ids.reduce((a, id) => a + x.get(id)!, 0) / ids.length : fallback;
+  const middle = (id: string, others: string[]) => {
+    const main = isMain(id) ? others.filter(isMain) : [],
+      near = main.length ? main : others;
+    return near.length ? near.reduce((a, o) => a + x.get(o)!, 0) / near.length : x.get(id)!;
+  };
   for (let pass = 0; pass < 4; pass++) {
-    for (const ids of rows) place(ids, (id) => middle(feeds(id), x.get(id)!));
+    for (const ids of rows) place(ids, (id) => middle(id, feeds(id)));
     for (const ids of rows.toReversed())
       place(ids, (id) =>
         middle(
+          id,
           graph.wires.filter((w) => w.from === id).map((w) => w.to),
-          x.get(id)!,
         ),
       );
   }
@@ -349,6 +429,10 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
     return undefined;
   }
   disconnect(wire: Wire) {
+    if (isFixed(this.kit, this.graph, wire)) {
+      toast("החיבור הזה קבוע");
+      return;
+    }
     this.change((g) => {
       g.wires = g.wires.filter((w) => !sameWire(w, wire));
     });
@@ -377,11 +461,37 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
       const n = g.nodes.find((v) => v.id === id);
       if (!n) return;
       n.params = { ...n.params, [key]: value };
-      this.adjust(n);
+      this.adjust(n, g, key);
     }, step);
   }
-  /** Brings a node back in line after one of its settings changed. */
-  protected adjust(_node: N) {}
+  /** Brings a node, and what goes with it, back in line after one of its settings changed. */
+  protected adjust(_node: N, _graph: Graph<N>, _key: string) {}
+
+  /** The step before or after this one in its chain. */
+  beside(id: string, by: -1 | 1) {
+    const kind = this.def(id).step,
+      way = this.graph.wires.find((w) =>
+        by < 0
+          ? w.to === id && portOf(this.kit, this.graph, id, "inputs", w.in)?.kind === kind
+          : w.from === id && portOf(this.kit, this.graph, id, "outputs", w.out)?.kind === kind,
+      ),
+      other = way && (by < 0 ? way.from : way.to);
+    return kind !== undefined && other !== undefined && this.def(other).step === kind
+      ? other
+      : undefined;
+  }
+  /** Trades places with the step before or after it. */
+  shift(id: string, by: -1 | 1) {
+    const other = this.beside(id, by);
+    if (other === undefined) return;
+    const swap = (v: string) => (v === id ? other : v === other ? id : v);
+    this.change((g) => {
+      g.wires = g.wires.map((w) => ({ ...w, from: swap(w.from), to: swap(w.to) }));
+      const a = g.nodes.find((n) => n.id === id)!,
+        b = g.nodes.find((n) => n.id === other)!;
+      [a.x, a.y, b.x, b.y] = [b.x, b.y, a.x, a.y];
+    });
+  }
 
   /** Copies a node and everything after it next to the original, fed by the same source. */
   duplicate(id: string) {
@@ -418,9 +528,10 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
       g.nodes.push(node);
       const kind = (side: "inputs" | "outputs", id: string, port: string) =>
         this.def(id)[side].find((p) => p.id === port)!.kind;
-      const from = near?.wire ? { id: near.wire.from, port: near.wire.out } : near?.from,
-        to = near?.wire ? { id: near.wire.to, port: near.wire.in } : near?.to;
-      if (near?.wire) g.wires = g.wires.filter((w) => !sameWire(w, near.wire!));
+      const wire = near?.wire ?? (near?.from && this.onward(def, near.from)),
+        from = wire ? { id: wire.from, port: wire.out } : near?.from,
+        to = wire ? { id: wire.to, port: wire.in } : near?.to;
+      if (wire) g.wires = g.wires.filter((w) => !sameWire(w, wire));
       for (const end of [from, near?.also]) {
         const into = end && def.inputs.find((p) => p.kind === kind("outputs", end.id, end.port));
         if (into) g.wires.push({ from: end.id, out: end.port, to: node.id, in: into.id });
@@ -429,13 +540,31 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
         const out = def.outputs.find((p) => p.kind === kind("inputs", to.id, to.port));
         if (out) plug(this.kit, g, { from: node.id, out: out.id, to: to.id, in: to.port });
       }
+      this.adjust(g.nodes.at(-1)!, g, "");
     });
     this.selected = node.id;
     this.wire = undefined;
     this.tell("select");
     return node;
   }
+  /** The wire that a new node after this port has to go into, because the port has one way on. */
+  private onward(def: D, from: { readonly id: string; readonly port: string }) {
+    const port = portOf(this.kit, this.graph, from.id, "outputs", from.port),
+      fits = (p: Port) => p.kind === port?.kind;
+    return port?.one && def.inputs.some(fits) && def.outputs.some(fits)
+      ? this.graph.wires.find((w) => w.from === from.id && w.out === from.port)
+      : undefined;
+  }
   tidy(heightOf: (id: string) => number, step = true) {
-    this.change((g) => tidy(g, heightOf), step);
+    this.change(
+      (g) =>
+        tidy(
+          g,
+          heightOf,
+          (id) => this.def(id).main === true,
+          (id) => this.def(id).floor === true,
+        ),
+      step,
+    );
   }
 }

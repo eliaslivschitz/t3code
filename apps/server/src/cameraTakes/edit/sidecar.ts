@@ -2,6 +2,19 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
+
+import {
+  CameraTakeRun,
+  CameraTakesSettings,
+  DEFAULT_CAMERA_TAKES_SETTINGS,
+  type CameraTakeStepRun,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const decodeSteps = Schema.decodeUnknownOption(CameraTakesSettings);
+const decodeTimeline = Schema.decodeUnknownOption(CameraTakeRun.fields.timeline);
 
 export interface EditSidecar {
   readonly version: 1;
@@ -21,6 +34,12 @@ export interface EditSidecar {
   readonly captionStyle?: string;
   /** Vertical center of the captions, 0 (top) to 1 (bottom), over the preset's own. */
   readonly captionPosY?: number;
+  /** The last run of every step, in the order they began. */
+  readonly timeline?: ReadonlyArray<CameraTakeStepRun>;
+  /** The worker that wrote this. A note left by an earlier worker belongs to nobody anymore. */
+  readonly worker?: string | undefined;
+  /** How often a worker died on this take. That is not a failed attempt. */
+  readonly restarts?: number;
 }
 
 export interface JournalTakeGroup {
@@ -38,6 +57,7 @@ export interface JournalTake {
   readonly durationMs: number;
   readonly receivedAt: number;
   readonly group: JournalTakeGroup | null;
+  readonly steps: CameraTakesSettings;
 }
 
 const STATUSES = new Set<EditSidecar["status"]>([
@@ -87,6 +107,7 @@ export function parseJournalTake(line: string): JournalTake | null {
     durationMs: typeof capture.durationMs === "number" ? capture.durationMs : 0,
     receivedAt: typeof row.receivedAt === "number" ? row.receivedAt : capturedAt,
     group: parseGroup(row),
+    steps: Option.getOrElse(decodeSteps(row.steps), () => DEFAULT_CAMERA_TAKES_SETTINGS),
   };
 }
 
@@ -128,7 +149,23 @@ function parseSidecar(text: string): EditSidecar | null {
     ...(typeof row.captionPosY === "number" && Number.isFinite(row.captionPosY)
       ? { captionPosY: row.captionPosY }
       : {}),
+    timeline: Option.getOrElse(decodeTimeline(row.timeline), () => []),
+    ...(typeof row.worker === "string" ? { worker: row.worker } : {}),
+    ...(typeof row.restarts === "number" ? { restarts: row.restarts } : {}),
   };
+}
+
+/** Windows refuses a rename while another program looks at the file, which lasts a moment. */
+export async function renameWhenFree(from: string, to: string): Promise<void> {
+  for (let left = 10; ; left--) {
+    try {
+      return await NodeFSP.rename(from, to);
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (left === 0 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw error;
+      await NodeTimersPromises.setTimeout(200);
+    }
+  }
 }
 
 export async function writeSidecar(
@@ -140,5 +177,5 @@ export async function writeSidecar(
   await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
   const tmp = `${file}.${NodeCrypto.randomBytes(16).toString("hex")}.tmp`;
   await NodeFSP.writeFile(tmp, `${JSON.stringify(body)}\n`);
-  await NodeFSP.rename(tmp, file);
+  await renameWhenFree(tmp, file);
 }

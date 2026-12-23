@@ -1,6 +1,16 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  ForwardCompatibleArray,
+  ForwardCompatibleNullable,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 export const CAMERA_TAKE_UPLOAD_ROUTE_PREFIX = "/api/camera-takes/upload";
 /** tus 1.0 endpoint; the upload URL is this prefix plus the token from `relativeUrl`. */
@@ -79,6 +89,93 @@ export const CameraTakeCreateUploadUrlResult = Schema.Struct({
 });
 export type CameraTakeCreateUploadUrlResult = typeof CameraTakeCreateUploadUrlResult.Type;
 
+const between = (minimum: number, maximum: number) =>
+  Schema.Finite.check(Schema.isBetween({ minimum, maximum }));
+
+/** Rides in every settings sync and with every take of `cameraTakes.list`, so it stays bounded. */
+export const CAMERA_AGENT_PROMPT_MAX_LENGTH = 4_000;
+
+export const CameraTranscribeStep = Schema.Struct({
+  language: Schema.Literals(["auto", "he", "en"]),
+});
+export type CameraTranscribeStep = typeof CameraTranscribeStep.Type;
+
+export const CameraSilenceStep = Schema.Struct({
+  /** `edges` cuts only before the first word and after the last one. */
+  mode: Schema.Literals(["edges", "all"]),
+  minSeconds: between(0.05, 60),
+  /** Seconds left around speech. Only `all` reads it; `edges` has its own short pad. */
+  pad: between(0, 2),
+});
+export type CameraSilenceStep = typeof CameraSilenceStep.Type;
+
+export const CameraSoundStep = Schema.Struct({
+  denoise: Schema.Boolean,
+  loudness: Schema.Boolean,
+});
+export type CameraSoundStep = typeof CameraSoundStep.Type;
+
+export const CameraCaptionStyle = Schema.Literals([
+  "classic",
+  "tiktok",
+  "box",
+  "pill",
+  "bold",
+  "soft",
+  "highlight",
+]);
+export type CameraCaptionStyle = typeof CameraCaptionStyle.Type;
+
+export const CameraCaptionsStep = Schema.Struct({
+  style: CameraCaptionStyle,
+  /** 0 is the top and 1 the bottom; null is where the style puts it. */
+  position: Schema.NullOr(between(0.05, 0.95)),
+});
+export type CameraCaptionsStep = typeof CameraCaptionsStep.Type;
+
+export const CameraAgentStep = Schema.Struct({
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(CAMERA_AGENT_PROMPT_MAX_LENGTH)),
+  /** Null is the model of the take's thread. */
+  modelSelection: Schema.NullOr(ModelSelection),
+});
+export type CameraAgentStep = typeof CameraAgentStep.Type;
+
+/**
+ * What the computer does with a video that arrived. A step is on when it is not null. A step this
+ * version cannot read is null too, so a client saves only the steps it changed.
+ */
+export const CameraTakesSettings = Schema.Struct({
+  transcribe: ForwardCompatibleNullable(CameraTranscribeStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed({ language: "auto" })),
+  ),
+  title: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  silence: ForwardCompatibleNullable(CameraSilenceStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  sound: ForwardCompatibleNullable(CameraSoundStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  captions: ForwardCompatibleNullable(CameraCaptionsStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  agent: ForwardCompatibleNullable(CameraAgentStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+});
+export type CameraTakesSettings = typeof CameraTakesSettings.Type;
+
+export const DEFAULT_CAMERA_TAKES_SETTINGS = Schema.decodeSync(CameraTakesSettings)({});
+
+export const CameraTakesSettingsPatch = Schema.Struct({
+  transcribe: Schema.optionalKey(Schema.NullOr(CameraTranscribeStep)),
+  title: Schema.optionalKey(Schema.Boolean),
+  silence: Schema.optionalKey(Schema.NullOr(CameraSilenceStep)),
+  sound: Schema.optionalKey(Schema.NullOr(CameraSoundStep)),
+  captions: Schema.optionalKey(Schema.NullOr(CameraCaptionsStep)),
+  agent: Schema.optionalKey(Schema.NullOr(CameraAgentStep)),
+});
+export type CameraTakesSettingsPatch = typeof CameraTakesSettingsPatch.Type;
+
 export const CameraTakeRecord = Schema.Struct({
   takeId: CameraTakeId,
   projectId: ProjectId,
@@ -91,6 +188,10 @@ export const CameraTakeRecord = Schema.Struct({
   receivedAt: NonNegativeInt,
   capture: CameraTakeCapture,
   ...CameraTakeGroupFields,
+  /** The setting at the moment the take arrived. Absent on older takes: today's defaults. */
+  steps: Schema.optional(CameraTakesSettings),
+  /** The server that received it. Servers of one computer share the folder, and one follows it. */
+  environmentId: Schema.optional(EnvironmentId),
 });
 export type CameraTakeRecord = typeof CameraTakeRecord.Type;
 
@@ -116,6 +217,47 @@ export const CameraTakeEdit = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 export type CameraTakeEdit = typeof CameraTakeEdit.Type;
+
+/** One step the computer ran on a take. Cut, sound and captions are one encode, so they are one `render`. */
+export const CameraTakeStepRun = Schema.Struct({
+  step: Schema.Literals(["transcribe", "silence", "render"]),
+  startedAt: NonNegativeInt,
+  /** Null while the step runs. */
+  ms: Schema.NullOr(NonNegativeInt),
+  error: Schema.optionalKey(Schema.String),
+});
+export type CameraTakeStepRun = typeof CameraTakeStepRun.Type;
+
+/** What happened to one take. Never holds its transcript: clients read the list every few seconds. */
+export const CameraTakeRun = Schema.Struct({
+  takeId: CameraTakeId,
+  /** The take's thread, which can still be missing for a moment after the take arrived. */
+  threadId: ThreadId,
+  fileName: Schema.String,
+  receivedAt: NonNegativeInt,
+  durationMs: NonNegativeInt,
+  sizeBytes: NonNegativeInt,
+  /** Null for a take from before the setting existed. */
+  steps: Schema.NullOr(CameraTakesSettings),
+  status: CameraTakeEditStatus,
+  error: Schema.NullOr(Schema.String),
+  /** Name of the newest edited file; it changes with every new edit. */
+  revision: Schema.optionalKey(Schema.String),
+  /** When that file was finished, by the steps, by the agent or by hand. */
+  editedAt: Schema.optionalKey(NonNegativeInt),
+  timeline: ForwardCompatibleArray(CameraTakeStepRun),
+  /** Whether the agent got its message. Absent when the take has no agent step. */
+  agentStarted: Schema.optionalKey(Schema.Boolean),
+});
+export type CameraTakeRun = typeof CameraTakeRun.Type;
+
+export const CameraTakeListInput = Schema.Struct({
+  limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })),
+});
+export type CameraTakeListInput = typeof CameraTakeListInput.Type;
+
+/** Newest first. */
+export const CameraTakeListResult = Schema.Array(CameraTakeRun);
 
 export const CameraTakeReadEditInput = Schema.Struct({
   takeId: CameraTakeId,

@@ -1,5 +1,6 @@
 import {
   type MagicComposerDestination,
+  type MagicComposerNamedChoice,
   type MagicComposerRouteTask,
   type MagicComposerSegment,
   type ModelSelection,
@@ -14,7 +15,7 @@ import * as Schema from "effect/Schema";
 
 import type * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import type { ExecOption } from "./routing.ts";
+import { publicChoice, type ExecOption } from "./routing.ts";
 
 const TITLE_CHARS = 96;
 const CHOICE_CHARS = 160;
@@ -34,17 +35,13 @@ export interface MagicComposerAgentDestinationChoice {
   readonly destination: MagicComposerDestination;
 }
 
-export interface PublicChoice {
-  readonly question: string;
-  readonly options: ReadonlyArray<string>;
-  readonly selected: string;
-}
-
 export interface MagicComposerAgentStageInput {
   readonly originalText: string;
   readonly tasks: ReadonlyArray<MagicComposerSegment>;
   readonly destinations: ReadonlyArray<MagicComposerAgentDestinationChoice>;
   readonly execOptions: ReadonlyArray<ExecOption>;
+  /** Names the reported choices for the owner. Not part of the prompt. */
+  readonly optionNames: ReadonlyMap<string, string>;
   readonly instructions: string;
   readonly projectInstructions: string;
   readonly modelInstructions: string;
@@ -60,7 +57,7 @@ export interface MagicComposerAgentStageResult {
   readonly latencyMs: number;
   readonly questionCount: number;
   readonly optionCount: number;
-  readonly choices: ReadonlyArray<PublicChoice>;
+  readonly choices: ReadonlyArray<MagicComposerNamedChoice>;
 }
 
 export class MagicComposerAgent extends Context.Service<
@@ -134,8 +131,8 @@ export function sanitizePublicChoices(
     readonly selected: string;
   }>,
   secrets: ReadonlyArray<string>,
-): ReadonlyArray<PublicChoice> {
-  const sanitized: PublicChoice[] = [];
+): ReadonlyArray<MagicComposerNamedChoice> {
+  const sanitized: MagicComposerNamedChoice[] = [];
   for (const choice of choices) {
     const question = clipChoice(choice.question);
     if (question.length === 0 || leaksPrivate(question, secrets)) continue;
@@ -151,48 +148,6 @@ export function sanitizePublicChoices(
   }
   return sanitized;
 }
-
-const publicLabel = (key: string, used: Map<string, number>): string => {
-  const base =
-    key === "here"
-      ? "Here"
-      : key === "fork"
-        ? "Fork"
-        : key === "sideChat"
-          ? "Side chat"
-          : key === "local"
-            ? "Local"
-            : key === "worktree"
-              ? "Worktree"
-              : key.startsWith("new:")
-                ? "New thread"
-                : key.startsWith("thread:")
-                  ? "Existing thread"
-                  : key.startsWith("m")
-                    ? "Model"
-                    : "Choice";
-  const count = (used.get(base) ?? 0) + 1;
-  used.set(base, count);
-  return count === 1 ? base : `${base} ${count}`;
-};
-
-const labelMap = (keys: ReadonlyArray<string>): Map<string, string> => {
-  const used = new Map<string, number>();
-  return new Map(keys.map((key) => [key, publicLabel(key, used)]));
-};
-
-const choiceFromKeys = (
-  question: string,
-  keys: ReadonlyArray<string>,
-  selectedKey: string,
-): PublicChoice | undefined => {
-  if (keys.length === 0 || !keys.includes(selectedKey)) return undefined;
-  const labels = labelMap(keys);
-  const options = [...new Set(keys.map((key) => labels.get(key) ?? key))];
-  const selected = labels.get(selectedKey);
-  if (selected === undefined || !options.includes(selected)) return undefined;
-  return { question, options, selected };
-};
 
 const workspaceStrategyFor = (
   mode: "local" | "worktree" | undefined,
@@ -295,24 +250,22 @@ const interpretTasks = (
   }
   const destinationKeys = input.destinations.map((choice) => choice.key);
   const modelKeys = input.execOptions.map((_, index) => `m${index}`);
-  const choices = tasks.flatMap((task, index): PublicChoice[] => {
-    const raw = output.tasks[index];
-    const destinationChoice =
-      raw === undefined
+  const choices = output.tasks.flatMap((raw, index) => {
+    const choose = (kind: string, keys: ReadonlyArray<string>, selectedKey: string | undefined) =>
+      selectedKey === undefined
         ? undefined
-        : choiceFromKeys(`Destination ${index + 1}`, destinationKeys, raw.destinationKey);
-    const modelChoice =
-      raw?.modelKey !== undefined && modelKeyIndex(raw.modelKey) !== undefined
-        ? choiceFromKeys(`Model ${index + 1}`, modelKeys, raw.modelKey)
-        : undefined;
-    const workspaceKey = raw?.workspaceMode;
-    const workspaceChoice =
-      workspaceKey === undefined
-        ? undefined
-        : choiceFromKeys(`Workspace ${index + 1}`, ["local", "worktree"], workspaceKey);
-    return [destinationChoice, modelChoice, workspaceChoice].filter(
-      (choice): choice is PublicChoice => choice !== undefined,
-    );
+        : publicChoice({
+            question: `${kind} ${index + 1}`,
+            keys,
+            selectedKey,
+            optionNames: input.optionNames,
+            confidence: raw.confidence,
+          });
+    return [
+      choose("Destination", destinationKeys, raw.destinationKey),
+      choose("Model", modelKeys, raw.modelKey),
+      choose("Workspace", ["local", "worktree"], raw.workspaceMode),
+    ].filter((choice) => choice !== undefined);
   });
   const confidence = Math.min(...tasks.map((task) => task.confidence));
   return {

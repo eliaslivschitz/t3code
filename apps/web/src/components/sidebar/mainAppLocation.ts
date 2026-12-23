@@ -14,12 +14,16 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
+export function isStudioPage(pathname: string) {
+  return pathname === "/studio" || pathname.startsWith("/studio/");
+}
+
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname === "/projects" ||
     pathname.startsWith("/projects/") ||
     pathname === "/whatsapp" ||
-    pathname === "/sound-studio" ||
+    isStudioPage(pathname) ||
     /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }

@@ -2,6 +2,7 @@ import {
   DECISION_ENGINE_LIMITS,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
+  type MagicComposerNamedChoice,
   type MagicComposerSegment,
 } from "@t3tools/contracts";
 
@@ -9,12 +10,6 @@ const TITLE_CHARS = 96;
 const RELATIONS = ["independent", "sequence", "result", "condition", "uncertain"] as const;
 const CHOICES = ["same", ...RELATIONS] as const;
 const DEPENDENT = new Set<string>(["sequence", "result", "condition"]);
-
-export interface PublicChoice {
-  readonly question: string;
-  readonly options: ReadonlyArray<string>;
-  readonly selected: string;
-}
 
 export interface BoundaryCandidate {
   readonly id: string;
@@ -37,7 +32,7 @@ export interface BoundaryOutcome {
   readonly tasks: ReadonlyArray<MagicComposerSegment>;
   readonly needsConfirmation: boolean;
   readonly confidence: number;
-  readonly choices: ReadonlyArray<PublicChoice>;
+  readonly choices: ReadonlyArray<MagicComposerNamedChoice>;
 }
 
 function titleOf(text: string): string {
@@ -170,13 +165,19 @@ const publicChoice = (
   question: string,
   options: ReadonlyArray<string>,
   selected: string | undefined,
-): PublicChoice | undefined => {
+  confidence: number,
+): MagicComposerNamedChoice | undefined => {
   if (selected === undefined || !options.includes(selected)) return undefined;
   const unique = [
     ...new Set(options.map((option) => option.trim()).filter((option) => option !== "")),
   ];
   if (!unique.includes(selected)) return undefined;
-  return { question, options: unique, selected };
+  return {
+    question,
+    options: unique,
+    selected,
+    ...(Number.isFinite(confidence) ? { confidence } : {}),
+  };
 };
 
 function makeTask(text: string, start: number, end: number, index: number): MagicComposerSegment {
@@ -195,13 +196,18 @@ export function readBoundaryPlan(
   const sharedConfidence = plan.sharedEligible ? answerConfidence(decision, "shared") : 1;
   const choices = [
     ...selected.flatMap((choice, index) => {
-      const made = publicChoice(`Boundary ${index + 1}`, CHOICES, choice);
+      const made = publicChoice(
+        `Boundary ${index + 1}`,
+        CHOICES,
+        choice,
+        confidences[index] ?? Number.NaN,
+      );
       return made === undefined ? [] : [made];
     }),
     ...(plan.sharedEligible
-      ? [publicChoice("Shared opening", ["none", "prefix"], sharedChoice)].flatMap((choice) =>
-          choice === undefined ? [] : [choice],
-        )
+      ? [
+          publicChoice("Shared opening", ["none", "prefix"], sharedChoice, sharedConfidence),
+        ].flatMap((choice) => (choice === undefined ? [] : [choice]))
       : []),
   ];
   const missing = selected.some(

@@ -80,6 +80,32 @@ const PATHS: Record<string, string> = {
   edit: '<path d="M5 19l1-4L16 5l3 3L9 18zM14 7l3 3"/>',
   cut: '<path d="M9 9l10 10M9 15L19 5"/><circle cx="6.500" cy="7" r="2.500"/><circle cx="6.500" cy="17" r="2.500"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  // The page reads right to left, so back points to the right.
+  back: '<path d="M9 6l6 6-6 6"/>',
+  next: '<path d="M15 6l-6 6 6 6"/>',
+  computer: '<rect x="4" y="5" width="16" height="11" rx="1.500"/><path d="M9 20h6M12 16v4"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  camera: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.500"/>',
+  image:
+    '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="M5 17l4.500-4 3 2.500L16 12l4 4"/>',
+  wand: '<path d="M5 19L15 9M13 7l4 4M17 3v3M15.500 4.500h3M20 10v2M19 11h2M8 4v2M7 5h2"/>',
+  hook: '<circle cx="14" cy="5" r="1.800"/><path d="M14 7v7a4 4 0 1 1-8 0v-2l2.500 2"/>',
+  memory:
+    '<path d="M12 5.500A3 3 0 0 0 6.500 7 3 3 0 0 0 5 12a3 3 0 0 0 2 5 3 3 0 0 0 5 1.500zM12 5.500A3 3 0 0 1 17.500 7a3 3 0 0 1 1.500 5 3 3 0 0 1-2 5 3 3 0 0 1-5 1.500z"/>',
+  robot:
+    '<rect x="5" y="8" width="14" height="10" rx="2.500"/><path d="M12 8V4.500M9.500 13h.01M14.500 13h.01M3 12v3M21 12v3"/>',
+  send: '<path d="M20 4L4 11l6 2.500L12.500 20zM20 4L10 13.500"/>',
+  page: '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>',
+  bolt: '<path d="M13 3L6 13h5l-1 8 7-10h-5z"/>',
+  code: '<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 6 .5l2.5-2.500a4 4 0 0 0-5.700-5.700L11.500 7.500M14 10a4 4 0 0 0-6-.5L5.5 12a4 4 0 0 0 5.700 5.700l1.300-1.200"/>',
+  cloud: '<path d="M7 18a4 4 0 0 1-.5-8 5.500 5.500 0 0 1 10.700 1.500A3.300 3.300 0 0 1 17 18z"/>',
+  calendar:
+    '<rect x="4" y="5.500" width="16" height="14" rx="2"/><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4"/>',
+  folder: '<path d="M4 6h5.500l2 2.500H20V18H4z"/>',
+  keyboard:
+    '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.500h.01M10.500 10.500h.01M14 10.500h.01M17.500 10.500h.01M8.500 14h7"/>',
   retry: '<path d="M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4"/>',
   zoomin: '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M11 8.500v5M8.500 11h5"/>',
   zoomout: '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M8.500 11h5"/>',
@@ -148,3 +174,5 @@ export function toast(text: string, action?: { label: string; run: () => void })
     action ? 7000 : Math.max(3200, text.length * 75),
   );
 }
+/** Says why something did not work. */
+export const complain = (e: unknown) => toast(e instanceof Error ? e.message : "זה לא הצליח");

@@ -7,12 +7,18 @@ import {
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand } from "./runtime.ts";
+import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 export function createCameraTakeEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   return {
+    /** The last takes and how far each one got. Whoever shows it decides how often to read it. */
+    takes: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:camera-takes:list",
+      tag: WS_METHODS.cameraTakesList,
+      staleTimeMs: 5_000,
+    }),
     createUploadUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:camera-takes:create-upload-url",
       tag: WS_METHODS.cameraTakesCreateUploadUrl,

@@ -80,6 +80,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, confirmAlert, promptSecret } from "../../ui/uikit.ts";
+import { StudioSettingsRow } from "../studio/StudioSettingsRow.tsx";
 import {
   isMicrophoneDevice,
   type MicrophoneEntry,
@@ -721,6 +722,8 @@ export function VoiceScreen() {
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const [permission, setPermission] = useState(readMicPermission);
   const localSpeechAvailable = useLocalSpeechAvailable();
+  const studioEnvironment =
+    grantEnvironment ?? presentations.find((entry) => entry.connection.phase === "connected");
   const destination = grant?.destination ?? null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
@@ -877,6 +880,12 @@ export function VoiceScreen() {
           chevron
           onPress={() => navigation.push("VoiceAdvanced")}
         />
+        {studioEnvironment ? (
+          <StudioSettingsRow
+            feature="dictation"
+            environmentId={studioEnvironment.entry.target.environmentId}
+          />
+        ) : null}
       </GroupedSection>
     </SettingsPage>
   );

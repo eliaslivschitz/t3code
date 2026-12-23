@@ -25,11 +25,14 @@ import { DEVICE_NAMES, SoundFace, speakerColor } from "./sound-face.ts";
 const sizeOf = (def: NodeDef) =>
   (def.models?.(defaults(def)) ?? []).reduce((a, m) => a + MODELS[m]!.cpu.bytes, 0);
 
-export const soundFeature = (app: App): Feature => ({
+export const SOUND = {
   id: "sound",
   title: "אולפן קול",
   note: "הקלטה, ניקוי, תמלול ומי אמר מה",
   icon: "mic",
+};
+export const soundFeature = (app: App): Feature => ({
+  ...SOUND,
   open: async (shell) => new SoundDesk(app, shell),
   running: () =>
     app.engine.phase === "live"

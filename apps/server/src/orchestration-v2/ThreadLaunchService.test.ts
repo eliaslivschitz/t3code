@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  type CameraTakeRecord,
   cameraThreadId,
   CommandId,
+  DEFAULT_CAMERA_TAKES_SETTINGS,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -14,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -916,6 +919,31 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
   ),
 );
 
+const cameraTake = (takeId: string, file: string): CameraTakeRecord => ({
+  takeId,
+  projectId,
+  projectTitle: "Inbox",
+  fileName: `${takeId}.mp4`,
+  path: file,
+  sizeBytes: 1,
+  sha256: "0".repeat(64),
+  capturedAt: 0,
+  receivedAt: 0,
+  capture: {
+    lens: "front",
+    width: 720,
+    height: 1280,
+    fps: 30,
+    videoCodec: "h264",
+    videoBitrate: 1,
+    dynamicRange: "sdr",
+    audioDevice: "phone",
+    audioSampleRate: 48000,
+    audioChannels: 1,
+    durationMs: 1000,
+  },
+});
+
 it.live("reopens one idle gallery thread per upload outside the project list", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -942,30 +970,7 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
             error: null,
           }),
         findTake: (takeId) =>
-          Effect.succeed({
-            takeId,
-            projectId,
-            projectTitle: "Inbox",
-            fileName: `${takeId}.mp4`,
-            path: path.join(mediaRoot, `${takeId}.mp4`),
-            sizeBytes: 1,
-            sha256: "0".repeat(64),
-            capturedAt: 0,
-            receivedAt: 0,
-            capture: {
-              lens: "front",
-              width: 720,
-              height: 1280,
-              fps: 30,
-              videoCodec: "h264",
-              videoBitrate: 1,
-              dynamicRange: "sdr",
-              audioDevice: "phone",
-              audioSampleRate: 48000,
-              audioChannels: 1,
-              durationMs: 1000,
-            },
-          }),
+          Effect.succeed(cameraTake(takeId, path.join(mediaRoot, `${takeId}.mp4`))),
       });
       yield* Effect.gen(function* () {
         const gallery = yield* CameraThreads.make;
@@ -1009,6 +1014,72 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
       }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
+);
+
+it.live(
+  "sends an uploaded video to its agent once, also when the server restarts before that",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mediaRoot = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-camera-agent-test-" }),
+        );
+        const fixture = makeLaunchFixture({
+          workspaceRoot: mediaRoot,
+          serverSettings: { defaultModelSelection: modelSelection },
+        });
+        const take: CameraTakeRecord = {
+          ...cameraTake("take-0001", path.join(mediaRoot, "take-0001.mp4")),
+          receivedAt: DateTime.toEpochMillis(yield* DateTime.now),
+          steps: {
+            ...DEFAULT_CAMERA_TAKES_SETTINGS,
+            agent: { prompt: "Suggest three hooks", modelSelection: null },
+          },
+        };
+        const following = yield* Deferred.make<void>();
+        let progress: "working" | "done" = "working";
+        const takes = Layer.mock(CameraTakes.CameraTakes)({
+          mediaRoot,
+          received: Effect.succeed([take]),
+          requeue: () => Effect.void,
+          progress: () => Deferred.succeed(following, undefined).pipe(Effect.map(() => progress)),
+          readEdit: (takeId) =>
+            Effect.succeed({
+              takeId,
+              status: "transcribed",
+              transcript: "A quiet start to the morning",
+              hook: null,
+              caption: null,
+              error: null,
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const messages = threads
+            .getThreadProjection(cameraThreadId(take.takeId))
+            .pipe(Effect.map((thread) => thread.messages.map((message) => message.text)));
+
+          const first = yield* (yield* CameraThreads.make).resume.pipe(Effect.forkChild);
+          yield* Deferred.await(following);
+          yield* Fiber.interrupt(first);
+          assert.deepEqual(yield* messages, []);
+
+          progress = "done";
+          const restarted = yield* CameraThreads.make;
+          yield* Effect.all([restarted.resume, restarted.resume], { concurrency: 2 });
+          yield* (yield* CameraThreads.make).resume;
+          assert.deepEqual(yield* messages, ["Suggest three hooks"]);
+
+          const threadId = cameraThreadId(take.takeId);
+          const commandId = CommandId.make("camera:delete");
+          yield* threads.dispatch({ type: "thread.delete", commandId, threadId });
+          yield* (yield* CameraThreads.make).resume;
+          assert.isNull(yield* threads.getThreadShell(threadId));
+        }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
 );
 
 it.live(

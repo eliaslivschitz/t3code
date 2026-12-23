@@ -12,6 +12,8 @@ const MIN_SILENCE_SEC = 0.5;
 const EDGE_PAD_SEC = 0.05;
 // The shutter click can sound before the pause, so a silence this close to an edge still counts.
 const EDGE_REACH_SEC = 0.25;
+// A phone's sound starts late and stops early, by less than the shortest word takes.
+const SOUND_DRIFT_SEC = 0.1;
 const JOIN_FADE_SEC = 0.01;
 const MIN_RMS_WINDOWS = 30;
 // Below this gap the quiet and loud windows are one mode, so the split would cut through speech.
@@ -437,8 +439,8 @@ export function keepSpeech(silences: ReadonlyArray<SilenceRange>, duration: numb
   const keep: SilenceRange[] = [];
   let start = 0;
   for (const silence of silences) {
-    const end = silence.start === 0 ? 0 : Math.min(duration, silence.start + pad);
-    const resume = silence.end >= duration ? duration : silence.end - pad;
+    const end = silence.start <= SOUND_DRIFT_SEC ? 0 : Math.min(duration, silence.start + pad);
+    const resume = silence.end >= duration - SOUND_DRIFT_SEC ? duration : silence.end - pad;
     if (resume <= end) continue;
     if (end - start >= 0.04) keep.push({ start, end });
     start = resume;

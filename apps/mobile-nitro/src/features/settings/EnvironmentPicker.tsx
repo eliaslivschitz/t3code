@@ -167,14 +167,24 @@ export function useSettingsScopeFilter() {
 }
 
 /** The environment single-target pages edit: the one picked last, else the first connected. */
+export const settingsTargetAtom = Atom.make((get): SettingsTarget | null => {
+  const targets = get(settingsTargetsAtom);
+  const chosen = get(chosenEnvironmentAtom);
+  return targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
+}).pipe(Atom.withLabel("nitro:settings-target"));
+
+/** Points every settings page at one computer, for a link that already says which. */
+export function chooseSettingsTarget(environmentId: EnvironmentId): void {
+  appAtomRegistry.set(selectedEnvironmentIdsAtom, new Set([environmentId]));
+  appAtomRegistry.set(selectedSettingsProjectKeyAtom, null);
+  appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
+}
+
 export function useSettingsTarget(): {
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly target: SettingsTarget | null;
 } {
-  const targets = useAtomValue(settingsTargetsAtom);
-  const chosen = useAtomValue(chosenEnvironmentAtom);
-  const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
-  return { targets, target };
+  return { targets: useAtomValue(settingsTargetsAtom), target: useAtomValue(settingsTargetAtom) };
 }
 
 /**

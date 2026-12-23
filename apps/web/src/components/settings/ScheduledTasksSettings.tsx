@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   AlarmClockIcon,
   ArrowRightIcon,
+  AudioLinesIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -56,7 +57,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskCheckout,
+  scheduledTaskWorktreeBaseRef,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -197,6 +201,7 @@ import {
   SettingsSection,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
 } from "./settingsLayout";
+import { OpenStudioButton } from "./StudioSettingsRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
@@ -510,18 +515,23 @@ export function ScheduledTasksSettings(target: {
         {...setting("scheduled-tasks")}
         variant="plain"
         headerAction={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!creationEnvironment}
-            onClick={() =>
-              creationEnvironment &&
-              setEditor({ environmentId: creationEnvironment.environmentId, task: null })
-            }
-          >
-            <PlusIcon className="size-3" />
-            <T>New task</T>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {defaultEnvironment ? (
+              <OpenStudioButton feature="tasks" environmentId={defaultEnvironment.environmentId} />
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={!creationEnvironment}
+              onClick={() =>
+                creationEnvironment &&
+                setEditor({ environmentId: creationEnvironment.environmentId, task: null })
+              }
+            >
+              <PlusIcon className="size-3" />
+              <T>New task</T>
+            </Button>
+          </div>
         }
       >
         {scope.kind === "unavailable" ? (
@@ -1088,6 +1098,18 @@ function ScheduledTaskRow({
               <MenuItem onClick={onEdit}>
                 <PencilIcon />
                 <T>Edit</T>
+              </MenuItem>
+              <MenuItem
+                render={
+                  <Link
+                    to="/studio/{-$feature}"
+                    params={{ feature: "tasks" }}
+                    search={{ env: environmentId, at: task.id }}
+                  />
+                }
+              >
+                <AudioLinesIcon />
+                <T>Open in studio</T>
               </MenuItem>
               {isWebhook ? (
                 <MenuItem onClick={() => setDeliveriesOpen(true)}>
@@ -1890,7 +1912,11 @@ function ScheduledTaskEditorForm({
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
       ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
-      workspaceStrategy,
+      workspaceStrategy: scheduledTaskCheckout(
+        liveTask ?? task,
+        selectedProjectId,
+        workspaceStrategy,
+      ),
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
       runtimeMode:

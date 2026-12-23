@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_EFFORT_LEVELS,
   MAGIC_COMPOSER_MAX_ROTATION_ENTRIES,
   MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
@@ -10,6 +11,10 @@ import {
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  MAGIC_COMPOSER_DESTINATION_KINDS,
+  type MagicComposerDestinationKind,
+} from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -18,16 +23,22 @@ import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import { MagicComposerPipelineCanvas } from "./MagicComposerPipelineCanvas";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, type SettingsSearchItemId } from "./settingsSearch";
+import { OpenStudioButton } from "./StudioSettingsRow";
 
 type UpdateMc = (patch: MagicComposerSettingsPatch) => void;
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const UNSET = "__unset__";
+const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
+/** The longest wait that a timer takes. */
+const MAX_UNDO_SECONDS = Math.floor(2_147_483_647 / 1000);
+const DEFAULT_AUTO_CONFIDENCE = DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence;
 
 function rotationKey(entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">): string {
   return `${entry.instanceId}:${entry.model}`;
@@ -247,7 +258,79 @@ export function MagicComposerHowItDecidesSection({
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const providers = useEnvironmentProviders().get(environmentId) ?? NO_PROVIDERS;
-  const pipelineUnset = mc.pipeline === undefined;
+  const models = providers
+    .filter((provider) => provider.enabled)
+    .flatMap((provider) =>
+      provider.models.map((model) => ({ instanceId: provider.instanceId, model: model.slug })),
+    );
+  const agent = mc.agentModelSelection ?? null;
+  const agentModelMissing = agent === null && (mc.pipeline?.includes("agent") ?? false);
+  const autoPercent = Math.round(mc.autoConfidence * 100);
+  const allowed = mc.allowedDestinations;
+  const destinationLabels: Record<MagicComposerDestinationKind, string> = {
+    here: gt`This thread`,
+    thread: gt`Existing thread`,
+    sideChat: gt`Side chat`,
+    fork: gt`Fork`,
+    new: gt`New thread`,
+  };
+  const choiceRows: ReadonlyArray<{
+    readonly search: SettingsSearchItemId;
+    readonly label: string;
+    readonly description: string;
+    readonly value: string;
+    readonly choices: ReadonlyArray<{
+      readonly value: string;
+      readonly label: string;
+      readonly patch: MagicComposerSettingsPatch;
+    }>;
+  }> = [
+    {
+      search: "magic-composer-require-confirmation",
+      label: gt`Require confirmation`,
+      description: gt`Ask before a routing plan runs.`,
+      value: triStateValue(mc.requireConfirmation),
+      choices: [
+        { value: UNSET, label: gt`Default (Auto)`, patch: { requireConfirmation: null } },
+        { value: "off", label: gt`Auto when confident`, patch: { requireConfirmation: false } },
+        { value: "on", label: gt`Always confirm`, patch: { requireConfirmation: true } },
+      ],
+    },
+    {
+      search: "magic-composer-undo-action",
+      label: gt`Undo action`,
+      description: gt`What Undo does during the automatic countdown.`,
+      value: mc.undoAction ?? UNSET,
+      choices: [
+        { value: UNSET, label: gt`Default`, patch: { undoAction: null } },
+        { value: "sendHere", label: gt`Send here`, patch: { undoAction: "sendHere" } },
+        { value: "keepDraft", label: gt`Keep draft`, patch: { undoAction: "keepDraft" } },
+      ],
+    },
+    {
+      search: "magic-composer-on-no-decision",
+      label: gt`On no decision`,
+      description: gt`When Magic Composer cannot decide where the prompt belongs. Default stops and asks rather than silently continuing.`,
+      value: mc.onNoDecision ?? UNSET,
+      choices: [
+        { value: UNSET, label: gt`Default`, patch: { onNoDecision: null } },
+        { value: "hold", label: gt`Hold in composer`, patch: { onNoDecision: "hold" } },
+        { value: "continue", label: gt`Continue here`, patch: { onNoDecision: "continue" } },
+      ],
+    },
+    {
+      search: "magic-composer-on-dependency",
+      label: gt`On dependent tasks`,
+      description: gt`When tasks in one prompt depend on each other. Default runs plain sequences and asks when a task needs another's result or a condition.`,
+      value: mc.onDependency ?? UNSET,
+      choices: [
+        { value: UNSET, label: gt`Default`, patch: { onDependency: null } },
+        { value: "hold", label: gt`Hold`, patch: { onDependency: "hold" } },
+        { value: "together", label: gt`Keep together`, patch: { onDependency: "together" } },
+        { value: "review", label: gt`Ask to review`, patch: { onDependency: "review" } },
+      ],
+    },
+  ];
 
   return (
     <SettingsSection id="magic-composer-rules" title={gt`How it decides`}>
@@ -255,21 +338,202 @@ export function MagicComposerHowItDecidesSection({
         serverScoped
         settingKeys={["magicComposer"]}
         {...searchableSetting("magic-composer-pipeline")}
-        description={
-          pipelineUnset
-            ? gt`No saved pipeline. Magic Composer uses the Decision Engine by default. Select a stage, the gate, or a destination to edit it.`
-            : gt`Ordered stages Magic Composer runs. Repeats are allowed. Select a stage, the gate, or a destination to edit it.`
-        }
+        description={gt`The steps from your message to where it goes, on one canvas. Change them there, try a message without sending it, and follow past ones.`}
         resetAction={
-          pipelineUnset ? null : (
+          mc.pipeline === undefined ? null : (
             <SettingResetButton
               ariaLabel={gt`Reset pipeline to default`}
               onClick={() => updateMc({ pipeline: null })}
             />
           )
         }
+        control={<OpenStudioButton feature="magic" environmentId={environmentId} />}
       />
-      <MagicComposerPipelineCanvas mc={mc} providers={providers} updateMc={updateMc} />
+      <SettingsRow
+        serverScoped
+        settingKeys={["magicComposer"]}
+        {...searchableSetting("magic-composer-agent-model")}
+        description={gt`Model that Agent stages run.`}
+        status={
+          agentModelMissing ? (
+            <span className="text-warning">{gt`Choose a fast agent model for Agent stages to run`}</span>
+          ) : null
+        }
+        resetAction={
+          agent ? (
+            <SettingResetButton
+              ariaLabel={gt`Clear fast agent model`}
+              onClick={() => updateMc({ agentModelSelection: null })}
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={agent ? rotationKey(agent) : UNSET}
+            onValueChange={(value) => {
+              const picked = models.find((candidate) => rotationKey(candidate) === value);
+              if (picked) updateMc({ agentModelSelection: picked });
+              else if (value === UNSET) updateMc({ agentModelSelection: null });
+            }}
+          >
+            <SelectTrigger aria-label={gt`Fast agent model`} className="w-56" size="sm">
+              <SelectValue>
+                {agent ? modelLabel(providers, agent) : gt`Pick agent model`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value={UNSET}>{gt`Unset / none`}</SelectItem>
+              {models.map((candidate) => (
+                <SelectItem key={rotationKey(candidate)} value={rotationKey(candidate)}>
+                  {modelLabel(providers, candidate)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["magicComposer"]}
+        {...searchableSetting("magic-composer-auto-confidence")}
+        description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you see a card and choose.`}
+        resetAction={
+          autoPercent === Math.round(DEFAULT_AUTO_CONFIDENCE * 100) ? null : (
+            <SettingResetButton
+              ariaLabel={gt`Reset automatic routing confidence to default`}
+              onClick={() => updateMc({ autoConfidence: DEFAULT_AUTO_CONFIDENCE })}
+            />
+          )
+        }
+        control={
+          <NumberField
+            min={0}
+            max={100}
+            step={1}
+            format={NO_GROUPING}
+            value={autoPercent}
+            onValueCommitted={(next) => {
+              if (typeof next !== "number" || !Number.isFinite(next)) return;
+              updateMc({ autoConfidence: Math.min(100, Math.max(0, Math.round(next))) / 100 });
+            }}
+          >
+            <NumberFieldGroup className="w-20">
+              <NumberFieldInput
+                aria-label={gt`Automatic routing confidence (%)`}
+                onKeyDown={commitNumberFieldOnEnter}
+              />
+            </NumberFieldGroup>
+          </NumberField>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["magicComposer"]}
+        {...searchableSetting("magic-composer-undo-ms")}
+        description={gt`Seconds to wait before an automatic route runs. 0 shows no timer. Empty uses the default.`}
+        resetAction={
+          mc.undoMs === undefined ? null : (
+            <SettingResetButton
+              ariaLabel={gt`Reset undo window`}
+              onClick={() => updateMc({ undoMs: null })}
+            />
+          )
+        }
+        control={
+          <NumberField
+            min={0}
+            max={MAX_UNDO_SECONDS}
+            step={1}
+            format={NO_GROUPING}
+            value={mc.undoMs === undefined ? null : mc.undoMs / 1000}
+            onValueCommitted={(next) => {
+              if (typeof next !== "number" || !Number.isFinite(next)) return;
+              const seconds = Math.min(MAX_UNDO_SECONDS, Math.max(0, Math.round(next)));
+              updateMc({ undoMs: seconds * 1000 });
+            }}
+          >
+            <NumberFieldGroup className="w-20">
+              <NumberFieldInput
+                aria-label={gt`Undo window (seconds)`}
+                onKeyDown={commitNumberFieldOnEnter}
+              />
+            </NumberFieldGroup>
+          </NumberField>
+        }
+      />
+      {choiceRows.map((row) => (
+        <SettingsRow
+          key={row.search}
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting(row.search)}
+          description={row.description}
+          control={
+            <Select
+              value={row.value}
+              onValueChange={(value) => {
+                const picked = row.choices.find((choice) => choice.value === value);
+                if (picked) updateMc(picked.patch);
+              }}
+            >
+              <SelectTrigger aria-label={row.label} className="w-52" size="sm">
+                <SelectValue>
+                  {row.choices.find((choice) => choice.value === row.value)?.label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {row.choices.map((choice) => (
+                  <SelectItem key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ))}
+      <SettingsRow
+        serverScoped
+        settingKeys={["magicComposer"]}
+        {...searchableSetting("magic-composer-allowed-destinations")}
+        description={
+          allowed === undefined
+            ? gt`All destinations are allowed. Uncheck one to block it.`
+            : allowed.length === 0
+              ? gt`No destinations are allowed.`
+              : gt`Only the checked destinations may receive routed work.`
+        }
+        status={
+          mc.modelRotation.length === 0
+            ? gt`Add a model below to enable automatic new-thread routing`
+            : null
+        }
+        resetAction={
+          allowed === undefined ? null : (
+            <SettingResetButton
+              ariaLabel={gt`Reset allowed destinations to default`}
+              onClick={() => updateMc({ allowedDestinations: null })}
+            />
+          )
+        }
+      />
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 pb-3">
+        {MAGIC_COMPOSER_DESTINATION_KINDS.map((kind) => (
+          <label key={kind} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={allowed?.includes(kind) ?? true}
+              onCheckedChange={(checked) =>
+                updateMc({
+                  allowedDestinations: MAGIC_COMPOSER_DESTINATION_KINDS.filter((candidate) =>
+                    candidate === kind ? checked : (allowed?.includes(candidate) ?? true),
+                  ),
+                })
+              }
+            />
+            {destinationLabels[kind]}
+          </label>
+        ))}
+      </div>
     </SettingsSection>
   );
 }

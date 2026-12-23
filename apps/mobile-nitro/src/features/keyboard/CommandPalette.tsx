@@ -63,6 +63,7 @@ import {
   canToggleActiveSidebar,
   openAppLink,
   openNewChatWithDraft,
+  openStudio,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -118,6 +119,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
+  studio: "waveform",
   settings: "gearshape",
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
@@ -414,6 +416,13 @@ function OpenCommandPaletteContent() {
         title: m(msg("Add project")),
         searchTerms: ["folder", "clone", "repository", "git"],
         run: () => openTabDetail("Chats", "AddProject"),
+      },
+      {
+        key: "studio",
+        kind: "action",
+        title: m(msg("Studio")),
+        searchTerms: ["sound", "voice", "record", "transcribe", "pipelines", "canvas"],
+        run: () => openStudio(),
       },
       {
         key: "settings",

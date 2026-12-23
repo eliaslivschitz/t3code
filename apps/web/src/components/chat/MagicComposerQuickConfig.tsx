@@ -83,14 +83,29 @@ export function MagicComposerQuickConfig({
             ? gt`Magic Composer · Defaults for ${{ environment: environment.label }}`
             : gt`Magic Composer · Defaults`}
         </span>
-        <Button
-          size="xs"
-          variant="ghost"
-          render={<Link to="/settings/magic-composer" search={{ machine: environmentId }} />}
-        >
-          <Settings2Icon className="mr-1 size-3" />
-          {gt`All settings →`}
-        </Button>
+        <div className="flex flex-wrap items-center">
+          <Button
+            size="xs"
+            variant="ghost"
+            render={
+              <Link
+                to="/studio/{-$feature}"
+                params={{ feature: "magic" }}
+                search={{ env: environmentId }}
+              />
+            }
+          >
+            {gt`Open studio`}
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            render={<Link to="/settings/magic-composer" search={{ machine: environmentId }} />}
+          >
+            <Settings2Icon className="mr-1 size-3" />
+            {gt`All settings →`}
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1">

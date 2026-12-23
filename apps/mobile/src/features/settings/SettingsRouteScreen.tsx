@@ -18,6 +18,7 @@ import {
   workspaceAppRoute,
 } from "../layout/workspace/workspace-apps-menu";
 import { nativeCamera } from "../camera/nativeCamera";
+import { openStudio } from "../studio/openStudio";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -38,7 +39,6 @@ import {
   getAndroidMailboxStatus,
   isAndroidControlAvailable,
   isAndroidUpdateMailboxAvailable,
-  openAndroidControlScreen,
 } from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
@@ -224,8 +224,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       usage: Platform.OS === "android" ? undefined : gt`Usage limits`,
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.
       camera: Platform.OS === "android" && nativeCamera ? gt`Camera` : undefined,
-      // desktop-only: the phone version runs its models and microphone through the T3Code+ Android module.
-      sound: isAndroidControlAvailable() ? gt`Sound studio` : undefined,
+      sound: gt`Studio`,
     },
     selectedTab,
     settingsOpen: true,
@@ -260,7 +259,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                     onPressAction={({ nativeEvent }) => {
                       if (!isWorkspaceAppId(nativeEvent.event)) return;
                       if (nativeEvent.event === "sound") {
-                        openAndroidControlScreen("sound-studio");
+                        openStudio();
                       } else if (isWorkspaceRouteApp(nativeEvent.event)) {
                         navigation.navigate(workspaceAppRoute(nativeEvent.event));
                       } else {

@@ -85,6 +85,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
+import { openStudio } from "../studio/openStudio";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -362,6 +363,13 @@ export function CommandPalette(props: {
         title: gt`Add project`,
         searchTerms: ["folder", "clone", "repository", "git"],
         run: () => navigation.navigate("AddProject"),
+      },
+      {
+        key: "studio",
+        kind: "action",
+        title: gt`Studio`,
+        searchTerms: ["sound", "voice", "record", "transcribe", "pipelines", "canvas"],
+        run: openStudio,
       },
       {
         key: "settings",

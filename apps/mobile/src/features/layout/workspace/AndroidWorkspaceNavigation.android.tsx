@@ -21,7 +21,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
-import { openAndroidControlScreen } from "../../../lib/native/android-control";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
@@ -31,6 +30,7 @@ import {
 } from "./android-workspace-tabs";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
+import { openStudio } from "../../studio/openStudio";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -160,7 +160,8 @@ export function AndroidWorkspaceNavigation(props: {
 
   const handleSelectApp = (app: WorkspaceAppId) => {
     if (app === "sound") {
-      openAndroidControlScreen("sound-studio");
+      Keyboard.dismiss();
+      openStudio();
       return;
     }
     if (isWorkspaceRouteApp(app)) {

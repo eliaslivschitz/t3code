@@ -47,6 +47,7 @@ import {
   loadDraftCorrectionEnabled,
 } from "../voice-input/draftCorrectionPreference";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
+import { CorrectionCheckRow } from "./CorrectionCheckRow";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
@@ -55,6 +56,7 @@ import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
@@ -275,6 +277,9 @@ export function SettingsVoiceRouteScreen() {
       environment.environmentId === cloudSheet &&
       environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
+  const studioEnvironment =
+    grantEnvironment ??
+    environments.find((environment) => environment.connection.phase === "connected");
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();
   const destination = grant?.destination;
@@ -399,6 +404,11 @@ export function SettingsVoiceRouteScreen() {
               setDraftCorrection(enabled);
             }}
           />
+          {draftCorrection && grantEnvironment ? (
+            <View className="border-t border-border-subtle">
+              <CorrectionCheckRow environment={grantEnvironment} />
+            </View>
+          ) : null}
           {hasEnvironmentVoiceCapture ? (
             <View className="border-t border-border-subtle">
               <SettingsSwitchRow
@@ -420,6 +430,12 @@ export function SettingsVoiceRouteScreen() {
             description={gt`Models, cloud providers, microphones, and read aloud`}
             onPress={() => navigation.navigate("SettingsVoiceAdvanced")}
           />
+          {studioEnvironment ? (
+            <StudioSettingsRow
+              feature="dictation"
+              environmentId={studioEnvironment.environmentId}
+            />
+          ) : null}
         </SettingsSection>
       </ScrollView>
     </SettingsScreen>

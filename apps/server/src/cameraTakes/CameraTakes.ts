@@ -17,9 +17,13 @@ import {
   CameraTakeId,
   CameraTakeRecord,
   CameraTakeStorageError,
+  cameraThreadId,
+  DEFAULT_CAMERA_TAKES_SETTINGS,
   ProjectId,
   type CameraTakeCreateUploadUrlInput,
   type CameraTakeCreateUploadUrlResult,
+  type CameraTakeListInput,
+  type CameraTakeRun,
   type CameraTakeUploadState,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -39,6 +43,10 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { isSettled } from "./edit/pipeline.ts";
+import { readSidecar, writeSidecar } from "./edit/sidecar.ts";
 import { runVideo, type VideoRequest } from "./edit/video.ts";
 import { parseSrt } from "./edit/srt.ts";
 import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editSidecar.ts";
@@ -169,6 +177,15 @@ export class CameraTakes extends Context.Service<
     readonly findTake: (
       takeId: TakeId,
     ) => Effect.Effect<CameraTakeRecord | undefined, CameraTakeStorageError>;
+    /** The takes this server received, newest first. */
+    readonly received: Effect.Effect<ReadonlyArray<CameraTakeRecord>, CameraTakeStorageError>;
+    readonly list: (
+      input: CameraTakeListInput,
+    ) => Effect.Effect<ReadonlyArray<CameraTakeRun>, CameraTakeStorageError>;
+    /** Where the worker stands with the steps of a take. What an agent exports does not count. */
+    readonly progress: (take: CameraTakeRecord) => Effect.Effect<"working" | "done" | "failed">;
+    /** Hands a take back to the worker when only its transcript is made. */
+    readonly requeue: (take: CameraTakeRecord) => Effect.Effect<void, CameraTakeStorageError>;
     readonly createUploadUrl: (
       input: CameraTakeCreateUploadUrlInput,
     ) => Effect.Effect<CameraTakeCreateUploadUrlResult, CameraTakeStorageError>;
@@ -200,6 +217,9 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const signer = yield* AssetSigner.AssetSigner;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+    .getEnvironmentId;
   const env = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
   const mediaRoot = env[MEDIA_ROOT_ENV]?.trim() || path.join(home, "Videos", "T3 Camera");
@@ -214,21 +234,32 @@ const make = Effect.gen(function* () {
   // @tus/file-store keeps the bytes at `<id>` and the upload info at `<id>.json`.
   const tusPath = (takeId: string) => path.join(incomingDir, takeId);
 
+  let journal: { readonly size: number; readonly records: CameraTakeRecord[] } | undefined;
   const readJournal = Effect.gen(function* () {
+    if (!(yield* fileSystem.exists(journalPath))) return [];
+    // The journal only grows, so the same length is the same journal.
+    const size = Number((yield* fileSystem.stat(journalPath)).size);
+    if (journal?.size === size) return journal.records;
     const records: CameraTakeRecord[] = [];
-    if (!(yield* fileSystem.exists(journalPath))) return records;
     const text = yield* fileSystem.readFileString(journalPath);
     for (const line of text.split("\n")) {
       if (line.trim().length === 0) continue;
       const record = decodeRecordJson(line);
       if (Option.isSome(record)) records.push(record.value);
     }
+    journal = { size, records };
     return records;
   });
 
+  const isStored = Effect.fnUntraced(function* (take: CameraTakeRecord) {
+    if (!(yield* fileSystem.exists(take.path))) return false;
+    return Number((yield* fileSystem.stat(take.path)).size) === take.sizeBytes;
+  });
+
   const currentState = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
-    const done = (yield* readJournal).find((record) => record.takeId === claims.takeId);
-    if (done) {
+    const done = (yield* readJournal).findLast((record) => record.takeId === claims.takeId);
+    // The phone may delete its own copy on this answer, so the video has to be here still.
+    if (done && (yield* isStored(done))) {
       return {
         receivedBytes: done.sizeBytes,
         complete: true,
@@ -265,6 +296,15 @@ const make = Effect.gen(function* () {
     return path.join(directory, `${stem}-${yield* Clock.currentTimeMillis}${extension}`);
   });
 
+  const appendJournal = Effect.fnUntraced(function* (line: string) {
+    const written = (yield* fileSystem.exists(journalPath))
+      ? yield* fileSystem.readFileString(journalPath)
+      : "";
+    // A server that died in the middle of a line must not take the next video with it.
+    const start = written === "" || written.endsWith("\n") ? "" : "\n";
+    yield* fileSystem.writeFileString(journalPath, `${start}${line}\n`, { flag: "a" });
+  });
+
   const publish = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims, part: string) {
     const digest = yield* sha256Of(part);
     if (digest !== claims.sha256) {
@@ -291,6 +331,14 @@ const make = Effect.gen(function* () {
       return yield* Effect.die(new Error("Camera take path escaped the media folder."));
     }
     yield* fileSystem.rename(part, finalPath);
+    const steps = yield* settings.getSettings.pipe(
+      Effect.map((current) => current.cameraTakes),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read the camera steps. This take gets the usual ones.", {
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
     const record: CameraTakeRecord = {
       takeId: claims.takeId,
       projectId: claims.projectId,
@@ -305,10 +353,12 @@ const make = Effect.gen(function* () {
       groupId: claims.groupId,
       clipIndex: claims.clipIndex,
       clipCount: claims.clipCount,
+      steps,
+      environmentId,
     };
     const line = encodeRecordJson(record);
     yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
-    yield* fileSystem.writeFileString(journalPath, `${line}\n`, { flag: "a" });
+    yield* appendJournal(line);
     yield* Queue.offer(uploads, record);
     return {
       ok: true,
@@ -627,6 +677,29 @@ const make = Effect.gen(function* () {
     return (yield* fileSystem.exists(published)) ? published : `${source}.t3edit.json`;
   });
 
+  const editNote = Effect.fnUntraced(function* (record: CameraTakeRecord) {
+    const file = yield* editFile(record.path);
+    if (!(yield* fileSystem.exists(file))) return null;
+    const parsed = parseEditSidecar(yield* fileSystem.readFileString(file));
+    if (!parsed || parsed.takeId !== record.takeId) return null;
+    return {
+      status: parsed.status,
+      outputPath: parsed.outputPath,
+      hook: parsed.hook,
+      caption: parsed.caption,
+      error: parsed.error ? parsed.error.slice(0, 500) : null,
+    };
+  });
+
+  /** When an edited video was finished. An agent writes such notes too, and they can name any file. */
+  const writtenAt = (file: string) =>
+    isInsideDirectory(mediaRoot, file)
+      ? fileSystem.stat(file).pipe(
+          Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.undefined;
+
   const readEdit = Effect.fn("CameraTakes.readEdit")(function* (
     takeId: TakeId,
     known?: CameraTakeRecord,
@@ -639,12 +712,9 @@ const make = Effect.gen(function* () {
       error: null,
     } satisfies CameraTakeEdit;
     const record = known ?? (yield* recordFor(takeId));
-    if (!record) return empty;
-    const file = yield* editFile(record.path);
-    if (!(yield* fileSystem.exists(file))) return empty;
-    const text = yield* fileSystem.readFileString(file);
-    const parsed = parseEditSidecar(text);
-    if (!parsed || parsed.takeId !== takeId) return empty;
+    const found = record && (yield* editNote(record));
+    if (!found) return empty;
+    const { outputPath, ...note } = found;
     const srt = `${record.path}.srt`;
     const transcript = (yield* fileSystem.exists(srt))
       ? parseSrt(yield* fileSystem.readFileString(srt))
@@ -654,14 +724,83 @@ const make = Effect.gen(function* () {
       : undefined;
     return {
       takeId,
-      status: parsed.status,
+      ...note,
+      ...(outputPath ? { revision: path.basename(outputPath) } : {}),
       ...(transcript ? { transcript } : {}),
-      ...(parsed.outputPath ? { revision: path.basename(parsed.outputPath) } : {}),
-      hook: parsed.hook,
-      caption: parsed.caption,
-      error: parsed.error ? parsed.error.slice(0, 500) : null,
     } satisfies CameraTakeEdit;
   }, loggedStorageError);
+
+  const newestFirst = readJournal.pipe(
+    // A take that was handed to the worker again has a second line.
+    Effect.map((records) =>
+      [...new Map(records.map((record) => [record.takeId, record])).values()].reverse(),
+    ),
+    loggedStorageError,
+  );
+  const received = newestFirst.pipe(
+    Effect.map((records) => records.filter((record) => record.environmentId === environmentId)),
+    Effect.withSpan("CameraTakes.received"),
+  );
+
+  const workerNote = (record: CameraTakeRecord) => Effect.promise(() => readSidecar(record.path));
+
+  const progress = Effect.fn("CameraTakes.progress")(function* (record: CameraTakeRecord) {
+    const note = yield* workerNote(record);
+    if (!isSettled(note, record.steps ?? DEFAULT_CAMERA_TAKES_SETTINGS)) return "working";
+    // An edited video can still have lost its transcript on the way.
+    return note?.status === "failed" || note?.error ? "failed" : "done";
+  });
+
+  // One at a time, and never while the server itself transcribes.
+  const mediaLock = yield* Semaphore.make(1);
+  const requeue = Effect.fn("CameraTakes.requeue")(
+    function* (record: CameraTakeRecord) {
+      const note = yield* workerNote(record);
+      // Every other unfinished take is still in the worker's line. "Transcribe again" runs in the
+      // server and outside that line, so a restart leaves it open.
+      const leftByServer = note?.status === "transcribing" && note.worker === undefined;
+      if (note?.status !== "transcribed" && !leftByServer) return;
+      if (isSettled(note, record.steps ?? DEFAULT_CAMERA_TAKES_SETTINGS)) return;
+      // Without a name in it, the worker takes the note for a running one and waits half an hour.
+      if (leftByServer)
+        yield* Effect.tryPromise({
+          try: () => writeSidecar(record.path, { ...note, worker: "server" }),
+          catch: (cause) => new CameraTakeStorageError({ operation: "status", cause }),
+        });
+      yield* appendJournal(encodeRecordJson(record)).pipe(lock.withPermits(1));
+    },
+    (effect) => effect.pipe(mediaLock.withPermits(1)),
+    loggedStorageError,
+  );
+
+  const list = Effect.fn("CameraTakes.list")(function* ({ limit }: CameraTakeListInput) {
+    // Another server of this computer follows its own takes, in conversations that are only there.
+    const own = (yield* newestFirst).filter(
+      (record) => (record.environmentId ?? environmentId) === environmentId,
+    );
+    return yield* Effect.forEach(
+      own.slice(0, limit),
+      Effect.fnUntraced(function* (record) {
+        const note = yield* editNote(record);
+        const editedAt = note?.outputPath && (yield* writtenAt(note.outputPath));
+        return {
+          takeId: record.takeId,
+          threadId: cameraThreadId(record.takeId),
+          fileName: record.fileName,
+          receivedAt: record.receivedAt,
+          durationMs: record.capture.durationMs,
+          sizeBytes: record.sizeBytes,
+          steps: record.steps ?? null,
+          status: note?.status ?? "waiting",
+          error: note?.error ?? null,
+          ...(note?.outputPath ? { revision: path.basename(note.outputPath) } : {}),
+          ...(editedAt ? { editedAt } : {}),
+          timeline: (yield* workerNote(record))?.timeline ?? [],
+        } satisfies CameraTakeRun;
+      }, loggedStorageError),
+      { concurrency: 8 },
+    );
+  });
 
   const editedFile = Effect.fn("CameraTakes.editedFile")(function* (takeId: TakeId) {
     const record = yield* recordFor(takeId);
@@ -711,7 +850,6 @@ const make = Effect.gen(function* () {
     };
   }, keepEditError);
 
-  const mediaLock = yield* Semaphore.make(1);
   const findTake = Effect.fn("CameraTakes.findTake")(recordFor, loggedStorageError);
   const video = Effect.fn("CameraTakes.video")(function* (
     threadId: ThreadId,
@@ -722,11 +860,17 @@ const make = Effect.gen(function* () {
       : undefined;
     if (isCameraThread(threadId) && !take)
       return yield* new VideoError({ operation: "lookup", cause: "missing take" });
+    const finished = take && request.op === "transcribe" && (yield* progress(take)) !== "working";
     const result = yield* Effect.tryPromise({
       try: () => runVideo(request, take),
       catch: (cause) => new VideoError({ operation: request.op, cause }),
     }).pipe(mediaLock.withPermits(1));
     if (take && "availableInGallery" in result) yield* Queue.offer(edits, take);
+    // Now it has its words, so its other steps can still happen.
+    if (take && finished && "subtitles" in result) {
+      yield* requeue(take);
+      yield* Queue.offer(uploads, take);
+    }
     return result;
   });
 
@@ -736,6 +880,10 @@ const make = Effect.gen(function* () {
     nextUpload: Queue.take(uploads),
     nextEdit: Queue.take(edits),
     findTake,
+    received,
+    list,
+    progress,
+    requeue,
     createUploadUrl,
     validateToken,
     status,

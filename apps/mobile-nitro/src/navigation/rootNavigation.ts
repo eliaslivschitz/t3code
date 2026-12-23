@@ -25,7 +25,7 @@ import {
 } from "../features/prompt-links/threadPromptLink.ts";
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
-import type { TabRoutes } from "../routes.ts";
+import type { SettingsRoutes, TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -254,6 +254,22 @@ export function openScheduledTask(environmentId: EnvironmentId, taskId: Schedule
   );
 }
 
+/** Opens the studio over the settings page on screen. There is one: an open one moves to `place`. */
+export function openStudio(place?: SettingsRoutes["Studio"]): void {
+  if (container === null || !container.isReady()) return;
+  const stack = stackOf("SettingsTab");
+  if (stack === undefined) {
+    openTabDetail("SettingsTab", "Studio", place);
+    return;
+  }
+  container.navigate("Tabs", { screen: "SettingsTab" });
+  container.dispatch({
+    type: "NAVIGATE",
+    payload: { name: "Studio", params: place, pop: true },
+    target: stack.key,
+  });
+}
+
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
@@ -332,7 +348,7 @@ function pushInTab(
   }
 }
 
-function threadParams(environmentId: string, threadId: string) {
+export function threadParams(environmentId: string, threadId: string) {
   const ref = {
     environmentId: EnvironmentId.make(environmentId),
     threadId: ThreadId.make(threadId),
@@ -587,6 +603,9 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "studio":
+      openStudio(link.place);
+      return;
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);

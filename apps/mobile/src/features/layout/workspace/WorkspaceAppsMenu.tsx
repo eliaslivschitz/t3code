@@ -64,6 +64,7 @@ function WorkspaceAppsMenuPortal(
   const entries = buildWorkspaceAppEntries({
     labels: {
       projects: projectsBesideList ? undefined : gt`Projects`,
+      sound: gt`Studio`,
       beads: gt`Beads`,
       usage: gt`Usage limits`,
       settings: gt`Settings`,

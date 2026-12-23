@@ -388,6 +388,10 @@
       "types": "./src/state/attachments.ts",
       "default": "./src/state/attachments.ts"
     },
+    "./camera/pipelines": {
+      "types": "./src/camera/pipelines.ts",
+      "default": "./src/camera/pipelines.ts"
+    },
     "./state/camera-takes": {
       "types": "./src/state/cameraTakes.ts",
       "default": "./src/state/cameraTakes.ts"
@@ -555,6 +559,22 @@
     "./state/openwa-bridge": {
       "types": "./src/state/openwaBridge.ts",
       "default": "./src/state/openwaBridge.ts"
+    },
+    "./studio/protocol": {
+      "types": "./src/studio/protocol.ts",
+      "default": "./src/studio/protocol.ts"
+    },
+    "./studio/changes": {
+      "types": "./src/studio/changes.ts",
+      "default": "./src/studio/changes.ts"
+    },
+    "./studio/host": {
+      "types": "./src/studio/host.ts",
+      "default": "./src/studio/host.ts"
+    },
+    "./studio/session": {
+      "types": "./src/studio/session.ts",
+      "default": "./src/studio/session.ts"
     },
     "./state/whatsapp-draft": {
       "types": "./src/state/whatsappDraft.ts",

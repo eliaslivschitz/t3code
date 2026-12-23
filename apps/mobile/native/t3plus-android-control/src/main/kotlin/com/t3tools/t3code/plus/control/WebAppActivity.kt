@@ -47,25 +47,36 @@ class WebAppActivity : FragmentActivity() {
     private var previewMode = false
     private var fullScreenMode = false
     private val fileChooser = WebFileChooser(this)
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (currentApp?.id != EntryPages.SOUND_STUDIO || previewGone) return goBack()
+            var answered = false
+            fun answer(closedSomething: Boolean) {
+                if (answered || isDestroyed) return
+                answered = true
+                if (!closedSomething) goBack()
+            }
+            // A page that hangs must not hold the person in this window.
+            rootLayout.postDelayed({ answer(false) }, STUDIO_BACK_WAIT_MS)
+            previewWeb.evaluateJavascript("globalThis.studioBack?.() === true") { answer(it == "true") }
+        }
+
+        private fun goBack() {
+            if (previewWeb.canGoBack()) {
+                previewWeb.goBack()
+            } else {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dp = resources.displayMetrics.density
 
-        onBackPressedDispatcher.addCallback(
-            this,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    if (previewWeb.canGoBack()) {
-                        previewWeb.goBack()
-                    } else {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                        isEnabled = true
-                    }
-                }
-            },
-        )
+        onBackPressedDispatcher.addCallback(this, backCallback)
 
         rootLayout = FrameLayout(this)
         previewWeb = createPreviewWebView()
@@ -358,6 +369,7 @@ class WebAppActivity : FragmentActivity() {
         const val LIVE_PREVIEW_ID = "live-preview"
         private const val EXTRA_LAUNCH = "com.t3tools.t3code.plus.control.WEBAPP_LAUNCH"
         private const val CRASH_LOOP_MS = 3000L
+        private const val STUDIO_BACK_WAIT_MS = 300L
 
         fun appIntent(context: Context, appId: String): Intent = Intent(ACTION_OPEN_WEBAPP, Uri.parse("$SCHEME_APP://$appId"))
             .setClass(context, WebAppActivity::class.java)

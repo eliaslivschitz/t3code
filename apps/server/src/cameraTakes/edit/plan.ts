@@ -49,9 +49,12 @@ export async function readPlan(source: string): Promise<StoredPlan | null> {
   }
 }
 
+/** A plan for a source that has none yet. */
+export const newPlan = (source: string, patch: PlanPatch) => applyPatch(blank(source), patch);
+
 export async function savePlan(source: string, patch: PlanPatch): Promise<StoredPlan> {
   const current = await readPlan(source);
-  const next = applyPatch(current ?? blank(source), patch);
+  const next = current ? applyPatch(current, patch) : newPlan(source, patch);
   const history = current
     ? [...current.history, withoutHistory(current)].slice(-HISTORY_LIMIT)
     : [];

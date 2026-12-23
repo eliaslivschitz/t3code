@@ -37,6 +37,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { HookRuleCard } from "./HookRuleCard";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
@@ -103,10 +104,13 @@ function EnvironmentHooksSection(props: {
         title={props.environmentLabel}
         footer={gt`A hook runs when an agent run settles: a project script, a panel of reviewer agents, or a workflow. The result comes back to the thread as a note, or wakes it.`}
       >
-        <View className="flex-row items-center gap-3 px-4 py-3">
-          <Text className="text-sm text-foreground">{gt`Hooks on`}</Text>
-          <Text className="flex-1 text-right text-sm text-foreground-muted">{enabledRules}</Text>
-        </View>
+        <StudioSettingsRow feature="threads" environmentId={environmentId} />
+        <Separated>
+          <View className="flex-row items-center gap-3 px-4 py-3">
+            <Text className="text-sm text-foreground">{gt`Hooks on`}</Text>
+            <Text className="flex-1 text-right text-sm text-foreground-muted">{enabledRules}</Text>
+          </View>
+        </Separated>
         <Separated>
           <View className="flex-row items-center gap-3 px-4 py-3">
             <Text className="text-sm text-foreground">{gt`Active hook runs`}</Text>

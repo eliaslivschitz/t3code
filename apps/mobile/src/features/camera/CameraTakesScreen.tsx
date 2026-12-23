@@ -52,6 +52,7 @@ import {
   type CameraUploadOutcome,
   type CameraUploadReason,
 } from "./cameraUploads";
+import { rememberDownloadedEdit } from "./editDownloads";
 import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
@@ -589,10 +590,11 @@ function TakeViewer(props: {
           });
           return;
         }
+        if (shownEdit.revision) void rememberDownloadedEdit(take.takeId, shownEdit.revision);
         setDelivered({
           takeId: take.takeId,
           phonePath: result.value.phonePath,
-          revision: shownEdit?.revision,
+          revision: shownEdit.revision,
         });
       })
       .finally(() => setDelivering(false));

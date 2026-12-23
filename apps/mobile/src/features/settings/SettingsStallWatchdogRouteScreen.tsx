@@ -36,6 +36,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
@@ -284,6 +285,7 @@ function EnvironmentStallWatchdogSection(props: {
             )
           }
         />
+        <StudioSettingsRow feature="threads" environmentId={environmentId} />
       </SettingsSection>
 
       <SettingsSection title={gt`Status`}>

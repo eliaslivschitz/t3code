@@ -85,6 +85,7 @@ import {
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { CameraScreen } from "./features/camera/CameraScreen";
 import { CameraTakesScreen } from "./features/camera/CameraTakesScreen";
+import { StudioScreen } from "./features/studio/StudioScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -183,7 +184,7 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
-import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
+import { isSettingsRoute, openSettings } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
 import {
   isWorkspaceOverlayRoute,
@@ -268,6 +269,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ProjectDirectory: msg("Projects"),
   Camera: msg("Camera"),
   CameraTakes: msg("Takes"),
+  Studio: msg("Studio"),
   ProjectDashboard: msg("Project dashboard"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
@@ -621,10 +623,11 @@ function RootStackLayout(props: {
 }) {
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
-  const settingsOpen = settingsOpenIn(
+  // A Settings page without the list under it, such as one the studio opened, keeps a scope too.
+  const settingsOpen = isSettingsRoute(
     props.state.routes
       .slice(0, props.state.index + 1)
-      .filter((route) => !isWorkspaceOverlayRoute(route.name)),
+      .findLast((route) => !isWorkspaceOverlayRoute(route.name))?.name ?? "",
   );
   // The flow follows the draft route even while a pushed Thread covers it, so
   // its state lives exactly as long as the route.
@@ -844,6 +847,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: CameraTakesScreen,
       linking: "camera/takes",
       options: immersiveRoute(),
+    }),
+    Studio: createNativeStackScreen({
+      screen: StudioScreen,
+      linking: "studio/:feature?",
+      options: immersiveRoute({ fullWidth: true }),
     }),
     ProjectDashboard: createNativeStackScreen({
       screen: ProjectDashboardScreen,

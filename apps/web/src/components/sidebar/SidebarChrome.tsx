@@ -291,9 +291,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/whatsapp" });
   };
-  const handleSoundStudioClick = () => {
+  const handleStudioClick = () => {
     closeMobileSidebar();
-    void navigate({ to: "/sound-studio" });
+    void navigate({ to: "/studio/{-$feature}" });
   };
   const handleBeadsClick = () => {
     closeMobileSidebar();
@@ -319,9 +319,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               <FoldersIcon />
               <T>Projects</T>
             </MenuItem>
-            <MenuItem onClick={handleSoundStudioClick}>
+            <MenuItem onClick={handleStudioClick}>
               <AudioLinesIcon />
-              <T>Sound studio</T>
+              <T>Studio</T>
             </MenuItem>
             <MenuItem onClick={handleBeadsClick}>
               <CircleDotIcon />

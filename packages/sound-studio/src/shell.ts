@@ -1,7 +1,9 @@
+import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import type { Board, Field, Graph, Near, NodeDef } from "./board.ts";
 import { CanvasView, type CanvasActions, type Face } from "./canvas.ts";
-import { $, button, fill, h, icon, iconButton, toast } from "./dom.ts";
-import { fieldView, type FieldEdit } from "./fields.ts";
+import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
+import { fieldOr, fieldView, type FieldEdit } from "./fields.ts";
+import type { Server } from "./server.ts";
 
 type Child = Parameters<typeof h>[2];
 
@@ -30,12 +32,16 @@ export interface Bar {
   readonly second: string;
 }
 export interface Panel {
+  /** What its sheet is called on a narrow screen. */
+  readonly title?: string;
   /** The panel lives in the side column on a wide screen and in a sheet on a narrow one. */
   mount(tabs: HTMLElement, pane: HTMLElement): void;
   render(): void;
   tick(): void;
   /** Called when a covered panel is back in view. */
   redraw(): void;
+  /** Called when it is covered, or replaced by the panel of another feature. */
+  hidden?(): void;
 }
 /** One feature on the page: its canvas, and everything around it that is its own. */
 export interface Desk {
@@ -48,12 +54,16 @@ export interface Desk {
   drop(id: string): Promise<void>;
   /** Puts a ready-made or saved canvas in place of the current one. */
   load(graph: Graph): void;
+  /** What else stands in the list of canvases, before the ready-made ones. */
+  more?(): Child;
   /** Whether a node can be added here and now. */
   offers(def: NodeDef): boolean;
   /** Said next to a node's hint in the list, such as the size of its download. */
   extra?(def: NodeDef): Child;
   /** Buttons at the end of the top bar. */
   readonly top?: readonly HTMLElement[];
+  /** What the settings of a card are called, when it is not the name of its kind. */
+  title?(id: string): string;
   /** A control for a field that only this feature knows. */
   field?(id: string, f: Field, edit: FieldEdit): HTMLElement | undefined;
   /** What stands above and below the fields of a node. */
@@ -75,19 +85,28 @@ export interface Desk {
   visible?(): void;
   /** This feature is on screen now. */
   shown?(): void;
+  /** A canvas that may be too long to show whole starts at its beginning. */
+  readonly begins?: boolean;
+  /** Brings one place into view, such as a card that a link names. */
+  goTo?(at: string): void;
 }
-export interface Feature {
+export interface Listed {
   readonly id: string;
   readonly title: string;
   readonly note: string;
   readonly icon: string;
+}
+export interface Feature extends Listed {
   /** Called once, the first time it is chosen. */
   open(shell: Shell): Promise<Desk>;
-  /** A few words in the list, such as what runs right now. */
-  status?(): string | undefined;
   /** Something of this feature goes on while another one is on screen. */
   running?(): string | undefined;
 }
+/** A feature with a window of its own on this device: choosing it goes there. */
+export interface Elsewhere extends Listed {
+  go(): void;
+}
+const isHere = (f: Feature | Elsewhere): f is Feature => "open" in f;
 
 /** The page around the canvas. It knows how things look, and asks the open feature what they say. */
 export class Shell {
@@ -96,11 +115,15 @@ export class Shell {
   canvas!: CanvasView;
   desk!: Desk;
   feature!: Feature;
-  private readonly features: readonly Feature[];
-  private readonly desks = new Map<string, Desk>();
+  private readonly features: readonly (Feature | Elsewhere)[];
+  private readonly server: Server | undefined;
+  private readonly opening = new Map<string, Promise<Desk>>();
+  private readonly desks = new Set<Desk>();
   private readonly chosen: (id: string) => void;
+  /** The last feature that was asked for. One that takes long to open may come after it. */
+  private wanted = "";
   private closing: (() => void | Promise<void>) | undefined;
-  private back: Element | null = null;
+  private from: Element | null = null;
   /** The open sheet is the results, which stay open while a recording starts or stops. */
   private reading = false;
   /** The node whose settings the open sheet shows. */
@@ -114,39 +137,75 @@ export class Shell {
   private readonly redo = iconButton("חזרה על הפעולה", "redo", () => this.desk.board.redo());
   private readonly runs = button("", "record", () => undefined, { class: "b quiet runs" });
   private goLook = "";
+  /** What the list of steps was drawn for, so that it follows the canvas. */
+  private listed = "";
 
-  constructor(features: readonly Feature[], chosen: (id: string) => void) {
+  constructor(
+    features: readonly (Feature | Elsewhere)[],
+    chosen: (id: string) => void,
+    server?: Server,
+  ) {
     this.features = features;
     this.chosen = chosen;
+    this.server = server;
   }
 
-  /** Puts a feature on screen. */
-  async open(id: string) {
-    const feature = this.features.find((f) => f.id === id) ?? this.features[0]!;
-    if (feature === this.feature) return;
-    let desk = this.desks.get(feature.id);
-    if (!desk) {
-      desk = await feature.open(this);
-      this.desks.set(feature.id, desk);
-      const { board } = desk;
-      board.onChange((part) => {
-        if (this.desk?.board !== board) this.runningElsewhere();
-        else {
-          if (part === "graph" || part === "takes" || part === "voices") {
-            this.canvas.render();
-            this.steps();
-          }
-          if (part !== "status" && part !== "panel") {
-            this.canvas.select();
-            // Rebuilding a field that is being typed in would close the keyboard.
-            if (!$("inspect").contains(document.activeElement) || part === "select") this.inspect();
-          }
-          if (part === "panel" || part === "takes") desk!.panel.render();
-          this.tick();
+  private async prepare(feature: Feature) {
+    const desk = await feature.open(this),
+      { board } = desk;
+    this.desks.add(desk);
+    board.onChange((part) => {
+      if (this.desk?.board !== board) this.runningElsewhere();
+      else {
+        if (part === "graph" || part === "takes" || part === "voices") {
+          this.canvas.render();
+          this.steps();
+          if (this.listed !== this.addable()) this.drawShelf();
         }
-      });
+        if (part !== "status" && part !== "panel") {
+          this.canvas.select();
+          // Rebuilding a field that is being typed in would close the keyboard. A field tells its
+          // change while the focus is on its way to the next one, so this waits until it is there.
+          if (part === "select") this.inspect();
+          else
+            setTimeout(() => {
+              if (!$("inspect").contains(document.activeElement)) this.inspect();
+            });
+        }
+        if (part === "panel" || part === "takes") desk.panel.render();
+        this.tick();
+      }
+    });
+    return desk;
+  }
+  /** Goes where the app wants the page to go, also when that has a window of its own. */
+  async visit({ feature, at }: StudioPlace) {
+    const there = this.features.find((f) => f.id === feature);
+    if (there && !isHere(there)) {
+      there.go();
+      if (this.feature) return;
     }
+    await this.open(feature, at);
+  }
+  /** Puts a feature on screen, at one place in it when `at` is given. */
+  async open(id: string, at?: string) {
+    const all = this.features.filter(isHere),
+      feature = all.find((f) => f.id === id) ?? all[0]!;
+    this.wanted = feature.id;
+    if (feature === this.feature) {
+      if (at !== undefined) this.desk.goTo?.(at);
+      return;
+    }
+    let opening = this.opening.get(feature.id);
+    if (!opening) {
+      opening = this.prepare(feature);
+      this.opening.set(feature.id, opening);
+      opening.catch(() => this.opening.delete(feature.id));
+    }
+    const desk = await opening;
+    if (this.wanted !== feature.id) return;
     void this.close();
+    if (this.feature) this.desk.panel.hidden?.();
     this.feature = feature;
     this.desk = desk;
     this.chosen(feature.id);
@@ -171,13 +230,24 @@ export class Shell {
     this.inspect();
     desk.shown?.();
     this.tick();
-    if (!placed) requestAnimationFrame(() => this.canvas.fit());
+    if (!placed && !desk.begins) requestAnimationFrame(() => this.canvas.fit());
+    if (at !== undefined) desk.goTo?.(at);
+  }
+  /** A canvas of fixed steps has nothing to add, and neither has one that nobody chose yet. */
+  private get closed() {
+    const { desk } = this;
+    return desk.board.kit.nodes.every((d) => d.fixed || !desk.offers(d));
+  }
+  /** What decides which steps can be added: those that can stand there once, and do. */
+  private addable() {
+    const { board } = this.desk,
+      single = board.graph.nodes.filter((n) => board.kit.defs.get(n.type)?.single);
+    return [this.closed, ...single.map((n) => n.type).toSorted()].join();
   }
   /** Fills the parts of the page that every feature shares, once. */
   start() {
     fill($("bar"), this.go, h("div", { class: "facts" }, this.time, this.state), this.second);
     fill($("peek"), this.peekText, icon("up"));
-    $("peek").setAttribute("aria-label", "פתיחת התוצאות");
     fill(
       $("tools"),
       iconButton("סידור", "tidy", () => {
@@ -207,7 +277,7 @@ export class Shell {
     }, 125);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
-      for (const d of this.desks.values()) d.visible?.();
+      for (const d of this.desks) d.visible?.();
       this.tick();
     });
     window.addEventListener("keydown", (e) => this.key(e));
@@ -216,8 +286,18 @@ export class Shell {
         void this.close();
         this.drawShelf();
         this.inspect();
+        this.desk.panel.redraw();
         this.canvas.fit();
       });
+    if (!this.server) return;
+    this.server.onPlace = (place) => void this.visit(place).catch(complain);
+    this.server.onBack = () => this.back();
+  }
+  /** The back button of the device. Answers false when nothing was open, so back means leaving. */
+  back() {
+    if ($("sheet").hidden) return false;
+    void this.close();
+    return true;
   }
   private key(e: KeyboardEvent) {
     const { board } = this.desk;
@@ -242,16 +322,17 @@ export class Shell {
     $("scrim").hidden = true;
     this.reading = false;
     this.editing = undefined;
+    this.server?.covered(false);
     const f = this.closing;
     this.closing = undefined;
     const done = f?.();
-    if (this.back instanceof HTMLElement && this.back.isConnected)
-      this.back.focus({ preventScroll: true });
+    if (this.from instanceof HTMLElement && this.from.isConnected)
+      this.from.focus({ preventScroll: true });
     return done;
   }
   sheet(title: string, body: Child, tall = false, onClose?: () => void | Promise<void>) {
     void this.close();
-    this.back = document.activeElement;
+    this.from = document.activeElement;
     this.closing = onClose;
     const el = $("sheet"),
       x = iconButton("סגירה", "close", () => void this.close());
@@ -261,13 +342,19 @@ export class Shell {
     el.hidden = false;
     $("scrim").hidden = false;
     x.focus({ preventScroll: true });
+    this.server?.covered(true);
   }
 
   /** The top line: which feature this is, and what can be done with it. */
   private head() {
-    const { feature, desk } = this;
+    const { feature, desk, server } = this;
     fill(
       $("top"),
+      server?.has("app.leave")
+        ? iconButton("יציאה מהאולפן", "back", () => void server.ask("app.leave", null), {
+            class: "ib leave",
+          })
+        : undefined,
       this.features.length > 1
         ? h(
             "h1",
@@ -290,8 +377,12 @@ export class Shell {
       this.undo,
       this.redo,
       desk.top,
-      button("קנבסים", "boards", () => this.boards(), { class: "b quiet" }),
+      button("קנבסים", "boards", () => this.boards(), {
+        class: "b quiet",
+        "aria-label": "קנבסים",
+      }),
     );
+    $("peek").setAttribute("aria-label", `פתיחת ${this.panelTitle}`);
     this.runningElsewhere();
   }
   private steps() {
@@ -300,7 +391,7 @@ export class Shell {
   }
   /** A recording goes on when another feature is on screen, and stays one tap away. */
   private runningElsewhere() {
-    const other = this.features.find((f) => f !== this.feature && f.running?.()),
+    const other = this.features.filter(isHere).find((f) => f !== this.feature && f.running?.()),
       text = other?.running?.() ?? "";
     this.runs.hidden = !other;
     if (!other) return;
@@ -315,7 +406,7 @@ export class Shell {
     this.sheet(
       "על מה עובדים?",
       this.features.map((f) => {
-        const status = f.running?.() ?? f.status?.();
+        const status = isHere(f) ? f.running?.() : undefined;
         return h(
           "button",
           {
@@ -324,9 +415,8 @@ export class Shell {
             "aria-current": f === this.feature ? "true" : undefined,
             onclick: () => {
               void this.close();
-              this.open(f.id).catch((e: unknown) =>
-                toast(e instanceof Error ? e.message : "לא הצלחתי לפתוח את זה"),
-              );
+              if (isHere(f)) void this.open(f.id).catch(complain);
+              else f.go();
             },
           },
           icon(f.icon),
@@ -396,8 +486,9 @@ export class Shell {
                           chosen();
                           if (near.wire) {
                             board.tidy(this.canvas.height, false);
-                            this.canvas.fit();
-                          } else this.canvas.reveal(made.id);
+                            if (!this.desk.begins) this.canvas.fit();
+                          }
+                          if (!near.wire || this.desk.begins) this.canvas.reveal(made.id);
                         },
                       },
                       icon(d.icon),
@@ -441,6 +532,8 @@ export class Shell {
       true,
     );
   private drawShelf() {
+    this.listed = this.addable();
+    $("app").classList.toggle("closed", this.closed);
     if (this.wide.matches)
       fill(
         $("shelf"),
@@ -460,14 +553,14 @@ export class Shell {
       def.fields.map((f) => {
         if (f.when && !f.when(n.params)) return undefined;
         const edit: FieldEdit = {
-          value: n.params[f.id] ?? f.value,
+          value: f.unset === undefined ? (n.params[f.id] ?? f.value) : n.params[f.id],
           params: n.params,
           set: (v, redraw) => {
             board.setParam(id, f.id, v);
             if (redraw) this.again();
           },
         };
-        return desk.field?.(id, f, edit) ?? fieldView(f, edit);
+        return fieldOr(f, edit, () => desk.field?.(id, f, edit) ?? fieldView(f, edit));
       }),
       desk.below?.(id),
       h(
@@ -508,7 +601,7 @@ export class Shell {
         "div",
         { class: "row" },
         icon(def.icon),
-        h("h2", { class: "grow" }, def.title),
+        h("h2", { class: "grow" }, this.titleOf(id)),
         iconButton("סגירה", "close", () => {
           board.selected = undefined;
           this.canvas.select();
@@ -517,15 +610,36 @@ export class Shell {
       ),
       this.settings(id),
     );
+    if (!$("results").offsetParent) this.desk.panel.hidden?.();
   }
   private openInspect(id: string) {
     if (!this.narrow.matches) return;
     const { board } = this.desk;
-    this.sheet(board.def(id).title, this.settings(id), false, () => {
+    this.sheet(this.titleOf(id), this.settings(id), false, () => {
       board.selected = undefined;
       this.canvas.select();
     });
     this.editing = id;
+  }
+  private titleOf(id: string) {
+    const { desk } = this;
+    return desk.title?.(id) ?? desk.board.def(id).title;
+  }
+  /** Brings a card into view and opens its settings. */
+  show(id: string) {
+    void this.close();
+    const { board } = this.desk;
+    board.selected = id;
+    board.wire = undefined;
+    board.tell("select");
+    this.canvas.reveal(id);
+    this.openInspect(id);
+  }
+  /** Something behind the open settings changed. Someone who is typing there is left alone. */
+  redraw() {
+    const box = this.editing === undefined ? $("inspect") : $("sheet"),
+      at = document.activeElement;
+    if (!box.contains(at) || !at?.matches("input, textarea, select")) this.again();
   }
   /** Draws the open settings again, in place, after one of them changed what the others offer. */
   again() {
@@ -545,14 +659,19 @@ export class Shell {
     this.desk.load(graph);
     void this.close();
     this.desk.board.tidy(this.canvas.height);
-    this.canvas.fit();
+    if (this.desk.begins) this.canvas.begin();
+    else this.canvas.fit();
   }
-  private boards() {
+  /** The list of canvases: ready-made ones, saved ones, and those of a feature with many. */
+  boards() {
     const { desk } = this,
+      more = desk.more?.(),
       name = h("input", { type: "text", placeholder: "שם", "aria-label": "שם הקנבס" });
     this.sheet(
       "קנבסים",
       [
+        more,
+        more && desk.presets.length ? h("h3", {}, "מוכנים") : undefined,
         desk.presets.map((p) =>
           h(
             "button",
@@ -604,14 +723,17 @@ export class Shell {
     );
   }
 
-  /** The results in a sheet, for a screen without a side column. */
+  private get panelTitle() {
+    return this.desk.panel.title ?? "תוצאות";
+  }
+  /** The panel in a sheet, for a screen without a side column. */
   read() {
     const tabs = h("div", { id: "tabs", role: "tablist" }),
       pane = h("div", { id: "pane" }),
       { desk } = this;
     // The column's own copies step aside while the sheet shows the panel.
     $("results").replaceChildren();
-    this.sheet("תוצאות", [], true, () => {
+    this.sheet(this.panelTitle, [], true, () => {
       const t = h("div", { id: "tabs", role: "tablist" }),
         p = h("div", { id: "pane" });
       $("results").replaceChildren(t, p);

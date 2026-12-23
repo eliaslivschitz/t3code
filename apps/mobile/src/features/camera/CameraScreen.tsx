@@ -1,5 +1,16 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
+  choiceWithoutModel,
+  compilePipelines,
+  engineForChoice,
+  liveModels,
+  maskModelFor,
+  requiredModel,
+  type CameraAiChoice,
+  type CameraAiEngine,
+  type CameraAiLiveMode,
+} from "@t3tools/client-runtime/camera/pipelines";
+import {
   nextClipIndex,
   openTakeGroup,
   type CameraTakeGroup,
@@ -49,25 +60,9 @@ import {
 import { cameraErrorsToSend, type CameraErrorSource } from "./cameraErrorCaptureLogic";
 import { useCameraErrors } from "./CameraErrorLog";
 import { CameraPipelineCanvasSheet } from "./CameraPipelineCanvasSheet";
-import { loadPipelines, savePipelines } from "./cameraPipelines";
-import {
-  BUILT_IN_PIPELINES,
-  choiceWithoutModel,
-  compilePipelines,
-  engineForChoice,
-  liveModels,
-  maskModelFor,
-  requiredModel,
-  type CameraAiChoice,
-  type CameraAiEngine,
-  type CameraAiPipeline,
-} from "./cameraPipelinesLogic";
-import {
-  DEFAULT_CAMERA_AI_SETTINGS,
-  loadCameraAiSettings,
-  saveCameraAiSettings,
-  type CameraAiSettings,
-} from "./cameraAiSettings";
+import { notifyCameraModelsChanged } from "./cameraModels";
+import { cameraPipelines } from "./cameraPipelines";
+import { cameraAiSettings } from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
 import {
   AudioMeter,
@@ -80,12 +75,11 @@ import {
 } from "./CameraControls";
 import { CameraSettingsSheet } from "./CameraSettingsSheet";
 import { useCameraDock } from "./CameraSheet";
-import { clipTapMode, deleteAfterUpload } from "./cameraToggles";
+import { autoDownload, clipTapMode, deleteAfterUpload } from "./cameraToggles";
 import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./cameraUploads";
 import {
   CameraPreview,
   nativeCamera,
-  type CameraAiLiveMode,
   type CameraAiLiveSettings,
   type CameraAiLiveState,
   type CameraAiModelInfo,
@@ -97,6 +91,7 @@ import {
   type CameraMode,
   type CameraStatus,
 } from "./nativeCamera";
+import { useStoredValue } from "./storedValue";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
 import { AI_ZOOM, useCameraAiShot } from "./useCameraAiShot";
 
@@ -176,11 +171,15 @@ function CameraScreenInner() {
   const cameraErrors = useCameraErrors();
   // The AI settings, choice and pipelines are the user's; `engine` below is what they add up to.
   const [aiReady, setAiReady] = useState(false);
-  const [aiSettings, setAiSettings] = useState<CameraAiSettings>(DEFAULT_CAMERA_AI_SETTINGS);
+  const aiSettings = useStoredValue(cameraAiSettings);
   const [aiChoice, setAiChoice] = useState(AI_OFF);
-  const [pipelines, setPipelines] = useState<ReadonlyArray<CameraAiPipeline>>(BUILT_IN_PIPELINES);
-  const [activePipelineIds, setActivePipelineIds] = useState<ReadonlyArray<string>>(() =>
+  const pipelines = useStoredValue(cameraPipelines);
+  const [startedPipelineIds, setStartedPipelineIds] = useState<ReadonlyArray<string>>(() =>
     nativeCamera?.isRecording() ? lastPipelineIds : [],
+  );
+  // One that runs can be deleted from outside this screen.
+  const activePipelineIds = startedPipelineIds.filter((id) =>
+    pipelines.some((pipeline) => pipeline.id === id),
   );
   const [aiModels, setAiModels] = useState<ReadonlyArray<CameraAiModelInfo>>([]);
   // Models that did not start; stopping and starting a pipeline that uses one tries it again.
@@ -216,8 +215,9 @@ function CameraScreenInner() {
   const groupRef = useRef<CameraTakeGroup | null>(null);
   const [clipRecording, setClipRecording] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [tapMode, setTapMode] = useState(clipTapMode.snapshot);
-  const [removeAfterUpload, setRemoveAfterUpload] = useState(deleteAfterUpload.snapshot);
+  const tapMode = useStoredValue(clipTapMode);
+  const removeAfterUpload = useStoredValue(deleteAfterUpload);
+  const downloadEdits = useStoredValue(autoDownload);
   const holdRef = useRef<{ released: boolean } | null>(null);
   const permissionDenied = useStableCallback(() =>
     setError(gt`Allow camera and microphone access to record.`),
@@ -385,15 +385,13 @@ function CameraScreenInner() {
     setCameraErrorContext(errorContext);
     void loadCameraErrors();
     void Promise.all([
-      loadCameraAiSettings(),
-      loadPipelines(),
+      cameraAiSettings.load(),
+      cameraPipelines.load(),
       camera.getAiModels().catch((): CameraAiModelInfo[] => []),
       // The camera this screen replaced may still be closing.
       cameraQueue.then(() => camera.getAiState()).catch(() => null),
-    ]).then(([settings, savedPipelines, models, state]) => {
+    ]).then(([, , models, state]) => {
       if (cancelled) return;
-      setAiSettings(settings);
-      setPipelines(savedPipelines);
       setAiModels(models);
       if (state) {
         liveFailedRef.current = state.liveState === "error";
@@ -402,7 +400,7 @@ function CameraScreenInner() {
         if (lastPipelineIds.length === 0) {
           const isOn = (modelId: string) =>
             state.visionModels.some(({ id, wanted }) => id === modelId && wanted !== null);
-          const mask = maskModelFor(state.effect, settings);
+          const mask = maskModelFor(state.effect, cameraAiSettings.snapshot());
           setAiChoice({
             // A filter outlives closing the camera; a cutout does not, its model was let go.
             effect: mask && !isOn(mask) ? "none" : state.effect,
@@ -414,8 +412,9 @@ function CameraScreenInner() {
       if (!camera.isRecording()) lastPipelineIds = [];
       setAiReady(true);
     });
-    void clipTapMode.load().then(setTapMode);
-    void deleteAfterUpload.load().then(setRemoveAfterUpload);
+    void clipTapMode.load();
+    void deleteAfterUpload.load();
+    void autoDownload.load();
     void (async () => {
       if (!(await requestPermissions())) {
         permissionDenied();
@@ -703,10 +702,6 @@ function CameraScreenInner() {
       await refreshTakes();
       void uploadPendingTakes();
     });
-  const chooseTapMode = (next: boolean) => {
-    clipTapMode.save(next);
-    setTapMode(next);
-  };
   const pinToHomeScreen = async () => {
     // "requested" hands over to the launcher's own confirmation.
     const result = await camera
@@ -750,24 +745,27 @@ function CameraScreenInner() {
         ? { tone: "warning", text: gt`The phone is hot. Recording may stop to cool down.` }
         : null;
 
-  const updateAiSettings = (patch: Partial<CameraAiSettings>) => {
-    const next = { ...aiSettings, ...patch };
-    setAiSettings(next);
-    saveCameraAiSettings(next);
-  };
   const runPipelines = (ids: ReadonlyArray<string>) => {
     lastPipelineIds = ids;
-    setActivePipelineIds(ids);
+    setStartedPipelineIds(ids);
     setDark(false);
   };
+  /** A choice that the phone could not store jumps back on the screen, which needs a word. */
+  const keepChoice = (saving: Promise<boolean>) =>
+    void saving.then((kept) => {
+      if (!kept)
+        ToastAndroid.show(gt`The phone could not save this. Try again.`, ToastAndroid.SHORT);
+    });
   const chooseAi = (patch: Partial<CameraAiChoice>) => {
     setAiChoice({ ...(plan ? AI_OFF : aiChoice), ...patch });
-    if (plan) {
+    // Also when all that ran were deleted elsewhere: a take that goes on would remember those.
+    if (startedPipelineIds.length > 0) {
       runPipelines([]);
       setFailedModels([]);
     } else if (patch.effect) setDark(false);
     // Off while the dark room has Night on: without this it would come straight back.
-    if (autoNight && patch.effect === "none") updateAiSettings({ autoNight: false });
+    if (autoNight && patch.effect === "none")
+      keepChoice(cameraAiSettings.save({ autoNight: false }));
   };
   const togglePipeline = (id: string) => {
     setAiChoice(AI_OFF);
@@ -779,10 +777,6 @@ function CameraScreenInner() {
         : [...activePipelineIds, id],
     );
   };
-  const updatePipelines = (next: ReadonlyArray<CameraAiPipeline>) => {
-    setPipelines(next);
-    savePipelines(next);
-  };
   const downloadAiModel = (modelId: string) => {
     // Until the first progress arrives, a second tap would fail and look like a failed download.
     if (downloadsRef.current.has(modelId)) return;
@@ -792,6 +786,7 @@ function CameraScreenInner() {
       .finally(() => downloadsRef.current.delete(modelId))
       .then((models) => {
         setAiModels(models);
+        notifyCameraModelsChanged();
         ToastAndroid.show(gt`Model ready on device.`, ToastAndroid.SHORT);
       })
       .catch((cause: unknown) => {
@@ -805,6 +800,7 @@ function CameraScreenInner() {
       .deleteAiModel(modelId)
       .then((models) => {
         setAiModels(models);
+        notifyCameraModelsChanged();
         setAiChoice((choice) => choiceWithoutModel(choice, modelId, aiSettings));
       })
       .catch((cause: unknown) => reportError("ai", cause));
@@ -1290,12 +1286,11 @@ function CameraScreenInner() {
             }}
             onRefreshInputs={() => void camera.getAudioInputs().then(setInputs)}
             clipTapMode={tapMode}
-            onClipTapMode={chooseTapMode}
+            onClipTapMode={(next) => keepChoice(clipTapMode.save(next))}
             deleteAfterUpload={removeAfterUpload}
-            onDeleteAfterUpload={(next) => {
-              deleteAfterUpload.save(next);
-              setRemoveAfterUpload(next);
-            }}
+            onDeleteAfterUpload={(next) => keepChoice(deleteAfterUpload.save(next))}
+            autoDownload={downloadEdits}
+            onAutoDownload={(next) => keepChoice(autoDownload.save(next))}
             onClose={closeSheet}
           />
         </CameraErrorBoundary>
@@ -1320,7 +1315,7 @@ function CameraScreenInner() {
             onVoice={canHear ? toggleVoice : null}
             shots={shots}
             dock={dock}
-            onUpdateSettings={updateAiSettings}
+            onUpdateSettings={(patch) => keepChoice(cameraAiSettings.save(patch))}
             onChoose={chooseAi}
             onStopPipelines={() => chooseAi({})}
             onResetConversation={() => camera.resetAiLiveConversation()}
@@ -1345,7 +1340,8 @@ function CameraScreenInner() {
             isModelMissing={isModelMissing}
             visionModels={vision.visionModels}
             dock={dock}
-            onPipelines={updatePipelines}
+            onSave={(pipeline) => keepChoice(cameraPipelines.save(pipeline))}
+            onDelete={(id) => keepChoice(cameraPipelines.remove(id))}
             onToggle={togglePipeline}
             canAsk={canAsk}
             listening={listening}

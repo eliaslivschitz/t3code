@@ -1,36 +1,8 @@
-import * as SecureStore from "expo-secure-store";
+import type { CameraAiSettings } from "@t3tools/client-runtime/camera/pipelines";
 
-import type { CameraAiOutputMode } from "./nativeCamera";
+import { storedValue } from "./storedValue";
 
-export interface CameraAiSettings {
-  readonly strength: number;
-  readonly nightDenoise: number;
-  readonly autoNight: boolean;
-  readonly depthModelId: "depth_v2" | "depth_v3";
-  readonly maskFeather: number;
-  readonly blurRadius: number;
-  readonly invertMask: boolean;
-  readonly visionIntervalMs: number;
-  readonly visionBackend: "npu" | "gpu" | "cpu";
-  readonly outputMode: CameraAiOutputMode;
-  readonly bubbleHoldSec: number;
-  readonly voiceSeconds: number;
-  readonly scoutIntervalMs: number;
-  readonly language: "auto" | "he" | "en";
-  readonly customPrompt: string;
-  readonly maxOutputTokens: number;
-  readonly keepMemory: boolean;
-  readonly fastVlmBackend: "npu" | "gpu" | "cpu";
-  readonly gemmaBackend: "gpu" | "cpu";
-  readonly sdSteps: number;
-  readonly sdCustomPrompt: string;
-  readonly sdNegativePrompt: string;
-  readonly sdPromptSource: "live" | "custom";
-  readonly sidecarEnabled: boolean;
-  readonly showDebugStats: boolean;
-}
-
-export const DEFAULT_CAMERA_AI_SETTINGS: CameraAiSettings = {
+const DEFAULT_CAMERA_AI_SETTINGS: CameraAiSettings = {
   strength: 0.8,
   nightDenoise: 0.5,
   autoNight: false,
@@ -58,22 +30,18 @@ export const DEFAULT_CAMERA_AI_SETTINGS: CameraAiSettings = {
   showDebugStats: false,
 };
 
-const STORAGE_KEY = "t3code.camera.ai-settings.v1";
+const store = storedValue<CameraAiSettings>({
+  key: "t3code.camera.ai-settings.v1",
+  fallback: DEFAULT_CAMERA_AI_SETTINGS,
+  read: (saved) => ({
+    ...DEFAULT_CAMERA_AI_SETTINGS,
+    ...(JSON.parse(saved) as Partial<CameraAiSettings>),
+  }),
+  write: JSON.stringify,
+});
 
-export async function loadCameraAiSettings(): Promise<CameraAiSettings> {
-  try {
-    const raw = await SecureStore.getItemAsync(STORAGE_KEY);
-    if (!raw) return DEFAULT_CAMERA_AI_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<CameraAiSettings>;
-    return {
-      ...DEFAULT_CAMERA_AI_SETTINGS,
-      ...parsed,
-    };
-  } catch {
-    return DEFAULT_CAMERA_AI_SETTINGS;
-  }
-}
-
-export function saveCameraAiSettings(next: CameraAiSettings): void {
-  void SecureStore.setItemAsync(STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
-}
+/** The AI Lab settings: what runs without a pipeline, and what a pipeline leaves unset. */
+export const cameraAiSettings = {
+  ...store,
+  save: (patch: Partial<CameraAiSettings>) => store.update((all) => ({ ...all, ...patch })),
+};

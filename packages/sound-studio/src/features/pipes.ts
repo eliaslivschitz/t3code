@@ -1,0 +1,11 @@
+import type { Pipe } from "../pipe.ts";
+import { camera } from "./camera.ts";
+import { context } from "./context.ts";
+import { dictation } from "./dictation.ts";
+import { magic } from "./magic.ts";
+import { memory } from "./memory.ts";
+import { tasks } from "./tasks.ts";
+import { threads } from "./threads.ts";
+
+/** Every pipeline of the system that opens on the canvas, in the order of the list. */
+export const PIPES: readonly Pipe[] = [camera, magic, threads, tasks, memory, dictation, context];

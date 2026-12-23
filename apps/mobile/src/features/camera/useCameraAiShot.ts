@@ -1,10 +1,9 @@
-import type { CameraAiSettings } from "./cameraAiSettings";
+import type { CameraAiSettings } from "@t3tools/client-runtime/camera/pipelines";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 
 import { saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { nativeImageGen, type T3ImageGenModule } from "../image-gen/nativeImageGen";
-import { processorLabel } from "./CameraAiLabSheet";
 import { nativeCamera, type CameraAiModelProgress } from "./nativeCamera";
 
 /** What a model makes for the picture, and the still it makes it from. */
@@ -42,6 +41,18 @@ const DEFAULT_WORDS = "cinematic stylized photo, vibrant lighting";
 
 const share = (done: number, total: number) =>
   total > 0 ? Math.min(1, Math.round((done / total) * 100) / 100) : 0;
+
+/** Names the processor that was asked for too when another one took the model. */
+export function processorLabel(
+  wanted: string,
+  backend: string,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const processor = backend.toUpperCase();
+  return backend === wanted
+    ? processor
+    : gt`${{ processor }}, not ${{ other: wanted.toUpperCase() }}`;
+}
 
 export function useCameraAiShot(options: {
   readonly settings: CameraAiSettings;

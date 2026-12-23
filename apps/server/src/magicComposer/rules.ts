@@ -52,7 +52,8 @@ export interface NoDecisionInput {
 
 export type PolicyOutcome =
   | { readonly _tag: "result"; readonly result: MagicComposerAssessResult }
-  | { readonly _tag: "fail"; readonly message: string };
+  /** `result` is what the owner is left with: the message stays in the composer. */
+  | { readonly _tag: "fail"; readonly message: string; readonly result: MagicComposerAssessResult };
 
 const latencyOf = (startedAt: number, nowMs: number) => Math.max(0, nowMs - startedAt);
 
@@ -143,6 +144,13 @@ export function enforceNoDecisionPolicy(input: NoDecisionInput): PolicyOutcome {
   return {
     _tag: "fail",
     message: `Magic Composer could not decide (${input.reason}).`,
+    result: shell(input, {
+      outcome: "propose",
+      disposition: "hold",
+      needsConfirmation: true,
+      autoApply: false,
+      allowSendHere,
+    }),
   };
 }
 

@@ -14,15 +14,35 @@
     },
     "backgroundActivityProfile": { "value": "balanced", "locked": true },
     "backgroundCompactionEnabled": { "value": false, "locked": true },
+    "beads": {
+      "value": { "enabled": false, "binaryPath": "", "syncWithThreads": true },
+      "locked": true
+    },
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
     "branchNamingMode": { "value": "static", "locked": true },
+    "cameraTakes": {
+      "value": {
+        "transcribe": { "language": "auto" },
+        "title": true,
+        "silence": null,
+        "sound": null,
+        "captions": null,
+        "agent": null
+      },
+      "locked": true
+    },
     "cloudSpeechCredentials": {
       "value": { "openai": "", "xai": "", "openrouter": "", "elevenlabs": "" },
       "locked": true
     },
     "codexMcpToolApprovals": { "value": [], "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
+    "continuityMemoryExtractionModelSelection": { "value": null, "locked": true },
+    "decisionEngine": {
+      "value": { "engine": "gemini", "jevKey": "", "geminiKey": "" },
+      "locked": true
+    },
     "defaultAppearance": { "value": "", "locked": true },
     "defaultAppearanceSetAt": { "value": "", "locked": true },
     "defaultAutoPull": { "value": false, "locked": true },
@@ -46,6 +66,7 @@
     "easDeviceHosts": { "value": [], "locked": true },
     "enableAgentBrowserAccess": { "value": false, "locked": true },
     "enableAgentDeviceAccess": { "value": false, "locked": true },
+    "enableContinuityMemory": { "value": false, "locked": true },
     "enableDeviceSupport": { "value": false, "locked": true },
     "enablePreviewTunnel": { "value": false, "locked": true },
     "enableProviderUpdateChecks": { "value": true, "locked": true },
@@ -57,13 +78,36 @@
     "ghqCloneLayout": { "value": false, "locked": true },
     "githubStarPromptDismissed": { "value": false, "locked": true },
     "guestSharingEnabled": { "value": false, "locked": true },
+    "hexLanguage": { "value": "auto", "locked": true },
+    "hexLive": { "value": true, "locked": true },
+    "hexModel": { "value": "ivrit_whisper_large_v3_turbo", "locked": true },
+    "hexOtherModel": { "value": "whisper_large_v3_turbo", "locked": true },
+    "hexOtherModelEnabled": { "value": true, "locked": true },
+    "hexPath": { "value": "", "locked": true },
     "hiddenThreadTags": { "value": [], "locked": true },
     "hideTaggedThreads": { "value": false, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },
     "keepAwakeWhileAgentsWork": { "value": true, "locked": true },
+    "lifecycleHooks": { "value": { "rules": [], "maxActiveRunsPerThread": 3 }, "locked": true },
+    "magicComposer": {
+      "value": {
+        "enabled": false,
+        "newThreadEnabled": false,
+        "detailLevel": "compact",
+        "autoConfidence": 0.85,
+        "instructions": "",
+        "projectInstructions": "",
+        "modelInstructions": "",
+        "systemProjectIds": [],
+        "modelRotation": [],
+        "allowedEfforts": ["none", "low", "medium", "high", "xhigh", "max"]
+      },
+      "locked": true
+    },
     "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
+    "nudgeStalledThreads": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
@@ -85,6 +129,7 @@
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
     "simlockDeviceHostsEnabled": { "value": false, "locked": true },
+    "skillsEnabled": { "value": false, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {
       "value": [
@@ -107,10 +152,39 @@
       "locked": true
     },
     "speechAcceleration": { "value": "auto", "locked": true },
+    "speechCorrectionThreshold": { "value": 0.45, "locked": true },
+    "speechEngine": { "value": "builtin", "locked": true },
     "speechModelId": { "value": "handy-computer/parakeet-unified-en-0.6b-gguf", "locked": true },
     "speechModelUnloadTimeout": { "value": "min_15", "locked": true },
     "speechPostProcessingModelSelection": { "value": null, "locked": true },
     "speechProjectCustomWords": { "value": [], "locked": true },
+    "stallWatchdog": {
+      "value": {
+        "tickMinutes": 5,
+        "recentHours": 6,
+        "quietMinutes": 10,
+        "silentRunMinutes": 20,
+        "useJudge": true,
+        "judgeEveryTurn": false,
+        "stalledThreshold": 0.7,
+        "actionConfidence": 0.6,
+        "maxNudges": 2,
+        "nudgeCooldownMinutes": 30,
+        "nudgeWindowHours": 3,
+        "historyKept": 500,
+        "triggers": {
+          "cut_by_restart": true,
+          "failed_run": true,
+          "unanswered_message": true,
+          "promised_next_step": true,
+          "cut_mid_sentence": true,
+          "silent_run": true,
+          "wait_cycle": true,
+          "turn_ended": true
+        }
+      },
+      "locked": true
+    },
     "storageCleanup": {
       "value": {
         "worktreeKeepWhen": "uncommitted-changes",
@@ -135,6 +209,7 @@
     "textGenerators": { "value": {}, "locked": true },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },
+    "topGit": { "value": { "path": "", "personalView": false }, "locked": true },
     "usageHistoryRetentionDays": { "value": 92, "locked": true },
     "usageLimitSources": { "value": {}, "locked": true },
     "usageModelAliases": { "value": {}, "locked": true },

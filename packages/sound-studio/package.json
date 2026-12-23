@@ -7,6 +7,8 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "devDependencies": {
+    "@t3tools/client-runtime": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
     "esbuild": "0.28.2"
   }
 }

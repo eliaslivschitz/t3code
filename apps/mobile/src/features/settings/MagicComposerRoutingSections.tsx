@@ -24,7 +24,7 @@ import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { MagicComposerPipelineCanvas } from "./MagicComposerPipelineCanvas";
+import { MagicComposerDecisionSections } from "./MagicComposerDecisionSections";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -131,14 +131,15 @@ export function MagicComposerRoutingSections(props: {
 
   return (
     <>
-      <SettingsSection title={gt`How it decides`}>
-        <MagicComposerPipelineCanvas
+      {props.environmentId === null ? null : (
+        <MagicComposerDecisionSections
+          environmentId={props.environmentId}
           mc={mc}
           providers={providers}
           disabled={disabled}
           save={save}
         />
-      </SettingsSection>
+      )}
 
       <SettingsSection
         title={gt`Models & effort`}

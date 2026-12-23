@@ -6,6 +6,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
 } from "./auth.ts";
+import { DEFAULT_CAMERA_TAKES_SETTINGS } from "./cameraTakes.ts";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { EnvironmentId, type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
@@ -542,6 +543,26 @@ describe("Magic Composer server settings", () => {
     expect(
       requiredScopesForServerSettingsPatch({ lifecycleHooks: { maxActiveRunsPerThread: 2 } }),
     ).toEqual([AuthSettingsWriteScope]);
+  });
+
+  it("turns off only a camera step it cannot read, and gates the agent step on operate scope", () => {
+    const { cameraTakes } = decodeServerSettings({
+      cameraTakes: {
+        sound: { denoise: true, loudness: false },
+        captions: { style: "from-a-newer-app", position: null },
+      },
+    });
+    expect(cameraTakes).toEqual({
+      ...DEFAULT_CAMERA_TAKES_SETTINGS,
+      sound: { denoise: true, loudness: false },
+    });
+    const scopes = (patch: unknown) =>
+      requiredScopesForServerSettingsPatch(decodeServerSettingsPatch({ cameraTakes: patch }));
+    expect(scopes({ title: false, agent: null })).toEqual([AuthSettingsWriteScope]);
+    expect(scopes({ agent: { prompt: "Suggest hooks", modelSelection: null } })).toEqual([
+      AuthSettingsWriteScope,
+      AuthOrchestrationOperateScope,
+    ]);
   });
 
   it("round-trips a model rotation with notes through a sparse settings.json write", () => {

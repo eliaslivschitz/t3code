@@ -1,3 +1,17 @@
+import {
+  liveModels,
+  maskModelFor,
+  NODE_SPECS,
+  type CameraAiChoice,
+  type CameraAiEffect,
+  type CameraAiEngine,
+  type CameraAiLiveMode,
+  type CameraAiSettings,
+  type ComputeBackend,
+  type MaskEffect,
+  type VisionModelId,
+  type VisionRun,
+} from "@t3tools/client-runtime/camera/pipelines";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -5,20 +19,8 @@ import { ActivityIndicator, Pressable, TextInput, ToastAndroid, View } from "rea
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import type { CameraAiSettings } from "./cameraAiSettings";
 import { cameraErrorsToSend } from "./cameraErrorCaptureLogic";
 import { CameraErrorLog, useCameraErrors } from "./CameraErrorLog";
-import {
-  liveModels,
-  maskModelFor,
-  NODE_SPECS,
-  type CameraAiChoice,
-  type CameraAiEngine,
-  type ComputeBackend,
-  type MaskEffect,
-  type VisionModelId,
-  type VisionRun,
-} from "./cameraPipelinesLogic";
 import {
   CameraSheet,
   Segmented,
@@ -30,8 +32,6 @@ import {
   type CameraDock,
 } from "./CameraSheet";
 import type {
-  CameraAiEffect,
-  CameraAiLiveMode,
   CameraAiLiveState,
   CameraAiModelInfo,
   CameraAiModelProgress,
@@ -136,18 +136,6 @@ export function VisionStatus(props: {
       </AppText>
     );
   });
-}
-
-/** Names the processor that was asked for too when another one took the model. */
-export function processorLabel(
-  wanted: string,
-  backend: string,
-  gt: ReturnType<typeof useGT>,
-): string {
-  const processor = backend.toUpperCase();
-  return backend === wanted
-    ? processor
-    : gt`${{ processor }}, not ${{ other: wanted.toUpperCase() }}`;
 }
 
 function formatModelSize(sizeMb: number): string {

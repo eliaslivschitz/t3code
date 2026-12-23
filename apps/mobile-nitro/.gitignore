@@ -10,4 +10,5 @@ android/**/build/
 android/**/.cxx/
 src/features/browser/previewStream.generated.ts
 src/features/devices/deviceStream.generated.ts
+src/features/studio/studioPage.generated.ts
 android/app/google-services.json

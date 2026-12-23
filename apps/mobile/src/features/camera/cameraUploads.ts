@@ -76,7 +76,9 @@ export function uploadPendingTakes(): Promise<ReadonlyArray<CameraUploadOutcome>
     const outcomes: CameraUploadOutcome[] = [];
     for (const take of takesAwaitingUpload(takes)) outcomes.push(await uploadTake(take));
     const latest = outcomes.length > 0 ? await camera.listTakes() : takes;
-    for (const take of videosToRemoveFromPhone(latest, await deleteAfterUpload.load())) {
+    // A preference the phone could not read deletes nothing.
+    const removes = (await deleteAfterUpload.load()) ?? false;
+    for (const take of videosToRemoveFromPhone(latest, removes)) {
       // The native side checks the proof again; any failure keeps the file for the next run.
       await camera.removeTakeVideo(take.takeId).catch(() => false);
     }

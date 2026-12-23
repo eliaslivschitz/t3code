@@ -61,6 +61,8 @@ export function CameraSettingsSheet(props: {
   readonly onClipTapMode: (next: boolean) => void;
   readonly deleteAfterUpload: boolean;
   readonly onDeleteAfterUpload: (next: boolean) => void;
+  readonly autoDownload: boolean;
+  readonly onAutoDownload: (next: boolean) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -178,6 +180,16 @@ export function CameraSettingsSheet(props: {
           }
           value={props.deleteAfterUpload}
           onChange={props.onDeleteAfterUpload}
+        />
+        <SheetToggle
+          label={gt`Download finished edits automatically`}
+          detail={
+            props.autoDownload
+              ? gt`Each finished edit is saved once in Downloads, T3 Camera`
+              : gt`Finished edits stay on the computer until you download them`
+          }
+          value={props.autoDownload}
+          onChange={props.onAutoDownload}
         />
       </SheetSection>
 

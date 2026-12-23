@@ -12,6 +12,7 @@ import {
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
 import {
+  openStudio,
   type SelectedSplitDetail,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
@@ -423,6 +424,16 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`webhook`,
           ],
           open: openPage("ScheduledTasks"),
+        },
+        {
+          id: "studio",
+          icon: "waveform",
+          title: m(msg("Studio")),
+          terms: [
+            msg({ context: "settings search keyword" })`pipelines`,
+            msg({ context: "settings search keyword" })`canvas`,
+          ],
+          open: () => openStudio(),
         },
         ...(input.hasToolsSettings
           ? [

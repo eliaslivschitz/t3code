@@ -82,6 +82,7 @@ export type AppLink =
       readonly issueKey: string;
       readonly host?: string;
     }
+  | { readonly kind: "studio"; readonly place: SettingsRoutes["Studio"] }
   | { readonly kind: "settings"; readonly screen: SettingsLinkScreen };
 
 export type SettingsLinkScreen =
@@ -110,6 +111,7 @@ export type SettingsLinkScreen =
         | "ScheduledTaskThread"
         | "McpServer"
         | "McpServerVariable"
+        | "Studio"
         | "Project"
         | "LicenseDetail"
         | "Skill"
@@ -151,6 +153,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   maintenance: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
   tools: { name: "Tools" },
+  mcp: { name: "Tools" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },
@@ -320,6 +323,17 @@ export function parseAppLink(href: string): AppLink | null {
         { kind: "issue" as const, environmentId, projectId, tracker, scope, issueKey },
         host,
       );
+    }
+    case "studio": {
+      if (segments.length === 1) return { kind: "studio", place: undefined };
+      const feature = decode(segments[1]);
+      if (!feature || segments.length !== 2) return null;
+      const env = query.get("env");
+      const at = query.get("at");
+      return {
+        kind: "studio",
+        place: { feature, ...(env ? { env } : {}), ...(at ? { at } : {}) },
+      };
     }
     case "connect-onboarding":
       return segments.length === 1

@@ -83,6 +83,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
+import { StudioSettingsRow } from "./StudioSettingsRow";
 import { useSearchableSetting } from "./settingsSearch";
 
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
@@ -189,6 +190,7 @@ function LifecycleHooksSettingsBody(props: {
                   : undefined
           }
         />
+        <StudioSettingsRow feature="threads" environmentId={environmentId} />
         <SettingsRow
           title={gt`Rules on`}
           description={gt`On and with an action: ${{ on: enabledRules }} of ${{ total: rules.length }}.`}

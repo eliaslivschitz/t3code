@@ -182,6 +182,7 @@ vi.mock("../../settings/settings-navigation", async (importOriginal) => {
     openSettings: mocks.openSettings,
   };
 });
+vi.mock("../../studio/openStudio", () => ({ openStudio: vi.fn() }));
 vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
   useSoftKeyboardShowing: () => false,
 }));

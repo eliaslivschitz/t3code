@@ -1344,6 +1344,7 @@ const MAGIC_COMPOSER_WS_RPC_TAGS = [
   WS_METHODS.magicComposerPrepareNew,
   WS_METHODS.magicComposerBacktest,
   WS_METHODS.magicComposerHistory,
+  WS_METHODS.magicComposerSubscribeRuns,
 ] as const;
 export const MagicComposerWsRpcGroup = pickServerWsRpcGroup(MAGIC_COMPOSER_WS_RPC_TAGS);
 
@@ -3498,6 +3499,7 @@ export const layerMagicComposerWsRpc = (currentSession: EnvironmentAuth.Authenti
           ),
         [WS_METHODS.magicComposerBacktest]: (input) => magicComposer.backtest(input),
         [WS_METHODS.magicComposerHistory]: (input) => magicComposer.history(input),
+        [WS_METHODS.magicComposerSubscribeRuns]: () => magicComposer.runs,
       });
     }),
   );
@@ -5113,6 +5115,7 @@ const layerWsRpc = (
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.cameraTakesCreateUploadUrl]: (input) => cameraTakes.createUploadUrl(input),
           [WS_METHODS.cameraTakesReadEdit]: (input) => cameraThreads.read(input.takeId),
+          [WS_METHODS.cameraTakesList]: (input) => cameraThreads.list(input),
           [WS_METHODS.cameraTakesRetranscribe]: (input) => cameraThreads.retranscribe(input.takeId),
           [WS_METHODS.cameraTakesDeliverEdit]: Effect.fn("CameraTakes.deliverEdit")(
             function* (input) {

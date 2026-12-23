@@ -2,12 +2,16 @@ import {
   CameraTakeEditError,
   cameraThreadId,
   CommandId,
+  DEFAULT_CAMERA_TAKES_SETTINGS,
+  MessageId,
   ProjectId,
   type CameraTakeEdit,
+  type CameraTakeListInput,
   type CameraTakeRecord,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +23,7 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CameraTakes from "./CameraTakes.ts";
 import {
@@ -32,6 +37,7 @@ import {
 } from "./videoThreadPage.ts";
 
 const CAMERA_PROJECT_TITLE = "Camera";
+const RESUME_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 class VideoPageError extends Schema.TaggedError<VideoPageError>()("VideoPageError", {
   cause: Schema.Defect(),
@@ -82,33 +88,40 @@ export const make = Effect.gen(function* () {
     return { projectId: bootstrapped.project.id };
   });
 
-  const ensure = Effect.fn("CameraThreads.ensure")(
-    function* (take: CameraTakeRecord) {
-      const threadId = cameraThreadId(take.takeId);
-      if (yield* threads.getThreadShell(threadId)) return threadId;
-      const { projectId } = yield* ensureCameraProject();
-      const defaults = yield* settings.getSettings;
-      yield* launcher.launch({
-        commandId: CommandId.make(`camera:open:${take.takeId}`),
-        threadId,
-        projectId,
-        title: take.fileName,
-        titleRenamed: true,
-        modelSelection: defaults.defaultModelSelection ?? defaults.textGenerationModelSelection,
-        runtimeMode: defaults.defaultRuntimeMode,
-        interactionMode: "default",
-        workspaceStrategy: { type: "root" },
-        createdBy: "system",
-        creationSource: "server",
-      });
-      return threadId;
-    },
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not open the camera thread", { type: cause._tag }).pipe(
-        Effect.as(undefined),
+  /** The conversation of a take, or undefined when somebody deleted it: it is not made again. */
+  const open = Effect.fn("CameraThreads.open")(function* (take: CameraTakeRecord) {
+    const threadId = cameraThreadId(take.takeId),
+      commandId = CommandId.make(`camera:open:${take.takeId}`);
+    // Read before the thread, which may be on its way.
+    const wasOpen = yield* threads.hasAcceptedReceipt(commandId);
+    if (yield* threads.getThreadShell(threadId)) return threadId;
+    if (wasOpen) return undefined;
+    const { projectId } = yield* ensureCameraProject();
+    const defaults = yield* settings.getSettings;
+    yield* launcher.launch({
+      commandId,
+      threadId,
+      projectId,
+      title: take.fileName,
+      titleRenamed: true,
+      modelSelection: defaults.defaultModelSelection ?? defaults.textGenerationModelSelection,
+      runtimeMode: defaults.defaultRuntimeMode,
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      createdBy: "system",
+      creationSource: "server",
+    });
+    return threadId;
+  });
+
+  const ensure = (take: CameraTakeRecord) =>
+    open(take).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not open the camera thread", { type: cause._tag }).pipe(
+          Effect.as(undefined),
+        ),
       ),
-    ),
-  );
+    );
 
   const syncPage = Effect.fn("CameraThreads.syncPage")(
     function* (take: CameraTakeRecord, edit: CameraTakeEdit, threadId: ThreadId) {
@@ -150,6 +163,7 @@ export const make = Effect.gen(function* () {
 
   const requestTitle = Effect.fn("CameraThreads.requestTitle")(
     function* (take: CameraTakeRecord) {
+      if (!(take.steps ?? DEFAULT_CAMERA_TAKES_SETTINGS).title) return;
       const threadId = cameraThreadId(take.takeId);
       const thread = yield* threads.getThreadShell(threadId);
       const commandId = CommandId.make(`camera:title:${take.takeId}`);
@@ -170,24 +184,62 @@ export const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Could not request a video title", cause)),
   );
 
-  // Vibe runs in a separate process. Only follow new uploads until their transcript arrives.
+  /**
+   * The command that sends a take to its agent, or null once one was accepted. A rejected command
+   * is rejected again on every replay, so the next try has an id of its own.
+   */
+  const agentCommand = Effect.fnUntraced(function* (takeId: string) {
+    for (let attempt = 1; ; attempt++) {
+      const commandId = CommandId.make(
+        `camera:agent:${takeId}${attempt === 1 ? "" : `:${attempt}`}`,
+      );
+      // In this order: a command that is accepted between the two questions is not a rejected one.
+      if (!(yield* threads.hasReceipt(commandId))) return commandId;
+      if (yield* threads.hasAcceptedReceipt(commandId)) return null;
+    }
+  });
+
+  const startAgent = Effect.fn("CameraThreads.startAgent")(
+    function* (take: CameraTakeRecord) {
+      const agent = take.steps?.agent;
+      const commandId = agent ? yield* agentCommand(take.takeId) : null;
+      const thread = yield* threads.getThreadShell(cameraThreadId(take.takeId));
+      if (!agent || !commandId || !thread || thread.deletedAt || thread.archivedAt) return;
+      yield* threads.sendToThread({
+        projectId: thread.projectId,
+        threadId: thread.id,
+        commandId,
+        messageId: MessageId.make(commandId),
+        text: agent.prompt,
+        attachments: [],
+        ...(agent.modelSelection ? { modelSelection: agent.modelSelection } : {}),
+        mode: "queue",
+        createdBy: "system",
+        creationSource: "server",
+      });
+    },
+    Effect.retry({ times: 3, schedule: Schedule.spaced("5 seconds") }),
+    Effect.catch((cause) => Effect.logWarning("Could not start the agent on a video", cause)),
+  );
+
+  // The worker is another process, and a line of long videos can take it days on a slow computer.
   const follow = Effect.fn("CameraThreads.follow")(
     function* (take: CameraTakeRecord) {
+      const threadId = yield* open(take);
+      if (!threadId) return false;
+      const progress = yield* takes.progress(take);
       const edit = yield* takes.readEdit(take.takeId, take);
-      const threadId = cameraThreadId(take.takeId);
       if (edit.transcript) yield* requestTitle(take);
       yield* syncPage(take, edit, threadId);
-      return (
-        !edit.transcript &&
-        (edit.status === "waiting" || edit.status === "queued" || edit.status === "transcribing")
-      );
+      if (progress === "done") yield* startAgent(take);
+      return progress === "working";
     },
+    Effect.retry({ times: 60, schedule: Schedule.spaced("30 seconds") }),
     Effect.repeat({
       while: (pending) => pending,
       schedule: Schedule.spaced("5 seconds"),
-      times: 360,
     }),
-    Effect.catch((cause) => Effect.logWarning("Could not follow video transcription", cause)),
+    Effect.catch((cause) => Effect.logWarning("Could not follow a video", cause)),
   );
 
   // Opening a take also repairs a missed upload notification after a restart.
@@ -203,6 +255,15 @@ export const make = Effect.gen(function* () {
   });
   return {
     read,
+    list: Effect.fn("CameraThreads.list")(function* (input: CameraTakeListInput) {
+      return yield* Effect.forEach(yield* takes.list(input), (run) =>
+        run.steps?.agent
+          ? agentCommand(run.takeId).pipe(
+              Effect.map((next) => ({ ...run, agentStarted: next === null })),
+            )
+          : Effect.succeed(run),
+      );
+    }),
     retranscribe: Effect.fn("CameraThreads.retranscribe")(function* (takeId: string) {
       yield* takes.video(cameraThreadId(takeId), { op: "transcribe", refresh: true }).pipe(
         Effect.tapError((cause) => Effect.logWarning("Vibe transcription failed", cause)),
@@ -218,8 +279,30 @@ export const make = Effect.gen(function* () {
     }),
     listen: Effect.gen(function* () {
       const take = yield* takes.nextUpload;
-      if (yield* ensure(take)) yield* follow(take).pipe(Effect.forkChild);
+      yield* ensure(take);
+      yield* follow(take).pipe(Effect.forkChild);
     }).pipe(Effect.forever),
+    /**
+     * Uploads wait in memory, so a restart forgets which takes are not finished. One pass over the
+     * last ones finds a missing title or page, and an agent still gets a take that waited longer.
+     */
+    resume: Effect.gen(function* () {
+      const since = (yield* Clock.currentTimeMillis) - RESUME_WINDOW_MS;
+      const waiting = yield* Effect.filter(yield* takes.received, (take) =>
+        take.receivedAt >= since || !take.steps?.agent
+          ? Effect.succeed(take.receivedAt >= since)
+          : agentCommand(take.takeId).pipe(Effect.map((next) => next !== null)),
+      );
+      yield* Effect.forEach(
+        waiting,
+        (take) =>
+          takes.requeue(take).pipe(
+            Effect.catch((cause) => Effect.logWarning("Could not hand a video back", cause)),
+            Effect.andThen(follow(take)),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
     listenForEdits: Effect.gen(function* () {
       const take = yield* takes.nextEdit;
       yield* read(take.takeId).pipe(
@@ -230,9 +313,15 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effectDiscard(
-  make.pipe(
-    Effect.flatMap(({ listen, listenForEdits }) =>
-      Effect.all([Effect.forkScoped(listen), Effect.forkScoped(listenForEdits)]),
-    ),
-  ),
+  Effect.gen(function* () {
+    const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+    const { listen, listenForEdits, resume } = yield* make;
+    yield* Effect.forkScoped(listen);
+    yield* Effect.forkScoped(listenForEdits);
+    yield* startup.awaitCommandReady.pipe(
+      Effect.andThen(resume),
+      Effect.catch((cause) => Effect.logWarning("Could not resume the videos", cause)),
+      Effect.forkScoped,
+    );
+  }),
 );

@@ -47,6 +47,31 @@ function readSaveMarker(id: string | undefined) {
   }
 }
 
+/** The destination in effect: `null` where nobody chose yet, `"off"` where dictation was turned off. */
+export function readAudioChoice() {
+  const choice = readChoice();
+  return activeChoice(choice, readSaveMarker(pendingGrant(choice)?.id));
+}
+/** Hears every change of the choices that this file keeps, also one made in another tab. */
+export function subscribeVoiceChoices(notify: () => void) {
+  const markerKey = () => {
+    const id = pendingGrant(readChoice())?.id;
+    return id === undefined ? AUDIO_KEY : savedKey(id);
+  };
+  let stopMarker = subscribeLocalStorageKey(markerKey(), notify);
+  const stops = [AUDIO_KEY, CLEANUP_KEY, CORRECTION_KEY, RAW_AUDIO_KEY].map((key) =>
+    subscribeLocalStorageKey(key, () => {
+      stopMarker();
+      stopMarker = subscribeLocalStorageKey(markerKey(), notify);
+      notify();
+    }),
+  );
+  return () => {
+    stopMarker();
+    for (const stop of stops) stop();
+  };
+}
+
 export function useAudioChoice() {
   const [choice] = useLocalStorage(AUDIO_KEY, null, AudioChoice);
   const id = pendingGrant(choice)?.id;

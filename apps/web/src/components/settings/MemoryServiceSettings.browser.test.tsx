@@ -50,6 +50,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
     useUpdateScopedSettings: () => vi.fn(),
   };
 });
+vi.mock("./StudioSettingsRow", () => ({ StudioSettingsRow: () => null }));
 vi.mock("./useScopedModelAvailability", () => ({
   useScopedModelDisabledReason: () => () => null,
 }));

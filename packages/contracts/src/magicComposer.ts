@@ -282,6 +282,8 @@ export const MagicComposerAssessInput = Schema.Struct({
   target: MagicComposerAssessTarget,
   /** Optional dry-run override used by Settings "Try it". */
   dryRun: Schema.optionalKey(Schema.Boolean),
+  /** Unsaved changes to try on top of the saved settings. Refused without `dryRun`. */
+  settings: Schema.optionalKey(MagicComposerSettingsPatch),
   /** Present only for versioned final routing; never treat its source as authority. */
   intent: Schema.optionalKey(
     Schema.Struct({
@@ -363,20 +365,31 @@ export const MagicComposerModelRecommendation = Schema.Struct({
 });
 export type MagicComposerModelRecommendation = typeof MagicComposerModelRecommendation.Type;
 
-const MagicComposerPublicChoice = Schema.Struct({
+const PublicChoiceFields = {
   question: TrimmedNonEmptyString,
   options: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), uniqueStrings),
   selected: TrimmedNonEmptyString,
-}).check(
-  Schema.makeFilter(
-    (choice: { readonly options: ReadonlyArray<string>; readonly selected: string }) =>
-      choice.options.includes(choice.selected) ? true : "selected must be one of options",
-  ),
+};
+const selectedIsOffered = Schema.makeFilter(
+  (choice: { readonly options: ReadonlyArray<string>; readonly selected: string }) =>
+    choice.options.includes(choice.selected) ? true : "selected must be one of options",
 );
+const MagicComposerPublicChoice = Schema.Struct(PublicChoiceFields).check(selectedIsOffered);
+
+/** A choice with the names its owner knows. Only for the owner's own screens. */
+export const MagicComposerNamedChoice = Schema.Struct({
+  ...PublicChoiceFields,
+  /** The thread title, project title or model behind each of `options`, in the same order. */
+  optionNames: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** An agent is sure of a whole task, so every choice about that task carries the same number. */
+  confidence: Schema.optionalKey(Schema.Number),
+}).check(selectedIsOffered);
+export type MagicComposerNamedChoice = typeof MagicComposerNamedChoice.Type;
 
 export const MagicComposerDisposition = Schema.Literals(["send", "review", "hold"]);
 export type MagicComposerDisposition = typeof MagicComposerDisposition.Type;
 
+/** Agents read this shape in the `t3_magic_compose` result, so new fields go on the ones below. */
 export const MagicComposerDecisionTrace = Schema.Struct({
   stage: DecisionStage,
   participant: Schema.optionalKey(MagicComposerParticipant),
@@ -390,6 +403,19 @@ export const MagicComposerDecisionTrace = Schema.Struct({
   choices: Schema.optionalKey(Schema.Array(MagicComposerPublicChoice)),
 });
 export type MagicComposerDecisionTrace = typeof MagicComposerDecisionTrace.Type;
+
+export const MagicComposerStageTrace = Schema.Struct({
+  ...MagicComposerDecisionTrace.fields,
+  /** Position in the pipeline that ran. One engine stage can leave two traces. */
+  stageIndex: Schema.optionalKey(NonNegativeInt),
+});
+export type MagicComposerStageTrace = typeof MagicComposerStageTrace.Type;
+
+export const MagicComposerNamedTrace = Schema.Struct({
+  ...MagicComposerStageTrace.fields,
+  choices: Schema.optionalKey(Schema.Array(MagicComposerNamedChoice)),
+});
+export type MagicComposerNamedTrace = typeof MagicComposerNamedTrace.Type;
 
 export const MagicComposerAssessResult = Schema.Struct({
   outcome: Schema.Literals(["send", "propose"]),
@@ -418,11 +444,57 @@ export const MagicComposerAssessResult = Schema.Struct({
   /** Present only after final, non-dry-run preparation; legacy and pause results omit it. */
   prepared: Schema.optionalKey(MagicComposerPreparedActionRef),
   routeSummary: Schema.optionalKey(Schema.Array(MagicComposerRouteSummary)),
-  /** Redacted stage metadata; never answer values, prompt text, or secrets. */
-  decisions: Schema.optionalKey(Schema.Array(MagicComposerDecisionTrace)),
+  /** Redacted stage metadata; never prompt text or secrets. */
+  decisions: Schema.optionalKey(Schema.Array(MagicComposerNamedTrace)),
   environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type MagicComposerAssessResult = typeof MagicComposerAssessResult.Type;
+
+export const MagicComposerRunStage = Schema.Struct({
+  kind: MagicComposerParticipant,
+  /** `failed` gave no decision; the stages after it are `notReached`. */
+  state: Schema.Literals(["waiting", "running", "done", "failed", "notReached"]),
+  /** Spent in this stage's own model calls. Absent until the stage ends. */
+  latencyMs: Schema.optionalKey(NonNegativeInt),
+  /**
+   * Shortened to stay small on the wire: gaps that did not split the message are left out, and a
+   * long option list keeps the first options and the selected one. The counts stay complete.
+   */
+  decisions: Schema.Array(MagicComposerNamedTrace),
+});
+export type MagicComposerRunStage = typeof MagicComposerRunStage.Type;
+
+/** One assessment as it happens, whole each time. Never carries the message text. */
+export const MagicComposerRun = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  startedAt: IsoDateTime,
+  /** `preview` is a dry run, or a draft being filled in while typing. */
+  requestedBy: Schema.Literals(["send", "preview", "agent"]),
+  targetKind: Schema.Literals(["existing", "new"]),
+  pipeline: MagicComposerPipeline,
+  /** Absent until the context is gathered. */
+  gathered: Schema.optionalKey(
+    Schema.Struct({
+      threadCount: NonNegativeInt,
+      modelCount: NonNegativeInt,
+      /** `empty` answered in time with nothing that fits the message. */
+      memory: Schema.Literals(["used", "empty", "late", "off"]),
+    }),
+  ),
+  /** In pipeline order. */
+  stages: Schema.Array(MagicComposerRunStage),
+  /** Present once the run is over. Without an `outcome` it was cut off before it had an answer. */
+  result: Schema.optionalKey(
+    Schema.Struct({
+      outcome: Schema.optionalKey(MagicComposerAssessResult.fields.outcome),
+      disposition: Schema.optionalKey(MagicComposerDisposition),
+      reason: Schema.optionalKey(Schema.String),
+      confidence: Schema.optionalKey(Schema.Number),
+      latencyMs: NonNegativeInt,
+    }),
+  ),
+});
+export type MagicComposerRun = typeof MagicComposerRun.Type;
 
 const MagicComposerTaskIds = Schema.Array(RouteTaskId).check(Schema.isMinLength(1), uniqueStrings);
 const MagicComposerDeliverTasks = {
@@ -681,9 +753,11 @@ export const MagicComposerHistoryEntry = Schema.Struct({
   confidence: Schema.optionalKey(Schema.Number),
   latencyMs: NonNegativeInt,
   rulesRevision: Schema.optionalKey(RulesRevision),
+  /** The stages that ran. Settings may have changed since. */
+  pipeline: Schema.optionalKey(MagicComposerPipeline),
   taskCount: NonNegativeInt,
   tasks: Schema.Array(MagicComposerHistoryTask),
-  decisions: Schema.optionalKey(Schema.Array(MagicComposerDecisionTrace)),
+  decisions: Schema.optionalKey(Schema.Array(MagicComposerStageTrace)),
 });
 export type MagicComposerHistoryEntry = typeof MagicComposerHistoryEntry.Type;
 

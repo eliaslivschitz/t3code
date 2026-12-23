@@ -20,6 +20,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  clientRpcRequiredScopes,
   mcpClientScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -81,6 +82,18 @@ describe("RPC authorization scopes", () => {
       AuthSettingsWriteScope,
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.magicComposerHistory)).toBe(AuthSettingsWriteScope);
+    for (const method of [
+      WS_METHODS.magicComposerBacktest,
+      WS_METHODS.magicComposerHistory,
+      WS_METHODS.magicComposerSubscribeRuns,
+    ]) {
+      expect(clientRpcRequiredScopes(method, {})).toContain(AuthOrchestrationReadScope);
+    }
+    const { magicComposerAssess } = WS_METHODS;
+    expect(clientRpcRequiredScopes(magicComposerAssess, {})).not.toContain(AuthSettingsWriteScope);
+    expect(clientRpcRequiredScopes(magicComposerAssess, { settings: {} })).toContain(
+      AuthSettingsWriteScope,
+    );
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {

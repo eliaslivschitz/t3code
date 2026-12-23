@@ -2,8 +2,10 @@
 
 Wire sound tools together on a canvas and hear, see, and compare what each one does with your voice. The studio's own text is in Hebrew, and so is its live transcription.
 
-- **Web and desktop**: Open **Sound studio** from the sidebar or the command palette.
-- **T3Code+ on Android**: Open **Sound studio** from the apps menu.
+Sound is one part of the [studio](./studio.md). Open **Studio**, then choose **אולפן קול** (sound) at the top:
+
+- **Web and desktop**: From the sidebar or the command palette.
+- **T3Code+ on Android**: From the apps menu or the command palette.
 
 ## Record for as long as you like
 

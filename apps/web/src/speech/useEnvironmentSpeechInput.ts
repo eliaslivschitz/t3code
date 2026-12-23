@@ -57,6 +57,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import { readCorrectionTerms } from "./correctionTerms";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -569,11 +570,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           edits: [],
           state: "correcting",
         });
-        const terms = getClientSettings()
-          .speechCustomWords.flatMap((entry) => [entry.term, ...entry.aliases])
-          .map((term) => term.trim())
-          .filter((term) => term.length > 0 && term.length <= 80)
-          .slice(0, 40);
+        const terms = readCorrectionTerms();
         try {
           const result = await runEnvironmentSpeech(
             correctEnvironmentDraft(

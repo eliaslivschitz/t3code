@@ -7,6 +7,7 @@ import {
   type DecisionEngineDecideResult,
   type MagicComposerDestination,
   type MagicComposerModelRecommendation,
+  type MagicComposerNamedChoice,
   type MagicComposerRotationEntry,
   type MagicComposerRouteTask,
   type MagicComposerSegment,
@@ -79,6 +80,8 @@ export interface RouteContext {
 export interface RoutePlan {
   readonly request: DecisionEngineDecideInput;
   readonly destinations: ReadonlyMap<string, MagicComposerDestination>;
+  /** What the owner calls each destination and model key: a thread or project title, or a model. */
+  readonly optionNames: ReadonlyMap<string, string>;
 }
 
 function clip(text: string, max: number): string {
@@ -274,6 +277,15 @@ function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestina
   return options;
 }
 
+/** How much there was to choose from. A model at several efforts counts once. */
+export function offeredCounts(ctx: RouteContext) {
+  return {
+    threadCount: [...destinationOptions(ctx).values()].filter(({ _tag }) => _tag === "thread")
+      .length,
+    modelCount: new Set(ctx.execOptions.map(({ selection }) => modelKey(selection))).size,
+  };
+}
+
 function describeDestination(
   ctx: RouteContext,
   destination: MagicComposerDestination,
@@ -429,7 +441,18 @@ export function buildRoutePlan(
     }
   });
 
-  return { request: { state: buildState(text, tasks, ctx), questions }, destinations };
+  const optionNames = new Map([
+    ...[...destinations].map(([key, destination]): [string, string] => [
+      key,
+      destination._tag === "thread"
+        ? destination.title
+        : destination._tag === "here"
+          ? (ctx.currentThread?.title ?? "")
+          : projectTitle(destination.projectId),
+    ]),
+    ...ctx.execOptions.map((option, index): [string, string] => [`m${index}`, option.label]),
+  ]);
+  return { request: { state: buildState(text, tasks, ctx), questions }, destinations, optionNames };
 }
 
 export interface RouteOutcome {
@@ -592,30 +615,38 @@ const uniqueLabels = (keys: ReadonlyArray<string>): Map<string, string> => {
   return labels;
 };
 
+/** `optionNames` stays out when an option has no name of its own, like a workspace. */
+export function publicChoice(input: {
+  readonly question: string;
+  readonly keys: ReadonlyArray<string>;
+  readonly selectedKey: string;
+  readonly optionNames: ReadonlyMap<string, string>;
+  readonly confidence: number;
+}): MagicComposerNamedChoice | undefined {
+  const labels = uniqueLabels(input.keys);
+  const selected = labels.get(input.selectedKey);
+  if (selected === undefined) return undefined;
+  const optionNames = input.keys.flatMap((key) => input.optionNames.get(key) ?? []);
+  return {
+    question: input.question,
+    options: [...labels.values()],
+    selected,
+    ...(optionNames.length === input.keys.length ? { optionNames } : {}),
+    ...(Number.isFinite(input.confidence) ? { confidence: input.confidence } : {}),
+  };
+}
+
 /** Public explanation of a route decision. Labels are destination and model names, not the prompt. */
 export function publicRouteChoices(
   plan: RoutePlan,
   decision?: DecisionEngineDecideResult,
-): ReadonlyArray<{
-  readonly question: string;
-  readonly options: ReadonlyArray<string>;
-  readonly selected: string;
-}> {
+): ReadonlyArray<MagicComposerNamedChoice> {
   if (decision === undefined) return [];
-  const choices: Array<{
-    readonly question: string;
-    readonly options: ReadonlyArray<string>;
-    readonly selected: string;
-  }> = [];
+  const choices: MagicComposerNamedChoice[] = [];
   for (const [key, question] of Object.entries(plan.request.questions)) {
     if (question.type !== "choice") continue;
     const answer = decision.answers[key];
     if (answer?.type !== "choice") continue;
-    const optionKeys = Object.keys(question.criteria);
-    const labels = uniqueLabels(optionKeys);
-    const options = [...new Set(optionKeys.map((option) => labels.get(option) ?? option))];
-    const selected = labels.get(answer.choice);
-    if (selected === undefined || !options.includes(selected)) continue;
     const kind = key.startsWith("destination_")
       ? "Destination"
       : key.startsWith("model_")
@@ -624,11 +655,14 @@ export function publicRouteChoices(
           ? "Workspace"
           : "Choice";
     const index = /(\d+)$/.exec(key)?.[1];
-    choices.push({
+    const choice = publicChoice({
       question: index === undefined ? kind : `${kind} ${Number(index) + 1}`,
-      options,
-      selected,
+      keys: Object.keys(question.criteria),
+      selectedKey: answer.choice,
+      optionNames: plan.optionNames,
+      confidence: answer.confidence,
     });
+    if (choice !== undefined) choices.push(choice);
   }
   return choices;
 }

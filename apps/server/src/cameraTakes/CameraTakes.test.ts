@@ -25,11 +25,20 @@ import * as Stream from "effect/Stream";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as CameraTakes from "./CameraTakes.ts";
+
+const cameraSettings = { title: false, sound: { denoise: true, loudness: true } };
+const layerServer = Layer.merge(
+  ServerSettings.layerTest({ cameraTakes: cameraSettings }),
+  ServerEnvironment.layerIdentity,
+);
 
 const mediaRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-camera-takes-"));
 
 const layerTest = CameraTakes.layer.pipe(
+  Layer.provide(layerServer),
   Layer.provideMerge(AssetSigner.layer),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
@@ -101,6 +110,7 @@ const lockingLayer = (
   fileSystem: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>,
 ) =>
   CameraTakes.layer.pipe(
+    Layer.provide(layerServer),
     Layer.provide(fileSystem),
     Layer.provideMerge(AssetSigner.layer),
     Layer.provideMerge(ServerSecretStore.layer),
@@ -212,12 +222,16 @@ describe("CameraTakes", () => {
       );
       expect(new Uint8Array(NodeFS.readFileSync(path))).toEqual(bytes);
       const sidecar = JSON.parse(NodeFS.readFileSync(`${path}.t3take.json`, "utf8"));
-      expect(sidecar).toMatchObject({ takeId: "take-0001-abcd" });
+      expect(sidecar).toMatchObject({ takeId: "take-0001-abcd", steps: cameraSettings });
       expect("groupId" in sidecar).toBe(false);
       expect(sidecar.capture.audioDevice).toBe("DJI Mic Mini");
 
       const again = yield* cameraTakes.createUploadUrl(input());
       expect(again).toMatchObject({ complete: true, receivedBytes: bytes.byteLength, path });
+
+      // The phone deletes its own copy on "complete".
+      NodeFS.rmSync(path);
+      expect(yield* cameraTakes.createUploadUrl(input())).toMatchObject({ complete: false });
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -469,6 +483,22 @@ describe("CameraTakes", () => {
         hook: "Stop scrolling",
         caption: "A short caption",
       });
+      expect(yield* cameraTakes.list({ limit: 1 })).toEqual([
+        {
+          takeId: "take-0005-abcd",
+          threadId: cameraThreadId("take-0005-abcd"),
+          fileName: NodePath.basename(source),
+          receivedAt: expect.any(Number),
+          durationMs: 1000,
+          sizeBytes: bytes.byteLength,
+          steps: expect.objectContaining(cameraSettings),
+          status: "ready",
+          error: null,
+          revision: NodePath.basename(captioned),
+          editedAt: expect.any(Number),
+          timeline: [],
+        },
+      ]);
       const file = yield* cameraTakes.editedFile("take-0005-abcd");
       expect(file.fileName.endsWith(".mp4")).toBe(true);
 

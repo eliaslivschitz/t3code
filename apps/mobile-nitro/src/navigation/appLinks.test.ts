@@ -55,6 +55,11 @@ describe("parseAppLink", () => {
       environmentId: "env",
       threadId: "thread",
     });
+    expect(parseAppLink("t3code://studio")).toEqual({ kind: "studio", place: undefined });
+    expect(parseAppLink("t3code://studio/tasks?env=env-1&at=task%201")).toEqual({
+      kind: "studio",
+      place: { feature: "tasks", env: "env-1", at: "task 1" },
+    });
     expect(parseAppLink("t3nitro://settings/thread-rows")).toEqual({
       kind: "settings",
       screen: { name: "ThreadRows" },

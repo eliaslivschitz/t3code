@@ -1,7 +1,6 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useState, type ReactNode, type Ref } from "react";
+import { useEffectEvent, useState, type ReactNode, type Ref } from "react";
 import {
-  BackHandler,
   Pressable,
   ScrollView,
   View,
@@ -22,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView as AppSymbol, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { useHardwareBack } from "../../lib/backHandler";
 import { CAMERA_COLORS } from "./CameraControls";
 
 const SHEET_EASING = Easing.bezier(0.32, 0.72, 0, 1);
@@ -87,15 +87,10 @@ export function CameraSheet(props: {
   const insets = useSafeAreaInsets();
   const { dock, contentRef } = props;
   const docked = dock.side === "bottom";
-  const close = useEffectEvent(() => props.onClose());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android back closes the panel before it leaves the camera
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      close();
-      return true;
-    });
-    return () => subscription.remove();
-  }, []);
+  useHardwareBack(true, () => {
+    props.onClose();
+    return true;
+  });
 
   const dragged = useEffectEvent((distance: number) => {
     if (Math.abs(distance) < 32) return;

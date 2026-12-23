@@ -1,4 +1,4 @@
-import type { Board, Graph, Port, Wire } from "./board.ts";
+import { isFixed, type Board, type Graph, type Port, type Wire } from "./board.ts";
 import { $, button, fill, h, icon, iconButton } from "./dom.ts";
 
 interface Held {
@@ -20,6 +20,12 @@ export interface Face {
   foot(id: string): readonly [text: string, look: "" | "failed" | "slow" | "off"];
   /** The cards on the way a shown run took. Without it nothing is lit or faded. */
   readonly path?: { has(id: string): boolean } | undefined;
+  /** Whether that run took a wire between two of its cards. Without it, all of them. */
+  took?(wire: Wire): boolean;
+  /** Switched off, so its wires carry nothing. */
+  idle?(id: string): boolean;
+  /** Said above the canvas until it is closed, such as which run is shown. */
+  readonly banner?: { readonly text: string; close(): void } | undefined;
 }
 interface CardParts {
   readonly el: HTMLElement;
@@ -40,6 +46,8 @@ interface Place {
   readonly y: number;
   readonly zoom: number;
 }
+/** Where the space under the hint begins. */
+const BELOW_HINT = 74;
 
 export class CanvasView {
   private board: Board;
@@ -135,8 +143,8 @@ export class CanvasView {
       }),
     );
     this.apply();
-    this.select();
     this.tick();
+    this.select();
   }
   height = (id: string) => this.parts.get(id)?.el.offsetHeight ?? 110;
   select() {
@@ -184,9 +192,12 @@ export class CanvasView {
         bottom = n.y + el.offsetHeight;
       if (n.y < from.y || bottom > b.y) continue;
       // Close enough to the curve that `curve` draws between these two ends.
-      const at = ((n.y + bottom) / 2 - from.y) / (b.y - from.y),
-        x = from.x + (b.x - from.x) * at * at * (3 - 2 * at);
-      if (x < n.x - 6 || x > right + 6) continue;
+      const xAt = (y: number) => {
+          const at = (y - from.y) / (b.y - from.y);
+          return from.x + (b.x - from.x) * at * at * (3 - 2 * at);
+        },
+        x = xAt((n.y + bottom) / 2);
+      if ([xAt(n.y), x, xAt(bottom)].every((at) => at < n.x - 6 || at > right + 6)) continue;
       const side = x < (n.x + right) / 2 ? n.x - 16 : right + 16;
       stops.push({ x: side, y: n.y }, { x: side, y: bottom });
     }
@@ -213,8 +224,10 @@ export class CanvasView {
       const { kind } = this.board.def(w.from).outputs.find((p) => p.id === w.out)!,
         on = this.board.wire === w,
         d = this.route(w, a, b),
-        { path } = this.face,
-        faded = path !== undefined && !(path.has(w.from) && path.has(w.to));
+        { face } = this,
+        faded = face.path
+          ? !(face.path.has(w.from) && face.path.has(w.to) && (face.took?.(w) ?? true))
+          : (face.idle?.(w.from) ?? false) || (face.idle?.(w.to) ?? false);
       add(
         d,
         `line${on ? " on" : ""}${faded ? " faded" : ""}`,
@@ -246,7 +259,8 @@ export class CanvasView {
       );
       p.classList.toggle("no", held !== undefined && !ok && !p.classList.contains("held"));
     }
-    el.hidden = !held && !wire;
+    const { banner } = this.face;
+    el.hidden = !held && !wire && !banner;
     if (held) {
       const { name } = this.board.kit.kinds[held.port.kind]!;
       fill(
@@ -255,7 +269,16 @@ export class CanvasView {
         button("צומת חדש", "plus", () => this.pickFromHeld(), { class: "b" }),
         iconButton("ביטול", "close", () => this.drop()),
       );
-    } else if (wire)
+    } else if (wire && isFixed(this.board.kit, this.board.graph, wire))
+      fill(
+        el,
+        h("span", {}, "החיבור הזה קבוע"),
+        iconButton("סגירה", "close", () => {
+          this.board.wire = undefined;
+          this.select();
+        }),
+      );
+    else if (wire)
       fill(
         el,
         button("ניתוק", "cut", () => this.board.disconnect(wire), { class: "b" }),
@@ -264,6 +287,12 @@ export class CanvasView {
           this.board.wire = undefined;
           this.select();
         }),
+      );
+    else if (banner)
+      fill(
+        el,
+        h("span", {}, banner.text),
+        iconButton("סגירה", "close", () => banner.close()),
       );
   }
   private pickFromHeld(at?: { x: number; y: number }) {
@@ -336,7 +365,15 @@ export class CanvasView {
     this.apply();
   }
   /** How far from the top a card stays. The hint lies there, and must not cover an input. */
-  private clear = (id: string) => (this.board.def(id).inputs.length ? 74 : 28);
+  private clear = (id: string) =>
+    this.face.banner || this.board.def(id).inputs.length ? BELOW_HINT : 28;
+  /** Moves down the first card, when the banner that just came lies on it. */
+  uncover() {
+    const top = Math.min(...this.board.graph.nodes.map((n) => n.y)) * this.zoom + this.y;
+    if (top < 0 || top >= BELOW_HINT) return;
+    this.y += BELOW_HINT - top;
+    this.apply();
+  }
   fit() {
     const { nodes } = this.board.graph;
     if (!nodes.length) return;
@@ -347,9 +384,23 @@ export class CanvasView {
       bottom = Math.max(...nodes.map((n) => n.y + this.height(n.id))),
       zoom = Math.min((r.width - 36) / (right - left), (r.height - 56) / (bottom - top), 1.1),
       above = Math.max(...nodes.map((n) => this.clear(n.id) - (n.y - top) * zoom));
-    this.zoom = Math.max(0.3, Math.min(zoom, (r.height - above - 28) / (bottom - top)));
+    this.zoom = Math.max(0.22, Math.min(zoom, (r.height - above - 28) / (bottom - top)));
     this.x = (r.width - (left + right) * this.zoom) / 2;
     this.y = Math.max(above - top * this.zoom, (r.height - (top + bottom) * this.zoom) / 2);
+    this.apply();
+  }
+  /** The first look: everything when it can be read that way, and else the beginning, readable. */
+  begin() {
+    this.fit();
+    const readable = 0.75;
+    if (this.zoom >= readable || !this.board.graph.nodes.length) return;
+    const { nodes } = this.board.graph,
+      top = Math.min(...nodes.map((n) => n.y)),
+      first = nodes.filter((n) => n.y < top + 40),
+      middle = first.reduce((a, n) => a + n.x + 104, 0) / first.length;
+    this.zoom = readable;
+    this.x = this.view.getBoundingClientRect().width / 2 - middle * readable;
+    this.y = 28 - top * readable;
     this.apply();
   }
   /** Where a new node goes when nothing says otherwise. */

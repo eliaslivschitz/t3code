@@ -124,6 +124,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   databaseStorage: Schema.optionalKey(Schema.Boolean),
   /** Serves the stall watchdog's status, history and run-now RPCs. */
   stallWatchdog: Schema.optionalKey(Schema.Boolean),
+  /** A dry run of `magicComposer.assess` tries unsaved settings; older servers use the saved ones. */
+  magicComposerDraftSettings: Schema.optionalKey(Schema.Boolean),
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),

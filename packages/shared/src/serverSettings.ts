@@ -457,6 +457,8 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     magicComposer: magicComposerPatch,
+    // A step replaces as a whole; deepMerge would mix the old model's options into the new model.
+    cameraTakes: cameraTakesPatch,
     topGit: topGitPatch,
     // Rules replace as a whole; deepMerge would merge arrays by index.
     lifecycleHooks: lifecycleHooksPatch,
@@ -642,6 +644,7 @@ export function applyServerSettingsPatch(
       magicComposerPatch === undefined
         ? current.magicComposer
         : mergeMagicComposerSettings(current.magicComposer, magicComposerPatch),
+    cameraTakes: { ...current.cameraTakes, ...cameraTakesPatch },
     topGit:
       topGitPatch === undefined
         ? current.topGit

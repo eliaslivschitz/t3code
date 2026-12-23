@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
@@ -187,6 +188,22 @@ export function clientRpcRequiredScopes(
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+  }
+  // Unsaved settings choose the accounts and models that run, as saving them would.
+  if (
+    method === WS_METHODS.magicComposerAssess &&
+    Predicate.hasProperty(input, "settings") &&
+    input.settings !== undefined
+  ) {
+    return [AuthOrchestrationOperateScope, AuthSettingsWriteScope];
+  }
+  // The names of the conversations it weighed come along.
+  if (
+    method === WS_METHODS.magicComposerBacktest ||
+    method === WS_METHODS.magicComposerHistory ||
+    method === WS_METHODS.magicComposerSubscribeRuns
+  ) {
+    return [AuthSettingsWriteScope, AuthOrchestrationReadScope];
   }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.
   if (method === WS_METHODS.peerLinksThreadSend) {

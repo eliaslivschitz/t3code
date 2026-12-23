@@ -19,7 +19,7 @@ import {
   type VoiceKind,
 } from "./registry.ts";
 import { Results } from "./results.ts";
-import { Store, STORED_BLOCK, type Recording, type Track } from "./store.ts";
+import { STORED_BLOCK, type Recording, type Store, type Track } from "./store.ts";
 import { SR, type Device, type EventItem } from "./types.ts";
 import WORKER from "studio:worker";
 
@@ -93,8 +93,8 @@ export class App extends Board<GraphNode, NodeDef> {
       this.tell("status");
     });
   }
-  static async open() {
-    const [store, gpu, native] = await Promise.all([Store.open(), hasGpu(), connect()]),
+  static async open(store: Store) {
+    const [gpu, native] = await Promise.all([hasGpu(), connect()]),
       app = new App(store, gpu, native);
     await app.restore();
     return app;

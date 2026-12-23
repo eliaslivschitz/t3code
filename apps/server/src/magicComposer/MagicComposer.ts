@@ -16,11 +16,14 @@ import {
   type MagicComposerDraftFill,
   type MagicComposerHistoryInput,
   type MagicComposerHistoryResult,
+  type MagicComposerNamedChoice,
+  type MagicComposerNamedTrace,
   MagicComposerOperationError,
   type MagicComposerPrepareNewInput,
   type MagicComposerPrepareNewResult,
   type MagicComposerPreparedActionRef,
   type MagicComposerRouteTask,
+  type MagicComposerRun,
   type MagicComposerSegment,
   type MagicComposerSettings,
   type ModelSelection,
@@ -29,10 +32,13 @@ import {
   type ProjectId,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type ServerSettings as ServerSettingsValue,
+  type ServerSettingsPatch,
   type ThreadId,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { makeDefaultAgentRunner, MagicComposerAgent } from "./agent.ts";
@@ -41,8 +47,10 @@ import {
   enforceAssessmentRules,
   enforceNoDecisionPolicy,
   computeMagicComposerRulesRevision,
+  type PolicyOutcome,
   resolveActivePipeline,
 } from "./rules.ts";
+import { makeRuns, type RunRecorder, unwatchedRun } from "./runs.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +64,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import type * as Stream from "effect/Stream";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
 import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
@@ -65,6 +74,7 @@ import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { backtestCandidates, openingUserText, scoreSample, summarizeBacktest } from "./backtest.ts";
@@ -74,6 +84,7 @@ import {
   describeRouteDestination,
   execSelectionWithEffort,
   isExecSelectionAvailable,
+  offeredCounts,
   previewOf,
   publicRouteChoices,
   rankExecModels,
@@ -117,6 +128,29 @@ function sendResult(
     ...(extra?.modelRanking !== undefined ? { modelRanking: extra.modelRanking } : {}),
   };
 }
+
+const engineTrace = (input: {
+  readonly stage: "boundaries" | "route";
+  readonly stageIndex: number;
+  readonly questions: DecisionEngineDecideInput["questions"];
+  readonly engine: DecisionEngineDecideResult["engine"];
+  readonly latencyMs: number;
+  readonly choices: ReadonlyArray<MagicComposerNamedChoice>;
+}): MagicComposerNamedTrace => ({
+  stage: input.stage,
+  participant: "engine",
+  engine: input.engine,
+  stageIndex: input.stageIndex,
+  latencyMs: Math.max(0, input.latencyMs),
+  questionCount: Object.keys(input.questions).length,
+  optionCount: Math.max(
+    ...Object.values(input.questions).map((question) =>
+      question.type === "choice" ? Object.keys(question.criteria).length : 0,
+    ),
+    0,
+  ),
+  ...(input.choices.length > 0 ? { choices: input.choices } : {}),
+});
 
 function isRoutableThread(shell: OrchestrationV2ThreadShell): boolean {
   return (
@@ -190,6 +224,8 @@ export class MagicComposer extends Context.Service<
     readonly history: (
       input: MagicComposerHistoryInput,
     ) => Effect.Effect<MagicComposerHistoryResult, MagicComposerOperationError>;
+    /** Messages being decided, starting with the one in progress or else the last one. */
+    readonly runs: Stream.Stream<MagicComposerRun>;
   }
 >()("t3/magicComposer/MagicComposer") {}
 
@@ -205,6 +241,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const policy = yield* ManagedPolicy.ManagedPolicy;
   const memory = yield* Effect.serviceOption(ContinuityMemoryService);
   const beads = yield* Effect.serviceOption(BeadsService.BeadsService);
   const providedAgent = yield* Effect.serviceOption(MagicComposerAgent);
@@ -260,6 +297,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   });
   const delivery = yield* MagicComposerDelivery.makeDelivery;
   const candidates = yield* MagicComposerCandidates.makeCandidates();
+  const runs = yield* makeRuns();
   const historyEntries = yield* Ref.make<ReadonlyArray<MagicComposerHistoryEntry>>(initialHistory);
   let historySequence = initialHistory.reduce((max, entry) => {
     const suffix = Number.parseInt(entry.id.slice(entry.id.lastIndexOf("-") + 1), 10);
@@ -268,6 +306,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const recordHistory = (
     input: MagicComposerAssessInput,
     result: MagicComposerAssessResult,
+    settings: ServerSettingsValue | null,
   ): Effect.Effect<void> => {
     if (
       input.intent === undefined ||
@@ -291,6 +330,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           ...(result.confidence !== undefined ? { confidence: result.confidence } : {}),
           latencyMs: Math.max(0, Math.round(result.latencyMs)),
           ...(result.rulesRevision !== undefined ? { rulesRevision: result.rulesRevision } : {}),
+          ...(settings !== null ? { pipeline: resolveActivePipeline(settings.magicComposer) } : {}),
           taskCount: result.tasks?.length ?? result.segments.length,
           tasks: (result.tasks ?? []).map((task) => ({
             id: task.id,
@@ -303,7 +343,23 @@ const make = Effect.fn("MagicComposer.make")(function* () {
               : {}),
             confidence: task.confidence,
           })),
-          ...(result.decisions !== undefined ? { decisions: result.decisions } : {}),
+          // The file outlives the threads it weighed, so it keeps no names of the options.
+          ...(result.decisions !== undefined
+            ? {
+                decisions: result.decisions.map(({ choices, ...trace }) => ({
+                  ...trace,
+                  ...(choices === undefined
+                    ? {}
+                    : {
+                        choices: choices.map(({ question, options, selected }) => ({
+                          question,
+                          options,
+                          selected,
+                        })),
+                      }),
+                })),
+              }
+            : {}),
         };
         return Ref.updateAndGet(historyEntries, (entries) =>
           [entry, ...entries].slice(0, MAGIC_COMPOSER_HISTORY_MAX_ENTRIES),
@@ -371,6 +427,8 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     readonly currentProjectId: ProjectId;
     readonly currentThreadId: ThreadId | null;
     readonly settings: MagicComposerSettings;
+    /** The switch for memory as a whole. Off, a recall answers with nothing. */
+    readonly memoryEnabled: boolean;
     readonly excludeThreadId: ThreadId | null;
   }) {
     const projectIds = [
@@ -411,10 +469,18 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       { concurrency: "unbounded" },
     );
     const now = yield* Clock.currentTimeMillis;
-    const memoryText = yield* Fiber.join(memoryFiber).pipe(
+    const recalled = yield* Fiber.join(memoryFiber).pipe(
       Effect.timeoutOption(Duration.millis(MEMORY_WAIT_MS)),
-      Effect.map(Option.getOrElse(() => "")),
     );
+    const memoryText = Option.getOrElse(recalled, () => "");
+    const memoryState =
+      input.settings.useMemory === false || Option.isNone(memory) || !input.memoryEnabled
+        ? ("off" as const)
+        : Option.isNone(recalled)
+          ? ("late" as const)
+          : memoryText === ""
+            ? ("empty" as const)
+            : ("used" as const);
     const projects: RouteProject[] = projectIds.flatMap((projectId, index) => {
       const shell = shells.find((candidate) => candidate.id === projectId);
       return shell === undefined
@@ -448,20 +514,40 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         now,
       }),
     };
-    return { ...context, providerSnapshots: providers, now };
+    return { ...context, providerSnapshots: providers, now, memoryState };
+  });
+
+  const readSettings = settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+  /** A try reaches no further than a save, which an administrator's policy can refuse. */
+  const asIfSaved = Effect.fnUntraced(function* (
+    saved: ServerSettingsValue,
+    patch: ServerSettingsPatch,
+  ) {
+    const next = applyServerSettingsPatch(saved, patch);
+    const verdict = policy.settings.vetWrite(saved, next, patch);
+    return verdict._tag === "Allowed"
+      ? next
+      : yield* operationError(`${verdict.path} is managed by your organization.`);
   });
 
   const route = Effect.fn("MagicComposer.route")(function* (
     input: MagicComposerAssessInput,
-    startedAt: number,
-    excludeThreadId: ThreadId | null = null,
-    allowUserOverride = false,
-    agentCallerThreadId?: ThreadId,
-    modelFilter?: {
-      readonly providerInstanceId?: ProviderInstanceId;
-      readonly driverKind?: ProviderDriverKind;
+    options: {
+      readonly settings: ServerSettingsValue | null;
+      readonly run: RunRecorder;
+      readonly startedAt: number;
+      readonly excludeThreadId?: ThreadId;
+      readonly allowUserOverride?: boolean;
+      readonly agentCallerThreadId?: ThreadId;
+      readonly modelFilter?: {
+        readonly providerInstanceId?: ProviderInstanceId;
+        readonly driverKind?: ProviderDriverKind;
+      };
     },
   ) {
+    const { settings, run, startedAt, agentCallerThreadId, modelFilter } = options;
+    const excludeThreadId = options.excludeThreadId ?? null;
+    const allowUserOverride = options.allowUserOverride === true;
     const target = input.target;
     const versioned = input.intent !== undefined || input.dryRun === true;
     const identity =
@@ -472,12 +558,15 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             revision: input.intent.revision,
             environmentId: input.intent.environmentId,
           };
-    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     const mc = settings?.magicComposer;
     const enabled = target.kind === "existing" ? mc?.enabled : mc?.newThreadEnabled;
     const wandOverride =
       allowUserOverride && input.intent?.wandOverride === true && input.intent.source === "user";
-    const decisions: NonNullable<MagicComposerAssessResult["decisions"]>[number][] = [];
+    const decisions: MagicComposerNamedTrace[] = [];
+    const trace = (made: MagicComposerNamedTrace) => {
+      decisions.push(made);
+      return run.trace(made);
+    };
     if (mc === undefined || (input.dryRun !== true && enabled !== true && !wandOverride)) {
       return {
         ...sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled"),
@@ -492,26 +581,69 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         ...(versioned ? { decisions } : {}),
       };
     }
+    /** Without a rule for it, a run that did not decide fails. History and watchers still see it. */
+    const settle = (policy: PolicyOutcome) =>
+      policy._tag === "result"
+        ? Effect.succeed(policy.result)
+        : recordHistory(input, policy.result, settings).pipe(
+            Effect.andThen(run.end(policy.result)),
+            Effect.andThen(Effect.fail(operationError(policy.message))),
+          );
     const stageStop = Effect.fn("MagicComposer.stageStop")(function* (reason: string) {
       const nowMs = yield* Clock.currentTimeMillis;
       if (!versioned && mc.onNoDecision === undefined) {
-        return {
-          _tag: "result" as const,
-          result: { ...sendResult(startedAt, nowMs, reason), ...identity },
-        };
+        return { ...sendResult(startedAt, nowMs, reason), ...identity };
       }
-      const policy = enforceNoDecisionPolicy({
-        settings: mc,
-        dryRun: input.dryRun === true,
-        reason,
-        startedAt,
-        nowMs,
-        decisions: versioned ? decisions : undefined,
-        identity,
-      });
-      return policy._tag === "fail"
-        ? { _tag: "fail" as const, message: policy.message }
-        : { _tag: "result" as const, result: policy.result };
+      return yield* settle(
+        enforceNoDecisionPolicy({
+          settings: mc,
+          dryRun: input.dryRun === true,
+          reason,
+          startedAt,
+          nowMs,
+          decisions: versioned ? decisions : undefined,
+          identity,
+        }),
+      );
+    });
+
+    const pipeline = resolveActivePipeline(mc);
+    yield* run.begin(pipeline);
+    const gone = Effect.fnUntraced(function* (message: string) {
+      const result = {
+        ...sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project"),
+        ...identity,
+        ...(versioned ? { decisions } : {}),
+      };
+      return versioned && !input.dryRun
+        ? yield* settle({
+            _tag: "fail",
+            message,
+            result: { ...result, outcome: "propose", disposition: "hold" },
+          })
+        : result;
+    });
+    const projectGone = gone("The selected project is no longer available.");
+    const noDestination = Effect.fnUntraced(function* (
+      segments: ReadonlyArray<MagicComposerSegment>,
+    ) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const held: MagicComposerAssessResult = {
+        outcome: "propose",
+        disposition: "hold",
+        segments,
+        confidence: 0,
+        autoApply: false,
+        latencyMs: Math.max(0, nowMs - startedAt),
+        reason: "no_viable_destination",
+        rulesRevision: computeMagicComposerRulesRevision(mc),
+        allowSendHere:
+          mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
+        ...identity,
+        needsConfirmation: true,
+        decisions,
+      };
+      return held;
     });
 
     const currentShell =
@@ -523,16 +655,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     const currentProjectId =
       target.kind === "existing" ? currentShell?.projectId : target.projectId;
     if (currentProjectId === undefined) {
-      if (versioned && !input.dryRun) {
-        return yield* new MagicComposerOperationError({
-          message: "The selected thread is no longer available.",
-        });
-      }
-      return {
-        ...sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project"),
-        ...identity,
-        ...(versioned ? { decisions } : {}),
-      };
+      return yield* gone("The selected thread is no longer available.");
     }
 
     type GatheredContext = Effect.Success<ReturnType<typeof gatherContext>>;
@@ -789,36 +912,17 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       });
     };
 
-    const pipeline = resolveActivePipeline(mc);
     if (!(pipeline.length === 1 && pipeline[0] === "engine")) {
-      const bubble = (
-        stopped:
-          | { readonly _tag: "fail"; readonly message: string }
-          | { readonly _tag: "result"; readonly result: MagicComposerAssessResult },
-      ) =>
-        stopped._tag === "fail"
-          ? Effect.fail(new MagicComposerOperationError({ message: stopped.message }))
-          : Effect.succeed(stopped.result);
       const context = yield* gatherContext({
         text: input.text,
         currentProjectId,
         currentThreadId: target.kind === "existing" ? target.threadId : null,
         settings: yield* withSystemProjects(mc),
+        memoryEnabled: settings?.enableContinuityMemory === true,
         excludeThreadId,
       });
       const preparedContext = prepareRouteContext(context);
-      if (preparedContext._tag === "no_project") {
-        if (versioned && !input.dryRun) {
-          return yield* new MagicComposerOperationError({
-            message: "The selected project is no longer available.",
-          });
-        }
-        return {
-          ...sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project"),
-          ...identity,
-          ...(versioned ? { decisions } : {}),
-        };
-      }
+      if (preparedContext._tag === "no_project") return yield* projectGone;
       const {
         routeContext: routingContext,
         explicitSelection,
@@ -826,6 +930,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         allowedEfforts,
         extraConfirmation,
       } = preparedContext;
+      yield* run.gathered({ ...offeredCounts(routingContext), memory: context.memoryState });
       let segments: ReadonlyArray<MagicComposerSegment> = [
         {
           id: "task-1",
@@ -842,64 +947,49 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       let ranking: MagicComposerAssessResult["modelRanking"];
       let lastDestinationIds: ReadonlyArray<string> = [];
       const wordCount = Array.from(input.text.matchAll(/\S+/gu)).length;
-      for (const stage of pipeline) {
+      for (const [stageIndex, stage] of pipeline.entries()) {
+        yield* run.enterStage(stageIndex);
         if (stage === "agent") {
           const selection = mc.agentModelSelection;
-          if (selection == null) return yield* bubble(yield* stageStop("not_configured"));
+          if (selection == null) return yield* stageStop("not_configured");
           const catalog = buildRoutePlan(input.text, segments, routingContext);
           lastDestinationIds = [...catalog.destinations.keys()];
-          if (
-            versioned &&
-            !input.dryRun &&
-            target.kind === "new" &&
-            catalog.destinations.size === 0
-          ) {
-            const nowMs = yield* Clock.currentTimeMillis;
-            return {
-              outcome: "propose" as const,
-              disposition: "hold" as const,
-              segments,
-              confidence: 0,
-              autoApply: false,
-              latencyMs: Math.max(0, nowMs - startedAt),
-              reason: "no_viable_destination",
-              rulesRevision: computeMagicComposerRulesRevision(mc),
-              allowSendHere:
-                mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
-              ...identity,
-              needsConfirmation: true,
-              decisions,
-            };
+          if (versioned && target.kind === "new" && catalog.destinations.size === 0) {
+            return yield* noDestination(segments);
           }
           const started = yield* Clock.currentTimeMillis;
-          const outcome = yield* agentRunner
-            .runStage({
-              originalText: input.text,
-              tasks: segments,
-              destinations: [...catalog.destinations].map(([key, destination]) => ({
-                key,
-                description: describeRouteDestination(routingContext, destination),
-                destination,
-              })),
-              execOptions: routingContext.execOptions,
-              instructions: mc.instructions,
-              projectInstructions: mc.projectInstructions,
-              modelInstructions: mc.modelInstructions,
-              memory: mc.useMemory === false ? "" : context.memory,
-              selection,
-              cwd: ".",
-            })
-            .pipe(Effect.result);
+          const outcome = yield* run.timed(
+            agentRunner
+              .runStage({
+                originalText: input.text,
+                tasks: segments,
+                destinations: [...catalog.destinations].map(([key, destination]) => ({
+                  key,
+                  description: describeRouteDestination(routingContext, destination),
+                  destination,
+                })),
+                execOptions: routingContext.execOptions,
+                optionNames: catalog.optionNames,
+                instructions: mc.instructions,
+                projectInstructions: mc.projectInstructions,
+                modelInstructions: mc.modelInstructions,
+                memory: mc.useMemory === false ? "" : context.memory,
+                selection,
+                cwd: ".",
+              })
+              .pipe(Effect.result),
+          );
           if (outcome._tag === "Failure") {
-            return yield* bubble(yield* stageStop(outcome.failure.reason));
+            return yield* stageStop(outcome.failure.reason);
           }
           segments = outcome.success.tasks;
           confidence = Math.min(confidence, outcome.success.confidence);
           decomposed = true;
           const finished = yield* Clock.currentTimeMillis;
-          decisions.push({
+          yield* trace({
             stage: "agent",
             participant: "agent",
+            stageIndex,
             model: outcome.success.model,
             latencyMs: Math.max(0, finished - started),
             questionCount: outcome.success.questionCount,
@@ -914,27 +1004,23 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             boundaryPlan.oversize ||
             (boundaryPlan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars
           ) {
-            return yield* bubble(yield* stageStop("timeout_or_error"));
+            return yield* stageStop("timeout_or_error");
           }
           if (Object.keys(boundaryPlan.request.questions).length > 0) {
-            const boundaryOutcome = yield* decide(boundaryPlan.request);
-            if (!boundaryOutcome.ok) return yield* bubble(yield* stageStop(boundaryOutcome.reason));
+            const boundaryOutcome = yield* run.timed(decide(boundaryPlan.request));
+            if (!boundaryOutcome.ok) return yield* stageStop(boundaryOutcome.reason);
             const read = readBoundaryPlan(boundaryPlan, boundaryOutcome.decision);
             const finished = yield* Clock.currentTimeMillis;
-            decisions.push({
-              stage: "boundaries",
-              participant: "engine",
-              engine: boundaryOutcome.decision.engine,
-              latencyMs: Math.max(0, finished - startedAt),
-              questionCount: Object.keys(boundaryPlan.request.questions).length,
-              optionCount: Math.max(
-                ...Object.values(boundaryPlan.request.questions).map((question) =>
-                  question.type === "choice" ? Object.keys(question.criteria).length : 0,
-                ),
-                0,
-              ),
-              ...(read.choices.length > 0 ? { choices: read.choices } : {}),
-            });
+            yield* trace(
+              engineTrace({
+                stage: "boundaries",
+                stageIndex,
+                questions: boundaryPlan.request.questions,
+                engine: boundaryOutcome.decision.engine,
+                latencyMs: finished - startedAt,
+                choices: read.choices,
+              }),
+            );
             segments = read.tasks;
             needsConfirmation ||= read.needsConfirmation;
             confidence = Math.min(confidence, read.confidence);
@@ -945,48 +1031,28 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         const plan: RoutePlan = buildRoutePlan(input.text, segments, routingContext);
         lastDestinationIds = [...plan.destinations.keys()];
         if ((plan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars) {
-          return yield* bubble(yield* stageStop("timeout_or_error"));
+          return yield* stageStop("timeout_or_error");
         }
-        if (versioned && !input.dryRun && target.kind === "new" && plan.destinations.size === 0) {
-          const nowMs = yield* Clock.currentTimeMillis;
-          return {
-            outcome: "propose" as const,
-            disposition: "hold" as const,
-            segments,
-            confidence: 0,
-            autoApply: false,
-            latencyMs: Math.max(0, nowMs - startedAt),
-            reason: "no_viable_destination",
-            rulesRevision: computeMagicComposerRulesRevision(mc),
-            allowSendHere:
-              mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
-            ...identity,
-            needsConfirmation: true,
-            decisions,
-          };
+        if (versioned && target.kind === "new" && plan.destinations.size === 0) {
+          return yield* noDestination(segments);
         }
         let routeDecision: DecisionEngineDecideResult | undefined;
         if (Object.keys(plan.request.questions).length > 0) {
-          const outcome = yield* decide(plan.request);
-          if (!outcome.ok) return yield* bubble(yield* stageStop(outcome.reason));
+          const outcome = yield* run.timed(decide(plan.request));
+          if (!outcome.ok) return yield* stageStop(outcome.reason);
           routeDecision = outcome.decision;
           lastEngine = routeDecision.engine;
-          const choices = publicRouteChoices(plan, routeDecision);
           const finished = yield* Clock.currentTimeMillis;
-          decisions.push({
-            stage: "route",
-            participant: "engine",
-            engine: routeDecision.engine,
-            latencyMs: Math.max(0, finished - startedAt),
-            questionCount: Object.keys(plan.request.questions).length,
-            optionCount: Math.max(
-              ...Object.values(plan.request.questions).map((question) =>
-                question.type === "choice" ? Object.keys(question.criteria).length : 0,
-              ),
-              0,
-            ),
-            ...(choices.length > 0 ? { choices } : {}),
-          });
+          yield* trace(
+            engineTrace({
+              stage: "route",
+              stageIndex,
+              questions: plan.request.questions,
+              engine: routeDecision.engine,
+              latencyMs: finished - startedAt,
+              choices: publicRouteChoices(plan, routeDecision),
+            }),
+          );
         }
         if (
           routeDecision !== undefined &&
@@ -1009,7 +1075,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           };
         }
         const routed = readRouteAnswers(plan, segments, routingContext, routeDecision);
-        if (routed === null) return yield* bubble(yield* stageStop("invalid_answer"));
+        if (routed === null) return yield* stageStop("invalid_answer");
         segments = routed.tasks;
         confidence = Math.min(confidence, routed.confidence);
         const ranked = rankExecModels(segments, routingContext.execOptions, routeDecision);
@@ -1020,28 +1086,26 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           "destination" in task && task.destination !== undefined,
       );
       if (routedTasks.length !== segments.length) {
-        return yield* bubble(yield* stageStop("invalid_answer"));
+        return yield* stageStop("invalid_answer");
       }
       const nowMs = yield* Clock.currentTimeMillis;
-      const enforced = finalizeTasks({
-        context,
-        routeContext: routingContext,
-        explicitSelection,
-        availableNewProjectIds,
-        allowedEfforts,
-        destinationIds: lastDestinationIds,
-        rawTasks: routedTasks,
-        segments,
-        confidence,
-        needsConfirmation,
-        nowMs,
-        lastEngine,
-        ranking,
-      });
-      if (enforced._tag === "fail") {
-        return yield* new MagicComposerOperationError({ message: enforced.message });
-      }
-      return enforced.result;
+      return yield* settle(
+        finalizeTasks({
+          context,
+          routeContext: routingContext,
+          explicitSelection,
+          availableNewProjectIds,
+          allowedEfforts,
+          destinationIds: lastDestinationIds,
+          rawTasks: routedTasks,
+          segments,
+          confidence,
+          needsConfirmation,
+          nowMs,
+          lastEngine,
+          ranking,
+        }),
+      );
     }
 
     let tasks: ReadonlyArray<MagicComposerSegment> = [
@@ -1056,44 +1120,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     let needsConfirmation = false;
     let boundaryConfidence = 1;
     let lastEngine: DecisionEngineDecideResult["engine"] | undefined;
+    yield* run.enterStage(0);
     if (versioned) {
       const boundaryPlan = buildBoundaryPlan(input.text);
       if (
         boundaryPlan.oversize ||
         (boundaryPlan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars
       ) {
-        const stopped = yield* stageStop("timeout_or_error");
-        if (stopped._tag === "fail") {
-          return yield* new MagicComposerOperationError({ message: stopped.message });
-        }
-        return stopped.result;
+        return yield* stageStop("timeout_or_error");
       }
       if (Object.keys(boundaryPlan.request.questions).length > 0) {
-        const boundaryOutcome = yield* decide(boundaryPlan.request);
-        if (!boundaryOutcome.ok) {
-          const stopped = yield* stageStop(boundaryOutcome.reason);
-          if (stopped._tag === "fail") {
-            return yield* new MagicComposerOperationError({ message: stopped.message });
-          }
-          return stopped.result;
-        }
+        const boundaryOutcome = yield* run.timed(decide(boundaryPlan.request));
+        if (!boundaryOutcome.ok) return yield* stageStop(boundaryOutcome.reason);
         const boundaryNow = yield* Clock.currentTimeMillis;
         lastEngine = boundaryOutcome.decision.engine;
         const result = readBoundaryPlan(boundaryPlan, boundaryOutcome.decision);
-        decisions.push({
-          stage: "boundaries",
-          participant: "engine",
-          engine: boundaryOutcome.decision.engine,
-          latencyMs: Math.max(0, boundaryNow - startedAt),
-          questionCount: Object.keys(boundaryPlan.request.questions).length,
-          optionCount: Math.max(
-            ...Object.values(boundaryPlan.request.questions).map((question) =>
-              question.type === "choice" ? Object.keys(question.criteria).length : 0,
-            ),
-            0,
-          ),
-          ...(result.choices.length > 0 ? { choices: result.choices } : {}),
-        });
+        yield* trace(
+          engineTrace({
+            stage: "boundaries",
+            stageIndex: 0,
+            questions: boundaryPlan.request.questions,
+            engine: boundaryOutcome.decision.engine,
+            latencyMs: boundaryNow - startedAt,
+            choices: result.choices,
+          }),
+        );
         tasks = result.tasks;
         needsConfirmation = result.needsConfirmation;
         boundaryConfidence = result.confidence;
@@ -1104,21 +1155,11 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       currentProjectId,
       currentThreadId: target.kind === "existing" ? target.threadId : null,
       settings: yield* withSystemProjects(mc),
+      memoryEnabled: settings?.enableContinuityMemory === true,
       excludeThreadId,
     });
     const preparedContext = prepareRouteContext(context);
-    if (preparedContext._tag === "no_project") {
-      if (versioned && !input.dryRun) {
-        return yield* new MagicComposerOperationError({
-          message: "The selected project is no longer available.",
-        });
-      }
-      return {
-        ...sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project"),
-        ...identity,
-        ...(versioned ? { decisions } : {}),
-      };
-    }
+    if (preparedContext._tag === "no_project") return yield* projectGone;
     const {
       routeContext,
       explicitSelection,
@@ -1126,32 +1167,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       allowedEfforts,
       extraConfirmation,
     } = preparedContext;
+    yield* run.gathered({ ...offeredCounts(routeContext), memory: context.memoryState });
     needsConfirmation ||= extraConfirmation;
     const plan = buildRoutePlan(input.text, tasks, routeContext);
     if ((plan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars) {
-      const stopped = yield* stageStop("timeout_or_error");
-      if (stopped._tag === "fail") {
-        return yield* new MagicComposerOperationError({ message: stopped.message });
-      }
-      return stopped.result;
+      return yield* stageStop("timeout_or_error");
     }
-    if (versioned && !input.dryRun && target.kind === "new" && plan.destinations.size === 0) {
-      const nowMs = yield* Clock.currentTimeMillis;
-      return {
-        outcome: "propose" as const,
-        disposition: "hold" as const,
-        segments: tasks,
-        confidence: 0,
-        autoApply: false,
-        latencyMs: Math.max(0, nowMs - startedAt),
-        reason: "no_viable_destination",
-        rulesRevision: computeMagicComposerRulesRevision(mc),
-        allowSendHere:
-          mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
-        ...identity,
-        needsConfirmation: true,
-        decisions,
-      };
+    if (versioned && target.kind === "new" && plan.destinations.size === 0) {
+      return yield* noDestination(tasks);
     }
     if (Object.keys(plan.request.questions).length === 0 && !versioned) {
       const [only] = routeContext.execOptions;
@@ -1170,37 +1193,23 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     }
     let routeDecision: DecisionEngineDecideResult | undefined;
     if (Object.keys(plan.request.questions).length > 0) {
-      const outcome = yield* decide(plan.request);
-      if (!outcome.ok) {
-        const stopped = yield* stageStop(outcome.reason);
-        if (stopped._tag === "fail") {
-          return yield* new MagicComposerOperationError({ message: stopped.message });
-        }
-        return stopped.result;
-      }
+      const outcome = yield* run.timed(decide(plan.request));
+      if (!outcome.ok) return yield* stageStop(outcome.reason);
       routeDecision = outcome.decision;
       lastEngine = routeDecision.engine;
     }
     const nowMs = yield* Clock.currentTimeMillis;
-    if (versioned && routeDecision !== undefined) {
-      const routeChoices = publicRouteChoices(plan, routeDecision);
-      decisions.push({
-        stage: "route",
-        participant: "engine",
-        engine: routeDecision.engine,
-        latencyMs: Math.max(
-          0,
-          nowMs - (decisions.length > 0 ? startedAt + (decisions[0]?.latencyMs ?? 0) : startedAt),
-        ),
-        questionCount: Object.keys(plan.request.questions).length,
-        optionCount: Math.max(
-          ...Object.values(plan.request.questions).map((question) =>
-            question.type === "choice" ? Object.keys(question.criteria).length : 0,
-          ),
-          0,
-        ),
-        ...(routeChoices.length > 0 ? { choices: routeChoices } : {}),
-      });
+    if (routeDecision !== undefined) {
+      yield* trace(
+        engineTrace({
+          stage: "route",
+          stageIndex: 0,
+          questions: plan.request.questions,
+          engine: routeDecision.engine,
+          latencyMs: nowMs - startedAt - (decisions[0]?.latencyMs ?? 0),
+          choices: publicRouteChoices(plan, routeDecision),
+        }),
+      );
     }
 
     const ranking = rankExecModels(tasks, routeContext.execOptions, routeDecision);
@@ -1225,11 +1234,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       };
     }
     if (routed === null) {
-      const stopped = yield* stageStop("invalid_answer");
-      if (stopped._tag === "fail") {
-        return yield* new MagicComposerOperationError({ message: stopped.message });
-      }
-      return stopped.result;
+      return yield* stageStop("invalid_answer");
     }
     let modelConfidence = 1;
     if (versioned && explicitSelection === undefined && routeDecision !== undefined) {
@@ -1249,30 +1254,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       }
     }
     const confidence = Math.min(routed.confidence, boundaryConfidence, modelConfidence);
-    const enforced = finalizeTasks({
-      context,
-      routeContext,
-      explicitSelection,
-      availableNewProjectIds,
-      allowedEfforts,
-      destinationIds: [...plan.destinations.keys()],
-      rawTasks: routed.tasks,
-      segments: tasks,
-      confidence,
-      needsConfirmation,
-      nowMs,
-      lastEngine,
-      ranking,
-    });
-    if (enforced._tag === "fail") {
-      return yield* new MagicComposerOperationError({ message: enforced.message });
-    }
-    return enforced.result;
+    return yield* settle(
+      finalizeTasks({
+        context,
+        routeContext,
+        explicitSelection,
+        availableNewProjectIds,
+        allowedEfforts,
+        destinationIds: [...plan.destinations.keys()],
+        rawTasks: routed.tasks,
+        segments: tasks,
+        confidence,
+        needsConfirmation,
+        nowMs,
+        lastEngine,
+        ranking,
+      }),
+    );
   });
 
   return MagicComposer.of({
     assess: Effect.fn("MagicComposer.assess")(function* (input, caller) {
       const intent = input.intent;
+      if (input.settings !== undefined && input.dryRun !== true) {
+        return yield* operationError("Unsaved settings can only be tried in a dry run.");
+      }
       if (caller !== undefined && input.dryRun !== true && intent !== undefined) {
         if (caller._tag === "user" && intent.source === "agent") {
           return yield* operationError("Agent proposals must be prepared by their calling thread.");
@@ -1297,14 +1303,30 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       }
       const allowOverride =
         caller?._tag === "user" && intent !== undefined && input.dryRun !== true;
-      const result = yield* route(
-        input,
-        yield* Clock.currentTimeMillis,
-        null,
-        allowOverride,
-        caller?._tag === "agent" ? caller.threadId : undefined,
-      );
-      yield* recordHistory(input, result);
+      const saved = yield* readSettings;
+      const settings =
+        saved === null || input.settings === undefined
+          ? saved
+          : yield* asIfSaved(saved, { magicComposer: input.settings });
+      const startedAt = yield* Clock.currentTimeMillis;
+      const run = runs.open({
+        requestedBy:
+          intent?.source === "agent"
+            ? "agent"
+            : intent === undefined || input.dryRun === true
+              ? "preview"
+              : "send",
+        targetKind: input.target.kind,
+        startedAt,
+      });
+      const result = yield* route(input, {
+        settings,
+        run,
+        startedAt,
+        allowUserOverride: allowOverride,
+        ...(caller?._tag === "agent" ? { agentCallerThreadId: caller.threadId } : {}),
+      }).pipe(Effect.tap(run.end), Effect.ensuring(run.end()));
+      yield* recordHistory(input, result, settings);
       if (caller === undefined || intent === undefined || input.dryRun === true) return result;
       if (result.disposition === "hold" || result.reason === "no_viable_destination") return result;
       const hasDeliverableTasks =
@@ -1448,7 +1470,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       },
     ),
     suggestAgentModel: Effect.fn("MagicComposer.suggestAgentModel")(function* (input) {
-      const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const settings = yield* readSettings;
       if (
         settings === null ||
         settings.magicComposer.newThreadEnabled !== true ||
@@ -1462,15 +1484,16 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           target: { kind: "new", projectId: input.projectId, explicitProject: true },
           dryRun: true,
         },
-        yield* Clock.currentTimeMillis,
-        null,
-        false,
-        undefined,
         {
-          ...(input.providerInstanceId === undefined
-            ? {}
-            : { providerInstanceId: input.providerInstanceId }),
-          ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
+          settings,
+          run: unwatchedRun,
+          startedAt: yield* Clock.currentTimeMillis,
+          modelFilter: {
+            ...(input.providerInstanceId === undefined
+              ? {}
+              : { providerInstanceId: input.providerInstanceId }),
+            ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
+          },
         },
       ).pipe(Effect.orElseSucceed(() => undefined));
       if (result === undefined) return undefined;
@@ -1509,8 +1532,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             if (text === null) return [];
             const result = yield* route(
               { text, target: { kind: "new", projectId: input.projectId }, dryRun: true },
-              yield* Clock.currentTimeMillis,
-              shell.id,
+              {
+                settings,
+                run: unwatchedRun,
+                startedAt: yield* Clock.currentTimeMillis,
+                excludeThreadId: shell.id,
+              },
             );
             return [scoreSample({ shell, result, writtenInProjectId: input.projectId })];
           }),
@@ -1523,6 +1550,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       const limit = input.limit ?? MAGIC_COMPOSER_HISTORY_MAX_ENTRIES;
       return { entries: entries.slice(0, limit) };
     }),
+    runs: runs.watch,
   });
 });
 

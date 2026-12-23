@@ -4,10 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { CameraTakeRecord } from "@t3tools/contracts";
+import {
+  DEFAULT_CAMERA_TAKES_SETTINGS as defaults,
+  type CameraTakeRecord,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "@effect/vitest";
 
-import { edgeTrim, joinClips, parseSilencedetect } from "./join.ts";
+import { edgeTrim, joinClips, keepSpeech, parseSilencedetect } from "./join.ts";
 import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
 import { readSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
 import { styleToAss, captionStyleFor } from "./textStyle.ts";
@@ -42,6 +45,7 @@ function take(directory: string, takeId: string, patch: Partial<JournalTake> = {
     durationMs: 1_000,
     receivedAt: 10_000,
     group: null,
+    steps: defaults,
     ...patch,
   };
 }
@@ -55,17 +59,29 @@ const clip = (directory: string, index: number, receivedAt = 10_000) =>
 
 describe("camera edit queue", () => {
   it("retries a failed take once and keeps a fresh transcription in place", () => {
-    expect(shouldProcess(null)).toBe(true);
-    expect(isSettled(null)).toBe(false);
-    expect(shouldProcess(sidecar({ status: "failed", attempt: 1 }))).toBe(true);
-    expect(shouldProcess(sidecar({ status: "failed", attempt: 2 }))).toBe(false);
-    expect(isSettled(sidecar({ status: "failed", attempt: 2 }))).toBe(true);
+    expect(shouldProcess(null, defaults)).toBe(true);
+    expect(isSettled(null, defaults)).toBe(false);
+    expect(shouldProcess(sidecar({ status: "failed", attempt: 1 }), defaults)).toBe(true);
+    expect(shouldProcess(sidecar({ status: "failed", attempt: 2 }), defaults)).toBe(false);
+    expect(isSettled(sidecar({ status: "failed", attempt: 2 }), defaults)).toBe(true);
     expect(
-      isSettled(sidecar({ status: "ready", outputPath: "C:/Videos/clip.captioned.mp4" })),
+      isSettled(sidecar({ status: "ready", outputPath: "C:/Videos/clip.captioned.mp4" }), defaults),
     ).toBe(true);
-    const now = 1_000 + 31 * 60_000;
-    expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), 1_000)).toBe(false);
-    expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), now)).toBe(true);
+    const running = sidecar({ status: "transcribing", updatedAt: 1_000 });
+    const later = 1_000 + 31 * 60_000;
+    expect(shouldProcess(running, defaults, "worker", 1_000)).toBe(false);
+    expect(shouldProcess(running, defaults, "worker", later)).toBe(true);
+  });
+
+  it("keeps a take in line until its edit is made, and picks up what a dead worker left", () => {
+    const edited = { ...defaults, sound: { denoise: true, loudness: false } };
+    expect(isSettled(sidecar({ status: "transcribed" }), defaults)).toBe(true);
+    expect(isSettled(sidecar({ status: "transcribed" }), edited)).toBe(false);
+    // The worker's own means that no step had anything to do.
+    expect(isSettled(sidecar({ status: "transcribed", worker: "first" }), edited)).toBe(true);
+    const rendering = sidecar({ status: "rendering", updatedAt: 1_000, worker: "first" });
+    expect(shouldProcess(rendering, edited, "first", 1_000)).toBe(false);
+    expect(shouldProcess(rendering, edited, "second", 1_000)).toBe(true);
   });
 
   // Whisper on a server without a GPU takes every core, so no engine may start there.
@@ -93,6 +109,8 @@ describe("camera edit queue", () => {
     expect(kept.end).toBeCloseTo(6.55);
     expect(edgeTrim([{ start: 3, end: 4 }], 8)).toEqual({ start: 0, end: 8 });
     expect(edgeTrim([{ start: 0, end: 8 }], 8)).toEqual({ start: 0, end: 8 });
+    // Sound that ends just before the picture must not leave its last moment as "speech".
+    expect(keepSpeech([{ start: 0.02, end: 7.99 }], 8, 0.1)).toEqual([]);
   });
 
   it("splits long automatic captions without losing words or changing the cue boundaries", () => {
@@ -138,15 +156,15 @@ describe("camera edit queue", () => {
     const srt = "1\n00:00:00,000 --> 00:00:01,000\nHello\n";
     const result = await processTake(single, async () => srt);
     expect(result).toMatchObject({ status: "transcribed", outputPath: null, attempt: 1 });
-    expect(isSettled(await readSidecar(single.path))).toBe(true);
+    expect(isSettled(await readSidecar(single.path), defaults)).toBe(true);
     expect(NodeFS.readFileSync(single.path, "utf8")).toBe("original");
     expect(NodeFS.readFileSync(`${single.path}.srt`, "utf8")).toBe(srt);
     expect(NodeFS.readdirSync(directory)).toHaveLength(3);
     const other = clip(directory, 1);
     expect((await processTake(other, async () => "")).status).toBe("failed");
-    expect(isSettled(await readSidecar(other.path))).toBe(false);
+    expect(isSettled(await readSidecar(other.path), defaults)).toBe(false);
     await processTake(other, async () => "");
-    expect(shouldProcess(await readSidecar(other.path))).toBe(false);
+    expect(shouldProcess(await readSidecar(other.path), defaults)).toBe(false);
     expect(await processTake(other, async () => srt)).toMatchObject({
       status: "transcribed",
       attempt: 3,

@@ -14,6 +14,8 @@ import { readWords, retimeWords } from "./words.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const PREVIEW_LONG_SIDE = 640;
+/** Node refuses a longer timer, and one that is not a whole number. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export async function enhanceAudio(
   source: string,
@@ -189,7 +191,15 @@ export async function renderPlan(output: string, plan: EditPlan, preview: boolea
         ...audioEncode(preview),
         output,
       ],
-      { cwd: directory, windowsHide: true, timeout: 30 * 60_000 },
+      // On a busy machine 4K takes 20 times its own length, so the limit grows with the video.
+      {
+        cwd: directory,
+        windowsHide: true,
+        timeout: Math.min(
+          MAX_TIMEOUT_MS,
+          Math.max(30 * 60_000, Math.ceil(probe.duration) * 60_000),
+        ),
+      },
     );
   } catch (error) {
     if (error instanceof Error && error.message === "Invalid cut range.") throw error;

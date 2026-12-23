@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -74,6 +75,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.homeWidgetsSubscribe
+  | typeof WS_METHODS.magicComposerSubscribeRuns
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport
@@ -149,6 +151,15 @@ export const isAuthorizationFailure = (cause: Cause.Cause<unknown>) =>
   cause.reasons.some(
     (reason) => reason._tag === "Fail" && isEnvironmentAuthorizationError(reason.error),
   );
+
+/** A server older than a method answers it with this defect (effect RpcServer). */
+export const isUnknownMethodFailure = (cause: Cause.Cause<unknown>) =>
+  cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const { defect } = reason;
+    const message = Predicate.hasProperty(defect, "message") ? defect.message : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
 
 const MAX_EXPECTED_FAILURE_RETRY_DELAY_MS = 30_000;
 const STREAM_FAILURE_RETRY_DELAY = Duration.seconds(1);

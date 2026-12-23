@@ -28,6 +28,7 @@ function makeTestLayer(options: {
   ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
   readonly onRunnerCall: () => Effect.Effect<void>;
   readonly edits?: ReadonlyArray<{ readonly old: string; readonly new: string }>;
+  readonly threshold?: number;
 }) {
   return SpeechDraftCorrection.makeLayer().pipe(
     Layer.provide(Layer.mock(DecisionEngine.DecisionEngine)({ decide: options.decide })),
@@ -64,6 +65,9 @@ function makeTestLayer(options: {
         },
         textGenerationModelSelection: cleanupSelection,
         speechPostProcessingModelSelection: cleanupSelection,
+        ...(options.threshold === undefined
+          ? {}
+          : { speechCorrectionThreshold: options.threshold }),
       }),
     ),
     Layer.provide(NodeServices.layer),
@@ -191,6 +195,37 @@ it.effect("calls cleanup model when Decision Engine flags a correction", () =>
 
     assert.deepStrictEqual(result, { edits: [{ old: "נשלוח", new: "נשלח" }] });
     assert.strictEqual(yield* Ref.get(runnerCalls), 1);
+  }),
+);
+
+it.effect("corrects from the saved threshold up, and at 0 without asking Decision Engine", () =>
+  Effect.gen(function* () {
+    const correctAt = Effect.fn("correctAt")(function* (threshold: number) {
+      const asked = yield* Ref.make(0);
+      const corrected = yield* Ref.make(0);
+      const layer = makeTestLayer({
+        threshold,
+        decide: () =>
+          Ref.update(asked, (n) => n + 1).pipe(
+            Effect.as({
+              engine: "jev",
+              model: "jev-latest",
+              answers: { needs_correction: { type: "noul", noul: 0.6, confidence: 0.6 } },
+              ms: 20,
+            }),
+          ),
+        onRunnerCall: () => Ref.update(corrected, (n) => n + 1),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* SpeechDraftCorrection.SpeechDraftCorrection;
+        yield* service.correct({ span: "נשלוח אותו להייקו", before: "", after: "", terms: [] });
+      }).pipe(Effect.provide(layer));
+      return { asked: yield* Ref.get(asked), corrected: yield* Ref.get(corrected) };
+    });
+
+    assert.deepStrictEqual(yield* correctAt(0), { asked: 0, corrected: 1 });
+    assert.deepStrictEqual(yield* correctAt(0.6), { asked: 1, corrected: 1 });
+    assert.deepStrictEqual(yield* correctAt(0.75), { asked: 1, corrected: 0 });
   }),
 );
 

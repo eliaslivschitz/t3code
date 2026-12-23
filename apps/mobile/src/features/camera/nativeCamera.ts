@@ -1,3 +1,8 @@
+import type {
+  CameraAiEffect,
+  CameraAiLiveMode,
+  CameraAiOutputMode,
+} from "@t3tools/client-runtime/camera/pipelines";
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { requireNativeView, requireOptionalNativeModule, type EventSubscription } from "expo";
 import type { ComponentType } from "react";
@@ -102,22 +107,6 @@ export interface UploadState {
   /** The computer no longer knows the token, or hashed different bytes: mint a new one. */
   readonly remint?: boolean;
 }
-
-export type CameraAiEffect =
-  | "none"
-  | "night"
-  | "film"
-  | "edge"
-  | "subjectBlur"
-  | "subjectPop"
-  | "subjectStudio"
-  | "depthBokeh"
-  | "depthSpotlight"
-  | "depthMap";
-
-export type CameraAiLiveMode = "off" | "fastvlm" | "gemma4" | "combo";
-
-export type CameraAiOutputMode = "bubble" | "tts" | "both";
 
 export interface CameraAiEffectOptions {
   readonly nightDenoise: number;

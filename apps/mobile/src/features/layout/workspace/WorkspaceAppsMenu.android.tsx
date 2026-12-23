@@ -14,7 +14,6 @@ import { AppText } from "../../../components/ui/AppText";
 import { OverlayPortal } from "../../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useHardwareBack } from "../../../lib/backHandler";
-import { isAndroidControlAvailable } from "../../../lib/native/android-control";
 import { WindowHingeContext } from "../../../native/window-hinge-context";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import {
@@ -72,7 +71,7 @@ function WorkspaceAppsMenuPortal(
     labels: {
       beads: gt`Beads`,
       camera: nativeCamera ? gt`Camera` : undefined,
-      sound: isAndroidControlAvailable() ? gt`Sound studio` : undefined,
+      sound: gt`Studio`,
       usage: gt`Usage limits`,
       settings: gt`Settings`,
     },

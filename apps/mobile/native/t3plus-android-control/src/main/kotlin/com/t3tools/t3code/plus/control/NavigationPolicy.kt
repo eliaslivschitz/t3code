@@ -44,6 +44,13 @@ object NavigationPolicy {
     }
 
     private fun openExternally(context: Context, uri: Uri): Boolean = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(viewIntent(context, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure { BbLog.w("NavigationPolicy", "No app opens $uri", it) }.isSuccess
+
+    /** A link into T3 Code stays in this build, also next to another one that takes the same links. */
+    private fun viewIntent(context: Context, uri: Uri): Intent =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?.takeIf { uri.scheme == "t3code" }
+            ?.setAction(Intent.ACTION_VIEW)?.setData(uri)
+            ?: Intent(Intent.ACTION_VIEW, uri)
 }

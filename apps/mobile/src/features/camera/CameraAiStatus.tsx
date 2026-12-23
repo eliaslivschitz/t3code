@@ -1,23 +1,22 @@
+import {
+  type CameraAiEffect,
+  type CameraAiEngine,
+  type CameraAiLiveMode,
+  type MaskEffect,
+} from "@t3tools/client-runtime/camera/pipelines";
 import { useGT } from "gt-react-native";
 import { ActivityIndicator, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
-import {
-  downloadProgress,
-  processorLabel,
-  useMaskLabel,
-  useVisionModelLabel,
-} from "./CameraAiLabSheet";
+import { downloadProgress, useMaskLabel, useVisionModelLabel } from "./CameraAiLabSheet";
 import { CAMERA_COLORS } from "./CameraControls";
-import type { CameraAiEngine, MaskEffect } from "./cameraPipelinesLogic";
 import type {
-  CameraAiEffect,
-  CameraAiLiveMode,
   CameraAiLiveState,
   CameraAiModelInfo,
   CameraAiModelProgress,
   CameraAiState,
 } from "./nativeCamera";
+import { processorLabel } from "./useCameraAiShot";
 
 const TABULAR = { fontVariant: ["tabular-nums"] } as const;
 

@@ -30,7 +30,6 @@ const DraftCorrectionModelOutput = Schema.Struct({
 });
 
 const DECISION_TIMEOUT_MS = 2_500;
-const DRAFT_CORRECTION_DECISION_THRESHOLD = 0.45;
 const DEFAULT_DRAFT_CORRECTION_MODEL: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-haiku-5-5",
@@ -159,28 +158,34 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* () {
 
   const shouldRunCorrectionModel = (
     input: EnvironmentDraftCorrectionRequest,
+    threshold: number,
   ): Effect.Effect<boolean> =>
-    decisionEngine.decide(buildDraftCorrectionDecisionRequest(input)).pipe(
-      Effect.timeout(DECISION_TIMEOUT_MS),
-      Effect.map((result) => {
-        const answer = result.answers.needs_correction;
-        if (!answer || answer.type !== "noul") return true;
-        return answer.noul >= DRAFT_CORRECTION_DECISION_THRESHOLD;
-      }),
-      Effect.orElseSucceed(() => true),
-    );
+    threshold === 0
+      ? Effect.succeed(true)
+      : decisionEngine.decide(buildDraftCorrectionDecisionRequest(input)).pipe(
+          Effect.timeout(DECISION_TIMEOUT_MS),
+          Effect.map((result) => {
+            const answer = result.answers.needs_correction;
+            if (!answer || answer.type !== "noul") return true;
+            return answer.noul >= threshold;
+          }),
+          Effect.orElseSucceed(() => true),
+        );
 
   return SpeechDraftCorrection.of({
     correct: Effect.fn("SpeechDraftCorrection.correct")(function* (input) {
       if (shouldSkipDraftCorrection(input.span)) return { edits: [] };
-      const needsCorrection = yield* shouldRunCorrectionModel(input);
-      if (!needsCorrection) return { edits: [] };
-
       const settings = yield* settingsService.getSettings.pipe(
         Effect.mapError(
           (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
         ),
       );
+      const needsCorrection = yield* shouldRunCorrectionModel(
+        input,
+        settings.speechCorrectionThreshold,
+      );
+      if (!needsCorrection) return { edits: [] };
+
       const providers = yield* providerRegistry.getProviders.pipe(
         Effect.mapError(
           (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),

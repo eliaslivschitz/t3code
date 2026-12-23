@@ -1016,7 +1016,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
-  Layer.provideMerge(CameraTakes.layer),
+  Layer.provideMerge(
+    CameraTakes.layer.pipe(
+      Layer.provide(layerServerSettings),
+      Layer.provide(layerServerEnvironment),
+    ),
+  ),
   Layer.provideMerge(CameraEdit.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),

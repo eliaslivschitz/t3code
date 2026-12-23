@@ -21,31 +21,50 @@ export interface FieldEdit {
   /** Keeps a new value. `redraw` says that other fields may depend on this one. */
   set(value: Value, redraw?: boolean): void;
 }
-/** The control of one setting. A voice and a model are drawn by the feature that knows them. */
+const toggle = (label: Parameters<typeof h>[2], on: boolean, set: (on: boolean) => void) => {
+  const b = h(
+    "button",
+    {
+      type: "button",
+      class: "toggle",
+      role: "switch",
+      "aria-checked": String(on),
+      onclick: () => {
+        const next = b.getAttribute("aria-checked") !== "true";
+        b.setAttribute("aria-checked", String(next));
+        set(next);
+      },
+    },
+    label,
+  );
+  return b;
+};
+/** A field that may stay empty: a switch for that, and under it the control of its own value. */
+export function fieldOr(f: Field, edit: FieldEdit, control: () => HTMLElement): HTMLElement {
+  if (f.unset === undefined) return control();
+  const own = edit.value !== null && edit.value !== undefined;
+  return h(
+    "div",
+    { class: "own" },
+    toggle(h("span", {}, h("span", {}, f.label), h("small", {}, f.unset)), !own, (general) =>
+      edit.set(general ? null : f.value, true),
+    ),
+    own ? control() : undefined,
+  );
+}
+/** The control of one setting. A voice, a model and a chat are drawn by the feature that knows them. */
 export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElement {
   const id = `f-${f.id}`,
     note = f.hint ? h("small", {}, f.hint) : undefined,
     boxed = (...body: Parameters<typeof h>[2][]) =>
       h("div", { class: "field" }, h("label", { for: id }, f.label), ...body, note);
   switch (f.type) {
-    case "toggle": {
-      const b = h(
-        "button",
-        {
-          type: "button",
-          class: "toggle",
-          role: "switch",
-          "aria-checked": String(value === true),
-          onclick: () => {
-            const next = b.getAttribute("aria-checked") !== "true";
-            b.setAttribute("aria-checked", String(next));
-            set(next, true);
-          },
-        },
+    case "toggle":
+      return toggle(
         note ? h("span", {}, h("span", {}, f.label), note) : h("span", {}, f.label),
+        value === true,
+        (on) => set(on, true),
       );
-      return b;
-    }
     case "range": {
       const shown = h("span", { class: "num dim" }),
         show = (v: string) => (shown.textContent = `${v}${f.unit ? ` ${f.unit}` : ""}`),
@@ -69,18 +88,21 @@ export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElem
       );
     }
     case "number": {
+      let last = String(value ?? f.value);
       const input = h("input", {
         type: "number",
         id,
         inputmode: "numeric",
         min: f.min,
         max: f.max,
-        value: String(value ?? f.value),
+        value: last,
         onchange: () => {
           const typed = Math.round(Number(input.value)),
-            next = Number.isFinite(typed) ? Math.min(f.max, Math.max(f.min, typed)) : f.value;
-          input.value = String(next);
-          set(next);
+            // An emptied field is not a zero.
+            kept = input.value.trim() !== "" && Number.isFinite(typed);
+          if (kept) last = String(Math.min(f.max, Math.max(f.min, typed)));
+          input.value = last;
+          if (kept) set(Number(last));
         },
       });
       return boxed(
@@ -145,7 +167,7 @@ export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElem
     }
     default: {
       const input = h("input", {
-        type: "text",
+        type: ("input" in f && f.input) || "text",
         id,
         dir: "auto",
         placeholder: "placeholder" in f ? f.placeholder : "",

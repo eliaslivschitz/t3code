@@ -21,6 +21,7 @@ import {
   MagicComposerOperationError,
   MagicComposerPrepareNewInput,
   MagicComposerPrepareNewResult,
+  MagicComposerRun,
 } from "./magicComposer.ts";
 import {
   AgentMcpServers,
@@ -187,6 +188,8 @@ import {
   CameraTakeDeliverEditResult,
   CameraTakeEdit,
   CameraTakeEditError,
+  CameraTakeListInput,
+  CameraTakeListResult,
   CameraTakeReadEditInput,
   CameraTakeStorageError,
 } from "./cameraTakes.ts";
@@ -708,6 +711,7 @@ export const WS_METHODS = {
   cameraTakesCreateUploadUrl: "cameraTakes.createUploadUrl",
   cameraTakesRetranscribe: "cameraTakes.retranscribe",
   cameraTakesReadEdit: "cameraTakes.readEdit",
+  cameraTakesList: "cameraTakes.list",
   cameraTakesDeliverEdit: "cameraTakes.deliverEdit",
 
   mcpAppsCallTool: "mcpApps.callTool",
@@ -957,6 +961,7 @@ export const WS_METHODS = {
   magicComposerPrepareNew: "magicComposer.prepareNew",
   magicComposerBacktest: "magicComposer.backtest",
   magicComposerHistory: "magicComposer.history",
+  magicComposerSubscribeRuns: "magicComposer.subscribeRuns",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2371,6 +2376,12 @@ const WsCameraTakesReadEditRpc = Rpc.make(WS_METHODS.cameraTakesReadEdit, {
   error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
 });
 
+const WsCameraTakesListRpc = Rpc.make(WS_METHODS.cameraTakesList, {
+  payload: CameraTakeListInput,
+  success: CameraTakeListResult,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
 const WsCameraTakesRetranscribeRpc = Rpc.make(WS_METHODS.cameraTakesRetranscribe, {
   payload: CameraTakeReadEditInput,
   success: CameraTakeEdit,
@@ -3509,6 +3520,13 @@ const WsMagicComposerHistoryRpc = Rpc.make(WS_METHODS.magicComposerHistory, {
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsMagicComposerSubscribeRunsRpc = Rpc.make(WS_METHODS.magicComposerSubscribeRuns, {
+  payload: Schema.Struct({}),
+  success: MagicComposerRun,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3737,6 +3755,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAttachmentsDeleteRpc,
   WsCameraTakesCreateUploadUrlRpc,
   WsCameraTakesReadEditRpc,
+  WsCameraTakesListRpc,
   WsCameraTakesRetranscribeRpc,
   WsCameraTakesDeliverEditRpc,
   WsMcpAppsCallToolRpc,
@@ -3870,4 +3889,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsMagicComposerPrepareNewRpc,
   WsMagicComposerBacktestRpc,
   WsMagicComposerHistoryRpc,
+  WsMagicComposerSubscribeRunsRpc,
 ).middleware(RpcScopeAuthorization);

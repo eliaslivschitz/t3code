@@ -1,15 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, effecttsgo/global-date -- one tail of the camera journal, run in a child of this server.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
-import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
+import { runSteps } from "./automatic.ts";
+import { isSettled, shouldProcess } from "./pipeline.ts";
 import { parseJournalTake, readSidecar, type JournalTake } from "./sidecar.ts";
 
 const home =
   process.env.T3_CAMERA_EDIT_HOME || NodePath.join(NodeOS.homedir(), ".t3", "camera-edit");
 const mediaRoot =
   process.env.T3_CAMERA_MEDIA_DIR || NodePath.join(NodeOS.homedir(), "Videos", "T3 Camera");
+
+const workerId = NodeCrypto.randomUUID();
 
 let tickStartedAt: number | null = null;
 let lastError: string | null = null;
@@ -31,10 +36,14 @@ export async function runCameraEditWorker(): Promise<void> {
 
 async function run(): Promise<boolean> {
   await NodeFSP.mkdir(home, { recursive: true });
-  if (!(await takeLock(NodePath.join(home, "watch.lock")))) {
+  if (
+    !holdLock(NodePath.join(home, "watch.sqlite")) ||
+    !(await takeLock(NodePath.join(home, "watch.lock")))
+  ) {
     console.error("[camera-edit] already running");
     return false;
   }
+  await writeStatus();
   await ensureOffset();
   console.log("[camera-edit] listening");
   const firstTick = tick();
@@ -75,8 +84,8 @@ async function tick(): Promise<void> {
 
 async function editTake(take: JournalTake): Promise<boolean> {
   const sidecar = await readSidecar(take.path);
-  if (!shouldProcess(sidecar)) return isSettled(sidecar);
-  return isSettled(await processTake(take));
+  if (!shouldProcess(sidecar, take.steps, workerId)) return isSettled(sidecar, take.steps);
+  return isSettled(await runSteps(take, workerId), take.steps);
 }
 
 async function ensureOffset(): Promise<void> {
@@ -138,6 +147,23 @@ async function pendingLines(): Promise<Array<PendingLine>> {
   }
 }
 
+/** Two workers that start together both find a pid file free. Only one gets this lock. */
+function holdLock(file: string): boolean {
+  const database = new NodeSqlite.DatabaseSync(file);
+  try {
+    database.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    database.close();
+    const busy = error instanceof Error && "errcode" in error && error.errcode === 5;
+    if (!busy) throw error;
+    return false;
+  }
+  // Open until this process ends. The system frees the lock with it, also after a crash.
+  process.once("exit", () => database.close());
+  return true;
+}
+
+/** The pid file, for a worker of an older version, which knows no other lock. */
 async function takeLock(file: string): Promise<boolean> {
   try {
     const pid = Number(await NodeFSP.readFile(file, "utf8"));

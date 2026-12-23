@@ -4,6 +4,7 @@ import { useActiveNewTask } from "../../../state/active-new-task";
 import { WORKSPACE_DOCK_TABS, selectedWorkspaceDockTab } from "./navigation-tab-order";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
+import { openStudio } from "../../studio/openStudio";
 import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import { NAVIGATION_TAB_ICONS, WORKSPACE_TAB_LABELS } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -30,6 +31,7 @@ export function WorkspaceTabToolbarButtons() {
   const appEntries = buildWorkspaceAppEntries({
     labels: {
       projects: projectsBesideList ? undefined : gt`Projects`,
+      sound: gt`Studio`,
       beads: gt`Beads`,
       usage: gt`Usage limits`,
       settings: gt`Settings`,
@@ -60,8 +62,9 @@ export function WorkspaceTabToolbarButtons() {
                 onPress={() => {
                   if (isWorkspaceRouteApp(entry.id)) {
                     navigation.navigate(workspaceAppRoute(entry.id));
-                    // The sound studio's window exists only on Android.
-                  } else if (entry.id !== "sound") {
+                  } else if (entry.id === "sound") {
+                    openStudio();
+                  } else {
                     selectTab(entry.id);
                   }
                 }}

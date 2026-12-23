@@ -36,6 +36,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { scheduledRelativeLabel } from "./scheduledTasksSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { StudioSettingsRow } from "./StudioSettingsRow";
 import { useSearchableSetting } from "./settingsSearch";
 
 type NumericKey = {
@@ -417,6 +418,7 @@ function StallWatchdogSettingsBody(props: {
           />
         }
       />
+      <StudioSettingsRow feature="threads" environmentId={environmentId} />
     </SettingsSection>
   );
 

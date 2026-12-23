@@ -2182,12 +2182,12 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:sound-studio",
-    searchTerms: ["sound", "audio", "voice", "record", "transcribe", "speakers", "noise"],
-    title: gt`Open sound studio`,
+    value: "action:studio",
+    searchTerms: ["sound", "audio", "voice", "record", "transcribe", "pipelines", "canvas"],
+    title: gt`Open studio`,
     icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/sound-studio" });
+      await navigate({ to: "/studio/{-$feature}" });
     },
   });
 

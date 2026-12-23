@@ -20,6 +20,7 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
+import { openStudio } from "../../studio/openStudio";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
 import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
@@ -91,8 +92,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
       navigation.navigate(workspaceAppRoute(app));
       return;
     }
-    // The sound studio's window exists only on Android.
-    if (app !== "sound") selectTab(app);
+    if (app === "sound") openStudio();
+    else selectTab(app);
   };
   const openAppsMenu = () => {
     if (appsMenu.anchor !== null) {

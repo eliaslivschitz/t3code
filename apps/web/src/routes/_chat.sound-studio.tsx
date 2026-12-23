@@ -1,4 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// The root layout owns the studio's frame, so a recording goes on while other pages are open.
-export const Route = createFileRoute("/_chat/sound-studio")({ component: () => null });
+/** The address of the studio when it was only about sound. */
+export const Route = createFileRoute("/_chat/sound-studio")({
+  beforeLoad: () => {
+    throw redirect({
+      to: "/studio/{-$feature}",
+      params: { feature: "sound" },
+      replace: true,
+    });
+  },
+});

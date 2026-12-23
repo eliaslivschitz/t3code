@@ -49,7 +49,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskCheckout,
+  scheduledTaskWorktreeBaseRef,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   nextLocalHour,
   scheduleTimeZoneLabel,
@@ -87,6 +90,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { openStudioAt } from "../studio/openStudio";
 import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentation";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField";
@@ -924,7 +928,9 @@ function TaskForm({
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
-      workspaceStrategy:
+      workspaceStrategy: scheduledTaskCheckout(
+        liveTask ?? draft.task,
+        draft.projectId,
         draft.workspace === "root"
           ? { type: "root" }
           : draft.workspace === "existing_worktree"
@@ -934,6 +940,7 @@ function TaskForm({
                 baseRef: worktreeBaseRef,
                 startFromOrigin: draft.startFromOrigin,
               },
+      ),
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
@@ -1740,6 +1747,14 @@ function EnvironmentTasks({
           }
         />
       }
+      trailing={
+        <Button
+          size="compact"
+          tone="text"
+          label={gt`Open studio`}
+          onPress={() => openStudioAt({ feature: "tasks", env: environmentId })}
+        />
+      }
     >
       {tasks.error ? (
         <Text className="p-4 text-base text-danger-foreground">{tasks.error}</Text>
@@ -1800,6 +1815,7 @@ function EnvironmentTasks({
             <Menu
               actions={[
                 { id: "edit", title: gt`Edit` },
+                { id: "studio", title: gt`Open in studio` },
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
                   : []),
@@ -1821,6 +1837,8 @@ function EnvironmentTasks({
                 const action = nativeEvent.event;
                 if (action === "edit") {
                   onEdit(task);
+                } else if (action === "studio") {
+                  openStudioAt({ feature: "tasks", env: environmentId, at: task.id });
                 } else if (action === "thread" && task.threadId !== null) {
                   selectDetail({
                     name: "Thread",
