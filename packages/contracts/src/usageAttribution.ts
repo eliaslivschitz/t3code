@@ -51,7 +51,7 @@ export const UsageAttributionThread = Schema.Struct({
 });
 export type UsageAttributionThread = typeof UsageAttributionThread.Type;
 
-export const UsageAttributionProject = Schema.Struct({
+const UsageAttributionProject = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
 });

@@ -11,7 +11,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 /** Subscription percentages over time: providers only report the current one. */
-export const LIMIT_SAMPLES_FILE_NAME = "usage-limit-samples.jsonl";
+const LIMIT_SAMPLES_FILE_NAME = "usage-limit-samples.jsonl";
 
 const MIN_CHANGE_PERCENT = 0.5;
 /** Providers that recompute a reset time on every read drift by seconds, not hours. */
@@ -53,7 +53,7 @@ function movedSince(sample: UsageLimitSample, last: UsageLimitSample) {
  * The lines to add for one provider list. An unchanged reading is held back and written only
  * before the next change, which bounds when that change happened.
  */
-export function collectLimitSamples(
+function collectLimitSamples(
   providers: ReadonlyArray<ServerProvider>,
   written: Map<string, UsageLimitSample>,
   held: Map<string, UsageLimitSample>,

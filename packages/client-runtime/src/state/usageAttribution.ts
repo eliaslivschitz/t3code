@@ -48,7 +48,7 @@ export function usageProviderOfDriver(driver: ProviderDriverKind): UsageProvider
 }
 
 /** When the allowance this window is counting began. */
-export function quotaCycleStart(window: QuotaWindow, now: number) {
+function quotaCycleStart(window: QuotaWindow, now: number) {
   // Monthly windows do not all report their real length.
   const duration =
     window.kind === "monthly"
@@ -86,7 +86,7 @@ export function usageAttributionInput(
 }
 
 /** Whether a model draws on this window, for providers with a separate allowance per model family. */
-export function quotaWindowCovers(provider: UsageProviderKind, window: QuotaWindow) {
+function quotaWindowCovers(provider: UsageProviderKind, window: QuotaWindow) {
   const modelIds = window.modelIds;
   if (modelIds !== undefined) return (model: string) => modelIds.includes(model);
   if (provider === "claude") {
@@ -473,7 +473,7 @@ export function activeProviderThreads(
 }
 
 const PROJECT_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ef4444", "#06b6d4"];
-export const QUOTA_OTHER_COLOR = "#94a3b8";
+const QUOTA_OTHER_COLOR = "#94a3b8";
 export const QUOTA_ELSEWHERE_COLOR = "#78716c";
 
 /**
