@@ -37,6 +37,8 @@ import {
   preferredMode,
 } from "./cameraFormat";
 import { CameraAiLabSheet, type CameraAiTab } from "./CameraAiLabSheet";
+import { CameraAiShotView } from "./CameraAiShotView";
+import { CameraAiStatus } from "./CameraAiStatus";
 import { CameraErrorBoundary } from "./CameraErrorBoundary";
 import {
   captureCameraError,
@@ -67,7 +69,6 @@ import {
   type CameraAiSettings,
 } from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
-import { nativeImageGen } from "../image-gen/nativeImageGen";
 import {
   AudioMeter,
   CAMERA_COLORS,
@@ -97,6 +98,7 @@ import {
   type CameraStatus,
 } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
+import { AI_ZOOM, useCameraAiShot } from "./useCameraAiShot";
 
 // The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
@@ -198,8 +200,6 @@ function CameraScreenInner() {
   const liveFailedRef = useRef(false);
   const [aiNote, setAiNote] = useState<CameraAiObservation | null>(null);
   const [bubbleHidden, setBubbleHidden] = useState(false);
-  const [stylizing, setStylizing] = useState(false);
-  const [upscaling, setUpscaling] = useState(false);
   const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const askTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopAsking = useStableCallback(() => {
@@ -257,6 +257,12 @@ function CameraScreenInner() {
     captureCameraError(source, cause);
     setError(cause instanceof Error ? cause.message : String(cause));
   });
+  const shots = useCameraAiShot({
+    settings: engine.settings,
+    caption: aiNote?.text ?? null,
+    recording,
+    onError: (cause) => reportError("ai", cause),
+  });
   const dropModels = useStableCallback((modelIds: ReadonlyArray<string>) => {
     if (plan) setFailedModels((failed) => [...failed, ...modelIds]);
     else
@@ -294,10 +300,7 @@ function CameraScreenInner() {
   const onObservation = useStableCallback((observation: CameraAiObservation) => {
     const { source } = observation;
     if (source !== "fastvlm" && source !== "gemma4") {
-      // Several models answer more than once a second each; only the panels and the pill show it.
-      if (sheet !== "none" || aiSettings.showDebugStats) {
-        void nativeCamera?.getAiState().then(setVision, () => undefined);
-      }
+      void nativeCamera?.getAiState().then(setVision, () => undefined);
       if (observation.lowLight && chosen.effect === "none" && chosen.settings.autoNight) {
         setDark(true);
       }
@@ -318,6 +321,12 @@ function CameraScreenInner() {
     const request = { key };
     visionRequestRef.current = request;
     const wanted = Object.fromEntries(visionModels.map(({ id, backend }) => [id, backend]));
+    // One that is let go and comes back later starts from nothing.
+    setVision((current) => ({
+      ...current,
+      visionModels: current.visionModels.filter(({ id }) => id in wanted),
+      faces: "face" in wanted ? current.faces : 0,
+    }));
     void nativeCamera?.setAiVisionModels(wanted, maskModelId).then(
       (state) => {
         if (visionRequestRef.current !== request) return;
@@ -540,6 +549,14 @@ function CameraScreenInner() {
     if (aiReady) nativeCamera?.setAiLiveMode(engine.liveMode);
   }, [aiReady, engine.liveMode]);
 
+  const aiming = sheet === "ai" && labTab === "enhance" && !shots.shot;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frames on the native picture what the AI zoom would take
+  useEffect(() => {
+    if (!aiming) return;
+    nativeCamera?.setAiZoomFrame(AI_ZOOM);
+    return () => nativeCamera?.setAiZoomFrame(0);
+  }, [aiming]);
+
   // Coming back from the gallery may have deleted the take the gallery button shows, or a clip.
   useFocusEffect(
     useStableCallback(() => {
@@ -593,6 +610,8 @@ function CameraScreenInner() {
   };
   // A take is a video in the phone library. It is not filed under a project.
   const startRecording = async (groupId: string | null, clipIndex: number | null) => {
+    // A take starts with the live picture in view.
+    if (shots.shot) shots.close();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     // Notes only gather from a take's start, so a pipeline started during it needs them gathering.
     camera.setAiSidecarEnabled(true);
@@ -790,53 +809,11 @@ function CameraScreenInner() {
       })
       .catch((cause: unknown) => reportError("ai", cause));
   };
-  const stylizeShot = () => {
-    if (stylizing) return;
-    setStylizing(true);
-    void (async () => {
-      const still = await camera.captureAiStill();
-      if (nativeImageGen) {
-        const s = aiSettings;
-        const prompt =
-          s.sdPromptSource === "custom" && s.sdCustomPrompt.trim()
-            ? s.sdCustomPrompt.trim()
-            : aiNote?.text.trim() || "cinematic stylized photo, vibrant lighting";
-        const result = await nativeImageGen.generate(
-          prompt,
-          s.sdNegativePrompt,
-          s.sdSteps,
-          Date.now() % 999999,
-        );
-        const seconds = Math.round(result.wallMs / 1000);
-        ToastAndroid.show(gt`SD generated in ${{ seconds }}s`, ToastAndroid.SHORT);
-      } else {
-        ToastAndroid.show(
-          gt`Saved AI snapshot: ${{ width: still.width }}×${{ height: still.height }}`,
-          ToastAndroid.SHORT,
-        );
-      }
-    })()
-      .catch((cause: unknown) => reportError("ai", cause))
-      .finally(() => setStylizing(false));
-  };
-  const upscaleShot = () => {
-    if (upscaling) return;
-    setUpscaling(true);
-    void camera
-      .upscaleAiStill()
-      .then((result) => {
-        ToastAndroid.show(
-          gt`Upscaled snapshot: ${{ width: result.width }}×${{ height: result.height }}`,
-          ToastAndroid.SHORT,
-        );
-      })
-      .catch((cause: unknown) => reportError("ai", cause))
-      .finally(() => setUpscaling(false));
-  };
   const openSheet = (next: "settings" | "ai" | "canvas") => {
     if (sheet === "none") dock.setExpanded(false);
     setSheet(next);
     if (next === "settings") return;
+    if (next === "ai") shots.refreshPainter();
     void camera
       .getAiModels()
       .then(setAiModels)
@@ -913,9 +890,10 @@ function CameraScreenInner() {
     </CameraPill>
   );
 
+  const zoomed = Math.abs(zoom - 1) > 0.05;
   const badges = (
     <>
-      {Math.abs(zoom - 1) > 0.05 ? (
+      {zoomed ? (
         <OffAutoBadge
           text={formatZoom(zoom)}
           label={gt`Zoom ${{ zoom: formatZoom(zoom) }}. Tap to return to 1×`}
@@ -1024,18 +1002,39 @@ function CameraScreenInner() {
   );
 
   const rail = 128 + insets.right;
+  const aboveShutter = dockedBelow
+    ? dock.bottom + 12
+    : wide
+      ? Math.max(insets.bottom, docked ? dock.keyboard : 0) + 20
+      : insets.bottom + (zoomed || ev !== 0 || done ? 182 : 122);
+  // Beside a panel the picture is narrow, so the buttons get their own strip.
+  const picture = {
+    left: dockedLeft,
+    right: dockedLeft > 0 ? rail : 0,
+    bottom: docked ? dock.bottom : 0,
+  };
 
   return (
     <View className="flex-1 bg-black">
       <Preview
         style={{
           flex: 1,
-          marginLeft: dockedLeft,
-          // Beside a panel the picture is narrow, so the buttons get their own strip.
-          marginRight: dockedLeft > 0 ? rail : 0,
-          marginBottom: docked ? dock.bottom : 0,
+          marginLeft: picture.left,
+          marginRight: picture.right,
+          marginBottom: picture.bottom,
         }}
       />
+      {shots.shot ? (
+        <CameraAiShotView
+          shots={shots}
+          picture={picture}
+          buttons={{
+            left: Math.max(insets.left, dockedLeft),
+            right: wide ? rail : insets.right,
+            bottom: aboveShutter,
+          }}
+        />
+      ) : null}
 
       {hasClips || liveClip ? (
         <View
@@ -1139,6 +1138,16 @@ function CameraScreenInner() {
             ) : null}
           </View>
         )}
+        {shots.shot?.still || shots.shot?.result ? null : (
+          <CameraAiStatus
+            engine={engine}
+            vision={vision}
+            liveState={aiLiveState}
+            models={aiModels}
+            downloads={aiProgress}
+            details={aiSettings.showDebugStats}
+          />
+        )}
         {notice ? (
           <Animated.View entering={NOTICE_ENTERING} exiting={NOTICE_EXITING}>
             <Pressable
@@ -1197,35 +1206,12 @@ function CameraScreenInner() {
         </View>
       )}
 
-      {aiSettings.showDebugStats && !docked ? (
-        <View
-          pointerEvents="none"
-          className="absolute self-center rounded-full px-3 py-1"
-          style={{
-            top: insets.top + 96,
-            left: insets.left + 12,
-            backgroundColor: "rgba(0,0,0,0.58)",
-          }}
-        >
-          <AppText className="text-[10px] font-semibold text-white/90" style={TABULAR}>
-            {[
-              ...vision.visionModels.map(
-                ({ id, backend, latencyMs }) =>
-                  `${id} ${backend?.toUpperCase() ?? "…"} ${Math.round(latencyMs)}ms`,
-              ),
-              `L=${vision.luma.toFixed(2)}`,
-              `F=${vision.faces}`,
-            ].join(" · ")}
-          </AppText>
-        </View>
-      ) : null}
-
-      {bubble || (canAsk && !docked) ? (
+      {!shots.shot && (bubble || (canAsk && !docked)) ? (
         <View
           pointerEvents="box-none"
           className="absolute items-center gap-2 px-5"
           style={{
-            bottom: dockedBelow ? dock.bottom + 12 : insets.bottom + (wide ? 20 : 122),
+            bottom: aboveShutter,
             left: Math.max(insets.left, dockedLeft),
             right: wide ? rail : insets.right,
           }}
@@ -1332,9 +1318,7 @@ function CameraScreenInner() {
             progress={aiProgress}
             liveState={aiLiveState}
             onVoice={canHear ? toggleVoice : null}
-            canStylize={nativeImageGen !== null}
-            stylizing={stylizing}
-            upscaling={upscaling}
+            shots={shots}
             dock={dock}
             onUpdateSettings={updateAiSettings}
             onChoose={chooseAi}
@@ -1343,8 +1327,6 @@ function CameraScreenInner() {
             onDownloadModel={downloadAiModel}
             onDeleteModel={deleteAiModel}
             onDescribe={() => ask(0)}
-            onStylizeShot={stylizeShot}
-            onUpscaleShot={upscaleShot}
             onOpenCanvas={() => openSheet("canvas")}
             onClose={closeSheet}
           />

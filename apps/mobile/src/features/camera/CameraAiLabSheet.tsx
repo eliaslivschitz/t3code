@@ -37,6 +37,7 @@ import type {
   CameraAiModelProgress,
   CameraAiVisionModel,
 } from "./nativeCamera";
+import type { CameraAiShots } from "./useCameraAiShot";
 
 export type CameraAiTab = "filters" | "cutout" | "live" | "enhance" | "models" | "errors";
 
@@ -137,6 +138,18 @@ export function VisionStatus(props: {
   });
 }
 
+/** Names the processor that was asked for too when another one took the model. */
+export function processorLabel(
+  wanted: string,
+  backend: string,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const processor = backend.toUpperCase();
+  return backend === wanted
+    ? processor
+    : gt`${{ processor }}, not ${{ other: wanted.toUpperCase() }}`;
+}
+
 function formatModelSize(sizeMb: number): string {
   return sizeMb >= 1000 ? `${(sizeMb / 1024).toFixed(1)} GB` : `${sizeMb.toFixed(1)} MB`;
 }
@@ -172,9 +185,7 @@ export function CameraAiLabSheet(props: {
   readonly liveState: CameraAiLiveState | null;
   /** Starts listening, or stops it; null while nothing can hear. */
   readonly onVoice: (() => void) | null;
-  readonly canStylize: boolean;
-  readonly stylizing: boolean;
-  readonly upscaling: boolean;
+  readonly shots: CameraAiShots;
   readonly dock: CameraDock;
   readonly onUpdateSettings: (patch: Partial<CameraAiSettings>) => void;
   readonly onChoose: (patch: Partial<CameraAiChoice>) => void;
@@ -183,8 +194,6 @@ export function CameraAiLabSheet(props: {
   readonly onDownloadModel: (id: string) => void;
   readonly onDeleteModel: (id: string) => void;
   readonly onDescribe: () => void;
-  readonly onStylizeShot: () => void;
-  readonly onUpscaleShot: () => void;
   readonly onOpenCanvas: () => void;
   readonly onClose: () => void;
 }) {
@@ -583,8 +592,8 @@ function LiveTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
         onChange={(sidecarEnabled) => props.onUpdateSettings({ sidecarEnabled })}
       />
       <SheetToggle
-        label={gt`Show live telemetry pill`}
-        detail={gt`Displays the processor, latency, brightness and face count`}
+        label={gt`Show timings on the picture`}
+        detail={gt`Adds the time each model takes and the brightness to what the picture says is running`}
         value={settings.showDebugStats}
         onChange={(showDebugStats) => props.onUpdateSettings({ showDebugStats })}
       />
@@ -683,26 +692,43 @@ export function ReplyLengthChoice(props: {
 
 function PhotoTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
   const gt = useGT();
-  const { settings } = props;
+  const { settings, shots } = props;
+  const { painter } = shots;
+  const painterProgress =
+    painter !== null && typeof painter === "object" ? downloadProgress(painter, gt) : null;
   const upscaleMissing = props.missing.has("esrgan");
   const upscaleProgress = downloadProgress(props.progress.esrgan, gt);
   return (
     <SheetSection title={gt`Snapshot from the camera`}>
       <View className="flex-row gap-2">
         <ShotButton
-          label={props.canStylize ? gt`Stylize (SD)` : gt`Snapshot`}
-          busy={props.stylizing}
-          onPress={props.onStylizeShot}
-          icon={<AppSymbol name="wand.and.stars" size={16} tintColor="white" />}
-        />
-        <ShotButton
-          label={upscaleProgress ?? (upscaleMissing ? gt`Get ESRGAN` : gt`Upscale x4`)}
-          busy={props.upscaling || upscaleProgress !== null}
-          onPress={() => (upscaleMissing ? props.onDownloadModel("esrgan") : props.onUpscaleShot())}
+          label={upscaleProgress ?? (upscaleMissing ? gt`Get ESRGAN` : gt`AI zoom ×4`)}
+          busy={(shots.shot?.kind === "zoom" && !shots.shot.result) || upscaleProgress !== null}
+          disabled={shots.shot !== null || shots.painting}
+          onPress={() => (upscaleMissing ? props.onDownloadModel("esrgan") : shots.zoomIn())}
           icon={<AppSymbol name="arrow.up.left.and.arrow.down.right" size={15} tintColor="white" />}
         />
+        {painter !== null ? (
+          <ShotButton
+            label={
+              painterProgress ?? (painter === "missing" ? gt`Get SD (836 MB)` : gt`Paint (SD)`)
+            }
+            busy={shots.painting || painterProgress !== null}
+            disabled={
+              painter === "ready" &&
+              (shots.shot !== null || shots.words === null || shots.paintingWaits)
+            }
+            onPress={painter === "missing" ? shots.getPainter : shots.paint}
+            icon={<AppSymbol name="wand.and.stars" size={16} tintColor="white" />}
+          />
+        ) : null}
       </View>
-      {props.canStylize ? (
+      <AppText className="text-xs text-white/60">
+        {painter !== null
+          ? gt`The zoom redraws the framed middle of the picture four times larger. SD paints a new picture from words; it does not look at this one.`
+          : gt`The zoom redraws the framed middle of the picture four times larger.`}
+      </AppText>
+      {painter !== null ? (
         <>
           <SheetField label={gt`SD prompt source`}>
             <Segmented
@@ -720,6 +746,13 @@ function PhotoTab(props: TabProps & { readonly missing: ReadonlySet<string> }) {
               placeholder={gt`Prompt for SD generation`}
               onChange={(sdCustomPrompt) => props.onUpdateSettings({ sdCustomPrompt })}
             />
+          ) : null}
+          {shots.words === null || shots.paintingWaits ? (
+            <AppText className="text-xs text-amber-200">
+              {shots.paintingWaits
+                ? gt`SD can paint when the recording ends.`
+                : gt`SD understands only English words.`}
+            </AppText>
           ) : null}
           <SheetField label={gt`SD steps`}>
             <Segmented
@@ -742,16 +775,18 @@ function ShotButton(props: {
   readonly label: string;
   readonly icon: ReactNode;
   readonly busy: boolean;
+  readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
+  const disabled = props.busy || props.disabled;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ busy: props.busy, disabled: props.busy }}
-      disabled={props.busy}
+      accessibilityState={{ busy: props.busy, disabled }}
+      disabled={disabled}
       onPress={props.onPress}
       className="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-white/15 active:opacity-80"
-      style={{ opacity: props.busy ? 0.6 : 1 }}
+      style={{ opacity: disabled ? 0.6 : 1 }}
     >
       {props.busy ? <ActivityIndicator color="white" size="small" /> : props.icon}
       <AppText className="text-sm font-semibold text-white">{props.label}</AppText>

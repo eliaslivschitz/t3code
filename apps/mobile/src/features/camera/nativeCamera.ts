@@ -217,6 +217,12 @@ export interface CameraAiState {
   readonly latestText: string;
 }
 
+interface CameraAiStill {
+  readonly uri: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 interface T3CameraModule {
   /** True only on the Galaxy Z Fold 8 (Android 16); everywhere else the camera is hidden. */
   readonly supported?: boolean;
@@ -278,8 +284,16 @@ interface T3CameraModule {
   stopAiLiveListening(): void;
   setAiSidecarEnabled(enabled: boolean): void;
   askAiLive(prompt: string | null, audioSeconds: number): void;
-  captureAiStill(): Promise<{ uri: string; width: number; height: number }>;
-  upscaleAiStill(): Promise<{ uri: string; width: number; height: number }>;
+  /** Frames on the viewfinder what `captureAiStill` takes with this zoom; 0 for no frame. */
+  setAiZoomFrame(zoom: number): void;
+  /** The picture as it is now, effect included; a `zoom` above 1 takes only the middle of it. */
+  captureAiStill(zoom: number): Promise<CameraAiStill>;
+  /** Redraws a still four times larger, and tells how far it is through `onAiStillProgress`. */
+  upscaleAiStill(
+    uri: string,
+    processor: "npu" | "gpu" | "cpu",
+  ): Promise<CameraAiStill & { backend: "npu" | "gpu" | "cpu" | null; tookMs: number }>;
+  stopAiUpscale(): void;
   getTakeAiSidecar(takeId: string): Promise<string | null>;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
@@ -305,6 +319,10 @@ interface T3CameraModule {
   addListener(
     event: "onAiObservation",
     listener: (observation: CameraAiObservation) => void,
+  ): EventSubscription;
+  addListener(
+    event: "onAiStillProgress",
+    listener: (progress: { readonly done: number; readonly total: number }) => void,
   ): EventSubscription;
 }
 

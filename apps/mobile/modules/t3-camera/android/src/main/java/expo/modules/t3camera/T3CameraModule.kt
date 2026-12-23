@@ -54,6 +54,7 @@ class T3CameraModule : Module() {
       "onAiModelProgress",
       "onAiLiveState",
       "onAiObservation",
+      "onAiStillProgress",
     )
 
     OnCreate {
@@ -304,12 +305,20 @@ class T3CameraModule : Module() {
       engine().askAiLive(prompt, audioSeconds)
     }
 
-    AsyncFunction("captureAiStill").Coroutine { ->
-      withContext(Dispatchers.IO) { engine().captureAiStill() }
+    Function("setAiZoomFrame") { zoom: Double ->
+      engine().setAiZoomFrame(zoom.toFloat())
     }
 
-    AsyncFunction("upscaleAiStill").Coroutine { ->
-      withContext(Dispatchers.IO) { engine().upscaleAiStill() }
+    AsyncFunction("captureAiStill").Coroutine { zoom: Double ->
+      withContext(Dispatchers.IO) { engine().captureAiStill(zoom.toFloat()) }
+    }
+
+    AsyncFunction("upscaleAiStill").Coroutine { uri: String, processor: String ->
+      withContext(Dispatchers.IO) { engine().upscaleAiStill(uri, CameraAiProcessor.fromWire(processor)) }
+    }
+
+    Function("stopAiUpscale") {
+      engine().stopAiUpscale()
     }
 
     AsyncFunction("getTakeAiSidecar").Coroutine { takeId: String ->

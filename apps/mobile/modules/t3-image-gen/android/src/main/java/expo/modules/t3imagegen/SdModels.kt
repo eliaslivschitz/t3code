@@ -21,6 +21,7 @@ object SdModels {
 
     private const val CONNECT_MS = 60_000
     private const val READ_MS = 600_000
+    private const val PROGRESS_STEP_BYTES = 4_000_000L
 
     fun sd21Dir(context: Context): File = File(context.filesDir, "sd-models/sd21").apply { mkdirs() }
 
@@ -141,12 +142,16 @@ object SdModels {
                     FileOutputStream(tmp).use { out ->
                         val buf = ByteArray(64 * 1024)
                         var done = 0L
+                        var told = 0L
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
                             done += n
-                            onProgress(done, total, phase)
+                            if (done - told >= PROGRESS_STEP_BYTES) {
+                                told = done
+                                onProgress(done, total, phase)
+                            }
                         }
                     }
                 }

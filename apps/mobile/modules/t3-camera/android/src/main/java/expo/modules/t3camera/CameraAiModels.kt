@@ -67,7 +67,7 @@ object CameraAiModels {
       name = "Real-ESRGAN x4v3",
       category = "Enhancement",
       kind = CameraAiModelKind.VISION_TFLITE,
-      backend = "CPU",
+      backend = "NPU / GPU / CPU",
       sizeMb = 0.8,
       url = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.70.0/real_esrgan_general_x4v3-tflite-w8a8.zip",
       fileExtension = "tflite",
@@ -227,8 +227,10 @@ object CameraAiModels {
         unzip(target, dir)
         target.delete()
       }
-      return primaryFile(context, id)
+      val file = primaryFile(context, id)
         ?: error("Downloaded ${spec.name}, but no .${spec.fileExtension} file was found.")
+      onProgress(id, file.length(), file.length(), "done")
+      return file
     } finally {
       downloading.remove(id)
     }
@@ -282,7 +284,6 @@ object CameraAiModels {
         }
         if (dest.exists()) dest.delete()
         check(tmp.renameTo(dest)) { "Could not move downloaded file into place." }
-        onProgress(modelId, done, total, "done")
         return
       } catch (error: Throwable) {
         tmp.delete()

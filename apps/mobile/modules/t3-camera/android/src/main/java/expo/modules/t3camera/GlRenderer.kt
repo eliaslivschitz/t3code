@@ -20,9 +20,12 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sqrt
 
 enum class CameraAiEffect(val wire: String, val id: Int) {
   NONE("none", 0),
@@ -44,6 +47,9 @@ enum class CameraAiEffect(val wire: String, val id: Int) {
       entries.firstOrNull { it.wire == value } ?: NONE
   }
 }
+
+/** A face in the upright, unmirrored picture: its middle and its size, all as a share of the picture. */
+class FaceBox(val x: Float, val y: Float, val width: Float, val height: Float, val seenAtMs: Long)
 
 /**
  * Camera frames land in one OES texture and are drawn to the preview and, while recording,
@@ -67,8 +73,15 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   @Volatile private var hasMask = false
   @Volatile private var pendingMask: PendingMask? = null
 
+  /** Frames the middle that a still with this zoom would take; 0 for no frame. */
+  @Volatile var zoomFrame = 0f
+  @Volatile private var faces: List<FaceBox> = emptyList()
+  /** The frames on the viewfinder, on their way to [faces]. */
+  private var faceFrames: List<FaceBox> = emptyList()
+
   private var uPosLoc = -1
   private var uTexLoc = -1
+  private var uMaskLoc = -1
   private var uEffectLoc = -1
   private var uStrengthLoc = -1
   private var uHasMaskLoc = -1
@@ -97,12 +110,14 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   @Volatile var blurRadius: Float = 0.65f
   @Volatile var invertMask: Boolean = false
 
-  private class PendingMask(val data: ByteArray, val width: Int, val height: Int)
+  private class PendingMask(val data: ByteArray, val width: Int, val height: Int, val rotationDegrees: Int)
+  /** How the viewfinder was turned when the model saw the picture its mask belongs to. */
+  private var maskRotationDegrees = 0
   private class FrameTapSpec(
     val width: Int,
     val height: Int,
     val intervalMs: Long,
-    val listener: (rgba: ByteArray, width: Int, height: Int, timestampNs: Long) -> Unit,
+    val listener: (rgba: ByteArray, width: Int, height: Int, rotationDegrees: Int) -> Unit,
   )
 
   private lateinit var surfaceTexture: SurfaceTexture
@@ -122,6 +137,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   /** Texture coordinates arrive upright for the device's natural orientation. */
   @Volatile var contentWidth = 1920
   @Volatile var contentHeight = 1080
+  private var bufferWidth = 1920
+  private var bufferHeight = 1080
   @Volatile var displayRotationDegrees = 0
   /** Left-right flip of the viewfinder. Applied in screen space, not sensor space. */
   @Volatile var mirrorPreview = false
@@ -176,6 +193,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     program = buildProgram()
     uPosLoc = GLES20.glGetUniformLocation(program, "uPos")
     uTexLoc = GLES20.glGetUniformLocation(program, "uTex")
+    uMaskLoc = GLES20.glGetUniformLocation(program, "uMask")
     uEffectLoc = GLES20.glGetUniformLocation(program, "uEffect")
     uStrengthLoc = GLES20.glGetUniformLocation(program, "uStrength")
     uHasMaskLoc = GLES20.glGetUniformLocation(program, "uHasMask")
@@ -215,9 +233,9 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   }
 
   /** Publishes a normalized 0..255 single-channel mask (top-down row order) from the AI worker thread. */
-  fun uploadMask(data: ByteArray, width: Int, height: Int) {
+  fun uploadMask(data: ByteArray, width: Int, height: Int, rotationDegrees: Int) {
     if (width <= 0 || height <= 0 || data.size < width * height) return
-    pendingMask = PendingMask(data, width, height)
+    pendingMask = PendingMask(data, width, height, rotationDegrees)
   }
 
   fun clearMask() {
@@ -225,12 +243,17 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     hasMask = false
   }
 
+  /** Frames these faces on the viewfinder, and only there: the recording stays clean. */
+  fun showFaces(found: List<FaceBox>) {
+    faces = found
+  }
+
   /** Registers an async downscaled upright RGBA frame tap; null disables readbacks with zero overhead. */
   fun setFrameTap(
     width: Int,
     height: Int,
     intervalMs: Long,
-    listener: ((rgba: ByteArray, width: Int, height: Int, timestampNs: Long) -> Unit)?,
+    listener: ((rgba: ByteArray, width: Int, height: Int, rotationDegrees: Int) -> Unit)?,
   ) {
     tapSpec = if (listener == null || width <= 0 || height <= 0) {
       null
@@ -239,17 +262,20 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     }
   }
 
-  /** Captures an upright RGBA Bitmap from the live camera texture without interrupting recording. */
-  fun captureStill(maxSide: Int = 1024): Bitmap? {
+  /**
+   * Captures an upright RGBA Bitmap from the live camera texture without interrupting recording.
+   * A [zoom] above 1 takes only the middle of the picture, with all the pixels the camera gave there.
+   */
+  fun captureStill(maxSide: Int = 1024, zoom: Float = 1f): Bitmap? {
     var bitmap: Bitmap? = null
     runBlocking {
       val rotated = Math.floorMod(displayRotationDegrees, 180) == 90
-      val srcW = if (rotated) contentHeight else contentWidth
-      val srcH = if (rotated) contentWidth else contentHeight
-      val scale = maxSide.toFloat() / max(srcW, srcH).coerceAtLeast(1)
+      val srcW = (if (rotated) contentHeight else contentWidth) / zoom
+      val srcH = (if (rotated) contentWidth else contentHeight) / zoom
+      val scale = (maxSide / max(srcW, srcH).coerceAtLeast(1f)).coerceAtMost(1f)
       val outW = (srcW * scale).roundToInt().coerceAtLeast(1)
       val outH = (srcH * scale).roundToInt().coerceAtLeast(1)
-      val bytes = readUprightRgba(outW, outH, applyCurrentEffect = true)
+      val bytes = readUprightRgba(outW, outH, applyCurrentEffect = true, zoom)
       val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
       bmp.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
       bitmap = bmp
@@ -260,6 +286,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   fun setInputSize(width: Int, height: Int, sensorOrientation: Int) {
     runBlocking {
       surfaceTexture.setDefaultBufferSize(width, height)
+      bufferWidth = width
+      bufferHeight = height
       val swapped = sensorOrientation % 180 == 90
       contentWidth = if (swapped) height else width
       contentHeight = if (swapped) width else height
@@ -383,6 +411,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         buffer,
       )
     }
+    maskRotationDegrees = mask.rotationDegrees
     hasMask = true
   }
 
@@ -404,6 +433,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         false,
         effect,
       )
+      drawFrames(target.width * sx, target.height * sy, target.width / 2f, target.height / 2f)
       EGL14.eglSwapBuffers(display, target.egl)
     }
     encoder?.takeUnless { encoderPaused }?.let { target ->
@@ -422,17 +452,75 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       EGL14.eglSwapBuffers(display, target.egl)
     }
     EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
-    maybeTapFrame(timestampNs)
+    maybeTapFrame()
     onFrame(timestampNs)
   }
 
-  private fun maybeTapFrame(timestampNs: Long) {
+  /** The model looks a few times a second and misses a face now and then; the frames glide and wait. */
+  private fun followFaces() {
+    if (faces.isEmpty() && faceFrames.isEmpty()) return
+    val now = SystemClock.elapsedRealtime()
+    val before = faceFrames.toMutableList()
+    val found = faces.filter { now - it.seenAtMs < 1_000 }.map { face ->
+      val last = before.filter { abs(it.x - face.x) < face.width && abs(it.y - face.y) < face.height }
+        .minByOrNull { abs(it.x - face.x) + abs(it.y - face.y) }
+        ?: return@map face
+      before.remove(last)
+      FaceBox(
+        x = last.x + (face.x - last.x) * 0.35f,
+        y = last.y + (face.y - last.y) * 0.35f,
+        width = last.width + (face.width - last.width) * 0.35f,
+        height = last.height + (face.height - last.height) * 0.35f,
+        seenAtMs = face.seenAtMs,
+      )
+    }
+    faceFrames = found + before.filter { now - it.seenAtMs < FACE_WAIT_MS }
+  }
+
+  /** On a picture of [width] by [height] around [middleX] and [middleY], in pixels from the bottom left. */
+  private fun drawFrames(width: Float, height: Float, middleX: Float, middleY: Float) {
+    followFaces()
+    val zoom = zoomFrame
+    if (faceFrames.isEmpty() && zoom < 1f) return
+    val line = max(2, (min(width, height) * 0.005f).roundToInt())
+    GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+    for (face in faceFrames) {
+      // The model sees a squeezed picture and answers with squares, so only the area is right.
+      val side = sqrt(width * face.width * height * face.height)
+      val x = if (mirrorPreview) 0.5f - face.x else face.x - 0.5f
+      drawCorners(middleX + width * x, middleY + height * (0.5f - face.y), side, side, line)
+    }
+    if (zoom >= 1f) drawCorners(middleX, middleY, width / zoom, height / zoom, line)
+    GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+  }
+
+  private fun drawCorners(middleX: Float, middleY: Float, width: Float, height: Float, line: Int) {
+    val left = (middleX - width / 2).roundToInt()
+    val right = (middleX + width / 2).roundToInt()
+    val bottom = (middleY - height / 2).roundToInt()
+    val top = (middleY + height / 2).roundToInt()
+    val arm = (min(width, height) / 4).roundToInt()
+    // White on a thin dark edge shows on any picture.
+    for ((edge, shade) in listOf(1 to 0f, 0 to 1f)) {
+      GLES20.glClearColor(shade, shade, shade, 1f)
+      for (x in listOf(left, right - arm)) for (y in listOf(bottom, top - line)) clearRect(x, y, arm, line, edge)
+      for (x in listOf(left, right - line)) for (y in listOf(bottom, top - arm)) clearRect(x, y, line, arm, edge)
+    }
+  }
+
+  private fun clearRect(x: Int, y: Int, width: Int, height: Int, edge: Int) {
+    GLES20.glScissor(x - edge, y - edge, width + 2 * edge, height + 2 * edge)
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+  }
+
+  private fun maybeTapFrame() {
     val spec = tapSpec ?: return
     val now = SystemClock.elapsedRealtime()
     if (now - lastTapMs < spec.intervalMs) return
     lastTapMs = now
+    val rotation = displayRotationDegrees
     val rgba = readUprightRgba(spec.width, spec.height, applyCurrentEffect = false)
-    spec.listener(rgba, spec.width, spec.height, timestampNs)
+    spec.listener(rgba, spec.width, spec.height, rotation)
   }
 
   private fun ensureTapFbo(width: Int, height: Int) {
@@ -472,15 +560,20 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     tapBuffer = null
   }
 
-  private fun readUprightRgba(width: Int, height: Int, applyCurrentEffect: Boolean): ByteArray {
+  private fun readUprightRgba(
+    width: Int,
+    height: Int,
+    applyCurrentEffect: Boolean,
+    zoom: Float = 1f,
+  ): ByteArray {
     ensureTapFbo(width, height)
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tapFbo)
     // Flip vertically so glReadPixels (bottom-up) yields top-down RGBA row order for Bitmaps/models.
     draw(
       width,
       height,
-      1f,
-      1f,
+      zoom,
+      zoom,
       -displayRotationDegrees,
       mirrorPreview && applyCurrentEffect,
       true,
@@ -537,20 +630,19 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       Matrix.setIdentityM(it, 0)
       Matrix.scaleM(it, 0, if (mirrorX) -sx else sx, if (mirrorY) -sy else sy, 1f)
     }
-    val rotate = FloatArray(16).also {
-      Matrix.setIdentityM(it, 0)
-      Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
-      Matrix.rotateM(it, 0, rotationDegrees.toFloat(), 0f, 0f, 1f)
-      Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
-    }
     val texMatrix = FloatArray(16)
-    Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotate, 0)
+    Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotationAroundMiddle(rotationDegrees), 0)
     GLES20.glUniformMatrix4fv(uPosLoc, 1, false, position, 0)
     GLES20.glUniformMatrix4fv(uTexLoc, 1, false, texMatrix, 0)
+    // The models saw the picture as the viewfinder has it, and the encoder's lies on its side.
+    val maskMatrix = rotationAroundMiddle(rotationDegrees + maskRotationDegrees)
+    GLES20.glUniformMatrix4fv(uMaskLoc, 1, false, maskMatrix, 0)
     GLES20.glUniform1i(uEffectLoc, activeEffect.id)
     GLES20.glUniform1f(uStrengthLoc, effectStrength.coerceIn(0f, 1f))
     GLES20.glUniform1i(uHasMaskLoc, if (hasMask) 1 else 0)
-    GLES20.glUniform2f(uTexelLoc, 1f / width.coerceAtLeast(1), 1f / height.coerceAtLeast(1))
+    // Measured on the picture, not on the target: a blur is as wide in the file as in the viewfinder.
+    val texel = min(bufferWidth, bufferHeight) / 1080f
+    GLES20.glUniform2f(uTexelLoc, texel / bufferWidth, texel / bufferHeight)
     GLES20.glUniform1f(uNightDenoiseLoc, nightDenoise.coerceIn(0f, 1f))
     GLES20.glUniform1f(uMaskFeatherLoc, maskFeather.coerceIn(0f, 1f))
     GLES20.glUniform1f(uBlurRadiusLoc, blurRadius.coerceIn(0f, 1f))
@@ -566,6 +658,13 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
     GLES20.glUniform1i(sMaskLoc, 1)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+  }
+
+  private fun rotationAroundMiddle(degrees: Int) = FloatArray(16).also {
+    Matrix.setIdentityM(it, 0)
+    Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
+    Matrix.rotateM(it, 0, degrees.toFloat(), 0f, 0f, 1f)
+    Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
   }
 
   private fun createTarget(surface: Surface, width: Int, height: Int): Target {
@@ -605,6 +704,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       """
       uniform mat4 uPos;
       uniform mat4 uTex;
+      uniform mat4 uMask;
       attribute vec4 aPos;
       attribute vec4 aTex;
       varying vec2 vTex;
@@ -612,7 +712,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       void main() {
         gl_Position = uPos * aPos;
         vTex = (uTex * aTex).xy;
-        vMask = vec2(aTex.x, 1.0 - aTex.y);
+        vec2 upright = (uMask * aTex).xy;
+        vMask = vec2(upright.x, 1.0 - upright.y);
       }
       """.trimIndent(),
     )
@@ -800,6 +901,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
 
   private companion object {
     const val EGL_RECORDABLE_ANDROID = 0x3142
+    const val FACE_WAIT_MS = 350L
 
     fun floatBuffer(values: FloatArray): FloatBuffer =
       ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {

@@ -90,6 +90,7 @@ object CameraEngine {
   private var aiVisionProblems: Map<String, String> = emptyMap()
   @Volatile private var aiVisionRequest: AiVisionRequest? = null
   private val aiVisionLock = Any()
+  private val aiUpscaler = java.util.concurrent.atomic.AtomicReference<CameraAiVision?>()
   private var aiLive: CameraAiLive? = null
   private var aiSidecar: CameraAiSidecarStore? = null
   @Volatile private var aiEffect: CameraAiEffect = CameraAiEffect.NONE
@@ -98,6 +99,7 @@ object CameraEngine {
   @Volatile private var aiMaskFeather: Float = 0.5f
   @Volatile private var aiBlurRadius: Float = 0.65f
   @Volatile private var aiInvertMask: Boolean = false
+  @Volatile private var aiZoomFrame: Float = 0f
   @Volatile private var aiVisionIntervalMs: Long = 100L
   @Volatile private var aiAutoNight: Boolean = false
   @Volatile private var aiSidecarEnabled: Boolean = true
@@ -159,6 +161,7 @@ object CameraEngine {
       created.maskFeather = aiMaskFeather
       created.blurRadius = aiBlurRadius
       created.invertMask = aiInvertMask
+      created.zoomFrame = aiZoomFrame
       syncFrameTap(created)
       previewTarget?.let { target ->
         created.displayRotationDegrees = target.rotation
@@ -197,7 +200,7 @@ object CameraEngine {
       width = visions.maxOf { it.inputWidth }.coerceIn(128, 384),
       height = visions.maxOf { it.inputHeight }.coerceIn(128, 384),
       intervalMs = aiVisionIntervalMs.coerceIn(50L, 500L),
-    ) { rgba, w, h, _ -> visions.forEach { it.submitFrame(rgba, w, h) } }
+    ) { rgba, w, h, rotation -> visions.forEach { it.submitFrame(rgba, w, h, rotation) } }
   }
 
   fun setAiEffect(wire: String, strength: Float): Map<String, Any?> {
@@ -243,6 +246,7 @@ object CameraEngine {
       aiVisions = aiVisions.closeUnless { it.modelId in request.wanted }
       aiVisionStarts = aiVisionStarts.closeUnless { it.wanted == request.wanted[it.modelId] }
       if (request.maskModelId !in aiVisions) renderer?.clearMask()
+      if ("face" !in aiVisions) renderer?.showFaces(emptyList())
       syncFrameTap()
     }
   }
@@ -289,13 +293,16 @@ object CameraEngine {
       context = context,
       modelId = modelId,
       wanted = processor,
-      onMask = { data, w, h ->
+      onMask = { data, w, h, rotation ->
         // The last mask of a model that was let go must not land after the picture was cleared.
         synchronized(aiVisionLock) {
           if (modelId == aiVisionRequest?.maskModelId && aiVisions[modelId] === vision) {
-            renderer?.uploadMask(data, w, h)
+            renderer?.uploadMask(data, w, h, rotation)
           }
         }
+      },
+      onFaces = { found ->
+        synchronized(aiVisionLock) { if (aiVisions[modelId] === vision) renderer?.showFaces(found) }
       },
       onObservation = { obs -> handleAiObservation(obs) },
     )
@@ -388,43 +395,69 @@ object CameraEngine {
     ensureAiLive().ask(prompt, safeAudio)
   }
 
-  fun captureAiStill(): Map<String, Any?> {
-    val bitmap = renderer?.captureStill(1024) ?: error("Camera preview is not ready.")
-    val dir = java.io.File(context.cacheDir, "camera-ai/stills").apply { mkdirs() }
-    val file = java.io.File(dir, "still-${System.currentTimeMillis()}.jpg")
-    java.io.FileOutputStream(file).use { out ->
-      bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
-    }
-    val w = bitmap.width
-    val h = bitmap.height
-    bitmap.recycle()
-    return mapOf(
-      "uri" to android.net.Uri.fromFile(file).toString(),
-      "width" to w,
-      "height" to h,
-    )
+  /** Shows on the viewfinder what [captureAiStill] would take with this [zoom]; 0 takes it away. */
+  fun setAiZoomFrame(zoom: Float) {
+    aiZoomFrame = zoom
+    renderer?.zoomFrame = zoom
   }
 
-  fun upscaleAiStill(): Map<String, Any?> {
-    val raw = renderer?.captureStill(512) ?: error("Camera preview is not ready.")
-    val upscaled = try {
-      CameraAiVision.upscaleStill(context, raw)
+  /** A [zoom] above 1 takes only the middle of the picture. */
+  fun captureAiStill(zoom: Float): Map<String, Any?> {
+    val bitmap = renderer?.captureStill(1024, zoom) ?: error("Camera preview is not ready.")
+    stopAiUpscale()
+    // The newest one may still be on its way to the gallery.
+    aiStillFiles.listFiles().orEmpty().sortedBy { it.lastModified() }.dropLast(1).forEach { it.delete() }
+    // The upscaler would redraw what a JPEG leaves out.
+    return saveAiStill(bitmap, "still", android.graphics.Bitmap.CompressFormat.PNG)
+  }
+
+  /** Enlarges a captured still on [processor], or on another one when that does not take the model. */
+  fun upscaleAiStill(uri: String, processor: CameraAiProcessor): Map<String, Any?> {
+    val still = android.graphics.BitmapFactory.decodeFile(android.net.Uri.parse(uri).path)
+      ?: error("The still is gone.")
+    val startedMs = SystemClock.elapsedRealtime()
+    val upscaler = CameraAiVision(context, "esrgan", processor)
+    aiUpscaler.getAndSet(upscaler)?.close()
+    var toldMs = 0L
+    try {
+      val enlarged = upscaler.upscale(still) { done, total ->
+        val now = SystemClock.elapsedRealtime()
+        // A stopped one still ends the tile it is at, when the next one may already run.
+        if (now - toldMs >= 100 && aiUpscaler.get() === upscaler) {
+          toldMs = now
+          emit("onAiStillProgress", mapOf("done" to done, "total" to total))
+        }
+      }
+      val tookMs = SystemClock.elapsedRealtime() - startedMs
+      return saveAiStill(enlarged, "x4", android.graphics.Bitmap.CompressFormat.JPEG) +
+        mapOf("backend" to upscaler.processor?.wire, "tookMs" to tookMs.toDouble())
     } finally {
-      raw.recycle()
+      still.recycle()
+      aiUpscaler.compareAndSet(upscaler, null)
+      upscaler.close()
     }
-    val dir = java.io.File(context.cacheDir, "camera-ai/upscaled").apply { mkdirs() }
-    val file = java.io.File(dir, "esrgan-${System.currentTimeMillis()}.png")
-    java.io.FileOutputStream(file).use { out ->
-      upscaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-    }
-    val w = upscaled.width
-    val h = upscaled.height
-    upscaled.recycle()
-    return mapOf(
+  }
+
+  fun stopAiUpscale() {
+    aiUpscaler.getAndSet(null)?.close()
+  }
+
+  private val aiStillFiles get() = java.io.File(context.cacheDir, "camera-ai/stills")
+
+  private fun saveAiStill(
+    bitmap: android.graphics.Bitmap,
+    name: String,
+    format: android.graphics.Bitmap.CompressFormat,
+  ): Map<String, Any?> {
+    val file = java.io.File(aiStillFiles.apply { mkdirs() }, "$name-${System.currentTimeMillis()}.${format.name.lowercase()}")
+    java.io.FileOutputStream(file).use { out -> bitmap.compress(format, 97, out) }
+    val still = mapOf(
       "uri" to android.net.Uri.fromFile(file).toString(),
-      "width" to w,
-      "height" to h,
+      "width" to bitmap.width,
+      "height" to bitmap.height,
     )
+    bitmap.recycle()
+    return still
   }
 
   fun readTakeAiSidecar(takeId: String): String? = aiSidecar?.read(takeId)
@@ -950,6 +983,7 @@ object CameraEngine {
       aiVisions = aiVisions.closeUnless { false }
       aiVisionStarts = aiVisionStarts.closeUnless { false }
     }
+    stopAiUpscale()
     aiLive?.close()
     aiLive = null
     releaseRenderer()

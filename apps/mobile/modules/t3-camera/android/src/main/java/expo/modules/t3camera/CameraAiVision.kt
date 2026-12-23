@@ -3,6 +3,7 @@ package expo.modules.t3camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
 import com.google.ai.edge.litert.Accelerator
@@ -13,6 +14,7 @@ import java.io.Closeable
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -22,6 +24,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.Tensor
@@ -30,6 +33,9 @@ private const val TAG = "CameraAiVision"
 
 /** The first start on the NPU compiles the model on the phone: 11 s for Depth Anything on an S24. */
 private const val LOAD_LIMIT_SECONDS = 90L
+
+/** What the tiles of an enlarged picture share with their neighbours, so their seams do not show. */
+private const val TILE_OVERLAP = 8
 
 /** Sigmoid of 0.65 probability. */
 private const val FACE_LOGIT = 0.62f
@@ -45,13 +51,17 @@ enum class CameraAiProcessor(val wire: String, val accelerator: Accelerator) {
   }
 }
 
-/** Runs one vision model (MediaPipe Selfie or Face, Depth Anything V2 or V3) off the GL thread. */
+/**
+ * Runs one vision model off the GL thread: MediaPipe Selfie or Face or Depth Anything on the frames
+ * it is given, or Real-ESRGAN on a still.
+ */
 class CameraAiVision(
   private val context: Context,
   val modelId: String,
   val wanted: CameraAiProcessor,
-  private val onMask: (data: ByteArray, width: Int, height: Int) -> Unit,
-  private val onObservation: (Map<String, Any?>) -> Unit,
+  private val onMask: (data: ByteArray, width: Int, height: Int, rotation: Int) -> Unit = { _, _, _, _ -> },
+  private val onFaces: (List<FaceBox>) -> Unit = {},
+  private val onObservation: (Map<String, Any?>) -> Unit = {},
 ) : Closeable {
   /** One input or output, with the numbers that turn its bytes into values. */
   private class Port(tensor: Tensor) {
@@ -169,8 +179,11 @@ class CameraAiVision(
     }
   }
 
-  /** Takes an upright top-down RGBA frame, or drops it while the last one is still being looked at. */
-  fun submitFrame(rgba: ByteArray, width: Int, height: Int) {
+  /**
+   * Takes an upright top-down RGBA frame, or drops it while the last one is still being looked at.
+   * The [rotation] it was drawn with goes back out with its mask.
+   */
+  fun submitFrame(rgba: ByteArray, width: Int, height: Int, rotation: Int) {
     if (processor == null || closed.get() || !busy.compareAndSet(false, true)) return
     val task = Runnable {
       try {
@@ -180,15 +193,17 @@ class CameraAiVision(
         latencyMs = SystemClock.elapsedRealtime() - startMs
         when (modelId) {
           "face" -> {
-            faces = countFaces()
+            val found = findFaces()
+            faces = found.size
+            onFaces(found)
             observe("faces=$faces")
           }
           "selfie" -> {
-            emitMask(isDepth = false)
+            emitMask(isDepth = false, rotation)
             observe("person")
           }
           else -> {
-            emitMask(isDepth = true)
+            emitMask(isDepth = true, rotation)
             observe("depth")
           }
         }
@@ -236,7 +251,7 @@ class CameraAiVision(
     }
   }
 
-  private fun emitMask(isDepth: Boolean) {
+  private fun emitMask(isDepth: Boolean, rotation: Int) {
     val output = outputs[0]
     val height = output.shape[1]
     val width = output.shape[2]
@@ -269,37 +284,95 @@ class CameraAiVision(
         out[i] = (person * 255f).toInt().coerceIn(0, 255).toByte()
       }
     }
-    onMask(out, width, height)
+    onMask(out, width, height, rotation)
   }
-
-  private class Face(val score: Float, val x: Float, val y: Float, val size: Float)
 
   /**
    * BlazeFace answers for two anchors in each cell of a 16x16 grid, then for six in each cell of an
    * 8x8 grid. One face lights up several of them, so only the best of those that overlap counts.
    */
-  private fun countFaces(): Int {
-    val found = mutableListOf<Face>()
+  private fun findFaces(): List<FaceBox> {
+    val now = SystemClock.elapsedRealtime()
+    val found = mutableListOf<Pair<Float, FaceBox>>()
     for ((boxes, scores, grid) in listOf(Triple(outputs[0], outputs[2], 16), Triple(outputs[1], outputs[3], 8))) {
       val anchors = scores.count / (grid * grid)
       for (i in 0 until scores.count) {
         val score = scores.value(i)
         if (score < FACE_LOGIT) continue
         val cell = i / anchors
-        found += Face(
-          score,
+        // Also passes over what is not a number.
+        if (!(boxes.value(i * 16 + 2) > 0f && boxes.value(i * 16 + 3) > 0f)) continue
+        found += score to FaceBox(
           x = (cell % grid + 0.5f) / grid + boxes.value(i * 16) / inputWidth,
           y = (cell / grid + 0.5f) / grid + boxes.value(i * 16 + 1) / inputHeight,
-          size = boxes.value(i * 16 + 2) / inputWidth,
+          width = boxes.value(i * 16 + 2) / inputWidth,
+          height = boxes.value(i * 16 + 3) / inputHeight,
+          seenAtMs = now,
         )
       }
     }
-    val kept = mutableListOf<Face>()
-    for (face in found.sortedByDescending { it.score }) {
-      if (kept.none { abs(it.x - face.x) < it.size / 2 && abs(it.y - face.y) < it.size / 2 }) kept += face
+    val kept = mutableListOf<FaceBox>()
+    for ((_, face) in found.sortedByDescending { it.first }) {
+      if (kept.none { abs(it.x - face.x) < it.width / 2 && abs(it.y - face.y) < it.width / 2 }) kept += face
     }
-    return kept.size
+    return kept
   }
+
+  /** Enlarges a still with an upscaling model, tile by tile. [close] ends it. */
+  fun upscale(source: Bitmap, onTile: (done: Int, total: Int) -> Unit): Bitmap {
+    load()
+    try {
+      return executor.submit(Callable { upscaleTiles(source, onTile) }).get()
+    } catch (error: ExecutionException) {
+      throw error.cause ?: error
+    }
+  }
+
+  private fun upscaleTiles(source: Bitmap, onTile: (done: Int, total: Int) -> Unit): Bitmap {
+    val output = outputs[0]
+    val scale = output.shape[1] / inputHeight
+    check(source.width >= inputWidth && source.height >= inputHeight) { "The picture is too small to enlarge." }
+    val cores = (0 until source.height step inputHeight - 2 * TILE_OVERLAP).flatMap { top ->
+      (0 until source.width step inputWidth - 2 * TILE_OVERLAP).map { left ->
+        Rect(
+          left,
+          top,
+          min(left + inputWidth - 2 * TILE_OVERLAP, source.width),
+          min(top + inputHeight - 2 * TILE_OVERLAP, source.height),
+        )
+      }
+    }
+    val result = Bitmap.createBitmap(source.width * scale, source.height * scale, Bitmap.Config.ARGB_8888)
+    val tile = IntArray(inputWidth * inputHeight)
+    val enlarged = IntArray(tile.size * scale * scale)
+    for ((index, core) in cores.withIndex()) {
+      check(!closed.get()) { "The upscale was stopped." }
+      val left = (core.left - TILE_OVERLAP).coerceIn(0, source.width - inputWidth)
+      val top = (core.top - TILE_OVERLAP).coerceIn(0, source.height - inputHeight)
+      source.getPixels(tile, 0, inputWidth, left, top, inputWidth, inputHeight)
+      input.bytes.clear()
+      for (pixel in tile) {
+        putChannel(Color.red(pixel))
+        putChannel(Color.green(pixel))
+        putChannel(Color.blue(pixel))
+      }
+      infer()
+      val width = core.width() * scale
+      val height = core.height() * scale
+      for (y in 0 until height) {
+        var at = (((core.top - top) * scale + y) * inputWidth * scale + (core.left - left) * scale) * 3
+        for (x in 0 until width) {
+          enlarged[y * width + x] = Color.rgb(level(output, at), level(output, at + 1), level(output, at + 2))
+          at += 3
+        }
+      }
+      result.setPixels(enlarged, 0, width, core.left * scale, core.top * scale, width, height)
+      onTile(index + 1, cores.size)
+    }
+    return result
+  }
+
+  private fun level(output: Port, index: Int): Int = (output.value(index).coerceIn(0f, 1f) * 255f).roundToInt()
 
   private fun observe(what: String) {
     val now = SystemClock.elapsedRealtime()
@@ -338,99 +411,5 @@ class CameraAiVision(
       environment = null
     }
     executor.shutdown()
-  }
-
-  companion object {
-    /**
-     * Runs Real-ESRGAN x4v3 on a still bitmap via LiteRT Interpreter (or NPU CompiledModel)
-     * and returns the upscaled bitmap. Caps input side to keep RAM/latency safe on mobile.
-     */
-    fun upscaleStill(context: Context, source: Bitmap): Bitmap {
-      val file = CameraAiModels.primaryFile(context, "esrgan")
-        ?: error("Download Real-ESRGAN x4v3 first.")
-      val opts = Interpreter.Options().apply {
-        numThreads = 4
-        useXNNPACK = true
-      }
-      Interpreter(file, opts).use { interp ->
-        val inTensor = interp.getInputTensor(0)
-        val inShape = inTensor.shape()
-        val inH = inShape.getOrNull(1)?.takeIf { it > 0 } ?: 128
-        val inW = inShape.getOrNull(2)?.takeIf { it > 0 } ?: 128
-        val inType = inTensor.dataType()
-        val inScale = inTensor.quantizationParams().scale.let { if (it == 0f) 1f else it }
-        val inZp = inTensor.quantizationParams().zeroPoint
-        val scaled = Bitmap.createScaledBitmap(source, inW, inH, true)
-        val pixels = IntArray(inW * inH)
-        scaled.getPixels(pixels, 0, inW, 0, 0, inW, inH)
-        if (scaled !== source) scaled.recycle()
-
-        val inBuf = ByteBuffer.allocateDirect(inW * inH * 3 * inType.byteSize())
-          .order(ByteOrder.nativeOrder())
-        val invScale = 1f / inScale
-        for (px in pixels) {
-          val r = Color.red(px)
-          val g = Color.green(px)
-          val b = Color.blue(px)
-          when (inType) {
-            DataType.UINT8 -> {
-              inBuf.put(r.toByte())
-              inBuf.put(g.toByte())
-              inBuf.put(b.toByte())
-            }
-            DataType.INT8 -> {
-              inBuf.put(((r / 255f) * invScale + inZp).toInt().coerceIn(-128, 127).toByte())
-              inBuf.put(((g / 255f) * invScale + inZp).toInt().coerceIn(-128, 127).toByte())
-              inBuf.put(((b / 255f) * invScale + inZp).toInt().coerceIn(-128, 127).toByte())
-            }
-            else -> {
-              inBuf.putFloat(r / 255f)
-              inBuf.putFloat(g / 255f)
-              inBuf.putFloat(b / 255f)
-            }
-          }
-        }
-        inBuf.rewind()
-
-        val outTensor = interp.getOutputTensor(0)
-        val outShape = outTensor.shape()
-        val outH = outShape.getOrNull(1)?.coerceAtLeast(1) ?: (inH * 4)
-        val outW = outShape.getOrNull(2)?.coerceAtLeast(1) ?: (inW * 4)
-        val outType = outTensor.dataType()
-        val outScale = outTensor.quantizationParams().scale.let { if (it == 0f) 1f else it }
-        val outZp = outTensor.quantizationParams().zeroPoint
-        val outBuf = ByteBuffer.allocateDirect(outW * outH * 3 * outType.byteSize())
-          .order(ByteOrder.nativeOrder())
-
-        interp.run(inBuf, outBuf)
-        outBuf.rewind()
-
-        val outPixels = IntArray(outW * outH)
-        for (i in outPixels.indices) {
-          val base = i * 3
-          val r = decodeChannel(outBuf, base, outType, outScale, outZp)
-          val g = decodeChannel(outBuf, base + 1, outType, outScale, outZp)
-          val b = decodeChannel(outBuf, base + 2, outType, outScale, outZp)
-          outPixels[i] = Color.rgb(r, g, b)
-        }
-        return Bitmap.createBitmap(outPixels, outW, outH, Bitmap.Config.ARGB_8888)
-      }
-    }
-
-    private fun decodeChannel(
-      buf: ByteBuffer,
-      idx: Int,
-      type: DataType,
-      scale: Float,
-      zp: Int,
-    ): Int {
-      val v = when (type) {
-        DataType.FLOAT32 -> buf.getFloat(idx * 4)
-        DataType.UINT8 -> ((buf.get(idx).toInt() and 0xFF) - zp) * scale
-        DataType.INT8 -> (buf.get(idx).toInt() - zp) * scale
-        else -> 0f
-      }
-      return (v.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
-    }
   }
 }
