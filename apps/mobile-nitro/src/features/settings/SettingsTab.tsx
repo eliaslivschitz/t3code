@@ -15,6 +15,7 @@ import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { StudioScreen } from "../studio/StudioScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
+import { UsageBreakdownScreen } from "../usage/UsageBreakdownScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
   AboutScreen,
@@ -54,7 +55,7 @@ import {
 } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
-  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
+  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount" | "UsageBreakdown">
 >();
 
 /** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
@@ -96,6 +97,7 @@ const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
+const StandardUsageBreakdownScreen = standardSettings(UsageBreakdownScreen);
 
 export function SettingsTab() {
   const m = useMessages();
@@ -367,6 +369,11 @@ export function SettingsTab() {
         name="UsageAccount"
         component={StandardUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
+      />
+      <SettingsStack.Screen
+        name="UsageBreakdown"
+        component={StandardUsageBreakdownScreen}
+        options={{ title: m(msg("Who used it")) }}
       />
       {detailScreens(m)}
     </SettingsStack.Navigator>
