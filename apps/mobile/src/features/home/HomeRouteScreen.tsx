@@ -4,7 +4,7 @@ import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -33,6 +33,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { HomeScreen } from "./HomeScreen";
+import { ThreadListFilters } from "./ThreadListFilters";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -245,6 +246,20 @@ export function HomeRouteScreen() {
         filter={filter}
         onOpenProjects={Platform.OS === "android" ? openProjects : undefined}
       />
+      {/* Android keeps its filters in the bar's menu, so a set one is named here, with its reset. */}
+      {Platform.OS === "android" && filter.customized ? (
+        <View>
+          <ThreadListFilters
+            gutter={0}
+            environments={environments}
+            projects={projectFilterOptions}
+            selectedEnvironmentId={selectedEnvironmentId}
+            selectedProjectKey={selectedProjectKey}
+            onEnvironmentChange={setSelectedEnvironmentId}
+            onProjectChange={setSelectedProjectKey}
+          />
+        </View>
+      ) : null}
 
       <HomeScreen
         bulkActions={threadListActions}

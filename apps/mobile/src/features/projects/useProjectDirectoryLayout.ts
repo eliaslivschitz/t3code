@@ -15,6 +15,6 @@ export function useProjectDirectoryLayout() {
   // Leave room for Back, the sidebar toggle and the project name before adding actions.
   const slots = (settledContentWidth ?? Infinity) / buttonSize;
   const projectHeader =
-    slots < 4.5 ? "rail" : slots < 6.5 ? "menu" : slots < 9 ? "title" : "breadcrumb";
+    slots < 4.5 ? "rail" : slots < 7.5 ? "menu" : slots < 10 ? "title" : "breadcrumb";
   return { ...deriveProjectDirectoryLayout(paneWidth), projectHeader };
 }

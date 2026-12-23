@@ -58,7 +58,7 @@ export function WorkspaceListEmptyDetail(props: {
         subtitle={drilled && !rail ? header?.subtitle : undefined}
         actions={
           projectHeader === "menu"
-            ? actions?.map((action) => ({ ...action, overflowOnly: true }))
+            ? actions?.map((action) => ({ ...action, overflowOnly: true, pinned: false }))
             : actions
         }
         titleContent={

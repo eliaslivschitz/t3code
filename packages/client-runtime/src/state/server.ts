@@ -1825,6 +1825,20 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
         request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
     }),
+    /** The processes this server started, refreshed while a machine's list is open. */
+    liveProcessDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:live-process-diagnostics",
+      tag: WS_METHODS.serverGetProcessDiagnostics,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 15_000,
+    }),
+    /** Phones whose app is connected to this server. */
+    phoneBridgeDevices: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:phone-bridge-devices",
+      tag: WS_METHODS.phoneBridgeList,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 15_000,
+    }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
       tag: WS_METHODS.serverGetProcessResourceHistory,

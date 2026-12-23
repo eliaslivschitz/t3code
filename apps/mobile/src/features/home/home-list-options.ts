@@ -1,3 +1,4 @@
+import { homeProjectFilterFor } from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -6,6 +7,7 @@ import { createContext, createElement, useContext, useState, type PropsWithChild
 
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { saveMobilePreferences } from "../../state/preferences";
+import { environmentProjects } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectSortOrder } from "./homeThreadList";
 
@@ -54,7 +56,17 @@ export function HomeListOptionsProvider({
   // registry, so several in one event each build on the last and save it.
   const updateOptions = (patch: Partial<HomeListOptions>) => {
     const current = registry.get(optionsAtom);
-    const next = { ...current, ...patch };
+    let next = { ...current, ...patch };
+    if (next.selectedEnvironmentId !== current.selectedEnvironmentId) {
+      next = {
+        ...next,
+        selectedProjectKey: homeProjectFilterFor(
+          next.selectedEnvironmentId,
+          registry.get(environmentProjects.projectsAtom),
+          { ...next, projectGroupingMode },
+        ),
+      };
+    }
     registry.set(optionsAtom, next);
     if (
       next.selectedEnvironmentId !== current.selectedEnvironmentId ||

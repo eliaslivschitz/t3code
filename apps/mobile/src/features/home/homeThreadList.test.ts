@@ -2,6 +2,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { homeProjectFilterFor } from "@t3tools/client-runtime/state/home-project-scopes";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -116,6 +117,29 @@ describe("home project scopes", () => {
         now: "2026-06-01T00:00:00.000Z",
       }).items.map((item) => item.thread.id),
     ).toEqual([threads[1]!.id]);
+  });
+
+  it("drops the project filter on a machine without the project, so it cannot return unasked", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const server = EnvironmentId.make("server");
+    const projects = [
+      makeProject({ environmentId: laptop, id: ProjectId.make("app"), title: "app" }),
+      makeProject({ environmentId: server, id: ProjectId.make("site"), title: "site" }),
+    ];
+    const filter = {
+      selectedProjectKey: buildHomeProjectScopes({
+        projects,
+        environmentId: laptop,
+        projectGroupingMode: "repository",
+      })[0]!.key,
+      projectGroupingMode: "repository",
+    } as const;
+
+    expect(homeProjectFilterFor(server, projects, filter)).toBeNull();
+    expect(homeProjectFilterFor(laptop, projects, filter)).toBe(filter.selectedProjectKey);
+    expect(homeProjectFilterFor(null, projects, filter)).toBe(filter.selectedProjectKey);
+    // Its machine has not loaded yet, so nothing says the project is missing.
+    expect(homeProjectFilterFor(server, projects.slice(1), filter)).toBe(filter.selectedProjectKey);
   });
 
   it("does not merge unrelated repositories that share a title", () => {

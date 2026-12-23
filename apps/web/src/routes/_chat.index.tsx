@@ -3,8 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
-import { HomeProjectPicker } from "../components/home/HomeProjectPicker";
 import { HostedEmptyState } from "../components/HostedEmptyState";
+import { ProjectDirectory } from "../components/projects/ProjectDirectory";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../state/entities";
 import { useEnvironments } from "../state/environments";
@@ -35,7 +35,7 @@ function IndexHome() {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <HomeProjectPicker />
+      <ProjectDirectory />
     </SidebarInset>
   );
 }

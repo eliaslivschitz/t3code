@@ -2,8 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import {
-  deriveLogicalProjectKeyFromSettings,
-  derivePhysicalProjectKey,
+  isPickableProjectMember,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -11,7 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, ScheduledTaskId } from "@t3tools/contracts";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -30,30 +29,48 @@ import { threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { RefreshCwIcon, SettingsIcon, SquarePenIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ListFilterIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
 import { useOpenInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
-import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { vcsEnvironment } from "../../state/vcs";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
+import { useUiStateStore } from "../../uiStateStore";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useSidebar } from "../ui/sidebar";
 import { Switch } from "../ui/switch";
+import { Toggle } from "../ui/toggle";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
-import { buildPhysicalToLogicalProjectKeyMap } from "../../sidebarProjectGrouping";
+import {
+  getSidebarProjectSettingsKey,
+  resolveSidebarProjectScope,
+  type SidebarProjectGroupMember,
+} from "../../sidebarProjectGrouping";
 import { useOpenAutomationHome } from "./useOpenAutomationHome";
 import {
   projectOpenPullRequests,
@@ -63,6 +80,72 @@ import {
 } from "./projectPulseData";
 
 const WorkViewSchema = Schema.Literals(PROJECT_WORK_VIEWS);
+
+/** The machine whose copy of the project shows, and the way to its other copies. */
+function CheckoutSelect({
+  value,
+  checkouts,
+  onChange,
+}: {
+  readonly value: string;
+  readonly checkouts: ReadonlyArray<SidebarProjectGroupMember>;
+  readonly onChange: (checkout: SidebarProjectGroupMember) => void;
+}) {
+  const gt = useGT();
+  const machines = useEnvironmentMachines();
+  const options = checkouts.map((checkout) => ({
+    checkout,
+    value: scopedProjectKey(scopeProjectRef(checkout.environmentId, checkout.id)),
+    label: checkout.environmentLabel ?? checkout.environmentId,
+    machine: machines.get(checkout.environmentId) ?? "server",
+    // One machine can hold several copies, which only their folders tell apart.
+    path:
+      checkouts.filter(({ environmentId }) => environmentId === checkout.environmentId).length > 1
+        ? checkout.workspaceRoot
+        : null,
+  }));
+  const selected = options.find((option) => option.value === value);
+  return (
+    <Select
+      modal={false}
+      value={value}
+      items={options}
+      onValueChange={(next) => {
+        const option = options.find((candidate) => candidate.value === next);
+        if (option && option !== selected) onChange(option.checkout);
+      }}
+    >
+      <SelectTrigger
+        size="xs"
+        variant="ghost"
+        className="min-w-0 max-sm:-mx-2"
+        aria-label={gt({ context: "label for a list of machines to choose from" })`Machine`}
+        // A narrow header has room for the project's name or the machine's, not for both.
+        icon={<ChevronDownIcon className="-me-1 size-3.5 opacity-70 max-sm:hidden" />}
+      >
+        <EnvironmentMachineIcon aria-hidden kind={selected?.machine ?? "server"} />
+        <SelectValue dir="auto" className="max-sm:hidden" />
+      </SelectTrigger>
+      <SelectPopup alignItemWithTrigger={false}>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            <span className="flex min-w-0 items-center gap-2">
+              <EnvironmentMachineIcon aria-hidden kind={option.machine} />
+              <span dir="auto" className="shrink-0">
+                {option.label}
+              </span>
+              {option.path ? (
+                <span dir="ltr" className="min-w-0 truncate text-xs text-muted-foreground">
+                  {option.path}
+                </span>
+              ) : null}
+            </span>
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
 
 export function ProjectDashboardView({
   project,
@@ -161,8 +244,11 @@ export function ProjectDashboardView({
   // The file read needs filesystem access, so a client without it gets no links.
   const t3File = useT3ProjectFileState(environmentId, project.workspaceRoot || null);
   const projects = useProjects();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projectGroups = useSidebarProjectGroups();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const scopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
+  const excludedEnvironmentIds = useUiStateStore((state) => state.sidebarExcludedEnvironmentIds);
+  const { isMobile, setOpen, setOpenMobile } = useSidebar();
   // Links open on the viewer's device, so a localhost link is never read as the environment's.
   const openInSystemBrowser = useOpenInSystemBrowser(null);
   const liveSettled = connected && result.isSuccess && !result.isPending;
@@ -180,13 +266,31 @@ export function ProjectDashboardView({
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
   const labels = projectDashboardLabels(resolve);
-  const logicalProjectKey =
-    buildPhysicalToLogicalProjectKeyMap({
-      projects,
-      settings: projectGroupingSettings,
-      primaryEnvironmentId,
-    }).get(derivePhysicalProjectKey(project)) ??
-    deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
+  const projectGroup = projectGroups.find((group) =>
+    group.memberProjectRefs.some(
+      (ref) => ref.environmentId === environmentId && ref.projectId === project.id,
+    ),
+  );
+  const settingsKey = projectGroup
+    ? getSidebarProjectSettingsKey(
+        projectGroup,
+        projectGroupingSettings,
+        projects,
+        scopeProjectRef(environmentId, project.id),
+      )
+    : projectKey;
+  const checkouts = (projectGroup?.memberProjects ?? []).filter(isPickableProjectMember);
+  // Read the way the sidebar reads it: a stored project that is archived or gone filters nothing.
+  const { projectGroups: filteredGroups } = resolveSidebarProjectScope({
+    groups: projectGroups,
+    keys: scopeKeys,
+    settings: projectGroupingSettings,
+  });
+  const filtersThreads =
+    projectGroup !== undefined &&
+    filteredGroups.length === 1 &&
+    filteredGroups[0]!.projectKey === projectGroup.projectKey &&
+    !excludedEnvironmentIds.includes(environmentId);
   const counts = projectCountLabels(resolve);
   const taskLabels = projectTaskLabels(resolve);
   const beads = beadsStatus.data;
@@ -214,7 +318,7 @@ export function ProjectDashboardView({
     ? threadsSinceVisit(presented.data.threads, presented.marks, visitBaseline)
     : null;
   const metaParts = [
-    environmentLabel,
+    checkouts.length > 1 ? null : environmentLabel,
     vcs?.refName
       ? [
           vcs.refName,
@@ -271,14 +375,64 @@ export function ProjectDashboardView({
   const refreshDisabled = !connected || result.isPending || tasksBusy;
   const canOrganize =
     canOperate && connected && !organizingTopics && presented.data.threads.length > 0;
+  /** Sets the sidebar's own project filter, so the sidebar shows it and can clear it. */
+  const toggleThreadFilter = (projectGroupKey: string) => {
+    useThreadSelectionStore.getState().clearSelection();
+    useUiStateStore.setState(
+      filtersThreads
+        ? { sidebarProjectScopeKeys: [] }
+        : {
+            sidebarProjectScopeKeys: [projectGroupKey],
+            sidebarExcludedEnvironmentIds: excludedEnvironmentIds.filter(
+              (id) => id !== environmentId,
+            ),
+          },
+    );
+    document
+      .querySelector('[data-slot="sidebar"][data-side="left"] [data-slot="scroll-area-viewport"]')
+      ?.scrollTo({ top: 0 });
+    if (filtersThreads) return;
+    if (isMobile) setOpenMobile(true);
+    else setOpen(true);
+  };
   return (
     <>
       <WorkspacePageHeader electron={isElectron} className="border-b">
         {breadcrumb}
+        {checkouts.length > 1 ? (
+          <CheckoutSelect
+            value={projectKey}
+            checkouts={checkouts}
+            onChange={(checkout) =>
+              void navigate({
+                to: "/projects",
+                search: { environment: checkout.environmentId, project: checkout.id },
+                replace: true,
+              })
+            }
+          />
+        ) : null}
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {metaParts.join(" · ")}
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          {projectGroup && !projectGroup.archived ? (
+            <SharedTooltipTrigger
+              render={<span className="flex shrink-0" />}
+              label={filtersThreads ? gt`Show all threads` : gt`Filter threads to this project`}
+              side="bottom"
+            >
+              <Toggle
+                size="sm"
+                variant="ghost"
+                pressed={filtersThreads}
+                onPressedChange={() => toggleThreadFilter(projectGroup.projectKey)}
+                aria-label={gt`Filter threads to this project`}
+              >
+                <ListFilterIcon aria-hidden />
+              </Toggle>
+            </SharedTooltipTrigger>
+          ) : null}
           <Button
             size="icon-sm"
             variant="ghost"
@@ -343,7 +497,12 @@ export function ProjectDashboardView({
                 : null
             }
             onNewThread={() => void handleNewThread(scopeProjectRef(environmentId, project.id))}
-            onOpenScheduledTask={() => void navigate({ to: "/settings/scheduled-tasks" })}
+            onOpenScheduledTask={(taskId) =>
+              void navigate({
+                to: "/settings/scheduled-tasks",
+                search: { environmentId, taskId: ScheduledTaskId.make(taskId) },
+              })
+            }
             work={{
               view: workView,
               onView: setWorkView,
@@ -417,9 +576,7 @@ export function ProjectDashboardView({
               </Button>
               <Button
                 variant="outline"
-                render={
-                  <Link to="/projects/$projectKey" params={{ projectKey: logicalProjectKey }} />
-                }
+                render={<Link to="/projects/$projectKey" params={{ projectKey: settingsKey }} />}
                 onClick={() => setSettingsOpen(false)}
               >
                 {labels.projectSettings}

@@ -184,7 +184,7 @@ export function ThreadDetailsMachineLoad({
   const ioDetail = gt`Some tasks are waiting for disk reads or writes.`;
   return (
     <ThreadDetailsSection
-      headingId="thread-details-machine-load-heading"
+      headingId={`thread-details-machine-load-heading-${environmentId}`}
       title={gt`Machine load`}
       showHeading={false}
       data-thread-details-compact-rows

@@ -12,6 +12,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { useHardwareBack } from "../../lib/backHandler";
 import { useWorkspaceState } from "../../state/workspace";
 import { Dashboard, ProjectDirectoryList } from "../projects/ProjectDashboardScreen";
+import { ProjectsFleetStrip } from "../projects/ProjectsFleetStrip";
 import { useProjectDirectoryLayout } from "../projects/useProjectDirectoryLayout";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./adaptive-workspace-context";
 import { useProjectPane } from "./useProjectPane";
@@ -19,25 +20,27 @@ import { useProjectPane } from "./useProjectPane";
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
 /**
- * The project directory for the empty thread pane, the same list the Projects route shows. Choosing
- * a project filters the thread list beside it; one outside any filter group opens its own dashboard.
+ * Every machine's projects, for the empty thread pane and the narrow Projects route. Choosing one
+ * opens that machine's copy: in place in the pane, as its own page from the route.
  */
-export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
+export function ThreadHomeProjects(props: {
+  readonly fallback: ReactNode;
+  readonly mode?: "pane" | "route";
+}) {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
   const { state } = useWorkspaceState();
-  const { projects, groups, drilled, exit, enter } = useProjectPane();
+  const { directory, drilled, exit, enter } = useProjectPane();
   const { density, collapseSearch, projectHeader } = useProjectDirectoryLayout();
   const { setPrimarySidebarVisible, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<{ environmentId: string; projectId: string } | null>(null);
   const [expandedSearch, setExpandedSearch] = useState(false);
   const [searchHidSidebar, setSearchHidSidebar] = useState(false);
-  // Leaving the group by any way (Back, the bar, the list's filter) forgets the member picked in it.
-  if (picked !== null && drilled === undefined) setPicked(null);
+  const isRoute = props.mode === "route";
+  const activeDrilled = isRoute ? undefined : drilled;
   if (searchHidSidebar && panes.primarySidebarVisible) {
     setSearchHidSidebar(false);
     setExpandedSearch(false);
@@ -45,7 +48,7 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   if (expandedSearch && !searchHidSidebar && !collapseSearch) {
     setExpandedSearch(false);
   }
-  if (drilled !== undefined && (expandedSearch || searchHidSidebar)) {
+  if (activeDrilled !== undefined && (expandedSearch || searchHidSidebar)) {
     setExpandedSearch(false);
     setSearchHidSidebar(false);
   }
@@ -70,14 +73,19 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
     }
   };
 
-  const maximized = sidebarToggleable && !panes.primarySidebarVisible;
-  useHardwareBack(exit === undefined && (expandedSearch || maximized), () => {
+  // The route's own Back leaves its page, whatever the sidebar beside it shows.
+  const maximized = !isRoute && sidebarToggleable && !panes.primarySidebarVisible;
+  useHardwareBack(activeDrilled === undefined && (expandedSearch || maximized), () => {
     if (expandedSearch) closeSearch();
     else revealPrimarySidebar();
     return true;
   });
 
-  if (groups.length === 0) {
+  // Where the search field no longer fits, neither does a device card.
+  const devices = collapseSearch ? undefined : (
+    <ProjectsFleetStrip compact={density === "compact"} />
+  );
+  if (directory.length === 0) {
     if (
       state.isLoadingConnections ||
       state.hasPendingInitialShellSnapshot === true ||
@@ -86,39 +94,28 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
       return <View className="flex-1 bg-screen" />;
     }
     return (
-      <View className="flex-1 items-center justify-center bg-screen px-10">{props.fallback}</View>
+      <View className="flex-1 bg-screen">
+        {devices}
+        <View className="flex-1 items-center justify-center px-10">{props.fallback}</View>
+      </View>
     );
   }
 
-  const target =
-    drilled &&
-    (drilled.projects.find(
-      (project) =>
-        project.environmentId === picked?.environmentId && project.id === picked.projectId,
-    ) ??
-      drilled.representative);
-
-  const select = (project: (typeof projects)[number]) => {
+  const select = (project: (typeof directory)[number]) => {
     if (expandedSearch) {
       Keyboard.dismiss();
       setQuery("");
       setExpandedSearch(false);
       setSearchHidSidebar(false);
     }
-    const group = groups.find((candidate) =>
-      candidate.projectRefs.some(
-        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
-      ),
-    );
-    if (!group) {
+    if (isRoute) {
       navigation.navigate("ProjectDashboard", {
         environmentId: project.environmentId,
         projectId: project.id,
       });
       return;
     }
-    setPicked({ environmentId: project.environmentId, projectId: project.id });
-    enter(group);
+    enter(project);
   };
 
   const hasQuery = query.trim().length > 0;
@@ -126,13 +123,13 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
 
   return (
     <View className="flex-1 bg-screen">
-      {drilled && exit && projectHeader === "rail" ? (
+      {activeDrilled && exit && projectHeader === "rail" ? (
         <View className="items-center pt-2">
           <IconButton accessibilityLabel={gt`All projects`} icon="arrow.left" onPress={exit} />
         </View>
       ) : null}
       {/* Android puts this in the pane's bar; iOS draws no bar here. */}
-      {Platform.OS === "ios" && drilled && exit ? (
+      {Platform.OS === "ios" && activeDrilled && exit ? (
         <Pressable
           accessibilityRole="button"
           onPress={exit}
@@ -141,17 +138,17 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
           <Text className="text-sm text-foreground-muted">{gt`All projects`}</Text>
           <Text className="text-sm text-foreground-muted">/</Text>
           <Text className="min-w-0 flex-1 text-sm text-foreground" style={NATURAL_DIRECTION}>
-            {drilled.title}
+            {activeDrilled.title}
           </Text>
         </Pressable>
       ) : null}
       <View className="min-h-0 flex-1">
-        {drilled && target ? (
+        {activeDrilled ? (
           <Dashboard
-            key={JSON.stringify([target.environmentId, target.id])}
-            environmentId={target.environmentId}
-            projectId={target.id}
-            title={drilled.title}
+            key={JSON.stringify([activeDrilled.environmentId, activeDrilled.id])}
+            environmentId={activeDrilled.environmentId}
+            projectId={activeDrilled.id}
+            title={activeDrilled.title}
             embedded
           />
         ) : (
@@ -205,7 +202,9 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
               </View>
             )}
             <ProjectDirectoryList
-              projects={projects}
+              // A search is typed over the keyboard, which leaves room for its results only.
+              header={hasQuery ? undefined : devices}
+              projects={directory}
               query={query}
               sort="recent"
               density={density}

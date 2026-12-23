@@ -19,8 +19,10 @@ import {
 } from "../components/Sidebar.logic";
 import {
   createNewThreadHandler,
+  openProjectPage,
   readLastUsedProjectKey,
   resolveDefaultProjectRef,
+  resolveOpenProjectRef,
 } from "../hooks/useHandleNewThread";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
@@ -96,16 +98,21 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         ? drafts.getDraftThread(target.threadRef)
         : drafts.getDraftSession(target.draftId)
       : null;
+    const projects = readProjects();
+    const openProjectRef = resolveOpenProjectRef(openProjectPage(router.state.matches), projects);
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
-      defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
-        useUiStateStore.getState().projectOrder,
-        lastUsedProjectKey,
-        appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
-        selectProjectGroupingSettings(getClientSettings()),
-      ),
+      openProjectRef,
+      defaultProjectRef:
+        openProjectRef ??
+        resolveDefaultProjectRef(
+          projects,
+          useUiStateStore.getState().projectOrder,
+          lastUsedProjectKey,
+          appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+          selectProjectGroupingSettings(getClientSettings()),
+        ),
       handleNewThread: (ref: ScopedProjectRef) => handleNewThread(readNewThreadProjectRef(ref)),
     };
   };
@@ -170,7 +177,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           keys: sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
-        const { activeThread, activeDraftThread } = readThreadContext();
+        const { activeThread, activeDraftThread, openProjectRef } = readThreadContext();
         const visibleGroups = pickableProjectGroups(groups);
         const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
@@ -181,7 +188,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
               : settings.boringSidebarEnabled
                 ? []
                 : visibleGroups.filter((group) => scopeKeys.includes(group.projectKey)),
-          viewed: activeThread ?? activeDraftThread,
+          viewed: activeThread ?? activeDraftThread ?? openProjectRef,
         });
         if (scopedProjectRef) {
           claim(event);

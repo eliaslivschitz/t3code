@@ -14,7 +14,7 @@ Configure under **Settings → Maintenance** (per environment):
 
 ## Diagnostics view
 
-Open **Settings → Maintenance → Diagnostics** (select an environment) to inspect:
+The **Projects** page shows the current load of each connected machine, the processes T3 Code started on it, and the phones connected to your machines. For more detail, open **Settings → Maintenance → Diagnostics** (select an environment) to inspect:
 
 - Live server logs and recent failures
 - Trace spans and CPU/memory resource history

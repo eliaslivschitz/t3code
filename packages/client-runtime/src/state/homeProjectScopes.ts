@@ -111,6 +111,25 @@ export function resolveHomeProjectFilterScope(
   return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
 }
 
+/**
+ * The project filter to keep when the machine filter changes. A project the new machine lacks is
+ * dropped: kept, it would filter nothing now and come back unasked with a later machine choice.
+ */
+export function homeProjectFilterFor(
+  environmentId: EnvironmentId | null,
+  projects: ReadonlyArray<EnvironmentProject>,
+  options: Parameters<typeof resolveHomeProjectFilterScope>[2],
+): string | null {
+  const resolvesOn = (machine: EnvironmentId | null) =>
+    resolveHomeProjectFilterScope(
+      buildHomeProjectScopes({ ...options, projects, environmentId: machine }),
+      projects,
+      options,
+    ) !== null;
+  // A project that is not loaded yet keeps its filter.
+  return resolvesOn(null) && !resolvesOn(environmentId) ? null : options.selectedProjectKey;
+}
+
 export function findHomeProjectScope(
   scopes: ReadonlyArray<HomeProjectScope>,
   key: string | null,

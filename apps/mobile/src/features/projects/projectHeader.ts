@@ -1,16 +1,28 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { projectDashboardLabels, projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import { Atom } from "effect/reactivity";
-import { useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { uuidv4 } from "../../lib/uuid";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
+import { useWorkspaceEnvironments } from "../../state/workspace";
+import { useHomeListOptions } from "../home/home-list-options";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { workspaceListFilterIcon } from "../layout/workspace/WorkspaceListHeader.types";
 import {
   formatProjectHeaderSubtitle,
   openProjectPullRequests,
@@ -99,23 +111,86 @@ export function usePublishEmbeddedProjectHeader(
   }, [publish, environmentId, projectId, set, setSettingsOpen]);
 }
 
-export function useNewProjectThread(environmentId: string, projectId: string) {
+/**
+ * Opens a thread or a draft from a project. From the project's own page it opens above it, so Back
+ * returns to the project. In Home's pane it opens as its row in the list beside it does; the pane
+ * keeps the project for Back.
+ */
+export function useOpenProjectThread(embedded: boolean) {
+  const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
-  return () =>
-    selectDetail({
-      name: "Thread",
-      params: { draft: { requestId: uuidv4(), environmentId, projectId } },
-    });
+  return (params: ReactNavigation.RootParamList["Thread"]) => {
+    if (embedded) selectDetail({ name: "Thread", params });
+    else navigation.dispatch(StackActions.push("Thread", params));
+  };
+}
+
+export function useNewProjectThread(environmentId: string, projectId: string, embedded: boolean) {
+  const openThread = useOpenProjectThread(embedded);
+  return () => openThread({ draft: { requestId: uuidv4(), environmentId, projectId } });
+}
+
+/**
+ * Turns the thread list's own project filter on or off for this project, which opening its page
+ * never does. Null for an archived project, which the list has no filter for.
+ */
+export function useProjectThreadFilter(
+  environmentId: string,
+  projectId: string,
+): AppBarAction | null {
+  const gt = useGT();
+  const projects = useProjects();
+  const environments = useWorkspaceEnvironments();
+  const { layout, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
+  const selectTab = useSelectWorkspaceTab();
+  const { options, setSelectedEnvironmentId, setSelectedProjectKey } = useHomeListOptions(
+    new Set(environments.filter(({ isEnabled }) => isEnabled).map((entry) => entry.environmentId)),
+  );
+  const { selectedEnvironmentId, projectGroupingMode } = options;
+  const scopes = buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode });
+  const scope = pickableProjectGroups(scopes).find((candidate) =>
+    candidate.projectRefs.some(
+      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+    ),
+  );
+  if (scope === undefined) return null;
+  const listsMachine = selectedEnvironmentId === null || selectedEnvironmentId === environmentId;
+  const active =
+    listsMachine && resolveHomeProjectFilterScope(scopes, projects, options)?.key === scope.key;
+  return {
+    icon: workspaceListFilterIcon(active),
+    accessibilityLabel: gt`Filter threads to this project`,
+    selected: active,
+    pinned: true,
+    onPress: () => {
+      if (active) {
+        setSelectedProjectKey(null);
+        return;
+      }
+      if (!listsMachine) setSelectedEnvironmentId(null);
+      setSelectedProjectKey(scope.key);
+      if (layout.usesSplitView) revealPrimarySidebar();
+      else selectTab("threads");
+    },
+  };
 }
 
 export function projectHeaderActions(
   labels: Pick<ReturnType<typeof projectDashboardLabels>, "newThread" | "projectSettings">,
   onNewThread: () => void,
   onSettings: () => void,
+  threadFilter: AppBarAction | null,
 ): ReadonlyArray<AppBarAction> {
+  // Pinned: an overflow menu for two of the three would take the room of the one it saves.
   return [
-    { icon: "plus", accessibilityLabel: labels.newThread, onPress: onNewThread },
-    { icon: "gearshape", accessibilityLabel: labels.projectSettings, onPress: onSettings },
+    ...(threadFilter ? [threadFilter] : []),
+    { icon: "plus", accessibilityLabel: labels.newThread, onPress: onNewThread, pinned: true },
+    {
+      icon: "gearshape",
+      accessibilityLabel: labels.projectSettings,
+      onPress: onSettings,
+      pinned: true,
+    },
   ];
 }
 
@@ -124,10 +199,11 @@ export function useEmbeddedProjectHeader() {
   const header = useAtomValue(embeddedHeaderAtom);
   const openSettings = useAtomSet(embeddedProjectSettingsOpenAtom);
   const labels = projectDashboardLabels(useMessages());
-  const newThread = useNewProjectThread(header?.environmentId ?? "", header?.projectId ?? "");
+  const newThread = useNewProjectThread(header?.environmentId ?? "", header?.projectId ?? "", true);
+  const threadFilter = useProjectThreadFilter(header?.environmentId ?? "", header?.projectId ?? "");
   if (header === null) return null;
   return {
     subtitle: header.subtitle,
-    actions: projectHeaderActions(labels, newThread, () => openSettings(true)),
+    actions: projectHeaderActions(labels, newThread, () => openSettings(true), threadFilter),
   };
 }

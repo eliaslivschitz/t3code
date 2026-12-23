@@ -30,7 +30,6 @@ import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-ato
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadListRow } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -299,6 +298,7 @@ export function ProjectTopicThreadList(props: {
   readonly scheduledTasks: ReadonlyArray<ProjectPulseScheduledTask>;
   readonly scripts: ReadonlyArray<ProjectScript>;
   readonly onOpenScheduledTask: (taskId: string) => void;
+  readonly onOpenThread: (params: ReactNavigation.RootParamList["Thread"]) => void;
   readonly paddingBottom: number;
   readonly refreshing: boolean;
   /** Unset offers no pull. */
@@ -314,7 +314,6 @@ export function ProjectTopicThreadList(props: {
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const queuedThreadKeys = useQueuedThreadKeys();
   const actions = useThreadListActions();
-  const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const scrollGesture = useNativeGesture();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -382,9 +381,9 @@ export function ProjectTopicThreadList(props: {
 
   const selectThread = (thread: EnvironmentThreadShell) => {
     openSwipeableRef.current?.close();
-    selectDetail({
-      name: "Thread",
-      params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+    props.onOpenThread({
+      environmentId: String(thread.environmentId),
+      threadId: String(thread.id),
     });
   };
   const renderItem = ({ item }: { readonly item: TopicListItem }) => {
@@ -431,9 +430,9 @@ export function ProjectTopicThreadList(props: {
         <Pressable
           disabled={!openable}
           onPress={() =>
-            selectDetail({
-              name: "Thread",
-              params: { environmentId: String(environmentId), threadId: thread.threadId },
+            props.onOpenThread({
+              environmentId: String(environmentId),
+              threadId: thread.threadId,
             })
           }
           className="border-b border-border-subtle px-5 py-3 active:opacity-70"
@@ -474,16 +473,13 @@ export function ProjectTopicThreadList(props: {
         onSelectThread={selectThread}
         onOpenThreadPullRequests={openThreadPullRequests}
         onNewThreadOnBranch={(shell) =>
-          selectDetail({
-            name: "Thread",
-            params: {
-              draft: {
-                requestId: uuidv4(),
-                environmentId: String(shell.environmentId),
-                projectId: String(shell.projectId),
-                branch: shell.branch,
-                worktreePath: shell.worktreePath,
-              },
+          props.onOpenThread({
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(shell.environmentId),
+              projectId: String(shell.projectId),
+              branch: shell.branch,
+              worktreePath: shell.worktreePath,
             },
           })
         }

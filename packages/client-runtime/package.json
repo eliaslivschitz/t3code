@@ -292,6 +292,10 @@
       "types": "./src/hostStorage.ts",
       "default": "./src/hostStorage.ts"
     },
+    "./machine-status": {
+      "types": "./src/machineStatus.ts",
+      "default": "./src/machineStatus.ts"
+    },
     "./github-star-prompt": {
       "types": "./src/githubStarPrompt.ts",
       "default": "./src/githubStarPrompt.ts"

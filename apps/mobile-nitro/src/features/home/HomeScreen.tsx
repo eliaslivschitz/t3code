@@ -52,6 +52,7 @@ import {
 import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
+  homeProjectFilterFor,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   resolveProjectFolderNewThreadProject,
@@ -125,6 +126,7 @@ import {
 } from "../../state/olderSettledShelf.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -716,6 +718,20 @@ function ChatsContent() {
       }),
     [],
   );
+  const selectEnvironment = useCallback(
+    (environmentId: EnvironmentId | null) => {
+      const { projectGroupingMode, threadListFilters } = readPreferences();
+      saveFilters({
+        environmentId,
+        projectKey: homeProjectFilterFor(
+          environmentId,
+          appAtomRegistry.get(environmentProjects.projectsAtom),
+          { selectedProjectKey: threadListFilters.projectKey, projectGroupingMode },
+        ),
+      });
+    },
+    [saveFilters],
+  );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
@@ -733,7 +749,7 @@ function ChatsContent() {
           })),
         ],
         environmentFilter,
-        (value) => saveFilters({ environmentId: value === "all" ? null : value }),
+        (value) => selectEnvironment(value === "all" ? null : value),
       ),
       filterGroup(
         m(msg({ context: "filter menu heading" })`Project`),
@@ -754,6 +770,7 @@ function ChatsContent() {
     projectFilter,
     projectOptions,
     saveFilters,
+    selectEnvironment,
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 

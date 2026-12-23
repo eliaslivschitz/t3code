@@ -6,24 +6,19 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useHardwareBack } from "../../lib/backHandler";
-import { useEmbeddedProjectHeader } from "../projects/projectHeader";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { ThreadHomeProjects } from "./ThreadHomeProjects";
-import { useProjectPane } from "./useProjectPane";
 
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
 /**
- * Narrow Projects: the same directory/filter pane as the wide-screen empty detail, pushed as a
- * page so the thread list slides under it instead of sitting beside it.
+ * Narrow Projects: always opens on the project directory and pushes each chosen project as its
+ * own ProjectDashboard route, keeping browsing independent from the thread-list filter.
  */
 export function ProjectDirectoryScreen() {
   const gt = useGT();
   const navigation = useNavigation();
-  const { drilled, exit } = useProjectPane();
-  const header = useEmbeddedProjectHeader();
   const barOverlap = useBarOverlap();
-  // Leave the page with the thread-list filter intact. Breadcrumb All projects still clears it.
   const leave = () => {
     navigation.goBack();
   };
@@ -33,23 +28,10 @@ export function ProjectDirectoryScreen() {
   });
   return (
     <View className="flex-1 bg-screen">
-      <AppBar
-        title={drilled?.title ?? gt`Projects`}
-        subtitle={drilled ? header?.subtitle : undefined}
-        actions={drilled ? header?.actions : undefined}
-        titleContent={
-          drilled && exit ? (
-            <ProjectPaneBreadcrumb
-              title={drilled.title}
-              subtitle={header?.subtitle}
-              onExit={exit}
-            />
-          ) : undefined
-        }
-        onBack={leave}
-      />
+      <AppBar title={gt`Projects`} onBack={leave} />
       <View className="min-h-0 flex-1" style={{ paddingTop: barOverlap }}>
         <ThreadHomeProjects
+          mode="route"
           fallback={
             <View className="max-w-[360px] items-center gap-3">
               <Text className="text-center text-xl font-t3-bold">{gt`No projects yet`}</Text>

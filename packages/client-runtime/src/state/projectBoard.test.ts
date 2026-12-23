@@ -186,7 +186,7 @@ it("lists every project thread immediately and keeps a remote-only history row",
   expect(ready.data.usage.totalTokens).toBe(5);
 });
 
-it("marks a settled thread the shell snapshot left out, lets a loaded shell win, and drops a deleted one", () => {
+it("marks a settled thread the shell snapshot left out, lets a loaded shell win, and drops a deleted or moved one", () => {
   const thread = (threadId: string) => ({
     threadId: ThreadId.make(threadId),
     source: "t3" as const,
@@ -214,12 +214,19 @@ it("marks a settled thread the shell snapshot left out, lets a loaded shell win,
   const remote = {
     usage: thread("x").usage,
     hours: thread("x").hours,
-    threads: [thread("reopened"), thread("older"), thread("deleted"), thread("elsewhere")],
+    threads: [
+      thread("reopened"),
+      thread("older"),
+      thread("deleted"),
+      thread("moved"),
+      thread("elsewhere"),
+    ],
   } satisfies ProjectDashboard;
   const { marks, data } = presentedProjectDashboard(
     [
       row("reopened", "Reopened", { settledOverride: "active" }),
       row("deleted", "Deleted", { deletedAt: "2026-04-03T00:00:00.000Z" }),
+      row("moved", "Moved", { projectId: "other" }),
       row("elsewhere", "Elsewhere", {
         deletedAt: "2026-04-03T00:00:00.000Z",
         projectId: "other",
@@ -231,7 +238,7 @@ it("marks a settled thread the shell snapshot left out, lets a loaded shell win,
   );
   expect(marks.older).toEqual({ state: "settled", note: null });
   expect(marks.reopened).toMatchObject({ state: "open" });
-  // A shell the snapshot left out keeps its row; one deleted from this project drops it.
+  // A shell the snapshot left out keeps its row; one deleted from this project or moved out drops it.
   expect(data.threads.map((thread) => thread.threadId)).toEqual(["reopened", "older", "elsewhere"]);
   expect(marks.deleted).toBeUndefined();
 });

@@ -55,7 +55,6 @@ import {
   sidebarWidthFraction,
 } from "../../lib/sidebar-width";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
@@ -131,6 +130,7 @@ import {
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+import { useProjectPane, useProjectPaneFold } from "./useProjectPane";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 export { Inspector } from "./WorkspaceInspector";
@@ -310,7 +310,11 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  const projects = useProjects();
+  const { projects, drilled } = useProjectPane();
+  useProjectPaneFold({
+    usesSplitView: baseLayout.usesSplitView,
+    threadsTabSelected: threadsTabSelected !== false,
+  });
   const alignedLayout = useMemo(
     () =>
       alignListPaneToHinge({
@@ -623,6 +627,16 @@ function AdaptiveWorkspaceLayoutContent(
             )
             .get(ThreadId.make(threadId))?.projectId
         : undefined;
+    // An open project page counts as the current project too: its own route, or Home's pane.
+    const openProject =
+      currentRoute?.name === "ProjectDashboard"
+        ? (currentRoute.params as ReactNavigation.RootParamList["ProjectDashboard"])
+        : currentRoute?.name === "Home" &&
+            layout.usesSplitView &&
+            threadsTabSelected !== false &&
+            drilled
+          ? { environmentId: drilled.environmentId, projectId: drilled.id }
+          : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
@@ -642,7 +656,7 @@ function AdaptiveWorkspaceLayoutContent(
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
-      currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
+      currentProject: environmentId && projectId ? { environmentId, projectId } : openProject,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
             filteredScope,

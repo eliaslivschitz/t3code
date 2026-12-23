@@ -1,6 +1,12 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
+import { type EnvironmentId, isListedThreadLineage } from "@t3tools/contracts";
+
 import { scopedProjectKey } from "../environment/scoped.ts";
-import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+  type PendingSubagentRequest,
+} from "./models.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -51,6 +57,7 @@ export function projectNeedsAttention(thread: {
   readonly settledOverride?: "settled" | "active" | null;
   readonly hasPendingApprovals?: boolean;
   readonly hasPendingUserInput?: boolean;
+  readonly pendingSubagentRequest?: PendingSubagentRequest | null;
   readonly pendingGuestMessageCount?: number;
   readonly interactionMode?: string;
   readonly hasActionableProposedPlan?: boolean;
@@ -58,7 +65,12 @@ export function projectNeedsAttention(thread: {
   if (thread.archivedAt || thread.deletedAt) return false;
   // Approvals and questions still need a person. A settled thread's plan or guest note does not,
   // matching the dashboard lane, which treats settled as done before those notes.
-  if (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true) return true;
+  if (
+    thread.hasPendingApprovals === true ||
+    thread.hasPendingUserInput === true ||
+    thread.pendingSubagentRequest != null
+  )
+    return true;
   if (thread.settledOverride === "settled") return false;
   return (
     (thread.pendingGuestMessageCount ?? 0) > 0 ||
@@ -66,13 +78,17 @@ export function projectNeedsAttention(thread: {
   );
 }
 
+/** A subagent has no row of its own; what it needs shows on its parent. */
+const hasListRow = (thread: EnvironmentThreadShell) =>
+  !thread.deletedAt && !thread.archivedAt && isListedThreadLineage(thread.lineage);
+
 export function projectDirectoryActivity(threads: readonly EnvironmentThreadShell[]) {
   const projects = new Map<
     string,
     { threadCount: number; activeCount: number; waitingCount: number; lastActiveAt: string }
   >();
   for (const thread of threads) {
-    if (thread.deletedAt) continue;
+    if (!hasListRow(thread)) continue;
     const key = scopedProjectKey(thread);
     const activity = projects.get(key) ?? {
       threadCount: 0,
@@ -81,12 +97,22 @@ export function projectDirectoryActivity(threads: readonly EnvironmentThreadShel
       lastActiveAt: thread.updatedAt,
     };
     activity.threadCount += 1;
-    if (!thread.archivedAt && isThreadWorking(thread)) activity.activeCount += 1;
+    if (isThreadWorking(thread)) activity.activeCount += 1;
     if (projectNeedsAttention(thread)) activity.waitingCount += 1;
     if (thread.updatedAt > activity.lastActiveAt) activity.lastActiveAt = thread.updatedAt;
     projects.set(key, activity);
   }
   return projects;
+}
+
+/** Working threads on each machine: the directory's active counts, summed over its projects. */
+export function environmentWorkingThreadCounts(threads: readonly EnvironmentThreadShell[]) {
+  const counts = new Map<EnvironmentId, number>();
+  for (const thread of threads) {
+    if (!hasListRow(thread) || !isThreadWorking(thread)) continue;
+    counts.set(thread.environmentId, (counts.get(thread.environmentId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /** Current work is derived from the shell rather than the historical dashboard snapshot. */

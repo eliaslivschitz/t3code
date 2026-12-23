@@ -195,6 +195,7 @@ vi.mock("./projectHeader", () => ({
     subtitle: "Remote box · main",
   }),
   useNewProjectThread: () => newThread,
+  useProjectThreadFilter: () => null,
   projectHeaderActions: (
     labels: { newThread: string; projectSettings: string },
     onNewThread: () => void,
@@ -204,6 +205,7 @@ vi.mock("./projectHeader", () => ({
     { icon: "gearshape", accessibilityLabel: labels.projectSettings, onPress: onSettings },
   ],
 }));
+vi.mock("./ProjectsFleetStrip", () => ({ ProjectsFleetStrip: () => null }));
 vi.mock("./projectVisitStore", () => ({
   useMobileProjectVisitBaseline: () => visit(),
   MobileProjectVisitRecorder: () => null,

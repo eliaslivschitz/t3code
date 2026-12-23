@@ -1,65 +1,67 @@
-import { useAtomValue } from "@effect/atom-react";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { useMessages } from "gt-react-native";
+import { useAtomValue, useAtomSet } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
+import { resetRootStack } from "../../lib/root-stack-reset";
 import { useProjects } from "../../state/entities";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { useWorkspaceEnvironments } from "../../state/workspace";
-import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
-import { useHomeListOptions } from "../home/home-list-options";
-import {
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  sortHomeProjectScopes,
-} from "../home/homeThreadList";
+
+const openedProjectAtom = Atom.make<Pick<EnvironmentProject, "environmentId" | "id"> | null>(
+  null,
+).pipe(Atom.withLabel("mobile:project-pane:opened"));
 
 /**
- * The projects pane beside the thread list: the directory, or the project group it is drilled
- * into. The drilled group is the thread list's project filter, so the pane's bar, its body and the
- * list read one state, and clearing the filter anywhere returns the pane to the directory.
+ * The projects pane beside the thread list: every machine's projects, or the one opened in it.
+ * It neither reads nor sets the list's filter, so opening a project never hides threads.
  */
 export function useProjectPane() {
-  const m = useMessages();
   const projects = useProjects();
-  const environments = useWorkspaceEnvironments();
-  const { machineByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
-  const environmentIds = new Set(
-    homeListFilterEnvironments(environments, machineByEnvironmentId).map(
-      (environment) => environment.environmentId,
-    ),
-  );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
-    useHomeListOptions(environmentIds);
-  const scopeInput = { projects, projectGroupingMode: options.projectGroupingMode };
-  const groups = pickableProjectGroups(
-    sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({ ...scopeInput, environmentId: null }, m),
-      threads: [],
-      pendingTasks: [],
-      projectSortOrder: options.projectSortOrder,
-    }),
-  );
-  const selected = resolveHomeProjectFilterScope(
-    buildHomeProjectScopes({ ...scopeInput, environmentId: options.selectedEnvironmentId }, m),
-    projects,
-    options,
-  );
-  const chosen = selected === null ? undefined : groups.find((group) => group.key === selected.key);
+  const opened = useAtomValue(openedProjectAtom);
+  const setOpened = useAtomSet(openedProjectAtom);
+  const drilled =
+    opened === null
+      ? undefined
+      : projects.find(
+          (project) => project.environmentId === opened.environmentId && project.id === opened.id,
+        );
   return {
     projects,
-    groups,
-    // A lone group has no directory to return to, so the pane opens on it.
-    drilled: chosen ?? (groups.length === 1 ? groups[0] : undefined),
-    /** Back to the directory; unset there and when a lone group fills the pane. */
-    exit: chosen !== undefined && groups.length > 1 ? () => setSelectedProjectKey(null) : undefined,
-    enter: (group: (typeof groups)[number]) => {
-      if (
-        options.selectedEnvironmentId !== null &&
-        !group.projects.some((member) => member.environmentId === options.selectedEnvironmentId)
-      ) {
-        setSelectedEnvironmentId(null);
-      }
-      setSelectedProjectKey(group.key);
-    },
+    /** What the directory lists; archived projects are in Settings. */
+    directory: projects.filter((project) => project.archivedAt == null),
+    drilled,
+    /** Back to the directory; unset there. */
+    exit: drilled ? () => setOpened(null) : undefined,
+    enter: ({ environmentId, id }: EnvironmentProject) => setOpened({ environmentId, id }),
   };
+}
+
+/**
+ * One column has no pane, so a fold moves the project open there to a page of its own, where a
+ * narrow window opens one. The other tabs show no project, so there it only closes.
+ */
+export function useProjectPaneFold(input: {
+  readonly usesSplitView: boolean;
+  readonly threadsTabSelected: boolean;
+}) {
+  const { usesSplitView, threadsTabSelected } = input;
+  const navigation = useNavigation();
+  const { drilled, exit } = useProjectPane();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the window folds outside React, and the page belongs to React Navigation's stack
+  useEffect(() => {
+    if (usesSplitView || !drilled || !exit) return;
+    if (threadsTabSelected) {
+      const page = {
+        name: "ProjectDashboard",
+        params: { environmentId: drilled.environmentId, projectId: drilled.id },
+      };
+      // Directly above Home, so it is under a thread opened from it.
+      resetRootStack(navigation, (state) => {
+        const above = state.routes.findIndex((route) => route.name === "Home") + 1;
+        const routes = [...state.routes.slice(0, above), page, ...state.routes.slice(above)];
+        return { ...state, index: routes.length - 1, routes };
+      });
+    }
+    exit();
+  }, [usesSplitView, threadsTabSelected, drilled, exit, navigation]);
 }

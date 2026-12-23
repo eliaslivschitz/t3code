@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   createInboxReturnTracker,
+  environmentWorkingThreadCounts,
   isThreadWorking,
   projectDirectoryActivity,
   projectNeedsAttention,
@@ -64,30 +65,29 @@ it("counts a thread as waiting on you only while it still needs a person", () =>
   );
 });
 
-it("counts threads that need you apart from ones still working", () => {
-  const projects = projectDirectoryActivity([
-    {
-      ...thread("wait", false),
-      projectId: "app",
-      updatedAt: "2026-06-02T00:00:00.000Z",
-      deletedAt: null,
-      archivedAt: null,
-      hasPendingUserInput: true,
-    },
-    {
-      ...thread("run", true),
-      projectId: "app",
-      updatedAt: "2026-06-03T00:00:00.000Z",
-      deletedAt: null,
-      archivedAt: null,
-    },
-  ] as never);
-  expect(projects.get(`${environmentId}:app`)).toMatchObject({
-    threadCount: 2,
-    waitingCount: 1,
+it("counts the threads the list shows, and those that need you apart from ones still working", () => {
+  const listed = {
+    projectId: "app",
+    updatedAt: "2026-06-02T00:00:00.000Z",
+    deletedAt: null,
+    archivedAt: null,
+    lineage: { relationshipToParent: null },
+  };
+  const threads = [
+    { ...thread("wait", false), ...listed, hasPendingUserInput: true },
+    { ...thread("run", true), ...listed, updatedAt: "2026-06-03T00:00:00.000Z" },
+    { ...thread("parent", true), ...listed, pendingSubagentRequest: "approval" },
+    // Neither has a row of its own.
+    { ...thread("helper", true), ...listed, lineage: { relationshipToParent: "subagent" } },
+    { ...thread("shelved", true), ...listed, archivedAt: "2026-06-04T00:00:00.000Z" },
+  ] as never;
+  expect(projectDirectoryActivity(threads).get(`${environmentId}:app`)).toEqual({
+    threadCount: 3,
+    waitingCount: 2,
     activeCount: 1,
     lastActiveAt: "2026-06-03T00:00:00.000Z",
   });
+  expect(environmentWorkingThreadCounts(threads)).toEqual(new Map([[environmentId, 1]]));
 });
 
 describe("createInboxReturnTracker", () => {

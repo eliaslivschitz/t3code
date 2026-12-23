@@ -53,8 +53,8 @@ export interface ProjectBoardThread {
 export interface ProjectBoard {
   readonly threads: readonly ProjectBoardThread[];
   readonly counts: Record<"needsYou" | "working" | "open" | "done", number>;
-  /** Threads of this project whose loaded shell is deleted. */
-  readonly deleted: ReadonlySet<string>;
+  /** Threads an older dashboard snapshot may still list: deleted, or moved to another project. */
+  readonly gone: ReadonlySet<string>;
 }
 
 function openPullRequest(thread: ProjectBoardShell) {
@@ -78,9 +78,9 @@ function markOf(thread: ProjectBoardShell): ProjectThreadMark {
             : null;
   const state = thread.archivedAt
     ? "archived"
-    : thread.hasPendingApprovals
+    : thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
       ? "approval"
-      : thread.hasPendingUserInput
+      : thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input"
         ? "input"
         : thread.settledOverride === "settled"
           ? "settled"
@@ -96,12 +96,16 @@ function projectBoard(
   projectId: string,
 ): ProjectBoard {
   const rows: ProjectBoardThread[] = [];
-  const deleted = new Set<string>();
+  const gone = new Set<string>();
   for (const thread of threads) {
-    if (thread.environmentId !== environmentId || thread.projectId !== projectId) continue;
+    if (thread.environmentId !== environmentId) continue;
+    if (thread.projectId !== projectId) {
+      if (!thread.deletedAt) gone.add(thread.id);
+      continue;
+    }
     if (thread.lineage && !isListedThreadLineage(thread.lineage)) continue;
     if (thread.deletedAt) {
-      deleted.add(thread.id);
+      gone.add(thread.id);
       continue;
     }
     rows.push({
@@ -119,7 +123,7 @@ function projectBoard(
   );
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
   for (const row of rows) counts[projectThreadLane(row, row.mark)] += 1;
-  return { threads: rows, counts, deleted };
+  return { threads: rows, counts, gone };
 }
 
 function projectBoardMarks(board: ProjectBoard): Record<string, ProjectThreadMark> {
@@ -173,14 +177,14 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
 function mergeProjectDashboard(
   local: ProjectDashboard,
   remote: ProjectDashboard | null,
-  deleted: ReadonlySet<string>,
+  gone: ReadonlySet<string>,
 ): ProjectDashboard {
   if (!remote) return local;
   const live = new Map(local.threads.map((thread) => [thread.threadId, thread]));
   const seen = new Set(remote.threads.map((thread) => thread.threadId));
   const threads: ProjectDashboard["threads"][number][] = [];
   for (const thread of remote.threads) {
-    if (deleted.has(thread.threadId)) continue;
+    if (gone.has(thread.threadId)) continue;
     const shell = live.get(thread.threadId);
     if (!shell) {
       threads.push(thread);
@@ -218,7 +222,7 @@ export function presentedProjectDashboard(
 ) {
   const board = projectBoard(threads, environmentId, projectId);
   const marks = projectBoardMarks(board);
-  const data = mergeProjectDashboard(localProjectDashboard(board), remote, board.deleted);
+  const data = mergeProjectDashboard(localProjectDashboard(board), remote, board.gone);
   // Shell snapshots omit older settled threads; a loaded shell's live mark still wins.
   for (const thread of data.threads) {
     if (thread.settled && !(thread.threadId in marks)) {

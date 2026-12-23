@@ -35,6 +35,7 @@ import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { openSettings } from "../settings/settings-navigation";
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 
 function useProjectOpenWa(environmentId: EnvironmentId, projectId: ProjectId) {
@@ -252,7 +253,7 @@ function ProjectSettingsLink({
         icon="gearshape"
         onPress={() => {
           onClose();
-          navigation.navigate("SettingsProjectOverview");
+          openSettings(navigation, "SettingsProjectOverview");
           selectProject(group?.key ?? null);
         }}
       />

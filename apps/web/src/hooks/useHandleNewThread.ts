@@ -10,7 +10,12 @@ import {
   type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import {
+  type AnyRouter,
+  type MakeRouteMatchUnion,
+  useMatches,
+  useRouter,
+} from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
@@ -447,6 +452,23 @@ export function createNewThreadHandler(router: AnyRouter) {
   };
 }
 
+export const openProjectPage = (matches: ReadonlyArray<MakeRouteMatchUnion>) =>
+  matches.find((match) => match.routeId === "/_chat/projects")?.search;
+
+/** The project whose page is open. New thread starts there, as it does from an open thread. */
+export function resolveOpenProjectRef(
+  page: ReturnType<typeof openProjectPage>,
+  projects: ReadonlyArray<EnvironmentProject>,
+): ScopedProjectRef | null {
+  const project = projects.find(
+    (candidate) =>
+      candidate.archivedAt == null &&
+      candidate.environmentId === page?.environment &&
+      candidate.id === page.project,
+  );
+  return project ? scopeProjectRef(project.environmentId, project.id) : null;
+}
+
 export function resolveDefaultProjectRef(
   projects: ReadonlyArray<EnvironmentProject>,
   projectOrder: readonly string[],
@@ -503,13 +525,16 @@ export function useHandleNewThread() {
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const defaultProjectRef = resolveDefaultProjectRef(
-    projects,
-    projectOrder,
-    lastUsedProjectKey,
-    defaultProjectFallbackReady,
-    groupingSettings,
-  );
+  const openPage = useMatches({ select: openProjectPage });
+  const defaultProjectRef =
+    resolveOpenProjectRef(openPage, projects) ??
+    resolveDefaultProjectRef(
+      projects,
+      projectOrder,
+      lastUsedProjectKey,
+      defaultProjectFallbackReady,
+      groupingSettings,
+    );
 
   return {
     activeDraftThread,

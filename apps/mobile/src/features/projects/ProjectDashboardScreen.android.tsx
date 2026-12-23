@@ -18,7 +18,7 @@ import { projectOverview, type ProjectPulseFilter } from "@t3tools/project-dashb
 import { threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -62,7 +62,9 @@ import {
   embeddedProjectSettingsOpenAtom,
   projectHeaderActions,
   useNewProjectThread,
+  useOpenProjectThread,
   useProjectHeaderData,
+  useProjectThreadFilter,
   usePublishEmbeddedProjectHeader,
 } from "./projectHeader";
 import { projectTasksSummary, sinceVisitSummary } from "./project-pulse-data";
@@ -354,12 +356,15 @@ function projectActionHandler(
 
 /** The projects directory both its route and the thread list's empty pane render. */
 export function ProjectDirectoryList({
+  header,
   projects,
   query,
   sort,
   density,
   onSelect,
 }: {
+  /** Stays above the list, which scrolls inside its page. */
+  readonly header?: ReactNode;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly query: string;
   readonly sort: ProjectDirectorySort;
@@ -369,11 +374,14 @@ export function ProjectDirectoryList({
   const gt = useGT();
   const page = useDirectoryPage(projects, query, sort, density);
   return (
-    <ProjectPageBody
-      title={gt`Projects`}
-      page={page}
-      onAction={projectActionHandler(projects, onSelect)}
-    />
+    <>
+      {header}
+      <ProjectPageBody
+        title={gt`Projects`}
+        page={page}
+        onAction={projectActionHandler(projects, onSelect)}
+      />
+    </>
   );
 }
 
@@ -469,7 +477,9 @@ export function Dashboard({
     { environmentId, projectId, subtitle: header.subtitle },
     embedded,
   );
-  const newThread = useNewProjectThread(environmentId, projectId);
+  const openThread = useOpenProjectThread(embedded);
+  const newThread = useNewProjectThread(environmentId, projectId, embedded);
+  const threadFilter = useProjectThreadFilter(environmentId, projectId);
   // A pull's spinner holds until its refetch settles, over data or a failed first read alike.
   if (pulled && !dashboard.isPending) setPulled(false);
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
@@ -547,10 +557,7 @@ export function Dashboard({
         const thread = presented.data.threads.find(
           (t) => t.source !== "bb" && t.threadId === action.threadId,
         );
-        if (thread)
-          navigation.dispatch(
-            StackActions.push("Thread", { environmentId, threadId: thread.threadId }),
-          );
+        if (thread) openThread({ environmentId, threadId: thread.threadId });
         break;
       }
       case "open-only":
@@ -599,6 +606,7 @@ export function Dashboard({
       scheduledTasks={scheduledTasks}
       scripts={page.kind === "dashboard" ? (page.content.scripts ?? []) : []}
       onOpenScheduledTask={openScheduledTask}
+      onOpenThread={openThread}
       header={<ProjectPageBody page={page} title={title} onAction={onAction} fitContent />}
     />
   );
@@ -609,6 +617,12 @@ export function Dashboard({
     ) : (
       list
     );
+  const headerActions = projectHeaderActions(
+    labels,
+    newThread,
+    () => setSettingsOpen(true),
+    threadFilter,
+  );
   const pageView = embedded ? (
     <>
       {rail ? (
@@ -638,23 +652,22 @@ export function Dashboard({
               {projectCountLabels(m).threads(presented.data.threads.length)}
             </AppText>
           </Pressable>
-          <IconButton accessibilityLabel={labels.newThread} icon="plus" onPress={newThread} />
-          <IconButton
-            accessibilityLabel={labels.projectSettings}
-            icon="gearshape"
-            onPress={() => setSettingsOpen(true)}
-          />
+          {headerActions.map((action) => (
+            <IconButton
+              key={action.accessibilityLabel}
+              accessibilityLabel={action.accessibilityLabel}
+              icon={action.icon}
+              selected={action.selected}
+              onPress={action.onPress}
+            />
+          ))}
         </View>
       ) : null}
       {/* Keep the task editor and the topic list mounted when the divider reaches the rail. */}
       <View className={rail ? "hidden" : "min-h-0 flex-1"}>{content}</View>
     </>
   ) : (
-    <SettingsScreen
-      title={title}
-      subtitle={header.subtitle}
-      actions={projectHeaderActions(labels, newThread, () => setSettingsOpen(true))}
-    >
+    <SettingsScreen title={title} subtitle={header.subtitle} actions={headerActions}>
       <View className="flex-1">{content}</View>
     </SettingsScreen>
   );

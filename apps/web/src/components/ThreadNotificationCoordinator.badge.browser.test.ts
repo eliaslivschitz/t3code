@@ -525,37 +525,9 @@ it("gives each Windows notification for a thread its own tag and closes the prev
   });
 });
 
-it("follows this tab's project filter without replaying suppressed alerts", async () => {
+it("notifies about a project the sidebar's filter leaves out", async () => {
   await using app = setup();
-  app.start();
-  const completed = (turnId: string, completedAt: string) =>
-    shell({ latestTurn: { turnId, state: "completed", completedAt } });
-  const titles = () => TestNotification.sent.map(({ title }) => title);
-
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
-  state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
-  expect(titles()).toEqual([]);
-  expect(state.sound).not.toHaveBeenCalled();
-
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  expect(titles()).toEqual([]);
-
-  state.shells.set(
-    "one",
-    shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
-  );
-  state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(titles()).toEqual(["Thread completed"]);
-
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
-  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
-  expect(state.badge).toHaveBeenLastCalledWith(0);
-});
-
-it("notifies like the sidebar when the filtered project has not loaded", async () => {
-  await using app = setup();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
   app.start();
   state.shells.set(
     "one",
@@ -565,6 +537,7 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 });
 
 it("badges Done threads on initial load even while focused or when notifications are off", async () => {
@@ -648,7 +621,7 @@ it("removes Done threads on visit, settle, archive, snooze, new run, and filter,
   useUiStateStore.getState().markThreadVisited("one:done", "2026-09-13T07:06:00.000Z");
   expect(state.badge).toHaveBeenLastCalledWith(0);
 
-  // Restore Done state, then test settle, archive, snooze + wake, new run, and project filter.
+  // Restore Done state, then test settle, archive, snooze + wake, and new run.
   state.shells.set("one", shell(done));
   expect(state.badge).toHaveBeenLastCalledWith(1);
 
@@ -684,7 +657,4 @@ it("removes Done threads on visit, settle, archive, snooze, new run, and filter,
   expect(state.badge).toHaveBeenLastCalledWith(0);
   state.shells.set("one", shell(done));
   expect(state.badge).toHaveBeenLastCalledWith(1);
-
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
-  expect(state.badge).toHaveBeenLastCalledWith(0);
 });

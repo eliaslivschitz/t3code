@@ -118,6 +118,7 @@ import { useThreadListScrollAnchor } from "./thread-list-scroll-anchor";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RecentSearchList } from "../home/RecentSearchList";
+import { ThreadListFilters } from "../home/ThreadListFilters";
 import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
@@ -936,6 +937,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // Android: the bar floats below the list.
   return (
     <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
+      {/* The bar only marks that a filter is set; this names it, with its reset. */}
+      {options.selectedEnvironmentId !== null || selectedProjectKey !== null ? (
+        <View>
+          <ThreadListFilters
+            gutter={0}
+            environments={environments}
+            projects={projectFilterOptions}
+            selectedEnvironmentId={options.selectedEnvironmentId}
+            selectedProjectKey={selectedProjectKey}
+            onEnvironmentChange={setSelectedEnvironmentId}
+            onProjectChange={setSelectedProjectKey}
+          />
+        </View>
+      ) : null}
       <View
         ref={bindContainer}
         className="flex-1"

@@ -98,7 +98,13 @@ import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-stat
 import { editDraft } from "../settings/scheduledTaskDraft";
 import { projectScriptMenuIcon } from "../terminal/terminalMenu";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
-import { projectHeaderActions, useNewProjectThread, useProjectHeaderData } from "./projectHeader";
+import {
+  projectHeaderActions,
+  useNewProjectThread,
+  useProjectHeaderData,
+  useProjectThreadFilter,
+} from "./projectHeader";
+import { ProjectsFleetStrip } from "./ProjectsFleetStrip";
 import { projectTasksSummary } from "./project-pulse-data";
 import { ProjectTasksSection } from "./ProjectTasksSection";
 import { useProjectWork } from "./useProjectWork";
@@ -250,12 +256,14 @@ export function ProjectPickerDirectory({
 }
 
 export function ProjectDirectoryList({
+  header,
   projects,
   query,
   sort,
   density = "full",
   onSelect,
 }: {
+  readonly header?: ReactNode;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly query: string;
   readonly sort: ProjectDirectorySort;
@@ -302,6 +310,7 @@ export function ProjectDirectoryList({
   }
   return (
     <Content>
+      {header ? <View className="-mx-4 -mt-4">{header}</View> : null}
       {projects.length === 0 ? (
         <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
       ) : null}
@@ -386,7 +395,7 @@ export function ProjectDirectoryScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const projects = useProjects();
+  const projects = useProjects().filter((project) => project.archivedAt == null);
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const labels = projectDashboardLabels(m);
@@ -421,6 +430,7 @@ export function ProjectDirectoryScreen() {
         </View>
       )}
       <ProjectDirectoryList
+        header={query.trim() ? undefined : <ProjectsFleetStrip />}
         projects={projects}
         query={query}
         sort={sort}
@@ -563,6 +573,7 @@ function DashboardFrame(props: {
   readonly onSettings: () => void;
   readonly newThreadLabel: string;
   readonly onNewThread: () => void;
+  readonly threadFilter: ReturnType<typeof useProjectThreadFilter>;
   readonly refreshLabel: string;
   readonly refreshDisabled: boolean;
   readonly onRefresh: () => void;
@@ -572,6 +583,7 @@ function DashboardFrame(props: {
     { newThread: props.newThreadLabel, projectSettings: props.settingsLabel },
     props.onNewThread,
     props.onSettings,
+    props.threadFilter,
   );
   if (props.embedded) {
     return (
@@ -590,6 +602,7 @@ function DashboardFrame(props: {
               key={action.accessibilityLabel}
               accessibilityRole="button"
               accessibilityLabel={action.accessibilityLabel}
+              accessibilityState={{ selected: action.selected }}
               onPress={action.onPress}
               className="size-11 items-center justify-center"
             >
@@ -709,7 +722,8 @@ export function Dashboard({
       ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId } })
       : null,
   );
-  const newThread = useNewProjectThread(environmentId, projectId);
+  const newThread = useNewProjectThread(environmentId, projectId, embedded);
+  const threadFilter = useProjectThreadFilter(environmentId, projectId);
   const presented = presentedProjectDashboard(
     shells,
     environmentId,
@@ -871,6 +885,7 @@ export function Dashboard({
         onSettings={() => setSettingsOpen(true)}
         newThreadLabel={labels.newThread}
         onNewThread={newThread}
+        threadFilter={threadFilter}
         refreshLabel={gt`Refresh`}
         refreshDisabled={!connected || refreshing}
         onRefresh={refreshPage}
