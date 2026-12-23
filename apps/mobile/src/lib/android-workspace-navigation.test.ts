@@ -36,6 +36,7 @@ const options = {
     "SettingsOpenSourceLicenses",
     "SettingsUsage",
     "SettingsUsageAccount",
+    "SettingsUsageBreakdown",
   ],
   routeParamList: {},
   routeGetIdList: {},
