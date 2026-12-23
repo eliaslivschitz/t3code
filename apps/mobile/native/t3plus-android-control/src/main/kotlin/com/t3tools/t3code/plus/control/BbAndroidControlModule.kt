@@ -71,19 +71,6 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
-    fun tailnet(action: String, promise: Promise) {
-        moduleScope.launch {
-            try {
-                promise.resolve(Tailnet.action(reactContext, action))
-            } catch (_: LinkageError) {
-                promise.reject("TAILNET_UNAVAILABLE", "Tailscale is unavailable on this device.")
-            } catch (_: Exception) {
-                promise.reject("TAILNET_FAILED", "Could not update the Tailscale connection.")
-            }
-        }
-    }
-
-    @ReactMethod
     fun importExpoUpdate(target: String, url: String, sha256: String, size: Double, promise: Promise) {
         moduleScope.launch(Dispatchers.IO) {
             runCatching { PlusUpdateArchive.importRelease(reactContext, target, url, sha256, size.toLong()) }

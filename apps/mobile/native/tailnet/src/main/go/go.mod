@@ -1,8 +1,11 @@
-module t3code/plus/tailnet
+module t3code/tailnet
 
 go 1.27.4
 
-require tailscale.com v1.106.7
+require (
+	golang.org/x/sys v0.50.0
+	tailscale.com v1.106.7
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -41,7 +44,6 @@ require (
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

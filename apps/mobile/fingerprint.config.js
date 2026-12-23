@@ -68,6 +68,9 @@ module.exports = {
     ...(isPersonal
       ? [
           { type: "dir", filePath: "native/update-archive", reasons: ["signedUpdates"] },
+          { type: "dir", filePath: "native/tailnet/src/main", reasons: ["tailnet"] },
+          { type: "file", filePath: "native/tailnet/build.gradle.kts", reasons: ["tailnet"] },
+          { type: "file", filePath: "native/tailnet/consumer-rules.pro", reasons: ["tailnet"] },
           { type: "dir", filePath: "../../native/libghostty-vt/include", reasons: ["terminal"] },
           // Expo follows the paths of some pictures in app.config.ts, but not of these.
           ...[

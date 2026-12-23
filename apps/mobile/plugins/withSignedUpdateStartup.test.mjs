@@ -48,17 +48,17 @@ it.each([
       })
     ).modResults.contents;
   const generated = await apply(old);
-  expect(generated).toContain(
-    `super.attachBaseContext(base)\n    com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3${variant}.invalid")`,
-  );
+  // Tailscale goes first: the interceptor builds an HTTP client, which keeps its proxy.
+  const tailnet = `    com.t3tools.tailnet.Tailnet.install(this, "t3${variant}-android")\n`;
+  const updates = `    com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3${variant}.invalid")`;
+  expect(generated).toContain(`super.attachBaseContext(base)\n${tailnet}${updates}\n  }`);
   expect(generated.match(/override fun attachBaseContext/g)).toHaveLength(1);
   expect(generated).not.toContain("externalMediaDirs");
   expect(generated).not.toContain("PlusUpdateArchive.install");
-  const tailnet = " { com.t3tools.t3code.plus.control.Tailnet.configure(this, it) }";
-  expect(generated.includes(tailnet)).toBe(variant === "plus");
-  if (variant === "plus") {
-    expect(await apply(generated.replace(tailnet, ""))).toBe(generated);
-  }
+  const lastRelease = generated
+    .replace(tailnet, "")
+    .replace(updates, `${updates} { com.t3tools.t3code.plus.control.Tailnet.configure(this, it) }`);
+  expect(await apply(lastRelease)).toBe(generated);
   expect(await apply(generated)).toBe(generated);
   expect(await apply(template)).toBe(generated);
 });

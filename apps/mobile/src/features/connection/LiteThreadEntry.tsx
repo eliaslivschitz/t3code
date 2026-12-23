@@ -8,6 +8,7 @@ import { useGT } from "gt-react-native";
 import { AppText } from "../../components/ui/AppText";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { isEmbeddedTailscaleAvailable } from "../../lib/native/tailnet";
 import { liteThreadId } from "./lite";
 import { liteConnectionErrorKey, type LiteConnectionErrorKey } from "./litePair";
 import { ensureLiteSession } from "./litePairClient";
@@ -54,6 +55,9 @@ export function LiteThreadEntry() {
     <View className="flex-1 justify-center gap-4 bg-screen px-6">
       <AppText className="text-foreground">{plusMessage(gt, failure)}</AppText>
       <Button title={gt`Try again`} onPress={retry} />
+      {isEmbeddedTailscaleAvailable() ? (
+        <Button title="Tailscale" onPress={() => navigation.navigate("Connections")} />
+      ) : null}
     </View>
   );
 }

@@ -1,0 +1,1 @@
+-keep class com.t3tools.tailnet.Tailnet { native <methods>; }

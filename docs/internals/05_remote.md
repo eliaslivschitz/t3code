@@ -76,6 +76,30 @@ through `/api/preview/tunnel` on the environment's own origin:
   on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
   the listeners do not check the owner.
 
+## Tailscale runs inside the Android apps
+
+T3Code+ and T3 Lite run a Tailscale node in their own process
+([`native/tailnet`](../../apps/mobile/native/tailnet)), with no VPN. Everything reaches it through a
+SOCKS5 proxy on 127.0.0.1:
+
+- **Nothing opts in.** A `ProxySelector` for the whole process sends Tailscale addresses to the
+  proxy. It is installed before the first HTTP client, because a client keeps the selector it was
+  built with. A client with a proxy setting of its own, or native code that opens its own sockets,
+  goes around it.
+- **All web views share one proxy setting**, also with the tunnel behind **Open on this device**. Set
+  it only through
+  [`WebViewProxy`](../../apps/mobile/modules/t3-preview-tunnel/android/src/main/java/expo/modules/t3previewtunnel/WebViewProxy.kt).
+- **It accepts only this process.** Every app on the phone can reach 127.0.0.1, and a web view cannot
+  send a password to a SOCKS proxy, so the proxy looks for the other end of each connection among the
+  process's own sockets. The phone's listener for **Open on this device** does the same.
+- **It leads only to T3 servers.** Pages that agents write run in these apps, and must not reach the
+  other services on the owner's machines. A name is looked up in Tailscale's own network map, only
+  the owner's own machines count, and the address has to answer as an environment. Any other
+  `*.ts.net` name is a page on the internet. Any other Tailscale address is refused, because outside
+  Tailscale the same address is a stranger's.
+- **The node comes and goes, the proxy stays.** Tailscale keeps the radio awake, so the node stops a
+  while after the last screen and the last connection closed, and the next request starts it again.
+
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.

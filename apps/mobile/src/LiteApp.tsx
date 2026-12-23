@@ -17,7 +17,9 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import { LiteConnectionsScreen } from "./features/connection/LiteConnectionsScreen";
 import { LiteThreadEntry } from "./features/connection/LiteThreadEntry";
+import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
 import { installPrivateUpdates } from "./features/updates/private-updates";
 import { UpdateNotice } from "./features/updates/UpdateNotice";
 import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
@@ -34,6 +36,7 @@ import {
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
+import { isEmbeddedTailscaleAvailable } from "./lib/native/tailnet";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import { attachRootNavigation } from "./lib/rootNavigation";
 
@@ -55,6 +58,7 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installThreadOutboxDelivery(),
   installComposerAttachmentUploads(),
+  installTailscaleSignIn(),
   installPrivateUpdates(),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
@@ -67,6 +71,7 @@ const LiteStack = createNativeStackNavigator({
   screens: {
     LiteEntry: LiteThreadEntry,
     Thread: ThreadRouteScreen,
+    Connections: { screen: LiteConnectionsScreen, if: isEmbeddedTailscaleAvailable },
   },
 });
 

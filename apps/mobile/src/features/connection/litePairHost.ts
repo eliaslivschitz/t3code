@@ -1,4 +1,5 @@
 import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import {
   AuthOrchestrationOperateScope,
@@ -12,6 +13,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { DeviceEventEmitter, NativeModules } from "react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { addressOutsideApp } from "../../lib/addressOutsideApp";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { decodeLiteRequest, LiteConnectionError, liteConnectionErrorKey } from "./litePair";
 
@@ -54,7 +56,15 @@ async function answer(raw: string) {
   return Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      return yield* registry.run(EnvironmentId.make(environmentId), issueLiteGrant);
+      const grant = yield* registry.run(EnvironmentId.make(environmentId), issueLiteGrant);
+      const discovery = yield* Discovery.RelayEnvironmentDiscovery;
+      const relay = yield* SubscriptionRef.get(discovery.state);
+      // T3 Lite has a Tailscale of its own, which can be signed out. It learns the other addresses
+      // from the server.
+      return {
+        ...grant,
+        httpBaseUrl: addressOutsideApp(relay, grant.environmentId, grant.httpBaseUrl),
+      };
     }).pipe(
       Effect.catchTags({
         EnvironmentNotRegisteredError: () =>

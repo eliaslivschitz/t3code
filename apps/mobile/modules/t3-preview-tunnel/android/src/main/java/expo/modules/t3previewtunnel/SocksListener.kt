@@ -1,8 +1,13 @@
 package expo.modules.t3previewtunnel
 
+import android.os.ParcelFileDescriptor
+import android.system.Os
 import java.io.DataInputStream
+import java.io.File
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
@@ -54,10 +59,25 @@ private fun isLoopbackName(name: String): Boolean {
 }
 
 /**
+ * Whether this app opened the connection. Every app on the phone can reach 127.0.0.1, so look for
+ * its other end among this process's own sockets.
+ */
+private fun isOwn(socket: Socket): Boolean = File("/proc/self/fd").list().orEmpty().any { fd ->
+  runCatching {
+    Os.readlink("/proc/self/fd/$fd").startsWith("socket:") &&
+      ParcelFileDescriptor.fromFd(fd.toInt()).use {
+        Os.getsockname(it.fileDescriptor) == socket.remoteSocketAddress &&
+          Os.getpeername(it.fileDescriptor) == socket.localSocketAddress
+      }
+  }.getOrDefault(false)
+}
+
+/**
  * A SOCKS listener on 127.0.0.1 that carries each loopback CONNECT over one WebSocket to the
  * environment's /api/preview/tunnel. It never connects anywhere on this device, so a tunnel that
  * fails is a connection error, never one of this device's own servers. SOCKS4 is accepted too,
- * because WebView's `socks://` proxy scheme speaks it.
+ * because WebView's `socks://` proxy scheme speaks it. The hosts of the app's own proxy arrive here
+ * as well while a tunnel is open, and go on to that proxy.
  */
 internal class SocksListener(private val requestAccess: () -> String?) {
   private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -99,11 +119,14 @@ internal class SocksListener(private val requestAccess: () -> String?) {
   private sealed interface Handshake {
     data class Connect(val port: Int, val reply: (Boolean) -> ByteArray) : Handshake
 
+    data class Forward(val host: String, val port: Int) : Handshake
+
     data class Refuse(val reply: ByteArray) : Handshake
   }
 
   private fun serve(socket: Socket) {
     try {
+      if (!isOwn(socket)) return
       // A client that stalls mid-handshake is dropped; the tunnel itself has no deadline.
       socket.soTimeout = HANDSHAKE_TIMEOUT_MS
       val input = DataInputStream(socket.getInputStream())
@@ -116,6 +139,7 @@ internal class SocksListener(private val requestAccess: () -> String?) {
       when (handshake) {
         null -> Unit
         is Handshake.Refuse -> output.write(handshake.reply)
+        is Handshake.Forward -> forward(socket, input, output, handshake)
         is Handshake.Connect -> connect(socket, input, output, handshake)
       }
     } catch (_: Exception) {
@@ -151,15 +175,25 @@ internal class SocksListener(private val requestAccess: () -> String?) {
     val version = input.readUnsignedByte()
     val command = input.readUnsignedByte()
     input.readUnsignedByte()
+    var name: String? = null
     val loopback = when (input.readUnsignedByte()) {
       1 -> ByteArray(4).also { input.readFully(it) }[0] == 127.toByte()
+
       4 -> InetAddress.getByAddress(ByteArray(16).also { input.readFully(it) }).isLoopbackAddress
-      3 -> isLoopbackName(String(ByteArray(input.readUnsignedByte()).also { input.readFully(it) }))
+
+      3 -> {
+        name = String(ByteArray(input.readUnsignedByte()).also { input.readFully(it) })
+        isLoopbackName(name)
+      }
+
       else -> return Handshake.Refuse(socks5Reply(8))
     }
     val port = input.readUnsignedShort()
     if (version != 5 || command != 1) return Handshake.Refuse(socks5Reply(7))
-    if (!loopback) return Handshake.Refuse(socks5Reply(2))
+    if (!loopback) {
+      if (name != null && WebViewProxy.appPort != 0) return Handshake.Forward(name, port)
+      return Handshake.Refuse(socks5Reply(2))
+    }
     return Handshake.Connect(port) { ok -> socks5Reply(if (ok) 0 else 1) }
   }
 
@@ -192,6 +226,33 @@ internal class SocksListener(private val requestAccess: () -> String?) {
   }
 
   private fun socks5Reply(code: Int) = byteArrayOf(5, code.toByte(), 0, 1, 0, 0, 0, 0, 0, 0)
+
+  private fun forward(
+    socket: Socket,
+    input: DataInputStream,
+    output: OutputStream,
+    target: Handshake.Forward
+  ) {
+    val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", WebViewProxy.appPort))
+    Socket(proxy).use { upstream ->
+      val address = InetSocketAddress.createUnresolved(target.host, target.port)
+      val connected = runCatching { upstream.connect(address, HANDSHAKE_TIMEOUT_MS) }.isSuccess
+      output.write(socks5Reply(if (connected) 0 else 1))
+      if (!connected) return
+      socket.soTimeout = 0
+      val sender = Thread({
+        runCatching {
+          input.copyTo(upstream.getOutputStream())
+          upstream.shutdownOutput()
+        }.onFailure { runCatching { upstream.close() } }
+      }, "t3-preview-tunnel-up").apply { isDaemon = true }
+      sender.start()
+      upstream.getInputStream().copyTo(output)
+      // Let the page read what has already arrived before the connection ends.
+      socket.shutdownOutput()
+      sender.join(1000)
+    }
+  }
 
   @Suppress("ReturnCount") // Each failed step answers the client and stops.
   private fun tunnel(

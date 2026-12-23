@@ -11,7 +11,7 @@ import { useState } from "react";
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
-import { isEmbeddedTailscaleAvailable } from "../lib/native/android-control";
+import { isEmbeddedTailscaleAvailable } from "../lib/native/tailnet";
 import { environmentPresentations } from "./presentation";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";

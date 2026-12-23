@@ -315,7 +315,9 @@ function Test-PersonalUpdatesConfig {
   $expectedHost = if ($isLite) { "updates.t3lite.invalid" } else { "updates.t3plus.invalid" }
   $expectedChannel = if ($isLite) { "lite" } else { "plus" }
   $certRel = if ($isLite) { "native/update-archive/lite-certificate.pem" } else { "native/t3plus-android-control/update-certificate.pem" }
-  if ((Get-Content $application -Raw) -notmatch ([regex]::Escape("UpdateArchiveImporter.install(this, `"$expectedHost`")"))) { return $false }
+  $startup = Get-Content $application -Raw
+  if (-not $startup.Contains("UpdateArchiveImporter.install(this, `"$expectedHost`")")) { return $false }
+  if (-not $startup.Contains("Tailnet.install(this, `"t3$expectedChannel-android`")")) { return $false }
   [xml]$manifest = Get-Content $manifestPath -Raw
   $metadata = @{}
   foreach ($entry in $manifest.manifest.application.'meta-data') {
@@ -426,6 +428,9 @@ try {
   $apkEntries = & $aapt list $apkSrc
   if ($apkEntries -notcontains "assets/app.manifest" -or $apkEntries -notcontains "assets/fingerprint") {
     throw "Verification failed: Expo embedded update manifest or runtime fingerprint is missing from $apkSrc"
+  }
+  if ($apkEntries -notcontains "lib/arm64-v8a/libt3tailnet.so") {
+    throw "Verification failed: Tailscale (libt3tailnet.so) is missing from $apkSrc"
   }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $apkZip = [System.IO.Compression.ZipFile]::OpenRead($apkSrc)

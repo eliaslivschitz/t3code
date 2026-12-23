@@ -2,7 +2,6 @@ package com.t3tools.updates
 
 import android.content.Context
 import com.facebook.react.modules.network.OkHttpClientProvider
-import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Response
@@ -66,9 +65,9 @@ object SignedUpdateArchive {
         return "sig=\"$signature\", keyid=\"main\""
     }
 
-    fun install(context: Context, host: String, configure: (OkHttpClient.Builder) -> Unit = {}, archiveFile: () -> File?) {
+    fun install(context: Context, host: String, archiveFile: () -> File?) {
         OkHttpClientProvider.setOkHttpClientFactory {
-            OkHttpClientProvider.createClientBuilder(context).also(configure).addInterceptor { chain ->
+            OkHttpClientProvider.createClientBuilder(context).addInterceptor { chain ->
                 val request = chain.request()
                 if (request.url.host != host) return@addInterceptor chain.proceed(request)
                 val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)

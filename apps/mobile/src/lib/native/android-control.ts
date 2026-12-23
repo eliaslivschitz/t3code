@@ -80,18 +80,6 @@ export function missingCommonAndroidPermissions(
   );
 }
 
-export type TailnetStatus =
-  | "off"
-  | "paused"
-  | "connecting"
-  | "login"
-  | "approval"
-  | "connected"
-  | "dns"
-  | "unavailable";
-
-export type TailnetAction = "status" | "connect" | "disconnect" | "forget";
-
 export interface AndroidControlConsentStatus {
   readonly active: boolean;
   readonly paused: boolean;
@@ -110,7 +98,6 @@ interface NativeT3PlusAndroidControl {
   getControlConsentStatus?(): Promise<string>;
   stopControlConsent?(): Promise<string>;
   setControlConsentPaused?(paused: boolean): Promise<string>;
-  tailnet?(action: TailnetAction): Promise<TailnetStatus>;
   getStatus(): Promise<string>;
   importExpoUpdate?(
     target: "plus" | "lite",
@@ -241,14 +228,6 @@ function getNativeModule(): NativeT3PlusAndroidControl | null {
 
 export function isAndroidControlAvailable(): boolean {
   return getNativeModule() !== null;
-}
-
-export function isEmbeddedTailscaleAvailable(): boolean {
-  return typeof getNativeModule()?.tailnet === "function";
-}
-
-export async function updateTailnet(action: TailnetAction): Promise<TailnetStatus> {
-  return (await getNativeModule()?.tailnet?.(action)) ?? "unavailable";
 }
 
 export function isThreadSyncControlAvailable(): boolean {

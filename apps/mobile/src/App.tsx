@@ -1,6 +1,7 @@
 import { installEditDownloads } from "./features/camera/editDownloads";
 import { installLitePairHost } from "./features/connection/litePairHost";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
+import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import Constants from "expo-constants";
@@ -326,6 +327,7 @@ const appServiceDisposers = [
   installBackgroundThreadSync(),
   installHotThreadKeepAlive(),
   installPermissionUpdateNotice(),
+  installTailscaleSignIn(),
   installThreadOutboxDelivery(),
   installIdleThreadPages(savesEveryThread),
   installComposerAttachmentUploads(),

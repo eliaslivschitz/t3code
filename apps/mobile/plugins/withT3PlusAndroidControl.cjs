@@ -44,6 +44,7 @@ function addIntentFilter(activity, actionName, categoryNames) {
 
 module.exports = function withT3PlusAndroidControl(config) {
   config = require("./withPersonalAndroidReleaseSigning.cjs")(config);
+  config = require("./withTailnet.cjs")(config, "t3plus-android");
   config = withSettingsGradle(config, (mod) => {
     if (!mod.modResults.contents.includes('":t3plus-android-control"')) {
       mod.modResults.contents = [
@@ -186,7 +187,7 @@ module.exports = function withT3PlusAndroidControl(config) {
 
   config = require("./withSignedUpdateStartup.cjs")(
     config,
-    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid") { com.t3tools.t3code.plus.control.Tailnet.configure(this, it) }',
+    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")',
   );
   return withT3PlusAndroidBuildPaths(config);
 };

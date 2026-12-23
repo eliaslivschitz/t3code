@@ -1127,6 +1127,7 @@ function ThreadRouteContent(
         threadId={ThreadId.make(threadId)}
       />
     ) : null;
+  const routeNames = navigation.getState()?.routeNames;
   const renderActionsInspector = () =>
     selectedThread !== null ? (
       <ThreadActionsInspectorWhileVisible
@@ -1159,6 +1160,11 @@ function ThreadRouteContent(
                 targetTitle: mergeBackTargetThread?.title ?? null,
                 onPress: () => void handleMergeBack(),
               }
+            : null
+        }
+        onOpenConnections={
+          routeNames?.includes("Connections") && !routeNames.includes("Home")
+            ? () => void navigation.navigate("Connections")
             : null
         }
       />

@@ -1,16 +1,18 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useCallback, useRef, useState } from "react";
-import { Alert, AppState, View } from "react-native";
+import { AppState, View } from "react-native";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import {
   isEmbeddedTailscaleAvailable,
   updateTailnet,
   type TailnetAction,
   type TailnetStatus,
-} from "../../lib/native/android-control";
+} from "../../lib/native/tailnet";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 
 export function TailscaleSection() {
   return isEmbeddedTailscaleAvailable() ? <EmbeddedTailscale /> : null;
@@ -19,19 +21,17 @@ export function TailscaleSection() {
 function EmbeddedTailscale() {
   const gt = useGT();
   const [status, setStatus] = useState<TailnetStatus | null>(null);
-  const [busy, setBusy] = useState(false);
   const revision = useRef(0);
   const update = useCallback(async (action: TailnetAction) => {
     const current = ++revision.current;
-    if (action !== "status") setBusy(true);
-    try {
-      const next = await updateTailnet(action);
-      if (current === revision.current) setStatus(next);
-    } catch {
-      if (current === revision.current) setStatus("unavailable");
-    } finally {
-      if (current === revision.current) setBusy(false);
-    }
+    const show = async (step: TailnetAction) => {
+      const next = await updateTailnet(step).catch(() => "unavailable" as const);
+      if (current !== revision.current) return false;
+      setStatus(next);
+      return next === "connecting";
+    };
+    let connecting = await show(action);
+    while (connecting && AppState.currentState === "active") connecting = await show("settle");
   }, []);
 
   useFocusEffect(
@@ -40,11 +40,10 @@ function EmbeddedTailscale() {
       let recheck: ReturnType<typeof setTimeout> | undefined;
       const subscription = AppState.addEventListener("change", (state) => {
         clearTimeout(recheck);
-        if (state === "active") {
-          void update("status");
-          // Android can resume before tsnet receives the browser's approval.
-          recheck = setTimeout(() => void update("status"), 2000);
-        }
+        if (state !== "active") return;
+        void update("status");
+        // The app can come back from the sign-in page before Tailscale hears of the sign-in.
+        recheck = setTimeout(() => void update("status"), 2000);
       });
       return () => {
         revision.current++;
@@ -55,69 +54,52 @@ function EmbeddedTailscale() {
   );
 
   if (status === null) return null;
-  const signedOut = status === "off" || status === "paused";
-  const connected = status === "connected";
-  const refresh = status === "approval" || status === "dns" || status === "connecting";
-  const description = connected
-    ? gt`Open a linked T3 Host below and choose Connect directly.`
-    : status === "approval"
-      ? gt`Approve this device in Tailscale, then refresh.`
-      : status === "dns"
-        ? gt`Enable MagicDNS for this network.`
-        : status === "unavailable"
-          ? gt`Could not connect to Tailscale. Try again.`
-          : status === "login"
-            ? gt`Finish signing in with the account that owns your T3 Hosts.`
-            : gt`Only connections to your T3 Hosts use this network.`;
-  const label = connected
-    ? gt`Disconnect`
-    : refresh
-      ? gt`Refresh`
-      : status === "paused" || status === "unavailable"
-        ? gt`Connect`
-        : gt`Sign in to ${{ product: "Tailscale" }}`;
-  const detail = connected
-    ? gt`Connected`
-    : signedOut
-      ? gt`Off`
+  const connect = () => {
+    setStatus("connecting");
+    void update("connect");
+  };
+  const turnOff = () => {
+    setStatus("off");
+    void update("disconnect");
+  };
+  const state =
+    status === "connected"
+      ? gt`Connected. The app uses it when it is the best way to a computer.`
       : status === "connecting"
         ? gt`Connecting…`
-        : gt`Not connected`;
+        : status === "login"
+          ? gt`Sign in once with the account that has your computers.`
+          : status === "approval"
+            ? gt`Approve this device in Tailscale.`
+            : status === "unavailable"
+              ? gt`Could not connect to Tailscale.`
+              : gt`Off. The app uses your local network and T3 Connect.`;
+  const forget = () =>
+    Dialog.confirm({
+      title: gt`Forget this network?`,
+      message: gt`You will need to sign in to Tailscale again on this device.`,
+      confirmText: gt`Forget`,
+      destructive: true,
+      onConfirm: () => void update("forget"),
+    });
   return (
     <View className="mt-5">
       <SettingsSection title="Tailscale">
-        <ListActionRow
+        <SettingsSwitchRow
           icon="link"
-          label={label}
-          description={description}
-          accessibilityLabel={gt`Tailscale · ${{ detail }} · ${{ label }}`}
-          detail={detail}
-          loading={busy}
-          onPress={() => void update(connected ? "disconnect" : refresh ? "status" : "connect")}
+          label={gt`Use Tailscale`}
+          subtitle={state}
+          value={status !== "off" && status !== "paused"}
+          onValueChange={(on) => (on ? connect() : turnOff())}
         />
-        {!connected && !signedOut ? (
-          <ListActionRow
-            label={gt`Disconnect`}
-            disabled={busy}
-            onPress={() => void update("disconnect")}
-          />
-        ) : null}
-        {status === "paused" ? (
-          <ListActionRow
-            tone="danger"
-            label={gt`Forget this network`}
-            disabled={busy}
-            onPress={() =>
-              Alert.alert(
-                gt`Forget this network?`,
-                gt`You will need to sign in to Tailscale again on this device.`,
-                [
-                  { text: gt`Cancel`, style: "cancel" },
-                  { text: gt`Forget`, style: "destructive", onPress: () => void update("forget") },
-                ],
-              )
-            }
-          />
+        {status === "login" ? (
+          <ListActionRow label={gt`Sign in to ${{ product: "Tailscale" }}`} onPress={connect} />
+        ) : status === "approval" ? (
+          <ListActionRow label={gt`Refresh`} onPress={() => void update("status")} />
+        ) : status === "unavailable" ? (
+          <ListActionRow label={gt`Try again`} onPress={connect} />
+        ) : status === "paused" ? (
+          <ListActionRow label={gt`Forget this network`} tone="danger" onPress={forget} />
         ) : null}
       </SettingsSection>
     </View>

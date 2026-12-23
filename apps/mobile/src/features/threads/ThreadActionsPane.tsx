@@ -52,6 +52,8 @@ export function ThreadActionsPane(props: {
     readonly targetTitle: string | null;
     readonly onPress: () => void;
   } | null;
+  /** For T3 Lite, which has no settings to open it from. */
+  readonly onOpenConnections: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -154,6 +156,22 @@ export function ThreadActionsPane(props: {
           : null,
       ].filter((item) => item !== null),
     },
+    ...(props.onOpenConnections
+      ? [
+          {
+            id: "connection",
+            title: gt`Connection`,
+            items: [
+              {
+                id: "tailscale",
+                title: "Tailscale",
+                icon: "link",
+                onPress: props.onOpenConnections,
+              },
+            ],
+          },
+        ]
+      : []),
   ].filter((section) => section.items.length > 0);
 
   // A route opened over the compact sheet waits for the sheet to close.

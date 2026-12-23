@@ -12,7 +12,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
-import { isEmbeddedTailscaleAvailable } from "../../lib/native/android-control";
+import { isEmbeddedTailscaleAvailable } from "../../lib/native/tailnet";
 import { isTailscaleHostUrl, useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { environmentPresentations } from "../../state/presentation";

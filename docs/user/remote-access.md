@@ -58,6 +58,14 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
 - **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
+### Tailscale in the Android apps
+
+T3Code+ and T3 Lite have Tailscale built in, so the phone needs no Tailscale app and no VPN. It is on from the first start, and each app asks you to sign in to Tailscale. You do that once, with the account that has your computers.
+
+- The app picks the way to a computer by itself. While Tailscale does not answer, it goes on over your local network or T3 Connect.
+- It reaches T3 Code on your own machines, on any port. It reaches nothing else on them, and no machine that has a tag or that somebody shares with you.
+- To turn it off, open **Settings → Environments** in T3Code+ or **Thread actions → Tailscale** in T3 Lite. Once it is off, **Forget this network** lets you sign in with another account.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.

@@ -11,8 +11,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
-import androidx.webkit.ProxyConfig
-import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
@@ -24,10 +22,9 @@ import kotlin.math.abs
  * A webview whose loopback is another environment's: `localhost` requests go to a SOCKS listener
  * in this process, which carries each connection over the environment's tunnel.
  *
- * Android's proxy override applies to every WebView in the app, so it is set while this view is
- * attached and cleared when it detaches. Other webviews here never load loopback pages. Each
- * environment gets its own WebView profile, so one environment's localhost cookies and storage
- * never reach another's.
+ * Android's proxy override applies to every WebView in the app, so [WebViewProxy] has it only while
+ * this view is attached. Other webviews here never load loopback pages. Each environment gets its
+ * own WebView profile, so one environment's localhost cookies and storage never reach another's.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -125,10 +122,6 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-      fail("This WebView cannot route localhost.")
-      return
-    }
     val listener = SocksListener {
       TunnelAccess.request { requestId ->
         main.post { onAccessRequest(mapOf("requestId" to requestId)) }
@@ -143,30 +136,18 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
         pendingUrl?.let { loadUrl(it) }
       }
     }
-    // `*` loads everything directly, and the implicit-rule removal after it takes loopback back
-    // out of that bypass, the same split the desktop app makes with `*,<-loopback>`.
-    // Older WebViews reject `socks5://`; their `socks://` is SOCKS4, which the listener speaks too.
-    for (scheme in listOf("socks5", "socks")) {
-      val config = ProxyConfig.Builder()
-        .addProxyRule("$scheme://127.0.0.1:${listener.port}")
-        .addBypassRule("*")
-        .removeImplicitRules()
-        .build()
-      val set = runCatching {
-        ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)
-      }
-      if (set.isSuccess) return
+    if (!WebViewProxy.openTunnel(listener.port, onSet)) {
+      fail("This WebView cannot route localhost.")
     }
-    fail("This WebView cannot route localhost.")
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    // Cleared even when the override has not applied yet, so it never outlives this view.
-    if (listener != null) {
-      ProxyController.getInstance().clearProxyOverride({ it.run() }) {}
+    // Closed even when the override has not applied yet, so it never outlives this view.
+    listener?.let {
+      WebViewProxy.closeTunnel(it.port)
+      it.close()
     }
-    listener?.close()
     listener = null
     proxied = false
   }
