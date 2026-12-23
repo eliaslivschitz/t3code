@@ -575,6 +575,7 @@ import {
   OpenWaGatewayStatus,
 } from "./whatsapp.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { UsageAttribution, UsageAttributionInput } from "./usageAttribution.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
 import {
   ProjectTopicRenameInput,
@@ -883,6 +884,7 @@ export const WS_METHODS = {
   lifecycleHooksCancelRun: "lifecycleHooks.cancelRun",
   whatsappGatewayDashboard: "whatsapp.gatewayDashboard",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetUsageAttribution: "server.getUsageAttribution",
   serverGetProjectDashboard: "server.getProjectDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
@@ -1714,6 +1716,12 @@ const WsWhatsAppGatewayDashboardRpc = Rpc.make(WS_METHODS.whatsappGatewayDashboa
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageAttributionRpc = Rpc.make(WS_METHODS.serverGetUsageAttribution, {
+  payload: UsageAttributionInput,
+  success: UsageAttribution,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -3650,6 +3658,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLifecycleHooksCancelRunRpc,
   WsWhatsAppGatewayDashboardRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetUsageAttributionRpc,
   WsServerGetProjectDashboardRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,

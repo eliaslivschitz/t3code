@@ -297,6 +297,7 @@ import * as PersonalWhatsApp from "./whatsapp/PersonalWhatsApp.ts";
 import * as OpenWaGateway from "./whatsapp/OpenWaGateway.ts";
 import * as MagicComposer from "./magicComposer/MagicComposer.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as LimitSampleHistory from "./usage/limitSampleHistory.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -911,6 +912,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectionStoreV2.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
+  Layer.effectDiscard(LimitSampleHistory.record),
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,

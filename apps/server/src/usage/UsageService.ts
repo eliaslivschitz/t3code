@@ -16,6 +16,8 @@ import {
   type UsageSource,
   type UsagePricing,
   UsageSummary,
+  type UsageAttribution,
+  type UsageAttributionInput,
   type UsageSummaryInput,
   UsageReadError,
 } from "@t3tools/contracts";
@@ -54,6 +56,8 @@ import type {
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { readPersonalAndroidRelease } from "./personalAndroidRelease.ts";
 import { readProjectDashboard } from "./projectDashboard.ts";
+import { readUsageAttribution } from "./usageAttribution.ts";
+import { readLimitSamples } from "./limitSampleHistory.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -343,6 +347,9 @@ export class UsageService extends Context.Service<
       allowTranscriptUsage?: boolean,
       includeLocalAutomations?: boolean,
     ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
+    readonly attribution: (
+      input: UsageAttributionInput,
+    ) => Effect.Effect<UsageAttribution, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -2735,7 +2742,30 @@ export const make = Effect.gen(function* () {
     );
     return androidRelease ? { ...dashboard, androidRelease } : dashboard;
   });
-  return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;
+  const attribution = Effect.fn("UsageService.attribution")(function* (
+    input: UsageAttributionInput,
+  ) {
+    const settings = yield* readSettings;
+    return yield* readUsageAttribution(input, {
+      // Hidden models still spend quota, so the breakdown ignores the usage model filter.
+      scan: (sinceMs, nowMs, visit) => {
+        const day = (ms: number) =>
+          UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10));
+        return scanSummary(
+          { sinceDay: day(sinceMs), untilDay: day(nowMs), timeZone: "UTC" },
+          settings,
+          false,
+          visit,
+        ).pipe(Effect.andThen(schedulePersist), Effect.asVoid);
+      },
+      samples: (sinceMs) =>
+        readLimitSamples(config.stateDir, sinceMs).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+    });
+  });
+  return { readSummary, refreshRates, awaitPersisted, projectDashboard, attribution } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

@@ -4684,6 +4684,8 @@ const layerWsRpc = (
           [WS_METHODS.lifecycleHooksListRuns]: (input) => lifecycleHooks.listRuns(input),
           [WS_METHODS.lifecycleHooksCancelRun]: ({ hookRunId }) =>
             lifecycleHooks.cancelRun(hookRunId).pipe(Effect.map((run) => ({ run }))),
+          [WS_METHODS.serverGetUsageAttribution]: (input) =>
+            usage.attribution(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverGetProjectDashboard]: (input) =>
             usage
