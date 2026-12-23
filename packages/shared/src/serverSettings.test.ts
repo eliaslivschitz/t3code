@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  type MagicComposerSettingsPatch,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -756,6 +757,44 @@ describe("synchronized model preferences", () => {
         setModelFavorites: modelFavoriteChanges(providers, unstarred.favorites ?? [], row, true),
       }).favorites,
     ).toEqual([favorites[3], favorites[4], row]);
+  });
+});
+
+describe("Magic Composer rules of one user on several machines", () => {
+  const edit = (current: ServerSettings, magicComposer: MagicComposerSettingsPatch, now?: number) =>
+    applyServerSettingsPatch(current, { magicComposer }, now);
+  const take = (current: ServerSettings, from: ServerSettings) =>
+    applyServerSettingsPatch(current, { syncMagicComposer: from });
+
+  it("keeps the newest change of each rule, whichever machine it was made on", () => {
+    const before = edit(
+      DEFAULT_SERVER_SETTINGS,
+      { enabled: true, instructions: "first", onNoDecision: "hold" },
+      1_000,
+    );
+    const laptop = edit(before, { instructions: "second", autoConfidence: 0.5 }, 2_000);
+    const desktop = edit(before, { instructions: "third", onNoDecision: null }, 3_000);
+    const { onNoDecision: _cleared, ...kept } = before.magicComposer;
+    const both = { ...kept, instructions: "third", autoConfidence: 0.5 };
+    expect(take(laptop, desktop).magicComposer).toEqual(both);
+    expect(take(desktop, laptop).magicComposer).toEqual(both);
+    expect(take(take(laptop, desktop), before).magicComposer).toEqual(both);
+  });
+
+  it("never lets an edit lose to the change it replaced when a clock runs ahead", () => {
+    const ahead = edit(DEFAULT_SERVER_SETTINGS, { enabled: true }, 9_000);
+    const edited = edit(ahead, { enabled: false }, 1_000);
+    expect(take(ahead, edited).magicComposer.enabled).toBe(false);
+    expect(take(edited, ahead).magicComposer.enabled).toBe(false);
+  });
+
+  it("ends up with one set of the rules saved before edits were timed", () => {
+    const customized = edit(DEFAULT_SERVER_SETTINGS, { instructions: "mine" });
+    const longer = edit(DEFAULT_SERVER_SETTINGS, { instructions: "all of mine" });
+    expect(take(DEFAULT_SERVER_SETTINGS, customized).magicComposer.instructions).toBe("mine");
+    expect(take(customized, DEFAULT_SERVER_SETTINGS).magicComposer.instructions).toBe("mine");
+    expect(take(customized, longer).magicComposer.instructions).toBe("all of mine");
+    expect(take(longer, customized).magicComposer.instructions).toBe("all of mine");
   });
 });
 

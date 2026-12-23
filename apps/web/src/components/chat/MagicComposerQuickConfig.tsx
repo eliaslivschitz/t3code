@@ -11,12 +11,13 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { Settings2Icon } from "lucide-react";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 
-/** Environment-wide quick defaults inside the composer details panel. */
+/** The user's quick defaults inside the composer details panel. */
 export function MagicComposerQuickConfig({
   environmentId,
 }: {
@@ -24,9 +25,10 @@ export function MagicComposerQuickConfig({
 }) {
   const gt = useGT();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canUpdate = useAtomValue(magicComposerSync.machinesAtom).some(
+    (machine) => machine.environmentId === environmentId,
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const environment = useEnvironment(environmentId);
   const mc = settings?.magicComposer;
   if (!mc) return null;
   const stages = mc.pipeline ?? ["engine"];
@@ -34,7 +36,9 @@ export function MagicComposerQuickConfig({
 
   const save = (patch: MagicComposerSettingsPatch) => {
     if (!canUpdate) return;
-    void updateSettings({ environmentId, input: { patch: { magicComposer: patch } } });
+    for (const target of magicComposerSync.saveTargets(appAtomRegistry, environmentId)) {
+      void updateSettings({ environmentId: target, input: { patch: { magicComposer: patch } } });
+    }
   };
 
   const presetLabel = (id: MagicComposerPipelinePresetId) => {
@@ -79,9 +83,7 @@ export function MagicComposerQuickConfig({
     <div className="space-y-2 border-b border-border pb-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs font-medium text-muted-foreground">
-          {environment
-            ? gt`Magic Composer · Defaults for ${{ environment: environment.label }}`
-            : gt`Magic Composer · Defaults`}
+          {gt`Magic Composer · Defaults`}
         </span>
         <div className="flex flex-wrap items-center">
           <Button
@@ -97,11 +99,7 @@ export function MagicComposerQuickConfig({
           >
             {gt`Open studio`}
           </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            render={<Link to="/settings/magic-composer" search={{ machine: environmentId }} />}
-          >
+          <Button size="xs" variant="ghost" render={<Link to="/settings/magic-composer" />}>
             <Settings2Icon className="mr-1 size-3" />
             {gt`All settings →`}
           </Button>

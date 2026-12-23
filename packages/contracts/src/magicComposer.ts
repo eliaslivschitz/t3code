@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
@@ -108,7 +109,7 @@ export type MagicComposerRotationEntry = typeof MagicComposerRotationEntry.Type;
 const ModelRotation = Schema.Array(MagicComposerRotationEntry).check(
   Schema.isMaxLength(MAGIC_COMPOSER_MAX_ROTATION_ENTRIES),
 );
-const SystemProjectIds = Schema.Array(ProjectId).check(
+const SystemProjectIds = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMaxLength(MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS),
 );
 const AllowedEfforts = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(16));
@@ -121,7 +122,7 @@ export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   instructions: "",
   projectInstructions: "",
   modelInstructions: "",
-  systemProjectIds: [] as ReadonlyArray<ProjectId>,
+  systemProjectIds: [] as ReadonlyArray<string>,
   modelRotation: [] as ReadonlyArray<MagicComposerRotationEntry>,
   allowedEfforts: DEFAULT_MAGIC_COMPOSER_EFFORTS,
 };
@@ -135,7 +136,10 @@ const MagicComposerSettingsFields = Schema.Struct({
   instructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   projectInstructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   modelInstructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** Projects any thread may hand work to, such as T3 Code itself for bugs found while working elsewhere. */
+  /**
+   * Projects any thread may hand work to, such as T3 Code itself for bugs found while working
+   * elsewhere. Each by its `magicComposerProjectKey`, or by its id on one machine.
+   */
   systemProjectIds: SystemProjectIds.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   modelRotation: ModelRotation.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   allowedEfforts: AllowedEfforts.pipe(
@@ -220,6 +224,22 @@ export const MagicComposerSettingsPatch = Schema.Struct({
   onDependency: Schema.optionalKey(Schema.NullOr(MagicComposerOnDependency)),
 });
 export type MagicComposerSettingsPatch = typeof MagicComposerSettingsPatch.Type;
+
+/** When the user last changed each rule. */
+export const MagicComposerChangedAt = Schema.Struct(
+  Record.map(MagicComposerSettingsFields.fields, () => Schema.optionalKey(IsoDateTime)),
+);
+export type MagicComposerChangedAt = typeof MagicComposerChangedAt.Type;
+
+/**
+ * One machine's copy of the user's rules. The rules belong to the user, so the newest change of
+ * each rule wins on every machine. A rule this version does not know is dropped with its time.
+ */
+export const MagicComposerCopy = Schema.Struct({
+  magicComposer: MagicComposerSettings,
+  magicComposerChangedAt: Schema.optionalKey(MagicComposerChangedAt),
+});
+export type MagicComposerCopy = typeof MagicComposerCopy.Type;
 
 export const MagicComposerEnvMode = Schema.Literals(["local", "worktree"]);
 export type MagicComposerEnvMode = typeof MagicComposerEnvMode.Type;

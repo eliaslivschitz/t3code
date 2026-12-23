@@ -1,4 +1,5 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { useAtomValue } from "@effect/atom-react";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -14,6 +15,7 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
+import { magicComposerSync } from "../state/magicComposerSync";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import {
@@ -157,13 +159,14 @@ function SettingsContentLayout() {
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
-  const { search, environment } = useSettingsScope();
-  const contentScopeKey =
-    pathname === "/settings/diagnostics" ||
-    pathname === "/settings/providers" ||
-    pathname === "/settings/tools" ||
-    pathname === "/settings/skills" ||
-    pathname === "/settings/openwa"
+  const { search, environment, userOwned } = useSettingsScope();
+  const contentScopeKey = userOwned
+    ? "user"
+    : pathname === "/settings/diagnostics" ||
+        pathname === "/settings/providers" ||
+        pathname === "/settings/tools" ||
+        pathname === "/settings/skills" ||
+        pathname === "/settings/openwa"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -200,10 +203,14 @@ function SettingsRouteLayout() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
+  const magicComposerMachine = useAtomValue(magicComposerSync.shownMachineAtom);
+  const userOwned = pathname === "/settings/magic-composer";
   return (
     <SettingsScopeProvider
-      search={rawSearch}
+      search={userOwned ? { machine: magicComposerMachine ?? undefined } : rawSearch}
+      userOwned={userOwned}
       singleEnvironment={
+        userOwned ||
         pathname === "/settings/providers" ||
         pathname === "/settings/mcp" ||
         pathname === "/settings/secrets" ||

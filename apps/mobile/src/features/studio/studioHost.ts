@@ -13,6 +13,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { isAndroidControlAvailable } from "../../lib/native/android-control";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
@@ -43,6 +44,7 @@ export function createStudioHost(app: {
     session: environmentSession,
     server: serverEnvironment,
     magicComposer: magicComposerEnvironment,
+    magicComposerSync,
     cameraTakes: cameraTakeEnvironment,
     projects: environmentProjects,
     threads: environmentThreadShells,

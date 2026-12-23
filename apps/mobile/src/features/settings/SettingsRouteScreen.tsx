@@ -289,7 +289,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const mcpFailures = useAtomValue(mcpFailuresByEnvironmentAtom);
   const noServerTargets = selectedTargets.length === 0;
   const hasStallWatchdog = selectedTargets.some(
@@ -352,7 +353,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsApiKeys", "key", gt`API keys`),
         serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
-        serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
+        // The user's own rules, so the page ignores the selected environments.
+        page("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`, {
+          disabled: availableTargets.length === 0,
+        }),
         serverPage("SettingsBeads", "circle.inset.filled", gt`Beads`),
         serverPage("SettingsMemory", "brain", gt`Memory`),
         ...(hasStallWatchdog

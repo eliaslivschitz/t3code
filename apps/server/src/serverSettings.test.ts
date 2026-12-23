@@ -193,6 +193,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("saves when a Magic Composer rule changed, also when it went back to its default", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* service.updateSettings({ magicComposer: { enabled: true } });
+      yield* TestClock.adjust("1 minute");
+      yield* service.updateSettings({ magicComposer: { enabled: false } });
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.isFalse(saved.magicComposer.enabled);
+      assert.deepEqual(saved.magicComposerChangedAt, { enabled: "1970-01-01T00:01:00.000Z" });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("removing a custom provider instance drops the preferences that name it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

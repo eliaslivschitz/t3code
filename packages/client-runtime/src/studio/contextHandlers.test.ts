@@ -13,6 +13,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { toolOps, toolTopics } from "./contextHandlers.ts";
+import { coreOps, coreTopics } from "./coreHandlers.ts";
 import type { StudioChange } from "./coreProtocol.ts";
 import type { StudioHost } from "./host.ts";
 
@@ -43,7 +44,7 @@ const entry = {
   mcpServers: { search: { enabled: true }, mine },
 };
 
-function setup() {
+function setup(projects: readonly unknown[] = [], systemProjectIds: readonly string[] = []) {
   const environmentId = EnvironmentId.make("computer"),
     registry = AtomRegistry.make(),
     patches: ServerSettingsPatch[] = [],
@@ -51,12 +52,14 @@ function setup() {
       decodeSettings({
         mcpServers: { search: general },
         projectSettingsOverrides: { app: entry },
+        magicComposer: { systemProjectIds },
       }),
     ).pipe(Atom.keepAlive),
     host = {
       registry,
       presentations: { presentationsAtom: Atom.make(new Map()) },
-      projects: { projectsAtom: Atom.make([{ environmentId, id: "app" }]) },
+      projects: { projectsAtom: Atom.make([{ environmentId, id: "app" }, ...projects]) },
+      magicComposerSync: { machinesAtom: Atom.make([]), saveTargets: () => [environmentId] },
       session: {
         sessionStateAtom: () =>
           Atom.make(
@@ -160,5 +163,32 @@ describe("tools of the studio", () => {
     const { save, patches } = setup();
     await expect(save({ path, base, next })).rejects.toMatchObject({ code: "failed" });
     expect(patches).toEqual([]);
+  });
+});
+
+describe("Magic Composer in the studio", () => {
+  it("shows the system projects of its computer, and saves them without losing the others", async () => {
+    const path = "magicComposer.systemProjectIds",
+      project = (environmentId: string, name: string) => ({
+        environmentId,
+        id: `${name}-${environmentId}`,
+        workspaceRoot: `/${environmentId}/${name}`,
+        repositoryIdentity: { canonicalKey: name, rootPath: `/${environmentId}/${name}` },
+      }),
+      { call, patches } = setup(
+        ["computer", "other"].flatMap((id) => [project(id, "t3"), project(id, "notes")]),
+        ["t3-computer", "t3-other", "repository:only-there"],
+      ),
+      told: unknown[] = [],
+      emit = Object.assign((data: unknown) => void told.push(data), { lose: () => undefined });
+    coreTopics.settings.watch(call, { paths: [path] }, emit);
+    const answer = await coreOps["settings.save"].run(call, {
+      changes: [{ path, base: ["t3-computer"], next: ["notes-computer"] }],
+    });
+    expect(patches).toEqual([
+      { magicComposer: { systemProjectIds: ["repository:only-there", "repository:notes"] } },
+    ]);
+    expect(answer).toEqual({ [path]: ["notes-computer"] });
+    expect(told).toEqual([{ [path]: ["t3-computer"] }, answer]);
   });
 });

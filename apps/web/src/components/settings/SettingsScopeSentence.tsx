@@ -14,6 +14,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -87,6 +88,7 @@ export function SettingsScopeSentence() {
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  if (scope.userOwned) return <UserOwnedSentence environments={environments} />;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,
@@ -156,6 +158,29 @@ export function SettingsScopeSentence() {
         </T>
       )}
     </p>
+  );
+}
+
+function UserOwnedSentence({ environments }: { environments: readonly EnvironmentPresentation[] }) {
+  const gt = useGT();
+  const machines = useAtomValue(magicComposerSync.machinesAtom);
+  const older = environments
+    .filter(({ environmentId }) =>
+      machines.some((machine) => !machine.synced && machine.environmentId === environmentId),
+    )
+    .map((environment) => settingsScopeEnvironmentLabel(environment, environments))
+    .join(", ");
+  return (
+    <div className="space-y-1 px-3 text-sm text-muted-foreground sm:px-4">
+      <p>
+        <T>These are your settings, the same on every environment.</T>
+      </p>
+      {older ? (
+        <p>
+          {gt`Until you update ${{ environments: older }}, a change made here arrives there only while connected.`}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

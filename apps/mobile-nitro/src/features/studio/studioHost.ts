@@ -5,6 +5,7 @@ import { openTabDetail, threadParams } from "../../navigation/rootNavigation.ts"
 import { cameraTakeEnvironment } from "../../state/cameraTakes.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { magicComposerEnvironment } from "../../state/magicComposer.ts";
+import { magicComposerSync } from "../../state/magicComposerSync.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
@@ -18,6 +19,7 @@ export const createStudioHost = (leave: () => void): StudioHost => ({
   session: environmentSession,
   server: serverEnvironment,
   magicComposer: magicComposerEnvironment,
+  magicComposerSync,
   cameraTakes: cameraTakeEnvironment,
   projects: environmentProjects,
   threads: environmentThreadShells,

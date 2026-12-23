@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProjectId, type MagicComposerRouteTask } from "@t3tools/contracts";
 
-import { materializeMagicComposerTasks, shouldSkipMagicAssess } from "./magicComposer.ts";
+import {
+  magicComposerProjectKey,
+  materializeMagicComposerTasks,
+  shouldSkipMagicAssess,
+} from "./magicComposer.ts";
 
 const routeTask = (
   id: string,
@@ -348,6 +352,36 @@ describe("materializeMagicComposerTasks", () => {
         routeTask("c", "ef", 4, 6, { dependsOn: ["a"] }),
       ])?.map(({ text: materialized }) => materialized),
       ["ab", "cd", "ef"],
+    );
+  });
+});
+
+describe("magicComposerProjectKey", () => {
+  it("is the same on every machine, and the id of a project without a repository", () => {
+    const key = (workspaceRoot: string, rootPath: string, canonicalKey: string, origin = {}) =>
+      magicComposerProjectKey({
+        id: ProjectId.make("id-here"),
+        workspaceRoot,
+        repositoryIdentity: {
+          canonicalKey,
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: canonicalKey },
+          rootPath,
+          ...origin,
+        },
+      });
+    const mine = "github.com/me/app";
+    // A clone of a local mirror keeps the repository behind it as its origin.
+    const mirrored = { origin: { canonicalKey: mine } };
+    assert.strictEqual(key("/srv/app", "/srv/app", mine), `repository:${mine}`);
+    assert.strictEqual(
+      key("D:\\Dev\\App", "D:/dev/app", "d:/mirror", mirrored),
+      `repository:${mine}`,
+    );
+    assert.strictEqual(key("/srv/app/Web", "/srv/app", mine), `repository:${mine}/web`);
+    assert.strictEqual(key("D:\\Dev\\App\\web", "D:/dev/app", mine), `repository:${mine}/web`);
+    assert.strictEqual(
+      magicComposerProjectKey({ id: ProjectId.make("id-here"), workspaceRoot: "/srv/app" }),
+      "id-here",
     );
   });
 });

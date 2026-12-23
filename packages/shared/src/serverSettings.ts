@@ -13,6 +13,9 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
+  MagicComposerChangedAt,
+  type MagicComposerCopy,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
   type McpServerName,
@@ -28,6 +31,8 @@ import {
   type ServerSettingsPatch,
   withIdleCompaction,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -431,9 +436,11 @@ function setMembership(names: readonly string[], name: string, include: boolean)
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
 
+/** A server passes `now`, which times the Magic Composer rules the patch edits. */
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  now?: number,
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -458,6 +465,7 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     magicComposer: magicComposerPatch,
+    syncMagicComposer,
     // A step replaces as a whole; deepMerge would mix the old model's options into the new model.
     cameraTakes: cameraTakesPatch,
     topGit: topGitPatch,
@@ -576,6 +584,8 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const syncedMagicComposer =
+    syncMagicComposer && takeNewerMagicComposerRules(current, syncMagicComposer);
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers: setAgentMcpServerOff
@@ -641,10 +651,9 @@ export function applyServerSettingsPatch(
               : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
           },
         }),
-    magicComposer:
-      magicComposerPatch === undefined
-        ? current.magicComposer
-        : mergeMagicComposerSettings(current.magicComposer, magicComposerPatch),
+    ...syncedMagicComposer,
+    ...(magicComposerPatch &&
+      editMagicComposerRules(syncedMagicComposer ?? current, magicComposerPatch, now)),
     cameraTakes: { ...current.cameraTakes, ...cameraTakesPatch },
     topGit:
       topGitPatch === undefined
@@ -906,32 +915,97 @@ export function modelFavoriteChanges(
   }));
 }
 
-function mergeMagicComposerSettings(
-  current: MagicComposerSettings,
+const CLEARABLE_MAGIC_COMPOSER_RULES: ReadonlySet<string> = new Set([
+  "pipeline",
+  "requireConfirmation",
+  "undoMs",
+  "useMemory",
+  "recordTasks",
+  "openDestination",
+  "allowedDestinations",
+  "undoAction",
+  "onNoDecision",
+  "onDependency",
+] satisfies ReadonlyArray<keyof MagicComposerSettingsPatch>);
+
+const MAGIC_COMPOSER_RULES = Object.keys(MagicComposerChangedAt.fields) as ReadonlyArray<
+  keyof MagicComposerChangedAt
+>;
+
+/** The time of a rule the user set before edits were timed, which still outranks a default. */
+const UNTIMED_RULE = 0;
+
+function magicComposerRuleTime(
+  { magicComposer, magicComposerChangedAt }: MagicComposerCopy,
+  rule: keyof MagicComposerChangedAt,
+): number {
+  const changedAt = Date.parse(magicComposerChangedAt?.[rule] ?? "");
+  if (Number.isFinite(changedAt)) return changedAt;
+  const defaults: Partial<MagicComposerSettings> = DEFAULT_MAGIC_COMPOSER_SETTINGS;
+  return Equal.equals(magicComposer[rule], defaults[rule]) ? -Infinity : UNTIMED_RULE;
+}
+
+/** An edit is newer than the change it replaces, even when that one came from a clock ahead. */
+function editMagicComposerRules(
+  current: MagicComposerCopy,
   patch: MagicComposerSettingsPatch,
-): MagicComposerSettings {
-  const clearableKeys = [
-    "pipeline",
-    "requireConfirmation",
-    "undoMs",
-    "useMemory",
-    "recordTasks",
-    "openDestination",
-    "allowedDestinations",
-    "undoAction",
-    "onNoDecision",
-    "onDependency",
-  ] as const;
-  const merged: Record<string, unknown> = { ...current };
-  for (const [key, value] of Object.entries(patch)) {
+  now: number | undefined,
+): Partial<MagicComposerCopy> {
+  const rules: Record<string, unknown> = { ...current.magicComposer };
+  const changedAt: Record<string, string> = { ...current.magicComposerChangedAt };
+  for (const rule of MAGIC_COMPOSER_RULES) {
+    const value = patch[rule];
     if (value === undefined) continue;
-    if (value === null && (clearableKeys as ReadonlyArray<string>).includes(key)) {
-      delete merged[key];
-      continue;
-    }
-    merged[key] = value;
+    if (value === null && CLEARABLE_MAGIC_COMPOSER_RULES.has(rule)) delete rules[rule];
+    else rules[rule] = value;
+    if (now === undefined) continue;
+    const time = Math.max(now, magicComposerRuleTime(current, rule) + 1);
+    changedAt[rule] = DateTime.formatIso(DateTime.makeUnsafe(time));
   }
-  return merged as MagicComposerSettings;
+  const magicComposer = rules as MagicComposerSettings;
+  return now === undefined
+    ? { magicComposer }
+    : { magicComposer, magicComposerChangedAt: changedAt };
+}
+
+/**
+ * Whether `copy` has the newer change of `rule`. When both were set before edits were timed, the
+ * longer one wins, so machines that differed until then end up the same.
+ */
+function hasNewerMagicComposerRule(
+  copy: MagicComposerCopy,
+  current: MagicComposerCopy,
+  rule: keyof MagicComposerChangedAt,
+): boolean {
+  const time = magicComposerRuleTime(copy, rule);
+  const currentTime = magicComposerRuleTime(current, rule);
+  if (time !== UNTIMED_RULE || currentTime !== UNTIMED_RULE) return time > currentTime;
+  if (Equal.equals(copy.magicComposer[rule], current.magicComposer[rule])) return false;
+  const text = JSON.stringify(copy.magicComposer[rule]);
+  const currentText = JSON.stringify(current.magicComposer[rule]);
+  return text.length === currentText.length ? text > currentText : text.length > currentText.length;
+}
+
+/** `current` with each rule that changed later in `copy`, or null when none did. */
+export function takeNewerMagicComposerRules(
+  current: MagicComposerCopy,
+  copy: MagicComposerCopy,
+): MagicComposerCopy | null {
+  const newer = MAGIC_COMPOSER_RULES.filter((rule) =>
+    hasNewerMagicComposerRule(copy, current, rule),
+  );
+  if (newer.length === 0) return null;
+  const rules: Record<string, unknown> = { ...current.magicComposer };
+  const changedAt: Record<string, string> = { ...current.magicComposerChangedAt };
+  for (const rule of newer) {
+    const value = copy.magicComposer[rule];
+    if (value === undefined) delete rules[rule];
+    else rules[rule] = value;
+    const time = copy.magicComposerChangedAt?.[rule];
+    if (time === undefined) delete changedAt[rule];
+    else changedAt[rule] = time;
+  }
+  return { magicComposer: rules as MagicComposerSettings, magicComposerChangedAt: changedAt };
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

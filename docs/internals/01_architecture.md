@@ -27,6 +27,21 @@ their owning server. An unavailable settings target must never fall back to anot
 **All environments** is an explicit bulk edit of currently connected servers, not a durable global
 default or sync promise.
 
+Magic Composer's rules belong to the user instead, so its page and panels edit one set of rules with
+no environment to choose. Agents route with the rules while no app is open, so every server keeps a
+copy. The user's servers need not be linked to each other, so the apps carry each change to the
+servers that lack it, also to one that was off when the user made it. The server times every rule on
+its own, and the newest change of each rule wins, so a stale copy can neither undo a change nor take
+other rules with it. Everyone who may change a server's settings shares that server's copy, and a
+rule edited by hand in `settings.json` keeps its old time, so the edit stays on that server.
+
+A list, such as the models to choose from, is one rule. Two changes of a rule meet only when they
+were made on servers that were apart, which is rare for one person, and then the later one wins
+whole by those servers' clocks. Merging lists instead would mean remembering every deleted item. A
+clock that runs ahead cannot keep winning, because a server times an edit after the change it
+replaces. Each server has ids of its own for the same project, so the rules name a project by its
+repository.
+
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once

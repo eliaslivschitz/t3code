@@ -8,6 +8,7 @@ import type { AtomRegistry } from "effect/reactivity";
 import type { createCameraTakeEnvironmentAtoms } from "../state/cameraTakes.ts";
 import type { createEnvironmentCatalogAtoms } from "../state/connections.ts";
 import type { createMagicComposerEnvironmentAtoms } from "../state/magicComposer.ts";
+import type { createMagicComposerSync } from "../state/magicComposerSync.ts";
 import type { createEnvironmentPresentationAtoms } from "../state/presentation.ts";
 import type { createEnvironmentProjectAtoms } from "../state/projectEntities.ts";
 import type { createServerEnvironmentAtoms } from "../state/server.ts";
@@ -70,6 +71,10 @@ export interface StudioHost {
   >;
   readonly server: ReturnType<typeof createServerEnvironmentAtoms<never, unknown>>;
   readonly magicComposer: ReturnType<typeof createMagicComposerEnvironmentAtoms<never, unknown>>;
+  readonly magicComposerSync: Pick<
+    ReturnType<typeof createMagicComposerSync>,
+    "machinesAtom" | "saveTargets"
+  >;
   readonly cameraTakes: Pick<
     ReturnType<typeof createCameraTakeEnvironmentAtoms<never, unknown>>,
     "takes"

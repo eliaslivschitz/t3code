@@ -7,10 +7,10 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createEnvironmentSessionAtoms, sessionHasScope } from "./session.ts";
 
 function makeCommandPermissions<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -24,13 +24,8 @@ function makeCommandPermissions<R, E>(
         if (environmentId === null) return false;
         const scopes = scopeKey.split(",").filter(Boolean) as AuthEnvironmentScope[];
         if (scopes.length === 0) return true;
-        const result = get(sessions.sessionStateAtom(environmentId));
-        const session = AsyncResult.getOrElse(result, () => null);
-        return (
-          result._tag !== "Failure" &&
-          session !== null &&
-          scopes.every((scope) => sessionGrantsScope(session, scope))
-        );
+        const session = get(sessions.sessionStateAtom(environmentId));
+        return scopes.every((scope) => sessionHasScope(session, scope));
       }),
     ),
   );

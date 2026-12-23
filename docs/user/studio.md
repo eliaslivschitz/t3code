@@ -16,7 +16,7 @@ Tap the name at the top to choose what to work on:
 - **הכתבה** (dictation): The way from your voice to the text in the message, and when a model corrects it. Where your voice goes and what a model may see stay choices of each device. See [Voice input](./voice-input.md).
 - **מה נכנס לשיחה** (what an agent gets): The instructions, memory, skills, and MCP servers that a new thread starts with, what an agent fetches only when it needs it, and what stays out. Set it for all projects, or differently for one. See [MCP servers and skills](./tools.md).
 
-With several connected computers, choose one at the top. Each has settings of its own.
+With several connected computers, choose one at the top. Each has settings of its own, except Magic Composer's rules: those are yours, and the same on all of them.
 
 ## Change a pipeline
 

@@ -59,6 +59,7 @@ import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./route
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
+import { magicComposerSync } from "./state/magicComposerSync.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
@@ -180,7 +181,9 @@ export function App() {
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
     const stopDoneThreadBadge = installDoneThreadAppBadge();
+    const stopMagicComposerSync = magicComposerSync.start(appAtomRegistry);
     return () => {
+      stopMagicComposerSync();
       stopDoneThreadBadge();
       stopMovedThreadDrafts();
       stopIdleThreadPages();

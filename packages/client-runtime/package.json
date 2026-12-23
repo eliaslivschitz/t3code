@@ -1020,6 +1020,10 @@
       "types": "./src/state/magicComposer.ts",
       "default": "./src/state/magicComposer.ts"
     },
+    "./state/magic-composer-sync": {
+      "types": "./src/state/magicComposerSync.ts",
+      "default": "./src/state/magicComposerSync.ts"
+    },
     "./state/top-git": {
       "types": "./src/state/topGit.ts",
       "default": "./src/state/topGit.ts"

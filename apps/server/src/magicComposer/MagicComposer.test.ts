@@ -28,6 +28,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
@@ -337,6 +338,17 @@ function makeTestLayer(options: {
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: () => Effect.succeed(null),
       }),
+      Layer.succeed(ProjectEnrichmentService.ProjectEnrichmentService, {
+        getAvailable: (workspaceRoot: string) =>
+          Effect.succeed({
+            repositoryIdentity:
+              workspaceRoot === "/repos/t3code"
+                ? { canonicalKey: "github.com/pingdotgg/t3code", rootPath: workspaceRoot }
+                : null,
+            faviconPath: null,
+            repositoryIdentityResolved: true,
+          }),
+      } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
       Layer.succeed(GitVcsDriver.GitVcsDriver, {} as GitVcsDriver.GitVcsDriver["Service"]),
     ),
   );
@@ -1173,34 +1185,43 @@ describe("MagicComposer.assess", () => {
     );
   });
 
-  it.effect("offers only the current project and system projects, without subagents", () => {
-    const requests: DecisionEngineDecideInput[] = [];
-    return Effect.gen(function* () {
-      const composer = yield* MagicComposer.MagicComposer;
-      yield* composer.assess(existing(BUG_PROMPT));
-      const criteria = requests[0]?.questions.destination_0;
-      assert.ok(criteria?.type === "choice");
-      assert.deepStrictEqual(Object.keys(criteria.criteria).toSorted(), [
-        "fork",
-        "here",
-        `new:${CLINIC}`,
-        `new:${T3}`,
-        "sideChat",
-        `thread:${T3_THREAD}`,
-      ]);
-      assert.ok(requests[0]?.state?.includes("Composer drafts"));
-      assert.notOk(requests[0]?.state?.includes("Subagent work"));
-      yield* composer.assess({
-        text: BUG_PROMPT,
-        target: { kind: "existing", threadId: ThreadId.make("sub") },
-      });
-      const subagent = requests[1]?.questions.destination_0;
-      assert.ok(subagent?.type === "choice");
-      assert.notProperty(subagent.criteria, "sideChat");
-    }).pipe(
-      Effect.provide(makeTestLayer({ requests, answer: choose({ destination_0: "here" }, 0.9) })),
-    );
-  });
+  it.effect("offers only the current project and system projects, without subagents", () =>
+    // T3 Code by its id here, by its repository, and on its own when nothing is picked.
+    Effect.forEach([[T3], ["repository:github.com/pingdotgg/t3code"], []], (systemProjectIds) => {
+      const requests: DecisionEngineDecideInput[] = [];
+      return Effect.gen(function* () {
+        const composer = yield* MagicComposer.MagicComposer;
+        yield* composer.assess(existing(BUG_PROMPT));
+        const criteria = requests[0]?.questions.destination_0;
+        assert.ok(criteria?.type === "choice");
+        assert.deepStrictEqual(Object.keys(criteria.criteria).toSorted(), [
+          "fork",
+          "here",
+          `new:${CLINIC}`,
+          `new:${T3}`,
+          "sideChat",
+          `thread:${T3_THREAD}`,
+        ]);
+        assert.ok(requests[0]?.state?.includes("Composer drafts"));
+        assert.notOk(requests[0]?.state?.includes("Subagent work"));
+        yield* composer.assess({
+          text: BUG_PROMPT,
+          target: { kind: "existing", threadId: ThreadId.make("sub") },
+        });
+        const subagent = requests[1]?.questions.destination_0;
+        assert.ok(subagent?.type === "choice");
+        assert.notProperty(subagent.criteria, "sideChat");
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            requests,
+            answer: choose({ destination_0: "here" }, 0.9),
+            magicComposer: { systemProjectIds },
+          }),
+        ),
+      );
+    }),
+  );
 
   it.effect("sends as-is when every task stays in the current thread, still ranking models", () =>
     Effect.gen(function* () {

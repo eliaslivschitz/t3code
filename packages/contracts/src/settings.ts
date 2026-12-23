@@ -59,6 +59,7 @@ import {
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
+  MagicComposerCopy,
   MagicComposerSettings,
   MagicComposerSettingsPatch,
 } from "./magicComposer.ts";
@@ -1890,6 +1891,8 @@ export const ServerSettings = Schema.Struct({
   magicComposer: MagicComposerSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
   ),
+  /** Set by the server on each edit, so the user's apps can keep all their machines the same. */
+  magicComposerChangedAt: MagicComposerCopy.fields.magicComposerChangedAt,
   /** What this machine does with a video from the phone's camera; a take keeps the steps it arrived with. */
   cameraTakes: CameraTakesSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Server-owned Top Git checkout. Clients can change `personalView`, and cannot send `path`. */
@@ -2653,6 +2656,8 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
   skillsEnabled: Schema.optionalKey(Schema.Boolean),
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
+  /** The rules as another of the user's machines has them. Takes only what changed later there. */
+  syncMagicComposer: Schema.optionalKey(MagicComposerCopy),
   cameraTakes: Schema.optionalKey(CameraTakesSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({

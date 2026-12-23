@@ -1,6 +1,6 @@
 # Settings and project overrides
 
-T3 Code separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control).
+T3 Code separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control). [Magic Composer](./composer.md#magic-composer) rules are the same on every environment, so that page has nothing to choose.
 
 ## Scope and inheritance
 

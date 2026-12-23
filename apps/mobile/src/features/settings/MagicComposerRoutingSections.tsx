@@ -8,9 +8,14 @@ import {
   type MagicComposerRotationEntry,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
-  type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  magicComposerSystemProjectState,
+  mergeMagicComposerProviders,
+  missingMagicComposerSystemProjects,
+  toggleMagicComposerSystemProject,
+} from "@t3tools/client-runtime/state/magic-composer-sync";
 import { useGT } from "gt-react-native";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
@@ -21,12 +26,13 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { useProjects } from "../../state/entities";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { environmentPresentations } from "../../state/presentation";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { MagicComposerDecisionSections } from "./MagicComposerDecisionSections";
-
-const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 const rotationKey = (entry: Pick<MagicComposerRotationEntry, "instanceId" | "model">) =>
   `${entry.instanceId}:${entry.model}`;
@@ -72,6 +78,7 @@ type TriStateKey = "openDestination" | "useMemory" | "recordTasks";
 
 /** How it decides, models and effort, guidance, after-sending behavior, and system projects. */
 export function MagicComposerRoutingSections(props: {
+  /** The computer whose copy is shown, where the studio opens. */
   readonly environmentId: EnvironmentId | null;
   readonly mc: MagicComposerSettings;
   readonly disabled: boolean;
@@ -81,12 +88,14 @@ export function MagicComposerRoutingSections(props: {
 }) {
   const gt = useGT();
   const { mc, save, disabled } = props;
-  const projects = useProjects().filter((project) => project.environmentId === props.environmentId);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  const providers =
-    props.environmentId === null
-      ? NO_PROVIDERS
-      : (providersByEnvironment.get(props.environmentId) ?? NO_PROVIDERS);
+  const { projectGroups } = useSettingsEnvironmentFilter();
+  const machineNames = useSavedEnvironmentLabels();
+  const machines = useAtomValue(magicComposerSync.machinesAtom);
+  const { systemProjectIds } = mc;
+  const missing = missingMagicComposerSystemProjects(systemProjectIds, useProjects());
+  const providers = mergeMagicComposerProviders(
+    useAtomValue(environmentPresentations.providersByEnvironmentAtom).values(),
+  );
   const [addOpen, setAddOpen] = useState(false);
   const [detailLevelOpen, setDetailLevelOpen] = useState(false);
   const [triStateOpen, setTriStateOpen] = useState<TriStateKey | null>(null);
@@ -219,24 +228,45 @@ export function MagicComposerRoutingSections(props: {
 
       <SettingsSection
         title={gt`System projects`}
-        footer={gt`Besides the project you are working in, Magic Composer can hand work to these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically if it is on this environment.`}
+        footer={gt`Besides the project you are working in, Magic Composer can hand work to up to ${{ count: MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS }} of these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically on every environment that has it.`}
       >
-        {projects.map((project) => (
+        {projectGroups.map((group) => {
+          const members = group.members.map((member) => member.project);
+          const state = magicComposerSystemProjectState(systemProjectIds, members);
+          const toggled = (selected: boolean) =>
+            toggleMagicComposerSystemProject({ systemProjectIds, members, selected, machines });
+          return (
+            <SettingsSwitchRow
+              key={group.key}
+              label={group.label}
+              subtitle={
+                projectGroups.some((other) => other !== group && other.label === group.label)
+                  ? [
+                      ...new Set(
+                        group.memberProjectRefs.map(
+                          (ref) => machineNames.get(ref.environmentId) ?? ref.environmentId,
+                        ),
+                      ),
+                    ].join(", ")
+                  : undefined
+              }
+              value={state === "some" ? null : state === "all"}
+              disabled={disabled || (state !== "all" && toggled(true) === null)}
+              onValueChange={(selected) => {
+                const next = toggled(selected);
+                if (next !== null) save({ systemProjectIds: next });
+              }}
+            />
+          );
+        })}
+        {missing.map(({ name, label, remaining }) => (
           <SettingsSwitchRow
-            key={project.id}
-            label={project.title}
-            value={mc.systemProjectIds.includes(project.id)}
+            key={name}
+            label={label}
+            subtitle={gt`Not on a connected environment`}
+            value
             disabled={disabled}
-            onValueChange={(checked) =>
-              save({
-                systemProjectIds: checked
-                  ? [...mc.systemProjectIds, project.id as ProjectId].slice(
-                      0,
-                      MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
-                    )
-                  : mc.systemProjectIds.filter((id) => id !== project.id),
-              })
-            }
+            onValueChange={() => save({ systemProjectIds: remaining })}
           />
         ))}
       </SettingsSection>

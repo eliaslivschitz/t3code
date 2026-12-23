@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_EFFORT_LEVELS,
@@ -8,9 +9,14 @@ import {
   type MagicComposerRotationEntry,
   type MagicComposerSettings as MagicComposerSettingsData,
   type MagicComposerSettingsPatch,
-  type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  magicComposerSystemProjectState,
+  mergeMagicComposerProviders,
+  missingMagicComposerSystemProjects,
+  toggleMagicComposerSystemProject,
+} from "@t3tools/client-runtime/state/magic-composer-sync";
 import {
   MAGIC_COMPOSER_DESTINATION_KINDS,
   type MagicComposerDestinationKind,
@@ -20,7 +26,8 @@ import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useProjects } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -28,12 +35,13 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { countProjectDisplayNames, settingsScopeProjectMachines } from "./settingsScopeAxis";
 import { useSearchableSetting, type SettingsSearchItemId } from "./settingsSearch";
 import { OpenStudioButton } from "./StudioSettingsRow";
+import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 
 type UpdateMc = (patch: MagicComposerSettingsPatch) => void;
 
-const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const UNSET = "__unset__";
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 /** The longest wait that a timer takes. */
@@ -59,25 +67,20 @@ function triStateValue(value: boolean | null | undefined): string {
 }
 
 export function MagicComposerSystemProjectsSection({
-  environmentId,
   mc,
   updateMc,
 }: {
-  readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettingsData;
   readonly updateMc: UpdateMc;
 }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const selected = new Set<ProjectId>(mc.systemProjectIds);
-
-  const toggle = (projectId: ProjectId, checked: boolean) => {
-    const next = checked
-      ? [...mc.systemProjectIds, projectId].slice(0, MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS)
-      : mc.systemProjectIds.filter((id) => id !== projectId);
-    updateMc({ systemProjectIds: next });
-  };
+  const { environments } = useEnvironments();
+  const machines = useAtomValue(magicComposerSync.machinesAtom);
+  const groups = useSettingsProjectGroups();
+  const nameCounts = countProjectDisplayNames(groups);
+  const { systemProjectIds } = mc;
+  const missing = missingMagicComposerSystemProjects(systemProjectIds, useProjects());
 
   return (
     <SettingsSection id="magic-composer-system-projects" title={gt`System projects`}>
@@ -85,16 +88,46 @@ export function MagicComposerSystemProjectsSection({
         serverScoped
         settingKeys={["magicComposer"]}
         {...searchableSetting("magic-composer-system-projects")}
-        description={gt`Besides the project you are working in, Magic Composer can hand work to these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically if it is on this environment.`}
+        description={gt`Besides the project you are working in, Magic Composer can hand work to up to ${{ count: MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS }} of these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically on every environment that has it.`}
       />
-      <div className="grid gap-1.5 px-4 pb-3 sm:grid-cols-2">
-        {projects.map((project) => (
-          <label key={project.id} className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={selected.has(project.id)}
-              onCheckedChange={(checked) => toggle(project.id, Boolean(checked))}
-            />
-            <span className="truncate">{project.title}</span>
+      <div className="grid gap-1.5 px-4 py-3 sm:grid-cols-2">
+        {groups.map((group) => {
+          const members = group.memberProjects;
+          const state = magicComposerSystemProjectState(systemProjectIds, members);
+          const next = toggleMagicComposerSystemProject({
+            systemProjectIds,
+            members,
+            selected: state !== "all",
+            machines,
+          });
+          return (
+            <label key={group.projectKey} className="flex min-w-0 items-center gap-2 text-sm">
+              <Checkbox
+                checked={state === "all"}
+                indeterminate={state === "some"}
+                disabled={next === null}
+                onCheckedChange={() => {
+                  if (next !== null) updateMc({ systemProjectIds: next });
+                }}
+              />
+              <span className="truncate">{group.displayName}</span>
+              {(nameCounts.get(group.displayName) ?? 0) > 1 ? (
+                <span className="truncate text-xs text-muted-foreground">
+                  {settingsScopeProjectMachines(group, environments).join(", ")}
+                </span>
+              ) : null}
+            </label>
+          );
+        })}
+        {missing.map(({ name, label, remaining }) => (
+          <label key={name} className="flex min-w-0 items-center gap-2 text-sm">
+            <Checkbox checked onCheckedChange={() => updateMc({ systemProjectIds: remaining })} />
+            <span className="min-w-0 break-words">
+              {label}{" "}
+              <span className="text-xs text-muted-foreground">
+                {gt`Not on a connected environment`}
+              </span>
+            </span>
           </label>
         ))}
       </div>
@@ -132,17 +165,15 @@ function RotationNoteField({
 }
 
 export function MagicComposerModelsSection({
-  environmentId,
   mc,
   updateMc,
 }: {
-  readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettingsData;
   readonly updateMc: UpdateMc;
 }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const providers = useEnvironmentProviders().get(environmentId) ?? NO_PROVIDERS;
+  const providers = mergeMagicComposerProviders(useEnvironmentProviders().values());
   const inRotation = new Set(mc.modelRotation.map(rotationKey));
   const addable = providers
     .filter((provider) => provider.enabled)
@@ -223,7 +254,7 @@ export function MagicComposerModelsSection({
         {...searchableSetting("magic-composer-efforts")}
         description={gt`Effort levels Magic Composer may pick. Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.`}
       />
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 pb-3">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 py-3">
         {MAGIC_COMPOSER_EFFORT_LEVELS.map((level) => (
           <label key={level} className="flex items-center gap-2 text-sm">
             <Checkbox
@@ -257,7 +288,7 @@ export function MagicComposerHowItDecidesSection({
 }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const providers = useEnvironmentProviders().get(environmentId) ?? NO_PROVIDERS;
+  const providers = mergeMagicComposerProviders(useEnvironmentProviders().values());
   const models = providers
     .filter((provider) => provider.enabled)
     .flatMap((provider) =>
@@ -517,7 +548,7 @@ export function MagicComposerHowItDecidesSection({
           )
         }
       />
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 pb-3">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 py-3">
         {MAGIC_COMPOSER_DESTINATION_KINDS.map((kind) => (
           <label key={kind} className="flex items-center gap-2 text-sm">
             <Checkbox

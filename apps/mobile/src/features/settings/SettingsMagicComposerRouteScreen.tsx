@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
   type EnvironmentId,
@@ -8,18 +7,19 @@ import {
   type MagicComposerBacktestResult,
   type MagicComposerDecisionTrace,
   type MagicComposerDestination,
-  type MagicComposerHistoryEntry,
   type MagicComposerSettings,
   type MagicComposerSettingsPatch,
-  isSecretReference,
-  type ProjectId,
-  type SettingsSecretValue,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
+import {
+  hasDecisionEngineKey,
+  loadMagicComposerHistory,
+  magicComposerTestProjects,
+} from "@t3tools/client-runtime/state/magic-composer-sync";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import * as Cause from "effect/Cause";
-import { useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -29,17 +29,18 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { magicComposerEnvironment } from "../../state/magicComposer";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { MagicComposerRoutingSections } from "./MagicComposerRoutingSections";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { resolveMobileSettingsTargets } from "./settings-scoped-server";
+import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
 
 function formatLatencyMs(latencyMs: number): string {
@@ -209,62 +210,60 @@ function formatErrorMessage(cause: Cause.Cause<unknown>): string {
 
 export function SettingsMagicComposerRouteScreen() {
   const gt = useGT();
-  const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const displayTargets = resolveMobileSettingsTargets(selectedTargets, null);
-  const reference = displayTargets[0] ?? null;
-
   return (
-    <SettingsScreen title={gt`Magic Composer`} menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Magic Composer`}>
       <ScrollView contentContainerClassName="gap-4 pb-8">
-        {displayTargets.length > 1 ? (
-          // Project and model IDs belong to one server, so editing several would clobber them.
-          <SettingsSection title={gt`Magic Composer`}>
-            <Text className="px-4 py-3 text-sm text-foreground">
-              {gt`Select one environment from the environment picker at the top right to edit Magic Composer settings.`}
-            </Text>
-          </SettingsSection>
-        ) : (
-          <MagicComposerEnvironmentEditor
-            key={reference?.environment.environmentId ?? "none"}
-            target={reference}
-          />
-        )}
+        <MagicComposerEditor />
       </ScrollView>
     </SettingsScreen>
   );
 }
 
-function MagicComposerEnvironmentEditor(props: {
-  readonly target: ReturnType<typeof resolveMobileSettingsTargets>[number] | null;
-}) {
+function MagicComposerEditor() {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const destinationLabel = useDestinationLabel();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const { availableTargets } = useSettingsEnvironmentFilter();
+  const machines = useAtomValue(magicComposerSync.machinesAtom);
+  const shownMachineId = useAtomValue(magicComposerSync.shownMachineAtom);
+  const machineNames = useSavedEnvironmentLabels();
+  const machineName = (id: EnvironmentId) => machineNames.get(id) ?? id;
   const writeSettings = useSettingsWriter();
   const projects = useProjects();
   const threadShells = useThreadShells();
 
-  const reference = props.target;
-  const environmentId: EnvironmentId | null = reference?.environment.environmentId ?? null;
-  const canWriteSettings = environmentId !== null && writableEnvironments.has(environmentId);
+  const targets = resolveMobileSettingsTargets(availableTargets, null);
+  const reference =
+    targets.find((target) => target.environment.environmentId === shownMachineId) ??
+    targets[0] ??
+    null;
+  const shownId = reference?.environment.environmentId ?? null;
+  const canWriteSettings = machines.some((machine) => machine.environmentId === shownId);
+  const managedReason = reference
+    ? managedSettingReason([reference], ["magicComposer"], m)
+    : undefined;
+  const machineIds =
+    machines.length > 0
+      ? machines.map((machine) => machine.environmentId)
+      : shownId === null
+        ? []
+        : [shownId];
+  const olderMachines = machines
+    .filter((machine) => !machine.synced)
+    .map((machine) => machineName(machine.environmentId))
+    .join(", ");
 
   const mc: MagicComposerSettings =
     reference?.settings.magicComposer ?? DEFAULT_SERVER_SETTINGS.magicComposer;
-  const decisionEngine =
-    reference?.settings.decisionEngine ?? DEFAULT_SERVER_SETTINGS.decisionEngine;
-  const hasKey = (key: SettingsSecretValue) => isSecretReference(key) || key !== "";
-  // Jev falls back to Gemini, so either key answers.
-  const engineReady =
-    hasKey(decisionEngine.geminiKey) ||
-    (decisionEngine.engine === "jev" && hasKey(decisionEngine.jevKey));
+  const machinesWithoutKey = targets.flatMap(({ environment: { environmentId: id }, settings }) =>
+    machineIds.includes(id) && !hasDecisionEngineKey(settings.decisionEngine) ? [id] : [],
+  );
   const agentModelMissing =
     (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
 
-  const [backtestProjectSheetOpen, setBacktestProjectSheetOpen] = useState(false);
-  const [backtestProjectId, setBacktestProjectId] = useState<ProjectId | null>(null);
+  const [projectSheetOpen, setProjectSheetOpen] = useState(false);
+  const [pickedProjectKey, setPickedProjectKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState<"new" | "existing">("new");
   const [pickedThreadId, setPickedThreadId] = useState<ThreadId | null>(null);
@@ -278,43 +277,48 @@ function MagicComposerEnvironmentEditor(props: {
   const [backtestResult, setBacktestResult] = useState<MagicComposerBacktestResult | null>(null);
   const [backtestError, setBacktestError] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
-  const [historyEntries, setHistoryEntries] = useState<ReadonlyArray<MagicComposerHistoryEntry>>(
-    [],
-  );
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [history, setHistory] = useState<Awaited<
+    ReturnType<typeof loadMagicComposerHistory>
+  > | null>(null);
+
+  const { projects: testProjects, project } = magicComposerTestProjects({
+    machines: machineIds.map((id) => ({ environmentId: id, label: machineName(id) })),
+    projects,
+    systemProjectIds: mc.systemProjectIds,
+    pickedKey: pickedProjectKey,
+  });
+  const environmentId = project?.environmentId ?? null;
 
   const canAssess = useAtomValue(magicComposerEnvironment.assess.permissionAtom(environmentId));
   const canBacktest = useAtomValue(magicComposerEnvironment.backtest.permissionAtom(environmentId));
-  const canHistory = useAtomValue(magicComposerEnvironment.history.permissionAtom(environmentId));
   const runAssess = useAtomCommand(magicComposerEnvironment.assess, { reportFailure: false });
   const runBacktest = useAtomCommand(magicComposerEnvironment.backtest, { reportFailure: false });
   const runHistory = useAtomCommand(magicComposerEnvironment.history, { reportFailure: false });
 
   const saveMcPatch = async (patch: MagicComposerSettingsPatch) => {
-    if (!canWriteSettings || reference === null || saving) return;
+    if (!canWriteSettings || saving) return;
     setSaving(true);
     await writeSettings(
-      [reference],
-      [{ environmentId: reference.environment.environmentId, patch: { magicComposer: patch } }],
+      targets,
+      magicComposerSync.saveTargets(appAtomRegistry, shownId).map((target) => ({
+        environmentId: target,
+        patch: { magicComposer: patch },
+      })),
     ).finally(() => setSaving(false));
   };
 
   const runTryIt = async () => {
-    if (!environmentId || !canPreview || testBusy) return;
+    if (project === undefined || !canPreview || testBusy) return;
     setTestBusy(true);
     setTestError(null);
     await runAssess({
-      environmentId,
+      environmentId: project.environmentId,
       input: {
         text: testPrompt,
         target:
           previewMode === "existing" && previewThread !== undefined
             ? { kind: "existing", threadId: previewThread.id }
-            : {
-                kind: "new",
-                ...(tryItProjectId !== undefined ? { projectId: tryItProjectId } : {}),
-              },
+            : { kind: "new", projectId: project.id },
         dryRun: true,
       },
     })
@@ -329,16 +333,10 @@ function MagicComposerEnvironmentEditor(props: {
       .finally(() => setTestBusy(false));
   };
 
-  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
-  // Written from a working project, so system projects show up as places to send work.
-  const tryItProjectId = (
-    environmentProjects.find((project) => !mc.systemProjectIds.includes(project.id)) ??
-    environmentProjects[0]
-  )?.id;
   const previewThreads = filterSearchableThreads(threadShells).filter(
     (thread) =>
       thread.environmentId === environmentId &&
-      thread.projectId === tryItProjectId &&
+      thread.projectId === project?.id &&
       thread.settledOverride !== "settled",
   );
   const previewThread =
@@ -347,14 +345,15 @@ function MagicComposerEnvironmentEditor(props: {
     canAssess &&
     testPrompt.trim().length > 0 &&
     (previewMode === "new" || previewThread !== undefined);
-  const backtestProject = environmentProjects.find((project) => project.id === backtestProjectId);
-  const canRunBacktest =
-    environmentId !== null && backtestProject !== undefined && canWriteSettings && canBacktest;
+  const canRunBacktest = project !== undefined && canWriteSettings && canBacktest;
   const runRecentBacktest = () => {
-    if (!canRunBacktest || !environmentId || !backtestProject || backtestBusy) return;
+    if (!canRunBacktest || backtestBusy) return;
     setBacktestBusy(true);
     setBacktestError(null);
-    void runBacktest({ environmentId, input: { projectId: backtestProject.id, limit: 3 } })
+    void runBacktest({
+      environmentId: project.environmentId,
+      input: { projectId: project.id, limit: 3 },
+    })
       .then((outcome) => {
         if (outcome._tag === "Success") {
           setBacktestResult(outcome.value);
@@ -366,29 +365,41 @@ function MagicComposerEnvironmentEditor(props: {
       .finally(() => setBacktestBusy(false));
   };
   const loadHistory = () => {
-    if (!environmentId || historyBusy || !canHistory) return;
+    if (historyBusy) return;
     setHistoryBusy(true);
-    setHistoryError(null);
-    void runHistory({ environmentId, input: {} })
-      .then((outcome) => {
-        if (outcome._tag === "Success") {
-          setHistoryEntries(outcome.value.entries);
-          setHistoryLoaded(true);
-        } else {
-          setHistoryError(formatErrorMessage(outcome.cause));
-        }
-      })
+    void loadMagicComposerHistory(
+      machines.map((machine) => machine.environmentId),
+      runHistory,
+    )
+      .then(setHistory)
       .finally(() => setHistoryBusy(false));
   };
 
   return (
     <>
+      <View className="gap-1 px-4">
+        <Text textRole="footnote" className="text-foreground-muted">
+          {managedReason ?? <T>These are your settings, the same on every environment.</T>}
+        </Text>
+        {olderMachines ? (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {gt`Until you update ${{ environments: olderMachines }}, a change made here arrives there only while connected.`}
+          </Text>
+        ) : null}
+      </View>
+
       <SettingsSection title={gt`Readiness`}>
-        {engineReady ? (
+        {machineIds.length > 0 && machinesWithoutKey.length === 0 ? (
           <Text className="px-4 py-3 text-sm text-foreground">{gt`Decision Engine ready`}</Text>
-        ) : (
+        ) : null}
+        {machinesWithoutKey.map((machineId) => (
           <ListRow
-            label={gt`Decision Engine key missing`}
+            key={machineId}
+            label={
+              machineIds.length > 1
+                ? gt`Decision Engine key missing on ${{ environment: machineName(machineId) }}`
+                : gt`Decision Engine key missing`
+            }
             detail={gt`Set key`}
             onPress={() =>
               (navigation as { navigate: (name: string) => void }).navigate(
@@ -396,7 +407,7 @@ function MagicComposerEnvironmentEditor(props: {
               )
             }
           />
-        )}
+        ))}
         <Text className="px-4 pb-3 text-xs text-foreground-muted">
           {gt`${{ count: mc.modelRotation.length }} models`}
         </Text>
@@ -426,7 +437,7 @@ function MagicComposerEnvironmentEditor(props: {
       </SettingsSection>
 
       <MagicComposerRoutingSections
-        environmentId={environmentId}
+        environmentId={shownId}
         mc={mc}
         disabled={!canWriteSettings || saving}
         save={(patch) => void saveMcPatch(patch)}
@@ -461,6 +472,12 @@ function MagicComposerEnvironmentEditor(props: {
               }}
             />
           </View>
+          <ListRow
+            label={gt`Written in`}
+            detail={project?.label ?? gt`No projects`}
+            disabled={project === undefined}
+            onPress={() => setProjectSheetOpen(true)}
+          />
           {previewMode === "existing" ? (
             <ListRow
               label={gt`Thread`}
@@ -525,14 +542,6 @@ function MagicComposerEnvironmentEditor(props: {
             </View>
           ) : null}
           <View className="gap-1.5 border-t border-border-subtle pt-2.5">
-            <ListRow
-              label={gt`Backtest project`}
-              detail={backtestProject?.title ?? gt`Choose a project`}
-              disabled={
-                !canWriteSettings || environmentId === null || environmentProjects.length === 0
-              }
-              onPress={() => setBacktestProjectSheetOpen(true)}
-            />
             <View className="flex-row items-center justify-between gap-2">
               <Text className="flex-1 text-2xs text-foreground-muted">
                 {gt`Up to 3 recent prompts, at most 2 checks each.`}
@@ -562,28 +571,33 @@ function MagicComposerEnvironmentEditor(props: {
         <View className="gap-2.5 px-4 py-3">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="flex-1 text-2xs text-foreground-muted">
-              {gt`Redacted routing traces from this environment.`}
+              {gt`Redacted routing traces from your environments.`}
             </Text>
             <Button
               size="compact"
               tone="secondary"
-              label={historyBusy ? gt`Loading…` : historyLoaded ? gt`Refresh` : gt`Load`}
-              disabled={historyBusy || environmentId === null || !canHistory}
+              label={historyBusy ? gt`Loading…` : history !== null ? gt`Refresh` : gt`Load`}
+              disabled={historyBusy || machines.length === 0}
               onPress={loadHistory}
             />
           </View>
-          {historyError ? <Text className="text-xs text-destructive">{historyError}</Text> : null}
-          {historyLoaded && historyEntries.length === 0 ? (
+          {history?.failures.map(({ environmentId: machineId, cause }) => (
+            <Text key={machineId} className="text-xs text-destructive">
+              {`${machineName(machineId)}: ${formatErrorMessage(cause)}`}
+            </Text>
+          ))}
+          {history?.decisions.length === 0 ? (
             <Text className="text-2xs text-foreground-muted">{gt`No routing history yet.`}</Text>
           ) : null}
-          {historyEntries.map((entry) => (
+          {history?.decisions.map(({ environmentId: machineId, entry }) => (
             <View
-              key={entry.id}
+              key={`${machineId}:${entry.id}`}
               className="gap-1 rounded-xl border border-border-subtle bg-screen px-3 py-2.5"
             >
               <Text className="text-xs font-t3-medium text-foreground">
                 {`${entry.recordedAt} · ${entry.targetKind}`}
                 {entry.source ? ` · ${entry.source}` : ""}
+                {machineIds.length > 1 ? ` · ${machineName(machineId)}` : ""}
               </Text>
               <Text className="text-2xs text-foreground-muted">
                 {entry.disposition ?? entry.outcome}
@@ -625,16 +639,18 @@ function MagicComposerEnvironmentEditor(props: {
           ))}
         </Sheet>
       ) : null}
-      {backtestProjectSheetOpen ? (
-        <Sheet title={gt`Backtest project`} onClose={() => setBacktestProjectSheetOpen(false)}>
-          {environmentProjects.map((project) => (
+      {projectSheetOpen ? (
+        <Sheet title={gt`Written in`} onClose={() => setProjectSheetOpen(false)}>
+          {testProjects.map((candidate) => (
             <ListChoiceRow
-              key={project.id}
-              label={project.title}
-              selected={backtestProjectId === project.id}
+              key={candidate.key}
+              label={candidate.label}
+              selected={candidate.key === project?.key}
               onPress={() => {
-                setBacktestProjectId(project.id);
-                setBacktestProjectSheetOpen(false);
+                setPickedProjectKey(candidate.key);
+                setTestResult(null);
+                setBacktestResult(null);
+                setProjectSheetOpen(false);
               }}
             />
           ))}

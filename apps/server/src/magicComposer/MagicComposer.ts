@@ -37,7 +37,7 @@ import {
   type ThreadId,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import { namesMagicComposerProject, shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -75,6 +75,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { backtestCandidates, openingUserText, scoreSample, summarizeBacktest } from "./backtest.ts";
@@ -239,6 +240,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -391,21 +393,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     };
   };
 
-  /** Settings with no system project picked route to T3 Code when it is a project here. */
-  const withSystemProjects = Effect.fn("MagicComposer.withSystemProjects")(function* (
-    settings: MagicComposerSettings,
-  ) {
+  /** The system projects on this machine: T3 Code, when it is a project here, if none is picked. */
+  const systemProjectsHere = Effect.fn("MagicComposer.systemProjectsHere")(function* ({
+    systemProjectIds,
+    allowedDestinations,
+  }: MagicComposerSettings) {
+    const picked = systemProjectIds.length > 0;
     if (
-      settings.systemProjectIds.length > 0 ||
-      (settings.allowedDestinations !== undefined &&
-        !settings.allowedDestinations.includes("new") &&
-        !settings.allowedDestinations.includes("thread"))
+      !picked &&
+      allowedDestinations !== undefined &&
+      !allowedDestinations.includes("new") &&
+      !allowedDestinations.includes("thread")
     ) {
-      return settings;
+      return [];
     }
     const shells = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-    const t3 = shells.find(isT3CodeRepository);
-    return t3 === undefined ? settings : { ...settings, systemProjectIds: [t3.id] };
+    // Sending does not wait for Git: a repository that is not known yet counts from the next message.
+    const projects = yield* Effect.forEach(shells, (shell) =>
+      projectEnrichment
+        .getAvailable(shell.workspaceRoot)
+        .pipe(Effect.map(({ repositoryIdentity }) => ({ ...shell, repositoryIdentity }))),
+    );
+    const system = picked
+      ? projects.filter((project) => namesMagicComposerProject(systemProjectIds, project))
+      : projects.filter(isT3CodeRepository).slice(0, 1);
+    return system.map((project) => project.id);
   });
 
   const decide = (request: DecisionEngineDecideInput) =>
@@ -431,9 +443,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     readonly memoryEnabled: boolean;
     readonly excludeThreadId: ThreadId | null;
   }) {
+    const systemProjectIds = yield* systemProjectsHere(input.settings);
     const projectIds = [
       input.currentProjectId,
-      ...input.settings.systemProjectIds.filter((id) => id !== input.currentProjectId),
+      ...systemProjectIds.filter((id) => id !== input.currentProjectId),
     ];
     const memoryFiber = yield* (
       input.settings.useMemory === false || Option.isNone(memory)
@@ -489,7 +502,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             {
               id: projectId,
               title: shell.title,
-              isSystem: input.settings.systemProjectIds.includes(projectId),
+              isSystem: systemProjectIds.includes(projectId),
               threads: threadsByProject[index] ?? [],
             },
           ];
@@ -917,7 +930,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         text: input.text,
         currentProjectId,
         currentThreadId: target.kind === "existing" ? target.threadId : null,
-        settings: yield* withSystemProjects(mc),
+        settings: mc,
         memoryEnabled: settings?.enableContinuityMemory === true,
         excludeThreadId,
       });
@@ -1154,7 +1167,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       text: input.text,
       currentProjectId,
       currentThreadId: target.kind === "existing" ? target.threadId : null,
-      settings: yield* withSystemProjects(mc),
+      settings: mc,
       memoryEnabled: settings?.enableContinuityMemory === true,
       excludeThreadId,
     });
@@ -1509,7 +1522,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
       );
-      const { systemProjectIds } = yield* withSystemProjects(settings.magicComposer);
+      const systemProjectIds = yield* systemProjectsHere(settings.magicComposer);
       const projectIds = [
         input.projectId,
         ...systemProjectIds.filter((id) => id !== input.projectId),

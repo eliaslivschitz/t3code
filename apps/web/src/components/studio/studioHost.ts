@@ -6,6 +6,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { cameraTakesEnvironment } from "../../state/cameraTakes";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { environmentPresentations } from "../../state/presentation";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentProjects } from "../../state/projects";
@@ -21,6 +22,7 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
   session: environmentSession,
   server: serverEnvironment,
   magicComposer: magicComposerEnvironment,
+  magicComposerSync,
   cameraTakes: cameraTakesEnvironment,
   projects: environmentProjects,
   threads: environmentThreadShells,

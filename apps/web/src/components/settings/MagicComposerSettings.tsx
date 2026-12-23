@@ -2,20 +2,20 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
-  type DecisionEngineName,
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerBacktestResult,
   type MagicComposerDecisionTrace,
   type MagicComposerHistoryEntry,
-  type MagicComposerHistoryResult,
   type MagicComposerSettings as MagicComposerSettingsData,
   type MagicComposerSettingsPatch,
-  isSecretReference,
-  type ProjectId,
-  type SettingsSecretValue,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  hasDecisionEngineKey,
+  loadMagicComposerHistory,
+  magicComposerTestProjects,
+} from "@t3tools/client-runtime/state/magic-composer-sync";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
@@ -23,13 +23,18 @@ import { T, useGT } from "gt-react";
 import { SplitIcon } from "lucide-react";
 import { useState } from "react";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { magicComposerSync } from "../../state/magicComposerSync";
+import { serverEnvironment } from "../../state/server";
 import { RouteTaskList } from "../chat/ComposerMagicSplitBanner";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   MagicComposerAfterSendingSection,
@@ -105,6 +110,13 @@ function DecisionTraceList({
 function formatErrorMessage(cause: Cause.Cause<unknown>): string {
   const squashed = Cause.squash(cause);
   return squashed instanceof Error ? squashed.message : String(squashed);
+}
+
+function useMachineLabel() {
+  const { environments } = useEnvironments();
+  return (environmentId: EnvironmentId) =>
+    environments.find((environment) => environment.environmentId === environmentId)?.label ??
+    environmentId;
 }
 
 type GuidanceTab = "general" | "projects" | "models";
@@ -205,7 +217,7 @@ function GuidanceSection({
         {...searchableSetting(field.search)}
         description={field.description}
       />
-      <div className="space-y-2 px-4 pb-3">
+      <div className="space-y-2 px-4 py-3">
         <Textarea
           aria-label={field.label}
           rows={5}
@@ -236,32 +248,33 @@ function GuidanceSection({
 }
 
 function ReadinessStrip({
-  environmentId,
-  engine,
-  jevKey,
-  geminiKey,
+  machineIds,
   mc,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly engine: DecisionEngineName;
-  readonly jevKey: SettingsSecretValue;
-  readonly geminiKey: SettingsSecretValue;
+  readonly machineIds: ReadonlyArray<EnvironmentId>;
   readonly mc: MagicComposerSettingsData;
 }) {
   const gt = useGT();
-  const hasKey = (key: SettingsSecretValue) => isSecretReference(key) || key !== "";
-  // Jev falls back to Gemini, so either key answers.
-  const engineReady = engine === "jev" ? hasKey(jevKey) || hasKey(geminiKey) : hasKey(geminiKey);
+  const { environments } = useEnvironments();
+  const withoutKey = environments.filter(
+    ({ environmentId, serverConfig }) =>
+      serverConfig &&
+      machineIds.includes(environmentId) &&
+      !hasDecisionEngineKey(serverConfig.settings.decisionEngine),
+  );
   const agentModelMissing =
     (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border bg-muted/30 px-4 py-2.5 text-xs">
-      {engineReady ? (
+      {withoutKey.length === 0 ? (
         <span className="text-muted-foreground">{gt`Decision Engine ready`}</span>
-      ) : (
-        <span className="flex items-center gap-2 text-warning">
-          {gt`Decision Engine key missing`}
+      ) : null}
+      {withoutKey.map(({ environmentId, label }) => (
+        <span key={environmentId} className="flex items-center gap-2 text-warning">
+          {machineIds.length > 1
+            ? gt`Decision Engine key missing on ${{ environment: label }}`
+            : gt`Decision Engine key missing`}
           <Button
             size="xs"
             variant="outline"
@@ -270,7 +283,7 @@ function ReadinessStrip({
             {gt`Set key`}
           </Button>
         </span>
-      )}
+      ))}
       <span className="text-muted-foreground tabular-nums">
         {gt`${{ count: mc.modelRotation.length }} models`}
       </span>
@@ -282,21 +295,27 @@ function ReadinessStrip({
 }
 
 function TryItSection({
-  environmentId,
-  projects,
-  defaultProjectId,
+  machineIds,
+  systemProjectIds,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
-  readonly defaultProjectId: ProjectId | undefined;
+  readonly machineIds: ReadonlyArray<EnvironmentId>;
+  readonly systemProjectIds: ReadonlyArray<string>;
 }) {
   const gt = useGT();
+  const machineLabel = useMachineLabel();
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [pickedThreadId, setPickedThreadId] = useState<ThreadId | null>(null);
   const shells = useVisibleThreadShells();
   const [prompt, setPrompt] = useState("");
-  const [pickedProjectId, setPickedProjectId] = useState<ProjectId | null>(null);
-  const projectId = pickedProjectId ?? defaultProjectId;
+  const [pickedProjectKey, setPickedProjectKey] = useState<string | null>(null);
+  const { projects, project } = magicComposerTestProjects({
+    machines: machineIds.map((id) => ({ environmentId: id, label: machineLabel(id) })),
+    projects: useProjects(),
+    systemProjectIds,
+    pickedKey: pickedProjectKey,
+  });
+  const environmentId = project?.environmentId ?? null;
+  const projectId = project?.id;
   const threads = filterSearchableThreads(shells).filter(
     (thread) =>
       thread.environmentId === environmentId &&
@@ -321,7 +340,7 @@ function TryItSection({
     canAssess && prompt.trim().length > 0 && (mode === "new" || thread !== undefined);
 
   const handleRun = () => {
-    if (!canPreview || running) return;
+    if (!canPreview || running || environmentId === null) return;
     setRunning(true);
     setError(null);
     void runAssess({
@@ -347,7 +366,7 @@ function TryItSection({
   };
 
   const handleBacktest = () => {
-    if (!projectId || backtestRunning || !canBacktest) return;
+    if (!projectId || backtestRunning || !canBacktest || environmentId === null) return;
     setBacktestRunning(true);
     setBacktestError(null);
     void runBacktest({ environmentId, input: { projectId, limit: 3 } })
@@ -395,20 +414,21 @@ function TryItSection({
               <T>Written in</T>
             </span>
             <Select
-              value={projectId ?? ""}
+              value={project?.key ?? ""}
               onValueChange={(value) => {
-                if (value !== null) setPickedProjectId(value as ProjectId);
+                if (value === null) return;
+                setPickedProjectKey(value);
+                setResult(null);
+                setBacktestResult(null);
               }}
             >
               <SelectTrigger aria-label={gt`Project the prompt is written in`} size="sm">
-                <SelectValue>
-                  {projects.find((project) => project.id === projectId)?.title}
-                </SelectValue>
+                <SelectValue>{project?.label}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.title}
+                {projects.map((candidate) => (
+                  <SelectItem key={candidate.key} value={candidate.key}>
+                    {candidate.label}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -545,28 +565,21 @@ function HistoryTaskLine({ task }: { readonly task: MagicComposerHistoryEntry["t
   );
 }
 
-function HistorySection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<EnvironmentId> }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const canHistory = useAtomValue(magicComposerEnvironment.history.permissionAtom(environmentId));
+  const machineLabel = useMachineLabel();
   const runHistory = useAtomCommand(magicComposerEnvironment.history, { reportFailure: false });
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<MagicComposerHistoryResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<Awaited<
+    ReturnType<typeof loadMagicComposerHistory>
+  > | null>(null);
 
   const handleLoad = () => {
-    if (loading || !canHistory) return;
+    if (loading) return;
     setLoading(true);
-    setError(null);
-    void runHistory({ environmentId, input: { limit: 20 } })
-      .then((outcome) => {
-        if (outcome._tag === "Success") {
-          setResult(outcome.value);
-        } else {
-          setResult(null);
-          setError(formatErrorMessage(outcome.cause));
-        }
-      })
+    void loadMagicComposerHistory(machineIds, runHistory)
+      .then(setHistory)
       .finally(() => setLoading(false));
   };
 
@@ -578,27 +591,32 @@ function HistorySection({ environmentId }: { readonly environmentId: Environment
         {...searchableSetting("magic-composer-history")}
         description={gt`Recent Magic Composer decisions, without prompt text. Load them when you want to inspect a route.`}
         control={
-          <Button size="xs" disabled={!canHistory || loading} onClick={handleLoad}>
-            {loading ? <T>Loading…</T> : result ? <T>Refresh</T> : <T>Load</T>}
+          <Button size="xs" disabled={machineIds.length === 0 || loading} onClick={handleLoad}>
+            {loading ? <T>Loading…</T> : history ? <T>Refresh</T> : <T>Load</T>}
           </Button>
         }
       />
-      <div className="space-y-2 px-4 pb-3">
-        {error ? <p className="text-xs text-destructive">{error}</p> : null}
-        {result ? (
-          result.entries.length === 0 ? (
+      {history ? (
+        <div className="space-y-2 px-4 py-3">
+          {history.failures.map(({ environmentId, cause }) => (
+            <p key={environmentId} className="text-xs text-destructive">
+              {`${machineLabel(environmentId)}: ${formatErrorMessage(cause)}`}
+            </p>
+          ))}
+          {history.decisions.length === 0 ? (
             <p className="text-xs text-muted-foreground">{gt`No recent routing decisions.`}</p>
           ) : (
             <ul className="space-y-2">
-              {result.entries.map((entry) => (
+              {history.decisions.map(({ environmentId, entry }) => (
                 <li
-                  key={entry.id}
+                  key={`${environmentId}:${entry.id}`}
                   className="space-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
                 >
                   <p className="font-medium text-foreground">
                     {new Date(entry.recordedAt).toLocaleString()} · {entry.targetKind}
                     {entry.source ? ` · ${entry.source}` : ""}
                     {` · ${entry.disposition ?? entry.outcome}`}
+                    {machineIds.length > 1 ? ` · ${machineLabel(environmentId)}` : ""}
                   </p>
                   <p className="text-muted-foreground tabular-nums">
                     {entry.reason ?? ""}
@@ -621,9 +639,9 @@ function HistorySection({ environmentId }: { readonly environmentId: Environment
                 </li>
               ))}
             </ul>
-          )
-        ) : null}
-      </div>
+          )}
+        </div>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -633,29 +651,44 @@ export function MagicComposerSettings() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const updateOtherMachine = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const machineLabel = useMachineLabel();
   const { environment } = useSettingsScope();
-  const projects = useProjects();
+  const machines = useAtomValue(magicComposerSync.machinesAtom);
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
-  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
+  const machineIds =
+    machines.length > 0
+      ? machines.map((machine) => machine.environmentId)
+      : environmentId === null
+        ? []
+        : [environmentId];
   const mc: MagicComposerSettingsData = settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
 
   const updateMc = (patch: MagicComposerSettingsPatch) => {
     updateSettings({ magicComposer: patch });
+    for (const target of magicComposerSync.saveTargets(appAtomRegistry, environmentId)) {
+      if (target === environmentId) continue;
+      void updateOtherMachine({
+        environmentId: target,
+        input: { patch: { magicComposer: patch } },
+      }).then((outcome) => {
+        if (outcome._tag === "Success") return;
+        toastManager.add({
+          type: "error",
+          title: gt`Setting not saved`,
+          description: gt`Could not save on ${{ label: machineLabel(target) }}: ${{ message: formatErrorMessage(outcome.cause) }}`,
+        });
+      });
+    }
   };
 
   return (
     <SettingsPageContainer>
-      {environmentId !== null ? (
-        <ReadinessStrip
-          environmentId={environmentId}
-          engine={settings.decisionEngine.engine}
-          jevKey={settings.decisionEngine.jevKey}
-          geminiKey={settings.decisionEngine.geminiKey}
-          mc={mc}
-        />
-      ) : null}
+      {machineIds.length > 0 ? <ReadinessStrip machineIds={machineIds} mc={mc} /> : null}
 
       <SettingsSection id="magic-composer" title={gt`When it runs`}>
         <SettingsRow
@@ -695,32 +728,18 @@ export function MagicComposerSettings() {
             mc={mc}
             updateMc={updateMc}
           />
-          <MagicComposerModelsSection environmentId={environmentId} mc={mc} updateMc={updateMc} />
+          <MagicComposerModelsSection mc={mc} updateMc={updateMc} />
         </>
       ) : null}
 
-      <GuidanceSection key={environmentId ?? "none"} mc={mc} updateMc={updateMc} />
+      <GuidanceSection mc={mc} updateMc={updateMc} />
       <MagicComposerAfterSendingSection mc={mc} updateMc={updateMc} />
 
       {environmentId !== null ? (
         <>
-          <MagicComposerSystemProjectsSection
-            environmentId={environmentId}
-            mc={mc}
-            updateMc={updateMc}
-          />
-          <TryItSection
-            key={environmentId}
-            environmentId={environmentId}
-            projects={environmentProjects}
-            defaultProjectId={
-              (
-                environmentProjects.find((project) => !mc.systemProjectIds.includes(project.id)) ??
-                environmentProjects[0]
-              )?.id
-            }
-          />
-          <HistorySection environmentId={environmentId} />
+          <MagicComposerSystemProjectsSection mc={mc} updateMc={updateMc} />
+          <TryItSection machineIds={machineIds} systemProjectIds={mc.systemProjectIds} />
+          <HistorySection machineIds={machines.map((machine) => machine.environmentId)} />
         </>
       ) : null}
     </SettingsPageContainer>

@@ -59,6 +59,15 @@ const isSessionResponse = Schema.is(AuthSessionState);
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
 
+/** Whether the host has answered and grants this client's session `scope`. */
+export function sessionHasScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+}
+
 /**
  * True only when the host said no: its session lacks the scope, or it rejected the credential.
  * A lookup that is still pending or failed on the network is not a denial.

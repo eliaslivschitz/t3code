@@ -1,20 +1,28 @@
 import {
   ClientServerSettingsPatch,
+  type EnvironmentId,
+  MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
   ProjectId,
   requiredScopesForServerSettingsPatch,
   sessionGrantsScope,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { magicComposerProjectKey, namesMagicComposerProject } from "@t3tools/shared/magicComposer";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
   EnvironmentRpcUnavailableError,
   isAuthorizationFailure,
   isUnknownMethodFailure,
 } from "../rpc/client.ts";
+import {
+  toggleMagicComposerSystemProject,
+  withoutMagicComposerSystemProjects,
+} from "../state/magicComposerSync.ts";
+import type { EnvironmentProject } from "../state/models.ts";
 import {
   atomCommandFailureMessage,
   isAtomCommandOutcomeUnknown,
@@ -198,10 +206,85 @@ export async function patchSettings(
   return command(call, call.host.server.updateSettings, { patch });
 }
 
+const projectsOf = (projects: readonly EnvironmentProject[], environmentId: EnvironmentId) =>
+  projects.filter((project) => project.environmentId === environmentId);
+
+/**
+ * The settings as the page shows them. Magic Composer's rules name the system projects of all
+ * computers. The page knows only one computer, so it gets the ones there, by their ids there.
+ */
+const shownSettings = (settings: ServerSettings, own: readonly EnvironmentProject[]) => ({
+  ...settings,
+  magicComposer: {
+    ...settings.magicComposer,
+    systemProjectIds: own
+      .filter((project) =>
+        namesMagicComposerProject(settings.magicComposer.systemProjectIds, project),
+      )
+      .map((project) => project.id),
+  },
+});
+
+/** The system projects to save when the page chose these on its computer. */
+function savedSystemProjects(
+  { host, environmentId }: StudioCall,
+  saved: readonly string[],
+  chosen: readonly string[],
+) {
+  const projects = host.registry.get(host.projects.projectsAtom);
+  // What changed there changes on every computer that has the project.
+  const changedTo = (selected: boolean) => {
+    const keys = projectsOf(projects, environmentId)
+      .filter(
+        (project) =>
+          chosen.includes(project.id) === selected &&
+          namesMagicComposerProject(saved, project) !== selected,
+      )
+      .map(magicComposerProjectKey);
+    return projects.filter((project) => keys.includes(magicComposerProjectKey(project)));
+  };
+  const next = toggleMagicComposerSystemProject({
+    systemProjectIds: withoutMagicComposerSystemProjects(saved, changedTo(false)),
+    members: changedTo(true),
+    selected: true,
+    machines: host.registry.get(host.magicComposerSync.machinesAtom),
+  });
+  if (next === null)
+    throw new StudioError(
+      "failed",
+      `At most ${MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS} system projects`,
+    );
+  return next;
+}
+
+/**
+ * Magic Composer's rules are the user's, not one computer's. The app's sync copies them, but a
+ * computer too old for it needs the change itself.
+ */
+async function saveElsewhere(
+  call: StudioCall,
+  { magicComposer }: typeof ClientServerSettingsPatch.Type,
+) {
+  if (magicComposer === undefined) return;
+  const targets = call.host.magicComposerSync.saveTargets(call.host.registry, call.environmentId);
+  // The chosen computer is no target when it will refuse, and then nothing may change.
+  if (!targets.includes(call.environmentId)) return;
+  await Promise.all(
+    targets
+      .filter((environmentId) => environmentId !== call.environmentId)
+      .map((environmentId) => patchSettings({ ...call, environmentId }, { magicComposer })),
+  );
+}
+
 async function saveSettings(call: StudioCall, changes: readonly StudioChange[]) {
   const paths = changes.map((change) => change.path);
   checkPaths(paths);
-  const current = pick(await settingsOf(call), paths),
+  const own = projectsOf(
+      call.host.registry.get(call.host.projects.projectsAtom),
+      call.environmentId,
+    ),
+    saved = await settingsOf(call),
+    current = pick(shownSettings(saved, own), paths),
     merged = applyChanges(current, changes);
   if (merged.conflicts)
     throw new StudioError("conflict", "Someone changed this meanwhile", current);
@@ -212,7 +295,17 @@ async function saveSettings(call: StudioCall, changes: readonly StudioChange[]) 
   } catch (error) {
     throw new StudioError("failed", error instanceof Error ? error.message : String(error));
   }
-  return pick(await patchSettings(call, patch), paths);
+  const chosen = patch.magicComposer?.systemProjectIds;
+  if (chosen) {
+    const systemProjectIds = savedSystemProjects(
+      call,
+      saved.magicComposer.systemProjectIds,
+      chosen,
+    );
+    patch = { ...patch, magicComposer: { ...patch.magicComposer, systemProjectIds } };
+  }
+  const [settings] = await Promise.all([patchSettings(call, patch), saveElsewhere(call, patch)]);
+  return pick(shownSettings(settings, own), paths);
 }
 
 function modelOf(model: ServerProvider["models"][number]): StudioModel {
@@ -332,21 +425,19 @@ export const coreTopics: TopicHandlers<StudioCoreTopics> = {
     input: Paths,
     watch: ({ host, environmentId }, { paths }, emit) => {
       checkPaths(paths);
-      return follow(
-        host,
-        host.server.settingsValueAtom(environmentId),
-        emit,
-        (settings) => settings && pick(settings, paths),
-      );
+      const shown = Atom.make((get) => {
+        const settings = get(host.server.settingsValueAtom(environmentId)),
+          own = projectsOf(get(host.projects.projectsAtom), environmentId);
+        return settings && shownSettings(settings, own);
+      });
+      return follow(host, shown, emit, (settings) => settings && pick(settings, paths));
     },
   },
   projects: {
     input: Nothing,
     watch: ({ host, environmentId }, _input, emit) =>
       follow(host, host.projects.projectsAtom, emit, (projects) =>
-        projects
-          .filter((project) => project.environmentId === environmentId)
-          .map(({ id, title }) => ({ id, title })),
+        projectsOf(projects, environmentId).map(({ id, title }) => ({ id, title })),
       ),
   },
   models: {

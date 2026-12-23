@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -60,6 +61,7 @@ import {
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
+  takeNewerMagicComposerRules,
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -402,6 +404,15 @@ function applyProjectSettingsOverridesUpdate(
   };
 }
 
+const applySettingsPatchNow = (current: ServerSettings, patch: ServerSettingsPatch) =>
+  Effect.map(Clock.currentTimeMillis, (now) => applyServerSettingsPatch(current, patch, now));
+
+/** Every open app sends the same newer Magic Composer rules. Only the first one has to be saved. */
+const guardRepeatedSync = ({ syncMagicComposer, ...rest }: ServerSettingsPatch) =>
+  syncMagicComposer && Object.keys(rest).length === 0
+    ? (current: ServerSettings) => takeNewerMagicComposerRules(current, syncMagicComposer) !== null
+    : undefined;
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -498,15 +509,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     ready: Effect.void,
     getSettings,
     updateSettings: (patch, guard) =>
-      updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
-        guard,
-      ),
+      updateTestSettings((currentSettings) => applySettingsPatchNow(currentSettings, patch), guard),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
+          const patched = yield* applySettingsPatchNow(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -1849,16 +1857,16 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
+            Effect.andThen(applySettingsPatchNow(current, patch)),
           ),
-        guard,
+        guard ?? guardRepeatedSync(patch),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
+          const patched = yield* applySettingsPatchNow(current, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),

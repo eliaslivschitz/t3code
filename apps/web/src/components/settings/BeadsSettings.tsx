@@ -14,6 +14,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { isSecretReference } from "@t3tools/contracts";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -66,6 +68,9 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
   const settings = allSettings.beads;
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canSetPath = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canEditMagicComposer = useAtomValue(magicComposerSync.machinesAtom).some(
+    (machine) => machine.environmentId === environmentId,
+  );
   const canOperate = useAtomValue(serverEnvironment.beadsRestart.permissionAtom(environmentId));
   const status = useEnvironmentQuery(serverEnvironment.beadsStatus({ environmentId, input: {} }));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -222,13 +227,17 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
               <Switch
                 aria-label={gt`Create tasks from Magic Composer`}
                 checked={magicComposer.recordTasks !== false}
-                disabled={!canWrite || busy !== null}
+                disabled={!canEditMagicComposer || busy !== null}
                 onCheckedChange={(recordTasks) =>
                   void run("settings", () =>
-                    updateSettings({
-                      environmentId,
-                      input: { patch: { magicComposer: { recordTasks } } },
-                    }),
+                    Promise.all(
+                      magicComposerSync.saveTargets(appAtomRegistry, environmentId).map((target) =>
+                        updateSettings({
+                          environmentId: target,
+                          input: { patch: { magicComposer: { recordTasks } } },
+                        }),
+                      ),
+                    ),
                   )
                 }
               />

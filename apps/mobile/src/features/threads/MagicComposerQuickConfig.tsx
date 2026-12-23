@@ -16,12 +16,13 @@ import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { environmentPresentations } from "../../state/presentation";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { magicComposerSync } from "../../state/magicComposerSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hasStudio, openStudioAt } from "../studio/openStudio";
 
-/** Environment-wide quick defaults inside the composer's wand long-press panel. */
+/** The user's quick defaults inside the composer's wand long-press panel. */
 export function MagicComposerQuickConfig(props: {
   readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettings;
@@ -29,15 +30,17 @@ export function MagicComposerQuickConfig(props: {
 }) {
   const gt = useGT();
   const { environmentId, mc } = props;
-  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canUpdate = useAtomValue(magicComposerSync.machinesAtom).some(
+    (machine) => machine.environmentId === environmentId,
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const environmentLabel = useAtomValue(environmentPresentations.presentationAtom(environmentId))
-    ?.entry.target.label;
   const stages = mc.pipeline ?? ["engine"];
   const allowed = mc.allowedDestinations;
   const save = (patch: MagicComposerSettingsPatch) => {
     if (!canUpdate) return;
-    void updateSettings({ environmentId, input: { patch: { magicComposer: patch } } });
+    for (const target of magicComposerSync.saveTargets(appAtomRegistry, environmentId)) {
+      void updateSettings({ environmentId: target, input: { patch: { magicComposer: patch } } });
+    }
   };
 
   const presetLabel = (id: MagicComposerPipelinePresetId) => {
@@ -82,9 +85,7 @@ export function MagicComposerQuickConfig(props: {
     <View className="mb-2.5 gap-2 border-b border-border-subtle pb-2.5">
       <View className="flex-row items-center justify-between gap-2">
         <Text numberOfLines={1} className="flex-1 text-2xs font-t3-medium text-foreground-muted">
-          {environmentLabel
-            ? gt`Magic Composer · Defaults for ${{ environment: environmentLabel }}`
-            : gt`Magic Composer · Defaults`}
+          {gt`Magic Composer · Defaults`}
         </Text>
         {hasStudio() ? (
           <Button

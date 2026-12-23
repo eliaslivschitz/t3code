@@ -1,4 +1,34 @@
-import type { MagicComposerRouteTask } from "@t3tools/contracts";
+import {
+  type MagicComposerRouteTask,
+  type ProjectId,
+  type RepositoryIdentity,
+  repositoryGroupingKeyOf,
+} from "@t3tools/contracts";
+
+import { workspaceRelativeFilePath } from "./path.ts";
+
+interface NamedProject {
+  readonly id: ProjectId;
+  readonly workspaceRoot: string;
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+}
+
+/**
+ * A project's name in Magic Composer's rules. The user's machines share the rules, but each gives
+ * its projects ids of its own, so a project goes by its repository and its folder there.
+ */
+export function magicComposerProjectKey(project: NamedProject): string {
+  const repository = project.repositoryIdentity;
+  const folder =
+    repository && workspaceRelativeFilePath(project.workspaceRoot, repository.rootPath);
+  if (!repository || !folder) return project.id;
+  const key = `repository:${repositoryGroupingKeyOf(repository)}`;
+  return folder === "." ? key : `${key}/${folder.toLowerCase()}`;
+}
+
+/** Whether the rules name this project, by its key or by its id here. */
+export const namesMagicComposerProject = (names: ReadonlyArray<string>, project: NamedProject) =>
+  names.includes(project.id) || names.includes(magicComposerProjectKey(project));
 
 /**
  * 0ms fast-path guard shared by clients and server.
