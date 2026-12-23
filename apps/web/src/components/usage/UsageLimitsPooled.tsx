@@ -45,6 +45,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { QuotaBreakdownButton } from "./QuotaBreakdown";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -806,10 +807,12 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 
 function PoolSection({
   pool,
+  presentations,
   now,
   links,
 }: {
   readonly pool: LimitPool;
+  readonly presentations: LimitPresentations;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
@@ -833,6 +836,7 @@ function PoolSection({
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
+        <QuotaBreakdownButton pool={pool} presentations={presentations} now={now} />
       </div>
       {windows.map((window) => {
         const details =
@@ -886,6 +890,7 @@ export function UsageLimitsPooled({
           <Fragment key={pool.driver}>
             <PoolSection
               pool={pool}
+              presentations={presentations}
               now={now}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />
