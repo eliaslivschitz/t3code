@@ -245,6 +245,7 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import { ApiKeyStates } from "./apiKeys.ts";
 import {
   DecisionEngineDecideInput,
   DecisionEngineDecideResult,
@@ -842,6 +843,7 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
+  serverCheckApiKeys: "server.checkApiKeys",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1463,6 +1465,12 @@ const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource
   payload: Schema.Struct({ source: SecretReference }),
   success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerCheckApiKeysRpc = Rpc.make(WS_METHODS.serverCheckApiKeys, {
+  payload: Schema.Struct({}),
+  success: ApiKeyStates,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -3603,6 +3611,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
+  WsServerCheckApiKeysRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

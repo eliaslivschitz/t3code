@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { ApiKeyTarget } from "./apiKeys.ts";
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
@@ -28,6 +29,8 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /** A key saved in Settings; only servers advertising `apiKeys` accept it. */
+    Schema.Struct({ type: Schema.Literal("apiKey"), key: ApiKeyTarget }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
@@ -64,6 +67,7 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
   store_failed: "Could not store the secret.",
   reference_unreadable: "Could not read the secret from the secret provider.",
+  api_key_missing: "That key is no longer saved in Settings. Enter the value instead.",
   record_failed: "Saved the secret, but could not update the request.",
   invalid_ref: "That secretRef is not valid.",
   read_failed: "Could not read the secret.",

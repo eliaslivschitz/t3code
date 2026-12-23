@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
   SecretProviderKind,
   SecretRequestError,
@@ -12,6 +13,7 @@ import {
   detectPastedSecrets,
   pastedSecretsInEdit,
   secretRequestAnswerInput,
+  secretRequestApiKeys,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
@@ -234,6 +236,20 @@ describe("configuredSecretSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("secretRequestApiKeys", () => {
+  it("offers only saved keys, with the ones the request names first", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      decisionEngine: { ...DEFAULT_SERVER_SETTINGS.decisionEngine, geminiKey: "••••••" },
+      otherApiKeys: { "Suno API key": "••••••", Udio: "" },
+    };
+    const labels = (label: string) =>
+      secretRequestApiKeys(settings, { label }).map((key) => key.label);
+    expect(labels("SUNO_API_KEY")).toEqual(["Suno API key", "Gemini key"]);
+    expect(labels("API key")).toEqual(["Gemini key", "Suno API key"]);
   });
 });
 

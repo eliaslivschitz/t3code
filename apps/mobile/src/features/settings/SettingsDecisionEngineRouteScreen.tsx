@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { savedLiveKey } from "@t3tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
   DEFAULT_DECISION_ENGINE_SETTINGS,
   decisionEngineTestInput,
   isSecretReference,
+  savedApiKey,
   type DecisionEngineName,
   type DecisionEngineSettingsPatch,
   type EnvironmentId,
@@ -331,7 +331,7 @@ export function SettingsDecisionEngineRouteScreen() {
             <ListActionRow
               label={gt`Live voice calls`}
               detail={
-                reference && savedLiveKey(reference.settings, "gemini") !== "none"
+                reference && savedApiKey(reference.settings, { service: "gemini" }) !== ""
                   ? gt`Active`
                   : gt`Off`
               }
@@ -371,6 +371,10 @@ export function SettingsDecisionEngineRouteScreen() {
             canTest={canTest}
             saving={saving}
             onSave={savePatch}
+          />
+          <ListActionRow
+            label={gt`All API keys`}
+            onPress={() => navigation.navigate("SettingsApiKeys")}
           />
         </SettingsSection>
       </ScrollView>

@@ -1,10 +1,14 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  type ApiKeySettings,
+  type ApiKeyTarget,
+  savedApiKey,
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
+  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
@@ -17,6 +21,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+import { API_KEY_SERVICES, apiKeyName } from "./apiKeys.ts";
+import { hasFeatureFlag } from "./state/server.ts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -279,6 +286,73 @@ export function configuredSecretSources(
   });
 }
 
+/** A key saved in Settings a pending card can be answered with. */
+export interface SecretRequestApiKey {
+  readonly id: string;
+  readonly label: string;
+  readonly key: ApiKeyTarget;
+}
+
+const namesKey = (label: string, name: string) =>
+  name
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .some((word) => word.length > 2 && !["api", "key"].includes(word) && label.includes(word));
+
+/**
+ * Every saved key, those the request names first. A card must not choose one by itself: these keys
+ * are for T3 Code and experiments, and a request can come from other work.
+ */
+export function secretRequestApiKeys(
+  settings: ApiKeySettings,
+  item: Pick<SecretRequestItem, "label">,
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestApiKey> {
+  const label = item.label.toLowerCase();
+  const saved = [
+    ...API_KEY_SERVICES.map((service): ApiKeyTarget => ({ service })),
+    ...Object.keys(settings.otherApiKeys).map((name): ApiKeyTarget => ({ name })),
+  ].filter((key) => savedApiKey(settings, key) !== "");
+  const named = saved.filter((key) => namesKey(label, apiKeyName(key)));
+  return [...named, ...saved.filter((key) => !named.includes(key))].map((key) =>
+    "service" in key
+      ? {
+          id: `service:${key.service}`,
+          label: resolve(msg`${{ service: apiKeyName(key) }} key`),
+          key,
+        }
+      : { id: `name:${key.name}`, label: key.name, key },
+  );
+}
+
+/** What can answer a pending card besides a typed value. */
+export function secretRequestSources(
+  config: ServerConfig | null,
+  item: Pick<SecretRequestItem, "label" | "fields">,
+  /** The server reads a stored secret only for a session that manages providers. */
+  canUseStored: boolean,
+  resolve: M = mSource,
+): {
+  readonly providers: ReadonlyArray<SecretRequestSource>;
+  readonly apiKeys: ReadonlyArray<SecretRequestApiKey>;
+} {
+  // A stored secret answers one value, so a card with fields is always typed.
+  if (config === null || !canUseStored || item.fields !== undefined) {
+    return { providers: [], apiKeys: [] };
+  }
+  return {
+    providers:
+      hasFeatureFlag(config, "secretProviders") && config.secretRequestReferences === true
+        ? configuredSecretSources(config.settings.secretProviders, resolve)
+        : [],
+    apiKeys: config.apiKeys === true ? secretRequestApiKeys(config.settings, item, resolve) : [],
+  };
+}
+
+/** What the card shows in place of its field once a saved key is picked. */
+export const secretRequestApiKeyNote = (key: SecretRequestApiKey, resolve: M = mSource) =>
+  resolve(msg`Uses ${{ key: key.label }} from Settings → API keys.`);
+
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
 /** The reference `text` names, or undefined when it is not `source`'s syntax. */
@@ -301,6 +375,8 @@ export type SecretRequestReply =
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
   /** Single-value cards only: the server reads it through `source`. */
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  /** Single-value cards only: the server reads it from its settings. */
+  | { readonly type: "apiKey"; readonly key: ApiKeyTarget }
   | { readonly type: "decline" };
 
 /** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
@@ -310,6 +386,7 @@ export function secretRequestAnswerInput(
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  if (answer.type === "apiKey") return item.fields === undefined ? { ...base, answer } : null;
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined

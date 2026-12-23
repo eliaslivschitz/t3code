@@ -25,6 +25,7 @@ import {
   LicensesScreen,
 } from "./AboutScreens.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
+import { API_KEYS_TITLE, ApiKeysScreen } from "./ApiKeysScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
@@ -238,6 +239,12 @@ export function SettingsTab() {
         name="Studio"
         component={StudioScreen}
         options={{ title: m(msg("Studio")), headerShown: false }}
+      />
+      <SettingsStack.Screen
+        name="ApiKeys"
+        component={ApiKeysScreen}
+        getId={() => "ApiKeys"}
+        options={{ title: m(API_KEYS_TITLE) }}
       />
       <SettingsStack.Screen
         name="McpServer"

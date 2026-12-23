@@ -350,6 +350,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       title: gt`T3+`,
       rows: [
+        serverPage("SettingsApiKeys", "key", gt`API keys`),
         serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsBeads", "circle.inset.filled", gt`Beads`),

@@ -353,6 +353,7 @@ export type SettingsRoutes = {
   Tools: undefined;
   /** The canvas of every pipeline; `at` is one canvas of `feature`, such as a scheduled task. */
   Studio: { readonly feature?: string; readonly env?: string; readonly at?: string } | undefined;
+  ApiKeys: undefined;
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };

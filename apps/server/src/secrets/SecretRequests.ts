@@ -3,7 +3,10 @@
 // A `file` request instead moves its value to an owner-only file for the agent's own shell.
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
+  type ApiKeyTarget,
   CommandId,
+  isSecretReference,
+  savedApiKey,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -30,6 +33,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
@@ -109,6 +113,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const settings = yield* ServerSettings.ServerSettingsService;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -154,6 +159,15 @@ const make = Effect.gen(function* () {
     return value;
   });
 
+  const readApiKey = Effect.fn("SecretRequests.readApiKey")(function* (target: ApiKeyTarget) {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError((cause) => new SecretRequestError({ reason: "read_failed", cause })),
+    );
+    const saved = savedApiKey(current, target);
+    if (saved === "") return yield* new SecretRequestError({ reason: "api_key_missing" });
+    return isSecretReference(saved) ? yield* readReference(saved) : saved;
+  });
+
   // One answer at a time: fields are stored one by one, so two racing answers could otherwise
   // each keep some of their values on one card.
   const answerLock = yield* Semaphore.make(1);
@@ -187,8 +201,10 @@ const make = Effect.gen(function* () {
         ? undefined
         : input.answer.type === "reference" && item.fields === undefined
           ? [[undefined, yield* readReference(input.answer.reference)] as const]
-          : (answerValues(item, input.answer) ??
-            (yield* new SecretRequestError({ reason: "fields_mismatch" })));
+          : input.answer.type === "apiKey" && item.fields === undefined
+            ? [[undefined, yield* readApiKey(input.answer.key)] as const]
+            : (answerValues(item, input.answer) ??
+              (yield* new SecretRequestError({ reason: "fields_mismatch" })));
     const removeField = (field: FieldName) =>
       refFor(input.threadId, item.id, field).pipe(
         Effect.flatMap((ref) => store.remove(storeName(ref))),

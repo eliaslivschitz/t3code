@@ -139,6 +139,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
     cache.set("cliproxy#key", "stale");
     cache.set("voice#key", "stale");
     cache.set("decision#key", "stale");
+    cache.set("other#key", "stale");
     cache.set("expo#token", "stale");
     cache.set("simlock#token", "stale");
     assert.deepEqual((yield* read()).bitbucket, {
@@ -161,6 +162,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
           jevKey: source("decision#key"),
           geminiKey: "",
         },
+        otherApiKeys: { Suno: source("other#key") },
         usageLimitSources,
         textGenerators: {},
         easDeviceHosts,
@@ -170,6 +172,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
     assert.isFalse(cache.has("cliproxy#key"));
     assert.isFalse(cache.has("voice#key"));
     assert.isFalse(cache.has("decision#key"));
+    assert.isFalse(cache.has("other#key"));
     assert.isFalse(cache.has("expo#token"));
     assert.isFalse(cache.has("simlock#token"));
     assert.deepEqual((yield* read()).bitbucket, {

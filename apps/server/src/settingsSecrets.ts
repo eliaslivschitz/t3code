@@ -261,6 +261,11 @@ function mapSecretFieldGroups(
       decisionEngineSecretFields,
       (field) => `decision-engine-${field}`,
     ) as ServerSettings["decisionEngine"],
+    otherApiKeys: mapFields(
+      settings.otherApiKeys,
+      Object.keys(settings.otherApiKeys),
+      (name) => `other-api-key-${encode(name)}`,
+    ) as ServerSettings["otherApiKeys"],
     providerInstances,
     sourceControlHosts,
     usageLimitSources,

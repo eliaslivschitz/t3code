@@ -33,6 +33,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { API_KEYS_TITLE } from "./ApiKeysScreen.tsx";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
@@ -114,6 +115,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "McpServer":
     case "McpServerVariable":
       return "tools";
+    case "ApiKeys":
+      return "api-keys";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -455,6 +458,27 @@ function settingsSections(input: {
               },
             ]
           : []),
+        {
+          id: "api-keys",
+          icon: "key",
+          title: m(API_KEYS_TITLE),
+          disabled: noServer,
+          terms: [
+            msg("Keys T3 Code uses"),
+            msg("Other keys"),
+            msg({ context: "settings search keyword" })`token`,
+            msg({ context: "settings search keyword" })`experiment`,
+            "gemini",
+            "openai",
+            "chatgpt",
+            "xai",
+            "grok",
+            "openrouter",
+            "elevenlabs",
+            "jev",
+          ],
+          open: openPage("ApiKeys"),
+        },
         {
           id: "home-widgets",
           icon: "square.grid.2x2",

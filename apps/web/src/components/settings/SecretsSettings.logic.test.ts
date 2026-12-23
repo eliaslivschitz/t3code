@@ -42,6 +42,7 @@ const settings = Schema.decodeSync(ServerSettings)({
   ],
   cloudSpeechCredentials: { openai: personal("op://voice"), xai: "" },
   decisionEngine: { engine: "jev", jevKey: personal("op://jev"), geminiKey: work },
+  otherApiKeys: { Suno: personal("op://suno") },
 });
 
 it.each([
@@ -56,6 +57,7 @@ it.each([
       "Simlock Pool · Agent Token",
       "Voice · OpenAI",
       "Decision Engine · Jev",
+      "API keys · Suno",
     ],
   ],
   [

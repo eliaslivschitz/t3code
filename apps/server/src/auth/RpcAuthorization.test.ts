@@ -744,7 +744,7 @@ describe("settings mutation authorization", () => {
   );
 });
 
-it.effect("answering a secret request with a reference needs provider management", () =>
+it.effect("answering a secret request with a stored secret needs provider management", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -775,12 +775,14 @@ it.effect("answering a secret request with a reference needs provider management
       },
     };
 
+    const apiKey = { type: "apiKey" as const, key: { service: "gemini" as const } };
+
     const operate = yield* clientWith(AuthOrchestrationOperateScope);
-    expect(
-      yield* operate[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    for (const answer of [reference, apiKey]) {
+      expect(
+        yield* operate[WS_METHODS.secretsAnswerRequest]({ ...request, answer }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    }
     expect(handled).toEqual([]);
     // Typed values stay with the scope that runs the thread, whatever the fields are called.
     yield* operate[WS_METHODS.secretsAnswerRequest]({
@@ -795,7 +797,8 @@ it.effect("answering a secret request with a reference needs provider management
 
     const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
     yield* manage[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference });
-    expect(handled).toEqual(["save", "save", "reference"]);
+    yield* manage[WS_METHODS.secretsAnswerRequest]({ ...request, answer: apiKey });
+    expect(handled).toEqual(["save", "save", "reference", "apiKey"]);
     const manageOnly = yield* clientWith(AuthProvidersManageScope);
     expect(
       yield* manageOnly[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(

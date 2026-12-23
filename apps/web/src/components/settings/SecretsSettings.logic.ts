@@ -27,6 +27,7 @@ type SecretUseSettings = Pick<
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
   | "decisionEngine"
+  | "otherApiKeys"
 >;
 
 interface SecretProviderUse {
@@ -138,5 +139,10 @@ export function secretProviderUses(
           ]
         : [];
     }),
+    ...Object.entries(settings.otherApiKeys).flatMap(([name, credential]) =>
+      isSecretReference(credential) && credential.provider === providerId
+        ? [{ id: `api-key:${name}`, label: resolve(msg`API keys · ${{ name }}`) }]
+        : [],
+    ),
   ];
 }

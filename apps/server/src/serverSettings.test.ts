@@ -845,6 +845,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               maxConcurrentSessions: 2,
             },
           ],
+          otherApiKeys: { "Suno music": "experiment-secret" },
         });
         const values = [
           "config-secret",
@@ -854,6 +855,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "gitcafe-secret",
           "quota-secret",
           "expo-secret",
+          "experiment-secret",
         ];
         const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
           secretReferences: true,
@@ -871,6 +873,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           sourceControlHosts: client.sourceControlHosts,
           usageLimitSources: client.usageLimitSources,
           easDeviceHosts: client.easDeviceHosts,
+          otherApiKeys: client.otherApiKeys,
         });
         for (const value of values) assert.include(JSON.stringify(echoed), value);
         const renamed = yield* service.updateProviderInstance({
@@ -922,6 +925,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           }),
           sourceControlHostSecretName({ kind: "gitcafe", field: "token", serverHost: null }),
           "usage-limit-source-aHVi",
+          "other-api-key-U3VubyBtdXNpYw",
         ];
         for (const name of secretNames) {
           assert.isTrue(Option.isSome(yield* store.get(name)), name);
@@ -954,6 +958,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             gitcafe: { token: "" },
           },
           usageLimitSources: { [UsageLimitSourceId.make("hub")]: null },
+          otherApiKeys: { "Suno music": null },
         });
         for (const name of secretNames) {
           assert.isTrue(Option.isNone(yield* store.get(name)));
@@ -1141,6 +1146,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             elevenlabs: usageReference,
           },
           decisionEngine: { jevKey: usageReference, geminiKey: "literal-decision-fixture" },
+          otherApiKeys: { Suno: usageReference },
           textGenerators: {
             [router]: {
               kind: "openaiCompatible",
@@ -1211,6 +1217,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           jevKey: SECRET_REDACTED,
           geminiKey: SECRET_REDACTED,
         });
+        assert.deepEqual(legacy.otherApiKeys, { Suno: SECRET_REDACTED });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
         assert.deepEqual(
@@ -1236,6 +1243,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const echoed = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: legacy.cloudSpeechCredentials,
           decisionEngine: legacy.decisionEngine,
+          otherApiKeys: legacy.otherApiKeys,
           sourceControlHosts: legacy.sourceControlHosts,
           usageLimitSources: legacy.usageLimitSources,
           textGenerators: legacy.textGenerators,
@@ -1262,6 +1270,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           jevKey: usageReference,
           geminiKey: "literal-decision-fixture",
         });
+        assert.deepEqual(echoed.otherApiKeys, { Suno: usageReference });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
         assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
@@ -1453,6 +1462,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
         cloudSpeechCredentials: { openai: personal("Voice/key"), xai: work },
         decisionEngine: { jevKey: personal("Jev/key"), geminiKey: work },
+        otherApiKeys: { Suno: personal("Suno/key"), Udio: work },
         usageLimitSources: {
           [hub]: {
             kind: "cliproxy",
@@ -1506,6 +1516,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.equal(removed.decisionEngine.jevKey, "");
       assert.deepEqual(removed.decisionEngine.geminiKey, work);
+      assert.deepEqual(removed.otherApiKeys, { Suno: "", Udio: work });
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
@@ -1520,6 +1531,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.elevenlabs",
         "decisionEngine.jevKey",
         "decisionEngine.geminiKey",
+        "otherApiKeys.*",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",
         "usageLimitSources.*.managementKey",

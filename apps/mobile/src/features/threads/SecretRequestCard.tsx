@@ -1,5 +1,6 @@
 import {
   secretRequestAnswerInput,
+  secretRequestApiKeyNote,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -7,23 +8,19 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  configuredSecretSources,
+  secretRequestSources,
   secretRequestValue,
   type SecretRequestItem,
   type SecretRequestReply,
-  type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
@@ -56,9 +53,6 @@ export function fillPendingSecretRequest(
   const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
   return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
 }
-
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -110,25 +104,15 @@ function PendingSecretRequestForm(props: {
   });
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
-  const supportsReferences = useAtomValue(
-    configAtom,
-    (config) =>
-      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  const { providers, apiKeys } = secretRequestSources(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId)),
+    item,
+    useEnvironmentScope(props.environmentId, AuthProvidersManageScope),
+    m,
   );
-  const secretProviders = useAtomValue(
-    configAtom,
-    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
-  );
-  // The server accepts a reference answer only with this scope; without it the card is typed.
-  const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  // A reference answers one value, so a card with fields is always typed.
-  const sources =
-    multiple || !canUseReferences || !supportsReferences
-      ? NO_SOURCES
-      : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const source = providers.find((candidate) => candidate.id === sourceId) ?? null;
+  const apiKey = apiKeys.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -137,7 +121,7 @@ function PendingSecretRequestForm(props: {
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || source !== null || apiKey !== null) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key),
     );
@@ -182,7 +166,9 @@ function PendingSecretRequestForm(props: {
     }
   };
   const save = (typed: Readonly<Record<string, string>>) => {
-    if (source === null) {
+    if (apiKey !== null) {
+      void send({ type: "apiKey", key: apiKey.key });
+    } else if (source === null) {
       void send({ type: "save", values: typed });
     } else if (secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
@@ -191,9 +177,10 @@ function PendingSecretRequestForm(props: {
     }
   };
   const canSave =
-    source === null
+    apiKey !== null ||
+    (source === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+      : reference.trim().length > 0);
   const link = secretRequestLink(item);
 
   return (
@@ -224,24 +211,24 @@ function PendingSecretRequestForm(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
+      {providers.length > 0 || apiKeys.length > 0 ? (
         <View className="flex-row flex-wrap gap-2">
           <Chip
             label={gt({ context: "noun, enter the secret value directly" })`Value`}
             size="small"
-            selected={source === null}
+            selected={source === null && apiKey === null}
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
               setError(null);
             }}
           />
-          {sources.map((candidate) => (
+          {[...providers, ...apiKeys].map((candidate) => (
             <Chip
               key={candidate.id}
               label={candidate.label}
               size="small"
-              selected={candidate.id === source?.id}
+              selected={candidate === source || candidate === apiKey}
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
@@ -251,7 +238,11 @@ function PendingSecretRequestForm(props: {
           ))}
         </View>
       ) : null}
-      {source === null ? (
+      {apiKey !== null ? (
+        <Text className="font-sans text-sm text-foreground-muted">
+          {secretRequestApiKeyNote(apiKey, m)}
+        </Text>
+      ) : source === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
           const field = (

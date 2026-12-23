@@ -1,6 +1,7 @@
 import { pipe } from "effect/Function";
 import {
   secretRequestAnswerInput,
+  secretRequestApiKeyNote,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -8,12 +9,11 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   secretRequestReference,
-  configuredSecretSources,
+  secretRequestSources,
   secretRequestValue,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
-  type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
@@ -23,11 +23,8 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -95,9 +92,6 @@ export function fillPendingSecretRequest(
   return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
-
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
 const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
 
@@ -125,25 +119,6 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
   );
 }
 
-function useSecretRequestSources(environmentId: EnvironmentId) {
-  const configAtom = serverEnvironment.configValueAtom(environmentId);
-  const supportsReferences = useAtomValue(
-    configAtom,
-    (config) =>
-      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
-  );
-  const secretProviders = useAtomValue(
-    configAtom,
-    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
-  );
-  const messages = useMessages();
-  // The server accepts a reference answer only with this scope; without it the card is typed.
-  const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  return canUseReferences && supportsReferences
-    ? configuredSecretSources(secretProviders, messages)
-    : NO_SOURCES;
-}
-
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
@@ -160,11 +135,15 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const multiple = item.fields !== undefined;
-  // A reference answers one value, so a card with fields is always typed.
-  const configuredSources = useSecretRequestSources(props.environmentId);
-  const sources = multiple ? NO_SOURCES : configuredSources;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const { providers, apiKeys } = secretRequestSources(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId)),
+    item,
+    useEnvironmentScope(props.environmentId, AuthProvidersManageScope),
+    messages,
+  );
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const source = providers.find((candidate) => candidate.id === sourceId) ?? null;
+  const apiKey = apiKeys.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -175,13 +154,14 @@ function PendingSecretRequestForm(props: {
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
-    source === null
+    apiKey !== null ||
+    (source === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+      : reference.trim().length > 0);
 
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || source !== null || apiKey !== null) return false;
     const index = inputs.findIndex(
       (input) => input.secret && !secretRequestValue(values, input.key).trim(),
     );
@@ -236,7 +216,9 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (source === null) {
+    if (apiKey !== null) {
+      void send({ type: "apiKey", key: apiKey.key });
+    } else if (source === null) {
       void send({ type: "save", values });
     } else if (secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
@@ -339,10 +321,13 @@ function PendingSecretRequestForm(props: {
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {sources.length > 0 ? (
-            <SecretSourceSelect
-              value={source?.id ?? null}
-              sources={sources}
+          {providers.length > 0 || apiKeys.length > 0 ? (
+            <SecretSourceSelect<string>
+              value={source?.id ?? apiKey?.id ?? null}
+              sources={[
+                ...providers,
+                ...apiKeys.map(({ id, label }) => ({ id, label, icon: KeyRoundIcon })),
+              ]}
               label={item.label}
               disabled={submitting}
               onValueChange={(next) => {
@@ -353,7 +338,11 @@ function PendingSecretRequestForm(props: {
           ) : null}
           {multiple ? null : (
             <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
-              {source === null ? (
+              {apiKey !== null ? (
+                <p className="px-1 text-sm text-muted-foreground">
+                  {secretRequestApiKeyNote(apiKey, messages)}
+                </p>
+              ) : source === null ? (
                 inputs.map(field)
               ) : (
                 <InputGroup>

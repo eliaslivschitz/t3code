@@ -140,6 +140,7 @@ import {
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsMagicComposerRouteScreen } from "./features/settings/SettingsMagicComposerRouteScreen";
+import { SettingsApiKeysRouteScreen } from "./features/settings/SettingsApiKeysRouteScreen";
 import { SettingsDecisionEngineRouteScreen } from "./features/settings/SettingsDecisionEngineRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
@@ -248,6 +249,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAndroidPermissions: msg("Permissions & privacy"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsMagicComposer: msg("Magic Composer"),
+  SettingsApiKeys: msg("API keys"),
   SettingsDecisionEngine: msg("Decision Engine"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
@@ -510,6 +512,11 @@ const SETTINGS_SCREENS = {
   SettingsMagicComposer: createNativeStackScreen({
     screen: SettingsMagicComposerRouteScreen,
     linking: "settings/magic-composer",
+    options: settingsPage(),
+  }),
+  SettingsApiKeys: createNativeStackScreen({
+    screen: SettingsApiKeysRouteScreen,
+    linking: "settings/api-keys",
     options: settingsPage(),
   }),
   SettingsDecisionEngine: createNativeStackScreen({

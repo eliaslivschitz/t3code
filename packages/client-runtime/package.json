@@ -208,6 +208,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./api-keys": {
+      "types": "./src/apiKeys.ts",
+      "default": "./src/apiKeys.ts"
+    },
     "./feedback-request": {
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"

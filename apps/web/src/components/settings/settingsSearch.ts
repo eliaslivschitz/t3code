@@ -26,6 +26,7 @@ export type SettingsPath =
   | "/settings/appearance"
   | "/settings/chat"
   | "/settings/magic-composer"
+  | "/settings/api-keys"
   | "/settings/decision-engine"
   | "/settings/diffs"
   | "/settings/keybindings"
@@ -118,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/magic-composer": msg("Magic Composer"),
+  "/settings/api-keys": msg("API keys"),
   "/settings/decision-engine": msg("Decision Engine"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
@@ -190,6 +192,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("T3+"),
     paths: [
+      "/settings/api-keys",
       "/settings/decision-engine",
       "/settings/magic-composer",
       "/settings/beads",
@@ -753,6 +756,22 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/gemini-live",
     targetId: "gemini-live-keys",
     searchTerms: [msg("gemini key openai key chatgpt api key voice call")],
+  },
+  {
+    id: "api-keys-services",
+    title: msg("Keys T3 Code uses"),
+    to: "/settings/api-keys",
+    environmentOnly: true,
+    searchTerms: [
+      msg("api key token gemini openai chatgpt xai grok openrouter elevenlabs jev live voice"),
+    ],
+  },
+  {
+    id: "api-keys-other",
+    title: msg("Other keys"),
+    to: "/settings/api-keys",
+    environmentOnly: true,
+    searchTerms: [msg("api key token experiment general agent secret request")],
   },
   {
     id: "decision-engine-engine",
@@ -2253,6 +2272,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/appearance": null,
   "/settings/chat": null,
   "/settings/magic-composer": "environment",
+  "/settings/api-keys": null,
   "/settings/decision-engine": "environment",
   "/settings/diffs": null,
   "/settings/snap-shot": null,

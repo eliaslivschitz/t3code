@@ -1,5 +1,6 @@
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogPanel } from "../ui/dialog";
 import { Button } from "../ui/button";
+import { apiKeyStatus } from "@t3tools/client-runtime/api-keys";
 import {
   buildGeminiLiveContext,
   buildOpenAIRealtimeSetup,
@@ -69,7 +70,8 @@ function ProviderSettings({
   const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
   const keys = useLiveKeys(provider);
   const prepared = usePreparedConnection(
-    keys.machines.find((machine) => machine.state === "ready")?.environmentId ?? null,
+    keys.machines.find((machine) => apiKeyStatus(machine, { service: provider }) === "ready")
+      ?.environmentId ?? null,
   );
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from a machine whose key works

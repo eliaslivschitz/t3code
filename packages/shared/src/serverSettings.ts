@@ -452,6 +452,7 @@ export function applyServerSettingsPatch(
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
+    otherApiKeys: otherApiKeysPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -758,6 +759,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
+      : {}),
+    ...(otherApiKeysPatch !== undefined
+      ? { otherApiKeys: mergeSettingsEntries(current.otherApiKeys, otherApiKeysPatch) }
       : {}),
     ...(usagePriceOverridesPatch !== undefined
       ? {

@@ -2507,6 +2507,12 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,
     }),
+    /** Dropped with its page, because another page can replace a key in the meantime. */
+    apiKeyStates: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:api-key-states",
+      tag: WS_METHODS.serverCheckApiKeys,
+      idleTtlMs: 0,
+    }),
     decideDecisionEngine: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:decision-engine-decide",
       tag: WS_METHODS.decisionEngineDecide,

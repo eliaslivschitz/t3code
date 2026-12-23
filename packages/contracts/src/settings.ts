@@ -30,6 +30,7 @@ import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
+import { OtherApiKeyName, OtherApiKeys } from "./apiKeys.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   DEFAULT_DECISION_ENGINE_SETTINGS,
@@ -1615,6 +1616,8 @@ export const ServerSettings = Schema.Struct({
   decisionEngine: DecisionEngineSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_DECISION_ENGINE_SETTINGS)),
   ),
+  /** Keys saved by name for experiments. No feature reads them; a request card can be answered with one. */
+  otherApiKeys: OtherApiKeys.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   beads: BeadsSettings.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_BEADS_SETTINGS))),
   stallWatchdog: StallWatchdogSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_STALL_WATCHDOG_SETTINGS)),
@@ -2474,6 +2477,10 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   decisionEngine: Schema.optionalKey(DecisionEngineSettingsPatch),
+  // Merge per name; null removes a key.
+  otherApiKeys: Schema.optionalKey(
+    Schema.Record(OtherApiKeyName, Schema.NullOr(SettingsSecretValue)),
+  ),
   beads: Schema.optionalKey(BeadsSettingsPatch),
   stallWatchdog: Schema.optionalKey(StallWatchdogSettingsPatch),
   lifecycleHooks: Schema.optionalKey(LifecycleHookSettingsPatch),

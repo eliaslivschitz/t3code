@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/feedback-request";
 import {
   secretRequestAnswerInput,
+  secretRequestApiKeyNote,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -18,17 +19,15 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  configuredSecretSources,
+  secretRequestSources,
   type SecretRequestItem,
   type SecretRequestReply,
-  type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -41,8 +40,6 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -135,8 +132,6 @@ export function Chip(props: {
   );
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 type FillSecret = (value: string, consume: () => void) => boolean;
@@ -193,25 +188,15 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
-  const supportsReferences = useAtomValue(
-    configAtom,
-    (config) =>
-      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  const { providers, apiKeys } = secretRequestSources(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId)),
+    item,
+    useEnvironmentScope(props.environmentId, AuthProvidersManageScope),
+    m,
   );
-  const secretProviders = useAtomValue(
-    configAtom,
-    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
-  );
-  // The server accepts a reference answer only with this scope; without it the card is typed.
-  const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  // A reference answers one value, so a card with fields is always typed.
-  const sources =
-    multiple || !canUseReferences || !supportsReferences
-      ? NO_SOURCES
-      : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const source = providers.find((candidate) => candidate.id === sourceId) ?? null;
+  const apiKey = apiKeys.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +237,8 @@ function PendingSecretRequest(props: {
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
   const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
-    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    const stored = source !== null || apiKey !== null;
+    if (inFlight.current || stored || multiple || input === undefined) return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
         title: item.label,
@@ -299,8 +285,12 @@ function PendingSecretRequest(props: {
         values: Object.fromEntries(inputs.map((input, index) => [input.key, typed[index] ?? ""])),
       });
     });
-  const saveReference = () =>
+  const saveStored = () =>
     guarded(async () => {
+      if (apiKey !== null) {
+        await send({ type: "apiKey", key: apiKey.key });
+        return;
+      }
       if (source === null) return;
       if (secretRequestReference(source, reference) === undefined) {
         setError(source.invalidReferenceMessage);
@@ -328,22 +318,22 @@ function PendingSecretRequest(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
+      {providers.length > 0 || apiKeys.length > 0 ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Chip
             label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
-            selected={source === null}
+            selected={source === null && apiKey === null}
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
               setError(null);
             }}
           />
-          {sources.map((candidate) => (
+          {[...providers, ...apiKeys].map((candidate) => (
             <Chip
               key={candidate.id}
               label={candidate.label}
-              selected={candidate.id === source?.id}
+              selected={candidate === source || candidate === apiKey}
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
@@ -353,6 +343,7 @@ function PendingSecretRequest(props: {
           ))}
         </View>
       ) : null}
+      {apiKey !== null ? <RequestNote>{secretRequestApiKeyNote(apiKey, m)}</RequestNote> : null}
       {source === null ? null : (
         <RequestField
           key={source.id}
@@ -365,7 +356,7 @@ function PendingSecretRequest(props: {
         />
       )}
       <RequestError message={error} />
-      {source === null ? (
+      {source === null && apiKey === null ? (
         <Button
           label={multiple ? m(msg("Enter values securely")) : m(msg("Enter securely"))}
           icon="lock"
@@ -379,8 +370,8 @@ function PendingSecretRequest(props: {
           label={m(msg("Save securely"))}
           tone="primary"
           fullWidth
-          disabled={submitting || reference.trim().length === 0}
-          onPress={() => void saveReference()}
+          disabled={submitting || (apiKey === null && reference.trim().length === 0)}
+          onPress={() => void saveStored()}
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

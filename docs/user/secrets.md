@@ -4,6 +4,14 @@ Keep credentials in 1Password instead of storing raw values in T3 Code, and let 
 
 > Note: **Settings → Secrets** is in preview and may not appear in every build. In-thread secret request cards from agents work everywhere.
 
+## Save API keys once
+
+**Settings → API keys** holds the keys T3 Code itself uses: Gemini, OpenAI, xAI, OpenRouter, ElevenLabs and Jev. Every feature that needs a service uses its key from here, so you never look for the right page to add one. Each row says what uses the key and whether the service accepts it.
+
+- Under **Other keys**, save a key for an experiment under any name. No feature uses it; you pick it when an agent asks for a secret.
+- Saving changes every environment the page covers. To give one machine a different key, choose only that machine in the picker first.
+- Keep the keys of your own apps and clients with those projects, not here.
+
 ## Connect 1Password
 
 Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **T3 Code server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.
@@ -23,7 +31,7 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 
 When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
-- Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
+- Enter a value, or pick a key from **Settings → API keys** or a 1Password reference if permitted, and click **Save securely**, or **Decline**. T3 Code never picks a saved key by itself, so check what the agent wants it for.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
 ## When you paste API keys

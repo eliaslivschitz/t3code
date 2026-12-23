@@ -261,7 +261,19 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
         />
       </SettingsSection>
 
-      <SettingsSection id="decision-engine-keys" title={gt`API keys`}>
+      <SettingsSection
+        id="decision-engine-keys"
+        title={gt`API keys`}
+        headerAction={
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => void navigate({ to: "/settings/api-keys" })}
+          >
+            {gt`All API keys`}
+          </Button>
+        }
+      >
         <div className="grid gap-5 px-4 py-3">
           <p className="text-xs text-muted-foreground">
             {gt`Stored in this environment's secret store and sent directly to Jev or Gemini.`}

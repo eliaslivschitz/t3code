@@ -89,6 +89,7 @@ export * from "./secretRequest.ts";
 export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
+export * from "./apiKeys.ts";
 export * from "./decisionEngine.ts";
 export * from "./beads.ts";
 export * from "./lifecycleHooks.ts";

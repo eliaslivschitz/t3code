@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  type ApiKeyTarget,
   EventId,
   MessageId,
   NodeId,
@@ -133,6 +134,7 @@ const withService = <A, E>(
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -152,7 +154,7 @@ const withService = <A, E>(
     );
 
     const layerDb = SqlitePersistence.layerMemory;
-    const layerSettings = ServerSettings.layerTest();
+    const layerSettings = ServerSettings.layerTest(options.settings);
     const layerProjection = ProjectionStore.layer.pipe(
       Layer.provide(NodeCrypto.layerDigest),
       Layer.provide(layerDb),
@@ -201,6 +203,7 @@ const withService = <A, E>(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
+      layerSettings,
       layerSecretStore,
       layerCore,
       layerProjection,
@@ -493,6 +496,30 @@ it.effect(
       { resolver: layer },
     );
   },
+);
+
+it.effect("a key saved in Settings answers a request without passing through the thread", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const answer = (key: ApiKeyTarget) =>
+          service.answer({ threadId, turnItemId, answer: { type: "apiKey", key } });
+        const missing = yield* answer({ service: "openai" }).pipe(Effect.flip);
+        assert.equal(missing.reason, "api_key_missing");
+        assert.deepEqual(dispatched, []);
+
+        yield* answer({ name: "Suno" });
+        assert.include(firstSecretRecord(dispatched), { secretStatus: "saved" });
+        assert.notInclude(JSON.stringify(dispatched), "ghp_from_vault");
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), "ghp_from_vault");
+      }),
+    {
+      settings: {
+        otherApiKeys: { Suno: { provider: vault, reference: "fake://github/token" } },
+      },
+    },
+  ),
 );
 
 it.effect(

@@ -64,6 +64,7 @@ describe("searchSettings", () => {
       "/settings/snap-shot",
     ]);
     expect(groups[2]?.paths).toEqual([
+      "/settings/api-keys",
       "/settings/decision-engine",
       "/settings/magic-composer",
       "/settings/beads",
