@@ -49,6 +49,9 @@ function closeFailure(drop: LiveCallDrop): LiveCallFailure {
   return drop.code === 1007 || drop.code === 1008 ? "refused" : "disconnected";
 }
 
+/** Nobody closed the line, so the provider may not know that it is gone. */
+const lineDied = (drop: LiveCallDrop) => (drop.code ?? 1006) === 1006;
+
 /**
  * One voice connection that outlives its sockets. Every socket needs a new single-use token, so a
  * try is a token request, a socket and the provider's confirmation of the setup.
@@ -142,7 +145,7 @@ export function createLiveConnection(hooks: LiveConnectionHooks) {
       const drop = { at: now(), ...(code && { code }), ...(reason && { reason }) };
       if (state === "live") return lost(drop);
       // A session that cannot be resumed is refused every time, so the next try starts over.
-      missed(id, closeFailure(drop), code !== 1006 && hooks.startOver());
+      missed(id, closeFailure(drop), !lineDied(drop) && hooks.startOver());
     };
   }
 
@@ -154,14 +157,17 @@ export function createLiveConnection(hooks: LiveConnectionHooks) {
       reason === "unreachable" || reason === "unavailable" || reason === "disconnected";
     if (!hooks.mint || !(changed || passing) || (!everLive && tries >= FIRST_TRIES))
       return fail(reason);
-    cancelTry = timers.after(Math.min(4_000, 250 * 2 ** tries), attempt);
+    if (changed) attempt();
+    else cancelTry = timers.after(Math.min(4_000, 250 * 2 ** tries), attempt);
   }
 
   function lost(drop: LiveCallDrop) {
     if (state !== "live") return;
     const reason = closeFailure(drop);
     unsteady = now() - liveAt < STEADY_MS ? unsteady + 1 : 0;
-    if (reason === "refused") hooks.startOver();
+    // Over a minute after a line died, Gemini still took its session as connected and refused to
+    // resume it, each time after two seconds.
+    if (reason === "refused" || lineDied(drop)) hooks.startOver();
     if (!hooks.mint || reason === "rate-limit" || unsteady >= UNSTEADY_DROPS) return fail(reason);
     move(drop);
   }

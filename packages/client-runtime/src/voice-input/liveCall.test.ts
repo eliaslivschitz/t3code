@@ -373,7 +373,7 @@ it("keeps a status answer it could not deliver for the session that resumes and 
   socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
   socket.readyState = 2;
   socket.receive(toolCall("look", "read_thread"));
-  socket.onclose?.({ code: 1006 });
+  socket.onclose?.({ code: 1011 });
   await Promise.resolve();
   await Promise.resolve();
   const next = FakeSocket.all[1]!;
@@ -423,6 +423,8 @@ it.each(["gemini", "openai"] as const)(
       });
       socket.receive({ type: "response.output_audio_transcript.delta", delta: "Sounds great." });
     } else {
+      // Google holds a session whose line just died, so the handle must go unused.
+      socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
       socket.receive({
         serverContent: {
           inputTranscription: { text: "I am flying to France." },
@@ -461,6 +463,37 @@ it.each(["gemini", "openai"] as const)(
     });
   },
 );
+
+it("sends a message once when the line dies before T3 confirms it and the caller asks again", async () => {
+  let time = 100_000;
+  const receipt = Promise.withResolvers<void>();
+  const send = vi.fn(() => receipt.promise);
+  const { session, socket } = call({
+    now: () => time,
+    onSendMessage: send,
+    mintToken: async () => ({ token: "second" }),
+  });
+  socket.receive(toolCall("work", "send_thread_message", { text: "run the tests" }));
+  socket.onclose?.({ code: 1006 });
+  await Promise.resolve();
+  const next = FakeSocket.all[1]!;
+  next.open();
+  expect(next.json(0).setup.systemInstruction.parts.at(-1).text).toContain("run the tests");
+  next.receive({ setupComplete: {} });
+  for (let i = 0; i < 25; i++) {
+    time += 40;
+    session.sendAudioPcm16(loud);
+  }
+  next.receive(toolCall("again", "send_thread_message", { text: "run the tests" }));
+  receipt.resolve();
+  await receipt.promise;
+  await Promise.resolve();
+  expect(send).toHaveBeenCalledOnce();
+  expect(next.json(-1).toolResponse.functionResponses[0]).toMatchObject({
+    id: "again",
+    response: { success: true },
+  });
+});
 
 it("ends a call nobody speaks in, though not while the agent still works", () => {
   let time = 100_000;

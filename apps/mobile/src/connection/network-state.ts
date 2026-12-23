@@ -254,40 +254,46 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     ),
   });
 
-  /** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
-  const networkPathChanges: Stream.Stream<"network-changed"> = Stream.callback((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        let active = true;
-        let previous: Network.NetworkStateType | undefined;
-        const record = (state: Network.NetworkState) => {
-          const type = state.isConnected === true ? state.type : undefined;
-          if (previous !== undefined && type !== undefined && type !== previous) {
-            Queue.offerUnsafe(queue, "network-changed");
-          }
-          previous = type ?? previous;
-        };
-        const unsubscribe = subscribeState(record);
-        // Seed the current type: the listener reports only changes and would miss the first move.
-        void readNetworkState()
-          .then((state) => {
-            if (active && previous === undefined && state.isConnected === true) {
-              previous = state.type;
+  const pathChanges = (withReturns: boolean): Stream.Stream<"network-changed"> =>
+    Stream.callback((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          let active = true;
+          let gone = false;
+          let previous: Network.NetworkStateType | undefined;
+          const record = (state: Network.NetworkState) => {
+            const type = state.isConnected === true ? state.type : undefined;
+            const moved = previous !== undefined && type !== previous;
+            if (type !== undefined && (moved || gone)) {
+              Queue.offerUnsafe(queue, "network-changed");
             }
-          })
-          .catch(() => undefined);
-        return () => {
-          active = false;
-          unsubscribe();
-        };
-      }),
-      (close) => Effect.sync(close),
-    ).pipe(Effect.asVoid),
-  );
+            gone = withReturns && state.isConnected === false;
+            previous = type ?? previous;
+          };
+          const unsubscribe = subscribeState(record);
+          // Seed the current type: the listener reports only changes and would miss the first move.
+          void readNetworkState()
+            .then((state) => {
+              if (active && previous === undefined && state.isConnected === true) {
+                previous = state.type;
+              }
+            })
+            .catch(() => undefined);
+          return () => {
+            active = false;
+            unsubscribe();
+          };
+        }),
+        (close) => Effect.sync(close),
+      ).pipe(Effect.asVoid),
+    );
 
   return {
     layerConnectivity,
-    networkPathChanges,
+    /** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
+    networkPathChanges: pathChanges(false),
+    /** The same and a network that came back, for a listener that does not follow online/offline. */
+    networkArrivals: pathChanges(true),
     readNetworkState,
   };
 }

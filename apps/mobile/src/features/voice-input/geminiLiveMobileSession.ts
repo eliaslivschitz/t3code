@@ -20,7 +20,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { runDueTimers } from "../../connection/connection-clock";
-import { networkPathChanges } from "../../connection/platform";
+import { networkArrivals } from "../../connection/platform";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -572,7 +572,7 @@ export function liveCallSession(): GeminiLiveMobileSession {
     subscribeNetworkChanges: (listener) => {
       const abort = new AbortController();
       void Effect.runPromiseExit(
-        Stream.runForEach(networkPathChanges, () => Effect.sync(listener)),
+        Stream.runForEach(networkArrivals, () => Effect.sync(listener)),
         { signal: abort.signal },
       );
       return () => abort.abort();

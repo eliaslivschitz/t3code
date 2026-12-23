@@ -430,6 +430,7 @@ function LiveCaptionsRow(props: {
   const lineHeight = useScaledTextRole("footnote").lineHeight * useWindowDimensions().fontScale;
   const captions = useSyncExternalStore(props.captions.subscribe, props.captions.get);
   const { speaker, text } = captions;
+  const direction = textDirection(text);
   const status = liveCaptionStatusText(liveCaptionStatus(captions), resolve);
   const name = speaker === "user" ? gt`You` : props.provider;
   return (
@@ -444,10 +445,11 @@ function LiveCaptionsRow(props: {
           {status && ` · ${status}`}
         </Text>
       </View>
-      <View className="justify-end overflow-hidden" style={{ maxHeight: 2 * lineHeight }}>
+      {/* "scroll" clips the box without limiting the text in it; "hidden" would keep its first lines. */}
+      <View className="justify-end" style={{ maxHeight: 2 * lineHeight, overflow: "scroll" }}>
         <Text
           className={cn("text-sm", speaker === null && "text-foreground-muted")}
-          style={{ writingDirection: textDirection(text) ?? "auto" }}
+          style={{ direction, writingDirection: direction ?? "auto" }}
         >
           {speaker === null
             ? liveCaptionPlaceholder(captions, resolve)

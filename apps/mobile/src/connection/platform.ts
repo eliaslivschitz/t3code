@@ -39,7 +39,7 @@ const mobileNetworkState = createMobileNetworkState({
 });
 
 const layerConnectivity = mobileNetworkState.layerConnectivity;
-export const networkPathChanges = mobileNetworkState.networkPathChanges;
+export const networkArrivals = mobileNetworkState.networkArrivals;
 
 type MobileActiveWakeupListener = (wakeup: MobileApplicationActiveWakeup) => void;
 const mobileActiveWakeupListeners = new Set<MobileActiveWakeupListener>();
@@ -99,7 +99,7 @@ const layerWakeups = Wakeups.layer({
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
       ),
-      networkPathChanges,
+      mobileNetworkState.networkPathChanges,
     ],
     { concurrency: "unbounded" },
   ),

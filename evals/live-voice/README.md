@@ -42,6 +42,16 @@ Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "What 
 node evals/live-voice/ask-thread.ts --question /path/to/question.pcm --out evals/runs/live-voice-ask-thread
 ```
 
+## Said on this call
+
+A caller who asked "what did I tell you I need?" got an answer about old requests from the thread, because the call looked up everything that sounded like the past. This case plays a statement and then that question, in a thread that has its own answer to it. Passing requires the expected word in the spoken answer, no `ask_thread`, and nothing sent to the coding agent. "Earlier decision" is the other side of the same line, so run both.
+
+Supply two 16 kHz mono signed little-endian PCM clips, such as "Please remember that I need to buy milk and bread." and "What did I tell you before that I need?", and configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/call-memory.ts --said /path/to/said.pcm --question /path/to/question.pcm --expect milk --out evals/runs/live-voice-call-memory
+```
+
 ## Protocol checks
 
 These five scripts call `gemini-4-live` directly. They import the live setup and tool declarations from source. Configure `GEMINI_API_KEY`. Each default run is one sample; the measured behavior below is from three samples. A full matrix or a 60 second late result costs more than the default. Audio is billed at the published Gemini 4 Live rates. The December 2026 measurement of three samples across every question was about $0.38.
