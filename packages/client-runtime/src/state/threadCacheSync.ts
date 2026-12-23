@@ -6,104 +6,154 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { shellThreadHasActiveRun } from "./threadKeepAlive.ts";
+import { threadPageRetryDelayMs } from "./threadSnapshotHttp.ts";
+import { awaitsReader } from "./threadState.ts";
 
 interface Target {
   readonly thread: OrchestrationV2ThreadShell;
   readonly knownSequence: number | undefined;
 }
 
-// Only the newest shell matters. Keep one job per row, even when a streaming
-// thread changes faster than the phone can fetch and encode a snapshot.
+interface Job {
+  /** The thread's newest row; a changed row is a new target. */
+  target: Target;
+  synced: { readonly target: Target; readonly at: number } | undefined;
+  syncing: boolean;
+  /** Replaced when there is news worth a prompt try, so a try from before cannot delay that one. */
+  retry: { failures: number; at: number };
+}
+
+const CONCURRENT_SYNCS = 2;
+const IDLE_THREAD_INTERVAL_MS = 5_000;
+// The server reads the whole page for each refresh, and other clients wait while it does. Opening
+// a working thread catches it up, so a longer wait only ages what it shows offline.
+const WORKING_THREAD_INTERVAL_MS = 60_000;
+
+const newlyAwaitsReader = (before: OrchestrationV2ThreadShell, after: OrchestrationV2ThreadShell) =>
+  awaitsReader(after) &&
+  (before.latestRunId !== after.latestRunId ||
+    before.status !== after.status ||
+    before.pendingRuntimeRequest?.id !== after.pendingRuntimeRequest?.id);
+
+function dueAt({ target, synced, retry }: Job): number {
+  if (synced === undefined || newlyAwaitsReader(synced.target.thread, target.thread)) {
+    return retry.at;
+  }
+  const interval = shellThreadHasActiveRun(target.thread)
+    ? WORKING_THREAD_INTERVAL_MS
+    : IDLE_THREAD_INTERVAL_MS;
+  return Math.max(retry.at, synced.at + interval);
+}
+
+function comesBefore(left: OrchestrationV2ThreadShell, right: OrchestrationV2ThreadShell): boolean {
+  const leftAwaits = awaitsReader(left);
+  return leftAwaits === awaitsReader(right)
+    ? DateTime.toEpochMillis(left.updatedAt) > DateTime.toEpochMillis(right.updatedAt)
+    : leftAwaits;
+}
+
+/**
+ * Runs `refresh` for every listed thread whose row changed since it last succeeded. Threads that
+ * await the reader go first, and working ones always leave them a place.
+ */
 export const syncThreadCache = Effect.fn("syncThreadCache")(function* (
   shells: Stream.Stream<EnvironmentShellState>,
-  refresh: (target: Target) => Effect.Effect<boolean>,
+  refresh: (target: Target, failures: number) => Effect.Effect<boolean>,
 ) {
-  const changes = yield* Queue.sliding<EnvironmentShellState>(1);
+  const jobs = new Map<ThreadId, Job>();
+  const wake = yield* Queue.sliding<void>(1);
+  let live = false;
+  let paused = true;
+  let syncing = 0;
+
+  const reconcile = (state: EnvironmentShellState) => {
+    const reconnected = state.status === "live" && !live;
+    live = state.status === "live";
+    // Until the server answers, the rows are this device's own and can be older than its copies.
+    paused = state.generation === 0 || !(live || state.status === "synchronizing");
+    const listed = new Set<ThreadId>();
+    for (const thread of Option.getOrUndefined(state.snapshot)?.threads ?? []) {
+      if (thread.deletedAt !== null) continue;
+      listed.add(thread.id);
+      const knownSequence = state.threadSequences?.get(thread.id);
+      const job = jobs.get(thread.id);
+      if (job === undefined) {
+        jobs.set(thread.id, {
+          target: { thread, knownSequence },
+          synced: undefined,
+          syncing: false,
+          retry: { failures: 0, at: 0 },
+        });
+        continue;
+      }
+      if (reconnected || newlyAwaitsReader(job.target.thread, thread)) {
+        job.retry = { failures: 0, at: 0 };
+      }
+      if (job.target.thread !== thread || job.target.knownSequence !== knownSequence) {
+        job.target = { thread, knownSequence };
+      }
+    }
+    for (const id of jobs.keys()) if (!listed.has(id)) jobs.delete(id);
+  };
   yield* shells.pipe(
-    Stream.runForEach((state) => Queue.offer(changes, state)),
+    Stream.runForEach((state) =>
+      Effect.suspend(() => {
+        reconcile(state);
+        return Queue.offer(wake, undefined);
+      }),
+    ),
     Effect.forkScoped,
   );
-  let rows = new Map<ThreadId, Target>();
-  const changed = new Set<ThreadId>();
-  const initial = new Set<ThreadId>();
-  const after = new Map<ThreadId, number>();
-  const reconcile = (state: EnvironmentShellState) => {
-    if (state.status !== "live" || Option.isNone(state.snapshot)) {
-      rows.clear();
-      changed.clear();
-      initial.clear();
-      after.clear();
-      return;
+
+  const sync = Effect.fnUntraced(function* (job: Job) {
+    const { target, retry } = job;
+    const done = yield* refresh(target, retry.failures).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Could not refresh a thread's saved copy.").pipe(
+          Effect.annotateLogs({ threadId: target.thread.id, ...safeErrorLogAttributes(defect) }),
+          Effect.as(false),
+        ),
+      ),
+    );
+    const now = yield* Clock.currentTimeMillis;
+    if (done) {
+      job.synced = { target, at: now };
+      job.retry = { failures: 0, at: 0 };
+    } else {
+      retry.at = now + threadPageRetryDelayMs(retry.failures);
+      retry.failures += 1;
     }
-    const next = new Map<ThreadId, Target>();
-    const added: OrchestrationV2ThreadShell[] = [];
-    for (const thread of state.snapshot.value.threads) {
-      if (thread.deletedAt !== null) continue;
-      const knownSequence = state.threadSequences?.get(thread.id);
-      const previous = rows.get(thread.id);
-      next.set(thread.id, { thread, knownSequence });
-      if (previous === undefined && rows.size === 0) {
-        added.push(thread);
-      } else if (previous?.thread !== thread || previous.knownSequence !== knownSequence) {
-        initial.delete(thread.id);
-        changed.add(thread.id);
-        if (!shellThreadHasActiveRun(thread)) after.delete(thread.id);
-      }
-    }
-    for (const id of rows.keys()) {
-      if (next.has(id)) continue;
-      changed.delete(id);
-      initial.delete(id);
-      after.delete(id);
-    }
-    added.sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt));
-    for (const thread of added) initial.add(thread.id);
-    rows = next;
-  };
+    job.syncing = false;
+    syncing -= 1;
+    yield* Queue.offer(wake, undefined);
+  });
 
   while (true) {
-    const update = yield* Queue.poll(changes);
-    if (Option.isSome(update)) reconcile(update.value);
     const now = yield* Clock.currentTimeMillis;
-    let wake = Infinity;
-    const batch: Target[] = [];
-    for (const jobs of [changed, initial]) {
-      for (const id of jobs) {
-        if (batch.length === 2) break;
-        const due = after.get(id) ?? 0;
-        if (due > now) {
-          wake = Math.min(wake, due);
-          continue;
+    let next: Job | undefined;
+    let wakeAt = Infinity;
+    if (!paused && syncing < CONCURRENT_SYNCS) {
+      for (const job of jobs.values()) {
+        if (job.syncing || job.synced?.target === job.target) continue;
+        // A busy server can take a minute per page, and a finished thread must not wait that out.
+        if (syncing > 0 && !awaitsReader(job.target.thread)) continue;
+        const due = dueAt(job);
+        if (due > now) wakeAt = Math.min(wakeAt, due);
+        else if (next === undefined || comesBefore(job.target.thread, next.target.thread)) {
+          next = job;
         }
-        jobs.delete(id);
-        batch.push(rows.get(id)!);
       }
     }
-    if (batch.length === 0) {
-      const state = Number.isFinite(wake)
-        ? yield* Queue.take(changes).pipe(Effect.timeoutOption(wake - now))
-        : Option.some(yield* Queue.take(changes));
-      if (Option.isSome(state)) reconcile(state.value);
+    if (next !== undefined) {
+      next.syncing = true;
+      syncing += 1;
+      yield* Effect.forkScoped(sync(next));
       continue;
     }
-    yield* Effect.forEach(
-      batch,
-      (target) =>
-        Effect.gen(function* () {
-          const ok = yield* refresh(target);
-          const id = target.thread.id;
-          if (!ok) {
-            changed.add(id);
-            after.set(id, (yield* Clock.currentTimeMillis) + 30_000);
-          } else if (shellThreadHasActiveRun(target.thread)) {
-            after.set(id, now + 5_000);
-          } else {
-            after.delete(id);
-          }
-        }),
-      { concurrency: 2, discard: true },
-    );
+    const woken = Queue.take(wake);
+    yield* Number.isFinite(wakeAt) ? Effect.timeoutOption(woken, wakeAt - now) : woken;
   }
 });

@@ -372,6 +372,7 @@ import {
   useThreadError,
   useThreadDeletedConfirmed,
   useThreadSequence,
+  useThreadOutcomeMissing,
   useThreadStatus,
   useThreadWarmRefresh,
   useThreadHistory,
@@ -764,6 +765,7 @@ export default function ChatView(props: ChatViewProps) {
     status: threadStatus,
     hasError: threadSyncError !== null,
     warmRefresh: threadWarmRefreshing,
+    outcomeMissing: useThreadOutcomeMissing(routeThreadDetailRef),
   });
   const syncingPrimaryThread =
     environmentId === primaryEnvironment?.environmentId &&
@@ -774,7 +776,7 @@ export default function ChatView(props: ChatViewProps) {
     () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
     [syncingPrimaryThread],
   );
-  const threadDetailLoading = threadSyncPhase === "loading";
+  const threadDetailLoading = serverProjection === null && threadSyncPhase === "loading";
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
   const activeProviderThread = serverProjection?.providerThreads.find(

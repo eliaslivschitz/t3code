@@ -13,6 +13,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -57,7 +58,15 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
+import {
+  v2Now,
+  v2Projection,
+  v2ShellSnapshot,
+  v2ThreadId,
+  v2ThreadShell,
+} from "./orchestrationV2TestFixtures.ts";
+import { syncThreadCache } from "./threadCacheSync.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -94,6 +103,23 @@ const PREPARED: PreparedConnection = {
 const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
   ...v2Projection,
   thread: { ...v2Projection.thread, title: "Cached thread" },
+};
+const RUNNING_RUN: OrchestrationV2Run = {
+  id: RunId.make("run-running"),
+  threadId: THREAD_ID,
+  ordinal: 1,
+  providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+  modelSelection: BASE_PROJECTION.thread.modelSelection,
+  providerThreadId: null,
+  userMessageId: MessageId.make("message-running"),
+  rootNodeId: null,
+  activeAttemptId: null,
+  status: "running",
+  requestedAt: v2Now,
+  startedAt: v2Now,
+  completedAt: null,
+  checkpointId: null,
+  contextHandoffId: null,
 };
 
 const TEST_DEFECT = { defect: "Malformed snapshot" } as const;
@@ -144,6 +170,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly shellHint?: Parameters<typeof makeEnvironmentThreadState>[2];
+  readonly shell?: EnvironmentShellState;
   readonly initialSupervisorState?: SupervisorConnectionState;
   readonly disconnected?: true;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
@@ -293,6 +320,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     THREAD_ID,
     options?.resumeCache,
     options?.shellHint,
+    options?.shell && Stream.succeed(options.shell),
   ).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
@@ -2305,6 +2333,32 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("saves a finished thread at once while working threads' pages are slow to arrive", () =>
+    Effect.gen(function* () {
+      const row = (id: string, status: "running" | "completed") => ({
+        ...v2ThreadShell,
+        id: ThreadId.make(id),
+        status,
+      });
+      const working = [row("working-1", "running"), row("working-2", "running")];
+      const list = (threads: (typeof v2ThreadShell)[]): EnvironmentShellState => ({
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        generation: 1,
+        snapshot: Option.some({ ...v2ShellSnapshot, threads }),
+      });
+      const shells = yield* SubscriptionRef.make(list(working));
+      const asked = yield* Queue.unbounded<string>();
+      yield* syncThreadCache(SubscriptionRef.changes(shells), ({ thread }) =>
+        Queue.offer(asked, thread.id).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Effect.forkScoped);
+
+      expect(yield* Queue.take(asked)).toBe("working-1");
+      yield* SubscriptionRef.set(shells, list([...working, row("finished", "completed")]));
+      expect(yield* Queue.take(asked)).toBe("finished");
+    }),
+  );
+
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -2441,25 +2495,7 @@ describe("EnvironmentThreads", () => {
         );
         const running: OrchestrationV2ThreadProjection = {
           ...BASE_PROJECTION,
-          runs: [
-            {
-              id: RunId.make("run-running"),
-              threadId: THREAD_ID,
-              ordinal: 1,
-              providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
-              modelSelection: BASE_PROJECTION.thread.modelSelection,
-              providerThreadId: null,
-              userMessageId: MessageId.make("message-running"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "running",
-              requestedAt: v2Now,
-              startedAt: v2Now,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          ],
+          runs: [RUNNING_RUN],
         };
         yield* Queue.offer(harness.inputs, snapshot(running, 4));
         yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
@@ -3082,6 +3118,46 @@ describe("EnvironmentThreads", () => {
             },
           ),
         ).toBe(true);
+
+        // 7. The server's own page ends the hold and is asked for once. It never reaches the row's
+        // sequence, and its question was answered since this device last heard of the row.
+        const thread = {
+          ...v2ThreadShell,
+          latestRunId: RUNNING_RUN.id,
+          status: "waiting" as const,
+          pendingRuntimeRequest: PENDING_QUESTION,
+        };
+        const finished = yield* makeHarness({
+          cached: { ...BASE_PROJECTION, runs: [RUNNING_RUN] },
+          completionMarker: true,
+          shellHint: { thread, knownSequence: 5_000 },
+          shell: {
+            ...EMPTY_SHELL_STATE,
+            snapshot: Option.some({ ...v2ShellSnapshot, threads: [thread] }),
+            threadSequences: new Map([[THREAD_ID, 5_000]]),
+          },
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+              projection: {
+                ...BASE_PROJECTION,
+                thread: { ...BASE_PROJECTION.thread, title: "With the reply" },
+                runs: [{ ...RUNNING_RUN, status: "completed" }],
+                runtimeRequests: [{ ...PENDING_QUESTION, status: "resolved" }],
+              },
+            },
+          },
+        });
+        yield* awaitSubscriptionCount(finished, 1);
+        expect((yield* SubscriptionRef.get(finished.threadState)).warmRefresh).toBe(true);
+        yield* TestClock.adjust("2 seconds");
+        const fromPage = yield* awaitThreadState(finished.observed, (value) =>
+          Option.isSome(value.data),
+        );
+        expect(Option.getOrThrow(fromPage.data).thread.title).toBe("With the reply");
+        yield* TestClock.adjust("10 minutes");
+        expect(yield* Ref.get(finished.loaderCalls)).toBe(1);
       }),
   );
 

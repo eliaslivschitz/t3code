@@ -2095,6 +2095,8 @@ describe("buildThreadFeed", () => {
     expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
     expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    // A page saved mid-turn can hold no message at all, and must not open blank.
+    expect(rows([passed, failed], "zen")).toContain("fold");
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
     const commentary = { ...step, phase: "commentary" as const };

@@ -17,6 +17,9 @@ export type ThreadContentPresentation =
 export const THREAD_CONTENT_READY: ThreadContentPresentation = { kind: "ready" };
 const THREAD_CONTENT_LOADING: ThreadContentPresentation = { kind: "loading" };
 
+const connectionLoads = (connectionState: EnvironmentConnectionPhase) =>
+  connectionState === "connected" || connectionState === "connecting";
+
 export function projectThreadContentPresentation(
   input: {
     readonly hasDetail: boolean;
@@ -50,7 +53,7 @@ export function projectThreadContentPresentation(
   if (!input.cacheRead || input.warmRefresh === true) {
     return THREAD_CONTENT_LOADING;
   }
-  if (input.connectionState === "connected" || input.connectionState === "connecting") {
+  if (connectionLoads(input.connectionState)) {
     return THREAD_CONTENT_LOADING;
   }
   return {
@@ -58,6 +61,16 @@ export function projectThreadContentPresentation(
     title: resolve(msg("Messages not cached")),
     detail: resolve(msg("Reconnect this environment to load the conversation.")),
   };
+}
+
+/** Closes a thread whose reply this device does not hold, so a finished thread never looks cut off. */
+export function missingReplyLabel(
+  connectionState: EnvironmentConnectionPhase,
+  hasError: boolean,
+  resolve: MessageResolver = mSource,
+): string {
+  if (!connectionLoads(connectionState)) return resolve(msg("Messages not cached"));
+  return hasError ? resolve(msg("Could not sync messages")) : resolve(msg("Loading messages…"));
 }
 
 export function threadSyncStatusLabel(

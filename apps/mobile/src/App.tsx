@@ -148,7 +148,7 @@ import {
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
-import { installBackgroundThreadSync } from "./connection/background-thread-sync";
+import { installBackgroundThreadSync, savesEveryThread } from "./connection/background-thread-sync";
 import { installHotThreadKeepAlive } from "./state/hot-thread-keep-alive";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { markLaunchSettled } from "./lib/launchSettled";
@@ -321,7 +321,7 @@ const appServiceDisposers = [
   installHotThreadKeepAlive(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
-  installIdleThreadPages(),
+  installIdleThreadPages(savesEveryThread),
   installComposerAttachmentUploads(),
   installEditDownloads(),
   startIncomingShareInbox(),

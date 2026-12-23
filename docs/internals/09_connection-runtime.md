@@ -89,6 +89,14 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
+- The list and a thread's messages arrive separately, so a row can say a turn ended while the device
+  holds no reply. Nothing else brings that page, so whatever loads it keeps asking until the host
+  answers, which can take a busy host most of a minute. An open thread also loads it over HTTP when
+  its subscription is late, because HTTP works before the socket does. That page stays `cached`, not
+  `live`, until the subscription catches up.
+- A full list snapshot carries the server's sequence, which counts every thread's events. A page
+  carries its own thread's, which may never get that far. A page read after its row changed is as new
+  as the row all the same, so never ask for it again because its sequence is lower.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

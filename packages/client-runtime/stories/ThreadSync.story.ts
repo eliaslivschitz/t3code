@@ -6,6 +6,7 @@ import * as Story from "../testkit/story/Story.ts";
 const { Thread } = Story;
 const { THREAD_ID } = Thread;
 const THREAD = Thread.projection({ title: "Cached thread" });
+const FINISHED = { latestRunId: RunId.make("run-finished"), status: "completed" } as const;
 
 const paginatedServerConfig = {
   threadResumeCompletionMarker: true,
@@ -37,7 +38,8 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.await(box, THREAD_ID, { status: "live" }),
       Thread.unmount(box),
       Thread.awaitSubClosed(box),
-      Thread.syncCache(box, 8),
+      // Other threads' events can put the list ahead of anything this thread's page will reach.
+      Thread.syncCache(box, 5_000, FINISHED),
       Thread.expectSave(box, 8),
       Story.Network.setStatus("offline"),
       Story.Host.dropSockets(box),
@@ -75,11 +77,48 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.unmount(box),
       Thread.awaitSubClosed(box),
       Thread.expectSave(box, 9),
-      Thread.syncCache(box, 10),
+      Thread.syncCache(box, 10, FINISHED),
       Thread.releaseGate(box, "late"),
       Thread.expectSave(box, 10),
     );
   });
+
+  it.effect(
+    "shows a finished turn over HTTP while the open thread's subscription stays silent",
+    () => {
+      const box = Thread.box("env-thread-silent", { serverConfig: paginatedServerConfig });
+      const runId = FINISHED.latestRunId;
+      const reply = Thread.turnMessage("reply", "message-reply", runId, 1, "All done.");
+      const finished = Thread.projection({
+        completedRunId: runId,
+        messages: [reply.message],
+        turnItems: [reply.item],
+      });
+      let loads = 0;
+      return Story.make({ name: "finished-silent-socket", hosts: [box] })(
+        Thread.open(box, {
+          bounded: () =>
+            ++loads === 1
+              ? Thread.boundedSnapshot(7, THREAD, 0)
+              : Thread.boundedSnapshot(8, finished, 1),
+        }),
+        Thread.syncCache(box, 7),
+        Thread.expectSave(box, 7),
+        Thread.mount(box),
+        Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+        Thread.syncCache(box, 8, FINISHED),
+        Story.settle(),
+        Story.advance("2 seconds"),
+        Thread.await(box, THREAD_ID, { status: "synchronizing", visibleItems: [reply.item.id] }),
+        // The subscription's own snapshot is older than the page and must not take the reply back.
+        Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+        Thread.await(box, THREAD_ID, { status: "live" }),
+        Thread.expect(box, THREAD_ID, { sequence: 8, visibleItems: [reply.item.id] }),
+        Thread.unmount(box),
+        Thread.expectSave(box, 8),
+      );
+    },
+  );
 
   it.effect(
     "retains warm thread data across remounts and aborts in-flight history loads on unmount",

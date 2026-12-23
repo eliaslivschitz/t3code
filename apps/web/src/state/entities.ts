@@ -83,9 +83,7 @@ const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pip
   Atom.withLabel("web-thread-status:empty"),
 );
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0).pipe(Atom.withLabel("web-thread-sequence:empty"));
-const EMPTY_THREAD_WARM_REFRESH_ATOM = Atom.make(false).pipe(
-  Atom.withLabel("web-thread-warm-refresh:empty"),
-);
+const EMPTY_THREAD_FLAG_ATOM = Atom.make(false).pipe(Atom.withLabel("web-thread-flag:empty"));
 const EMPTY_THREAD_DELETED_CONFIRMED_ATOM = Atom.make<boolean | undefined>(undefined).pipe(
   Atom.withLabel("web-thread-deleted-confirmed:empty"),
 );
@@ -359,7 +357,14 @@ export function useThreadSequence(ref: ScopedThreadRef | null): number {
 
 export function useThreadWarmRefresh(ref: ScopedThreadRef | null): boolean {
   return useAtomValue(
-    ref === null ? EMPTY_THREAD_WARM_REFRESH_ATOM : environmentThreadDetails.warmRefreshAtom(ref),
+    ref === null ? EMPTY_THREAD_FLAG_ATOM : environmentThreadDetails.warmRefreshAtom(ref),
+  );
+}
+
+/** The loaded copy lacks how the thread's turn ended, or what it asks for, per its row. */
+export function useThreadOutcomeMissing(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_FLAG_ATOM : environmentThreadDetails.outcomeMissingAtom(ref),
   );
 }
 

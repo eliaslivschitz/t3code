@@ -85,13 +85,22 @@ export function useSelectedThreadDetailCacheRead(): boolean {
   );
 }
 
+/** The loaded copy lacks how the thread's turn ended, or what it asks for, per its row. */
+export function useThreadOutcomeMissing(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_FLAG_ATOM : environmentThreadDetails.outcomeMissingAtom(ref),
+  );
+}
+
+export function useThreadDetailError(ref: ScopedThreadRef | null): Option.Option<ThreadSyncError> {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorOptionAtom(ref),
+  );
+}
+
 export function useSelectedThreadDetailError(): Option.Option<ThreadSyncError> {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useAtomValue(
-    selectedThreadDetailRef === null
-      ? EMPTY_THREAD_ERROR_ATOM
-      : environmentThreadDetails.errorOptionAtom(selectedThreadDetailRef),
-  );
+  return useThreadDetailError(selectedThreadDetailRef);
 }
 
 export function useSelectedThreadDetailHistory(): EnvironmentThreadState["history"] {

@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
+import { restartBackgroundThreadSync } from "../connection/background-thread-sync";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import * as Runtime from "../lib/runtime";
@@ -86,6 +87,7 @@ export const clearClientCacheAtom = clientCacheRuntime
       Effect.tap(() =>
         Effect.sync(() => {
           get.refresh(clientCacheSummaryAtom);
+          restartBackgroundThreadSync();
         }),
       ),
     ),

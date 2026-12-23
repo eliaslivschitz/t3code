@@ -91,6 +91,7 @@ export const layer: Layer.Layer<
           remoteAuthorization,
           ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
           ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
+          ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         }).pipe(
           Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
             _tag: "present",

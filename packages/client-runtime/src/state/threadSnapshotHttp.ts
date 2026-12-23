@@ -24,7 +24,19 @@ export type ThreadSnapshotLoadOptions = {
   readonly deferTurns?: boolean;
   /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
   readonly historyGap?: boolean;
+  /** Covers the whole download. A load nobody waits on can give a busy server longer. */
+  readonly timeoutMs?: number;
 };
+
+/**
+ * The deadline for a page that has no other way to arrive. A busy server can take most of a
+ * minute to answer, while a request on a dead connection never does, so the first try ends sooner.
+ */
+export const patientThreadPageTimeoutMs = (failures: number) =>
+  Math.min(60_000, 20_000 * (failures + 1));
+
+/** How long to leave a server alone after it failed to send a page. */
+export const threadPageRetryDelayMs = (failures: number) => Math.min(60_000, 5_000 * 2 ** failures);
 
 export class ThreadSnapshotLoader extends Context.Service<
   ThreadSnapshotLoader,

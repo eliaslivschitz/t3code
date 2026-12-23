@@ -49,6 +49,7 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 });
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  environmentShell.stateValueAtom,
 );
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -175,16 +176,21 @@ export function useEnvironmentThread(
   return state;
 }
 
-/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
-export const installIdleThreadPages = () =>
+/**
+ * Saves each listed thread's latest page as it stops working, whatever screen shows. An environment
+ * whose threads are all `savedAlready` is left out, as both would download the same page.
+ */
+export const installIdleThreadPages = (savedAlready: (environmentId: EnvironmentId) => boolean) =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,
     threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
-    save: ({ environmentId, threadId }) =>
+    save: ({ environmentId, threadId }) => {
+      if (savedAlready(environmentId)) return;
       void runAtomCommand(
         appAtomRegistry,
         threadEnvironment.saveLatestPage,
         { environmentId, input: { threadId } },
         { reportFailure: false },
-      ),
+      );
+    },
   });

@@ -27,6 +27,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
@@ -97,6 +98,8 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
+  awaitsReader,
+  showsRowOutcome,
   THREAD_SYNC_ERROR,
   ThreadSyncError,
 } from "./threadState.ts";
@@ -107,6 +110,8 @@ const THREAD_SYNC_COMPLETION_TIMEOUT_NANOS = Duration.toNanosUnsafe(THREAD_SYNC_
 const MAX_RESUMED_SYNC_TIMEOUTS = 2;
 const STALE_CACHE_HOLD_MAX_DURATION_NANOS = THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
 const MAX_COLD_MISSING_RETRIES = 2;
+// A healthy subscription answers well within this, and then the page is never asked for.
+const MISSING_PAGE_LOAD_DELAY = "2 seconds";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -322,8 +327,38 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
-// One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
-const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
+/** The connection HTTP needs. A connection attempt has it before its socket is ready. */
+const awaitPreparedConnection = (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+) =>
+  SubscriptionRef.changes(supervisor.prepared).pipe(
+    Stream.filter(Option.isSome),
+    Stream.map((prepared) => prepared.value),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+
+/** Asks for a page until the server answers or nobody wants it, as nothing else will bring it. */
+const loadPagePatiently = Effect.fn("EnvironmentThreads.loadPagePatiently")(function* (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  loader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"],
+  threadId: ThreadIdType,
+  options: ThreadSnapshotLoader.ThreadSnapshotLoadOptions,
+  wanted: () => boolean = () => true,
+) {
+  for (let failures = 0; wanted(); failures += 1) {
+    const prepared = yield* awaitPreparedConnection(supervisor);
+    const result = yield* loader.load(prepared, threadId, {
+      ...options,
+      timeoutMs: ThreadSnapshotLoader.patientThreadPageTimeoutMs(failures),
+    });
+    if (result._tag !== "unavailable") return result;
+    yield* Effect.sleep(ThreadSnapshotLoader.threadPageRetryDelayMs(failures));
+  }
+});
+
+// A replaced supervisor never connects, so waiting for it must end.
+const BACKGROUND_SAVE_LIMIT = "10 minutes";
 
 /**
  * Fetches the latest page of a thread this client holds no state for and saves it. It never
@@ -340,24 +375,27 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   },
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  // Rows loaded over HTTP can report a finished thread before the socket is ready.
-  const session = yield* SubscriptionRef.changes(supervisor.session).pipe(
-    Stream.filter(Option.isSome),
-    Stream.runHead,
-    Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
-    Effect.map((waited) => Option.flatten(Option.flatten(waited))),
-  );
-  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
-  const config = yield* Effect.option(session.value.initialConfig);
-  // A server that does not page snapshots would answer with the whole thread.
-  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
-  const result = yield* services.snapshotLoader.load(
-    prepared.value,
-    threadId,
-    services.historyGap ? { historyGap: true } : undefined,
-  );
-  if (result._tag !== "present" || result.history === undefined) return;
+  const loaded = yield* Effect.gen(function* () {
+    // Rows loaded over HTTP can report a finished thread before the socket is ready.
+    const session = yield* SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.filter(Option.isSome),
+      Stream.runHead,
+      Effect.map(Option.flatten),
+    );
+    if (Option.isNone(session)) return;
+    const config = yield* Effect.option(session.value.initialConfig);
+    // A server that does not page snapshots would answer with the whole thread.
+    if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+    return yield* loadPagePatiently(
+      supervisor,
+      services.snapshotLoader,
+      threadId,
+      { historyGap: services.historyGap },
+      unheld,
+    );
+  }).pipe(Effect.timeoutOption(BACKGROUND_SAVE_LIMIT));
+  const result = Option.getOrUndefined(loaded);
+  if (result?._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
   yield* services.cache.saveThreadIfNewer(
@@ -393,12 +431,7 @@ export function isCachedThreadBehindShell(
   ) {
     return true;
   }
-  if (shell.latestRunId !== null) {
-    const detailRun = cached.projection.runs.find((run) => run.id === shell.latestRunId);
-    if (detailRun === undefined) return true;
-    const expectedStatus = shell.status === "idle" ? "completed" : shell.status;
-    if (detailRun.status !== expectedStatus) return true;
-  }
+  if (!showsRowOutcome(cached.projection, shell)) return true;
   if (shell.latestVisibleMessage !== null) {
     const latestId = shell.latestVisibleMessage.id;
     const hasMessage = cached.projection.visibleTurnItems.some(
@@ -421,19 +454,10 @@ export function isCachedThreadBehindShell(
   ) {
     return true;
   }
-  const shellRequestId = shell.pendingRuntimeRequest?.id ?? null;
-  if (shellRequestId === null) {
-    if (cached.projection.runtimeRequests.some((request) => request.status === "pending")) {
-      return true;
-    }
-  } else if (
-    !cached.projection.runtimeRequests.some(
-      (request) => request.id === shellRequestId && request.status === "pending",
-    )
-  ) {
-    return true;
-  }
-  return false;
+  return (
+    shell.pendingRuntimeRequest === null &&
+    cached.projection.runtimeRequests.some((request) => request.status === "pending")
+  );
 }
 
 function shouldHoldCachedThread(
@@ -467,6 +491,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
   shellHint?: ThreadShellFreshnessHint,
+  shells?: Stream.Stream<EnvironmentShellState>,
 ) {
   const startedAtNanos = yield* Clock.monotonicTimeNanos;
   const stateScope = yield* Scope.Scope;
@@ -756,6 +781,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
+      /** False for data that arrived without a subscription to keep it current. */
+      readonly subscribed?: boolean;
     },
   ) {
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
@@ -776,11 +803,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             : previous.history;
       return {
         data: Option.some(thread),
-        status: Option.isSome(previous.error)
-          ? ("cached" as const)
-          : waiting
-            ? ("synchronizing" as const)
-            : ("live" as const),
+        status:
+          Option.isSome(previous.error) || (options?.subscribed === false && !waiting)
+            ? ("cached" as const)
+            : waiting
+              ? ("synchronizing" as const)
+              : ("live" as const),
         error: previous.error,
         history,
         sequence,
@@ -797,6 +825,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ),
       );
     }
+  });
+
+  // The page shown while the current subscription attempt was still on its way. The attempt can yet
+  // bring a snapshot that the server read before that page, and must not put it over the page.
+  let pageSequence = 0;
+
+  /**
+   * Shows a page loaded over HTTP. Projection and history land together, so a bounded window never
+   * persists as the complete timeline. Runs under applyLock.
+   */
+  const installPageLocked = Effect.fnUntraced(function* (
+    {
+      snapshot,
+      history,
+    }: Extract<ThreadSnapshotLoader.ThreadSnapshotLoadResult, { _tag: "present" }>,
+    options?: { readonly subscribed: false },
+  ) {
+    if (snapshot.snapshotSequence < pageSequence) return;
+    if (options?.subscribed === false) pageSequence = snapshot.snapshotSequence;
+    yield* SubscriptionRef.set(lastSequence, snapshot.snapshotSequence);
+    yield* setThread(snapshot.projection, {
+      ...options,
+      history:
+        history === undefined
+          ? EMPTY_THREAD_HISTORY_META
+          : historyMetaFromSnapshot({ ...snapshot, ...history }),
+    });
+    yield* remember();
   });
 
   const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
@@ -1263,6 +1319,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
+      if (item.snapshotSequence < pageSequence) return;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1293,6 +1350,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.sync(() => {
         attempt = undefined;
         catchUp = [];
+        pageSequence = 0;
       }),
     );
   });
@@ -1577,16 +1635,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 attempt = undefined;
                 catchUp = [];
                 yield* Ref.set(awaitingCompletion, true);
-                yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
-                const history: ThreadHistoryMeta =
-                  reloadResult.history !== undefined
-                    ? historyMetaFromSnapshot({
-                        ...reloadResult.snapshot,
-                        ...reloadResult.history,
-                      })
-                    : EMPTY_THREAD_HISTORY_META;
-                yield* setThread(reloadResult.snapshot.projection, { history });
-                yield* remember();
+                yield* installPageLocked(reloadResult);
                 yield* Queue.offer(resubscribes, undefined);
                 return { _tag: "loaded" } as const;
               }),
@@ -2034,20 +2083,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
         if (Option.isNone(current.data) && !socketOnly) {
-          const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
-            Effect.flatMap(
-              Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                  SubscriptionRef.changes(supervisor.prepared).pipe(
-                    Stream.filter(Option.isSome),
-                    Stream.map((value) => value.value),
-                    Stream.runHead,
-                    Effect.map(Option.getOrThrow),
-                  ),
-              }),
-            ),
-          );
+          const prepared = yield* awaitPreparedConnection(supervisor);
           const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
             yield* snapshotLoader.load(
@@ -2066,20 +2102,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (canLoadHistory && httpResult.history !== undefined) {
                 yield* Ref.set(acceptsBoundedSocketSnapshots, true);
               }
-              // Atomic projection + progressive meta so a settled bounded window
-              // never persists as a complete full-timeline cache entry. Socket
-              // snapshots still go through applyItem (resetHistory).
-              yield* applyLock.withPermits(1)(
-                Effect.gen(function* () {
-                  yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
-                  const history: ThreadHistoryMeta =
-                    httpResult.history !== undefined
-                      ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
-                      : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
-                  yield* remember();
-                }),
-              );
+              yield* applyLock.withPermits(1)(installPageLocked(httpResult));
               break;
             }
             case "missing": {
@@ -2192,6 +2215,66 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ),
       ),
     );
+
+  // The subscription can wait minutes for a socket or for a busy server's replay. The page alone
+  // needs neither, so a reader is not left with nothing, or with a copy from before the turn ended.
+  const missingFromScreen = (current: EnvironmentThreadState, shell: EnvironmentShellState) => {
+    if (current.status === "live" || current.status === "deleted") return null;
+    if (Option.isNone(current.data)) return { key: "everything" };
+    // A page would drop the earlier history the reader loaded.
+    if (current.history.expanded) return null;
+    const row = Option.getOrUndefined(shell.snapshot)?.threads.find(({ id }) => id === threadId);
+    if (row === undefined || !awaitsReader(row)) return null;
+    if (
+      !isCachedThreadBehindShell(
+        { projection: current.data.value, sequence: current.sequence },
+        { thread: row, knownSequence: shell.threadSequences?.get(threadId) },
+      )
+    ) {
+      return null;
+    }
+    // Only a new outcome asks again, so the row's other changes never restart a slow download.
+    return { key: `${row.latestRunId}:${row.status}:${row.pendingRuntimeRequest?.id}`, row };
+  };
+  // Opens once the server's own page was read, as the hold has nothing newer to wait for.
+  const pageRead = yield* Latch.make();
+  // One page is enough. Read after its row changed, it is at least as new as the row, even if its
+  // sequence never gets there.
+  const loadMissingPage = Effect.fnUntraced(function* (row?: OrchestrationV2ThreadShell) {
+    yield* Effect.sleep(MISSING_PAGE_LOAD_DELAY);
+    const page = yield* loadPagePatiently(supervisor, snapshotLoader, threadId, {
+      historyGap,
+      ...((yield* Ref.get(deferTurnsDisabled)) ? { deferTurns: false } : {}),
+    });
+    if (page?._tag !== "present") return;
+    yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        const { data, status, history } = yield* SubscriptionRef.get(state);
+        if (status === "live" || status === "deleted" || history.expanded) return;
+        const newerBy = page.snapshot.snapshotSequence - (yield* SubscriptionRef.get(lastSequence));
+        if (
+          Option.isNone(data) ||
+          newerBy > 0 ||
+          // A copy built from events can lack what the page of the same sequence has.
+          (newerBy === 0 && row !== undefined && !showsRowOutcome(data.value, row))
+        ) {
+          yield* installPageLocked(page, { subscribed: false });
+        }
+        yield* pageRead.open;
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  if (shells !== undefined) {
+    yield* Stream.zipLatestWith(SubscriptionRef.changes(state), shells, missingFromScreen).pipe(
+      Stream.changesWith((before, after) => before?.key === after?.key),
+      Stream.switchMap((missing) =>
+        missing === null ? Stream.empty : Stream.fromEffect(loadMissingPage(missing.row)),
+      ),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+  }
+
   const isConnectionUnavailable = Effect.gen(function* () {
     const connState = yield* SubscriptionRef.get(supervisor.state);
     const sessionOpt = yield* SubscriptionRef.get(supervisor.session);
@@ -2289,7 +2372,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.andThen(releaseHeldState("disconnect")),
     Effect.forkScoped,
   );
-  holdCeilingFiber = yield* Effect.sleep(Duration.nanos(remainingHoldNanos)).pipe(
+  holdCeilingFiber = yield* pageRead.await.pipe(
+    Effect.timeoutOption(Duration.nanos(remainingHoldNanos)),
     Effect.andThen(releaseHeldState("ceiling")),
     Effect.forkScoped,
   );
@@ -2301,6 +2385,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 export interface ThreadStateOptions {
   /** What the shell already knows of the thread, to hold a cached copy that is behind it. */
   readonly shellHint?: ThreadShellFreshnessHint | undefined;
+  /** The shell as it changes, to load the page of a thread that ends while it cannot sync. */
+  readonly shells?: Stream.Stream<EnvironmentShellState> | undefined;
   /** A saved copy to show at once when no resume snapshot is held. */
   readonly seed?: OrchestrationV2ThreadDetailSnapshot | undefined;
 }
@@ -2356,47 +2442,56 @@ export const runThreadCacheSync = Effect.fn("runThreadCacheSync")(function* (
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   return yield* syncThreadCache(
     AtomRegistry.toStream(registry, shell),
-    ({ thread, knownSequence }) =>
+    ({ thread, knownSequence }, failures) =>
       Effect.gen(function* () {
         const threadId = thread.id;
+        const prepared = yield* awaitPreparedConnection(supervisor);
         const resume = yield* resumeFor({ environmentId, threadId });
         const owner = resume.owner;
+        const isBehind = (projection: OrchestrationV2ThreadProjection, sequence: number) =>
+          isCachedThreadBehindShell({ projection, sequence }, { thread, knownSequence });
         // Expanded histories are too large to save. Keep their bounded window fresh separately.
         const followsLive = () => resume.mounted && !resume.snapshot?.state.history.expanded;
-        if (followsLive()) return true;
+        // An open thread catches itself up. Until it has, its reader can leave it behind.
+        const caughtUp = () =>
+          resume.snapshot !== undefined &&
+          Option.isSome(resume.snapshot.state.data) &&
+          !isBehind(resume.snapshot.state.data.value, resume.snapshot.sequence);
+        if (followsLive()) return caughtUp();
         const saved =
           recent.get(threadId) ??
           Option.getOrUndefined(yield* cache.loadThread(environmentId, threadId));
-        if (resume.owner !== owner || followsLive()) return true;
+        if (resume.owner !== owner || followsLive()) return caughtUp();
         const fresh =
           saved &&
           !hasMissingPendingQuestionCard(saved.projection) &&
-          !isCachedThreadBehindShell(
-            { projection: saved.projection, sequence: saved.snapshotSequence },
-            { thread, knownSequence },
-          );
+          !isBehind(saved.projection, saved.snapshotSequence);
         let snapshot: OrchestrationV2ThreadDetailSnapshot;
         if (fresh) {
           snapshot = saved;
         } else {
-          const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-          if (Option.isNone(prepared)) return false;
-          const result = yield* loader.load(prepared.value, threadId, { historyGap });
-          if (result._tag !== "present") return false;
+          const result = yield* loader.load(prepared, threadId, {
+            historyGap,
+            timeoutMs: ThreadSnapshotLoader.patientThreadPageTimeoutMs(failures),
+          });
+          if (result._tag === "missing") return true;
+          if (result._tag === "unavailable") return false;
           snapshot = { ...result.snapshot, ...result.history };
-          if (snapshot.snapshotSequence < (knownSequence ?? 0)) return false;
         }
+        if (resume.owner !== owner || followsLive()) return caughtUp();
+        // A page read after its row changed is at least as new as the row, whatever its sequence.
         const sequence = snapshot.snapshotSequence;
         if (
-          resume.owner !== owner ||
-          followsLive() ||
           sequence < (resume.snapshot?.sequence ?? 0) ||
           sequence < (saved?.snapshotSequence ?? 0)
         )
           return true;
         const current = registry.get(shell);
-        if (current.status !== "live") return false;
-        if ((current.removedAt.get(threadId) ?? -1) >= (knownSequence ?? 0)) return true;
+        if (
+          Option.isNone(current.snapshot) ||
+          (current.removedAt.get(threadId) ?? -1) >= (knownSequence ?? 0)
+        )
+          return true;
         if (snapshot.projection.thread.id !== threadId) return false;
         // A recent visit leaves a resume entry that wins over disk on the next open.
         if (!resume.mounted && resume.snapshot && (!fresh || sequence > resume.snapshot.sequence)) {
@@ -2554,7 +2649,7 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume, shellHint).pipe(
+          makeEnvironmentThreadState(threadId, resume, shellHint, options?.shells).pipe(
             Effect.map(SubscriptionRef.changes),
           ),
         ),

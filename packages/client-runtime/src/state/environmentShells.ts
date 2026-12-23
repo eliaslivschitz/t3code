@@ -77,7 +77,10 @@ export interface EnvironmentShellState {
   };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
-  /** Latest shell-stream sequence monotonically observed per thread across snapshots and deltas. */
+  /**
+   * The lowest event sequence a thread's detail must have applied to be as new as its row. Known
+   * for the rows that changed since this shell first loaded.
+   */
   readonly threadSequences?: ReadonlyMap<ThreadId, number>;
 }
 
@@ -714,13 +717,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
-      // Keep per-thread sequences monotonic across snapshots; advance rows that changed in a newer snapshot.
       let nextThreadSequences = next.threadSequences ?? EMPTY_THREAD_SEQUENCES;
       if (
         authoritative &&
         previousSnapshot !== null &&
         nextSnapshot.snapshotSequence > previousSnapshot.snapshotSequence
       ) {
+        // The new snapshot's sequence counts every thread's events, so an idle thread's detail never
+        // reaches it. A changed row only proves an event after the rows held before.
+        const changedSequence = previousSnapshot.snapshotSequence + 1;
         const previousById = new Map<ThreadId, OrchestrationV2ThreadShell>();
         for (const thread of previousSnapshot.threads) previousById.set(thread.id, thread);
         for (const thread of previousSnapshot.archivedThreads) previousById.set(thread.id, thread);
@@ -736,9 +741,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             return;
           }
           const previousKnown = (updatedThreadSequences ?? nextThreadSequences).get(thread.id) ?? 0;
-          if (nextSnapshot.snapshotSequence > previousKnown) {
+          if (changedSequence > previousKnown) {
             updatedThreadSequences ??= new Map(nextThreadSequences);
-            updatedThreadSequences.set(thread.id, nextSnapshot.snapshotSequence);
+            updatedThreadSequences.set(thread.id, changedSequence);
           }
         };
         for (const thread of nextSnapshot.threads) observeChangedRow(thread);

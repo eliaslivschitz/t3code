@@ -38,7 +38,13 @@ import type {
   ThreadStructureTurnItem,
   ThreadStructureVisibleTurnItem,
 } from "./models.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
+import type { EnvironmentShellState } from "./environmentShells.ts";
+import {
+  awaitsReader,
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  showsRowOutcome,
+} from "./threadState.ts";
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
@@ -754,6 +760,9 @@ export function createEnvironmentThreadDetailAtoms<E>(
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
+  shellStateValueAtom?: (
+    environmentId: ScopedThreadRef["environmentId"],
+  ) => Atom.Atom<EnvironmentShellState>,
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -994,6 +1003,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-cache-read:${key}`),
     ),
   );
+  const outcomeMissingAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const { data, status } = get(threadStateValueAtomFamily(key));
+      // A live thread shows what the server has, and must not search the list as its text streams.
+      if (status === "live" || status === "deleted" || Option.isNone(data)) return false;
+      const shell = shellStateValueAtom && get(shellStateValueAtom(environmentId));
+      const row = Option.getOrUndefined(shell?.snapshot ?? Option.none())?.threads.find(
+        ({ id }) => id === threadId,
+      );
+      return row !== undefined && awaitsReader(row) && !showsRowOutcome(data.value, row);
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-outcome-missing:${key}`));
+  });
   const deletedConfirmedAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).deletedConfirmed).pipe(
       Atom.setIdleTTL(0),
@@ -1068,6 +1090,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
     warmRefreshAtom: (ref: ScopedThreadRef) => warmRefreshAtomFamily(threadKey(ref)),
     cacheReadAtom: (ref: ScopedThreadRef) => cacheReadAtomFamily(threadKey(ref)),
+    /**
+     * The loaded copy is from before the turn ended or asked for something, while the list already
+     * says so.
+     */
+    outcomeMissingAtom: (ref: ScopedThreadRef) => outcomeMissingAtomFamily(threadKey(ref)),
     deletedConfirmedAtom: (ref: ScopedThreadRef) => deletedConfirmedAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),

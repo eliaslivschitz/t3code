@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem as OrchestrationV2ThreadStreamItemType,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -576,10 +577,13 @@ export const Thread = {
     readonly threadId?: ThreadId;
     readonly title?: string;
     readonly activeRunId?: string;
+    readonly completedRunId?: string;
     readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   }): OrchestrationV2ThreadProjection {
     const threadId = options?.threadId ?? THREAD_ID;
+    const runId = options?.activeRunId ?? options?.completedRunId;
+    const running = options?.activeRunId !== undefined;
     const turnItems = [...(options?.turnItems ?? [])];
     return {
       ...v2Projection,
@@ -589,24 +593,24 @@ export const Thread = {
         title: options?.title ?? v2Projection.thread.title,
         lineage: { ...v2Projection.thread.lineage, rootThreadId: threadId },
       },
-      ...(options?.activeRunId === undefined
+      ...(runId === undefined
         ? {}
         : {
             runs: [
               {
-                id: RunId.make(options.activeRunId),
+                id: RunId.make(runId),
                 threadId,
                 ordinal: 99,
                 providerInstanceId: v2Projection.thread.providerInstanceId,
                 modelSelection: v2Projection.thread.modelSelection,
                 providerThreadId: null,
-                userMessageId: MessageId.make(`user-${options.activeRunId}`),
+                userMessageId: MessageId.make(`user-${runId}`),
                 rootNodeId: null,
                 activeAttemptId: null,
-                status: "running" as const,
+                status: running ? ("running" as const) : ("completed" as const),
                 requestedAt: v2Now,
                 startedAt: v2Now,
-                completedAt: null,
+                completedAt: running ? null : v2Now,
                 checkpointId: null,
                 contextHandoffId: null,
               },
@@ -861,7 +865,12 @@ export const Thread = {
       }),
     ),
 
-  syncCache: (box: HostRef, sequence: number): StoryStep =>
+  /** The list reports the thread's row as changed at `sequence`, with these fields. */
+  syncCache: (
+    box: HostRef,
+    sequence: number,
+    row?: Partial<OrchestrationV2ThreadShell>,
+  ): StoryStep =>
     doStep(`sync closed threads at sequence ${sequence} on ${box.environmentId}`, (state) =>
       Effect.gen(function* () {
         const ctx = boxStore.require(state, box);
@@ -905,7 +914,12 @@ export const Thread = {
         ctx.warmAtoms.registry.set(cache.shell, {
           ...EMPTY_SHELL_STATE,
           status: "live",
-          snapshot: Option.some({ ...v2ShellSnapshot, snapshotSequence: sequence }),
+          generation: 1,
+          snapshot: Option.some({
+            ...v2ShellSnapshot,
+            snapshotSequence: sequence,
+            threads: v2ShellSnapshot.threads.map((thread) => ({ ...thread, ...row })),
+          }),
           threadSequences: new Map([[THREAD_ID, sequence]]),
         });
       }),

@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as Persistence from "../platform/persistence.ts";
@@ -46,17 +46,19 @@ export function createEnvironmentThreadStateAtoms<R, E>(
             seed = recent.get(ref.threadId);
             recent.delete(ref.threadId);
           }
+          const shell = options?.shellStateValueAtom?.(ref.environmentId);
           const shellHint =
-            options?.shellStateValueAtom === undefined
+            shell === undefined
               ? undefined
               : EnvironmentThreads.shellFreshnessHintForThread(
-                  get.once(options.shellStateValueAtom(ref.environmentId)),
+                  get.once(shell),
                   ref.threadId,
-                  options.showCachedImmediately,
+                  options?.showCachedImmediately,
                 );
+          const shells = shell && AtomRegistry.toStream(get.registry, shell);
           return Stream.unwrap(
             Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) =>
-              threads.changes(ref, { shellHint, seed }),
+              threads.changes(ref, { shellHint, shells, seed }),
             ),
           );
         },

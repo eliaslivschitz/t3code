@@ -1,9 +1,13 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
+import { shellThreadHasActiveRun } from "./threadKeepAlive.ts";
 
 export const THREAD_SYNC_ERROR = msg("Could not synchronize the thread.");
 
@@ -28,6 +32,8 @@ export function resolveThreadSyncPhase(input: {
   readonly status: EnvironmentThreadStatus;
   readonly hasError: boolean;
   readonly warmRefresh?: boolean;
+  /** See outcomeMissingAtom. */
+  readonly outcomeMissing?: boolean;
 }): ThreadSyncPhase | null {
   if (!input.shellExists) {
     return null;
@@ -38,7 +44,8 @@ export function resolveThreadSyncPhase(input: {
     case "cached":
     case "synchronizing":
       if (!input.detailExists) return input.warmRefresh ? null : "loading";
-      return input.hasError ? "failed" : null;
+      if (input.hasError) return "failed";
+      return input.outcomeMissing ? "loading" : null;
     case "deleted":
     case "live":
       return null;
@@ -71,6 +78,33 @@ export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {
   history: EMPTY_THREAD_HISTORY_META,
   sequence: 0,
 };
+
+/** Whether the thread's turn ended or it asks for something, so what comes next is up to the reader. */
+export const awaitsReader = (row: OrchestrationV2ThreadShell) =>
+  !shellThreadHasActiveRun(row) || row.pendingRuntimeRequest !== null;
+
+/**
+ * Whether the detail shows what its row reports: how the latest run stands, and the request it
+ * waits on. Until it does, a finished thread can open with no reply in it.
+ */
+export function showsRowOutcome(
+  projection: OrchestrationV2ThreadProjection,
+  row: OrchestrationV2ThreadShell,
+): boolean {
+  const requestId: string | undefined = row.pendingRuntimeRequest?.id;
+  if (requestId !== undefined) {
+    const request =
+      projection.runtimeRequests.find(({ id }) => id === requestId) ??
+      // A secret or link card has no runtime request, so its row carries the card's own id.
+      projection.turnItems.find(({ id }) => id === requestId);
+    if (request === undefined) return false;
+    // Answered since: the detail is newer than this row, which can be an old copy itself.
+    if (request.status !== "pending" && request.status !== "waiting") return true;
+  }
+  if (row.latestRunId === null) return true;
+  const run = projection.runs.find((candidate) => candidate.id === row.latestRunId);
+  return run?.status === (row.status === "idle" ? "completed" : row.status);
+}
 
 type ThreadCatchUpTurnItem =
   | {

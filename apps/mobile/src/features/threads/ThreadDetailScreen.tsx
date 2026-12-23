@@ -12,6 +12,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -29,6 +30,7 @@ import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -217,6 +219,8 @@ import { pendingThreadCreationMessage } from "../../state/pending-thread-creatio
 import {
   useQuietThreadStructure,
   useQuietVisibleTurnItems,
+  useThreadDetailError,
+  useThreadOutcomeMissing,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
 import {
@@ -263,7 +267,7 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import { missingReplyLabel, type ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
@@ -1003,7 +1007,20 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
+  const syncError = useThreadDetailError(props.selectedThreadDetailRef);
+  const missingReply = useDelayedStatus(
+    selectedThreadKey,
+    useThreadOutcomeMissing(props.selectedThreadDetailRef)
+      ? missingReplyLabel(props.connectionStateLabel, Option.isSome(syncError), messages)
+      : null,
+  );
+  const missingReplyLine: ThreadStatusLineModel | null =
+    missingReply === null
+      ? null
+      : { key: "missing-reply", icon: "arrow.clockwise", label: missingReply };
+  const statusLines = [missingReplyLine, userActionLine, lifecycleLine].filter(
+    (line) => line !== null,
+  );
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(

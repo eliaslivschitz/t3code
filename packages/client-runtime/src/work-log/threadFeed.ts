@@ -2797,6 +2797,22 @@ export function deriveThreadFeedPresentation(
       );
     }
   }
+  // Hidden work makes way for the messages around it. A page that holds no message, such as one
+  // saved in the middle of a long turn, has only its work to show.
+  if (result.length === 0 && feed.length > 0 && toolCallVisibility !== "showAll") {
+    return deriveThreadFeedPresentation(
+      [...feed, ...pendingSteers],
+      latestRun,
+      expandedRunIds,
+      expandedWorkGroupIds,
+      activeWorkStartedAt,
+      runlessWorkActive,
+      cache,
+      { ...display, toolCallVisibility: "showAll" },
+      resolve,
+      locale,
+    );
+  }
   // Zen and pruned histories can have an agent family without a visible work fold.
   if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
     const last = result.at(-1);

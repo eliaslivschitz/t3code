@@ -66,6 +66,17 @@ export async function setBackgroundThreadSyncEnabled(enabled: boolean): Promise<
   reconcile();
 }
 
+/** Whether this device keeps a copy of every thread the environment lists. */
+export const savesEveryThread = (environmentId: EnvironmentId): boolean =>
+  shellHolds.has(environmentId);
+
+/** Saves every thread again. A running sync only follows changes, so it misses cleared copies. */
+export function restartBackgroundThreadSync(): void {
+  for (const environmentId of shellHolds.keys()) {
+    appAtomRegistry.refresh(environmentThreads.syncCacheAtom(environmentId));
+  }
+}
+
 export function installBackgroundThreadSync(): () => void {
   if (!isThreadSyncControlAvailable()) return () => {};
   installed = true;
