@@ -1474,7 +1474,8 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
 });
 
 export function stageTimeoutMs(stage: string): number {
-  if (stage.startsWith("build-apk")) return 45 * 60 * 1000;
+  // The Legion also runs renders and voice jobs; a contended Plus build needs well over 45 minutes.
+  if (stage.startsWith("build-apk")) return 90 * 60 * 1000;
   if (stage.startsWith("pack-ota")) return 15 * 60 * 1000;
   if (stage === "install") return 15 * 60 * 1000;
   return 5 * 60 * 1000;
