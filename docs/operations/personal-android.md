@@ -12,6 +12,10 @@ The [main watcher](./03_release.md#main-watcher) is the release process. It runs
 
 Use OTA only when the installed package and variant, runtime fingerprint, and update-signing certificate match, and the distribution route has been verified. The current private route uses signed `.t3update` files. Plus and Lite ship with `.invalid` Expo URLs, so do not assume network OTA is available. Changes to Kotlin, the Android manifest, native dependencies, the runtime fingerprint, or the update certificate or Expo URL embedded in the APK require a new APK.
 
+## Try a studio page without a release
+
+The sound studio page is part of the Plus APK. To try another version, build it with `node packages/sound-studio/build.mjs <file>` and push it to `app:/pages/sound-studio/index.html`. It opens only while its build time is later than that of the page in the installed APK, and a page without a build time never opens, so a copy that stays behind cannot hide a later release. `listPages` shows in `built` which of the two opens. To go back to an older page, build it again from its source.
+
 ## Build source
 
 The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.

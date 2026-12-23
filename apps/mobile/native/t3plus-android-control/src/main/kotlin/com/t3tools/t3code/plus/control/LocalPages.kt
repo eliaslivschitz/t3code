@@ -28,6 +28,10 @@ object LocalPages {
     private const val KEY_REGISTRY = "registry"
     private const val MAX_FILE_BYTES = 1_500_000
     private const val MAX_TOTAL_BYTES = 50_000_000
+
+    /** Goes up with "native" in a page's stamp, when the page needs something that older apps do not have. */
+    private const val NATIVE_LEVEL = 1
+    private val STAMP = Regex("""<meta name="t3-page" content="(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ);native=(\d{1,4})"""")
     private val ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val SEGMENT_REGEX = Regex("[A-Za-z0-9._~-]+")
 
@@ -140,15 +144,31 @@ object LocalPages {
 
     fun openPrivateOrBundledStream(context: Context, rawPath: String): Pair<String, InputStream>? {
         val privateFile = resolveReadFile(privateRoot(context), rawPath)
-        if (privateFile != null) {
+        val bundledName = EntryPages.bundledAssetPath(rawPath)
+        if (privateFile != null && (bundledName == null || mayReplace(context, bundledName, privateFile))) {
             return runCatching { privateFile.name to FileInputStream(privateFile) as InputStream }.getOrNull()
         }
-        val bundledName = EntryPages.bundledAssetPath(rawPath)
         if (bundledName != null) {
             return runCatching { bundledName to context.assets.open(bundledName) }.getOrNull()
         }
         return null
     }
+
+    /**
+     * A page with a stamp that comes with the app gives way only to a newer one that this app can run.
+     * Without this, a copy that was pushed once hides the page of every later version of the app.
+     */
+    private fun mayReplace(context: Context, bundledName: String, copy: File): Boolean {
+        val own = stamp { context.assets.open(bundledName) } ?: return true
+        val other = stamp { FileInputStream(copy) } ?: return false
+        return other.built > own.built && other.native <= NATIVE_LEVEL
+    }
+
+    private class Stamp(val built: String, val native: Int)
+
+    private fun stamp(open: () -> InputStream?): Stamp? = runCatching {
+        open()?.bufferedReader()?.useLines { lines -> lines.take(16).firstNotNullOfOrNull { STAMP.find(it) } }
+    }.getOrNull()?.let { Stamp(built = it.groupValues[1], native = it.groupValues[2].toInt()) }
 
     fun openExternalStream(rawPath: String, root: File = externalRoot()): Pair<String, InputStream>? {
         val externalFile = runCatching { resolveReadFile(root, rawPath) }.getOrNull() ?: return null
@@ -381,7 +401,9 @@ object LocalPages {
                 app.toJson()
                     .put("source", source)
                     .put("files", fileCount)
-                    .put("pinned", app.id in pinned),
+                    .put("pinned", app.id in pinned)
+                    // Which page opens, when there is one in the app and one in its storage.
+                    .putOpt("built", stamp { openStream(context, app.page.removePrefix("local:"))?.second }?.built),
             )
         }
         return arr

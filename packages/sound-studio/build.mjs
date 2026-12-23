@@ -43,7 +43,15 @@ const html = (await NodeFSP.readFile(src("page.html"), "utf8")).replace("/*SCRIP
 );
 const css = await NodeFSP.readFile(src("page.css"), "utf8");
 const out = process.argv[2] ?? NodePath.join(here, "../shared/assets/sound-studio.html");
-const done = html.replace("/*CSS*/", () => css);
+const built = (ms) =>
+  html
+    .replace("/*CSS*/", () => css)
+    .replace("/*BUILT*/", `${new Date(ms).toISOString().slice(0, 19)}Z`);
+// The phone opens the newest page it has, so the time moves on with every change, and only then.
+// "native" in page.html goes up together with NATIVE_LEVEL in LocalPages.kt.
+const kept = await NodeFSP.readFile(out, "utf8").catch(() => "");
+const last = Date.parse(/"t3-page" content="([^;"]+)/.exec(kept)?.[1]) || 0;
+const done = kept === built(last) ? kept : built(Math.max(Date.now(), last + 1000));
 await NodeFSP.writeFile(out, done);
 console.log(
   `${out} ${Math.round(Buffer.byteLength(done) / 1000)} KB, worker ${Math.round(worker.length / 1000)} KB`,
