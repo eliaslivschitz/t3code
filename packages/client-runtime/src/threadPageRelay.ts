@@ -300,8 +300,9 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       else if (request.type === "ready") {
         // A page that loaded again knows of nothing before, the words the reader was in the middle
         // of included, and what it shows need not have moved since.
-        if (request.loaded && shown !== null) {
-          saveDrafts();
+        if (request.loaded !== false && shown !== null) {
+          // On the phone an older server's script asks beside the app's own, also amid the typing.
+          if (request.loaded === true) saveDrafts();
           publish();
         }
         await refresh();

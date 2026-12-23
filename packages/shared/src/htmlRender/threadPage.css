@@ -152,6 +152,11 @@ textarea:placeholder-shown {
   pointer-events: none;
 }
 
+/* Hidden in place, so that the page under it does not move. */
+.aside {
+  visibility: hidden;
+}
+
 .panel {
   display: grid;
   grid-template-columns: auto 1fr;

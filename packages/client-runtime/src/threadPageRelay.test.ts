@@ -223,6 +223,7 @@ describe("openThreadPageRelay", () => {
     void relay.request({ type: "place", y: 640 });
     // The page asks again without having loaded again: the reader is still at it.
     await relay.request({ type: "ready", loaded: false });
+    await relay.request({ type: "ready", loaded: undefined });
     expect(taken).toEqual(["Next week"]);
     await relay.request(ready);
     expect(relay.shown()).toMatchObject({

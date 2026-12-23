@@ -157,8 +157,11 @@ export function parseThreadPageItems(html: string): ReadonlyArray<ThreadPageItem
 }
 
 export type ThreadPageRequest =
-  /** Asks for the state; `loaded` when the page has just loaded, so it knows of nothing before. */
-  | { readonly type: "ready"; readonly loaded: boolean }
+  /**
+   * Asks for the state; `loaded` when the page has just loaded, so it knows of nothing before. The
+   * script of an older server does not tell.
+   */
+  | { readonly type: "ready"; readonly loaded: boolean | undefined }
   /** Where the reader scrolled to, for when the page loads again. */
   | { readonly type: "place"; readonly y: number }
   | { readonly type: "flush" }
@@ -229,8 +232,9 @@ export function readThreadPageRequest(data: unknown): ThreadPageRequest | undefi
   if (method === THREAD_PAGE_GESTURE_METHOD) return { type: "gesture" };
   if (typeof params !== "object" || params === null) return undefined;
   const { heldMs, ...rest } = params as Record<string, unknown>;
-  // The script of an older server does not tell, and asks above all as it loads.
-  if (method === THREAD_PAGE_READY_METHOD) return { type: "ready", loaded: rest.loaded !== false };
+  if (method === THREAD_PAGE_READY_METHOD) {
+    return { type: "ready", loaded: typeof rest.loaded === "boolean" ? rest.loaded : undefined };
+  }
   if (method === THREAD_PAGE_PLACE_METHOD) {
     return Number.isFinite(rest.y) ? { type: "place", y: Number(rest.y) } : undefined;
   }

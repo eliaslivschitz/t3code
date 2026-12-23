@@ -120,6 +120,9 @@ const snapshot = (pressed) => {
   };
 };
 
+/** A bare press holds nothing to save again: what was said with it goes along with what comes next. */
+const isPress = ({ kind }) => kind === "tap" || kind === "hold";
+
 const ours = (node) => node?.closest === undefined || node.closest("t3-reactions") !== null;
 
 // Elements that may only hold rows, items or nothing at all, so ours goes after them. In a label a
@@ -154,6 +157,13 @@ function start() {
   let flushing = false;
   let nextId = 0;
 
+  /** The field the reader is writing in: ours, or one of the page's own. */
+  const written = () => {
+    const focused = document.activeElement;
+    const field = focused?.shadowRoot?.activeElement ?? focused;
+    return field !== null && isAnswerControl(field) && isTyped(field) ? field : null;
+  };
+
   const post = (method, params = {}) => {
     const message = { jsonrpc: "2.0", method, params };
     if (framed) window.parent.postMessage(message, "*");
@@ -165,7 +175,7 @@ function start() {
   const ask = () => post(THREAD_PAGE_READY_METHOD, { loaded: !hosted });
 
   const deliver = (interaction) => {
-    const { itemId, kind } = interaction;
+    const { itemId } = interaction;
     const attempt = { interaction, heard: false };
     post(THREAD_PAGE_INTERACT_METHOD, interaction);
     sending.set(itemId, attempt);
@@ -175,7 +185,7 @@ function start() {
     setTimeout(() => {
       if (sending.get(itemId) !== attempt || attempt.heard) return;
       sending.delete(itemId);
-      if (kind !== "tap") lost.set(itemId, interaction);
+      if (!isPress(interaction)) lost.set(itemId, interaction);
       draw(itemId);
     }, UNHEARD_MS);
   };
@@ -597,7 +607,7 @@ function start() {
     new ResizeObserver(() => {
       document.body.style.paddingBlockEnd = `${panel.offsetHeight + 24}px`;
     }).observe(panel);
-    return { unsaved, sendButton, unsent, open, lastSent, line, notes };
+    return { wrap, unsaved, sendButton, unsent, open, lastSent, line, notes };
   };
 
   const unsentWords = () => {
@@ -639,6 +649,7 @@ function start() {
   }
 
   const tick = () => {
+    if (behind && !busy()) drawPage();
     if (sendAt === 0 || document.hidden) return;
     foot.unsent.words.textContent = unsentWords();
     if (Date.now() < Math.max(sendAt + 1_500, askAt)) return;
@@ -649,6 +660,8 @@ function start() {
   /** Items as the agent wrote them, kept before the assistant's first change to each. */
   const originals = new Map();
   let drawnPatches = [];
+  /** Whether the assistant's changes wait for the reader to be done. */
+  let behind = false;
 
   const applyPatch = ({ itemId, op, name, value = "", html = "" }) => {
     const item = elementFor(itemId);
@@ -691,8 +704,22 @@ function start() {
       }
     }
     drawnPatches = ids;
-    // Also covers a page whose own script drew its items again.
-    for (const view of views.values()) if (!view.host.isConnected) place(view);
+  };
+
+  // What moves in the page loses the keyboard, the press on it, or a choice that is not saved yet.
+  const busy = () =>
+    written() !== null || typing.size + sending.size + lost.size > 0 || page.matches(":active");
+
+  /** Draws what the host last said, apart from changes that would interrupt the reader. */
+  const drawPage = () => {
+    behind = busy();
+    if (!behind) syncPatches(shown.patches);
+    for (const view of views.values()) {
+      // Such a change took it off the page, or the page's own script drew the item again.
+      if (!view.host.isConnected) place(view);
+      drawItem(view);
+    }
+    drawFoot();
   };
 
   const landed = ({ id, itemId, kind, value }) => {
@@ -716,7 +743,8 @@ function start() {
       if (inFlight.has(itemId)) attempt.heard = true;
       else if (attempt.heard || refused(itemId) || landed(attempt.interaction)) {
         sending.delete(itemId);
-        if (unsent.has(itemId)) lost.set(itemId, attempt.interaction);
+        const { interaction } = attempt;
+        if (unsent.has(itemId) && !isPress(interaction)) lost.set(itemId, interaction);
       }
     }
     for (const [itemId, interaction] of lost) {
@@ -767,13 +795,12 @@ function start() {
     if (first) {
       for (const item of document.querySelectorAll(ITEM)) mount(item);
       foot = buildFoot();
+      makeRoom();
       setInterval(tick, 1_000);
     }
-    syncPatches(state.patches);
+    drawPage();
     hear(hears);
-    for (const view of views.values()) drawItem(view);
     for (const box of boxes.values()) box.settle();
-    drawFoot();
     if (first && !moved && state.place > 0) {
       window.scrollTo({ top: state.place, behavior: "instant" });
     }
@@ -970,6 +997,18 @@ function start() {
     },
     true,
   );
+
+  // A phone's keyboard leaves little of the page, and the panel would lie over the words in it.
+  const makeRoom = () => {
+    if (foot === null) return;
+    const field = written();
+    const inPage = field !== null && !foot.wrap.contains(field);
+    // Zooming in leaves less of the page in view as well, which the scale takes out again.
+    const { height, scale } = visualViewport;
+    foot.wrap.classList.toggle("aside", inPage && height * scale < innerHeight * 0.8);
+  };
+  visualViewport.addEventListener("resize", makeRoom);
+  document.addEventListener("focusin", makeRoom);
 
   // The phone app adds this once the page has loaded, and a quick reader has chosen by then.
   const focused = document.activeElement;
