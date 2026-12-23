@@ -229,4 +229,27 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(list.sessions.map((s) => s.tabId)).toEqual([b.tabId]);
     }),
   );
+
+  it.effect("mirrors a linked environment's tabs beside the thread's own", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const own = yield* manager.open({ threadId, url: "http://localhost:5173" });
+      const linked = { ...own, tabId: "tab_linked", updatedAt: "1970-01-01T00:00:00.000Z" };
+      const collector = yield* collectEvents;
+      const tabIds = manager
+        .list({ threadId })
+        .pipe(Effect.map(({ sessions }) => sessions.map((session) => session.tabId)));
+
+      yield* manager.mirror(() => [linked]);
+      yield* manager.mirror(() => [{ ...linked, updatedAt: "1970-01-01T00:00:01.000Z" }]);
+      yield* manager.mirror(() => [{ ...linked, canGoBack: true }]);
+      expect(yield* tabIds).toEqual([own.tabId, linked.tabId]);
+      yield* manager.mirror(() => []);
+      expect(yield* tabIds).toEqual([own.tabId]);
+
+      const events = yield* collector.drain;
+      expect(events.map((event) => event.type)).toEqual(["opened", "navigated", "closed"]);
+    }),
+  );
 });

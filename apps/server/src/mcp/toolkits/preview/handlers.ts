@@ -31,9 +31,12 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as SharedChrome from "../../../preview/SharedChrome.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -199,12 +202,17 @@ const handlers = {
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
+      // The user's accounts are shared with full-access links only.
+      if (input.profileId !== undefined && SharedChrome.namesMyChrome(input.profileId)) {
+        yield* assertNotLinked(yield* loadCaller(), "use My Chrome");
+      }
+      const opened = yield* invokeTargeted<PreviewAutomationStatus>("open", {
+        ...normalizePreviewOpenInput(
           target === undefined && url !== undefined ? { ...input, url } : input,
         ),
-      );
+        // Says which browser the blank tab belongs in.
+        ...(target === undefined ? {} : { target }),
+      });
       if (target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,

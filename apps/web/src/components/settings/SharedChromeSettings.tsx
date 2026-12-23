@@ -19,6 +19,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function statusLabel(gt: ReturnType<typeof useGT>, status: SharedChromeStatus | null): string {
   if (!status) return gt`Checking…`;
+  if (status.linkedEnvironment) return gt`Linked`;
   if (!status.chromeAvailable) return gt`Unavailable`;
   switch (status.state) {
     case "connected":
@@ -36,12 +37,15 @@ function statusDescription(
   gt: ReturnType<typeof useGT>,
   status: SharedChromeStatus | null,
 ): string {
-  if (status && !status.chromeAvailable) return gt`Needs Google Chrome on a Windows computer.`;
+  if (status?.linkedEnvironment)
+    return gt`Agents here use My Chrome on ${{ name: status.linkedEnvironment }}. Open it and sign in on that computer.`;
+  if (status && !status.chromeAvailable)
+    return gt`Needs Google Chrome on Windows, on this computer or on one it is linked to with full access.`;
   if (status?.state === "error")
     return gt`Could not connect. Close the My Chrome window, then open it again.`;
   if (status?.manuallyDisconnected)
     return gt`Agents cannot use this window until you open it again. Your tabs stay open.`;
-  return gt`A separate Chrome window for sites that need your accounts. Sign in there once. Agents use it only when a page needs your sign-ins; tests and searches stay in the built-in browser.`;
+  return gt`A separate Chrome window for sites that need your accounts. Sign in there once. Agents use it only when a page needs your sign-ins, also from environments linked to this one with full access. Tests and searches stay in the built-in browser.`;
 }
 
 export function SharedChromeSettingsSection() {
@@ -90,14 +94,16 @@ export function SharedChromeSettingsSection() {
             >
               {statusLabel(gt, status)}
             </Badge>
-            <Button
-              size="sm"
-              variant={connected ? "destructive-outline" : "outline"}
-              disabled={!canOperate || busy || !status?.chromeAvailable}
-              onClick={() => void toggle()}
-            >
-              {connected ? gt`Disconnect` : gt`Open`}
-            </Button>
+            {!status?.linkedEnvironment && (
+              <Button
+                size="sm"
+                variant={connected ? "destructive-outline" : "outline"}
+                disabled={!canOperate || busy || !status?.chromeAvailable}
+                onClick={() => void toggle()}
+              >
+                {connected ? gt`Disconnect` : gt`Open`}
+              </Button>
+            )}
           </div>
         }
       />

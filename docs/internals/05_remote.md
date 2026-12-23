@@ -46,6 +46,12 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   so there is no second transcript schema to maintain. A client reply goes through the peer's
   existing thread-send tool, which enforces the link fence and mode ceiling. The client never
   receives the link's credential or chooses a tool.
+- **A linked My Chrome stays where it is.** The environment with the Chrome owns the tabs and runs
+  the operations ([`linkBrowserHttp`](../../apps/server/src/peer/linkBrowserHttp.ts)). The linking
+  side ([`LinkedChrome`](../../apps/server/src/peer/LinkedChrome.ts)) only lists them in its own
+  threads and passes operations and viewers through. Never forward the Chrome's debug port instead:
+  it reaches every tab and cookie, and Disconnect would not stop it. The owner sends its tab list
+  whole, so a lost or late message cannot leave the two sides apart.
 
 ## Hosted web is a client
 

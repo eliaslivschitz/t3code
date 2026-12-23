@@ -430,9 +430,16 @@ export class PreviewClearProfileError extends Schema.TaggedError<PreviewClearPro
   }
 }
 
+/** My Chrome runs on a linked environment, which did not open the tab. */
+export class PreviewLinkedChromeError extends Schema.TaggedError<PreviewLinkedChromeError>()(
+  "PreviewLinkedChromeError",
+  { message: Schema.String },
+) {}
+
 export const PreviewError = Schema.Union([
   PreviewSessionLookupError,
   PreviewInvalidUrlError,
   PreviewControlRequiredError,
+  PreviewLinkedChromeError,
 ]);
 export type PreviewError = typeof PreviewError.Type;

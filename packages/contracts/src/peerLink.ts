@@ -12,6 +12,13 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpThreadSendInput,
 } from "./orchestratorMcp.ts";
+import {
+  PreviewAdjustInput,
+  PreviewListResult,
+  PreviewTabId,
+  PreviewViewportSetting,
+} from "./preview.ts";
+import { PreviewAutomationRequest, PreviewAutomationResponse } from "./previewAutomation.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -135,6 +142,50 @@ const PEER_LINK_THREAD_ROUTE_PREFIX = "/api/links/thread";
 export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/stream`;
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
+
+/**
+ * Where an environment serves its My Chrome to one that links to it with full access. Every call
+ * names the linking server's process (`instance`), and reaches only tabs opened for that process.
+ */
+export const PEER_LINK_BROWSER_ROUTE = "/api/links/browser";
+
+export const PeerLinkBrowserRequest = Schema.Struct({
+  ...PreviewAutomationRequest.fields,
+  /** What an `upload` sets, since its paths name files of the linking environment. */
+  files: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        mimeType: Schema.String,
+        data: Schema.Uint8ArrayFromBase64,
+      }),
+    ),
+  ),
+});
+export type PeerLinkBrowserRequest = typeof PeerLinkBrowserRequest.Type;
+
+export const PeerLinkBrowserResponse = Schema.Struct({
+  ok: PreviewAutomationResponse.fields.ok,
+  result: PreviewAutomationResponse.fields.result,
+  error: PreviewAutomationResponse.fields.error,
+  /** All the link's tabs after the operation, as `events` sends them. */
+  tabs: PreviewListResult,
+});
+export type PeerLinkBrowserResponse = typeof PeerLinkBrowserResponse.Type;
+
+/** Answers a tab the user opens, which takes a `PreviewOpenInput`. */
+export const PeerLinkBrowserOpened = Schema.Struct({
+  tabId: PreviewTabId,
+  tabs: PreviewListResult,
+});
+export type PeerLinkBrowserOpened = typeof PeerLinkBrowserOpened.Type;
+
+export const PeerLinkBrowserTabChange = Schema.Struct({
+  ...PreviewAdjustInput.fields,
+  viewport: Schema.optional(PreviewViewportSetting),
+  close: Schema.optional(Schema.Boolean),
+});
+export type PeerLinkBrowserTabChange = typeof PeerLinkBrowserTabChange.Type;
 
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({

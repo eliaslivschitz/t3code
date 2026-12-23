@@ -29,6 +29,8 @@ function makeFakeChromeRuntime(
         send: async () => ({ cookies }),
         detach: async () => {},
       }),
+      openBackgroundPage: () => Promise.reject(new Error("These calls open no pages.")),
+      watchDownloads: async () => {},
       close: async () => {},
       on: () => {},
     }),

@@ -94,12 +94,33 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(results.at(-1)?.result).toEqual(status);
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
-      { operation: "open", input: { open: false, show: false, reuseExistingTab: false } },
+      { operation: "open", input: { open: false, show: false, reuseExistingTab: false, target } },
       { operation: "navigate", input: { target } },
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
   }).pipe(withPreviewScope),
+);
+
+it.effect("preview_open keeps My Chrome from work that a link below full access started", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const refused = yield* toolkit
+      .handle("preview_open", { url: "https://shop.example", profileId: "My Chrome" })
+      .pipe(Stream.unwrap, Stream.runDrain, Effect.flip);
+    expect(refused).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("it cannot use My Chrome"),
+    });
+  }).pipe(
+    Effect.updateService(McpInvocationContext.McpInvocationContext, (scope) => ({
+      ...scope,
+      client: { sessionId: "laptop", label: "Laptop", access: "auto" as const, linked: true },
+    })),
+    withPreviewScope,
+  ),
 );
 
 describe("claimPreviewRecording", () => {

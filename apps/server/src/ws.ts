@@ -26,6 +26,8 @@ import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
 import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
+import { isLinkThread } from "./peer/linkBrowserHttp.ts";
+import * as LinkedChrome from "./peer/LinkedChrome.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -3505,6 +3507,7 @@ const layerWsRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   sharedChrome: SharedChrome.SharedChrome["Service"],
+  linkedChrome: LinkedChrome.LinkedChrome["Service"],
   apiAnything: ApiAnything.ApiAnything["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
@@ -5403,13 +5406,13 @@ const layerWsRpc = (
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
-          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
+          [WS_METHODS.previewOpen]: (input) => serverBrowser.open(input),
           [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
           [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
           [WS_METHODS.previewClose]: (input) => previewManager.close(input),
           [WS_METHODS.previewList]: (input) => previewManager.list(input),
           [WS_METHODS.previewClearProfile]: (input) => serverBrowser.clearProfile(input.profileId),
-          [WS_METHODS.sharedChromeStatus]: () => sharedChrome.status,
+          [WS_METHODS.sharedChromeStatus]: () => linkedChrome.status,
           [WS_METHODS.sharedChromeConnect]: () => sharedChrome.connect,
           [WS_METHODS.sharedChromeDisconnect]: () => sharedChrome.disconnect,
           [WS_METHODS.sharedChromeApproveOrigin]: (input) =>
@@ -5419,7 +5422,8 @@ const layerWsRpc = (
           [WS_METHODS.sharedChromeResolveApproval]: (input) => apiAnything.resolveApproval(input),
           [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
           [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
-          [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+          [WS_METHODS.subscribePreviewEvents]: (_input) =>
+            previewManager.events.pipe(Stream.filter((event) => !isLinkThread(event.threadId))),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -5679,6 +5683,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const sharedChrome = yield* SharedChrome.SharedChrome;
+    const linkedChrome = yield* LinkedChrome.LinkedChrome;
     const apiAnything = yield* ApiAnything.ApiAnything;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -5710,6 +5715,7 @@ export const layer = Layer.unwrap(
                   connection.clientAnalyticsProps,
                   serverBrowser,
                   sharedChrome,
+                  linkedChrome,
                   apiAnything,
                   reportProfiles,
                   connection.settingsClient,

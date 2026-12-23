@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
@@ -66,6 +67,13 @@ export class PreviewManager extends Context.Service<
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
+    /** Every thread's sessions. */
+    readonly listAll: Effect.Effect<PreviewListResult>;
+    /**
+     * Makes `current` the whole set of sessions whose tabs a linked environment runs. It is read
+     * as the change commits, so a tab the user closes meanwhile does not come back.
+     */
+    readonly mirror: (current: () => ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>;
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
@@ -75,6 +83,7 @@ interface PreviewSessionState {
   readonly threadId: string;
   readonly tabId: string;
   readonly snapshot: PreviewSessionSnapshot;
+  readonly mirrored?: true;
 }
 
 interface ManagerState {
@@ -457,18 +466,67 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     },
   );
 
-  const list: PreviewManager["Service"]["list"] = Effect.fn("PreviewManager.list")(
-    function* (input) {
-      return yield* SynchronizedRef.get(stateRef).pipe(
-        Effect.map((state): PreviewListResult => ({
-          sessions: sessionsForThread(state, input.threadId)
-            .map((s) => s.snapshot)
-            .toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
+  const mirror: PreviewManager["Service"]["mirror"] = Effect.fn("PreviewManager.mirror")(
+    function* (current) {
+      const updatedAt = yield* currentIsoTimestamp;
+      yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
+        const events: PreviewEvent[] = [];
+        const sessions = new Map(state.sessions);
+        const event = (threadId: string, tabId: string) => ({
+          threadId,
+          tabId,
+          createdAt: updatedAt,
           serverEpoch,
-          revision: state.revision,
-        })),
-      );
+          revision: state.revision + events.length + 1,
+        });
+        const snapshots = new Map(
+          current().map((snapshot) => [
+            compositeKey(snapshot.threadId, snapshot.tabId),
+            // `list` orders tabs by this, and the linked environment has a clock of its own.
+            { ...snapshot, updatedAt },
+          ]),
+        );
+        for (const [key, { mirrored, threadId, tabId }] of state.sessions) {
+          if (!mirrored || snapshots.has(key)) continue;
+          sessions.delete(key);
+          events.push({ ...event(threadId, tabId), type: "closed" });
+        }
+        for (const [key, snapshot] of snapshots) {
+          const { threadId, tabId } = snapshot;
+          const known = sessions.get(key);
+          if (known && Equal.equals({ ...known.snapshot, updatedAt }, snapshot)) continue;
+          sessions.set(key, { threadId, tabId, snapshot, mirrored: true });
+          events.push({
+            ...event(threadId, tabId),
+            type: known ? "navigated" : "opened",
+            snapshot,
+          });
+        }
+        return Effect.forEach(events, (change) => PubSub.publish(eventsPubSub, change), {
+          discard: true,
+        }).pipe(
+          Effect.as([
+            undefined,
+            events.length === 0 ? state : { sessions, revision: state.revision + events.length },
+          ] as const),
+        );
+      });
     },
+  );
+
+  const listOf = (select: (state: ManagerState) => Iterable<PreviewSessionState>) =>
+    SynchronizedRef.get(stateRef).pipe(
+      Effect.map((state): PreviewListResult => ({
+        sessions: Array.from(select(state), (session) => session.snapshot).toSorted((a, b) =>
+          a.updatedAt.localeCompare(b.updatedAt),
+        ),
+        serverEpoch,
+        revision: state.revision,
+      })),
+    );
+
+  const list: PreviewManager["Service"]["list"] = Effect.fn("PreviewManager.list")((input) =>
+    listOf((state) => sessionsForThread(state, input.threadId)),
   );
 
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
@@ -513,6 +571,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     close,
     registerBeforeClose,
     list,
+    listAll: listOf((state) => state.sessions.values()),
+    mirror,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });

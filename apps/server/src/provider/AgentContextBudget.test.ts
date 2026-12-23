@@ -57,6 +57,7 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as LinkedChrome from "../peer/LinkedChrome.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -250,7 +251,12 @@ const layerIdentityAndStores = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(
-  ServerBrowser.layer.pipe(Layer.provide(SharedChrome.layer)),
+  ServerBrowser.layer.pipe(
+    Layer.provide(
+      Layer.mock(LinkedChrome.LinkedChrome)({ isOffered: () => false, tabs: () => [] }),
+    ),
+    Layer.provide(SharedChrome.layer),
+  ),
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,
   Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())),

@@ -116,8 +116,8 @@ const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
       const writeToClient = yield* client.writer;
       const writeToUpstream = yield* upstream.writer;
       return yield* Effect.raceFirst(
-        pumpFrames(upstream, writeToClient),
-        pumpFrames(client, writeToUpstream),
+        pumpFrames(upstream.reader, writeToClient),
+        pumpFrames(client.reader, writeToUpstream),
       );
     }),
   ).pipe(
@@ -127,20 +127,20 @@ const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
   return HttpServerResponse.empty();
 });
 
-const pumpFrames =
+export const pumpFrames =
   /* Frame pumping runs continuously; a span per frame stream adds no diagnostic value. */
-  Effect.fnUntraced(function* (source: Socket.Socket, sink: Socket.Writer) {
-    const { pull } = yield* source.reader;
+  Effect.fnUntraced(function* (source: Socket.Socket["reader"], sink: Socket.Writer) {
+    const { pull } = yield* source;
     while (true) {
       yield* sink.writeAll(yield* pull);
     }
   });
 
-const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
+export const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   request: HttpServerRequest.HttpServerRequest,
   upstreamUrl: string,
+  requestHeaders: Readonly<Record<string, string>>,
   invalidated: Effect.Effect<void>,
-  extraHeaders: Readonly<Record<string, string>> = {},
 ) {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const method = request.method;
@@ -148,10 +148,7 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
     return HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
   const upstreamRequest = HttpClientRequest.make(method)(upstreamUrl).pipe(
-    HttpClientRequest.setHeaders({
-      ...forwardHeaders(request, new URL(upstreamUrl).origin),
-      ...extraHeaders,
-    }),
+    HttpClientRequest.setHeaders(requestHeaders),
     method === "GET" || method === "HEAD"
       ? (self) => self
       : // A bare stream body is sent as octet-stream; serve-sim refuses WebRTC
@@ -267,7 +264,12 @@ const handler = Effect.gen(function* () {
       invalidated.pipe(Effect.as(HttpServerResponse.empty())),
     );
   }
-  return yield* proxyHttp(request, upstreamUrl, invalidated, upstreamHeaders);
+  return yield* proxyHttp(
+    request,
+    upstreamUrl,
+    { ...forwardHeaders(request, new URL(upstreamUrl).origin), ...upstreamHeaders },
+    invalidated,
+  );
 });
 
 export const layer = HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, handler);

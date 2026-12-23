@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   allowsPreviewTunnel,
   type EnvironmentId,
+  MY_CHROME_BROWSER_PROFILE,
   type PreviewRuntime,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
@@ -48,9 +49,11 @@ export function alternatePreviewRuntime(
   primaryEnvironmentId: EnvironmentId | null,
   serverBrowser: boolean,
   desktopLoadsLoopback: boolean,
-  snapshot: Pick<PreviewSessionSnapshot, "runtime"> | null | undefined,
+  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "profileId"> | null | undefined,
 ): PreviewRuntime | null {
   if (!snapshot || !serverBrowser || !isPreviewSupportedInRuntime()) return null;
+  // Its page and sign-ins are in the user's Chrome, and stay there.
+  if (snapshot.profileId === MY_CHROME_BROWSER_PROFILE.id) return null;
   if (environmentId === primaryEnvironmentId) return null;
   if (snapshot.runtime === "server") return desktopLoadsLoopback ? "desktop" : null;
   return "server";

@@ -1,8 +1,10 @@
+import { MY_CHROME_BROWSER_PROFILE } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Preview from "../../../preview/Manager.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { requireThreadMcpCapability } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { unavailable } from "../../threadAccess.ts";
+import { loadCaller, unavailable } from "../../threadAccess.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 
@@ -15,6 +17,9 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
     Effect.gen(function* () {
       const { scope, manager } = yield* access;
       const result = yield* manager.list({ threadId: scope.thread.threadId });
+      if (result.sessions.some(({ profileId }) => profileId === MY_CHROME_BROWSER_PROFILE.id)) {
+        yield* assertNotLinked(yield* loadCaller(), "see My Chrome, which is open in its thread");
+      }
       const start = input.cursor ?? 0;
       const end = start + (input.limit ?? 20);
       return {

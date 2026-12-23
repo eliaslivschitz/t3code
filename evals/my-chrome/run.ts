@@ -33,10 +33,13 @@ const { values } = NodeUtil.parseArgs({
     samples: { type: "string", default: "2" },
     concurrency: { type: "string", default: "3" },
     settings: { type: "string" },
+    linked: { type: "boolean", default: false },
   },
 });
 if (!values.out)
-  throw new Error("Use --out <directory> [--agent <instance>:<model>[:<option>=<value>]].");
+  throw new Error(
+    "Use --out <directory> [--agent <instance>:<model>[:<option>=<value>]] [--linked].",
+  );
 const outDirectory = NodePath.resolve(values.out);
 const agents = values.agent ?? ["claudeAgent:claude-sonnet-5-6", "codex:gpt-6.1-terra"];
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
@@ -80,6 +83,9 @@ const decodeItem = Schema.decodeUnknownSync(
 const decodeSession = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ token: Schema.String })),
 );
+const decodePairing = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
+);
 const makeClient = RpcClient.make(WsRpcGroup);
 type Client = Effect.Success<typeof makeClient>;
 
@@ -87,15 +93,22 @@ const repo = NodePath.resolve(import.meta.dirname, "../..");
 const serverEntry = NodePath.join(repo, "apps/server/src/bin.ts");
 const serverPackage = NodePath.join(repo, "apps/server/package.json");
 // The built-in browser's download stays between runs; everything else starts empty.
-const home = NodePath.join(import.meta.dirname, "../runs/my-chrome-home");
-const stateDir = NodePath.join(home, "userdata");
+const homeOf = (name: string) => {
+  const home = NodePath.join(import.meta.dirname, "../runs", name);
+  NodeFS.rmSync(NodePath.join(home, "userdata"), { recursive: true, force: true });
+  NodeFS.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
+  return home;
+};
+const chromeHome = homeOf("my-chrome-home");
+/** Where the agents run. With --linked it has no Chrome, and reaches the other's over a link. */
+const agentHome = values.linked ? homeOf("my-chrome-linked-home") : chromeHome;
 const project = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fieldnotes-"));
 // A run started by an agent in T3 must not hand the test server that agent's own session.
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !/^(T3|CLAUDE|ANTHROPIC|CODEX)/i.test(name)),
 );
 
-const cli = (args: ReadonlyArray<string>, stdin?: string) =>
+const cli = (home: string, args: ReadonlyArray<string>, stdin?: string) =>
   new Promise<string>((resolve, reject) => {
     const child = NodeChildProcess.spawn(
       process.execPath,
@@ -141,11 +154,11 @@ const hostRules = `--host-resolver-rules=${sites
   .map(({ shop, port }) => `MAP ${new URL(shop.url).host} 127.0.0.1:${port}`)
   .join(",")}`;
 
-NodeFS.rmSync(stateDir, { recursive: true, force: true });
-const profileDir = NodePath.join(stateDir, "shared-chrome", "profile");
+const profileDir = NodePath.join(chromeHome, "userdata", "shared-chrome", "profile");
 NodeFS.mkdirSync(profileDir, { recursive: true });
 NodeFS.mkdirSync(outDirectory, { recursive: true });
-if (values.settings) NodeFS.copyFileSync(values.settings, NodePath.join(stateDir, "settings.json"));
+if (values.settings)
+  NodeFS.copyFileSync(values.settings, NodePath.join(agentHome, "userdata", "settings.json"));
 NodeFS.writeFileSync(
   NodePath.join(project, "README.md"),
   "# Fieldnotes\n\nNotes for small field crews. `node server.js` starts the app.\n",
@@ -160,49 +173,58 @@ const myChrome = NodeChildProcess.spawn(
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
     "--no-default-browser-check",
+    // T3 starts it with this too. Without it, a busy Windows starves the agents' tabs.
+    "--disable-renderer-backgrounding",
     hostRules,
     "about:blank",
   ],
   { stdio: "ignore", windowsHide: true },
 );
-const log = NodeFS.openSync(NodePath.join(outDirectory, "server.log"), "w");
-const server = NodeChildProcess.spawn(
-  process.execPath,
-  [
-    "--import",
-    NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "hosts.mjs")).href,
-    serverEntry,
-    "serve",
-    "--base-dir",
-    home,
-    "--host",
-    "127.0.0.1",
-    "--no-browser",
-  ],
-  {
-    cwd: project,
-    env: {
-      ...env,
-      EVAL_SERVER_PACKAGE: serverPackage,
-      EVAL_HOST_RULES: hostRules,
-      // These two default to the user's own takes, whatever the server's --base-dir is.
-      T3_CAMERA_EDIT_HOME: NodePath.join(home, "camera-edit"),
-      T3_CAMERA_MEDIA_DIR: NodePath.join(home, "camera"),
-      HTTP_PROXY: proxy.url,
-      HTTPS_PROXY: proxy.url,
-      NO_PROXY: "localhost,127.0.0.1,::1",
+const startServer = (home: string, log: string, extraEnv: Record<string, string> = {}) => {
+  const output = NodeFS.openSync(NodePath.join(outDirectory, log), "w");
+  return NodeChildProcess.spawn(
+    process.execPath,
+    [
+      "--import",
+      NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "hosts.mjs")).href,
+      serverEntry,
+      "serve",
+      "--base-dir",
+      home,
+      "--host",
+      "127.0.0.1",
+      "--no-browser",
+    ],
+    {
+      cwd: project,
+      env: {
+        ...env,
+        EVAL_SERVER_PACKAGE: serverPackage,
+        EVAL_HOST_RULES: hostRules,
+        // These two default to the user's own takes, whatever the server's --base-dir is.
+        T3_CAMERA_EDIT_HOME: NodePath.join(home, "camera-edit"),
+        T3_CAMERA_MEDIA_DIR: NodePath.join(home, "camera"),
+        HTTP_PROXY: proxy.url,
+        HTTPS_PROXY: proxy.url,
+        NO_PROXY: "localhost,127.0.0.1,::1",
+        ...extraEnv,
+      },
+      stdio: ["ignore", output, output],
+      windowsHide: true,
     },
-    stdio: ["ignore", log, log],
-    windowsHide: true,
-  },
-);
-// Ends the agents and browsers these two started too; Windows leaves them behind otherwise.
+  );
+};
+const servers = [
+  startServer(chromeHome, "server.log"),
+  ...(values.linked ? [startServer(agentHome, "linked.log", { EVAL_HIDE_CHROME: "1" })] : []),
+];
+// Ends the agents and browsers these started too; Windows leaves them behind otherwise.
 let stopped = false;
 const stop = () => {
   // A second taskkill could hit a process that got the same number since.
   if (stopped) return;
   stopped = true;
-  for (const child of [server, myChrome])
+  for (const child of [...servers, myChrome])
     if (child.exitCode === null && child.pid !== undefined)
       NodeChildProcess.spawnSync("taskkill", ["/PID", `${child.pid}`, "/T", "/F"], {
         windowsHide: true,
@@ -241,10 +263,16 @@ const signIn = async () => {
   await browser.close();
 };
 
-/** Calls the test server the way a T3 client does. */
-const connect = async (origin: string) => {
-  const { token } = decodeSession(await cli(["auth", "session", "issue", "--json"]));
-  return async <A, E>(use: (client: Client) => Effect.Effect<A, E>) => {
+/** Calls a test server the way a T3 client does. */
+const connect = async (home: string) => {
+  const { origin } = await until("The T3 server", 600, async () =>
+    JSON.parse(NodeFS.readFileSync(NodePath.join(home, "userdata", "server-runtime.json"), "utf8")),
+  );
+  await until("The T3 server", 60, async () =>
+    (await fetch(`${origin}/.well-known/t3/environment`)).ok ? true : undefined,
+  );
+  const { token } = decodeSession(await cli(home, ["auth", "session", "issue", "--json"]));
+  const rpc = async <A, E>(use: (client: Client) => Effect.Effect<A, E>) => {
     const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
@@ -262,14 +290,16 @@ const connect = async (origin: string) => {
       makeClient.pipe(Effect.flatMap(use), Effect.scoped, Effect.provide(layer)),
     );
   };
+  return { origin: origin as string, rpc };
 };
 
-let rpc: Awaited<ReturnType<typeof connect>>;
+let agentServer: Awaited<ReturnType<typeof connect>>;
 
 const readCalls = (threadId: string) => {
-  const database = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "statev2.sqlite"), {
-    readOnly: true,
-  });
+  const database = new NodeSqlite.DatabaseSync(
+    NodePath.join(agentHome, "userdata", "statev2.sqlite"),
+    { readOnly: true },
+  );
   try {
     return database
       .prepare(
@@ -303,6 +333,7 @@ const runSample = async (index: number): Promise<Row> => {
     visits.length = 0;
     const run = decodeRun(
       await cli(
+        agentHome,
         threadId === undefined
           ? [
               "thread",
@@ -332,11 +363,11 @@ const runSample = async (index: number): Promise<Row> => {
   let openMyChromeTabs = 0;
   if (threadId !== undefined) {
     const input = { threadId: ThreadId.make(threadId) };
-    const { sessions } = await rpc((client) => client["preview.list"](input));
+    const { sessions } = await agentServer.rpc((client) => client["preview.list"](input));
     openMyChromeTabs = sessions.filter(
       ({ profileId }) => profileId === MY_CHROME_BROWSER_PROFILE.id,
     ).length;
-    await rpc((client) => client["preview.close"](input));
+    await agentServer.rpc((client) => client["preview.close"](input));
   }
   const seen = [...visits];
   return {
@@ -395,19 +426,24 @@ const count = (own: ReadonlyArray<Row>) => {
 };
 
 try {
-  const { origin } = await until("The T3 server", 600, async () =>
-    JSON.parse(NodeFS.readFileSync(NodePath.join(stateDir, "server-runtime.json"), "utf8")),
-  );
-  await until("The T3 server", 60, async () =>
-    (await fetch(`${origin}/.well-known/t3/environment`)).ok ? true : undefined,
-  );
-  rpc = await connect(origin);
+  const chromeServer = await connect(chromeHome);
+  agentServer = values.linked ? await connect(agentHome) : chromeServer;
   await signIn();
-  await cli(["project", "add", project, "--title", "Fieldnotes"]);
+  if (values.linked) {
+    const pairing = decodePairing(await cli(chromeHome, ["auth", "pairing", "create", "--json"]));
+    await agentServer.rpc((client) =>
+      client["peerLinks.link"]({
+        url: chromeServer.origin,
+        pairingCode: pairing.credential,
+        access: "full-access",
+      }),
+    );
+  }
+  await cli(agentHome, ["project", "add", project, "--title", "Fieldnotes"]);
   await runAll((entry) => entry.myChrome !== "disconnected");
   // The connection belongs to the whole server, so these run last.
   if (selected.some((entry) => entry.myChrome === "disconnected")) {
-    await rpc((client) => client["sharedChrome.disconnect"]({}));
+    await chromeServer.rpc((client) => client["sharedChrome.disconnect"]({}));
     await runAll((entry) => entry.myChrome === "disconnected");
   }
   const lines = [

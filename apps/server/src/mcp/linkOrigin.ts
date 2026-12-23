@@ -34,7 +34,7 @@ export const fencingLinkOrigin = (caller: Pick<Caller, "scope" | "caller">) => {
   return origin !== undefined && linkOriginIsFenced(origin) ? origin : undefined;
 };
 
-const outsideLinkMessage = (origin: OrchestrationV2LinkOrigin, message: string) =>
+export const outsideLinkMessage = (origin: OrchestrationV2LinkOrigin, message: string) =>
   `This work was started from ${origin.label} through a linked environment, so ${message} A link paired with full access is not limited this way.`;
 
 const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>

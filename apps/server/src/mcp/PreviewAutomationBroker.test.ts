@@ -579,7 +579,9 @@ it.effect(
       yield* Queue.take(delivered);
 
       yield* TestClock.adjust("16 seconds");
-      expect((yield* Fiber.join(stalled))._tag).toBe("PreviewAutomationTimeoutError");
+      const timedOut = yield* Fiber.join(stalled);
+      expect(timedOut._tag).toBe("PreviewAutomationTimeoutError");
+      expect(timedOut.message).toContain("Look at the page before you repeat it.");
 
       yield* broker.respond({
         clientId,

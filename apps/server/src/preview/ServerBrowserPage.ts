@@ -12,6 +12,7 @@ import {
   type PreviewAutomationHoverInput,
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationPressInput,
+  type PreviewAutomationRequest,
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
@@ -44,6 +45,17 @@ const SCREENSHOT_TIMEOUT_MS = 3_000;
 const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
+/** Files T3 copies for agents. It does not list a larger download. */
+export const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
+/** A tab lists its last ones, and T3 keeps no more copies. */
+export const DOWNLOAD_LIMIT = 20;
+/** Their result is a status, which lists every tab and profile. */
+export const STATUS_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
+  "status",
+  "open",
+  "navigate",
+  "dialog",
+]);
 
 export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowserOperationError>()(
   "ServerBrowserOperationError",
@@ -1435,10 +1447,14 @@ export const drag = async (
   if (failure) throw failure.error;
 };
 
-export const setInputFiles = async (page: Page, input: PreviewAutomationUploadInput) => {
+export const setInputFiles = async (
+  page: Page,
+  input: PreviewAutomationUploadInput,
+  files: Parameters<Locator["setInputFiles"]>[0],
+) => {
   const locator = targetLocator(page, input);
   if (locator === null) return false;
-  await locator.setInputFiles([...input.paths], { timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  await locator.setInputFiles(files, { timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS });
   return true;
 };
 

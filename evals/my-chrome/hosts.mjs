@@ -1,7 +1,16 @@
-// Preloaded into the eval's T3 server: its built-in browser finds the made-up shops on this machine.
+// Preloaded into the eval's T3 servers: their built-in browser finds the made-up shops on this machine.
 import * as NodeModule from "node:module";
 
-const { chromium } = NodeModule.createRequire(process.env.EVAL_SERVER_PACKAGE)("playwright-core");
+const require = NodeModule.createRequire(process.env.EVAL_SERVER_PACKAGE);
+
+if (process.env.EVAL_HIDE_CHROME) {
+  const fs = require("node:fs");
+  const { existsSync } = fs;
+  fs.existsSync = (path) => !`${path}`.endsWith("chrome.exe") && existsSync(path);
+  NodeModule.syncBuiltinESMExports();
+}
+
+const { chromium } = require("playwright-core");
 for (const method of ["launch", "launchPersistentContext"]) {
   const original = chromium[method].bind(chromium);
   chromium[method] = (...args) => {

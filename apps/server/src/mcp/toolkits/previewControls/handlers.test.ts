@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MY_CHROME_BROWSER_PROFILE,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -20,6 +25,7 @@ it.effect("list and close require the preview capability before closing a tab", 
     const threadId = ThreadId.make("preview-controls-thread");
     const makeScope = (
       capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+      client?: McpInvocationContext.McpClientCaller,
     ): McpInvocationContext.McpInvocationScope => ({
       environmentId: EnvironmentId.make("preview-controls-environment"),
       requestNamespace: "preview-controls-provider-session",
@@ -28,7 +34,7 @@ it.effect("list and close require the preview capability before closing a tab", 
         providerSessionId: "preview-controls-provider-session",
         providerInstanceId: ProviderInstanceId.make("codex"),
       },
-      client: undefined,
+      client,
       capabilities: new Set(capabilities),
       issuedAt: 0,
     });
@@ -61,12 +67,16 @@ it.effect("list and close require the preview capability before closing a tab", 
       name: Name,
       params: Parameters<typeof toolkit.handle<Name>>[1],
       capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+      client?: McpInvocationContext.McpClientCaller,
     ) =>
       toolkit.handle(name, params).pipe(
         Stream.unwrap,
         Stream.runCollect,
         Effect.map((parts) => parts.at(-1)?.result),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope(capabilities)),
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          makeScope(capabilities, client),
+        ),
         Effect.provide(layerBase),
       );
 
@@ -88,5 +98,12 @@ it.effect("list and close require the preview capability before closing a tab", 
     });
     expect(yield* call("t3_preview_close", { tabId: tab.tabId }, ["preview"])).toEqual({});
     expect((yield* manager.list({ threadId })).sessions).toEqual([]);
+
+    // The user's own tab, in a thread that a link below full access started.
+    yield* manager.open({ threadId, runtime: "server", profileId: MY_CHROME_BROWSER_PROFILE.id });
+    const laptop = { sessionId: "laptop", label: "Laptop", access: "auto" as const, linked: true };
+    expect(yield* call("t3_preview_list", {}, ["preview"], laptop)).toMatchObject({
+      code: "capability_denied",
+    });
   }),
 );

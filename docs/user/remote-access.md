@@ -103,8 +103,18 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
-- **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started, skip project setup scripts, and cannot use [My Chrome](./browser.md#my-chrome-windows).
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+
+### Use My Chrome from a linked machine
+
+Agents on a linked machine can use [My Chrome](./browser.md#my-chrome-windows) on your Windows computer. Update both machines, then link the other machine to that computer with Full access. There is nothing else to set up.
+
+- The window and your sign-ins stay on your computer. Tabs an agent opens show in its thread, where you can watch and control them from desktop, web, and mobile.
+- Files those tabs download go to your computer's download folder, and the agent gets a copy. It can upload up to 50 MB at a time, and cannot record these tabs.
+- Pages on the agent's own `localhost` open in its built-in browser instead.
+- When the computer is off or you chose **Disconnect** there, agents say so and use no other browser.
+- Unlinking, or revoking the link in **Settings → Sharing & access**, stops it. Open tabs stay in Chrome, also when T3 Code restarts on the other machine.
 
 ### Transcribe on a linked machine
 

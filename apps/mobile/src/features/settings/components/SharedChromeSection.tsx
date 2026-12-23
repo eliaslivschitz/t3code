@@ -22,6 +22,7 @@ import { SettingsSection } from "./SettingsSection";
 
 function statusText(gt: ReturnType<typeof useGT>, status: SharedChromeStatus | null): string {
   if (!status) return gt`Checking…`;
+  if (status.linkedEnvironment) return gt`Linked`;
   switch (status.state) {
     case "connected":
       return gt`Connected`;
@@ -38,11 +39,13 @@ function statusDescription(
   gt: ReturnType<typeof useGT>,
   status: SharedChromeStatus | null,
 ): string {
+  if (status?.linkedEnvironment)
+    return gt`Agents here use My Chrome on ${{ name: status.linkedEnvironment }}. Open it and sign in on that computer.`;
   if (status?.state === "error")
     return gt`Could not connect. Close the My Chrome window on the computer, then open it again.`;
   if (status?.manuallyDisconnected)
     return gt`Agents cannot use this window until you open it again. Your tabs stay open.`;
-  return gt`A separate Chrome window on this computer for sites that need your accounts. Agents use it only when a page needs your sign-ins.`;
+  return gt`A separate Chrome window on this computer for sites that need your accounts. Agents use it only when a page needs your sign-ins, also from environments linked to this one with full access.`;
 }
 
 export function SharedChromeSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
@@ -57,8 +60,8 @@ export function SharedChromeSection({ environmentId }: { readonly environmentId:
     previewEnvironment.sharedChromeStatus({ environmentId, input: {} }),
   );
   const status = query.data;
-  // Only Windows hosts with Chrome have this window.
-  if (status && !status.chromeAvailable) return null;
+  // Only Windows hosts with Chrome have this window. Agents on others can use it over a link.
+  if (status && !status.chromeAvailable && !status.linkedEnvironment) return null;
   const connected = status?.state === "connected";
 
   const toggle = async () => {
@@ -85,13 +88,15 @@ export function SharedChromeSection({ environmentId }: { readonly environmentId:
             {statusDescription(gt, status)}
           </AppText>
         </View>
-        <Button
-          size="compact"
-          tone={connected ? "danger" : "secondary"}
-          label={connected ? gt`Disconnect` : gt`Open`}
-          disabled={!canOperate || busy || status === null}
-          onPress={() => void toggle()}
-        />
+        {!status?.linkedEnvironment && (
+          <Button
+            size="compact"
+            tone={connected ? "danger" : "secondary"}
+            label={connected ? gt`Disconnect` : gt`Open`}
+            disabled={!canOperate || busy || status === null}
+            onPress={() => void toggle()}
+          />
+        )}
       </View>
     </SettingsSection>
   );

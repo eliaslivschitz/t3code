@@ -143,6 +143,11 @@ The optional personal release worker acts under explicit host configuration. Eac
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
+- **Peer-link My Chrome.** The user's signed-in browser is shared with full-access links only, for
+  the same reason. Work a lower link started here cannot open it either, nor read a tab of it that
+  the user opens in its thread, nor reach one over this environment's own links. A link names its own
+  session and server process on each call, and reaches only the tabs opened under both. Turning off
+  agent browser access on the sharing side stops it too.
 - **Android background update mailbox credentials are not sessions.**
   [`AndroidUpdateMailbox`](../../apps/server/src/mcp/AndroidUpdateMailbox.ts) enrolls a T3Code+
   device only from an existing DPoP-authenticated session (`orchestration:operate`), binding a

@@ -5,15 +5,20 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   PreviewStreamHostSetup,
+  SharedChromeError,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import {
+  HttpClient,
   HttpPlatform,
   HttpRouter,
   HttpServerRequest,
@@ -24,7 +29,9 @@ import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as DeviceHubProxy from "../device/DeviceHubProxy.ts";
 import { assetResponseHeaders } from "../http.ts";
+import * as LinkedChrome from "../peer/LinkedChrome.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
@@ -33,6 +40,13 @@ import { requestUrl } from "../requestUrl.ts";
 
 const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
+/** The codes viewers stop on. They connect again on any other. */
+const FINAL_CODES: ReadonlyArray<number> = [
+  TAB_GONE_CODE,
+  PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+];
+const RECONNECT = new Socket.CloseEvent(1012, "reconnect");
 
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -83,37 +97,21 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
   }
 };
 
+/** Streams a tab to a viewer whose access the caller has checked, and keeps checking. */
 // Request middleware owns tracing, including long-lived WebSocket sessions.
-const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
+export const serveViewer = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  params: URLSearchParams,
+  canOperate: boolean,
+) {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const url = requestUrl(request);
-  if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
-  if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/download`) {
-    return yield* serveDownload(browser, url.value.searchParams);
-  }
-  if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`) {
-    return request.method === "POST"
-      ? yield* receiveUpload(browser, url.value.searchParams)
-      : HttpServerResponse.text("Method Not Allowed", { status: 405 });
-  }
-  if (
-    url.value.pathname !== `${PREVIEW_STREAM_ROUTE_PREFIX}/ws` ||
-    request.headers.upgrade?.toLowerCase() !== "websocket"
-  ) {
-    return HttpServerResponse.text("Not Found", { status: 404 });
-  }
-  const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
-  const params = url.value.searchParams;
-  const canOperate =
-    session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
-  if (threadId.length === 0 || tabId.length === 0) {
+  if (threadId.length === 0 || tabId.length === 0 || !isUpgrade(request)) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
-  const sessions = yield* SessionStore.SessionStore;
-  const stream = Effect.scoped(
+  return yield* Effect.scoped(
     Effect.gen(function* () {
       const attached = yield* browser
         .attachViewer({
@@ -132,9 +130,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ServerBrowserLaunchError: (error) => {
               const setup = hostSetup(error.cause);
               if (setup !== undefined) return Effect.succeed({ _tag: "hostSetup" as const, setup });
-              return isBrowserUnavailable(error.cause)
-                ? Effect.succeed({ _tag: "unavailable" as const, message: error.cause.message })
-                : Effect.fail(error);
+              const message = unavailableMessage(error.cause);
+              return message === undefined
+                ? Effect.fail(error)
+                : Effect.succeed({ _tag: "unavailable" as const, message });
             },
           }),
         );
@@ -161,15 +160,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       if (attached._tag === "unavailable") {
-        yield* writer.write(encodeJson({ type: "unavailable", message: attached.message }));
-        yield* writer.write(
-          new Socket.CloseEvent(
-            PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
-            Buffer.byteLength(attached.message) <= 123
-              ? attached.message
-              : "T3's headless browser is not available.",
-          ),
-        );
+        yield* closeUnavailable(writer, attached.message);
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
@@ -250,9 +241,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "gone":
               return gone.pipe(Effect.andThen(Effect.interrupt));
             case "reconnect":
-              return writer
-                .write(new Socket.CloseEvent(1012, "reconnect"))
-                .pipe(Effect.andThen(Effect.interrupt));
+              return writer.write(RECONNECT).pipe(Effect.andThen(Effect.interrupt));
           }
         }),
       );
@@ -308,17 +297,25 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
   );
-  return yield* Effect.raceFirst(
-    stream,
-    sessions.awaitInvalidation(session.sessionId).pipe(
-      Effect.as(HttpServerResponse.empty()),
-      Effect.catchTags({
-        SessionCredentialVerificationError: (error) =>
-          failEnvironmentInternal("internal_error", error),
-      }),
-    ),
-  );
 });
+
+const isUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
+  request.headers.upgrade?.toLowerCase() === "websocket";
+
+/** Viewers stop on this, and offer to try again. */
+const closeUnavailable = (writer: Socket.Writer, message: string) =>
+  writer
+    .write(encodeJson({ type: "unavailable", message }))
+    .pipe(
+      Effect.andThen(
+        writer.write(
+          new Socket.CloseEvent(
+            PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+            Buffer.byteLength(message) <= 123 ? message : "The browser is not available.",
+          ),
+        ),
+      ),
+    );
 
 const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
   isSandboxError(cause)
@@ -335,6 +332,14 @@ const isBrowserUnavailable = Schema.is(
     PreviewBrowser.PreviewBrowserUnsupportedError,
   ]),
 );
+const isSharedChromeError = Schema.is(SharedChromeError);
+/** Why no browser can show the tab, as the user who looks at it reads it. */
+const unavailableMessage = (cause: unknown) => {
+  if (isBrowserUnavailable(cause)) return cause.message;
+  return isSharedChromeError(cause)
+    ? "My Chrome is not connected. Open it in Settings → Browser on the computer it runs on."
+    : undefined;
+};
 const encodeHostSetup = Schema.encodeSync(Schema.fromJsonString(PreviewStreamHostSetup));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 // ws throws on a close reason over 123 bytes; the full command goes ahead as a message.
@@ -346,11 +351,10 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
 };
 
 // The request span already covers this download route.
-const serveDownload = Effect.fnUntraced(function* (
+export const serveDownload = Effect.fnUntraced(function* (
   browser: ServerBrowser.ServerBrowser["Service"],
   params: URLSearchParams,
 ) {
-  yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const download = yield* browser.openDownload({
     threadId: params.get("threadId") ?? "",
     tabId: params.get("tabId") ?? "",
@@ -373,9 +377,8 @@ const UPLOAD_MAX_FILE_BYTES = 100 * 1024 * 1024;
 const UPLOAD_MAX_FILES = 20;
 
 // The request span already covers this upload route.
-const receiveUpload = Effect.fnUntraced(
+export const receiveUpload = Effect.fnUntraced(
   function* (browser: ServerBrowser.ServerBrowser["Service"], params: URLSearchParams) {
-    yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const request = yield* HttpServerRequest.HttpServerRequest;
     const fs = yield* FileSystem.FileSystem;
     const parts = yield* request.multipart.pipe(
@@ -415,13 +418,153 @@ const receiveUpload = Effect.fnUntraced(
   (effect, _browser, _params) => effect.pipe(Effect.scoped),
 );
 
+/** The client's ticket admits it here, not to the linked environment. */
+const withoutTicket = (params: URLSearchParams) => {
+  const passed = new URLSearchParams(params);
+  passed.delete("wsTicket");
+  return passed;
+};
+
+/** The environment that runs the tab talks to the viewer; this one only passes messages on. */
+// Request middleware owns tracing, including long-lived WebSocket sessions.
+const relayViewer = Effect.fnUntraced(
+  function* (
+    linkedChrome: LinkedChrome.LinkedChrome["Service"],
+    params: URLSearchParams,
+    canOperate: boolean,
+  ) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+    delete incoming.headers["sec-websocket-extensions"];
+    const client = yield* request.upgrade;
+    const reader = yield* client.reader;
+    const writer = yield* client.writer;
+    const connected = yield* Effect.result(linkedChrome.connect);
+    if (Result.isFailure(connected)) {
+      yield* closeUnavailable(writer, connected.failure.message);
+      return HttpServerResponse.empty();
+    }
+    const { address, headers, ended } = connected.success;
+    const passed = withoutTicket(params);
+    if (!canOperate) passed.set("interactive", "false");
+    const upstream = yield* Socket.makeWebSocket(address("ws", passed).replace(/^http/, "ws"), {
+      openTimeout: "10 seconds",
+      headers,
+    }).pipe(Effect.provide(DeviceHubProxy.upstreamWebSocketConstructor));
+    const upstreamWriter = yield* upstream.writer;
+    const close = yield* Effect.raceAllFirst([
+      DeviceHubProxy.pumpFrames(upstream.reader, writer),
+      DeviceHubProxy.pumpFrames(Effect.succeed(reader), upstreamWriter),
+      Deferred.await(ended).pipe(Effect.as(RECONNECT)),
+    ]).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => incoming.socket.destroy())),
+      Effect.catchTags({
+        SocketError: ({ reason }) =>
+          Effect.succeed(
+            reason._tag === "SocketCloseError" && FINAL_CODES.includes(reason.code)
+              ? new Socket.CloseEvent(reason.code, reason.closeReason)
+              : RECONNECT,
+          ),
+      }),
+    );
+    yield* writer.write(close);
+    return HttpServerResponse.empty();
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => HttpServerResponse.empty()),
+);
+
+const noAnswer = HttpServerResponse.text("The computer My Chrome runs on did not answer.", {
+  status: 502,
+});
+
+const relayFile = Effect.fnUntraced(
+  function* (
+    linkedChrome: LinkedChrome.LinkedChrome["Service"],
+    route: "download" | "upload",
+    params: URLSearchParams,
+  ) {
+    const { address, headers, ended } = yield* linkedChrome.connect;
+    const lost = Deferred.await(ended);
+    return yield* DeviceHubProxy.proxyHttp(
+      yield* HttpServerRequest.HttpServerRequest,
+      address(route, withoutTicket(params)),
+      // A compressed body would not match the length it is sent with.
+      { ...headers, "accept-encoding": "identity" },
+      // Breaks the answer off, so that half a file does not pass for a whole one.
+      Effect.andThen(lost, Effect.interrupt),
+    ).pipe(Effect.raceFirst(Effect.as(lost, noAnswer)));
+  },
+  Effect.catchTags({
+    ServerBrowserOperationError: ({ message }) =>
+      Effect.succeed(HttpServerResponse.text(message, { status: 503 })),
+    HttpClientError: () => Effect.succeed(noAnswer),
+  }),
+);
+
+const makeHandler = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  linkedChrome: LinkedChrome.LinkedChrome["Service"],
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
+  const { pathname, searchParams: params } = url.value;
+  const isLinked = linkedChrome
+    .tabs(params.get("threadId") ?? "")
+    .some((tab) => tab.tabId === params.get("tabId"));
+  if (pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/download`) {
+    yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+    return yield* isLinked
+      ? relayFile(linkedChrome, "download", params)
+      : serveDownload(browser, params);
+  }
+  if (pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`) {
+    if (request.method !== "POST") {
+      return HttpServerResponse.text("Method Not Allowed", { status: 405 });
+    }
+    yield* authenticateMediaRequest(AuthPreviewOperateScope);
+    return yield* isLinked
+      ? relayFile(linkedChrome, "upload", params)
+      : receiveUpload(browser, params);
+  }
+  if (pathname !== `${PREVIEW_STREAM_ROUTE_PREFIX}/ws` || !isUpgrade(request)) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+  const canOperate =
+    session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const sessions = yield* SessionStore.SessionStore;
+  return yield* Effect.raceFirst(
+    isLinked
+      ? relayViewer(linkedChrome, params, canOperate)
+      : serveViewer(browser, params, canOperate),
+    sessions.awaitInvalidation(session.sessionId).pipe(
+      Effect.as(HttpServerResponse.empty()),
+      Effect.catchTags({
+        SessionCredentialVerificationError: (error) =>
+          failEnvironmentInternal("internal_error", error),
+      }),
+    ),
+  );
+});
+
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const browser = yield* ServerBrowser.ServerBrowser;
-    const platform = yield* Effect.context<
-      HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
-    >();
-    const handler = makeHandler(browser).pipe(Effect.provideContext(platform));
+    const linkedChrome = yield* LinkedChrome.LinkedChrome;
+    const platform = Context.pick(
+      HttpClient.HttpClient,
+      HttpPlatform.HttpPlatform,
+      FileSystem.FileSystem,
+      Path.Path,
+    )(
+      // All of it would replace the request's own scope with the server's.
+      yield* Effect.context<
+        HttpClient.HttpClient | HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
+      >(),
+    );
+    const handler = makeHandler(browser, linkedChrome).pipe(Effect.provideContext(platform));
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);
   }),

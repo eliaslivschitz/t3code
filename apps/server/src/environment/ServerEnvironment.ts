@@ -28,6 +28,7 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { findGortexExecutable } from "../mcp/gortex.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { findMyChromeExecutable } from "../preview/SharedChrome.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -328,6 +329,9 @@ export const make = Effect.gen(function* () {
       mcpModeLimitHeader: true,
       linkFence: true,
       linkThreadStream: true,
+      ...(findMyChromeExecutable(hostPlatform, yield* HostProcess.Environment) === null
+        ? {}
+        : { linkMyChrome: true }),
       linkClientPairing: true,
       linkPairingForLink: true,
       threadImport: true,

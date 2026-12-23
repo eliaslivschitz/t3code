@@ -33,6 +33,7 @@ import {
   type PreviewAutomationPressInput,
   type PreviewAutomationRequest,
   type PreviewAutomationResizeInput,
+  type PreviewAutomationResponse,
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
@@ -42,8 +43,10 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
   PreviewClearProfileError,
+  type PreviewError,
   type PreviewEvent,
   type PreviewNavStatus,
+  type PreviewOpenInput,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
   ThreadId,
@@ -55,6 +58,7 @@ import {
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -85,6 +89,7 @@ import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as LinkedChrome from "../peer/LinkedChrome.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -324,6 +329,12 @@ export interface ServerBrowserViewer {
 
 export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
 
+export interface UploadedFile {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly buffer: Buffer;
+}
+
 export class ServerBrowser extends Context.Service<
   ServerBrowser,
   {
@@ -345,17 +356,20 @@ export class ServerBrowser extends Context.Service<
       readonly threadId: string;
       readonly tabId: string;
       readonly chooserId: string;
-      readonly files: ReadonlyArray<{
-        readonly name: string;
-        readonly mimeType: string;
-        readonly buffer: Buffer;
-      }>;
+      readonly files: ReadonlyArray<UploadedFile>;
     }) => Effect.Effect<boolean>;
     readonly openDownload: (input: {
       readonly threadId: string;
       readonly tabId: string;
+      /** Its id, or its path as `preview_status` lists it. */
       readonly downloadId: string;
     }) => Effect.Effect<Option.Option<{ readonly path: string; readonly fileName: string }>>;
+    /** Opens a tab for the user, in the browser its profile belongs to. */
+    readonly open: (input: PreviewOpenInput) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
+    /** Runs an agent's operation. An `upload` may bring `files` that are not on this machine. */
+    readonly operate: (
+      request: PreviewAutomationRequest & { readonly files?: ReadonlyArray<UploadedFile> },
+    ) => Effect.Effect<Pick<PreviewAutomationResponse, "ok" | "result" | "error">>;
 
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
@@ -540,12 +554,14 @@ interface ServerDownload {
   readonly completedAt: string;
 }
 
-/** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
-const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
-  "status",
-  "snapshot",
-  "waitFor",
-]);
+/** `preview_open` opens a blank tab for a `target`, and passes it along to say where that belongs. */
+type OpenInput = PreviewAutomationOpenInput & Pick<PreviewAutomationNavigateInput, "target">;
+
+const keepsProfile = () =>
+  new ServerBrowserPage.ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: "A tab keeps its browser profile. Omit tabId to open the page in another one.",
+  });
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
@@ -557,10 +573,8 @@ const UNWATCHED_PAINT_MS = 2 * 60 * 1000;
 const DRAWING_IDLE_MS = 2 * 60 * 1000;
 const PICK_REPEAT_MS = 500;
 
-const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
-const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -637,6 +651,7 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const sharedChrome = yield* SharedChrome.SharedChrome;
+  const linkedChrome = yield* LinkedChrome.LinkedChrome;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1790,7 +1805,7 @@ const make = Effect.gen(function* () {
       // saveAs copies with the process umask; a download should stay readable by its owner only.
       await NodeFSP.chmod(path, 0o600);
       const { size } = await NodeFSP.stat(path);
-      if (tab.closing || size > DOWNLOAD_MAX_BYTES) {
+      if (tab.closing || size > ServerBrowserPage.DOWNLOAD_MAX_BYTES) {
         await NodeFSP.rm(path, { force: true });
         return;
       }
@@ -1803,7 +1818,10 @@ const make = Effect.gen(function* () {
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
-      for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
+      for (const evicted of tab.downloads.splice(
+        0,
+        tab.downloads.length - ServerBrowserPage.DOWNLOAD_LIMIT,
+      )) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(constVoid);
       }
       offered = { id, fileName: saved.fileName };
@@ -1868,7 +1886,7 @@ const make = Effect.gen(function* () {
       : undefined;
     if (saved) {
       tab.downloads.push(saved);
-      tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT);
+      tab.downloads.splice(0, tab.downloads.length - ServerBrowserPage.DOWNLOAD_LIMIT);
     }
     if (navigation) settleAbortedNavigation(tab, navigation.generation, download.url, saved);
     const shownInTab = navigation !== null && tab.page.url() === "about:blank";
@@ -1955,14 +1973,19 @@ const make = Effect.gen(function* () {
     if (tab.fileChooser === open) closeFileChooser(tab);
     return true;
   };
-  const uploadFiles = async (tab: ServerTab, input: PreviewAutomationUploadInput) => {
-    const relative = input.paths.find((path) => !NodePath.isAbsolute(path));
+  const uploadFiles = async (
+    tab: ServerTab,
+    input: PreviewAutomationUploadInput,
+    sent: ReadonlyArray<UploadedFile> | undefined,
+  ) => {
+    const relative = sent ? undefined : input.paths.find((path) => !NodePath.isAbsolute(path));
     if (relative !== undefined)
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message: `Upload paths must be absolute: ${relative}`,
       });
-    if (await ServerBrowserPage.setInputFiles(tab.page, input)) return undefined;
+    const files = sent ? [...sent] : [...input.paths];
+    if (await ServerBrowserPage.setInputFiles(tab.page, input, files)) return undefined;
     const open = tab.fileChooser;
     if (!open)
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -1970,13 +1993,13 @@ const make = Effect.gen(function* () {
         message:
           "No file picker is open. Click the page's upload control first, or pass the file input's locator.",
       });
-    if (input.paths.length > 1 && !open.chooser.isMultiple())
+    if (files.length > 1 && !open.chooser.isMultiple())
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message: "This file picker accepts one file.",
       });
-    if (input.paths.length > 0)
-      await open.chooser.setFiles([...input.paths], {
+    if (files.length > 0)
+      await open.chooser.setFiles(files, {
         timeout: input.timeoutMs ?? NAVIGATION_TIMEOUT_MS,
       });
     if (tab.fileChooser === open) closeFileChooser(tab);
@@ -1990,7 +2013,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       const download = tabs
         .get(tabKey(input.threadId, input.tabId))
-        ?.downloads.find((candidate) => candidate.id === input.downloadId);
+        ?.downloads.find((candidate) => [candidate.id, candidate.path].includes(input.downloadId));
       return download === undefined
         ? Option.none()
         : Option.some({ path: download.path, fileName: download.fileName });
@@ -2102,6 +2125,11 @@ const make = Effect.gen(function* () {
 
   const ensureTab = (snapshot: PreviewSessionSnapshot): Promise<ServerTab> => {
     const key = tabKey(snapshot.threadId, snapshot.tabId);
+    // Its page is in the My Chrome of a linked environment.
+    if (snapshot.profileId === MY_CHROME_BROWSER_PROFILE.id && !sharedChrome.isAvailable())
+      return Promise.reject(
+        new ServerBrowserTabNotFoundError({ threadId: snapshot.threadId, tabId: snapshot.tabId }),
+      );
     const pending = pendingTabs.get(key);
     if (pending?.promise) return pending.promise;
     const existing = tabs.get(key);
@@ -2443,7 +2471,7 @@ const make = Effect.gen(function* () {
 
   const openableProfiles = () => [
     ...(reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES),
-    ...(sharedChrome.isAvailable() ? [MY_CHROME_BROWSER_PROFILE] : []),
+    ...(sharedChrome.isAvailable() || linkedChrome.isOffered() ? [MY_CHROME_BROWSER_PROFILE] : []),
   ];
 
   const profileStatus = () => {
@@ -2462,15 +2490,19 @@ const make = Effect.gen(function* () {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
     const profiles = openableProfiles();
     const wanted = requested.toLowerCase();
-    const match =
-      findBrowserProfile(profiles, requested) ??
-      profiles.find((profile) => profile.name.toLowerCase() === wanted);
+    // A user's own profile may have the same name, without the sign-ins.
+    const match = SharedChrome.namesMyChrome(requested)
+      ? findBrowserProfile(profiles, MY_CHROME_BROWSER_PROFILE.id)
+      : (findBrowserProfile(profiles, requested) ??
+        profiles.find((profile) => profile.name.toLowerCase() === wanted));
     if (match) return match.id;
     throw new ServerBrowserPage.ServerBrowserOperationError({
       tag: "PreviewAutomationUnknownProfileError",
-      message: `No browser profile is named "${requested}". Use one of: ${profiles
-        .map((profile) => `${profile.name} (id ${profile.id})`)
-        .join(", ")}.`,
+      message: SharedChrome.namesMyChrome(requested)
+        ? "My Chrome is not available here. It needs Google Chrome on Windows, on this computer or on one it is linked to with full access. No other browser has the user's sign-ins."
+        : `No browser profile is named "${requested}". Use one of: ${profiles
+            .map((profile) => `${profile.name} (id ${profile.id})`)
+            .join(", ")}.`,
     });
   };
 
@@ -2516,6 +2548,22 @@ const make = Effect.gen(function* () {
     const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
+
+  const tabStatuses = (
+    threadId: string,
+    agentSessionId: string | undefined,
+  ): NonNullable<PreviewAutomationStatus["tabs"]> =>
+    [...tabs.values()]
+      .filter((candidate) => candidate.threadId === threadId)
+      .map((candidate) => ({
+        tabId: candidate.tabId,
+        url: statusUrlOf(candidate),
+        ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
+        owner: tabOwner(candidate),
+        ownedByCaller: candidate.control.agentId === agentSessionId,
+        visible: isVisible(candidate),
+        ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+      }));
 
   const statusWithTitle = async (
     tab: ServerTab | undefined,
@@ -2568,17 +2616,17 @@ const make = Effect.gen(function* () {
         : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
-      tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId)
-        .map((candidate) => ({
-          tabId: candidate.tabId,
-          url: statusUrlOf(candidate),
-          ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
-          owner: tabOwner(candidate),
-          ownedByCaller: candidate.control.agentId === agentSessionId,
-          visible: isVisible(candidate),
-          ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+      tabs: [
+        ...tabStatuses(tab.threadId, agentSessionId),
+        ...linkedChrome.tabs(tab.threadId).map((linked) => ({
+          tabId: linked.tabId,
+          url: linked.navStatus._tag === "Idle" ? null : linked.navStatus.url,
+          ...(linked.openerTabId === undefined ? {} : { openerTabId: linked.openerTabId }),
+          owner: linked.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
+          ownedByCaller: linked.automationOwner === agentSessionId,
+          profileId: linked.profileId,
         })),
+      ],
       ...profileStatus(),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
@@ -2590,7 +2638,7 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
+  const resolveNavigationUrl = (input: Pick<PreviewAutomationNavigateInput, "url" | "target">) => {
     if (input.url !== undefined) return normalizePreviewUrl(input.url);
     const target = input.target!;
     if (target.kind === "url") return normalizePreviewUrl(target.url);
@@ -3031,15 +3079,6 @@ const make = Effect.gen(function* () {
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
       });
-    const owned = [...tabs.values()].filter(
-      (tab) => tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
-    );
-    if (!request.tabIdExplicit && owned.length > 1)
-      throw new BrowserControlInterrupted({
-        message:
-          "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
-        reason: "tabRequired",
-      });
     const tab =
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
@@ -3052,7 +3091,10 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
-    if (!READ_OPERATIONS.has(request.operation) && !tab.control.agentMayAct(request.agentSessionId))
+    if (
+      !PreviewAutomationBroker.READ_OPERATIONS.has(request.operation) &&
+      !tab.control.agentMayAct(request.agentSessionId)
+    )
       throw new BrowserControlInterrupted({
         message:
           "This tab belongs to another agent session. You can read it, but open your own tab to act.",
@@ -3072,13 +3114,98 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const ownedTabCount = ({ threadId, agentSessionId }: PreviewAutomationRequest) =>
+    [...tabs.values()].filter(
+      (tab) => tab.threadId === threadId && tab.control.agentId === agentSessionId,
+    ).length +
+    linkedChrome.tabs(threadId).filter((tab) => tab.automationOwner === agentSessionId).length;
+
+  const opensLoopback = (input: OpenInput) =>
+    (input.url !== undefined || input.target !== undefined) &&
+    isLocalLoopbackHost(new URL(resolveNavigationUrl(input)).hostname);
+
+  /** Whether the request is for the My Chrome of a linked environment, not this server's browser. */
+  const isForLinkedChrome = async (request: PreviewAutomationRequest) => {
+    if (sharedChrome.isAvailable() || request.operation === "recordingStop") return false;
+    const linked = linkedChrome.tabs(request.threadId);
+    const namesLinkedTab = linked.some((tab) => tab.tabId === request.tabId);
+    if (request.operation !== "open") {
+      if (request.tabId !== undefined) return namesLinkedTab;
+      // Its own tab first, wherever that is, then any tab of the thread.
+      return (
+        linked.some((tab) => tab.automationOwner === request.agentSessionId) ||
+        (linked.length > 0 && !latestThreadTab(request.threadId, request.agentSessionId))
+      );
+    }
+    const input = request.input as OpenInput;
+    const reuses = input.reuseExistingTab !== false;
+    if (request.tabIdExplicit && reuses) return namesLinkedTab;
+    if (input.profileId === undefined) return namesLinkedTab && reuses && !opensLoopback(input);
+    if (SharedChrome.namesMyChrome(input.profileId))
+      await runPromise(linkedChrome.locate({ wait: true }));
+    return resolveOpenProfile(input.profileId) === MY_CHROME_BROWSER_PROFILE.id;
+  };
+
+  const runInLinkedChrome = async (request: PreviewAutomationRequest) => {
+    if (request.operation === "recordingStart")
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: "My Chrome on a linked environment cannot be recorded.",
+      });
+    if (request.operation === "open" || request.operation === "navigate") {
+      const input = request.input as OpenInput;
+      if (input.profileId !== undefined && !SharedChrome.namesMyChrome(input.profileId))
+        throw keepsProfile();
+      if (opensLoopback(input))
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message:
+            "My Chrome runs on a linked environment, where localhost is that computer. Use preview_open without a tabId or browserProfile for a page on this one.",
+        });
+    }
+    const result = await runPromise(linkedChrome.operate(request));
+    if (!ServerBrowserPage.STATUS_OPERATIONS.has(request.operation)) return result;
+    const status = result as PreviewAutomationStatus;
+    return {
+      ...status,
+      tabs: [...tabStatuses(request.threadId, request.agentSessionId), ...(status.tabs ?? [])],
+      defaultProfileId: undefined,
+      ...profileStatus(),
+    };
+  };
+
+  const runRequest = async (
+    request: Parameters<ServerBrowser["Service"]["operate"]>[0],
+    deadlineMs: number,
+  ) => {
+    const opensNewTab =
+      request.operation === "open" && (request.input as OpenInput).reuseExistingTab === false;
+    if (
+      request.operation !== "status" &&
+      !opensNewTab &&
+      !request.tabIdExplicit &&
+      ownedTabCount(request) > 1
+    )
+      throw new BrowserControlInterrupted({
+        message:
+          request.operation === "open"
+            ? "Multiple tabs are open. Pass tabId or reuseExistingTab=false."
+            : "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
+        reason: "tabRequired",
+      });
+    return (await isForLinkedChrome(request))
+      ? runInLinkedChrome(request)
+      : runOperation(request, deadlineMs);
+  };
+
   const runOperation = async (
-    request: PreviewAutomationRequest,
+    request: Parameters<ServerBrowser["Service"]["operate"]>[0],
     deadlineMs: number,
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
       case "status":
+        await runPromise(linkedChrome.locate({ wait: false }));
         return statusWithTitle(
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
@@ -3093,19 +3220,6 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
-        if (
-          reuse &&
-          !request.tabIdExplicit &&
-          [...tabs.values()].filter(
-            (tab) =>
-              tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
-          ).length > 1
-        )
-          throw new BrowserControlInterrupted({
-            message: "Multiple tabs are open. Pass tabId or reuseExistingTab=false.",
-            reason: "tabRequired",
-          });
-
         const found =
           reuse && request.tabId !== undefined
             ? await runPromise(
@@ -3137,6 +3251,7 @@ const make = Effect.gen(function* () {
           open.profileId !== undefined &&
           found !== undefined &&
           (requestedProfile === MY_CHROME_BROWSER_PROFILE.id) !== (found.sharedChrome !== null);
+        if (request.tabIdExplicit && crossesMyChrome) throw keepsProfile();
         const existing =
           found &&
           (request.tabIdExplicit ||
@@ -3231,19 +3346,6 @@ const make = Effect.gen(function* () {
         );
       }
       case "recordingStop": {
-        if (
-          !request.tabIdExplicit &&
-          [...tabs.values()].filter(
-            (candidate) =>
-              candidate.threadId === request.threadId &&
-              candidate.control.agentId === request.agentSessionId,
-          ).length > 1
-        )
-          throw new BrowserControlInterrupted({
-            message:
-              "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
-            reason: "tabRequired",
-          });
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
@@ -3304,7 +3406,10 @@ const make = Effect.gen(function* () {
     tab.usedAt = Date.now();
     await setDrawing(tab, true);
 
-    if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
+    if (
+      PreviewAutomationBroker.READ_OPERATIONS.has(request.operation) &&
+      !tab.control.agentCanActNow(agentSessionId)
+    ) {
       return tab.control.observe(async () => {
         if (tab.dialog)
           throw new BrowserControlInterrupted({
@@ -3324,7 +3429,7 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
-        tab.agentOperating = !READ_OPERATIONS.has(request.operation);
+        tab.agentOperating = !PreviewAutomationBroker.READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs);
@@ -3340,7 +3445,7 @@ const make = Effect.gen(function* () {
 
   const executeTabOperation = async (
     tab: ServerTab,
-    request: PreviewAutomationRequest,
+    request: Parameters<ServerBrowser["Service"]["operate"]>[0],
     deadlineMs: number,
   ) => {
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
@@ -3476,7 +3581,7 @@ const make = Effect.gen(function* () {
         );
       case "upload":
         return recordAction(tab, "upload", () =>
-          uploadFiles(tab, input as PreviewAutomationUploadInput),
+          uploadFiles(tab, input as PreviewAutomationUploadInput, request.files),
         );
       case "type":
         return recordAction(tab, "type", () =>
@@ -3505,25 +3610,44 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) =>
+  const failedOutcome = (error: ServerBrowserPage.ServerBrowserOperationError) => ({
+    ok: false,
+    error: {
+      _tag: error.tag,
+      message: error.message,
+      ...(error.detail === undefined ? {} : { detail: error.detail }),
+    },
+  });
+
+  const operate: ServerBrowser["Service"]["operate"] = (request) =>
     Effect.tryPromise({
       try: () =>
-        runOperation(request, performance.now() + request.timeoutMs).finally(() =>
-          markUsed(request),
-        ),
+        runRequest(request, performance.now() + request.timeoutMs).finally(() => markUsed(request)),
       catch: ServerBrowserPage.toOperationError,
     }).pipe(
       Effect.match({
-        onSuccess: (result) => ({ ok: true as const, result }),
-        onFailure: (error) => ({
-          ok: false as const,
-          error: {
-            _tag: error.tag,
-            message: error.message,
-            ...(error.detail === undefined ? {} : { detail: error.detail }),
-          },
-        }),
+        onSuccess: (result) => ({ ok: true, result }),
+        onFailure: failedOutcome,
       }),
+    );
+
+  /** The user may have opened it in a thread whose agent is not to read it. */
+  const refuseFencedMyChrome = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { sessions } = yield* manager.list({ threadId });
+    // The other two are what a status lists. They hear of a tab a little sooner or later.
+    const isOpen = [...sessions, ...tabs.values(), ...linkedChrome.tabs(threadId)].some(
+      (tab) => tab.threadId === threadId && tab.profileId === MY_CHROME_BROWSER_PROFILE.id,
+    );
+    if (isOpen) yield* linkedChrome.refuseFencedWork(threadId);
+  });
+
+  // Only this server's own agents. Those of a linked environment were admitted by their link.
+  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) =>
+    refuseFencedMyChrome(request.threadId).pipe(
+      Effect.andThen(operate(request)),
+      // The user may have opened it meanwhile, and a status lists every tab.
+      Effect.tap(() => refuseFencedMyChrome(request.threadId)),
+      Effect.catch((error) => Effect.succeed(failedOutcome(error))),
       Effect.flatMap((outcome) =>
         broker.respond({
           clientId: SERVER_HOST_CLIENT_ID,
@@ -4491,6 +4615,12 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
+    open: Effect.fn("ServerBrowser.open")((input) =>
+      input.profileId === MY_CHROME_BROWSER_PROFILE.id && !sharedChrome.isAvailable()
+        ? linkedChrome.open(input)
+        : manager.open(input),
+    ),
+    operate,
   });
 });
 

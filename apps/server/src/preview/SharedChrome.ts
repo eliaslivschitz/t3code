@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Manages a local Chrome process and Playwright CDP connection outside Effect timers.
 import {
+  MY_CHROME_BROWSER_PROFILE,
   normalizeSharedChromeOrigin,
   SHARED_CHROME_APPROVED_ORIGINS_MAX,
   SHARED_CHROME_PROFILE_NAME,
@@ -102,6 +103,12 @@ export interface SharedChromeRuntime {
   readonly readDevToolsEndpoint: (profileDir: string) => Promise<string | null>;
   readonly connectOverCDP: (wsEndpoint: string) => Promise<SharedChromeBrowserLike>;
 }
+
+/** Whether an agent that asks for this browser, by id or by name, means My Chrome. */
+export const namesMyChrome = (profile: string) =>
+  [MY_CHROME_BROWSER_PROFILE.id, MY_CHROME_BROWSER_PROFILE.name.toLowerCase()].includes(
+    profile.toLowerCase(),
+  );
 
 export const findMyChromeExecutable = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => {
   if (platform !== "win32") return null;

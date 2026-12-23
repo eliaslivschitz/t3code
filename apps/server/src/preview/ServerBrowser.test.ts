@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   EnvironmentId,
+  MY_CHROME_BROWSER_PROFILE,
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
@@ -16,6 +17,7 @@ import {
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
+  type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,6 +39,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import * as LinkedChrome from "../peer/LinkedChrome.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -381,6 +384,7 @@ let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
 let desktopRendersNext = false;
 let sharedChromeRuntimeOverride: SharedChrome.SharedChromeRuntime | null = null;
+let startedByLowerLink = false;
 let desktopPageUrl = "about:blank";
 /** Replaces the answer to the desktop page's size reads. */
 let desktopSizeAnswer: (() => Promise<Record<string, unknown>>) | null = null;
@@ -503,6 +507,20 @@ const dependencies = Layer.mergeAll(
     ),
   ),
   fakeContextsLayer,
+  Layer.mock(LinkedChrome.LinkedChrome)({
+    isOffered: () => false,
+    locate: () => Effect.void,
+    tabs: () => [],
+    refuseFencedWork: () =>
+      startedByLowerLink
+        ? Effect.fail(
+            new ServerBrowserPage.ServerBrowserOperationError({
+              tag: "PreviewAutomationExecutionError",
+              message: "This work was started from Laptop.",
+            }),
+          )
+        : Effect.void,
+  }),
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -577,6 +595,7 @@ beforeEach(() => {
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
   sharedChromeRuntimeOverride = null;
+  startedByLowerLink = false;
 });
 
 it.effect("preview_open reports its navigation timeout instead of the request budget", () =>
@@ -4428,6 +4447,14 @@ it.effect(
           true,
         );
 
+        // Nor does an agent that a lower link started read one that is open in its thread.
+        startedByLowerLink = true;
+        const refused = yield* broker
+          .invoke<PreviewAutomationStatus>({ scope, operation: "status", input: {} })
+          .pipe(Effect.flip);
+        startedByLowerLink = false;
+        expect(JSON.stringify(refused)).toContain("started from Laptop");
+
         yield* shared.disconnect;
         const failed = yield* open({ profileId: "my-chrome", reuseExistingTab: false }).pipe(
           Effect.flip,
@@ -4438,4 +4465,74 @@ it.effect(
         desktopRendersNext = false;
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a server without Chrome opens only My Chrome over its link, never another browser",
+  () => {
+    const linkedTabs: Array<PreviewSessionSnapshot> = [];
+    const asked: Array<string> = [];
+    let answers = true;
+    const linked = Layer.mock(LinkedChrome.LinkedChrome)({
+      isOffered: () => true,
+      locate: () => Effect.void,
+      refuseFencedWork: () => Effect.void,
+      tabs: () => linkedTabs,
+      operate: ({ operation, threadId, agentSessionId }) =>
+        Effect.gen(function* () {
+          asked.push(operation);
+          if (!answers) {
+            return yield* new ServerBrowserPage.ServerBrowserOperationError({
+              tag: "PreviewAutomationExecutionError",
+              message: "Desk did not answer.",
+            });
+          }
+          linkedTabs.push({
+            threadId,
+            tabId: "linked",
+            navStatus: { _tag: "Idle" },
+            canGoBack: false,
+            canGoForward: false,
+            profileId: MY_CHROME_BROWSER_PROFILE.id,
+            runtime: "server",
+            automationOwner: agentSessionId!,
+            updatedAt: "2026-12-23T00:00:00.000Z",
+          });
+          return { tabId: "linked", tabs: [{ tabId: "linked" }] };
+        }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        yield* Effect.yieldNow;
+        const open = (input: Record<string, unknown>) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { show: false, ...input },
+          });
+
+        expect(yield* open({ profileId: "My Chrome" })).toMatchObject({ tabId: "linked" });
+        expect(contextRequests).toHaveLength(0);
+
+        // Localhost is this server, so its page does not follow the agent's tab to the other machine.
+        const local = yield* open({ url: "http://localhost:5173" });
+        expect(local.tabs?.map((tab) => tab.tabId)).toEqual([local.tabId, "linked"]);
+        expect(contextRequests).toHaveLength(1);
+        expect(asked).toEqual(["open"]);
+
+        answers = false;
+        const failed = yield* open({ profileId: "my-chrome", reuseExistingTab: false }).pipe(
+          Effect.flip,
+        );
+        expect(JSON.stringify(failed)).toContain("Desk did not answer.");
+        expect(contextRequests).toHaveLength(1);
+      }),
+    ).pipe(
+      Effect.provide(
+        ServerBrowser.layer.pipe(Layer.provide(linked), Layer.provideMerge(dependencies)),
+      ),
+    );
+  },
 );

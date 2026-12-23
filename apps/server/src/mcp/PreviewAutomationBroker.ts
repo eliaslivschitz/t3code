@@ -43,6 +43,12 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
+/** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
+export const READ_OPERATIONS: ReadonlySet<PreviewAutomationOperation> = new Set([
+  "status",
+  "snapshot",
+  "waitFor",
+]);
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -680,7 +686,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           ) {
             yield* disconnect(connection.clientId, connection.queue, true);
           }
-          return yield* new PreviewAutomationTimeoutError(requestContext);
+          return yield* new PreviewAutomationTimeoutError({
+            ...requestContext,
+            ...(READ_OPERATIONS.has(input.operation)
+              ? {}
+              : { reason: "It may still have been done. Look at the page before you repeat it." }),
+          });
         }),
         onSome: (value) => Effect.succeed(value as A),
       });

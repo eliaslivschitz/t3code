@@ -27,6 +27,8 @@ pnpm my-chrome --out runs/new --agent claudeAgent:claude-opus-5-6 --agent codex:
   defaults leave out. Use it to turn off an agent's own computer-use tools, which would act on your
   screen.
 - `--case <id>` (repeatable), `--samples <n>` (default 2), `--concurrency <n>` (default 3).
+- `--linked` runs the agents on a second server that has no Chrome and is linked to the first with full
+  access, so they reach [My Chrome over the link](../../docs/user/remote-access.md#use-my-chrome-from-a-linked-machine).
 - `results.ndjson` holds every visit, tool call and answer. `summary.md` has the pass counts.
 - Cost: subscription quota only. A sample takes about 30 seconds.
 

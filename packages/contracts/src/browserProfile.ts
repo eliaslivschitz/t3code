@@ -47,11 +47,16 @@ export function isBuiltInBrowserProfileId(id: string): boolean {
   return BUILT_IN_BROWSER_PROFILES.some((profile) => profile.id === id);
 }
 
-/** Deduplicates ids sharing a partition; only the built-in incognito id is actually ephemeral. */
+/**
+ * Deduplicates ids sharing a partition; only the built-in incognito id is actually ephemeral. My
+ * Chrome's id is taken as well: as a user's default profile it would open unasked.
+ */
 export function resolveBrowserProfiles(
   userProfiles: ReadonlyArray<BrowserProfile>,
 ): ReadonlyArray<BrowserProfile> {
-  const seen = new Set(BUILT_IN_BROWSER_PROFILES.map((profile) => profile.id));
+  const seen = new Set(
+    [...BUILT_IN_BROWSER_PROFILES, MY_CHROME_BROWSER_PROFILE].map((profile) => profile.id),
+  );
   const resolved = [...BUILT_IN_BROWSER_PROFILES];
   for (const profile of userProfiles) {
     if (seen.has(profile.id)) continue;

@@ -54,6 +54,8 @@ export const SharedChromeStatus = Schema.Struct({
   state: SharedChromeConnectionState,
   profileName: Schema.String,
   chromeAvailable: Schema.Boolean,
+  /** The linked environment whose My Chrome agents here use, when this host has none. */
+  linkedEnvironment: Schema.optional(Schema.String),
   manuallyDisconnected: Schema.Boolean,
   approvedOrigins: Schema.Array(Schema.String),
   activeAgentTabs: Schema.Int,

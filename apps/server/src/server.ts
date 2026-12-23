@@ -252,6 +252,8 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import * as LinkBrowserHttp from "./peer/linkBrowserHttp.ts";
+import * as LinkedChrome from "./peer/LinkedChrome.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
@@ -1117,6 +1119,7 @@ const layerMakeRoutes = Layer.mergeAll(
     CameraThreads.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    LinkBrowserHttp.layer,
     PhoneBridgeFileHttp.layer,
     AndroidUpdateMailboxHttp.layer,
     McpServerOAuth.httpLayer,
@@ -1190,7 +1193,7 @@ const layerMakeRoutes = Layer.mergeAll(
         Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
       ),
       ApiAnything.layer,
-    ).pipe(Layer.provideMerge(SharedChrome.layer)),
+    ).pipe(Layer.provideMerge(LinkedChrome.layer), Layer.provideMerge(SharedChrome.layer)),
   ),
   // The page store sits here, not with the core services, because it needs the preview browser.
   // One instance, so the WebSocket routes and the MCP tools record on the page the concierge answers.

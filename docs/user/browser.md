@@ -32,6 +32,8 @@ Agent tabs open in the background, without bringing the window forward or taking
 
 Tests, previews, and public pages keep using the built-in browser. **Disconnect** stops agents from using the window and leaves your tabs open.
 
+Agents on another machine, such as a server without a screen, can use the same window over a [link](./remote-access.md#use-my-chrome-from-a-linked-machine).
+
 ## Pick elements, annotate, and record
 
 - **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips. In a tab you watch as a stream, such as My Chrome or any tab on mobile, choose **Take control** first; the pick then marks one element and never clicks it.
