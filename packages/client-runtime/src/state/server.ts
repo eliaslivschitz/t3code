@@ -1516,10 +1516,21 @@ export function createServerEnvironmentAtoms<R, E>(
       ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere")),
   );
 
+  // Read again once a percentage ticks, so the usage behind the new reading is included.
+  const limitReadingsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      (get(providersValueAtom(environmentId)) ?? [])
+        .flatMap((provider) =>
+          (provider.usageLimits?.windows ?? []).map((window) => Math.round(window.usedPercent)),
+        )
+        .join(","),
+    ).pipe(Atom.withLabel(`environment-data:server:limit-readings:${environmentId}`)),
+  );
   const usageAttribution = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:usage-attribution",
     tag: WS_METHODS.serverGetUsageAttribution,
     staleTimeMs: 60_000,
+    refreshTrigger: ({ environmentId }) => limitReadingsAtom(environmentId),
   });
   // One breakdown over every chosen machine, since they spend the same subscriptions.
   const usageAttributionEverywhere = Atom.family(

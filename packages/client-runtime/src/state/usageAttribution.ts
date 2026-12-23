@@ -471,3 +471,45 @@ export function activeProviderThreads(
     subagents: rows.reduce((sum, row) => sum + row.nativeSubagents + Number(row.subagent), 0),
   };
 }
+
+const PROJECT_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ef4444", "#06b6d4"];
+export const QUOTA_OTHER_COLOR = "#94a3b8";
+export const QUOTA_ELSEWHERE_COLOR = "#78716c";
+
+/**
+ * The stacked chart: the largest projects keep one color each across every range, the rest share
+ * one, and what no usage here explains comes last.
+ */
+export function quotaChartSeries(breakdown: QuotaBreakdown) {
+  const ranked = breakdown.projects
+    .map((project, index) => ({ project, index }))
+    .sort((left, right) => right.project.cyclePercent - left.project.cyclePercent);
+  const shown = ranked.slice(0, PROJECT_COLORS.length);
+  const rest = ranked.slice(PROJECT_COLORS.length);
+  const colors = new Map(shown.map(({ project }, rank) => [project.key, PROJECT_COLORS[rank]!]));
+  const columns = breakdown.points.map((point) => {
+    const share = (index: number) => point.projects[index] ?? 0;
+    const local = point.projects.reduce((sum, value) => sum + value, 0);
+    return {
+      at: point.at,
+      used: point.used,
+      segments: [
+        ...shown.map(({ project, index }) => ({
+          key: project.key,
+          color: colors.get(project.key)!,
+          value: share(index),
+        })),
+        {
+          key: "other",
+          color: QUOTA_OTHER_COLOR,
+          value: rest.reduce((sum, { index }) => sum + share(index), 0),
+        },
+        { key: "elsewhere", color: QUOTA_ELSEWHERE_COLOR, value: point.used - local },
+      ].filter((segment) => segment.value > 0),
+    };
+  });
+  return {
+    columns,
+    colorOf: (projectKey: string) => colors.get(projectKey) ?? QUOTA_OTHER_COLOR,
+  };
+}
