@@ -88,6 +88,7 @@ export const ProjectDashboard = Schema.Struct({
   threads: Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
+      /** Sent only by older servers, which list the imported history as `bb` rows. */
       source: Schema.optional(Schema.Literals(["bb", "t3"])),
       title: Schema.String,
       topic: Schema.optional(Schema.NullOr(Schema.String)),

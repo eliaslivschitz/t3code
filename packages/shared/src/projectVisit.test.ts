@@ -10,12 +10,12 @@ import {
   type ProjectVisitStorage,
 } from "./projectVisit.ts";
 
-const thread = (
-  threadId: string,
-  updatedAt: string,
-  archivedAt: string | null = null,
-  source?: "bb" | "t3",
-) => ({ threadId, title: threadId, updatedAt, archivedAt, source });
+const thread = (threadId: string, updatedAt: string) => ({
+  threadId,
+  title: threadId,
+  updatedAt,
+  archivedAt: null,
+});
 
 function memory(): ProjectVisitStorage & { readonly box: Map<string, string> } {
   const box = new Map<string, string>();

@@ -140,7 +140,6 @@ export function projectDashboardLabels(resolve: M) {
     tokensWord: resolve(msg("tokens")),
     estimatedWord: resolve(msg({ context: "cost" })`estimated`),
     partialWord: resolve(msg({ context: "cost" })`partial`),
-    loadedOnly: resolve(msg("loaded threads only")),
     openWord: resolve(msg({ context: "count of open threads" })`open`),
     settledWord: resolve(msg({ context: "count of settled threads" })`settled`),
     notLoaded: resolve(msg("Not loaded")),

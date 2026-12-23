@@ -3,8 +3,7 @@ import { projectThreadLane, type ProjectThreadMark } from "./projectThreadLane.t
 
 const open: ProjectThreadMark = { state: "open", note: null };
 
-it("keeps historical and settled work in done, and a waiting guest in needs you", () => {
-  expect(projectThreadLane({ source: "bb", archivedAt: null }, undefined)).toBe("done");
+it("keeps archived and settled work in done, and a waiting guest in needs you", () => {
   expect(projectThreadLane({ archivedAt: "2026-01-01" }, open)).toBe("done");
   expect(projectThreadLane({ archivedAt: null }, { state: "settled", note: "pullRequest" })).toBe(
     "done",

@@ -374,9 +374,9 @@ vi.mock("../../state/server", () => ({
           hours,
           threads: [
             {
-              threadId: "bb:old",
-              title: "BB archive",
-              source: "bb",
+              threadId: "settled",
+              title: "Settled thread",
+              settled: true,
               archivedAt: null,
               updatedAt: "2026-08-01T00:00:00.000Z",
               usage,
@@ -441,10 +441,6 @@ it("hides usage metrics, opens project settings behind the gear action, and open
     await act(() => directoryBar.actions?.[1]?.onPress());
     expect(container.textContent).toContain("Settings sheet");
     expect(readPreview).not.toHaveBeenCalled();
-    // A BB record is a plain row: nothing to expand, open or preview.
-    const bb = container.querySelector('[data-row="BB archive"]');
-    expect(bb?.closest("button")).toBeNull();
-    expect(bb?.getAttribute("data-description")).toContain("Done");
     // Status reads under the title, never pinned across from it.
     const live = container.querySelector('[data-row="Selected thread"]');
     expect(live?.getAttribute("data-detail")).toBeNull();
@@ -523,13 +519,13 @@ it("hides topics without open threads behind the open chip and opens the pulse d
         />,
       ),
     );
-    expect(container.textContent).toContain("BB archive");
-    // The one open thread keeps Billing; Other holds only a settled record.
+    expect(container.textContent).toContain("Settled thread");
+    // The one open thread keeps Billing; Other holds only a settled one.
     await press("1open");
-    expect(container.textContent).not.toContain("BB archive");
+    expect(container.textContent).not.toContain("Settled thread");
     expect(container.textContent).toContain("Billing");
     await press("1open");
-    expect(container.textContent).toContain("BB archive");
+    expect(container.textContent).toContain("Settled thread");
     await press("0Needs you");
     expect(container.textContent).toContain("Nothing waiting on you");
     await press("0Needs you");

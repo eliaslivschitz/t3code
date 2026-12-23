@@ -554,9 +554,7 @@ export function Dashboard({
         setSettingsOpen(true);
         break;
       case "thread": {
-        const thread = presented.data.threads.find(
-          (t) => t.source !== "bb" && t.threadId === action.threadId,
-        );
+        const thread = presented.data.threads.find((t) => t.threadId === action.threadId);
         if (thread) openThread({ environmentId, threadId: thread.threadId });
         break;
       }

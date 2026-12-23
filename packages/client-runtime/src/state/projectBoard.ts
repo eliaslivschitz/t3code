@@ -161,7 +161,6 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
     hours,
     threads: board.threads.map((thread) => ({
       threadId: ThreadId.make(thread.id),
-      source: "t3" as const,
       title: thread.title,
       topic: thread.topic,
       updatedAt: thread.updatedAt,
@@ -184,7 +183,8 @@ function mergeProjectDashboard(
   const seen = new Set(remote.threads.map((thread) => thread.threadId));
   const threads: ProjectDashboard["threads"][number][] = [];
   for (const thread of remote.threads) {
-    if (gone.has(thread.threadId)) continue;
+    // Older servers still list the imported history. Those rows are totals only, with no thread to open.
+    if (thread.source === "bb" || gone.has(thread.threadId)) continue;
     const shell = live.get(thread.threadId);
     if (!shell) {
       threads.push(thread);

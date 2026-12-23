@@ -381,11 +381,7 @@ const GroupThreads = memo(function GroupThreads({
         );
         return (
           <li key={thread.threadId}>
-            {thread.source === "bb" ? (
-              <div className="pd-thread-row">{content}</div>
-            ) : (
-              renderLink({ kind: "thread", threadId: thread.threadId }, content, "pd-thread-row")
-            )}
+            {renderLink({ kind: "thread", threadId: thread.threadId }, content, "pd-thread-row")}
           </li>
         );
       })}
@@ -857,17 +853,19 @@ export function ProjectDashboardDom({
     setFilter(null);
     work?.onView("tasks");
   };
-  const totals = showUsage && overview && overview.tokens > 0 && (
+  // The project's own total: subagents and the imported history count here but have no row to sum.
+  const usage = data?.usage;
+  const totals = showUsage && usage && usage.totalTokens > 0 && (
     <p className="pd-totals">
-      <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
-      {overview.estimatedUsd !== null && (
+      <b>{compactNumber(usage.totalTokens, locale)}</b> {labels.tokensWord}
+      {usage.estimatedCostUsd !== null && (
         <>
           {" · "}
-          <b>{usd(overview.estimatedUsd, locale)}</b> {labels.estimatedWord}
-          {overview.unpriced && ` (${labels.partialWord})`}
+          <b>{usd(usage.estimatedCostUsd, locale)}</b> {labels.estimatedWord}
+          {(usage.pricedTurns < usage.measuredTurns || (usage.reportedCostUsd ?? 0) > 0) &&
+            ` (${labels.partialWord})`}
         </>
       )}
-      {detailPending && ` · ${labels.loadedOnly}`}
     </p>
   );
   const hasLinks = Boolean((onOpenLink && links.length > 0) || projectFileInvalid);

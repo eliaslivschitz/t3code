@@ -35,7 +35,6 @@ type VisitThread = {
   readonly threadId: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
-  readonly source?: "bb" | "t3" | undefined;
 };
 
 export interface SinceVisit<T> {

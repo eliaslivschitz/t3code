@@ -285,14 +285,8 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     const key = nativeTurnKey(turn);
     if (key) byNativeTurn.set(key, index);
   }
+  // The import counts toward the project's usage and hours. Its threads are never listed.
   const bbId = (id: string) => "bb-history:" + id;
-  const rows = archive.threads.map((row) => ({
-    threadId: bbId(row.id),
-    source: "bb" as const,
-    title: row.title,
-    updatedAt: isoDate(row.updated),
-    archivedAt: row.archived === null ? null : isoDate(row.archived),
-  }));
   // Only fold proven identical provider turns. A resumed native session can contain
   // additional BB turns, even when T3 holds another turn in that session.
   for (const row of archive.turns) {
@@ -370,28 +364,18 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     days: hours.days,
     usage: usage.project,
     hours: hours.project,
-    threads: [
-      ...data.threads.map(({ topicTag, settled, ...t }) => ({
-        ...t,
-        source: "t3" as const,
-        settled: settled === 1,
-        topic: threadTopicFromTags(topicTag === null ? [] : [topicTag]),
-      })),
-      ...rows,
-    ]
-      .sort(
-        (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId),
-      )
-      .map((t) => ({
-        ...t,
-        threadId: ThreadId.make(t.threadId),
-        usage: usage.threads.get(t.threadId) ?? emptyUsage(),
-        hours: hours.threads.get(t.threadId) ?? {
-          dailySpanMs: 0,
-          threadUnionMs: 0,
-          sessionMs: 0,
-          messageCount: 0,
-        },
-      })),
+    threads: data.threads.map(({ topicTag, settled, ...t }) => ({
+      ...t,
+      threadId: ThreadId.make(t.threadId),
+      settled: settled === 1,
+      topic: threadTopicFromTags(topicTag === null ? [] : [topicTag]),
+      usage: usage.threads.get(t.threadId) ?? emptyUsage(),
+      hours: hours.threads.get(t.threadId) ?? {
+        dailySpanMs: 0,
+        threadUnionMs: 0,
+        sessionMs: 0,
+        messageCount: 0,
+      },
+    })),
   };
 });

@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { ProjectId } from "@t3tools/contracts";
+import { EMPTY_TOTALS } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,7 +51,9 @@ it.effect(
         ('old',1,60000,'client/turn/requested',NULL,'{"initiator":"user"}',NULL,NULL),
         ('old',2,61000,'turn/started',NULL,'{}','native','turn'),
         ('old',3,180000,'item/completed','agentMessage','{}','native','turn'),
-        ('old',4,240000,'client/turn/requested',NULL,'{"initiator":"automation"}',NULL,NULL);
+        ('old',4,240000,'client/turn/requested',NULL,'{"initiator":"automation"}',NULL,NULL),
+        ('other-thread',1,60000,'turn/started',NULL,'{}','only-in-bb','turn'),
+        ('other-thread',2,120000,'turn/completed',NULL,'{}','only-in-bb','turn');
       INSERT INTO thread_search_segments VALUES ('old',3,'assistant_message');
     `);
         writer
@@ -105,13 +108,36 @@ it.effect(
         }
         yield* importBbProjectHistory(frozen);
         const dashboard = (id = projectId, allowed = true) =>
-          readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed);
+          readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed, (_start, _end, visit) =>
+            Effect.sync(() =>
+              visit(
+                {
+                  provider: "codex",
+                  sessionId: "only-in-bb",
+                  model: "model",
+                  timestampMs: 90_000,
+                  totals: { ...EMPTY_TOTALS, uncachedInputTokens: 100, outputTokens: 50 },
+                  speed: "standard",
+                  reportedCostUsd: null,
+                  dedupeKey: null,
+                },
+                {
+                  costUsd: 0.5,
+                  costSource: "modelPriced",
+                  categoryCostUsd: null,
+                  speedPremiumUsd: 0,
+                  cacheSavingsUsd: null,
+                },
+              ),
+            ),
+          );
         const combined = yield* dashboard();
 
         expect(combined.usage.totalTurns).toBe(1);
         expect(combined.usage.totalTokens).toBe(0);
         expect(combined.hours.messageCount).toBe(1);
         expect(combined.history.bbThreads).toBe(1);
+        expect(combined.threads.map((thread) => thread.title)).toEqual(["Live"]);
         writer.exec("INSERT INTO project_sources VALUES ('other','/repo','local_path','local')");
         expect((yield* read("/repo")).status).toBe("ambiguous");
         yield* Effect.promise(() => NodeFSP.unlink(frozen));
@@ -124,7 +150,9 @@ it.effect(
         expect((yield* dashboard(projectId, false)).history.bbThreads).toBe(0);
         const personal = yield* dashboard(ProjectId.make("personal"));
         expect(personal.history.bbThreads).toBe(1);
-        expect(personal.threads.map((thread) => thread.title)).toEqual(["Foreign"]);
+        // The archive adds to the totals without a row of its own.
+        expect(personal.usage).toMatchObject({ totalTokens: 150, estimatedCostUsd: 0.5 });
+        expect(personal.threads).toEqual([]);
         const saved = NodePath.join(folder, "statev2.sqlite");
         yield* sql`VACUUM INTO ${saved}`;
         expect(

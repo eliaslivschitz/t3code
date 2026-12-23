@@ -277,8 +277,8 @@ function TopicFooter(props: {
 
 /**
  * A project's topics with their threads drawn by the thread list's own row, so a thread looks and
- * acts the same here as in the list beside it. Threads with no local shell (BB records, older
- * settled threads) keep a plain row.
+ * acts the same here as in the list beside it. Threads with no local shell (older settled threads)
+ * keep a plain row.
  */
 export function ProjectTopicThreadList(props: {
   readonly environmentId: EnvironmentId;
@@ -425,10 +425,8 @@ export function ProjectTopicThreadList(props: {
     }
     if (item.type === "record") {
       const { thread } = item;
-      const openable = thread.source !== "bb";
       return (
         <Pressable
-          disabled={!openable}
           onPress={() =>
             props.onOpenThread({
               environmentId: String(environmentId),

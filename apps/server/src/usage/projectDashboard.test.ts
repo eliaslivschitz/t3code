@@ -122,11 +122,11 @@ it.effect(
       );
       assert.strictEqual(result.threads[1]?.archivedAt, date);
       assert.deepStrictEqual(
-        result.threads.map((t) => (t.source === "t3" ? t.topic : undefined)),
+        result.threads.map((t) => t.topic),
         [null, "Android"],
       );
       assert.deepStrictEqual(
-        result.threads.map((t) => (t.source === "t3" ? t.settled : undefined)),
+        result.threads.map((t) => t.settled),
         [true, false],
       );
       assert.strictEqual(result.hours.messageCount, 1);

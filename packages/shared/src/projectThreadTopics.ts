@@ -15,7 +15,6 @@ type Thread = {
 type ListedThread = Thread & {
   readonly updatedAt: string;
   readonly archivedAt: string | null;
-  readonly source?: "bb" | "t3" | undefined;
 };
 
 /** Topics a project shows at most, counting the ones already stored. */

@@ -12,19 +12,14 @@ import {
 
 export type OverviewThread = ProjectDashboard["threads"][number];
 
-export interface OverviewTotals {
-  readonly tokens: number;
-  /** Null when no thread in the sum has an estimate. */
-  readonly estimatedUsd: number | null;
-  /** A thread that used tokens has no estimate, so the cost is a lower bound. */
-  readonly unpriced: boolean;
-}
-
-export interface OverviewGroup extends OverviewTotals {
+export interface OverviewGroup {
   readonly key: string;
   readonly topic: string | null;
   readonly tone: number;
   readonly total: number;
+  readonly tokens: number;
+  /** Null when no thread in the topic has an estimate. */
+  readonly estimatedUsd: number | null;
   /** Threads that wait on the reader. */
   readonly needsYou: number;
   readonly working: number;
@@ -41,17 +36,16 @@ export interface OverviewGroup extends OverviewTotals {
   readonly rows: readonly OverviewThread[];
 }
 
-function totals(threads: readonly OverviewThread[]): OverviewTotals {
+function totals(threads: readonly OverviewThread[]) {
   let tokens = 0;
   let estimatedUsd: number | null = null;
-  let unpriced = false;
   for (const { usage } of threads) {
     tokens += usage.totalTokens;
     if (usage.estimatedCostUsd !== null) {
       estimatedUsd = (estimatedUsd ?? 0) + usage.estimatedCostUsd;
-    } else if (usage.totalTokens > 0) unpriced = true;
+    }
   }
-  return { tokens, estimatedUsd, unpriced };
+  return { tokens, estimatedUsd };
 }
 
 const topicTone = (topic: string) =>
@@ -106,7 +100,7 @@ export function projectOverview({
       ),
     };
   });
-  return { groups, ...totals(threads) };
+  return { groups };
 }
 
 const two = (value: number) => String(value).padStart(2, "0");

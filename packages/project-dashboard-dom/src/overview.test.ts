@@ -41,12 +41,11 @@ const overview = (
 ) => projectOverview({ threads, marks, locale: "en", partial });
 
 describe("project overview", () => {
-  it("counts settled, archived and BB threads as done and the rest as open", () => {
+  it("counts settled and archived threads as done and the rest as open", () => {
     const { groups } = overview(
       [
         thread("settled", "App"),
         thread("archived", "App", { archivedAt: "2026-01-02T00:00:00.000Z" }),
-        thread("bb", "App", { source: "bb" }),
         thread("working", "App"),
         thread("input", "App"),
       ],
@@ -56,7 +55,7 @@ describe("project overview", () => {
         input: { state: "input", note: null },
       },
     );
-    expect(groups).toMatchObject([{ topic: "App", total: 5, done: 3, open: 2 }]);
+    expect(groups).toMatchObject([{ topic: "App", total: 4, done: 2, open: 2 }]);
   });
 
   it("lists only open threads when a topic has any, and all of them otherwise", () => {
@@ -86,18 +85,16 @@ describe("project overview", () => {
     expect(overview([thread("one", "App")]).groups[0]?.partial).toBe(false);
   });
 
-  it("sums only the estimates there are and says when one is missing", () => {
+  it("sums a topic's tokens and only the estimates there are", () => {
     const unpriced = overview([thread("one", "App", { usage: usage(10, null) })]);
-    expect(unpriced).toMatchObject({ tokens: 10, estimatedUsd: null, unpriced: true });
+    expect(unpriced.groups[0]).toMatchObject({ tokens: 10, estimatedUsd: null });
     const mixed = overview([
       thread("one", "App", { usage: usage(10, 0.25) }),
       thread("two", "App", { usage: usage(20, 0.5) }),
       thread("three", "App", { usage: usage(5, null) }),
       thread("empty", "App"),
     ]);
-    expect(mixed).toMatchObject({ tokens: 35, estimatedUsd: 0.75, unpriced: true });
-    expect(mixed.groups[0]).toMatchObject({ tokens: 35, estimatedUsd: 0.75, unpriced: true });
-    expect(overview([thread("empty", "App")]).unpriced).toBe(false);
+    expect(mixed.groups[0]).toMatchObject({ tokens: 35, estimatedUsd: 0.75 });
   });
 
   it("puts topics that need the reader first and threads without a topic last", () => {

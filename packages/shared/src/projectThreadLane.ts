@@ -6,15 +6,10 @@ export interface ProjectThreadMark {
 }
 
 export function projectThreadLane(
-  thread: { readonly source?: "bb" | "t3" | undefined; readonly archivedAt: string | null },
+  thread: { readonly archivedAt: string | null },
   mark: ProjectThreadMark | undefined,
 ): ProjectThreadLane {
-  if (
-    thread.source === "bb" ||
-    thread.archivedAt !== null ||
-    mark?.state === "archived" ||
-    mark?.state === "settled"
-  ) {
+  if (thread.archivedAt !== null || mark?.state === "archived" || mark?.state === "settled") {
     return "done";
   }
   if (
@@ -50,7 +45,6 @@ type RankedThread = {
   readonly threadId: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
-  readonly source?: "bb" | "t3" | undefined;
 };
 
 export function compareProjectThreads(
@@ -70,7 +64,7 @@ export function compareProjectThreads(
 
 /** Lower ranks lead a topic list: something needs the reader, then something is working. */
 export function topicAttentionRank(
-  threads: readonly Pick<RankedThread, "threadId" | "archivedAt" | "source">[],
+  threads: readonly Pick<RankedThread, "threadId" | "archivedAt">[],
   marks: Readonly<Record<string, ProjectThreadMark>> | undefined,
 ): number {
   let rank = 2;

@@ -53,7 +53,7 @@ function row(
   };
 }
 
-it("lists every project thread immediately and keeps a remote-only history row", () => {
+it("lists every project thread immediately and drops the imported rows an older server lists", () => {
   const remote = {
     usage: {
       totalTokens: 5,
@@ -170,7 +170,6 @@ it("lists every project thread immediately and keeps a remote-only history row",
   // A moved, renamed or archived thread's streamed shell wins over the dashboard snapshot.
   expect(ready.data.threads.map((thread) => [thread.threadId, thread.topic])).toEqual([
     ["live", "Web"],
-    ["bb:old", undefined],
     ["only-local", null],
   ]);
   expect(ready.data.threads[0]).toMatchObject({

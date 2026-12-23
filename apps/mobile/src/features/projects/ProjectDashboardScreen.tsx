@@ -121,7 +121,7 @@ const LANE_BAR: Record<ProjectThreadLane, string> = {
 };
 
 function threadStatusWord(
-  thread: { readonly source?: "bb" | "t3" | undefined; readonly archivedAt: string | null },
+  thread: { readonly archivedAt: string | null },
   mark: ProjectThreadMark | undefined,
   labels: ReturnType<typeof projectDashboardLabels>,
 ) {
@@ -976,20 +976,14 @@ export function Dashboard({
                   : pulseFilter === "history"
                     ? settledRecently
                     : []
-              ).map((thread) =>
-                thread.source === "bb" ? (
-                  <ListRowLayout key={thread.threadId} label={thread.title} />
-                ) : (
-                  <ListActionRow
-                    key={thread.threadId}
-                    label={thread.title}
-                    description={
-                      formatRelativeActivity(thread.updatedAt, now, relative) ?? undefined
-                    }
-                    onPress={() => openThread(thread.threadId)}
-                  />
-                ),
-              )}
+              ).map((thread) => (
+                <ListActionRow
+                  key={thread.threadId}
+                  label={thread.title}
+                  description={formatRelativeActivity(thread.updatedAt, now, relative) ?? undefined}
+                  onPress={() => openThread(thread.threadId)}
+                />
+              ))}
               {pulseFilter === "needsYou" && waitingTasks > 0 ? (
                 <ListActionRow
                   label={labels.reviewTasks}
@@ -1151,24 +1145,14 @@ export function Dashboard({
                     <AppText textRole="caption" className="px-4 pt-3 text-foreground-muted">
                       {label} {rows.length.toLocaleString(locale)}
                     </AppText>
-                    {rows
-                      .slice(0, cap)
-                      .map((thread) =>
-                        thread.source === "bb" ? (
-                          <ListRowLayout
-                            key={thread.threadId}
-                            label={thread.title}
-                            description={label}
-                          />
-                        ) : (
-                          <ListActionRow
-                            key={thread.threadId}
-                            label={thread.title}
-                            description={label}
-                            onPress={() => openThread(thread.threadId)}
-                          />
-                        ),
-                      )}
+                    {rows.slice(0, cap).map((thread) => (
+                      <ListActionRow
+                        key={thread.threadId}
+                        label={thread.title}
+                        description={label}
+                        onPress={() => openThread(thread.threadId)}
+                      />
+                    ))}
                     {rows.length > cap ? (
                       <ListActionRow
                         label={labels.more}
@@ -1339,18 +1323,6 @@ export function Dashboard({
                             <AppText textRole="caption">{labels.updatedSinceVisit}</AppText>
                           ) : undefined;
                           const done = projectThreadLane(thread, mark) === "done";
-                          // A BB record has no thread to open, move or preview, so it does not expand.
-                          if (thread.source === "bb")
-                            return (
-                              <View key={thread.threadId} className="border-t border-border-subtle">
-                                <ListRowLayout
-                                  label={thread.title}
-                                  description={description}
-                                  tone={done ? "muted" : "default"}
-                                  {...(meta ? { meta } : {})}
-                                />
-                              </View>
-                            );
                           return (
                             <View key={thread.threadId} className="border-t border-border-subtle">
                               <Disclosure

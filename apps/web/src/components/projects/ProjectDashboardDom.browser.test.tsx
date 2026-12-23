@@ -38,16 +38,10 @@ const quietUsage = {
   estimatedCostUsd: null,
 };
 
-function dashboardThread(
-  threadId: string,
-  title: string,
-  topic: string | null = null,
-  source: "t3" | "bb" = "t3",
-) {
+function dashboardThread(threadId: string, title: string, topic: string | null = null) {
   return {
     threadId: ThreadId.make(threadId),
     title,
-    source,
     topic,
     updatedAt: "2026-01-01T00:00:00.000Z",
     archivedAt: null,
@@ -123,18 +117,6 @@ it("lists only the open threads of a topic while still counting the settled ones
   await expect.element(screen.getByRole("link", { name: /Older work/ })).toBeVisible();
 });
 
-it("keeps BB records readable without making them links", async () => {
-  await using screen = await render(
-    dashboard([
-      dashboardThread("bb:old", "Earlier research", "Android", "bb"),
-      dashboardThread("bb:other", "Earlier notes", "Android", "bb"),
-    ]),
-  );
-  await screen.getByRole("button", { name: /^Android/ }).click();
-  await expect.element(screen.getByText("Earlier research")).toBeVisible();
-  await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
-});
-
 it("draws thread rows as plain rows when the host renders links as buttons", async () => {
   await using screen = await render(
     dashboard([dashboardThread("one", "Billing notes", "Billing")], {
@@ -168,19 +150,32 @@ it("says what is missing while the full read is pending, without inventing a sha
   expect(screen.container.textContent).not.toContain("more not loaded");
 });
 
-it("totals tokens and the estimate and flags what the total leaves out", async () => {
-  const used = (threadId: string, totalTokens: number, estimatedCostUsd: number | null) => ({
-    ...dashboardThread(threadId, threadId, "App"),
-    usage: { ...quietUsage, totalTokens, estimatedCostUsd },
-  });
-  await using screen = await render(
-    dashboard([used("priced", 1500, 0.5), used("unpriced", 100, null)], { detailPending: true }),
-  );
-  expect(document.querySelector(".pd-totals")?.textContent).toBe(
-    "1.6K tokens · $0.50 estimated (partial) · loaded threads only",
-  );
-  await screen.rerender(dashboard([dashboardThread("quiet", "Quiet", "App")]));
-  expect(document.querySelector(".pd-totals")).toBeNull();
+it("shows the project's own total, which its rows do not add up to, and flags a partial price", async () => {
+  const threads = [
+    {
+      ...dashboardThread("one", "One", "App"),
+      usage: { ...quietUsage, totalTokens: 500, estimatedCostUsd: 0.1 },
+    },
+  ];
+  const usage = {
+    ...quietUsage,
+    totalTokens: 1600,
+    measuredTurns: 3,
+    pricedTurns: 3,
+    estimatedCostUsd: 0.5,
+  };
+  const totals = (change: Partial<ProjectDashboard["usage"]>) =>
+    dashboard(threads, { data: { usage: { ...usage, ...change }, hours: quietHours, threads } });
+  // A free model reports a cost of zero, which leaves nothing out of the estimate.
+  await using screen = await render(totals({ reportedCostUsd: 0 }));
+  const line = () => document.querySelector(".pd-totals")?.textContent;
+  expect(line()).toBe("1.6K tokens · $0.50 estimated");
+  for (const missing of [{ pricedTurns: 2 }, { reportedCostUsd: 0.25 }]) {
+    await screen.rerender(totals(missing));
+    expect(line()).toBe("1.6K tokens · $0.50 estimated (partial)");
+  }
+  await screen.rerender(dashboard(threads));
+  expect(line()).toBeUndefined();
 });
 
 it("keeps the settings button in the heading of a full page", async () => {
