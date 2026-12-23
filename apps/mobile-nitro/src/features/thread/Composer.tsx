@@ -25,6 +25,7 @@ import {
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
+import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -157,6 +158,7 @@ import {
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { useDelayedStatus } from "../../lib/useDelayedStatus.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -310,6 +312,37 @@ function RoundButton(props: {
       )}
       {props.menu}
     </Pressable>
+  );
+}
+
+/**
+ * Mic, Stop while recording, and a spinner while dictation starts or transcribes. A phase too brief
+ * for the spinner keeps the icon before it.
+ */
+function DictationButton(props: {
+  readonly phase: VoiceInputPhase;
+  readonly large: boolean;
+  readonly enabled: boolean;
+  readonly onStart: () => void;
+  readonly onStop: () => void;
+}) {
+  const { phase } = props;
+  const recording = phase === "recording";
+  const pending = phase === "preparing" || phase === "transcribing";
+  const shownPending = useDelayedStatus(phase, pending ? phase : null);
+  const holdsIcon = pending && shownPending === null;
+  return (
+    <RoundButton
+      icon={recording || phase === "transcribing" ? "stop.fill" : "mic"}
+      onPress={() => {
+        if (recording) props.onStop();
+        else if (!pending) props.onStart();
+      }}
+      filled={false}
+      large={props.large}
+      enabled={holdsIcon || props.enabled}
+      busy={(pending && !holdsIcon) || phase === "post-processing"}
+    />
   );
 }
 
@@ -1126,7 +1159,6 @@ export const Composer = memo(function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  const dictationBusy = phase === "preparing" || transcribing;
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1769,13 +1801,12 @@ export const Composer = memo(function Composer(props: {
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
-        <RoundButton
-          icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
-          filled={false}
+        <DictationButton
+          phase={phase}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
-          busy={dictationBusy}
+          onStart={() => void startVoiceInput()}
+          onStop={dictation.stop}
         />
       ) : null}
       {dictating ? (

@@ -219,8 +219,16 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* requireEnvironmentScope(scope);
     });
     const geminiKey = yield* GeminiKey.GeminiKey;
+    const readGeminiKey = geminiKey.read.pipe(
+      Effect.tapError((cause) =>
+        // A missing or blank GEMINI_API_KEY is a server without Gemini, not a failure.
+        cause._tag === "ConfigError" && cause.cause._tag === "SchemaError"
+          ? Effect.void
+          : Effect.logWarning("voice: could not read the Gemini key", cause),
+      ),
+    );
     const voices = yield* Effect.cachedWithTTL(
-      Effect.flatMap(geminiKey.read, (key) => listGeminiLiveVoices(key)),
+      Effect.flatMap(readGeminiKey, (key) => listGeminiLiveVoices(key)),
       (exit) => (Exit.isSuccess(exit) ? "1 hour" : 0),
     );
     const threadAsk = yield* LiveThreadAsk.LiveThreadAsk;
@@ -236,7 +244,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "geminiLiveToken",
         Effect.fn("environment.voice.geminiLiveToken")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* geminiKey.read.pipe(
+          return yield* readGeminiKey.pipe(
             Effect.flatMap((key) =>
               mintGeminiLiveToken(
                 key,

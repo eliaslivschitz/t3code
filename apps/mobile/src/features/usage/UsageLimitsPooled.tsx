@@ -227,6 +227,7 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
@@ -251,9 +252,7 @@ function PoolWindowRow({
       {description ? <Text className="text-sm text-foreground-muted">{description}</Text> : null}
       {single ? (
         <View className="h-2.5">
-          <PaceGap
-            timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-          >
+          <PaceGap timeLeft={tick}>
             <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
               <AccountSegment
                 remaining={pool.remainingPercent}
@@ -286,7 +285,11 @@ function PoolWindowRow({
           label === null ? null : (label ?? pool.label),
           description,
           quotaLabel,
-          timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+          tick === null
+            ? null
+            : showUsed
+              ? gt`${{ elapsed: tick }}% of the window elapsed`
+              : gt`${{ timeLeft: tick }}% of the window left`,
           reset,
           pool.pace && m(PACE_LABEL[pool.pace]),
         ]
@@ -317,6 +320,7 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
+        const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
@@ -325,9 +329,9 @@ function PoolWindowRow({
             accessibilityRole="button"
             accessibilityLabel={
               showUsed
-                ? timeLeft === null
+                ? tick === null
                   ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ timeLeft }}% of the window left`
+                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ elapsed: tick }}% of the window elapsed`
                 : timeLeft === null
                   ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
                   : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
@@ -336,9 +340,7 @@ function PoolWindowRow({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap
-              timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-            >
+            <PaceGap timeLeft={tick}>
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment

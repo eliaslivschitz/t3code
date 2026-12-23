@@ -366,7 +366,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
-  usageLimitsShowUsed: false,
+  usageLimitsShowUsed: true,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));

@@ -413,9 +413,8 @@ function SegmentTriggers({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const [segmentRef, paceMark] = usePaceMark(tick);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -428,7 +427,11 @@ function SegmentTriggers({
       ? gt`${{ name }}: ${{ used: displayed }}% used`
       : gt`${{ name }}: ${{ remaining }}% left`,
     resetsIn,
-    timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+    tick === null
+      ? null
+      : showUsed
+        ? gt`${{ elapsed: tick }}% of the window elapsed`
+        : gt`${{ timeLeft: tick }}% of the window left`,
     credits
       ? gt`${plural(
           { count: credits },

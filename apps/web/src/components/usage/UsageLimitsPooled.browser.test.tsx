@@ -87,7 +87,7 @@ it.each([
     return panel()?.querySelector("[aria-hidden]:not(svg)")?.textContent;
   };
   expect({
-    default: await popoverBadge(/12% left/, "12%"),
-    second: await popoverBadge(/100% left/, "100%"),
+    default: await popoverBadge(/88% used/, "88%"),
+    second: await popoverBadge(/: 0% used/, "0%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });

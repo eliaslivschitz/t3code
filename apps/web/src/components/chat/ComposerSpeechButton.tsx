@@ -16,6 +16,7 @@ import {
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -68,6 +69,12 @@ const HEX_LANGUAGE_LABELS: Record<HexLanguage, string> = {
 type DownloadProgress = { downloaded: number; total: number } | null;
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
+
+/** True while starting or transcribing has not lasted long enough to show, as most end at once. */
+function useBriefVoicePhase(phase: VoiceInputState["phase"]): boolean {
+  const pending = phase === "preparing" || phase === "transcribing";
+  return useDelayedStatus(phase, pending ? phase : null) === null && pending;
+}
 
 /** One short status line per phase; also mirrored into the preview annotation editor. */
 export function resolveSpeechPresentation(
@@ -146,12 +153,20 @@ type SpeechControlsProps = {
 
 /**
  * The one dictation control: a mic that becomes Stop while it records and a spinner while
- * dictation starts or the transcript is on its way. It never moves or grows.
+ * dictation starts or the transcript is on its way. A phase too brief for the spinner keeps the
+ * icon before it. It never moves or grows.
  */
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
+  const brief = useBriefVoicePhase(phase);
+  // A retried recording goes to transcribing without recording first, so the phase alone cannot
+  // tell which icon was up.
+  const [lastIcon, setLastIcon] = useState<"mic" | "stop">("mic");
+  const icon =
+    phase === "recording" ? "stop" : phase === "idle" || phase === "error" ? "mic" : lastIcon;
+  if (icon !== lastIcon) setLastIcon(icon);
   const [menuOpen, setMenuOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -239,7 +254,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           variant="ghost"
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
-          aria-disabled={!idle && !recording ? true : undefined}
+          aria-disabled={!idle && !recording && !brief ? true : undefined}
           disabled={idle && props.disabled}
           onPointerDown={onPointerDown}
           onPointerUp={clearLongPress}
@@ -263,7 +278,13 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {!idle && !recording && !brief ? (
+        <Spinner aria-hidden size="sm" />
+      ) : icon === "stop" ? (
+        <StopGlyph />
+      ) : (
+        <MicIcon />
+      )}
     </SharedTooltipTrigger>
   );
 
@@ -556,6 +577,7 @@ export function ComposerSpeechNotice(props: {
   const m = useMessages();
   const { phase } = props.state;
   const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
+  const brief = useBriefVoicePhase(phase);
 
   const content =
     phase === "idle" && props.download ? (
@@ -595,7 +617,7 @@ export function ComposerSpeechNotice(props: {
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
       </VoiceInputPill>
-    ) : props.statusMessage && (phase === "preparing" || phase === "transcribing") ? (
+    ) : props.statusMessage && !brief && (phase === "preparing" || phase === "transcribing") ? (
       <VoiceInputPill>
         <div role="status" className="flex min-w-0 items-center gap-2 px-3">
           <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />

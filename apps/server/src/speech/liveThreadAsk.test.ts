@@ -234,7 +234,9 @@ it.effect("hedges a stalled answer and never reads an empty reply as a missing a
   }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
 });
 
-it.effect("does not call the model when the Gemini key is missing", () => {
+const withoutKey: ReadonlyArray<Record<string, string>> = [{}, { GEMINI_API_KEY: " \n" }];
+
+it.effect.each(withoutKey)("does not call the model without a Gemini key: %j", (env) => {
   let calls = 0;
   const http = HttpClient.make(() => {
     calls += 1;
@@ -249,5 +251,5 @@ it.effect("does not call the model when the Gemini key is missing", () => {
     assert.equal(failed._tag, "LiveThreadAskError");
     if (failed._tag === "LiveThreadAskError") assert.equal(failed.reason, "unavailable");
     assert.equal(calls, 0);
-  }).pipe(provide(http, {}));
+  }).pipe(provide(http, env, "  "));
 });

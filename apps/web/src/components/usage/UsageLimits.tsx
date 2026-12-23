@@ -137,22 +137,21 @@ function WindowBar({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [barRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const [barRef, paceMark] = usePaceMark(tick);
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
   const label = window.label;
   const summary = showUsed
-    ? timeLeft === null
+    ? tick === null
       ? resetsIn
         ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ used: displayed }}% used`
       : resetsIn
-        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left`
+        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ elapsed: tick }}% of the window elapsed, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used: displayed }}% used, ${{ elapsed: tick }}% of the window elapsed`
     : timeLeft === null
       ? resetsIn
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
@@ -177,8 +176,8 @@ function WindowBar({
           <div className="flex flex-col gap-0.5">
             <span className="text-foreground">
               {showUsed
-                ? timeLeft !== null
-                  ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
+                ? tick !== null
+                  ? gt`${{ used: displayed }}% used · ${{ elapsed: tick }}% of the window elapsed`
                   : gt`${{ used: displayed }}% used`
                 : timeLeft !== null
                   ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`

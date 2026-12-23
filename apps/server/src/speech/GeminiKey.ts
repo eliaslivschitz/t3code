@@ -1,10 +1,15 @@
-import type { ServerSettingsError, SettingsSecretUnresolvedError } from "@t3tools/contracts";
+import {
+  type ServerSettingsError,
+  type SettingsSecretUnresolvedError,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -20,7 +25,7 @@ export class GeminiKey extends Context.Service<
   }
 >()("t3/speech/GeminiKey") {}
 
-const environmentKey = Config.Redacted("GEMINI_API_KEY");
+const environmentKey = Config.schema(Schema.Redacted(TrimmedNonEmptyString), "GEMINI_API_KEY");
 
 export const layerEnvironment = Layer.succeed(GeminiKey, { read: environmentKey });
 
@@ -35,7 +40,7 @@ export const layer = Layer.effect(
     const resolver = yield* SecretResolver.SecretResolver;
     const read = Effect.fn("GeminiKey.read")(function* () {
       const { geminiKey } = (yield* settings.getSettings).decisionEngine;
-      if (geminiKey === "") return yield* environmentKey;
+      if (typeof geminiKey === "string" && geminiKey.trim() === "") return yield* environmentKey;
       return Redacted.make(yield* requireSettingsSecret(resolver, geminiKey));
     });
     return GeminiKey.of({ read: read() });

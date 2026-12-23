@@ -25,6 +25,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
@@ -165,6 +166,8 @@ function VoiceActionButton(props: {
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
+  /** Keeps the icon while `loading` has not lasted long enough to show a spinner. */
+  readonly holdsIcon?: boolean;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
 }) {
@@ -202,7 +205,7 @@ function VoiceActionButton(props: {
       }}
       style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
-      {props.loading ? (
+      {props.loading && !props.holdsIcon ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
         <SymbolView
@@ -276,7 +279,8 @@ export function ComposerDictationError(props: {
 
 /**
  * Single-slot dictation button: mic when idle or errored, stop while recording,
- * and a non-tappable spinner while preparing or finishing.
+ * and a non-tappable spinner while preparing or finishing. A preparing or transcribing phase too
+ * brief for the spinner keeps the icon before it.
  */
 export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";
@@ -292,6 +296,14 @@ export function ComposerDictationButton(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const phase = props.state.phase;
+  const pending = phase === "preparing" || phase === "transcribing";
+  const shownPending = useDelayedStatus(phase, pending ? phase : null);
+  // Sending while live dictation prepares goes to transcribing without recording first, so the
+  // phase alone cannot tell which icon was up.
+  const [lastIcon, setLastIcon] = useState<"mic" | "stop.fill">("mic");
+  const icon =
+    phase === "recording" ? "stop.fill" : phase === "idle" || phase === "error" ? "mic" : lastIcon;
+  if (icon !== lastIcon) setLastIcon(icon);
   if (!props.isAvailable) {
     if (phase !== "error" || props.state.errorCode === "no-speech") return null;
     const closeInspectorSheet = use(InspectorSheetContext);
@@ -307,7 +319,7 @@ export function ComposerDictationButton(props: {
   }
 
   const openSettings = phase === "error" && props.state.errorAction === "settings";
-  const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const busy = pending || phase === "post-processing";
   const recording = phase === "recording";
 
   return (
@@ -325,8 +337,9 @@ export function ComposerDictationButton(props: {
                 : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
-      icon={recording ? "stop.fill" : "mic"}
+      icon={icon}
       loading={busy}
+      holdsIcon={pending && shownPending === null}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={
         recording

@@ -492,10 +492,14 @@ function LimitRow({
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
         }
       : null;
+  const windowProgress =
+    tick === null
+      ? null
+      : showUsed
+        ? gt`${{ elapsed: tick }}% of the window elapsed`
+        : gt`${{ timeLeft: tick }}% of the window left`;
   const timing = [
-    pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
-      : null,
+    pace && windowProgress ? `${m(PACE_LABEL[pace])} · ${windowProgress}` : null,
     reset
       ? accounts > 1 && next
         ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
