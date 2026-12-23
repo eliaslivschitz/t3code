@@ -137,6 +137,27 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
   }
 }
 
+/** Why a server could not start a live voice call. Clients name the machine and where to fix it. */
+export class LiveCallError extends Schema.TaggedError<LiveCallError>()(
+  "LiveCallError",
+  {
+    provider: Schema.Literals(["gemini", "openai"]),
+    cause: SpeechErrorCause,
+    reason: Schema.Literals([
+      "missing-key",
+      "unreadable-key",
+      "rejected-key",
+      "rate-limit",
+      "unavailable",
+    ]),
+  },
+  { httpApiStatus: 422 },
+) {
+  override get message() {
+    return `The ${this.provider} live call could not start: ${this.reason}.`;
+  }
+}
+
 export const SpeechEngine = Schema.Literals(["builtin", "hex"]);
 export type SpeechEngine = typeof SpeechEngine.Type;
 

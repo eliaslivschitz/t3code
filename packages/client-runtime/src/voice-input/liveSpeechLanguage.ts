@@ -2,11 +2,18 @@
 // A transcription prompt is written in the language it describes, so it biases toward that language.
 const DETECTED_LANGUAGES = [
   {
+    code: "he",
     name: "Hebrew",
     letters: /[א-ת]{2,}/u,
     transcriptionPrompt: "השיחה בעברית. שמות מוצרים ומונחי קוד יכולים להופיע באנגלית.",
   },
 ];
+
+/** The typed language as a code, or undefined: Gemini closes a call over anything else. */
+export function liveLanguageCode(language: string | undefined) {
+  const code = language?.trim().replaceAll("_", "-");
+  return code && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/iu.test(code) ? code : undefined;
+}
 
 export function recentCallerLanguage(rows: readonly string[] | undefined) {
   const lastUser = rows?.findLast((row) => row.startsWith("user:"));
@@ -19,7 +26,7 @@ export function liveReplyLanguage(
   language: string | undefined,
   rows: readonly string[] | undefined,
 ) {
-  const preferred = language?.trim();
+  const preferred = liveLanguageCode(language);
   if (preferred)
     return (
       "Speak in the caller's selected language (" +

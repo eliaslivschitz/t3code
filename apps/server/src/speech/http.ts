@@ -10,6 +10,7 @@ import {
   EnvironmentHttpApi,
   type EnvironmentHexStatus,
   type EnvironmentSpeechModels,
+  LiveCallError,
   type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
@@ -37,6 +38,7 @@ import * as SpeechDraftCorrection from "./draftCorrection.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as GeminiKey from "./GeminiKey.ts";
 import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
+import { isLiveCallKey } from "./liveCall.ts";
 import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
@@ -219,16 +221,28 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* requireEnvironmentScope(scope);
     });
     const geminiKey = yield* GeminiKey.GeminiKey;
-    const readGeminiKey = geminiKey.read.pipe(
-      Effect.tapError((cause) =>
-        // A missing or blank GEMINI_API_KEY is a server without Gemini, not a failure.
-        cause._tag === "ConfigError" && cause.cause._tag === "SchemaError"
-          ? Effect.void
-          : Effect.logWarning("voice: could not read the Gemini key", cause),
+    const liveGeminiKey = geminiKey.read.pipe(
+      Effect.mapError(
+        (cause) =>
+          new LiveCallError({
+            provider: "gemini",
+            // Only the GEMINI_API_KEY fallback reads config, so nothing is saved either.
+            reason: cause._tag === "ConfigError" ? "missing-key" : "unreadable-key",
+            cause,
+          }),
+      ),
+      Effect.filterOrFail(
+        (key) => isLiveCallKey(Redacted.value(key)),
+        () => new LiveCallError({ provider: "gemini", reason: "unreadable-key" }),
       ),
     );
+    const logLiveCallError = (error: LiveCallError) =>
+      // A server without a key is a choice, not a failure.
+      error.reason === "missing-key"
+        ? Effect.void
+        : Effect.logWarning("voice: a live call was refused", error);
     const voices = yield* Effect.cachedWithTTL(
-      Effect.flatMap(readGeminiKey, (key) => listGeminiLiveVoices(key)),
+      Effect.flatMap(liveGeminiKey, (key) => listGeminiLiveVoices(key)),
       (exit) => (Exit.isSuccess(exit) ? "1 hour" : 0),
     );
     const threadAsk = yield* LiveThreadAsk.LiveThreadAsk;
@@ -237,14 +251,14 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "geminiLiveVoices",
         Effect.fn("environment.voice.geminiLiveVoices")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* voices.pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+          return yield* voices.pipe(Effect.tapError(logLiveCallError));
         }),
       )
       .handle(
         "geminiLiveToken",
         Effect.fn("environment.voice.geminiLiveToken")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* readGeminiKey.pipe(
+          return yield* liveGeminiKey.pipe(
             Effect.flatMap((key) =>
               mintGeminiLiveToken(
                 key,
@@ -252,7 +266,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
                 args.query.threadSearch === "1",
               ),
             ),
-            Effect.catch(() => failEnvironmentInternal("internal_error")),
+            Effect.tapError(logLiveCallError),
           );
         }),
       )
@@ -275,11 +289,14 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "openaiRealtimeToken",
         Effect.fn("environment.voice.openaiRealtimeToken")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          const token = yield* cloud
-            .mintRealtimeToken()
-            .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+          const token = yield* cloud.mintRealtimeToken().pipe(
+            Effect.tapErrorTag("LiveCallError", logLiveCallError),
+            Effect.catchTags({
+              ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
           // ask_thread answers with the Gemini key, so an OpenAI-only server must not offer it.
-          const gemini = yield* geminiKey.read.pipe(Effect.option);
+          const gemini = yield* Effect.option(liveGeminiKey);
           return { token, threadSearch: args.query.threadSearch === "1" && Option.isSome(gemini) };
         }),
       )

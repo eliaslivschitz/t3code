@@ -9,6 +9,7 @@ import {
   formatLiveCost,
   liveCallTotals,
   liveHistoryCost,
+  liveLanguageCode,
   livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
@@ -34,8 +35,9 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { LiveVoiceKeys, useLiveKeys } from "./LiveVoiceKeys";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useEnvironments } from "../../state/environments";
 
 export function GeminiLiveSettings() {
   const book = mobileLiveNotebook();
@@ -50,16 +52,17 @@ function ProviderSettings({
   provider: LiveProvider;
   select: (provider: LiveProvider) => void;
 }) {
-  const { environments } = useEnvironments();
-  const environment =
-    environments.find((e) => e.connection.phase === "connected")?.environmentId ?? null;
+  const keys = useLiveKeys(provider);
+  const environmentMenu = useSettingsEnvironmentMenu();
   const gt = useGT();
   const book = mobileLiveNotebook();
   const [prefs, setPrefs] = useState(() => book.preferences(provider));
   const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
-  const prepared = usePreparedConnection(environment);
+  const prepared = usePreparedConnection(
+    keys.machines.find((machine) => machine.state === "ready")?.environmentId ?? null,
+  );
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from the paired environment while the dialog is open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from a machine whose key works
   useEffect(() => {
     if (provider === "openai" || Option.isNone(prepared)) return;
     const abort = new AbortController();
@@ -97,6 +100,11 @@ function ProviderSettings({
   const [expanded, setExpanded] = useState<LiveCallRecord | null>(null);
 
   const context = buildGeminiLiveContext(prefs, true, true, true).setup;
+  const language = liveLanguageCode(prefs.language);
+  const languageHint =
+    prefs.language.trim() !== "" && !language
+      ? gt`That isn't a language code, so the call will use Automatic.`
+      : gt`Automatic follows the language you speak.`;
   const setupDetails =
     provider === "openai"
       ? buildOpenAIRealtimeSetup({ preferences: prefs }, context).session
@@ -107,7 +115,7 @@ function ProviderSettings({
     setPrefs(next);
   }
   return (
-    <SettingsScreen title={gt`Voice`}>
+    <SettingsScreen title={gt`Live voice`} menus={[environmentMenu]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 px-5 pt-4 pb-12"
@@ -122,11 +130,12 @@ function ProviderSettings({
             />
           ))}
         </SettingsSection>
+        <LiveVoiceKeys provider={provider} {...keys} />
         <SettingsSection title={liveProviderNames[provider]}>
           <ListRow
             icon="mic"
             label={gt`Voice`}
-            detail={prefs.voice}
+            detail={catalog.find((v) => v.id === prefs.voice)?.name ?? prefs.voice}
             onPress={() => {
               setQuery("");
               setPanel("voice");
@@ -135,7 +144,7 @@ function ProviderSettings({
           <ListRow
             icon="globe"
             label={gt`Language`}
-            detail={prefs.language || gt`Automatic`}
+            detail={language ?? gt`Automatic`}
             onPress={() => setPanel("language")}
           />
         </SettingsSection>
@@ -271,14 +280,19 @@ function ProviderSettings({
               </SettingsSection>
             )}
             {panel === "language" && (
-              <AppTextInput
-                accessibilityLabel={panelTitles.language}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="he-IL"
-                value={prefs.language}
-                onChangeText={(language) => change({ language })}
-              />
+              <>
+                <AppTextInput
+                  accessibilityLabel={panelTitles.language}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="he-IL"
+                  value={prefs.language}
+                  onChangeText={(language) => change({ language })}
+                />
+                <Text textRole="footnote" className="px-4 text-foreground-muted">
+                  {languageHint}
+                </Text>
+              </>
             )}
             {panel === "instructions" && (
               <AppTextInput

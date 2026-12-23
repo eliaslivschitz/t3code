@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts";
 import type { AppStateStatus } from "react-native";
 
 import type { AudioSessionToken } from "../../lib/audioSession";
-import {
-  createGeminiLiveProtocolSession,
-  type GeminiLiveSocketLike,
-} from "../../../../../packages/client-runtime/src/voice-input/geminiLive";
+import { createGeminiLiveProtocolSession } from "../../../../../packages/client-runtime/src/voice-input/geminiLive";
+import type { GeminiLiveSocketLike } from "../../../../../packages/client-runtime/src/voice-input/liveConnection";
 import {
   GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS,
   GeminiLiveMobileSession,
+  NO_LIVE_CALL,
   type GeminiLiveMobileDependencies,
+  type LiveCallOwner,
 } from "./geminiLiveMobileSession";
 
 vi.mock("expo-audio", () => ({
@@ -27,6 +27,10 @@ vi.mock("../../lib/audioSession", () => ({
   activateAudioSession: vi.fn(),
   releaseAudioSession: vi.fn(),
 }));
+vi.mock("../../connection/connection-clock", () => ({}));
+vi.mock("../../connection/platform", () => ({}));
+vi.mock("../../state/atom-registry", () => ({}));
+vi.mock("../../state/session", () => ({}));
 vi.mock("./liveDuplexAudio", () => ({}));
 vi.mock("./voiceDestination", () => ({ runSpeech: vi.fn() }));
 vi.mock("expo", () => ({
@@ -42,7 +46,8 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
     subscribe: () => () => {},
     apply: () => {},
   }),
-  mintGeminiLiveToken: vi.fn(),
+  createLiveLevels: () => ({ set: () => {} }),
+  liveCallRequests: vi.fn(),
 }));
 
 class FakeSocket implements GeminiLiveSocketLike {
@@ -85,28 +90,40 @@ class FakeSocket implements GeminiLiveSocketLike {
   }
 }
 
-const prepared = {} as PreparedConnection;
+const caller = (key: string): LiveCallOwner => ({
+  key,
+  title: key,
+  environmentId: EnvironmentId.make("legion"),
+  open: () => {},
+});
+const owner = caller("thread");
+const notification = { title: "Gemini Live call", text: "thread", hangUp: "Hang up" };
 
-function setup(overrides: Partial<GeminiLiveMobileDependencies> = {}) {
+function setup(
+  overrides: Partial<GeminiLiveMobileDependencies> = {},
+  mintToken = async () => ({ token: "ephemeral-token" }),
+) {
   let frameListener: ((pcmBase64: string) => void) | null = null;
   let appStateListener: ((state: AppStateStatus) => void) | null = null;
+  let hangUpListener = () => {};
   const releaseKeepAwake = vi.fn();
   const unsubscribeFrames = vi.fn();
   const unsubscribeAppState = vi.fn();
   const token: AudioSessionToken = { kind: "live", released: false };
   const base = {
     isAvailable: vi.fn(() => true),
+    machineName: () => "Legion",
+    requests: () => ({ mintToken, askThread: async () => "" }),
     requestMicrophonePermission: vi.fn(async () => true),
     requestCameraPermission: vi.fn(async () => true),
     acquireAudioSession: vi.fn((_onCancel: () => void) => token),
     activateAudioSession: vi.fn(async () => true),
     releaseAudioSession: vi.fn(async () => {}),
     keepAwake: vi.fn(() => releaseKeepAwake),
-    mintToken: vi.fn(async () => ({ token: "ephemeral-token" })),
     createProtocolSession: vi.fn((options) =>
       createGeminiLiveProtocolSession({ ...options, WebSocket: FakeSocket }),
     ),
-    prepareAudio: vi.fn(async () => {}),
+    prepareAudio: vi.fn(async () => true),
     startAudio: vi.fn(async () => {}),
     writeAudio: vi.fn(async (_pcmBase64: string) => {}),
     flushAudio: vi.fn(async () => {}),
@@ -114,12 +131,22 @@ function setup(overrides: Partial<GeminiLiveMobileDependencies> = {}) {
       frameListener = listener;
       return unsubscribeFrames;
     }),
+    subscribeAudioPaused: () => () => {},
+    subscribeAudioEnded: () => () => {},
+    startService: async () => false,
+    subscribeHangUp: (listener) => {
+      hangUpListener = listener;
+      return () => {};
+    },
+    subscribeNetworkChanges: () => () => {},
+    runDueTimers: vi.fn(),
     captureScreenFrame: vi.fn(async () => "screen-jpeg"),
     pickImage: vi.fn(async (): Promise<string | null> => "picked-jpeg"),
     subscribeAppState: vi.fn((listener: (state: AppStateStatus) => void) => {
       appStateListener = listener;
       return unsubscribeAppState;
     }),
+    appInFront: vi.fn(async () => {}),
   } satisfies GeminiLiveMobileDependencies;
   const deps = Object.assign(base, overrides);
   const session = new GeminiLiveMobileSession(deps);
@@ -132,15 +159,22 @@ function setup(overrides: Partial<GeminiLiveMobileDependencies> = {}) {
     unsubscribeAppState,
     emitFrame: (pcm: string) => frameListener?.(pcm),
     emitAppState: (state: AppStateStatus) => appStateListener?.(state),
+    emitHangUp: () => hangUpListener(),
   };
 }
 
-async function connect(harness: ReturnType<typeof setup>) {
-  await harness.session.start(prepared);
+/** Lets the newest socket come up, as the provider would. */
+function answer() {
   const socket = FakeSocket.last!;
   socket.open();
   socket.receive({ setupComplete: {} });
-  await vi.waitFor(() => expect(harness.session.getSnapshot().phase).toBe("active"));
+  return socket;
+}
+
+async function connect(harness: ReturnType<typeof setup>, from = owner) {
+  await harness.session.start(from, {}, notification);
+  const socket = answer();
+  expect(harness.session.getSnapshot().phase).toBe("active");
   return socket;
 }
 
@@ -157,7 +191,8 @@ describe("GeminiLiveMobileSession", () => {
     vi.useFakeTimers();
     const started = Promise.withResolvers<void>();
     const h = setup({ startAudio: () => started.promise });
-    await h.session.start(prepared, { provider: "openai" });
+    void h.session.start(owner, { provider: "openai" }, notification);
+    await vi.waitFor(() => expect(FakeSocket.last).not.toBeNull());
     const socket = FakeSocket.last!;
     expect(socket.url).toContain("api.openai.com/v1/realtime");
     socket.open();
@@ -214,13 +249,6 @@ describe("GeminiLiveMobileSession", () => {
     harness.session.subscribe(() => phases.push(harness.session.getSnapshot().phase));
 
     const socket = await connect(harness);
-    expect(harness.deps.mintToken).toHaveBeenCalledWith(
-      prepared,
-      expect.any(AbortSignal),
-      false,
-      false,
-      "gemini",
-    );
     expect(socket.url).toContain("access_token=ephemeral-token");
     expect(harness.deps.activateAudioSession).toHaveBeenCalledWith(harness.token);
     expect(harness.deps.keepAwake).toHaveBeenCalledOnce();
@@ -228,8 +256,8 @@ describe("GeminiLiveMobileSession", () => {
     expect(harness.deps.startAudio).toHaveBeenCalledOnce();
     expect(phases).toEqual(["connecting", "active"]);
 
-    harness.emitFrame("mic-pcm");
-    expect(socket.realtime("audio")).toEqual(["mic-pcm"]);
+    harness.emitFrame("AAAAAA==");
+    expect(socket.realtime("audio")).toEqual(["AAAAAA=="]);
 
     socket.receive({
       serverContent: {
@@ -242,22 +270,20 @@ describe("GeminiLiveMobileSession", () => {
     expect(harness.deps.flushAudio).toHaveBeenCalledOnce();
 
     harness.session.hangUp();
-    expect(harness.session.getSnapshot()).toEqual(
-      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
-    );
+    expect(harness.session.getSnapshot()).toEqual(NO_LIVE_CALL);
     expect(harness.unsubscribeFrames).toHaveBeenCalledOnce();
     expect(harness.unsubscribeAppState).toHaveBeenCalledOnce();
     expect(harness.releaseKeepAwake).toHaveBeenCalledOnce();
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
     expect(socket.readyState).toBe(3);
 
-    harness.emitFrame("late-pcm");
-    expect(socket.realtime("audio")).toEqual(["mic-pcm"]);
+    harness.emitFrame("AQIDBA==");
+    expect(socket.realtime("audio")).toEqual(["AAAAAA=="]);
   });
 
   it("stops before taking the audio session when the microphone is denied", async () => {
     const harness = setup({ requestMicrophonePermission: vi.fn(async () => false) });
-    await harness.session.start(prepared);
+    await harness.session.start(owner, {}, notification);
     expect(harness.session.getSnapshot()).toEqual(
       expect.objectContaining({
         phase: "idle",
@@ -266,26 +292,24 @@ describe("GeminiLiveMobileSession", () => {
       }),
     );
     expect(harness.deps.acquireAudioSession).not.toHaveBeenCalled();
-    expect(harness.deps.mintToken).not.toHaveBeenCalled();
+    expect(FakeSocket.last).toBeNull();
     expect(harness.unsubscribeAppState).toHaveBeenCalledOnce();
   });
 
   it("reports unavailable without native duplex audio", async () => {
     const harness = setup({ isAvailable: vi.fn(() => false) });
-    await harness.session.start(prepared);
-    expect(harness.session.getSnapshot().error).toBe("unavailable");
+    await harness.session.start(owner, {}, notification);
+    expect(harness.session.getSnapshot().error).toBe("unsupported");
     expect(harness.deps.requestMicrophonePermission).not.toHaveBeenCalled();
   });
 
   it("gives up when another owner keeps the audio session", async () => {
-    const subscribeAudioEnded = vi.fn(() => () => {});
-    const harness = setup({ activateAudioSession: vi.fn(async () => false), subscribeAudioEnded });
-    await harness.session.start(prepared);
+    const harness = setup({ activateAudioSession: vi.fn(async () => false) });
+    await harness.session.start(owner, {}, notification);
     expect(harness.session.getSnapshot()).toMatchObject({ phase: "idle", error: "audio_busy" });
     expect(harness.deps.keepAwake).not.toHaveBeenCalled();
-    expect(harness.deps.mintToken).not.toHaveBeenCalled();
+    expect(FakeSocket.last).toBeNull();
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
-    expect(subscribeAudioEnded).not.toHaveBeenCalled();
   });
 
   it("hangs up when the audio session is taken over", async () => {
@@ -301,29 +325,61 @@ describe("GeminiLiveMobileSession", () => {
     expect(harness.releaseKeepAwake).toHaveBeenCalledOnce();
   });
 
-  it("reports a failed connection when the socket drops", async () => {
+  it("keeps the microphone while a dropped line comes back", async () => {
     const harness = setup();
-    const socket = await connect(harness);
-    socket.onclose?.({ wasClean: false, code: 1006 });
-    expect(harness.session.getSnapshot()).toMatchObject({
-      phase: "idle",
-      error: "connection_failed",
-    });
+    const dropped = await connect(harness);
+    dropped.onclose?.({ code: 1006 });
+    expect(harness.session.getSnapshot()).toMatchObject({ phase: "connecting", error: null });
+    await vi.waitFor(() => expect(FakeSocket.last).not.toBe(dropped));
+    const next = answer();
+    expect(harness.session.getSnapshot().phase).toBe("active");
+    expect(harness.deps.releaseAudioSession).not.toHaveBeenCalled();
+    harness.emitFrame("AAAA");
+    expect(next.realtime("audio")).toEqual(["AAAA"]);
+    harness.session.hangUp();
+  });
+
+  it("ends the running call when another thread starts one", async () => {
+    const harness = setup();
+    const first = await connect(harness);
+    const second = await connect(harness, caller("other thread"));
+    expect(first.readyState).toBe(3);
+    expect(second.readyState).toBe(1);
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledOnce();
+    expect(harness.session.getSnapshot().call?.owner.key).toBe("other thread");
+    harness.session.hangUp();
+  });
+
+  it("goes on with the thread its draft became", async () => {
+    let environment = () => owner.environmentId;
+    const harness = setup({
+      requests: (_options, environmentId) => {
+        environment = environmentId;
+        return { mintToken: async () => ({ token: "token" }) };
+      },
+    });
+    await connect(harness, caller("draft"));
+    const sent = { ...caller("thread"), environmentId: EnvironmentId.make("vps") };
+    harness.session.follow("another draft", sent);
+    expect(harness.session.getSnapshot().call?.owner.key).toBe("draft");
+    harness.session.follow("draft", sent);
+    expect(harness.session.getSnapshot()).toMatchObject({
+      phase: "active",
+      call: { owner: { key: "thread" } },
+    });
+    expect(environment()).toBe("vps");
+    harness.session.hangUp();
   });
 
   it("cancels a connecting call without opening a socket", async () => {
     const minted = Promise.withResolvers<{ token: string }>();
-    const harness = setup({ mintToken: vi.fn(() => minted.promise) });
-    const starting = harness.session.start(prepared);
-    await vi.waitFor(() => expect(harness.deps.mintToken).toHaveBeenCalled());
+    const harness = setup({}, () => minted.promise);
+    await harness.session.start(owner, {}, notification);
     harness.session.hangUp();
     minted.resolve({ token: "late-token" });
-    await starting;
-    expect(harness.deps.createProtocolSession).not.toHaveBeenCalled();
-    expect(harness.session.getSnapshot()).toEqual(
-      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
-    );
+    await minted.promise;
+    expect(FakeSocket.last).toBeNull();
+    expect(harness.session.getSnapshot()).toEqual(NO_LIVE_CALL);
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledOnce();
   });
 
@@ -345,6 +401,7 @@ describe("GeminiLiveMobileSession", () => {
 
     harness.session.toggleScreenShare();
     expect(harness.session.getSnapshot().visual).toBe("screen");
+    await vi.advanceTimersByTimeAsync(0);
     expect(captures).toHaveLength(1);
     // A slow capture holds the next one back instead of piling up.
     await vi.advanceTimersByTimeAsync(GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS * 3);
@@ -430,41 +487,66 @@ describe("GeminiLiveMobileSession", () => {
   });
 
   it("tears the call down when the app goes to the background", async () => {
+    vi.useFakeTimers();
     const harness = setup();
     const socket = await connect(harness);
     harness.session.toggleScreenShare();
     harness.emitAppState("inactive");
     expect(harness.session.getSnapshot().phase).toBe("active");
     harness.emitAppState("background");
-    expect(harness.session.getSnapshot()).toEqual(
-      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
-    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.session.getSnapshot()).toEqual(NO_LIVE_CALL);
     expect(socket.readyState).toBe(3);
     expect(harness.releaseKeepAwake).toHaveBeenCalledOnce();
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
   });
 
+  it("goes on in the background while its notification runs, which can end it", async () => {
+    vi.useFakeTimers();
+    const notified = Promise.withResolvers<boolean>();
+    const startService = vi.fn(() => notified.promise).mockResolvedValueOnce(false);
+    const harness = setup({ startService });
+    const socket = await connect(harness);
+    // Android refused the notification at first, so it is tried again once the app is in front.
+    harness.emitAppState("active");
+    // The app can leave the screen before Android has answered.
+    harness.emitAppState("background");
+    notified.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    harness.emitFrame("AAAA");
+    expect(socket.realtime("audio")).toEqual(["AAAA"]);
+    // Android runs no timers here, and the app still has to reach its servers.
+    expect(harness.deps.runDueTimers).toHaveBeenCalledOnce();
+    harness.emitHangUp();
+    expect(harness.session.getSnapshot()).toEqual(NO_LIVE_CALL);
+    expect(socket.readyState).toBe(3);
+  });
+
   it("stays connected while a permission sheet or picker backgrounds the app", async () => {
+    vi.useFakeTimers();
     const permission = Promise.withResolvers<boolean>();
     const harness = setup({ requestMicrophonePermission: vi.fn(() => permission.promise) });
-    const starting = harness.session.start(prepared);
+    const starting = harness.session.start(owner, {}, notification);
     harness.emitAppState("background");
     expect(harness.session.getSnapshot().phase).toBe("connecting");
     permission.resolve(true);
     await starting;
-    FakeSocket.last!.open();
-    FakeSocket.last!.receive({ setupComplete: true });
-    await vi.waitFor(() => expect(harness.session.getSnapshot().phase).toBe("active"));
+    const socket = answer();
+    expect(harness.session.getSnapshot().phase).toBe("active");
 
-    const picked = Promise.withResolvers<string | null>();
-    harness.deps.pickImage.mockImplementation(() => picked.promise);
+    // Android hands over the picture before it brings the app back.
+    const returned = Promise.withResolvers<void>();
+    harness.deps.appInFront.mockImplementation(() => returned.promise);
     const sharing = harness.session.shareImage();
     harness.emitAppState("background");
+    await vi.advanceTimersByTimeAsync(0);
     expect(harness.session.getSnapshot().phase).toBe("active");
-    picked.resolve(null);
-    expect(await sharing).toBe(false);
+    returned.resolve();
+    expect(await sharing).toBe(true);
+    expect(socket.realtime("video")).toEqual(["picked-jpeg"]);
 
     harness.emitAppState("background");
+    await vi.advanceTimersByTimeAsync(0);
     expect(harness.session.getSnapshot().phase).toBe("idle");
   });
 });

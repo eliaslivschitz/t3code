@@ -7,10 +7,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import type { HttpClient } from "effect/http";
 import {
   CloudSpeechError,
   EnvironmentInternalError,
   EnvironmentRequestInvalidError,
+  LiveCallError,
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
@@ -37,12 +39,14 @@ import {
   makeEnvironmentHttpApiUrlBuilder,
 } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
+import type { LiveCallOptions } from "./geminiLive.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+const isLiveCallError = Schema.is(LiveCallError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
@@ -100,6 +104,14 @@ export const getEnvironmentHexStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.hexStatus({ headers }),
   });
 
+const liveCallErrorFromCause = <E extends { readonly _tag: string; readonly cause?: unknown }>(
+  error: E,
+) =>
+  error._tag === "RemoteEnvironmentAuthFetchError" && isLiveCallError(error.cause)
+    ? error.cause
+    : error;
+
+/** Starts no session, so Settings can also use it to test a machine's key. */
 export const mintGeminiLiveToken = (
   prepared: PreparedConnection,
   threadMessage = false,
@@ -117,7 +129,7 @@ export const mintGeminiLiveToken = (
     method: "POST",
     path: (urls) => urls[endpoint]({ query }),
     run: ({ client, headers }) => client[endpoint]({ headers, query }),
-  });
+  }).pipe(Effect.mapError(liveCallErrorFromCause));
 };
 
 export const askLiveThread = (
@@ -142,6 +154,41 @@ export const askLiveThread = (
   });
 };
 
+/**
+ * What a call asks the server that hosts its thread. The connection is read for every request,
+ * because a call outlives the route it started on.
+ */
+export function liveCallRequests(
+  call: LiveCallOptions,
+  prepared: () => PreparedConnection | null,
+  run: <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) => Promise<A>,
+): Pick<LiveCallOptions, "mintToken" | "askThread"> {
+  const { threadId } = call;
+  const ask = <A, E>(
+    effect: (connection: PreparedConnection) => Effect.Effect<A, E, HttpClient.HttpClient>,
+  ) => {
+    const connection = prepared();
+    return connection ? run(effect(connection)) : Promise.reject(new Error("Not connected"));
+  };
+  return {
+    mintToken: () =>
+      ask((connection) =>
+        mintGeminiLiveToken(
+          connection,
+          Boolean(call.onSendMessage),
+          Boolean(call.visibleThread),
+          call.provider,
+        ),
+      ),
+    askThread:
+      threadId &&
+      ((question) =>
+        ask((connection) =>
+          askLiveThread(connection, threadId, question, call.preferences?.language),
+        ).then(({ answer }) => answer)),
+  };
+}
+
 export const getGeminiLiveVoices = (prepared: PreparedConnection) =>
   request({
     group: "voice",
@@ -149,7 +196,7 @@ export const getGeminiLiveVoices = (prepared: PreparedConnection) =>
     method: "GET",
     path: (urls) => urls.geminiLiveVoices(),
     run: ({ client, headers }) => client.geminiLiveVoices({ headers }),
-  });
+  }).pipe(Effect.mapError(liveCallErrorFromCause));
 
 const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
   const query = warm === undefined ? {} : { warm };

@@ -1,32 +1,30 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
-  askLiveThread,
   createGeminiLiveProtocolSession,
-  mintGeminiLiveToken,
-  type LiveCallOptions,
   type GeminiLiveAudioFrame,
   type GeminiLiveProtocolSession,
+  type LiveCallFailure,
+  type LiveCallOptions,
 } from "@t3tools/client-runtime/voice-input";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { requestMicrophone } from "./requestMicrophone";
-import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 
+/** 40 ms at 16 kHz, so the provider hears the caller stop as soon as it can. */
+const CHUNK_SAMPLES = 640;
+/** A microphone that dies sooner than this after opening is not opened again. */
+const STEADY_MICROPHONE_MS = 2_000;
+
+/** Runs one call on this computer's microphone and speaker until `signal` aborts. */
 export async function openGeminiLive(
-  prepared: PreparedConnection,
+  options: LiveCallOptions,
   signal: AbortSignal,
-  onClose: (failed: boolean) => void,
-  onReady: () => void,
-  options: LiveCallOptions = {},
-) {
+  onClose: (failure: LiveCallFailure | "microphone-lost" | null) => void,
+): Promise<GeminiLiveProtocolSession["sendVideoJpegBase64"]> {
   const output = new AudioContext();
-  let recorder: AudioWorkletNode | undefined;
-  let microphone: MediaStream | undefined;
-  let sink: GainNode | undefined;
-  let session: GeminiLiveProtocolSession | undefined;
   const playing = new Set<AudioBufferSourceNode>();
   const cueSources = new Set<AudioBufferSourceNode>();
+  let microphone: MediaStream | undefined;
   let stopped = false;
   let nextTime = 0;
 
@@ -48,22 +46,11 @@ export async function openGeminiLive(
     cueSources.clear();
     if (playing.size === 0) nextTime = output.currentTime;
   };
-  const stopCapture = () => {
-    if (stopped) return;
-    stopped = true;
-    microphone?.getTracks().forEach((track) => track.stop());
-    recorder?.port.close();
-    recorder?.disconnect();
-    sink?.disconnect();
-    stopPlayback();
-    void output.close();
-  };
   const play = (frame: GeminiLiveAudioFrame) => {
-    if (stopped || signal.aborted || frame.pcm16.length === 0 || output.state !== "running") return;
+    if (stopped || frame.pcm16.length === 0) return;
     if (frame.cue) {
       if (cueSources.size === 0 && nextTime > output.currentTime + 0.02) return;
     } else if (cueSources.size > 0) stopCue();
-    if (nextTime - output.currentTime > 10) stopPlayback();
     const buffer = output.createBuffer(1, frame.pcm16.length, frame.sampleRate);
     buffer.copyToChannel(
       Float32Array.from(frame.pcm16, (sample) => sample / 32768),
@@ -79,87 +66,89 @@ export async function openGeminiLive(
       cueSources.delete(source);
       source.disconnect();
     };
+    // A reply arrives faster than it is spoken, so its frames queue up behind each other.
     nextTime = Math.max(nextTime, output.currentTime);
     source.start(nextTime);
     nextTime += buffer.duration;
   };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    microphone?.getTracks().forEach((track) => track.stop());
+    stopPlayback();
+    void output.close();
+  };
 
-  signal.addEventListener("abort", stopCapture, { once: true });
+  signal.addEventListener("abort", stop, { once: true });
+  // A phone call or another app can suspend the audio, which silences both sides.
+  output.addEventListener("statechange", () => {
+    if (!stopped && output.state !== "running") output.resume().catch(() => {});
+  });
   try {
     await output.resume();
-    const microphoneId = await chooseRecordingMicrophone();
-    signal.throwIfAborted();
-    microphone = await requestMicrophone(microphoneId, signal, {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    });
-    microphone.getAudioTracks()[0]?.addEventListener(
-      "ended",
-      () => {
-        if (!signal.aborted) onClose(true);
-      },
-      { signal },
-    );
-    await output.audioWorklet.addModule(workletUrl);
-    signal.throwIfAborted();
-    recorder = new AudioWorkletNode(output, "t3-pcm-capture", {
-      channelCount: 1,
-      processorOptions: { chunkSamples: 1600, unlimitedDuration: true },
-    });
-    // Chromium only pulls an AudioWorklet while it stays connected to destination.
-    // Zero gain keeps that clock without playing the microphone back out the speakers.
-    sink = output.createGain();
-    sink.gain.value = 0;
-    output.createMediaStreamSource(microphone).connect(recorder);
-    recorder.connect(sink);
-    sink.connect(output.destination);
-    recorder.port.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (data instanceof Float32Array) session?.sendAudioPcm16(floatToPcm16(data));
+    const openMicrophone = async () => {
+      const preferred = await chooseRecordingMicrophone();
+      signal.throwIfAborted();
+      const stream = await requestMicrophone(preferred, signal, {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      });
+      microphone = stream;
+      // Hanging up just before this found no microphone to stop.
+      if (signal.aborted) stream.getTracks().forEach((track) => track.stop());
+      signal.throwIfAborted();
+      return stream;
     };
-    const mint = () =>
-      runEnvironmentSpeech(
-        mintGeminiLiveToken(
-          prepared,
-          Boolean(options.onSendMessage),
-          Boolean(options.visibleThread),
-          options.provider,
-        ),
-        { signal },
-      );
-    const { token, threadSearch } = await mint();
-    signal.throwIfAborted();
-    const threadId = options.threadId;
-    session = createGeminiLiveProtocolSession({
+    const opened = await openMicrophone();
+    const session = createGeminiLiveProtocolSession({
       ...options,
-      askThread:
-        options.askThread ??
-        (threadId === undefined
-          ? undefined
-          : (question) =>
-              runEnvironmentSpeech(
-                askLiveThread(prepared, threadId, question, options.preferences?.language),
-                { signal },
-              ).then((result) => result.answer)),
-      allowThreadSearch: threadSearch === true,
-      mintToken: () => mint().then((next) => next.token),
-      token,
       signal,
-      onReady: () => {
-        recorder?.port.postMessage("start", []);
-        onReady();
-      },
       onAudioPcm16: play,
       onInterrupted: stopPlayback,
       // A wait cue must stop without cutting model speech that is already queued.
       onFlushPlayback: stopCue,
       onClose,
     });
-    return (jpeg: string, force = false) => {
-      session?.sendVideoJpegBase64(jpeg, force);
+    window.addEventListener("online", session.networkChanged, { signal });
+    await output.audioWorklet.addModule(workletUrl);
+    signal.throwIfAborted();
+    const recorder = new AudioWorkletNode(output, "t3-pcm-capture", {
+      channelCount: 1,
+      processorOptions: { chunkSamples: CHUNK_SAMPLES },
+    });
+    recorder.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (data instanceof Float32Array) session.sendAudioPcm16(floatToPcm16(data));
     };
+    // Chromium only pulls an AudioWorklet while it stays connected to destination.
+    // Zero gain keeps that clock without playing the microphone back out the speakers.
+    const sink = output.createGain();
+    sink.gain.value = 0;
+    recorder.connect(sink);
+    sink.connect(output.destination);
+    const record = (stream: MediaStream) => {
+      const source = output.createMediaStreamSource(stream);
+      source.connect(recorder);
+      const since = performance.now();
+      stream.getAudioTracks()[0]?.addEventListener(
+        "ended",
+        () => {
+          source.disconnect();
+          const steady = performance.now() - since > STEADY_MICROPHONE_MS;
+          // An unplugged headset leaves the computer's other microphone.
+          (steady ? openMicrophone().then(record) : Promise.reject()).catch(() => {
+            if (!signal.aborted) onClose("microphone-lost");
+          });
+        },
+        { signal },
+      );
+    };
+    record(opened);
+    // What the caller says before the line is ready is kept and answered.
+    recorder.port.postMessage("start", []);
+    return session.sendVideoJpegBase64;
   } catch (error) {
-    if (!signal.aborted) stopCapture();
+    stop();
     throw error;
   }
 }

@@ -1,4 +1,5 @@
 import {
+  liveCaptionPlaceholder,
   liveCaptionStatus,
   liveCaptionStatusText,
   type LiveCaptionsStore,
@@ -6,6 +7,8 @@ import {
 import { useGT, useMessages } from "gt-react";
 import { PhoneIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { textDirection } from "~/textDirection";
+import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 export function liveCaptionsBannerItem(
@@ -18,38 +21,42 @@ export function liveCaptionsBannerItem(
     icon: <PhoneIcon />,
     title: provider,
     description: <LiveCaptionStatusText captions={captions} />,
-    children: <LiveCaptionLine captions={captions} provider={provider} />,
+    children: <LiveCaptionLine captions={captions} />,
   };
 }
 
 function LiveCaptionStatusText({ captions }: { captions: LiveCaptionsStore }) {
   const resolve = useMessages();
   const status = liveCaptionStatus(useSyncExternalStore(captions.subscribe, captions.get));
-  return liveCaptionStatusText(status, resolve);
+  return <span aria-live="polite">{liveCaptionStatusText(status, resolve)}</span>;
 }
 
-function LiveCaptionLine({
-  captions,
-  provider,
-}: {
-  captions: LiveCaptionsStore;
-  provider: string;
-}) {
+/**
+ * Two lines that keep the newest words in view: a longer caption runs out over the top. The
+ * banner's title already names the model, so only the caller's own words get a label.
+ */
+function LiveCaptionLine({ captions }: { captions: LiveCaptionsStore }) {
   const gt = useGT();
-  const { speaker, text } = useSyncExternalStore(captions.subscribe, captions.get);
+  const resolve = useMessages();
+  const current = useSyncExternalStore(captions.subscribe, captions.get);
+  const { speaker, text } = current;
   return (
-    <p dir="auto" aria-live="polite" className="line-clamp-2 text-sm">
-      {speaker === null ? (
-        <span className="text-muted-foreground">{gt`Listening…`}</span>
-      ) : (
-        <>
-          <span className="font-medium">
-            {speaker === "user" ? gt`You` : provider}
-            {": "}
-          </span>
-          {text}
-        </>
-      )}
-    </p>
+    <ComposerBanner.Body className="me-2 mb-1 flex max-h-[2lh] flex-col justify-end overflow-hidden text-sm">
+      <p dir={textDirection(text) ?? "auto"} className="shrink-0">
+        {speaker === null ? (
+          <span className="text-muted-foreground">{liveCaptionPlaceholder(current, resolve)}</span>
+        ) : (
+          <>
+            {speaker === "user" && (
+              <span className="font-medium">
+                {gt`You`}
+                {": "}
+              </span>
+            )}
+            {text}
+          </>
+        )}
+      </p>
+    </ComposerBanner.Body>
   );
 }

@@ -8,15 +8,16 @@ import {
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import type { LiveCallFailure } from "./liveCallFailure.ts";
+import { GEMINI_LIVE_SETUP_TIMEOUT_MS } from "./liveConnection.ts";
 import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import {
   GEMINI_LIVE_AUDIO_MIME,
-  GEMINI_LIVE_MAX_BUFFERED_BYTES,
-  GEMINI_LIVE_SETUP_TIMEOUT_MS,
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   GEMINI_LIVE_VIDEO_MIME,
+  LIVE_MAX_BUFFERED_BYTES,
   buildGeminiLiveSetupMessage,
   buildGeminiLiveSocketUrl,
   createGeminiLiveProtocolSession,
@@ -40,7 +41,7 @@ class FakeSocket {
   onopen: ((event: unknown) => void) | null = null;
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
-  onclose: ((event: { readonly wasClean?: boolean; readonly code?: number }) => void) | null = null;
+  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
 
   constructor(url: string) {
     this.url = url;
@@ -78,7 +79,7 @@ function start(options?: {
   const onAudio = vi.fn<(frame: GeminiLiveAudioFrame) => void>();
   const onInterrupted = vi.fn();
   const onFlushPlayback = vi.fn();
-  const onClose = vi.fn<(failed: boolean) => void>();
+  const onClose = vi.fn<(failure: LiveCallFailure | null) => void>();
   const session = createGeminiLiveProtocolSession({
     ...options?.live,
     token: "tok en",
@@ -206,9 +207,12 @@ it("completes setup and plays parsed pcm until the model interrupts", () => {
     socket.receive({ setupComplete: {} });
     expect(onReady).toHaveBeenCalledOnce();
     expect(session.sendAudioPcm16(pcm)).toBe(true);
-    expect(JSON.parse(socket.sent[1] ?? "")).toEqual({
-      realtimeInput: { audio: { mimeType: GEMINI_LIVE_AUDIO_MIME, data: encodePcm16Base64(pcm) } },
-    });
+    // What the caller said while the call was connecting goes out first.
+    expect(socket.sent.slice(1).map((sent) => JSON.parse(sent))).toEqual(
+      ["AAEC", encodePcm16Base64(pcm)].map((data) => ({
+        realtimeInput: { audio: { mimeType: GEMINI_LIVE_AUDIO_MIME, data } },
+      })),
+    );
     socket.receive({
       serverContent: {
         modelTurn: {
@@ -224,7 +228,7 @@ it("completes setup and plays parsed pcm until the model interrupts", () => {
     socket.receive({ serverContent: { interrupted: true } });
     expect(onInterrupted).toHaveBeenCalledOnce();
     socket.receive("not-json");
-    expect(onClose).toHaveBeenCalledExactlyOnceWith(true);
+    expect(onClose).toHaveBeenCalledExactlyOnceWith("disconnected");
   } finally {
     session.close();
   }
@@ -239,9 +243,9 @@ it("fails when setup does not finish within 30s and ignores the deadline after s
     expect(timedOut.onClose).not.toHaveBeenCalled();
     expect(timedOut.onReady).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    expect(timedOut.onClose).toHaveBeenCalledExactlyOnceWith(true);
+    expect(timedOut.onClose).toHaveBeenCalledExactlyOnceWith("unavailable");
     expect(timedOut.socket.closed).toBe(true);
-    timedOut.socket.onclose?.({ wasClean: false, code: 1006 });
+    timedOut.socket.onclose?.({ code: 1006 });
     expect(timedOut.onClose).toHaveBeenCalledOnce();
 
     const readySession = start();
@@ -254,21 +258,17 @@ it("fails when setup does not finish within 30s and ignores the deadline after s
   }
 });
 
-it("drops audio at the buffer cap and sends when bufferedAmount is missing", () => {
-  const blocked = start();
-  try {
-    ready(blocked.session, blocked.socket);
-    blocked.socket.bufferedAmount = GEMINI_LIVE_MAX_BUFFERED_BYTES;
-    expect(blocked.session.sendAudioBase64("AAEC")).toBe(false);
-    expect(blocked.socket.sent).toHaveLength(1);
-    blocked.socket.bufferedAmount = GEMINI_LIVE_MAX_BUFFERED_BYTES - 1;
-    expect(blocked.session.sendAudioBase64("AAEC")).toBe(true);
-    blocked.socket.bufferedAmount = undefined;
-    expect(blocked.session.sendAudioPcm16(pcm)).toBe(true);
-    expect(blocked.socket.sent).toHaveLength(3);
-  } finally {
-    blocked.session.close();
-  }
+it("sends audio below the buffer cap or without a bufferedAmount, and counts a full line as lost", () => {
+  const { session, socket, onClose } = start();
+  ready(session, socket);
+  socket.bufferedAmount = LIVE_MAX_BUFFERED_BYTES.gemini - 1;
+  expect(session.sendAudioBase64("AAEC")).toBe(true);
+  socket.bufferedAmount = undefined;
+  expect(session.sendAudioPcm16(pcm)).toBe(true);
+  expect(socket.sent).toHaveLength(3);
+  socket.bufferedAmount = LIVE_MAX_BUFFERED_BYTES.gemini;
+  expect(session.sendAudioBase64("AAEC")).toBe(false);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("disconnected");
 });
 
 it("sends at most one video frame per second unless forced", () => {
@@ -294,40 +294,36 @@ it("sends at most one video frame per second unless forced", () => {
   }
 });
 
-it("closes cleanly, reports socket errors, and tears down an abort once", () => {
+it("closes cleanly, reports why a socket closed, and tears down an abort once", () => {
   const clean = start();
   clean.session.close();
-  expect(clean.onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(clean.onClose).toHaveBeenCalledExactlyOnceWith(null);
   expect(clean.socket.closed).toBe(true);
   clean.session.close();
-  clean.socket.onerror?.({});
-  clean.socket.onclose?.({ wasClean: true, code: 1000 });
+  clean.socket.onclose?.({ code: 1000 });
   expect(clean.onClose).toHaveBeenCalledOnce();
 
-  const failed = start();
-  try {
-    failed.socket.open();
-    failed.socket.onerror?.({});
-    expect(failed.onClose).toHaveBeenCalledExactlyOnceWith(true);
-    failed.socket.onclose?.({ wasClean: false, code: 1006 });
-    expect(failed.onClose).toHaveBeenCalledOnce();
-  } finally {
-    failed.session.close();
+  const quota = "You exceeded your current quota, please check your plan and billing details.";
+  for (const [closed, reason] of [
+    [{ code: 1006 }, "unavailable"],
+    [{ code: 1007, reason: "Unsupported language code 'hebrew'" }, "refused"],
+    [{ code: 1011, reason: quota }, "rate-limit"],
+  ] as const) {
+    const remote = start();
+    remote.socket.open();
+    remote.socket.onclose?.(closed);
+    expect(remote.onClose).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(remote.socket.closed).toBe(true);
   }
-
-  const remote = start();
-  remote.socket.onclose?.({ wasClean: false, code: 1006 });
-  expect(remote.onClose).toHaveBeenCalledExactlyOnceWith(true);
-  expect(remote.socket.closed).toBe(true);
 
   const abort = new AbortController();
   const cancelled = start({ signal: abort.signal });
   abort.abort();
-  expect(cancelled.onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(cancelled.onClose).toHaveBeenCalledExactlyOnceWith(null);
   expect(cancelled.socket.closed).toBe(true);
   abort.abort();
   cancelled.session.close();
-  cancelled.socket.onclose?.({ wasClean: false, code: 1006 });
+  cancelled.socket.onclose?.({ code: 1006 });
   expect(cancelled.onClose).toHaveBeenCalledOnce();
 
   const already = new AbortController();
@@ -343,7 +339,7 @@ it("closes cleanly, reports socket errors, and tears down an abort once", () => 
     onClose,
     WebSocket: FakeSocket as unknown as GeminiLiveSocketConstructor,
   });
-  expect(onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith(null);
   expect(FakeSocket.last).toBeUndefined();
   session.close();
   expect(onClose).toHaveBeenCalledOnce();
@@ -670,7 +666,7 @@ it("shares the last exchange with ChatGPT Live and caps it around 3k characters"
     thread: "Release plan",
     visibleThread: rows,
     preferences: defaultLivePreferences,
-    threadFeed: { read: () => agentNow, subscribe: () => {} },
+    threadFeed: { read: () => agentNow, rows: () => rows, subscribe: () => {} },
   };
   const google = buildGeminiLiveSetupMessage(options).setup;
   const context = JSON.parse(google.systemInstruction!.parts.at(-1)!.text);

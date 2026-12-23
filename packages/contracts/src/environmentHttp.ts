@@ -85,6 +85,7 @@ import {
   CloudSpeechModels,
   CloudSpeechProvider,
   EnvironmentHexStatus,
+  LiveCallError,
   OpenRouterSignIn,
   OpenRouterSignInCode,
   OpenRouterSignInError,
@@ -919,7 +920,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.get("geminiLiveVoices", "/api/voice/gemini/voices", {
       headers: OptionalBearerHeaders,
       success: Schema.Array(GeminiLiveVoice),
-      error: EnvironmentScopedOperationErrors,
+      error: [...EnvironmentScopedOperationErrors, LiveCallError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -933,7 +934,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
         token: Schema.String,
         threadSearch: Schema.optionalKey(Schema.Boolean),
       }),
-      error: EnvironmentScopedOperationErrors,
+      error: [...EnvironmentScopedOperationErrors, LiveCallError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -947,7 +948,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
         token: Schema.String,
         threadSearch: Schema.optionalKey(Schema.Boolean),
       }),
-      error: EnvironmentScopedOperationErrors,
+      error: [...EnvironmentScopedOperationErrors, LiveCallError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

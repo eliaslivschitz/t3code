@@ -686,6 +686,10 @@ function ThreadDetailBody(
   const liveThreadRef =
     useRef<import("@t3tools/client-runtime/voice-input").LiveThreadReader>(null);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  // A call outlives this view of its thread, so it names the thread whose rows it wants.
+  const readShownThread = useStableCallback((threadKey: string) =>
+    threadKey === selectedThreadKey ? (liveThreadRef.current?.() ?? null) : null,
+  );
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -2317,7 +2321,7 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         key={selectedThreadKey}
-                        readLiveThread={() => liveThreadRef.current?.() ?? []}
+                        readLiveThread={() => readShownThread(selectedThreadKey)}
                         onLiveMessage={props.canOperateThread ? props.onLiveMessage : undefined}
                         onLiveStop={props.canOperateThread ? props.onLiveStop : undefined}
                         liveThreadFeed={props.liveThreadFeed}

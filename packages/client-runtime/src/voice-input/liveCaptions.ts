@@ -9,7 +9,9 @@ export type LiveCaptions = {
   readonly text: string;
   readonly action: Extract<LiveCallEvent, { type: "action" }> | null;
   readonly thread: LiveThreadState | null;
-  readonly reconnecting: boolean;
+  readonly connection: "connecting" | "live" | "reconnecting";
+  /** Another app has the microphone, so nobody can hear the call. */
+  readonly held: boolean;
 };
 
 const emptyLiveCaptions: LiveCaptions = {
@@ -17,7 +19,8 @@ const emptyLiveCaptions: LiveCaptions = {
   text: "",
   action: null,
   thread: null,
-  reconnecting: false,
+  connection: "connecting",
+  held: false,
 };
 
 const CAPTION_CHARS = 220;
@@ -37,7 +40,9 @@ function reduceLiveCaptions(state: LiveCaptions, event: LiveCallEvent): LiveCapt
     case "thread":
       return { ...state, thread: event.state };
     case "connection":
-      return { ...state, reconnecting: event.state === "reconnecting" };
+      return { ...state, connection: event.state };
+    case "hold":
+      return { ...state, held: event.held };
   }
 }
 
@@ -68,6 +73,7 @@ export function createLiveCaptionsStore(): LiveCaptionsStore {
 
 /** The one status a caption strip shows, so web and mobile word the same moments. */
 export type LiveCaptionStatus =
+  | { kind: "held" }
   | { kind: "reconnecting" }
   | { kind: "sent" }
   | { kind: "notSent" }
@@ -80,7 +86,8 @@ export type LiveCaptionStatus =
   | { kind: "working"; step: string | null };
 
 export function liveCaptionStatus(captions: LiveCaptions): LiveCaptionStatus | null {
-  if (captions.reconnecting) return { kind: "reconnecting" };
+  if (captions.held) return { kind: "held" };
+  if (captions.connection === "reconnecting") return { kind: "reconnecting" };
   const { action, thread } = captions;
   if (action) {
     const done = action.state === "done";
@@ -99,12 +106,21 @@ export function liveCaptionStatus(captions: LiveCaptions): LiveCaptionStatus | n
   return liveThreadBusy(thread) ? { kind: "working", step: thread?.step ?? null } : null;
 }
 
+/** What the strip says before anyone has spoken. */
+export function liveCaptionPlaceholder(captions: LiveCaptions, resolve: M = mSource): string {
+  return captions.connection === "connecting"
+    ? resolve(msg`Connecting…`)
+    : resolve(msg`Listening…`);
+}
+
 export function liveCaptionStatusText(
   status: LiveCaptionStatus | null,
   resolve: M = mSource,
 ): string | null {
   if (!status) return null;
   switch (status.kind) {
+    case "held":
+      return resolve(msg`On hold while another app uses the microphone`);
     case "reconnecting":
       return resolve(msg`Reconnecting…`);
     case "sent":
@@ -116,7 +132,7 @@ export function liveCaptionStatusText(
     case "notStopped":
       return resolve(msg`Could not stop the agent`);
     case "update":
-      return resolve(msg`Told you about a thread update`);
+      return resolve(msg`Update from the thread`);
     case "checked":
       return resolve(msg`Checked the thread`);
     case "notChecked":

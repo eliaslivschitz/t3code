@@ -9,14 +9,17 @@ import android.util.Base64
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import android.view.PixelCopy
+import com.facebook.react.modules.websocket.WebSocketModule
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -36,17 +39,37 @@ class T3VoiceTranscriptionModule : Module() {
   private var operation: Pair<Int, Job>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
   private val hexRecorders = ConcurrentHashMap<String, HexPcmRecorder>()
+  private val hangUp: () -> Unit = {
+    duplex.value.hangUp {
+      sendEvent("onLiveCallHangUp", emptyMap<String, Any>())
+    }
+  }
   private val duplex = lazy {
     LiveDuplexAudio(
       requireNotNull(appContext.reactContext),
       emitFrame = { frame -> sendEvent("onLiveDuplexAudioFrame", mapOf("pcmBase64" to frame)) },
-      emitEnded = { reason -> sendEvent("onLiveDuplexAudioEnded", mapOf("reason" to reason)) },
+      emitEnded = { reason ->
+        LiveCallService.stop(hangUp)
+        sendEvent("onLiveDuplexAudioEnded", mapOf("reason" to reason))
+      },
+      emitPaused = { paused -> sendEvent("onLiveDuplexAudioPaused", mapOf("paused" to paused)) },
     )
   }
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
-    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp")
+
+    AsyncFunction("startLiveCallService") { title: String, text: String, label: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+          !duplex.isInitialized() || !duplex.value.isRunning ||
+          (activity as? LifecycleOwner)?.lifecycle?.currentState != Lifecycle.State.RESUMED) {
+        promise.resolve(false)
+      } else {
+        LiveCallService.start(activity, title, text, label, hangUp) { promise.resolve(it) }
+      }
+    }.runOnQueue(Queues.MAIN)
 
     defineDecodeRecording()
     Function("isLiveDuplexAudioAvailable") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.O }
@@ -54,6 +77,8 @@ class T3VoiceTranscriptionModule : Module() {
       check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         "Live duplex audio requires Android 8.0 or later."
       }
+      // A line can die without closing. It then answers no ping, and the call looks for a new one.
+      WebSocketModule.setCustomClientBuilder { it.pingInterval(15, TimeUnit.SECONDS) }
       duplex.value.prepare()
     }
     AsyncFunction("startLiveDuplexAudio") {
@@ -64,7 +89,14 @@ class T3VoiceTranscriptionModule : Module() {
     }
     AsyncFunction("writeLiveDuplexAudio") { pcm: String -> duplex.value.write(pcm) }
     AsyncFunction("flushLiveDuplexAudio") { duplex.value.flush() }
-    AsyncFunction("stopLiveDuplexAudio") { if (duplex.isInitialized()) duplex.value.stop() }
+    AsyncFunction("stopLiveDuplexAudio").Coroutine<Unit> {
+      WebSocketModule.setCustomClientBuilder(null)
+      try {
+        if (duplex.isInitialized()) duplex.value.stop()
+      } finally {
+        withContext(Dispatchers.Main.immediate) { LiveCallService.stop(hangUp) }
+      }
+    }
     AsyncFunction("captureLiveScreenFrameAsync").Coroutine { maxDimension: Int, quality: Int ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@Coroutine null
       withContext(Dispatchers.IO) {
@@ -151,6 +183,8 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      WebSocketModule.setCustomClientBuilder(null)
+      LiveCallService.stop(hangUp)
       if (duplex.isInitialized()) duplex.value.stop()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       hexRecorders.values.toList().forEach { it.sharedObjectDidRelease() }

@@ -1,13 +1,25 @@
 import { requireOptionalNativeModule } from "expo";
 
+export type LiveCallNotification = {
+  readonly title: string;
+  readonly text: string;
+  readonly hangUp: string;
+};
+
 type LiveDuplexModule = {
+  startLiveCallService?(title: string, text: string, hangUp: string): Promise<boolean>;
   isLiveDuplexAudioAvailable(): boolean;
-  prepareLiveDuplexAudio(): Promise<void>;
+  prepareLiveDuplexAudio(): Promise<boolean | undefined>;
   startLiveDuplexAudio(): Promise<void>;
   writeLiveDuplexAudio(pcmBase64: string): Promise<void>;
   flushLiveDuplexAudio(): Promise<void>;
   stopLiveDuplexAudio(): Promise<void>;
   captureLiveScreenFrameAsync(maxDimension: number, quality: number): Promise<string | null>;
+  addListener(
+    event: "onLiveDuplexAudioPaused",
+    listener: (payload: { paused: boolean }) => void,
+  ): { remove(): void };
+  addListener(event: "onLiveCallHangUp", listener: () => void): { remove(): void };
   addListener(
     event: "onLiveDuplexAudioFrame",
     listener: (frame: { pcmBase64: string }) => void,
@@ -32,8 +44,9 @@ function requireDuplex() {
   return native;
 }
 
-export async function prepareLiveDuplexAudio(): Promise<void> {
-  await requireDuplex().prepareLiveDuplexAudio();
+/** False while another call holds the audio. */
+export async function prepareLiveDuplexAudio(): Promise<boolean> {
+  return (await requireDuplex().prepareLiveDuplexAudio()) !== false;
 }
 
 export async function startLiveDuplexAudio(): Promise<void> {
@@ -50,6 +63,28 @@ export async function flushLiveDuplexAudio(): Promise<void> {
 
 export async function stopLiveDuplexAudio(): Promise<void> {
   await native?.stopLiveDuplexAudio?.();
+}
+
+export function subscribeLiveDuplexAudioPaused(listener: (paused: boolean) => void): () => void {
+  if (!native?.startLiveCallService) return () => {};
+  const subscription = native.addListener("onLiveDuplexAudioPaused", ({ paused }) =>
+    listener(paused),
+  );
+  return () => subscription.remove();
+}
+
+export async function startLiveCallService({
+  title,
+  text,
+  hangUp,
+}: LiveCallNotification): Promise<boolean> {
+  return (await native?.startLiveCallService?.(title, text, hangUp)) ?? false;
+}
+
+export function subscribeLiveCallHangUp(listener: () => void): () => void {
+  if (!native?.startLiveCallService) return () => {};
+  const subscription = native.addListener("onLiveCallHangUp", listener);
+  return () => subscription.remove();
 }
 
 export function subscribeLiveDuplexAudioFrames(listener: (pcmBase64: string) => void): () => void {

@@ -259,7 +259,11 @@ export function productSetup(options: {
             "user: Move the voice settings into one panel and run the client tests.",
             "assistant: Moving the settings now, then I will run the client-runtime tests.",
           ],
-          threadFeed: { read: () => options.feed ?? runningThread, subscribe: () => {} },
+          threadFeed: {
+            read: () => options.feed ?? runningThread,
+            rows: () => [],
+            subscribe: () => {},
+          },
           allowThreadSearch: options.search === true,
           ...(options.send ? { onSendMessage: async () => {} } : {}),
           onRecord: () => {},

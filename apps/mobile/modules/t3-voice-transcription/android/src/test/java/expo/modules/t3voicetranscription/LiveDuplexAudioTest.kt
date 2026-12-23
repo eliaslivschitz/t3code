@@ -1,20 +1,26 @@
 package expo.modules.t3voicetranscription
 
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.util.Base64
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioRecord
+import org.robolectric.shadows.ShadowAudioTrack
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31])
@@ -23,10 +29,11 @@ class LiveDuplexAudioTest {
     val context = RuntimeEnvironment.getApplication()
     val manager = context.getSystemService(AudioManager::class.java)
     val originalMode = manager.mode
-    val expected = ByteArray(640) { it.toByte() }
+    val expected = ByteArray(1280) { it.toByte() }
     val frame = CompletableDeferred<String>()
-    val audio = LiveDuplexAudio(context) { frame.complete(it) }
-    ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+    val ended = CompletableDeferred<String>()
+    val audio = LiveDuplexAudio(context, { frame.complete(it) }, { ended.complete(it) }, {})
+    val source = object : ShadowAudioRecord.AudioRecordSource {
       private var offset = 0
       override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
         val count = minOf(320, size, expected.size - offset)
@@ -34,11 +41,14 @@ class LiveDuplexAudioTest {
         offset += count
         return count
       }
-    })
+    }
+    ShadowAudioRecord.setSourceProvider { source }
     try {
-      audio.start()
+      audio.prepare()
       assertEquals(AudioManager.MODE_IN_COMMUNICATION, manager.mode)
+      audio.start()
       assertArrayEquals(expected, Base64.decode(frame.await(), Base64.DEFAULT))
+      assertEquals("capture-ended", ended.await())
     } finally {
       audio.stop()
       audio.stop()
@@ -46,5 +56,74 @@ class LiveDuplexAudioTest {
     }
     assertEquals(originalMode, manager.mode)
     assertNotNull(shadowOf(manager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test fun transientLossSilencesCaptureAndDropsPlaybackUntilFocusReturns() = runTest {
+    val context = RuntimeEnvironment.getApplication()
+    val manager = context.getSystemService(AudioManager::class.java)
+    val speaker = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+    shadowOf(manager).setAvailableCommunicationDevices(listOf(speaker))
+    val frames = Channel<String>(Channel.CONFLATED)
+    val events = Channel<String>(Channel.UNLIMITED)
+    val writes = Channel<Pair<AudioTrack, ByteArray>>(Channel.UNLIMITED)
+    val listener = ShadowAudioTrack.OnAudioDataWrittenListener { track, data, _ ->
+      writes.trySend(track to data)
+    }
+    val audio = LiveDuplexAudio(context, { frames.trySend(it) }, { events.trySend(it) },
+      { events.trySend(if (it) "paused" else "resumed") })
+    val mic = ByteArray(1280) { 7 }
+    val speech = ByteArray(960) { 1 }
+    fun write(bytes: ByteArray) = audio.write(Base64.encodeToString(bytes, Base64.NO_WRAP))
+    val source = object : ShadowAudioRecord.AudioRecordSource {
+      override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
+        buffer.duplicate().put(mic)
+        return mic.size
+      }
+    }
+    ShadowAudioRecord.setSourceProvider { source }
+    ShadowAudioTrack.addAudioDataListener(listener)
+    try {
+      audio.prepare()
+      write(speech)
+      audio.flush()
+      audio.start()
+      val focus = shadowOf(manager).lastAudioFocusRequest.listener
+      focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+      focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+      assertArrayEquals(mic, Base64.decode(frames.receive(), Base64.DEFAULT))
+      write(speech)
+      val (track, data) = writes.receive()
+      assertArrayEquals(speech, data)
+
+      focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+      assertEquals("paused", events.receive())
+      frames.tryReceive()
+      assertArrayEquals(ByteArray(1280), Base64.decode(frames.receive(), Base64.DEFAULT))
+      audio.flush()
+      write(speech)
+      assertEquals(AudioTrack.PLAYSTATE_PAUSED, track.playState)
+      manager.clearCommunicationDevice()
+      manager.mode = AudioManager.MODE_NORMAL
+      focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+      assertEquals("resumed", events.receive())
+      assertEquals(AudioManager.MODE_IN_COMMUNICATION, manager.mode)
+      assertEquals(speaker, manager.communicationDevice)
+      assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.playState)
+      frames.tryReceive()
+      assertArrayEquals(mic, Base64.decode(frames.receive(), Base64.DEFAULT))
+      val next = ByteArray(960) { 2 }
+      write(next)
+      assertArrayEquals(next, writes.receive().second)
+
+      focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+      assertEquals("focus-lost", events.receive())
+      write(speech)
+      audio.flush()
+      assertTrue(writes.tryReceive().isFailure)
+    } finally {
+      audio.stop()
+      ShadowAudioTrack.removeAudioDataListener(listener)
+      ShadowAudioRecord.clearSource()
+    }
   }
 }

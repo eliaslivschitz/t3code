@@ -301,6 +301,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
               "/settings/stall-watchdog",
             ],
             [gt`Dictation cleanup`, true, "/settings/voice"],
+            [gt`Live voice calls`, configured(settings.geminiKey), "/settings/gemini-live"],
             [gt`t3_decide agent tool`, ready, null],
           ] as const
         ).map(([label, active, path]) => (

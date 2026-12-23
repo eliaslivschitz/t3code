@@ -64,6 +64,46 @@ export function useVoiceInputController(input: {
     }, [hexLiveSession, input.hidden, input.ownerKey, session]),
   );
 
+  /** Brings a composer back on screen from wherever the app is, for work that outlives it. */
+  const opener = useCallback(
+    (ownerKey: string) => () => {
+      // The inspector's private stack can still report its thread after the pane closes.
+      const root = rootNavigationRef.getRootState();
+      if (!root) return;
+      const { routes, index } = root;
+      const ownsDraft = mounted.current && latestInput.current.ownerKey === ownerKey;
+      // Reopening a recording creates a new route key. Sidebar selection can also reuse
+      // the old key for another thread, so match the draft before popping to it.
+      const at = routes.findLastIndex((entry) => {
+        if (entry.key === route.key && (entry.params === route.params || ownsDraft)) return true;
+        if (entry.name === "Issue" && route.name === "Issue") {
+          const key = selectedIssueKeyOf(route.params);
+          return key !== null && selectedIssueKeyOf(entry.params) === key;
+        }
+        if (entry.name !== "Thread" || route.name !== "Thread") return false;
+        const current = entry.params as ReactNavigation.RootParamList["Thread"];
+        const original = route.params as ReactNavigation.RootParamList["Thread"];
+        if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
+        return (
+          original?.threadId !== undefined &&
+          current?.threadId === original.threadId &&
+          current.environmentId === original.environmentId
+        );
+      });
+      if (at !== -1) {
+        if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
+        return;
+      }
+      // Project picker routes create a new draft unless we reopen the one they created.
+      const params =
+        route.name === "Thread" && isNewTaskDraftKey(ownerKey)
+          ? { draft: { draftId: ownerKey } }
+          : route.params;
+      rootNavigationRef.dispatch(StackActions.push(route.name, params));
+    },
+    [route.key, route.name, route.params],
+  );
+
   const start = useCallback(() => {
     const captured = latestInput.current;
     const { ownerKey } = captured;
@@ -110,51 +150,9 @@ export function useVoiceInputController(input: {
       waitForDraft: captured.waitForDraft,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
-      open: () => {
-        // The inspector's private stack can still report its thread after the pane closes.
-        const root = rootNavigationRef.getRootState();
-        if (!root) return;
-        const { routes, index } = root;
-        // Reopening a recording creates a new route key. Sidebar selection can also reuse
-        // the old key for another thread, so match the draft before popping to it.
-        const at = routes.findLastIndex((entry) => {
-          if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
-            return true;
-          if (entry.name === "Issue" && route.name === "Issue") {
-            const key = selectedIssueKeyOf(route.params);
-            return key !== null && selectedIssueKeyOf(entry.params) === key;
-          }
-          if (entry.name !== "Thread" || route.name !== "Thread") return false;
-          const current = entry.params as ReactNavigation.RootParamList["Thread"];
-          const original = route.params as ReactNavigation.RootParamList["Thread"];
-          if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
-          return (
-            original?.threadId !== undefined &&
-            current?.threadId === original.threadId &&
-            current.environmentId === original.environmentId
-          );
-        });
-        if (at !== -1) {
-          if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
-          return;
-        }
-        // Project picker routes create a new draft unless we reopen the one they created.
-        const params =
-          route.name === "Thread" && isNewTaskDraftKey(ownerKey)
-            ? { draft: { draftId: ownerKey } }
-            : route.params;
-        rootNavigationRef.dispatch(StackActions.push(route.name, params));
-      },
+      open: opener(ownerKey),
     });
-  }, [
-    global.isHexLiveAvailable,
-    hexLiveSession,
-    input.ownerKey,
-    route.key,
-    route.name,
-    route.params,
-    session,
-  ]);
+  }, [global.isHexLiveAvailable, hexLiveSession, input.ownerKey, opener, session]);
 
   const queueSubmission = useCallback(
     (submit: () => void): boolean => {
@@ -199,6 +197,9 @@ export function useVoiceInputController(input: {
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
     isBusy,
+    /** Another draft holds the microphone. */
+    busyElsewhere: global.isBusy && !owns,
+    openOwner: input.ownerKey === null ? null : opener(input.ownerKey),
     isLiveMode,
     correctionState: ownsCorrection ? global.correctionState : null,
     correctionPreview: ownsCorrection ? global.correctionPreview : null,

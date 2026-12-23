@@ -101,6 +101,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Proactive vision"),
     msg("Call history on this device"),
     msg("Call startup context"),
+    msg({ context: "settings search keyword" })`gemini key`,
+    msg({ context: "settings search keyword" })`openai key`,
+    msg({ context: "settings search keyword" })`chatgpt`,
+    msg({ context: "settings search keyword" })`api key`,
+    msg({ context: "settings search keyword" })`voice call`,
   ],
   SettingsDecisionEngine: [
     "t3+",

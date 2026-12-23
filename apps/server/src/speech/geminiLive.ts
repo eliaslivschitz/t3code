@@ -1,11 +1,30 @@
-import { GEMINI_LIVE_MODEL, geminiLiveThreadTools } from "@t3tools/contracts";
+import { GEMINI_LIVE_MODEL, LiveCallError, geminiLiveThreadTools } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { failRefusedLiveCall } from "./liveCall.ts";
+
 const Token = Schema.Struct({ name: Schema.NonEmptyString });
+const isLiveCallError = Schema.is(LiveCallError);
+
+const execute = Effect.fn("GeminiLive.execute")(function* (
+  request: HttpClientRequest.HttpClientRequest,
+) {
+  const http = yield* HttpClient.HttpClient;
+  const response = yield* http.execute(request);
+  if (response.status < 200 || response.status >= 300)
+    return yield* failRefusedLiveCall("gemini", response);
+  return response;
+});
+
+const asLiveCallError = Effect.mapError((cause: unknown) =>
+  isLiveCallError(cause)
+    ? cause
+    : new LiveCallError({ provider: "gemini", reason: "unavailable", cause }),
+);
 
 export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
   function* (key: Redacted.Redacted<string>, allowThreadMessage: boolean, threadSearch = false) {
@@ -27,14 +46,13 @@ export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
         fieldMask: "model,generationConfig.responseModalities,tools",
       }),
     );
-    const http = yield* HttpClient.HttpClient;
-    const response = yield* HttpClient.filterStatusOk(http).execute(request);
-    const { name } = yield* HttpClientResponse.schemaBodyJson(Token)(response);
+    const { name } = yield* HttpClientResponse.schemaBodyJson(Token)(yield* execute(request));
     return { token: name, ...(threadSearch && { threadSearch: true }) };
   },
   (effect) =>
     effect.pipe(
       Effect.timeout("10 seconds"),
+      asLiveCallError,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provide(FetchHttpClient.layer),
@@ -50,7 +68,6 @@ const VoicesPage = Schema.Struct({
 
 export const listGeminiLiveVoices = Effect.fn("GeminiLive.listVoices")(
   function* (key: Redacted.Redacted<string>) {
-    const http = yield* HttpClient.HttpClient;
     const voices: { id: string; name: string; language: string }[] = [];
     const seen = new Set<string>();
     let page = "";
@@ -63,7 +80,7 @@ export const listGeminiLiveVoices = Effect.fn("GeminiLive.listVoices")(
         HttpClientRequest.setUrlParam("type", "prebuilt"),
         HttpClientRequest.setUrlParam("pageSize", "1000"),
       );
-      const response = yield* HttpClient.filterStatusOk(http).execute(
+      const response = yield* execute(
         page ? HttpClientRequest.setUrlParam(request, "pageToken", page) : request,
       );
       const result = yield* HttpClientResponse.schemaBodyJson(VoicesPage)(response);
@@ -76,6 +93,7 @@ export const listGeminiLiveVoices = Effect.fn("GeminiLive.listVoices")(
   (effect) =>
     effect.pipe(
       Effect.timeout("15 seconds"),
+      asLiveCallError,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provide(FetchHttpClient.layer),

@@ -1,6 +1,9 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { vi } from "vite-plus/test";
 
+import { createLiveTimers, layerLiveClock } from "../src/voice-input/liveTimers.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -990,4 +993,32 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.expectState(approvalBox, { minAttempt: 4 }),
     );
   });
+
+  it.effect(
+    "reconnects on a live call's microphone frames while a locked phone runs no timers",
+    () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let now = 0;
+      const timers = createLiveTimers(() => now);
+      const box = Story.Host.define("env-locked-phone", {
+        label: "Workstation",
+        httpBaseUrl: "http://192.168.1.60:3773",
+      });
+      return Story.make({
+        name: "live-call-on-a-locked-phone",
+        hosts: [box],
+        extraLayer: layerLiveClock(timers),
+      })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.Host.dropSockets(box, { code: 1006 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.do("microphone frame", () => {
+          now += 1_000;
+          timers.tick();
+        }),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    },
+  );
 });

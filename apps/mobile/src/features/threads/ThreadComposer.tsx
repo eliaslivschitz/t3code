@@ -113,6 +113,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { openThreadAction } from "./thread-inspector-navigation";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
@@ -257,7 +259,7 @@ export interface ThreadComposerProps {
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
-  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
+  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["readVisibleThread"];
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
   readonly liveThreadFeed?:
@@ -1007,6 +1009,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     onChangeSelection: composerMenu.onSelectionChange,
   });
+  const openSettingsPage = (page: "SettingsVoice" | "SettingsGeminiLive") => {
+    const open = () => navigation.navigate(page);
+    if (closeInspectorSheet) closeInspectorSheet(open);
+    else open();
+  };
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
     if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
@@ -1024,9 +1031,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           text: gt`Voice settings`,
           onPress: () => {
             dismiss();
-            const openVoice = () => navigation.navigate("SettingsVoice");
-            if (closeInspectorSheet) closeInspectorSheet(openVoice);
-            else openVoice();
+            openSettingsPage("SettingsVoice");
           },
         },
         {
@@ -1058,8 +1063,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const dictationQueuesSend = isRecordingDictation && !voiceInput.isLiveMode;
   // Hex Live keeps Stop, since its Send is only reachable once the draft has text.
   const dictationOwnsSend = dictationQueuesSend || voiceInput.sendPending;
-  const geminiLive = useGeminiLiveCall(composerOwnerKey);
-  // Gemini Live holds the microphone, so dictation stays out of the composer during a call.
+  const liveCallKey = props.isDraft ? composerDraftKey : composerOwnerKey;
+  const geminiLive = useGeminiLiveCall(liveCallKey, props.hidden);
+  /** Back to this thread, or to its draft while it is not sent, from wherever the app is. */
+  const openLiveCall = () => {
+    if (props.isDraft) return voiceInput.openOwner?.();
+    const thread = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+    rootNavigationRef.dispatch(openThreadAction(rootNavigationRef.getRootState(), thread));
+  };
+  // The call holds the microphone, so dictation stays out of the composer that shows it.
   const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
   const isDictationActive = voiceInput.state.phase !== "idle" && voiceInput.state.phase !== "error";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -1593,7 +1605,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
-          <GeminiLiveCallPanel call={geminiLive} size={usesLargeControls ? "large" : "regular"} />
+          <GeminiLiveCallPanel
+            call={geminiLive}
+            onOpenLiveSettings={() => openSettingsPage("SettingsGeminiLive")}
+          />
           {showAttachmentStrip ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -2281,16 +2296,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 </Animated.View>
                 {!isGeminiLiveIdle || (props.canOperateThread && !isDictationActive) ? (
                   <GeminiLiveComposerControl
-                    thread={props.selectedThread.title}
-                    threadId={props.selectedThread.id}
-                    readLiveThread={props.readLiveThread}
-                    onSendMessage={props.onLiveMessage}
-                    onStopThread={props.onLiveStop}
-                    threadFeed={props.liveThreadFeed}
                     call={geminiLive}
-                    environmentId={props.environmentId}
+                    owner={{
+                      key: liveCallKey,
+                      title: props.selectedThread.title || gt`Untitled thread`,
+                      environmentId: props.environmentId,
+                      open: openLiveCall,
+                    }}
+                    options={() => ({
+                      thread: props.selectedThread.title,
+                      threadId: props.selectedThread.id,
+                      visibleThread: props.readLiveThread && (props.readLiveThread() ?? []),
+                      readVisibleThread: props.readLiveThread,
+                      threadFeed: props.liveThreadFeed,
+                      onSendMessage: props.onLiveMessage,
+                      onStopThread: props.onLiveStop,
+                    })}
                     size={usesLargeControls ? "large" : "regular"}
-                    disabled={isSubmissionLocked}
+                    disabled={isSubmissionLocked || voiceInput.busyElsewhere}
                   />
                 ) : null}
                 {isGeminiLiveIdle ? (
@@ -2300,7 +2323,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     statusLabel={voicePresentation.statusLabel}
                     rawAudio={acceptsAudio && rawAudioEnabled === true}
                     isAvailable={voiceInput.isAvailable}
-                    disabled={isSubmissionLocked}
+                    disabled={isSubmissionLocked || geminiLive.running}
                     onStart={startVoiceInput}
                     onStop={voiceInput.stop}
                     onCancel={voiceInput.cancel}

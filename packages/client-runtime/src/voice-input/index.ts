@@ -21,6 +21,7 @@ export {
   getCloudSpeechKeys,
   mintGeminiLiveToken,
   askLiveThread,
+  liveCallRequests,
   getCloudSpeechModels,
   requireCloudSpeechKey,
   setCloudSpeechKey,
@@ -71,9 +72,19 @@ export {
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
   type GeminiLiveSocketConstructor,
-  type GeminiLiveSocketLike,
 } from "./geminiLive.ts";
+export type { GeminiLiveSocketLike, LiveCallToken } from "./liveConnection.ts";
 export { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+export {
+  isLiveKeyFailure,
+  liveCallFailure,
+  liveCallFailureText,
+  type LiveCallFailure,
+} from "./liveCallFailure.ts";
+export { createLiveLevels, type LiveLevels } from "./liveLevels.ts";
+export { createLiveTimers, layerLiveClock } from "./liveTimers.ts";
+export { liveLanguageCode } from "./liveSpeechLanguage.ts";
+export * from "./liveCallKeys.ts";
 export {
   createThreadPageOutbox,
   restoreThreadPageSpeech,
@@ -111,6 +122,7 @@ export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
 export {
   createLiveCaptionsStore,
+  liveCaptionPlaceholder,
   liveCaptionStatus,
   liveCaptionStatusText,
   type LiveCaptionStatus,

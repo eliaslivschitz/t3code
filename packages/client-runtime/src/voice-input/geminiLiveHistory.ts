@@ -1,3 +1,5 @@
+import type { LiveCallFailure } from "./liveCallFailure.ts";
+
 export const liveProviders = ["gemini", "openai"] as const;
 export type LiveProvider = (typeof liveProviders)[number];
 export const liveProviderNames = { gemini: "Gemini Live", openai: "ChatGPT Live" } as const;
@@ -35,12 +37,17 @@ export const defaultLivePreferences: LivePreferences = {
   proactiveVideo: false,
 };
 
+/** A socket a call lost and replaced, with the code and reason it closed with. */
+export type LiveCallDrop = { at: number; code?: number; reason?: string };
+
 export type LiveCallRecord = {
   provider?: LiveProvider;
   started: number;
   ended: number;
   thread: string;
   failed: boolean;
+  failure?: LiveCallFailure;
+  drops?: LiveCallDrop[];
   visibleRowsAtStart?: number;
   threadSend?: {
     offered: boolean;

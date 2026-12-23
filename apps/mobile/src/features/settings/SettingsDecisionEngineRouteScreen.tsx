@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { savedLiveKey } from "@t3tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
   DEFAULT_DECISION_ENGINE_SETTINGS,
@@ -326,6 +327,15 @@ export function SettingsDecisionEngineRouteScreen() {
               label={gt`Dictation cleanup`}
               detail={gt`Available`}
               onPress={() => navigation.navigate("SettingsVoice")}
+            />
+            <ListActionRow
+              label={gt`Live voice calls`}
+              detail={
+                reference && savedLiveKey(reference.settings, "gemini") !== "none"
+                  ? gt`Active`
+                  : gt`Off`
+              }
+              onPress={() => navigation.navigate("SettingsGeminiLive")}
             />
             <View className="flex-row items-center justify-between gap-3 px-4 py-3">
               <Text className="text-sm text-foreground">{gt`t3_decide agent tool`}</Text>

@@ -6,11 +6,14 @@ import { DraftThreadHeader } from "./DraftThreadHeader";
 import { InlineNewTaskProjectPicker } from "./InlineNewTaskProjectPicker";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { openThreadAction } from "./thread-inspector-navigation";
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { liveCallSession } from "../voice-input/geminiLiveMobileSession";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
@@ -738,6 +741,15 @@ export function NewTaskDraftScreen(props: {
         submittedThreadParams(String(message.environmentId), String(message.threadId)),
       ),
     );
+    const { environmentId, threadId } = message;
+    liveCallSession().follow(draftKey, {
+      key: scopedThreadKey(environmentId, threadId),
+      environmentId,
+      open: () =>
+        rootNavigationRef.dispatch(
+          openThreadAction(rootNavigationRef.getRootState(), { environmentId, threadId }),
+        ),
+    });
     // The composer has moved to the submitted thread; a pick still converting
     // would otherwise resurrect this draft.
     abortComposerDraftOperations(draftKey);

@@ -17,6 +17,7 @@ import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as AndroidBridge from "./android-bridge";
 import * as BackgroundActivity from "./background-activity";
+import * as ConnectionClock from "./connection-clock";
 import * as ConnectionPlatform from "./platform";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
@@ -79,7 +80,10 @@ const layerProvidedClientConnection = layerClientState.pipe(
 const layerConnection = Layer.mergeAll(
   BackgroundActivity.layerReporter,
   AndroidBridge.layerAndroidBridge,
-).pipe(Layer.provideMerge(layerProvidedClientConnection));
+).pipe(
+  Layer.provideMerge(layerProvidedClientConnection),
+  Layer.provideMerge(ConnectionClock.layer),
+);
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,

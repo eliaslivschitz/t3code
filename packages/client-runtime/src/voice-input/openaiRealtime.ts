@@ -1,10 +1,10 @@
-import { recentCallerLanguage } from "./liveSpeechLanguage.ts";
+import { liveLanguageCode, recentCallerLanguage } from "./liveSpeechLanguage.ts";
 import type {
   buildGeminiLiveSetupMessage,
   GeminiLiveInboundEvent,
-  GeminiLiveSocketLike,
   LiveCallOptions,
 } from "./geminiLive.ts";
+import type { GeminiLiveSocketLike } from "./liveConnection.ts";
 import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   encodePcm16Base64,
@@ -18,6 +18,7 @@ export function buildOpenAIRealtimeSetup(
   setup: ReturnType<typeof buildGeminiLiveSetupMessage>["setup"],
 ) {
   const prefs = options.preferences;
+  const language = liveLanguageCode(prefs?.language);
   const detected = recentCallerLanguage(options.visibleThread);
   return {
     type: "session.update",
@@ -40,8 +41,8 @@ export function buildOpenAIRealtimeSetup(
           ...(setup.inputAudioTranscription && {
             transcription: {
               model: "gpt-4o-mini-transcribe",
-              ...(prefs?.language?.trim()
-                ? { language: prefs.language.trim().split(/[-_]/)[0]?.toLowerCase() }
+              ...(language
+                ? { language: language.split("-")[0]!.toLowerCase() }
                 : detected
                   ? { prompt: detected.transcriptionPrompt }
                   : {}),
@@ -102,6 +103,8 @@ export function createOpenAIRealtimeWire(
   let callerSpeaking = false;
   let interruptedItem = "";
   let continuationPending = false;
+  let configured = false;
+  let frames = 0;
   function continueAfterTools() {
     if (!continuationPending || responseActive || callerSpeaking || pendingTools.size) return;
     continuationPending = false;
@@ -115,23 +118,21 @@ export function createOpenAIRealtimeWire(
         continuationPending = false;
         responseActive = true;
         return [];
-      case "error":
-        if (
-          isRecord(event.error) &&
-          typeof event.error.event_id === "string" &&
-          event.error.event_id.startsWith("t3-truncate-")
-        )
-          return [];
-        if (
-          isRecord(event.error) &&
-          event.error.code === "conversation_already_has_active_response"
-        ) {
+      case "error": {
+        const code = isRecord(event.error) ? event.error.code : undefined;
+        if (!configured)
+          return [
+            { type: "failed", failure: code === "insufficient_quota" ? "rate-limit" : "refused" },
+          ];
+        if (code === "conversation_already_has_active_response") {
           responseActive = true;
           continuationPending = true;
-          return [];
         }
-        throw new Error("Realtime session error");
+        // Any other error is about one message, such as a cut that arrived after the reply ended.
+        return [];
+      }
       case "session.updated":
+        configured = true;
         return [{ type: "setupComplete" }];
       case "response.output_audio.delta": {
         if (typeof event.delta !== "string" || typeof event.item_id !== "string") return [];
@@ -165,14 +166,13 @@ export function createOpenAIRealtimeWire(
           socket.send(
             JSON.stringify({
               type: "conversation.item.truncate",
-              event_id: "t3-truncate-" + playbackItem,
               item_id: playbackItem,
               content_index: 0,
               audio_end_ms: heard,
             }),
           );
         }
-        interruptedItem = playbackItem;
+        interruptedItem = playbackItem || interruptedItem;
         playbackItem = "";
         return [{ type: "interrupted" }];
       }
@@ -180,6 +180,8 @@ export function createOpenAIRealtimeWire(
         callerSpeaking = false;
         // Server VAD creates the reply to this utterance with the newly added result in context.
         return [];
+      case "input_audio_buffer.committed":
+        return typeof event.item_id === "string" ? [{ type: "words", item: event.item_id }] : [];
       case "conversation.item.input_audio_transcription.completed":
         if (typeof event.transcript !== "string") return [];
         return [
@@ -190,25 +192,32 @@ export function createOpenAIRealtimeWire(
               model: "gpt-4o-mini-transcribe",
             },
           },
-          { type: "transcript", speaker: "user", text: event.transcript + "\n" },
+          {
+            type: "transcript",
+            speaker: "user",
+            text: event.transcript + "\n",
+            ...(typeof event.item_id === "string" && { item: event.item_id }),
+          },
         ];
-      case "response.output_audio_transcript.done":
-        return typeof event.transcript === "string"
-          ? [
-              {
-                type: "transcript",
-                speaker: "model",
-                text: event.transcript + "\n",
-              },
-            ]
+      case "response.output_audio_transcript.delta":
+        return typeof event.delta === "string" && event.item_id !== interruptedItem
+          ? [{ type: "transcript", speaker: "model", text: event.delta }]
           : [];
+      case "response.output_audio_transcript.done":
+        return [{ type: "transcript", speaker: "model", text: "\n" }];
       case "response.done": {
         responseActive = false;
         const response = event.response;
         if (!isRecord(response)) return [];
         const events: GeminiLiveInboundEvent[] = [];
         if (isRecord(response.usage)) events.push({ type: "usage", usage: response.usage });
-        if (response.status === "failed") throw new Error("Realtime response failed");
+        if (response.status === "failed") {
+          const details = isRecord(response.status_details) ? response.status_details : {};
+          const code = isRecord(details.error) ? details.error.code : undefined;
+          const failure = code === "insufficient_quota" ? "rate-limit" : "unavailable";
+          return [...events, { type: "failed", failure }];
+        }
+        events.push({ type: "turnComplete" });
         if (response.status !== "completed" || !Array.isArray(response.output)) {
           continueAfterTools();
           return events;
@@ -258,19 +267,25 @@ export function createOpenAIRealtimeWire(
       continuationPending = true;
       continueAfterTools();
     },
-    media(field: "audio" | "video", data: string) {
-      const event =
-        field === "audio"
-          ? { type: "input_audio_buffer.append", audio: upsample(data) }
-          : {
-              type: "conversation.item.create",
-              item: {
-                type: "message",
-                role: "user",
-                content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + data }],
-              },
-            };
-      socket.send(JSON.stringify(event));
+    audio(data: string) {
+      socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: upsample(data) }));
+    },
+    /** Every image stays in the conversation and is paid for with each reply, so a live view keeps one. */
+    image(data: string, live: boolean) {
+      const frame = (index: number) => "t3-frame-" + index;
+      if (live && frames > 0)
+        socket.send(JSON.stringify({ type: "conversation.item.delete", item_id: frame(frames) }));
+      socket.send(
+        JSON.stringify({
+          type: "conversation.item.create",
+          item: {
+            ...(live && { id: frame(++frames) }),
+            type: "message",
+            role: "user",
+            content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + data }],
+          },
+        }),
+      );
     },
     respond(id: string, response: object) {
       socket.send(

@@ -1,4 +1,5 @@
 import {
+  LiveCallError,
   OPENAI_REALTIME_MODEL,
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
@@ -45,6 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
+import { failRefusedLiveCall } from "./liveCall.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
@@ -282,7 +284,7 @@ function openRouterBody(model: string, audio: Uint8Array, language: string, form
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
-    readonly mintRealtimeToken: () => Effect.Effect<string, CloudSpeechError | ServerSettingsError>;
+    readonly mintRealtimeToken: () => Effect.Effect<string, LiveCallError | ServerSettingsError>;
     readonly synthesisModels: (
       provider: CloudSpeechSynthesisProvider,
     ) => Effect.Effect<SpeechSynthesisCatalog, SpeechSynthesisError | ServerSettingsError>;
@@ -911,15 +913,16 @@ export const layer = Layer.effect(
     );
     const mintRealtimeToken = Effect.fn("CloudSpeech.mintRealtimeToken")(function* () {
       const source = (yield* credentials).openai;
-      const failure = () => new CloudSpeechError({ provider: "openai", reason: "unavailable" });
-      if (isSecretReference(source)) yield* resolver.invalidate([source]);
+      const failure = (reason: LiveCallError["reason"], cause?: unknown) =>
+        new LiveCallError({ provider: "openai", reason, cause });
+      const unavailable = (cause?: unknown) => failure("unavailable", cause);
       const key = source
-        ? yield* requireSettingsSecret(resolver, source).pipe(
-            Effect.map(Redacted.make),
-            Effect.mapError(failure),
-          )
-        : yield* Config.Redacted("OPENAI_API_KEY").pipe(Effect.mapError(failure));
-      if (source && !sameCredential(source, (yield* credentials).openai)) return yield* failure();
+        ? Redacted.make(yield* resolveKey(source, failure))
+        : yield* Config.schema(Schema.Redacted(CloudSpeechApiKey), "OPENAI_API_KEY").pipe(
+            Effect.mapError((cause) => failure("missing-key", cause)),
+          );
+      if (source && !sameCredential(source, (yield* credentials).openai))
+        return yield* unavailable();
       const request = HttpClientRequest.post(
         "https://api.openai.com/v1/realtime/client_secrets",
       ).pipe(
@@ -931,12 +934,13 @@ export const layer = Layer.effect(
       );
       const response = yield* execute(request).pipe(
         Effect.timeout("10 seconds"),
-        Effect.mapError(failure),
+        Effect.mapError(unavailable),
       );
-      if (response.status !== 200 && response.status !== 201) return yield* failure();
+      if (response.status !== 200 && response.status !== 201)
+        return yield* failRefusedLiveCall("openai", response);
       const { value } = yield* HttpClientResponse.schemaBodyJson(
         Schema.Struct({ value: Schema.NonEmptyString }),
-      )(response).pipe(Effect.mapError(failure));
+      )(response).pipe(Effect.mapError(unavailable));
       return value;
     });
     return CloudSpeech.of({

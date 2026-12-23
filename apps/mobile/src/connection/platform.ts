@@ -39,7 +39,7 @@ const mobileNetworkState = createMobileNetworkState({
 });
 
 const layerConnectivity = mobileNetworkState.layerConnectivity;
-const networkPathChanges = mobileNetworkState.networkPathChanges;
+export const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 type MobileActiveWakeupListener = (wakeup: MobileApplicationActiveWakeup) => void;
 const mobileActiveWakeupListeners = new Set<MobileActiveWakeupListener>();

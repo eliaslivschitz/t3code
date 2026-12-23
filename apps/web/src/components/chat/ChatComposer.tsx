@@ -1,6 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
-import { GeminiLiveButton, type GeminiLivePhase } from "./GeminiLiveButton";
+import { GeminiLiveButton } from "./GeminiLiveButton";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -178,6 +178,8 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
+import { useLiveCall } from "../../speech/liveCall";
 import { liveCaptionsBannerItem } from "./liveCaptionsBanner";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
@@ -622,7 +624,7 @@ export interface ChatComposerProps {
     | ((move: QueuedMessageStashMove) => Promise<boolean>)
     | undefined;
 
-  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
+  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["readVisibleThread"];
   onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
   liveThreadFeed?: import("@t3tools/client-runtime/voice-input").LiveThreadFeed | undefined;
@@ -826,6 +828,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollKeyUp,
     onPageScrollRelease,
     onCompactContext,
+    readLiveThread,
     onLiveMessage,
     onLiveStop,
     liveThreadFeed,
@@ -2375,12 +2378,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
-  const [geminiLivePhase, setGeminiLivePhase] = useState<GeminiLivePhase>("idle");
-  const geminiLiveActive = geminiLivePhase !== "idle";
-  const [liveCaptions, setLiveCaptions] = useState<{
-    captions: import("@t3tools/client-runtime/voice-input").LiveCaptionsStore;
-    provider: string;
-  } | null>(null);
+  const liveCall = useLiveCall();
+  // A draft that became a thread keeps the call that began in it.
+  const liveCallTarget = liveCall && resolveLiveComposerDraftTarget(liveCall.owner.target);
+  const liveCallHere =
+    liveCallTarget !== null && composerTargetKey(liveCallTarget) === composerDraftTargetKey;
   const baseDictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -2388,7 +2390,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const dictationDisabled = baseDictationDisabled || geminiLiveActive;
+  const dictationDisabled = baseDictationDisabled || liveCall !== null;
   const openDraftRoute = () =>
     void (routeKind === "draft" && typeof composerDraftTarget === "string"
       ? navigate({
@@ -3613,8 +3615,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ]
     : [];
   const liveBannerItems: readonly ComposerBannerStackItem[] =
-    liveCaptions && geminiLiveActive
-      ? [liveCaptionsBannerItem(liveCaptions.captions, liveCaptions.provider)]
+    liveCallHere && liveCall?.captions
+      ? [liveCaptionsBannerItem(liveCall.captions, liveProviderNames[liveCall.provider])]
       : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
@@ -5550,6 +5552,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ) : null}
 
             {isComposerCollapsedMobile &&
+            !liveCallHere &&
             speechInput.state.phase === "idle" &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.
             speechDownload === null &&
@@ -5594,23 +5597,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
-                  {canOperateThread &&
-                  Option.isSome(preparedConnection) &&
-                  (geminiLiveActive || !voiceInputActive) ? (
+                  {liveCallHere ||
+                  (canOperateThread && Option.isSome(preparedConnection) && !voiceInputActive) ? (
                     <GeminiLiveButton
                       key={`gemini-live:${composerDraftTargetKey}`}
-                      thread={activeThread?.title ?? ""}
-                      threadId={activeThreadId ?? undefined}
-                      readLiveThread={props.readLiveThread}
-                      threadFeed={liveThreadFeed}
-                      onSendMessage={onLiveMessage}
-                      onStopThread={onLiveStop}
-                      onCaptions={(captions, provider) =>
-                        setLiveCaptions(captions ? { captions, provider } : null)
-                      }
-                      prepared={preparedConnection.value}
-                      disabled={voiceInputActive || baseDictationDisabled}
-                      onPhaseChange={setGeminiLivePhase}
+                      owner={{ target: composerDraftTarget, environmentId, open: openDraftRoute }}
+                      here={liveCallHere}
+                      presented={!hiddenThread}
+                      disabled={baseDictationDisabled || speechInput.busyElsewhere}
+                      options={() => ({
+                        thread: activeThread?.title ?? "",
+                        threadId: activeThreadId ?? undefined,
+                        visibleThread: readLiveThread && (readLiveThread() ?? []),
+                        readVisibleThread: readLiveThread,
+                        threadFeed: liveThreadFeed,
+                        onSendMessage: onLiveMessage,
+                        onStopThread: onLiveStop,
+                      })}
                     />
                   ) : null}
                   <ComposerFooterPrimaryActions

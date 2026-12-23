@@ -7,7 +7,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { terminalRunStatus, type ThreadStructureTurnItem } from "../state/models.ts";
-import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";
 
 export type LiveThreadProjection = {
   runs: readonly OrchestrationV2Run[];
@@ -156,8 +156,20 @@ export function liveThreadNote(
   };
 }
 
+/** The last finished exchange as rows, for a call whose thread is not on screen. */
+function liveThreadRows(projection: LiveThreadProjection | null | undefined): readonly string[] {
+  const messages = projection?.messages.filter((message) => !message.streaming) ?? [];
+  const last = (["user", "assistant"] as const).map((role) =>
+    messages.findLast((message) => message.role === role),
+  );
+  return messages
+    .filter((message) => last.includes(message))
+    .map((message) => message.role + ": " + visibleLiveMessage(message, "unmeasured"));
+}
+
 export type LiveThreadFeed = {
   read: () => LiveThreadState;
+  rows: LiveThreadReader;
   /** Calls back with each changed state until the signal aborts. */
   subscribe: (listener: (state: LiveThreadState) => void, signal: AbortSignal) => void;
 };
@@ -169,6 +181,7 @@ export function liveThreadFeed<T extends { projection: LiveThreadProjection } | 
   const read = () => liveThreadState(registry.get(atom)?.projection);
   return {
     read,
+    rows: () => liveThreadRows(registry.get(atom)?.projection),
     subscribe(listener, signal) {
       if (signal.aborted) return;
       let last = JSON.stringify({ ...read(), runningFor: null });

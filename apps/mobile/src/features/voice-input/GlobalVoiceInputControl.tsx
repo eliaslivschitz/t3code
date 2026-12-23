@@ -1,6 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -10,6 +10,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
+import { LIVE_CALL_PRESENTER, liveCallSession } from "./geminiLiveMobileSession";
+import { LiveCallPill } from "./LiveCallPill";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -21,10 +23,19 @@ const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
-  const visible =
+  const session = liveCallSession();
+  const { call, phase } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const dictation =
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
     !voice.ownerFocused;
-  const pill = visible ? <EdgeDictationPill /> : null;
+  const liveCall = call !== null && !voice.focusedOwners.has(LIVE_CALL_PRESENTER);
+  // Only one of the two can hold the microphone. An error left by the other one waits.
+  const pill =
+    liveCall && (phase !== "idle" || !dictation) ? (
+      <LiveCallPill />
+    ) : dictation ? (
+      <EdgeDictationPill />
+    ) : null;
   return (
     <>
       <View className="flex-1">{props.children}</View>

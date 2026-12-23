@@ -10,6 +10,7 @@ import {
   formatLiveCost,
   liveCallTotals,
   liveHistoryCost,
+  liveLanguageCode,
   livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
@@ -24,9 +25,9 @@ import { useGT } from "gt-react";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 
-import { useEnvironments } from "../../state/environments";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { SettingsSection, SettingsRow } from "./settingsLayout";
+import { LiveVoiceKeys, useLiveKeys } from "./LiveVoiceKeys";
 import {
   SelectButton,
   Select,
@@ -66,12 +67,12 @@ function ProviderSettings({
   const book = webLiveNotebook();
   const [prefs, setPrefs] = useState(() => book.preferences(provider));
   const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
-  const { environments } = useEnvironments();
+  const keys = useLiveKeys(provider);
   const prepared = usePreparedConnection(
-    environments.find((e) => e.connection.phase === "connected")?.environmentId ?? null,
+    keys.machines.find((machine) => machine.state === "ready")?.environmentId ?? null,
   );
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from the paired environment while the dialog is open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from a machine whose key works
   useEffect(() => {
     if (provider === "openai" || Option.isNone(prepared)) return;
     const abort = new AbortController();
@@ -103,10 +104,11 @@ function ProviderSettings({
     setPrefs(next);
   }
   const total = liveHistoryCost(calls);
+  const notALanguage = prefs.language.trim() !== "" && !liveLanguageCode(prefs.language);
   const patienceNames = { quick: gt`Quick`, balanced: gt`Balanced`, patient: gt`Patient` };
   return (
     <>
-      <SettingsSection id="gemini-live" title={gt`Voice`}>
+      <SettingsSection id="gemini-live" title={gt`Live voice`}>
         <SettingsRow
           title={gt`Provider`}
           control={
@@ -126,7 +128,9 @@ function ProviderSettings({
             </Select>
           }
         />
-
+      </SettingsSection>
+      <LiveVoiceKeys provider={provider} {...keys} />
+      <SettingsSection title={gt`Voice and language`}>
         <SettingsRow
           title={gt`Voice`}
           description={gt`Changes apply to your next call.`}
@@ -171,6 +175,11 @@ function ProviderSettings({
         />
         <SettingsRow
           title={gt`Language code`}
+          description={
+            notALanguage
+              ? gt`That isn't a language code, so the call will use Automatic.`
+              : gt`Automatic follows the language you speak.`
+          }
           control={
             <Input
               aria-label={gt`Language code`}

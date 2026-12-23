@@ -15,6 +15,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Base64
 import android.util.Log
 import java.nio.ByteBuffer
@@ -27,19 +28,22 @@ import kotlin.concurrent.thread
 
 private const val CAPTURE_RATE = 16_000
 private const val PLAYBACK_RATE = 24_000
-private const val FRAMES_PER_SECOND = 50
-private const val PLAYBACK_FRAME_BYTES = PLAYBACK_RATE * 2 / FRAMES_PER_SECOND
-private const val MAX_QUEUED_FRAMES = 3 * FRAMES_PER_SECOND
+private const val CAPTURE_MS = 40
+private const val CAPTURE_FRAME_BYTES = CAPTURE_RATE * 2 * CAPTURE_MS / 1000
+private const val PLAYBACK_FRAMES_PER_SECOND = 50
+private const val PLAYBACK_FRAME_BYTES = PLAYBACK_RATE * 2 / PLAYBACK_FRAMES_PER_SECOND
+private const val MAX_QUEUED_FRAMES = 3 * PLAYBACK_FRAMES_PER_SECOND
 
 internal class LiveDuplexAudio(
   context: Context,
   private val emitFrame: (String) -> Unit,
   private val emitEnded: (String) -> Unit,
+  private val emitPaused: (Boolean) -> Unit,
 ) {
   private val manager = context.getSystemService(AudioManager::class.java)
   private val main = Handler(Looper.getMainLooper())
-  private val teardownExecutor = Executors.newSingleThreadExecutor { work ->
-    Thread(work, "T3 voice teardown").apply { isDaemon = true }
+  private val control = Executors.newSingleThreadExecutor { work ->
+    Thread(work, "T3 voice control").apply { isDaemon = true }
   }
   private val attributes = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -55,34 +59,24 @@ internal class LiveDuplexAudio(
   private var track: AudioTrack? = null
   private var echo: AcousticEchoCanceler? = null
   private var noise: NoiseSuppressor? = null
-  private var captureThread: Thread? = null
-  @Volatile private var running = false
-  private var playback: ThreadPoolExecutor? = null
+  @Volatile private var captureThread: Thread? = null
+  private var paused = false
+  @Volatile private var playback: ThreadPoolExecutor? = null
+  val isRunning get() = playback != null
   private val outputLock = Any()
   private var generation = 0L
 
-  @Synchronized fun prepare() {
-    if (recorder != null) return
+  /** False while another call holds the audio. */
+  @Synchronized fun prepare(): Boolean {
+    if (focus != null) return true
     try {
       lateinit var request: AudioFocusRequest
       request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener({ change ->
-          if (change < 0) {
-            teardownExecutor.execute {
-              val shouldNotify = synchronized(this@LiveDuplexAudio) {
-                if (focus === request) {
-                  stop()
-                  true
-                } else false
-              }
-              if (shouldNotify) main.post { emitEnded("focus-lost") }
-            }
-          }
+          control.execute { onFocusChanged(request, change) }
         }, main).build()
-      check(manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-        "Could not acquire voice audio focus."
-      }
+      if (manager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
       focus = request
       previousMode = manager.mode
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) previousDevice = manager.communicationDevice
@@ -91,22 +85,13 @@ internal class LiveDuplexAudio(
         override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = refresh()
         override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = refresh()
         private fun refresh() = synchronized(this@LiveDuplexAudio) {
-          if (deviceCallback === this) updateRoute()
+          if (deviceCallback === this && !paused) updateRoute()
         }
       }
       deviceCallback = devices
       manager.registerAudioDeviceCallback(devices, main)
       updateRoute()
-      val input = createRecorder()
-      recorder = input
-      if (AcousticEchoCanceler.isAvailable()) {
-        echo = AcousticEchoCanceler.create(input.audioSessionId)
-        echo?.enabled = true
-      }
-      if (NoiseSuppressor.isAvailable()) {
-        noise = NoiseSuppressor.create(input.audioSessionId)
-        noise?.enabled = true
-      }
+      openMicrophone()
       val minimum = AudioTrack.getMinBufferSize(PLAYBACK_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
       check(minimum > 0) { "24 kHz voice playback is unavailable." }
       track = AudioTrack.Builder().setAudioAttributes(attributes)
@@ -115,9 +100,71 @@ internal class LiveDuplexAudio(
         .setTransferMode(AudioTrack.MODE_STREAM)
         .setBufferSizeInBytes(maxOf(minimum, 2 * PLAYBACK_FRAME_BYTES)).build()
       check(track?.state == AudioTrack.STATE_INITIALIZED)
+      return true
     } catch (failure: Exception) {
       stop()
       throw failure
+    }
+  }
+
+  @Synchronized private fun onFocusChanged(request: AudioFocusRequest, change: Int) {
+    if (focus !== request) return
+    when (change) {
+      AudioManager.AUDIOFOCUS_LOSS -> end("focus-lost")
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (!paused) {
+        paused = true
+        flush()
+        closeMicrophone()
+        if (playback != null) startCapture(null)
+        emitPaused(true)
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> if (paused) {
+        try {
+          manager.mode = AudioManager.MODE_IN_COMMUNICATION
+          updateRoute()
+          stopCapture()
+          openMicrophone()
+          if (playback != null) {
+            startCapture(checkNotNull(recorder))
+            track?.play()
+          }
+          paused = false
+        } catch (failure: Exception) {
+          Log.w("T3LiveDuplexAudio", "Could not resume voice capture.", failure)
+          end("capture-ended")
+          return
+        }
+        emitPaused(false)
+      }
+    }
+  }
+
+  private fun end(reason: String) {
+    stop()
+    emitEnded(reason)
+  }
+
+  fun hangUp(onStopped: () -> Unit) {
+    val session = playback ?: return
+    control.execute {
+      synchronized(this@LiveDuplexAudio) {
+        if (playback !== session) return@execute
+        stop()
+        onStopped()
+      }
+    }
+  }
+
+  private fun openMicrophone() {
+    val input = createRecorder()
+    recorder = input
+    if (AcousticEchoCanceler.isAvailable()) {
+      echo = AcousticEchoCanceler.create(input.audioSessionId)
+      echo?.enabled = true
+    }
+    if (NoiseSuppressor.isAvailable()) {
+      noise = NoiseSuppressor.create(input.audioSessionId)
+      noise?.enabled = true
     }
   }
 
@@ -165,47 +212,78 @@ internal class LiveDuplexAudio(
   }
 
   @Synchronized fun start() {
-    if (running) return
-    prepare()
-    val input = checkNotNull(recorder)
+    if (playback != null) return
+    check(prepare()) { "Could not acquire voice audio focus." }
     try {
-      input.startRecording()
-      check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-      checkNotNull(track).play()
+      startCapture(recorder)
+      if (!paused) checkNotNull(track).play()
       playback = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(MAX_QUEUED_FRAMES),
         { work -> Thread(work, "T3 voice playback") }, ThreadPoolExecutor.DiscardOldestPolicy())
-      running = true
-      captureThread = thread(name = "T3 voice capture") {
-        try {
-          capture(input)
-        } catch (failure: Exception) {
-          if (running) Log.w("T3LiveDuplexAudio", "Voice capture stopped.", failure)
-        } finally {
-          if (running) {
-            teardownExecutor.execute {
-              val shouldNotify = synchronized(this@LiveDuplexAudio) {
-                if (recorder === input) {
-                  stop()
-                  true
-                } else false
-              }
-              if (shouldNotify) main.post { emitEnded("capture-ended") }
-            }
-          }
-        }
-      }
     } catch (failure: Exception) {
       stop()
       throw failure
     }
   }
 
+  private fun startCapture(input: AudioRecord?) {
+    if (input != null) {
+      input.startRecording()
+      check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+    }
+    captureThread = thread(start = false, name = "T3 voice capture") {
+      val worker = Thread.currentThread()
+      try {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        if (input != null) capture(input) else sendSilence()
+      } catch (failure: Exception) {
+        if (captureThread === worker) Log.w("T3LiveDuplexAudio", "Voice capture stopped.", failure)
+      } finally {
+        if (captureThread === worker) control.execute {
+          synchronized(this@LiveDuplexAudio) {
+            if (captureThread === worker) end("capture-ended")
+          }
+        }
+      }
+    }
+    captureThread?.start()
+  }
+
+  // A competing call can silence or stall AudioRecord. Keep the provider clock independent.
+  private fun sendSilence() {
+    val silence = Base64.encodeToString(ByteArray(CAPTURE_FRAME_BYTES), Base64.NO_WRAP)
+    val interval = TimeUnit.MILLISECONDS.toNanos(CAPTURE_MS.toLong())
+    var next = System.nanoTime() + interval
+    while (captureThread === Thread.currentThread()) {
+      TimeUnit.NANOSECONDS.sleep(next - System.nanoTime())
+      if (captureThread !== Thread.currentThread()) return
+      emitFrame(silence)
+      next = maxOf(next + interval, System.nanoTime())
+    }
+  }
+
+  private fun stopCapture() {
+    val worker = captureThread ?: return
+    captureThread = null
+    if (recorder == null) worker.interrupt() else runCatching { recorder?.stop() }
+    worker.join()
+  }
+
+  private fun closeMicrophone() {
+    stopCapture()
+    echo?.release()
+    echo = null
+    noise?.release()
+    noise = null
+    recorder?.release()
+    recorder = null
+  }
+
   private fun capture(input: AudioRecord) {
-    val raw = ByteBuffer.allocateDirect(input.sampleRate / FRAMES_PER_SECOND * 2).order(ByteOrder.nativeOrder())
-    val frame = ByteArray(CAPTURE_RATE * 2 / FRAMES_PER_SECOND)
+    val raw = ByteBuffer.allocateDirect(input.sampleRate * 2 * CAPTURE_MS / 1000).order(ByteOrder.nativeOrder())
+    val frame = ByteArray(CAPTURE_FRAME_BYTES)
     var used = 0
     RecordingPcmConverter(input.sampleRate, 1) { bytes ->
-      while (running && bytes.hasRemaining()) {
+      while (captureThread === Thread.currentThread() && bytes.hasRemaining()) {
         val count = minOf(frame.size - used, bytes.remaining())
         bytes.get(frame, used, count)
         used += count
@@ -216,10 +294,10 @@ internal class LiveDuplexAudio(
       }
       bytes.position(bytes.limit())
     }.use { converter ->
-      while (running) {
+      while (captureThread === Thread.currentThread()) {
         raw.clear()
         val count = input.read(raw, raw.capacity(), AudioRecord.READ_BLOCKING)
-        if (count <= 0 || !running) break
+        if (count <= 0 || captureThread !== Thread.currentThread()) break
         raw.limit(count)
         converter.write(raw)
       }
@@ -227,6 +305,7 @@ internal class LiveDuplexAudio(
   }
 
   @Synchronized fun write(encoded: String) {
+    if (paused) return
     val executor = playback ?: return
     val output = track ?: return
     val bytes = Base64.decode(encoded, Base64.DEFAULT)
@@ -252,22 +331,20 @@ internal class LiveDuplexAudio(
   }
 
   @Synchronized fun flush() {
-    if (!running) return
+    if (playback == null) return
     playback?.queue?.clear()
     synchronized(outputLock) {
       generation++
       track?.pause()
       track?.flush()
-      track?.play()
+      if (!paused) track?.play()
     }
   }
 
   @Suppress("DEPRECATION")
   @Synchronized fun stop() {
-    running = false
-    runCatching { recorder?.stop() }
-    captureThread?.join()
-    captureThread = null
+    closeMicrophone()
+    paused = false
     synchronized(outputLock) {
       generation++
       playback?.shutdownNow()
@@ -277,12 +354,6 @@ internal class LiveDuplexAudio(
       track?.release()
       track = null
     }
-    echo?.release()
-    echo = null
-    noise?.release()
-    noise = null
-    recorder?.release()
-    recorder = null
     deviceCallback?.let { manager.unregisterAudioDeviceCallback(it) }
     deviceCallback = null
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && selectedDevice != null) {

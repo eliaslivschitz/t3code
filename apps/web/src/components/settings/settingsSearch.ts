@@ -748,6 +748,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "gemini-live-keys",
+    title: msg("Live voice keys"),
+    to: "/settings/gemini-live",
+    targetId: "gemini-live-keys",
+    searchTerms: [msg("gemini key openai key chatgpt api key voice call")],
+  },
+  {
     id: "decision-engine-engine",
     title: msg("Primary engine"),
     to: "/settings/decision-engine",
@@ -1000,7 +1007,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "speech-draft-correction",
     title: msg("Fix dictated phrases"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice dictation spelling correction composer")],
+    searchTerms: [
+      msg("Check before fixing"),
+      msg("speech voice dictation spelling correction composer"),
+    ],
   },
   {
     id: "speech-post-processing-model",

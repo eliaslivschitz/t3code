@@ -1,27 +1,38 @@
 import {
-  createLiveCaptionsStore,
+  isLiveKeyFailure,
+  liveCallFailureText,
   liveProviderNames,
   liveProviders,
-  type LiveCaptionsStore,
+  MICROPHONE_PERMISSION_ERROR,
   type LiveCallOptions,
-  type LiveThreadFeed,
-  type LiveThreadReader,
+  type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type { ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { PhoneIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
+import { ImageIcon, PhoneIcon, ScreenShareIcon, VideoIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
+import {
+  endLiveCall,
+  LIVE_CALL_PRESENTER,
+  sendLiveImage,
+  shareLiveVideo,
+  startLiveCall,
+  stopLiveSharing,
+  useLiveCall,
+  type LiveCallOwner,
+  type LiveCallProblem,
+} from "../../speech/liveCall";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
+import { presentVoiceOwner } from "../../speech/voiceInputSession";
 import { Dialog, DialogHeader, DialogTitle, DialogPanel, DialogPopup } from "../ui/dialog";
 import { Button } from "../ui/button";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { toastManager } from "../ui/toast";
+import { LiveCallOrb } from "./LiveCallOrb";
+import { LiveSharingButton } from "./LiveSharingButton";
 
-export type GeminiLivePhase = "idle" | "connecting" | "active";
-
-let activeCall: { controller: AbortController; end: () => void } | null = null;
+const HOLD_MS = 450;
+/** One message at a time: the next call replaces what the last one had to say. */
+const PROBLEM_TOAST = "live-call-problem";
 
 async function imageToJpegBase64(file: File) {
   const bitmap = await createImageBitmap(file);
@@ -39,294 +50,188 @@ async function imageToJpegBase64(file: File) {
   }
 }
 
+/** Starts a call about this composer's thread. During that call it also ends it and shares video. */
 export function GeminiLiveButton({
-  prepared,
+  owner,
+  here,
+  presented = true,
   disabled = false,
-  onPhaseChange,
-  thread = "",
-  threadId,
-  readLiveThread,
-  threadFeed,
-  onSendMessage,
-  onStopThread,
-  onCaptions,
+  options,
 }: {
-  prepared: PreparedConnection;
-  thread?: string;
-  threadId?: ThreadId | undefined;
-  readLiveThread?: LiveThreadReader | undefined;
-  threadFeed?: LiveThreadFeed | undefined;
-  onSendMessage?: LiveCallOptions["onSendMessage"];
-  onStopThread?: LiveCallOptions["onStopThread"];
+  owner: LiveCallOwner;
+  /** The running call began in this composer. */
+  here: boolean;
+  /** False while a dialog covers the composer, so the call still has controls somewhere. */
+  presented?: boolean;
   disabled?: boolean;
-  onPhaseChange?: (phase: GeminiLivePhase) => void;
-  /** A call's caption store when it starts, and null when it ends or shows none. */
-  onCaptions?: ((captions: LiveCaptionsStore | null, provider: string) => void) | undefined;
+  /** Read when a call starts, so it stays with this thread after the composer moves on. */
+  options: () => LiveCallOptions;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
   const book = webLiveNotebook();
   const selectedProvider = useSyncExternalStore(book.subscribeCalls, book.provider);
-  const [callProvider, setCallProvider] = useState(selectedProvider);
-  const call = useRef<AbortController | null>(null);
-  const screen = useRef<AbortController | null>(null);
-  const send = useRef<((jpeg: string, force?: boolean) => void) | null>(null);
-  const [phase, setPhaseState] = useState<GeminiLivePhase>("idle");
-  const provider = phase === "idle" ? selectedProvider : callProvider;
+  const running = useLiveCall();
+  const call = here ? running : null;
+  const provider = call?.provider ?? selectedProvider;
   const name = liveProviderNames[provider];
-  const [sharing, setSharing] = useState<"camera" | "screen" | null>(null);
-  const [panel, setPanel] = useState<"options" | null>(null);
+  const [panel, setPanel] = useState(false);
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
-  const [levels, setLevels] = useState({ user: 0, model: 0 });
-  const reset = useRef<Partial<Record<"user" | "model", ReturnType<typeof setTimeout>>>>({});
   const picker = useRef<HTMLInputElement>(null);
-  const setPhase = (next: GeminiLivePhase) => {
-    setPhaseState(next);
-    onPhaseChange?.(next);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release call resources and meter deadlines on unmount
-  useEffect(
-    () => () => {
-      clearTimeout(hold.current);
-      clearTimeout(reset.current.user);
-      clearTimeout(reset.current.model);
-      screen.current?.abort();
-      if (activeCall?.controller === call.current) activeCall = null;
-      call.current?.abort();
-      call.current = null;
-      screen.current = null;
-      onPhaseChange?.("idle");
-    },
-    [onPhaseChange],
-  );
-  function stopSharing() {
-    screen.current?.abort();
-    screen.current = null;
-    setSharing(null);
-  }
-  function end() {
-    stopSharing();
-    if (activeCall?.controller === call.current) activeCall = null;
-    call.current?.abort();
-    call.current = null;
-    send.current = null;
-    onCaptions?.(null, name);
-    setPhase("idle");
-  }
-  async function toggle() {
-    if (call.current) {
-      end();
-      return;
-    }
-    if (disabled) return;
-    activeCall?.end();
-    const session = new AbortController();
-    call.current = session;
-    activeCall = { controller: session, end };
-    setCallProvider(selectedProvider);
-    setPhase("connecting");
-    const preferences = book.preferences(selectedProvider);
-    const captions = preferences.captions ? createLiveCaptionsStore() : null;
-    onCaptions?.(captions, liveProviderNames[selectedProvider]);
-    const close = (failed: boolean) => {
-      if (session.signal.aborted) return;
-      end();
-      if (failed)
-        toastManager.add({
-          type: "error",
-          title:
-            provider === "openai"
-              ? gt`ChatGPT Live disconnected. Check microphone access and the OpenAI speech key.`
-              : gt`Gemini Live disconnected. Check microphone access and the Gemini key in Settings → Decision Engine.`,
-        });
-    };
-    try {
-      const sendFrame = await openGeminiLive(
-        prepared,
-        session.signal,
-        close,
-        () => {
-          if (!session.signal.aborted) setPhase("active");
-        },
-        {
-          thread,
-          threadId,
-          visibleThread: readLiveThread?.(),
-          readVisibleThread: readLiveThread,
-          threadFeed,
-          provider,
-          preferences,
-          onRecord: book.saveCall,
-          onSendMessage,
-          onStopThread,
-          onEvent: (event) => {
-            if (!session.signal.aborted) captions?.apply(event);
-          },
-          onLevel: (speaker, level) => {
-            clearTimeout(reset.current[speaker]);
-            setLevels((old) => ({ ...old, [speaker]: level }));
-            reset.current[speaker] = setTimeout(
-              () => setLevels((old) => ({ ...old, [speaker]: 0 })),
-              240,
-            );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the press timer on unmount
+  useEffect(() => () => clearTimeout(hold.current), []);
+  const shown = here && presented;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the window's call pill that this composer shows the call
+  useEffect(() => (shown ? presentVoiceOwner(LIVE_CALL_PRESENTER) : undefined), [shown]);
+
+  function report(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
+    toastManager.add({
+      id: PROBLEM_TOAST,
+      type: problem === "quiet" ? "info" : "error",
+      title: problemText(problem, failed, machine),
+      // Nobody was there to read why the call ended.
+      ...(problem === "quiet" && { timeout: 0 }),
+      ...(isLiveKeyFailure(problem) && {
+        timeout: 0,
+        actionProps: {
+          children: gt`Open settings`,
+          onClick: () => {
+            toastManager.close(PROBLEM_TOAST);
+            void navigate({ to: "/settings/gemini-live", hash: "gemini-live-keys" });
           },
         },
-      );
-      if (!session.signal.aborted) send.current = sendFrame;
-    } catch {
-      close(true);
+      }),
+    });
+  }
+  function problemText(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
+    switch (problem) {
+      case "microphone-blocked":
+        return m(MICROPHONE_PERMISSION_ERROR);
+      case "microphone-missing":
+        return gt`No microphone found.`;
+      case "microphone-failed":
+        return gt`Could not start the microphone.`;
+      case "microphone-lost":
+        return gt`The microphone disconnected.`;
+      default:
+        return liveCallFailureText(problem, { provider: failed, machine }, m);
     }
   }
-  async function toggleScreen(source: "screen" | "camera" = "screen") {
-    if (screen.current) {
-      const same = source === sharing;
-      stopSharing();
-      if (same) return;
-    }
-    if (!send.current) return;
-    const capture = new AbortController();
-    screen.current = capture;
-    setSharing(source);
+  async function toggleShare(source: "screen" | "camera") {
+    setPanel(false);
+    if (call?.sharing === source) return stopLiveSharing();
     try {
-      await shareGeminiScreen(capture.signal, send.current, stopSharing, source);
+      await shareLiveVideo(source);
     } catch (error) {
-      if (capture.signal.aborted) return;
-      stopSharing();
-      if (!(error instanceof DOMException && error.name === "NotAllowedError"))
-        toastManager.add({
-          type: "error",
-          title: source === "screen" ? gt`Screen sharing is unavailable.` : gt`Camera unavailable`,
-        });
+      if (error instanceof DOMException && error.name === "NotAllowedError") return;
+      toastManager.add({
+        type: "error",
+        title: source === "screen" ? gt`Screen sharing is unavailable.` : gt`Camera unavailable`,
+      });
     }
   }
-  const label =
-    phase === "idle"
-      ? provider === "openai"
-        ? gt`Talk to ChatGPT Live`
-        : gt`Talk to Gemini Live`
-      : provider === "openai"
-        ? gt`End ChatGPT Live call`
-        : gt`End Gemini Live call`;
+  const label = call ? gt`End ${{ name }} call` : gt`Talk to ${{ name }}`;
+  const hint = call ? gt`Hold for call options` : gt`Hold to choose a voice provider`;
   const screenLabel =
-    sharing === "screen"
+    call?.sharing === "screen"
       ? gt`Stop sharing your screen`
       : provider === "gemini"
         ? gt`Share your screen with Gemini Live`
         : gt`Share your screen`;
   return (
     <>
+      {call?.sharing && <LiveSharingButton source={call.sharing} />}
       <Button
         type="button"
-        variant={phase === "active" ? "secondary" : "ghost"}
+        variant={call?.phase === "active" ? "secondary" : "ghost"}
         size="icon-sm-pill"
-        disabled={phase === "idle" && disabled}
-        title={
-          phase === "active"
-            ? label + " · " + gt`Hold for call options`
-            : label + " \u00b7 " + gt`Hold to choose a voice provider`
-        }
+        disabled={call === null && disabled}
+        title={label + " · " + hint}
         aria-label={label}
-        aria-haspopup={phase !== "connecting" ? "dialog" : undefined}
+        aria-haspopup="dialog"
         onPointerDown={(e) => {
           held.current = false;
-          if (phase !== "connecting" && e.button === 0)
+          if (e.button === 0)
             hold.current = setTimeout(() => {
               held.current = true;
-              setPanel("options");
-            }, 450);
+              setPanel(true);
+            }, HOLD_MS);
         }}
         onPointerUp={() => clearTimeout(hold.current)}
         onPointerCancel={() => clearTimeout(hold.current)}
         onPointerLeave={() => clearTimeout(hold.current)}
         onKeyDown={(e) => {
-          if (phase !== "connecting" && e.key === "ArrowDown") {
+          held.current = false;
+          if (e.key === "ArrowDown") {
             e.preventDefault();
-            setPanel("options");
+            setPanel(true);
           }
         }}
         onClick={() => {
-          if (held.current) {
-            held.current = false;
-            return;
+          if (held.current) held.current = false;
+          else if (call) endLiveCall();
+          else {
+            toastManager.close(PROBLEM_TOAST);
+            startLiveCall(owner, options(), report);
           }
-          void toggle();
         }}
       >
-        {phase !== "idle" ? (
-          <span
-            aria-hidden="true"
-            className="motion-safe:transition-transform"
-            style={{
-              color:
-                levels.user > levels.model ? "#387deb" : levels.model > 0 ? "#a260e2" : undefined,
-              transform: `scale(${1 + 0.45 * Math.max(levels.user, levels.model)})`,
-            }}
-          >
-            <span
-              ref={observeVisibleAnimation}
-              style={{ borderRadius: "45% 64% 43% 58%" }}
-              className="block size-4 bg-current motion-safe:visible-animate-spin"
-            />
-          </span>
-        ) : (
-          <PhoneIcon />
-        )}
+        {call ? <LiveCallOrb phase={call.phase} levels={call.levels} /> : <PhoneIcon />}
       </Button>
-      {panel === "options" && (
+      {panel && (
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) setPanel(null);
+            if (!open) setPanel(false);
           }}
         >
           <DialogPopup>
             <DialogHeader>
-              <DialogTitle>{phase === "idle" ? gt`Voice` : name}</DialogTitle>
+              <DialogTitle>{call ? name : gt`Voice`}</DialogTitle>
             </DialogHeader>
             <DialogPanel>
-              {phase === "idle" &&
-                liveProviders.map((id) => (
-                  <Button
-                    key={id}
-                    variant={provider === id ? "secondary" : "ghost"}
-                    aria-pressed={provider === id}
-                    onClick={() => {
-                      book.selectProvider(id);
-                      setPanel(null);
-                    }}
-                  >
-                    {liveProviderNames[id]}
-                  </Button>
-                ))}
-              {phase === "active" && (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setPanel(null);
-                      void toggleScreen();
-                    }}
-                  >
-                    {screenLabel}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setPanel(null);
-                      void toggleScreen("camera");
-                    }}
-                  >
-                    {sharing === "camera" ? gt`Turn camera off` : gt`Turn camera on`}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => picker.current?.click()}
-                  >{gt`Send image`}</Button>
-                </>
-              )}
+              <div className="flex flex-col gap-2">
+                {!call &&
+                  liveProviders.map((id) => (
+                    <Button
+                      key={id}
+                      variant={provider === id ? "secondary" : "ghost"}
+                      aria-pressed={provider === id}
+                      onClick={() => {
+                        book.selectProvider(id);
+                        setPanel(false);
+                      }}
+                    >
+                      {liveProviderNames[id]}
+                    </Button>
+                  ))}
+                {call && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void toggleShare("screen")}
+                    >
+                      <ScreenShareIcon />
+                      {screenLabel}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void toggleShare("camera")}
+                    >
+                      <VideoIcon />
+                      {call.sharing === "camera" ? gt`Turn camera off` : gt`Turn camera on`}
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => picker.current?.click()}>
+                      <ImageIcon />
+                      {gt`Send image`}
+                    </Button>
+                  </>
+                )}
+              </div>
             </DialogPanel>
           </DialogPopup>
         </Dialog>
@@ -340,17 +245,12 @@ export function GeminiLiveButton({
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
           if (!file) return;
-          const target = call.current;
-          try {
-            const frame = await imageToJpegBase64(file);
-            if (target && call.current === target) send.current?.(frame, true);
-            setPanel(null);
-          } catch {
-            toastManager.add({
-              type: "error",
-              title: gt`Could not send the image.`,
-            });
-          }
+          setPanel(false);
+          const sent = await imageToJpegBase64(file).then(
+            (jpeg) => sendLiveImage(jpeg, true),
+            () => false,
+          );
+          if (!sent) toastManager.add({ type: "error", title: gt`Could not send the image.` });
         }}
       />
     </>

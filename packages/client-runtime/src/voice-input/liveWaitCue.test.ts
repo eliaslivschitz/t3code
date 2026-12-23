@@ -182,16 +182,6 @@ it("never plays a cue over model audio", () => {
   cue.hangup();
 });
 
-it("plays again after playback is cleared without a barge-in", () => {
-  const { cue, played, advance } = harness();
-  cue.start("look");
-  advance(LIVE_WAIT_CUE_DELAY_MS);
-  cue.displaced();
-  advance(LIVE_WAIT_CUE_REPEAT_MS);
-  expect(played).toHaveLength(2);
-  cue.hangup();
-});
-
 it("keeps cueing a second pending tool and can cue again after the batch settles", () => {
   const { cue, played, advance } = harness();
   cue.start("one");

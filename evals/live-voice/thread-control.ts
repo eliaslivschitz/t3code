@@ -30,6 +30,11 @@ const running: LiveThreadState = {
   queued: 0,
 };
 
+const rows = [
+  "user: Move the voice settings into one panel and run the client tests.",
+  "assistant: Moving the settings now, then I will run the client-runtime tests.",
+];
+
 async function call(clip: string) {
   const audio = await NodeFSP.readFile(clip);
   const { token, threadSearch } = await Effect.runPromise(
@@ -47,20 +52,10 @@ async function call(clip: string) {
     token,
     signal: controller.signal,
     thread: "Voice settings refactor",
-    visibleThread: [
-      "user: Move the voice settings into one panel and run the client tests.",
-      "assistant: Moving the settings now, then I will run the client-runtime tests.",
-    ],
-    threadFeed: { read: () => running, subscribe: () => {} },
+    visibleThread: rows,
+    threadFeed: { read: () => running, rows: () => rows, subscribe: () => {} },
     allowThreadSearch: threadSearch,
-    askThread: (question) =>
-      answerEvalThread(
-        [
-          "user: Move the voice settings into one panel and run the client tests.",
-          "assistant: Moving the settings now, then I will run the client-runtime tests.",
-        ],
-        question,
-      ).then((result) => result.answer),
+    askThread: (question) => answerEvalThread(rows, question).then((result) => result.answer),
     onReady() {
       void speak().catch(recorded.reject);
     },

@@ -1,17 +1,26 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
   createLiveCaptionsStore,
-  mintGeminiLiveToken,
-  type LiveCaptionsStore,
-  type LiveCallOptions,
+  createLiveLevels,
+  liveCallRequests,
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
+  type LiveCallFailure,
+  type LiveCallOptions,
+  type LiveCaptionsStore,
+  type LiveLevels,
+  type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { runDueTimers } from "../../connection/connection-clock";
+import { networkPathChanges } from "../../connection/platform";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -19,16 +28,22 @@ import {
   type AudioSessionToken,
 } from "../../lib/audioSession";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentSession } from "../../state/session";
 import {
   captureLiveScreenFrame,
   flushLiveDuplexAudio,
   isLiveDuplexAudioAvailable,
   prepareLiveDuplexAudio,
+  startLiveCallService,
   startLiveDuplexAudio,
   stopLiveDuplexAudio,
+  subscribeLiveCallHangUp,
   subscribeLiveDuplexAudioEnded,
   subscribeLiveDuplexAudioFrames,
+  subscribeLiveDuplexAudioPaused,
   writeLiveDuplexAudio,
+  type LiveCallNotification,
 } from "./liveDuplexAudio";
 import { MobileLivePlayback } from "./mobileLivePlayback";
 import { runSpeech } from "./voiceDestination";
@@ -40,57 +55,88 @@ export const GEMINI_LIVE_SCREEN_QUALITY = 75;
 export const GEMINI_LIVE_IMAGE_MAX_DIMENSION = 1024;
 const GEMINI_LIVE_IMAGE_JPEG_QUALITY = 0.7;
 
+/** Connecting also while a call that lost its line looks for a new one. */
 export type GeminiLivePhase = "idle" | "connecting" | "active";
 export type GeminiLiveVisual = "none" | "camera" | "screen";
 export type GeminiLiveError =
-  | "unavailable"
+  | LiveCallFailure
+  | "unsupported"
   | "microphone_denied"
+  | "microphone_failed"
+  | "microphone_lost"
   | "camera_denied"
   | "audio_busy"
-  | "connection_failed"
   | "screen_unavailable"
   | "image_failed";
 
+/** How the composer that shows the call tells the app's pill, which shows it otherwise. */
+export const LIVE_CALL_PRESENTER = "live-call";
+
+/** The composer a call began in. */
+export type LiveCallOwner = {
+  /** Its draft: the thread's own, or the new task's until that is sent. */
+  readonly key: string;
+  readonly title: string;
+  readonly environmentId: EnvironmentId;
+  readonly open: () => void;
+};
+
+export type LiveCall = {
+  readonly owner: LiveCallOwner;
+  readonly provider: LiveProvider;
+  /** The machine that hosts the thread and holds the key. */
+  readonly machine: string;
+  /** Null when captions are off. */
+  readonly captions: LiveCaptionsStore | null;
+  readonly levels: LiveLevels;
+};
+
 export type GeminiLiveSnapshot = {
-  readonly provider?: LiveCallOptions["provider"];
   readonly phase: GeminiLivePhase;
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
-  /** The caption strip while a call runs; null when captions are off or no call runs. */
-  readonly captions?: LiveCaptionsStore | null;
+  /** The call that runs, or the one `error` is about. */
+  readonly call: LiveCall | null;
 };
 
 export type GeminiLiveMobileDependencies = {
   readonly isAvailable: () => boolean;
+  readonly machineName: (environmentId: EnvironmentId) => string;
+  /** What the call asks the server that hosts its thread. */
+  readonly requests: (
+    options: LiveCallOptions,
+    environmentId: () => EnvironmentId,
+    signal: AbortSignal,
+  ) => Pick<LiveCallOptions, "mintToken" | "askThread">;
   readonly requestMicrophonePermission: () => Promise<boolean>;
   readonly requestCameraPermission: () => Promise<boolean>;
   readonly acquireAudioSession: (onCancel: () => void) => AudioSessionToken;
   readonly activateAudioSession: (token: AudioSessionToken) => Promise<boolean>;
   readonly releaseAudioSession: (token: AudioSessionToken) => Promise<void>;
   readonly keepAwake: () => () => void;
-  readonly mintToken: (
-    prepared: PreparedConnection,
-    signal: AbortSignal,
-    threadMessage: boolean,
-    threadSearch: boolean,
-    provider?: LiveCallOptions["provider"],
-  ) => Promise<{ token: string; threadSearch?: boolean | undefined }>;
   readonly createProtocolSession: (
     options: GeminiLiveProtocolSessionOptions,
   ) => GeminiLiveProtocolSession;
-  readonly prepareAudio: () => Promise<void>;
+  /** False while another call holds the audio. */
+  readonly prepareAudio: () => Promise<boolean>;
   readonly startAudio: () => Promise<void>;
   readonly writeAudio: (pcmBase64: string) => Promise<void>;
   readonly flushAudio: () => Promise<void>;
   readonly subscribeAudioFrames: (listener: (pcmBase64: string) => void) => () => void;
-  readonly subscribeAudioEnded?: (listener: (reason: string) => void) => () => void;
+  readonly subscribeAudioPaused: (listener: (paused: boolean) => void) => () => void;
+  readonly subscribeAudioEnded: (listener: (reason: string) => void) => () => void;
+  /** Keeps the call running once the app leaves the screen. False when it can't. */
+  readonly startService: (notification: LiveCallNotification) => Promise<boolean>;
+  readonly subscribeHangUp: (listener: () => void) => () => void;
+  readonly subscribeNetworkChanges: (listener: () => void) => () => void;
+  /** Keeps the app's connection to its servers going off screen, for messages and results. */
+  readonly runDueTimers: () => void;
   readonly captureScreenFrame: (maxDimension: number, quality: number) => Promise<string | null>;
   /** Resolves a resized JPEG as base64, or null when the user cancels. */
-  readonly pickImage: (
-    runExternalUi?: <T>(operation: () => Promise<T>) => Promise<T>,
-  ) => Promise<string | null>;
+  readonly pickImage: () => Promise<string | null>;
   readonly subscribeAppState: (listener: (state: AppStateStatus) => void) => () => void;
-  readonly getAppState?: () => AppStateStatus | string | null | undefined;
+  /** Resolves once the app is on the screen, at once when it already is. */
+  readonly appInFront: () => Promise<void>;
 };
 
 type ScreenShare = { stopped: boolean; timer: ReturnType<typeof setTimeout> | null };
@@ -98,27 +144,36 @@ type ScreenShare = { stopped: boolean; timer: ReturnType<typeof setTimeout> | nu
 type Run = {
   readonly playback: MobileLivePlayback;
   readonly abort: AbortController;
+  /** What to undo when the call ends. */
+  readonly undo: Array<() => void>;
   token: AudioSessionToken | null;
   protocol: GeminiLiveProtocolSession | null;
-  unsubscribeFrames: (() => void) | null;
-  unsubscribeAudioEnded: (() => void) | null;
-  releaseKeepAwake: (() => void) | null;
-  unsubscribeAppState: (() => void) | null;
   screen: ScreenShare | null;
+  /** The line to the provider is up. */
+  connected: boolean;
+  /** The microphone and the speaker run. */
+  audible: boolean;
+  /** Whether the call goes on when the app leaves the screen, once Android has answered. */
+  keepsRunning: Promise<boolean>;
   /** Permission sheets and pickers background the app on Android; they must not hang up. */
   externalUi: number;
 };
 
-const IDLE: GeminiLiveSnapshot = { phase: "idle", visual: "none", error: null };
+export const NO_LIVE_CALL: GeminiLiveSnapshot = {
+  phase: "idle",
+  visual: "none",
+  error: null,
+  call: null,
+};
 
 /**
- * One Gemini Live call: native duplex PCM to and from Gemini's socket, plus optional
+ * The app's voice call: native duplex PCM to and from the provider's socket, plus optional
  * 1 fps visuals (camera frames pushed by the UI, T3 screen capture, or a one-shot image).
  */
 export class GeminiLiveMobileSession {
   private readonly deps: GeminiLiveMobileDependencies;
   private run: Run | null = null;
-  private snapshot: GeminiLiveSnapshot = IDLE;
+  private snapshot: GeminiLiveSnapshot = NO_LIVE_CALL;
   private readonly listeners = new Set<() => void>();
 
   constructor(deps: GeminiLiveMobileDependencies) {
@@ -144,48 +199,59 @@ export class GeminiLiveMobileSession {
   private async withExternalUi<T>(run: Run, operation: () => Promise<T>): Promise<T> {
     run.externalUi += 1;
     try {
-      return await operation();
+      const result = await operation();
+      // Android hands over the answer before it brings the app back.
+      await this.deps.appInFront();
+      return result;
     } finally {
       run.externalUi -= 1;
     }
   }
 
+  /** Starts a call. One that is already running ends first. */
   readonly start = async (
-    prepared: PreparedConnection,
-    options: LiveCallOptions = {},
+    owner: LiveCallOwner,
+    options: LiveCallOptions,
+    notification: LiveCallNotification,
   ): Promise<void> => {
-    if (this.run) return;
+    this.hangUp();
+    const { environmentId } = owner;
+    const provider = options.provider ?? "gemini";
+    const call: LiveCall = {
+      owner,
+      provider,
+      machine: this.deps.machineName(environmentId),
+      // Its own store, so a spoken chunk re-renders the caption row and not the composer.
+      captions: options.preferences?.captions === false ? null : createLiveCaptionsStore(),
+      levels: createLiveLevels(),
+    };
     if (!this.deps.isAvailable()) {
-      this.publish({ ...IDLE, error: "unavailable", provider: options.provider });
+      this.publish({ ...NO_LIVE_CALL, call, error: "unsupported" });
       return;
     }
     const run: Run = {
       playback: new MobileLivePlayback((pcm) => {
-        void this.deps.writeAudio(pcm).catch(() => this.end(run, "connection_failed"));
+        void this.deps.writeAudio(pcm).catch(() => this.end(run, "microphone_lost"));
       }),
       abort: new AbortController(),
+      // A downloaded update restarts the app off screen, which would cut the call off.
+      undo: [beginForegroundHandoff()],
       token: null,
       protocol: null,
-      unsubscribeFrames: null,
-      unsubscribeAudioEnded: null,
-      releaseKeepAwake: null,
-      unsubscribeAppState: null,
       screen: null,
+      connected: false,
+      audible: false,
+      keepsRunning: Promise.resolve(false),
       externalUi: 0,
     };
     this.run = run;
-    // Its own store, so a spoken chunk re-renders the caption row and not the composer.
-    const captions = options.preferences?.captions !== false ? createLiveCaptionsStore() : null;
-    this.publish({
-      phase: "connecting",
-      visual: "none",
-      error: null,
-      provider: options.provider,
-      captions,
-    });
-    run.unsubscribeAppState = this.deps.subscribeAppState((state) => {
-      if (state === "background" && run.externalUi === 0) this.end(run, null);
-    });
+    this.publish({ ...NO_LIVE_CALL, phase: "connecting", call });
+    run.undo.push(
+      this.deps.subscribeAppState((state) => {
+        if (state === "active") this.keepRunning(run, notification);
+        else if (state === "background" && run.externalUi === 0) void this.leaveScreen(run);
+      }),
+    );
     try {
       const granted = await this.withExternalUi(run, this.deps.requestMicrophonePermission);
       if (!this.isCurrent(run)) return;
@@ -200,67 +266,91 @@ export class GeminiLiveMobileSession {
         return;
       }
       if (!this.isCurrent(run)) return;
-      run.releaseKeepAwake = this.deps.keepAwake();
-      const mint = () =>
-        this.deps.mintToken(
-          prepared,
-          run.abort.signal,
-          Boolean(options.onSendMessage),
-          Boolean(options.visibleThread),
-          options.provider ?? "gemini",
-        );
-      const liveToken = await mint();
+      run.undo.push(this.deps.keepAwake());
+      if (!(await this.deps.prepareAudio())) {
+        this.end(run, "audio_busy");
+        return;
+      }
       if (!this.isCurrent(run)) return;
-      run.unsubscribeAudioEnded =
-        this.deps.subscribeAudioEnded?.(() => {
-          if (this.isCurrent(run)) this.end(run, "connection_failed");
-        }) ?? null;
-      await this.deps.prepareAudio();
+      this.connect(run, call, { ...options, provider });
+      await this.deps.startAudio();
       if (!this.isCurrent(run)) return;
-      run.protocol = this.deps.createProtocolSession({
-        ...options,
-        token: liveToken.token,
-        allowThreadSearch: liveToken.threadSearch === true,
-        mintToken: () => mint().then((next) => next.token),
-        onEvent: (event) => {
-          if (this.isCurrent(run)) captions?.apply(event);
-        },
-        signal: run.abort.signal,
-        onReady: () => this.handleReady(run),
-        onAudioPcm16: (frame) => {
-          if (this.run === run) run.playback.enqueue(frame);
-        },
-        // Gemini heard the user speak over it; drop queued speech immediately.
-        onInterrupted: () => {
-          if (this.run !== run) return;
-          run.playback.clear();
-          void this.deps.flushAudio().catch(() => {});
-        },
-        onFlushPlayback: () => {
-          if (this.run !== run) return;
-          if (!run.playback.dropCueAudio()) return;
-          run.playback.hold(this.deps.flushAudio().catch(() => {}));
-        },
-        onClose: (failed) => this.end(run, failed ? "connection_failed" : null),
-      });
+      run.playback.start();
+      run.audible = true;
+      this.showPhase(run);
+      this.keepRunning(run, notification);
     } catch {
-      this.end(run, "connection_failed");
+      this.end(run, "microphone_failed");
     }
   };
 
-  private handleReady(run: Run): void {
-    if (!this.isCurrent(run)) return;
-    run.unsubscribeFrames = this.deps.subscribeAudioFrames((pcmBase64) => {
-      run.protocol?.sendAudioBase64(pcmBase64);
-    });
-    this.deps.startAudio().then(
-      () => {
+  /** Looks for a line while the audio starts. What the caller says before it is up is kept. */
+  private connect(run: Run, call: LiveCall, options: LiveCallOptions): void {
+    const { signal } = run.abort;
+    const protocol = this.deps.createProtocolSession({
+      ...options,
+      ...this.deps.requests(
+        options,
+        () => (this.snapshot.call ?? call).owner.environmentId,
+        signal,
+      ),
+      signal,
+      onLevel: call.levels.set,
+      onEvent: (event) => {
         if (!this.isCurrent(run)) return;
-        run.playback.start();
-        this.publish({ phase: "active" });
+        call.captions?.apply(event);
+        if (event.type !== "connection") return;
+        run.connected = event.state === "live";
+        this.showPhase(run);
       },
-      () => this.end(run, "connection_failed"),
+      onAudioPcm16: (frame) => {
+        if (this.run === run) run.playback.enqueue(frame);
+      },
+      // The caller spoke over the model; drop queued speech immediately.
+      onInterrupted: () => {
+        if (this.run !== run) return;
+        run.playback.clear();
+        void this.deps.flushAudio().catch(() => {});
+      },
+      onFlushPlayback: () => {
+        if (this.run !== run) return;
+        if (!run.playback.dropCueAudio()) return;
+        run.playback.hold(this.deps.flushAudio().catch(() => {}));
+      },
+      onClose: (failure) => this.end(run, failure),
+    });
+    run.protocol = protocol;
+    run.undo.push(
+      this.deps.subscribeAudioFrames((pcmBase64) => {
+        protocol.sendAudioBase64(pcmBase64);
+        run.playback.tick();
+        this.deps.runDueTimers();
+      }),
+      this.deps.subscribeAudioPaused(protocol.setPaused),
+      this.deps.subscribeHangUp(() => this.end(run, null)),
+      this.deps.subscribeAudioEnded((reason) =>
+        this.end(run, reason === "capture-ended" ? "microphone_lost" : "audio_busy"),
+      ),
+      this.deps.subscribeNetworkChanges(protocol.networkChanged),
     );
+  }
+
+  private showPhase(run: Run): void {
+    const phase = run.connected && run.audible ? "active" : "connecting";
+    if (this.isCurrent(run) && this.snapshot.phase !== phase) this.publish({ phase });
+  }
+
+  /** Android refuses this while the app is not in front, so it is tried again when it returns. */
+  private keepRunning(run: Run, notification: LiveCallNotification): void {
+    if (!run.audible) return;
+    run.keepsRunning = run.keepsRunning.then(
+      (kept) =>
+        kept || (this.isCurrent(run) && this.deps.startService(notification).catch(() => false)),
+    );
+  }
+
+  private async leaveScreen(run: Run): Promise<void> {
+    if (!(await run.keepsRunning)) this.end(run, null);
   }
 
   private end(run: Run, error: GeminiLiveError | null): void {
@@ -269,22 +359,13 @@ export class GeminiLiveMobileSession {
     run.playback.clear();
     run.abort.abort();
     this.stopScreen(run);
-    run.unsubscribeAppState?.();
-    run.unsubscribeAppState = null;
-    run.unsubscribeFrames?.();
-    run.unsubscribeFrames = null;
-    run.unsubscribeAudioEnded?.();
-    run.unsubscribeAudioEnded = null;
-    const protocol = run.protocol;
     run.protocol = null;
-    protocol?.close();
-    run.releaseKeepAwake?.();
-    run.releaseKeepAwake = null;
-    const token = run.token;
+    for (const undo of run.undo.splice(0)) undo();
+    const { token } = run;
     run.token = null;
     // Releasing the live session awaits the native duplex stop through its onRelease.
     if (token) void this.deps.releaseAudioSession(token).catch(() => {});
-    this.publish({ phase: "idle", visual: "none", error, captions: null });
+    this.publish(error === null ? NO_LIVE_CALL : { phase: "idle", visual: "none", error });
   }
 
   /** Hangs up an active call or cancels one that is connecting. */
@@ -292,23 +373,24 @@ export class GeminiLiveMobileSession {
     if (this.run) this.end(this.run, null);
   };
 
+  /** The draft a call began in was sent, so the call goes on with the thread it became. */
+  readonly follow = (
+    draftKey: string,
+    thread: Pick<LiveCallOwner, "key" | "environmentId" | "open">,
+  ): void => {
+    const { call } = this.snapshot;
+    if (call?.owner.key !== draftKey) return;
+    const machine = this.deps.machineName(thread.environmentId);
+    this.publish({ call: { ...call, machine, owner: { ...call.owner, ...thread } } });
+  };
+
   readonly dismissError = (): void => {
-    if (this.snapshot.error !== null) this.publish({ error: null });
+    if (this.snapshot.error !== null) this.publish(this.run ? { error: null } : NO_LIVE_CALL);
   };
-
-  readonly dispose = (): void => {
-    this.hangUp();
-    this.listeners.clear();
-  };
-
-  private activeRun(): Run | null {
-    const run = this.run;
-    return run && this.snapshot.phase === "active" && run.protocol ? run : null;
-  }
 
   /** Asks for camera access; on success the UI shows the camera and pushes frames. */
   readonly startCamera = async (): Promise<boolean> => {
-    const run = this.activeRun();
+    const { run } = this;
     if (!run) return false;
     let granted = false;
     try {
@@ -332,13 +414,13 @@ export class GeminiLiveMobileSession {
 
   /** Sends at most one camera frame per second; extra frames are dropped. */
   readonly sendCameraFrame = (jpegBase64: string): boolean => {
-    const run = this.activeRun();
+    const { run } = this;
     if (!run || this.snapshot.visual !== "camera") return false;
     return run.protocol?.sendVideoJpegBase64(jpegBase64) ?? false;
   };
 
   readonly toggleScreenShare = (): void => {
-    const run = this.activeRun();
+    const { run } = this;
     if (!run) return;
     if (run.screen) {
       this.stopScreen(run);
@@ -354,6 +436,9 @@ export class GeminiLiveMobileSession {
       share.timer = null;
       let frame: string | null = null;
       try {
+        // A locked phone has nothing to capture, which is no reason to stop sharing.
+        await this.deps.appInFront();
+        if (share.stopped) return;
         frame = await this.deps.captureScreenFrame(
           GEMINI_LIVE_SCREEN_MAX_DIMENSION,
           GEMINI_LIVE_SCREEN_QUALITY,
@@ -387,24 +472,16 @@ export class GeminiLiveMobileSession {
   }
 
   readonly shareImage = async (): Promise<boolean> => {
-    const run = this.activeRun();
+    const { run } = this;
     if (!run) return false;
     let image: string | null;
     try {
-      image =
-        this.deps.pickImage.length > 0
-          ? await this.deps.pickImage((op) => this.withExternalUi(run, op))
-          : await this.withExternalUi(run, () => this.deps.pickImage());
+      image = await this.withExternalUi(run, this.deps.pickImage);
     } catch {
       if (this.isCurrent(run)) this.publish({ error: "image_failed" });
       return false;
     }
-    if (!this.isCurrent(run)) return false;
-    if (this.deps.getAppState?.() === "background") {
-      this.end(run, null);
-      return false;
-    }
-    if (!image) return false;
+    if (!image || !this.isCurrent(run)) return false;
     const sent = run.protocol?.sendVideoJpegBase64(image, true) ?? false;
     if (!sent) this.publish({ error: "image_failed" });
     return sent;
@@ -452,11 +529,25 @@ export async function resizeJpegBase64(
   }
 }
 
+const preparedConnection = (environmentId: EnvironmentId) =>
+  Option.getOrNull(
+    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+  );
+
+let session: GeminiLiveMobileSession | null = null;
 let keepAwakeSequence = 0;
 
-export function createGeminiLiveMobileSession(): GeminiLiveMobileSession {
-  return new GeminiLiveMobileSession({
+/** The app has one microphone, so it has one call, and the call outlives any one screen. */
+export function liveCallSession(): GeminiLiveMobileSession {
+  session ??= new GeminiLiveMobileSession({
     isAvailable: isLiveDuplexAudioAvailable,
+    machineName: (environmentId) => preparedConnection(environmentId)?.label ?? "",
+    requests: (options, environmentId, signal) =>
+      liveCallRequests(
+        options,
+        () => preparedConnection(environmentId()),
+        (effect) => runSpeech(effect, signal),
+      ),
     requestMicrophonePermission: async () => (await ensureRecordingPermission()).granted,
     requestCameraPermission: async () => {
       const { Camera } = await import("expo-camera");
@@ -468,41 +559,51 @@ export function createGeminiLiveMobileSession(): GeminiLiveMobileSession {
     activateAudioSession: (token) => activateAudioSession(token),
     releaseAudioSession,
     keepAwake: () => keepScreenAwake(`gemini-live:${++keepAwakeSequence}`),
-    mintToken: async (prepared, signal, threadMessage, threadSearch, provider) =>
-      runSpeech(mintGeminiLiveToken(prepared, threadMessage, threadSearch, provider), signal),
     createProtocolSession: createGeminiLiveProtocolSession,
     prepareAudio: prepareLiveDuplexAudio,
     startAudio: startLiveDuplexAudio,
     writeAudio: writeLiveDuplexAudio,
     flushAudio: flushLiveDuplexAudio,
     subscribeAudioFrames: subscribeLiveDuplexAudioFrames,
+    subscribeAudioPaused: subscribeLiveDuplexAudioPaused,
     subscribeAudioEnded: subscribeLiveDuplexAudioEnded,
+    startService: startLiveCallService,
+    subscribeHangUp: subscribeLiveCallHangUp,
+    subscribeNetworkChanges: (listener) => {
+      const abort = new AbortController();
+      void Effect.runPromiseExit(
+        Stream.runForEach(networkPathChanges, () => Effect.sync(listener)),
+        { signal: abort.signal },
+      );
+      return () => abort.abort();
+    },
+    runDueTimers,
     captureScreenFrame: captureLiveScreenFrame,
-    pickImage: async (runExternalUi) => {
+    pickImage: async () => {
       const picker = await import("expo-image-picker");
-      const openPicker = async () => {
-        const endHandoff = beginForegroundHandoff();
-        try {
-          return await picker.launchImageLibraryAsync({
-            mediaTypes: ["images"],
-            allowsMultipleSelection: false,
-            base64: false,
-            quality: 1,
-            shouldDownloadFromNetwork: true,
-          });
-        } finally {
-          endHandoff();
-        }
-      };
-      const result = runExternalUi ? await runExternalUi(openPicker) : await openPicker();
-      if (AppState.currentState === "background") return null;
+      const result = await picker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsMultipleSelection: false,
+        base64: false,
+        quality: 1,
+        shouldDownloadFromNetwork: true,
+      });
       const asset = result.canceled ? undefined : result.assets[0];
-      return asset ? resizeJpegBase64(asset.uri, asset) : null;
+      return asset ? await resizeJpegBase64(asset.uri, asset) : null;
     },
     subscribeAppState: (listener) => {
       const subscription = AppState.addEventListener("change", listener);
       return () => subscription.remove();
     },
-    getAppState: () => AppState.currentState,
+    appInFront: () =>
+      new Promise((resolve) => {
+        if (AppState.currentState !== "background") return resolve();
+        const subscription = AppState.addEventListener("change", (state) => {
+          if (state === "background") return;
+          subscription.remove();
+          resolve();
+        });
+      }),
   });
+  return session;
 }

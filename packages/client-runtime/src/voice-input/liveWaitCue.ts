@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/global-timers -- The cue clock follows the live socket, outside an Effect runtime.
 import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   pcm16FrameFromBytes,
@@ -16,8 +15,8 @@ export type LiveWaitCueHooks = {
   readonly play: (frame: GeminiLiveAudioFrame) => void;
   /** Drop cue samples already handed to the player. */
   readonly flush: () => void;
-  /** Test clock. Production uses `setTimeout`. */
-  readonly schedule?: (run: () => void, ms: number) => () => void;
+  /** The call's own clock. Returns a cancel function. */
+  readonly schedule: (run: () => void, ms: number) => () => void;
 };
 
 let cueFrame: GeminiLiveAudioFrame | undefined;
@@ -95,16 +94,10 @@ export function createLiveWaitCue(hooks: LiveWaitCueHooks) {
     const repeatAt = Number.isFinite(lastCueAt) ? lastCueAt + LIVE_WAIT_CUE_REPEAT_MS : readyAt;
     const freeAt = Math.max(readyAt, repeatAt, hooks.modelBusyUntil(), cueUntil);
     const delay = Math.max(0, freeAt - now);
-    const run = () => {
+    cancel = hooks.schedule(() => {
       cancel = null;
       tick();
-    };
-    cancel = hooks.schedule
-      ? hooks.schedule(run, delay)
-      : (() => {
-          const timer = setTimeout(run, delay);
-          return () => clearTimeout(timer);
-        })();
+    }, delay);
   }
 
   function tick() {
@@ -152,11 +145,6 @@ export function createLiveWaitCue(hooks: LiveWaitCueHooks) {
       if (pending.size > 0) suppressed = true;
       clearTimer();
       dropIfPlaying();
-    },
-    /** Playback was cleared for a socket rotation, not because the caller barged in. */
-    displaced() {
-      cueUntil = Number.NEGATIVE_INFINITY;
-      scheduleNext();
     },
     hangup() {
       closed = true;

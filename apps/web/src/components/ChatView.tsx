@@ -2326,15 +2326,15 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
-  // A voice call's stop must fail loudly to the model, not show a thread error banner.
-  const onLiveStopStable = useStableCallback(async () => {
-    if (!activeThread) throw new Error("No thread");
-    const result = await interruptThreadTurn({
-      environmentId,
-      input: { threadId: activeThread.id },
-    });
+  // A call outlives this view of its thread, so what it holds names the thread it began in.
+  const stopFromCall = (threadId: ThreadId) => async () => {
+    const result = await interruptThreadTurn({ environmentId, input: { threadId } });
+    // The stop must fail loudly to the model, not show a thread error banner.
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  });
+  };
+  const readShownThread = useStableCallback((threadId: ThreadId | null) =>
+    threadId === activeThreadId ? (liveThreadRef.current?.() ?? null) : null,
+  );
   const liveFeed =
     isServerThread && activeThreadId !== null
       ? liveThreadFeed(
@@ -4899,12 +4899,14 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                readLiveThread={() => liveThreadRef.current?.() ?? []}
+                                readLiveThread={() => readShownThread(activeThreadId)}
                                 onLiveMessage={
                                   isServerThread && canOperateThread ? sendAppMessage : undefined
                                 }
                                 onLiveStop={
-                                  isServerThread && canOperateThread ? onLiveStopStable : undefined
+                                  isServerThread && canOperateThread && activeThreadId !== null
+                                    ? stopFromCall(activeThreadId)
+                                    : undefined
                                 }
                                 liveThreadFeed={liveFeed}
                                 canOperateThread={canOperateThread}

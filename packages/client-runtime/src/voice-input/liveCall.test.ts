@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { LiveCallError } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
   buildGeminiLiveSetupMessage,
@@ -16,6 +17,7 @@ import {
   type LiveThreadProjection,
   type LiveThreadState,
 } from "./liveThreadFeed.ts";
+import type { LiveCallFailure } from "./liveCallFailure.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
 import { createLiveCaptionsStore, liveCaptionStatus } from "./liveCaptions.ts";
 
@@ -28,7 +30,7 @@ class FakeSocket {
   onopen: ((event: unknown) => void) | null = null;
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
-  onclose: ((event: { readonly code?: number }) => void) | null = null;
+  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
   readonly url: string;
   constructor(url: string) {
     this.url = url;
@@ -69,6 +71,7 @@ function fakeFeed(initial: LiveThreadState) {
   let listener: ((next: LiveThreadState) => void) | undefined;
   const feed: LiveThreadFeed = {
     read: () => state,
+    rows: () => ["user: hello"],
     subscribe: (next) => {
       listener = next;
     },
@@ -82,11 +85,11 @@ function fakeFeed(initial: LiveThreadState) {
   };
 }
 
-function call(live: LiveCallOptions = {}) {
+function call(live: LiveCallOptions & { readonly now?: () => number } = {}) {
   FakeSocket.all = [];
   const events: LiveCallEvent[] = [];
   const onReady = vi.fn();
-  const onClose = vi.fn<(failed: boolean) => void>();
+  const onClose = vi.fn<(failure: LiveCallFailure | null) => void>();
   const session = createGeminiLiveProtocolSession({
     visibleThread: ["user: hello"],
     allowThreadSearch: true,
@@ -101,13 +104,16 @@ function call(live: LiveCallOptions = {}) {
   });
   const socket = FakeSocket.all[0]!;
   socket.open();
-  socket.receive({ setupComplete: {} });
+  socket.receive(live.provider === "openai" ? { type: "session.updated" } : { setupComplete: {} });
   return { session, socket, events, onReady, onClose };
 }
 
 const toolCall = (id: string, name: string, args: Record<string, string> = {}) => ({
   toolCall: { functionCalls: [{ id, name, args }] },
 });
+
+const loud = new Int16Array(640).fill(8_000);
+const quiet = new Int16Array(640);
 
 const at = DateTime.makeUnsafe("2026-12-08T10:00:00.000Z");
 const run = (status: string, extra: Record<string, unknown> = {}) => ({
@@ -300,51 +306,68 @@ it("stops the agent only through stop_thread, and says so when stopping is unava
   expect(bare.socket.json(-1).toolResponse.functionResponses[0].response.success).toBe(false);
 });
 
-it("resumes a Gemini call on a fresh token after goAway without repeating handled tools", async () => {
-  const send = vi.fn(async () => {});
-  const token = Promise.withResolvers<string>();
-  const { socket, onReady, onClose, events } = call({
-    onSendMessage: send,
-    mintToken: () => token.promise,
-  });
-  socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
-  socket.receive(toolCall("once", "send_thread_message", { text: "build it" }));
-  socket.receive({ goAway: { timeLeft: "10s" } });
-  // The model is mid-turn, so the rotation waits for it to finish.
-  expect(events).not.toContainEqual({ type: "connection", state: "reconnecting" });
-  socket.receive({ serverContent: { turnComplete: true } });
-  expect(events).toContainEqual({ type: "connection", state: "reconnecting" });
-  token.resolve("second");
-  await token.promise;
-  const next = FakeSocket.all[1]!;
-  expect(next.url).toContain("access_token=second");
-  next.open();
-  expect(next.json(0).setup.sessionResumption).toEqual({ handle: "h1" });
-  next.receive({ setupComplete: {} });
-  next.receive(toolCall("once", "send_thread_message", { text: "build it" }));
-  next.receive(toolCall("again", "send_thread_message", { text: "build it" }));
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(send).toHaveBeenCalledOnce();
-  // The resumed session asked again, so it hears the first call's answer for both ids.
-  const answered = next.sent
-    .map((raw) => JSON.parse(raw).toolResponse?.functionResponses[0])
-    .filter(Boolean);
-  expect(answered).toMatchObject([
-    { id: "once", response: { success: true } },
-    { id: "again", response: { success: true } },
-  ]);
-  expect(onReady).toHaveBeenCalledOnce();
-  expect(onClose).not.toHaveBeenCalled();
-  expect(events).toContainEqual({ type: "connection", state: "live" });
-});
+// Google cuts every socket after ten minutes, and has done so without its goAway warning.
+it.each(["Google's warning", "nine minutes"])(
+  "resumes a Gemini call on a fresh token after %s without repeating handled tools",
+  async (cause) => {
+    let time = 100_000;
+    const send = vi.fn(async () => {});
+    const stop = vi.fn(async () => {});
+    const token = Promise.withResolvers<{ token: string }>();
+    const { session, socket, onReady, onClose, events } = call({
+      now: () => time,
+      onSendMessage: send,
+      onStopThread: stop,
+      mintToken: () => token.promise,
+    });
+    socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
+    time += 9 * 60_000 - 1_000;
+    session.sendAudioPcm16(quiet);
+    socket.receive(toolCall("halt", "stop_thread"));
+    socket.receive(toolCall("once", "send_thread_message", { text: "build it" }));
+    if (cause === "nine minutes") {
+      time += 1_000;
+      session.sendAudioPcm16(quiet);
+    } else socket.receive({ goAway: { timeLeft: "10s" } });
+    // The model is mid-turn, so the rotation waits for it to finish.
+    expect(events).not.toContainEqual({ type: "connection", state: "reconnecting" });
+    socket.receive({ serverContent: { turnComplete: true } });
+    expect(events).toContainEqual({ type: "connection", state: "reconnecting" });
+    token.resolve({ token: "second" });
+    await token.promise;
+    const next = FakeSocket.all[1]!;
+    expect(next.url).toContain("access_token=second");
+    next.open();
+    expect(next.json(0).setup.sessionResumption).toEqual({ handle: "h1" });
+    next.receive({ setupComplete: {} });
+    next.receive(toolCall("once", "send_thread_message", { text: "build it" }));
+    next.receive(toolCall("again", "send_thread_message", { text: "build it" }));
+    next.receive(toolCall("halt again", "stop_thread"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    // The resumed session asked again, so it hears the first call's answer for both ids.
+    const answered = next.sent
+      .map((raw) => JSON.parse(raw).toolResponse?.functionResponses[0])
+      .filter(Boolean);
+    expect(answered).toMatchObject([
+      { id: "once", response: { success: true } },
+      { id: "again", response: { success: true } },
+      { id: "halt again", response: { success: true } },
+    ]);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(events).toContainEqual({ type: "connection", state: "live" });
+  },
+);
 
 it("keeps a status answer it could not deliver for the session that resumes and asks again", async () => {
   const onRecord = vi.fn();
   const thread = fakeFeed({ ...idle, status: "running", runId: "r" });
   const { session, socket } = call({
     threadFeed: thread.feed,
-    mintToken: async () => "second",
+    mintToken: async () => ({ token: "second" }),
     onRecord,
   });
   socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
@@ -367,10 +390,134 @@ it("keeps a status answer it could not deliver for the session that resumes and 
   ]);
 });
 
-it("ends a dropped call it cannot resume, as a failure", () => {
-  const { socket, onClose } = call({ mintToken: async () => "next" });
+it("ends a dropped call it has no way to reconnect", () => {
+  const { socket, onClose } = call();
   socket.onclose?.({ code: 1006 });
-  expect(onClose).toHaveBeenCalledWith(true);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("disconnected");
+});
+
+it.each(["gemini", "openai"] as const)(
+  "carries a dropped %s call on in a new session, with what was said and what nobody answered",
+  async (provider) => {
+    const onRecord = vi.fn();
+    let time = 100_000;
+    const { session, socket, onClose, onReady } = call({
+      provider,
+      now: () => time,
+      mintToken: async () => ({ token: "second" }),
+      onRecord,
+    });
+    const speak = (pcm: Int16Array, frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        time += 40;
+        session.sendAudioPcm16(pcm);
+      }
+    };
+    const openai = provider === "openai";
+    if (openai) {
+      socket.receive({ type: "input_audio_buffer.committed", item_id: "a" });
+      socket.receive({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "a",
+        transcript: "I am flying to France.",
+      });
+      socket.receive({ type: "response.output_audio_transcript.delta", delta: "Sounds great." });
+    } else {
+      socket.receive({
+        serverContent: {
+          inputTranscription: { text: "I am flying to France." },
+          outputTranscription: { text: "Sounds great." },
+          turnComplete: true,
+        },
+      });
+    }
+    speak(quiet, 50);
+    speak(loud, 10);
+    socket.onclose?.({ code: 1006 });
+    speak(loud, 10);
+    speak(quiet, 30);
+    await Promise.resolve();
+    const next = FakeSocket.all[1]!;
+    next.open();
+    expect(next.sent[0]).toContain("do not greet the caller again");
+    expect(next.sent[0]).toContain("I am flying to France.");
+    next.receive(openai ? { type: "session.updated" } : { setupComplete: {} });
+    const heard = next.sent.slice(1).map((sent) => JSON.parse(sent));
+    const audio = heard.filter((sent) => sent.realtimeInput?.audio ?? sent.audio);
+    // All 20 loud frames, the half second before them and the silence after them.
+    expect(audio.length).toBeGreaterThanOrEqual(60);
+    expect(audio.length).toBeLessThan(70);
+    if (!openai) expect(heard.at(-1)).toEqual({ realtimeInput: { audioStreamEnd: true } });
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    session.close();
+    expect(onRecord.mock.calls[0]?.[0]).toMatchObject({
+      failed: false,
+      drops: [{ code: 1006 }],
+      transcript: [
+        { speaker: "user", text: expect.stringContaining("France") },
+        { speaker: "model", text: "Sounds great." },
+      ],
+    });
+  },
+);
+
+it("ends a call nobody speaks in, though not while the agent still works", () => {
+  let time = 100_000;
+  const working = { ...idle, status: "running" as const, runId: "r" };
+  const thread = fakeFeed(working);
+  const { session, onClose } = call({ now: () => time, threadFeed: thread.feed });
+  const silence = (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      time += 60_000;
+      session.sendAudioPcm16(quiet);
+    }
+  };
+  silence(40);
+  thread.push({ ...working, status: "completed", reply: "Done." });
+  silence(15);
+  expect(onClose).not.toHaveBeenCalled();
+  silence(1);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("quiet");
+});
+
+it("tells Gemini when the caller stops talking, once, after the chosen pause", () => {
+  let time = 100_000;
+  const { session, socket } = call({
+    now: () => time,
+    preferences: { ...defaultLivePreferences, patience: "balanced" },
+  });
+  const speak = (pcm: Int16Array, ms: number) => {
+    for (let i = 0; i < ms / 40; i++) {
+      time += 40;
+      session.sendAudioPcm16(pcm);
+    }
+  };
+  const ends = () => socket.sent.filter((sent) => sent.includes("audioStreamEnd")).length;
+  speak(quiet, 2_000);
+  speak(loud, 80);
+  speak(quiet, 2_000);
+  expect(ends()).toBe(0);
+  speak(loud, 600);
+  speak(quiet, 600);
+  speak(loud, 600);
+  speak(quiet, 840);
+  expect(ends()).toBe(0);
+  speak(quiet, 2_000);
+  expect(ends()).toBe(1);
+});
+
+it("stops looking for a connection when only another key can help", async () => {
+  const { socket, onClose } = call({
+    mintToken: () =>
+      Promise.reject(
+        new LiveCallError({ provider: "gemini", reason: "rejected-key", cause: "HTTP 401" }),
+      ),
+  });
+  socket.onclose?.({ code: 1006 });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("rejected-key");
 });
 
 it("shows the caller's words and the reply as captions while they arrive", () => {

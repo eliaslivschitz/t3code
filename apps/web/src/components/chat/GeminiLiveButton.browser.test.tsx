@@ -1,30 +1,44 @@
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
-import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { render, act } from "../../../test/render";
 import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
+import { endLiveCall, useLiveCall } from "~/speech/liveCall";
 import { GeminiLiveButton } from "./GeminiLiveButton";
+import { LiveCallIndicator } from "./LiveCallIndicator";
 
 vi.mock("~/speech/geminiLive", () => ({ openGeminiLive: vi.fn(), shareGeminiScreen: vi.fn() }));
 
 const environmentId = EnvironmentId.make("test");
-const prepared = {
-  environmentId,
-  label: "Test",
-  httpBaseUrl: "https://example.test",
-  socketUrl: "wss://example.test/ws",
-  httpAuthorization: null,
-  target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
-};
 
-it("ends screen sharing independently and releases the call on navigation", async () => {
-  vi.mocked(openGeminiLive).mockImplementation(async (_prepared, _signal, _close, ready) => {
-    ready();
-    return vi.fn<(jpeg: string) => void>();
+function Composer({ thread = "thread" }: { thread?: string }) {
+  const target = scopeThreadRef(environmentId, ThreadId.make(thread));
+  const running = useLiveCall()?.owner.target;
+  return (
+    <GeminiLiveButton
+      owner={{ target, environmentId, open: () => {} }}
+      here={typeof running === "object" && running.threadId === target.threadId}
+      options={() => ({ thread })}
+    />
+  );
+}
+
+/** The call belongs to the window, so it outlives what a test rendered. */
+function windowCalls() {
+  const stack = new AsyncDisposableStack();
+  stack.defer(() => act(endLiveCall));
+  return stack;
+}
+
+it("ends screen sharing independently and carries the call on past its composer", async () => {
+  vi.mocked(openGeminiLive).mockImplementation(async (options) => {
+    options.onEvent?.({ type: "connection", state: "live" });
+    return () => true;
   });
   vi.mocked(shareGeminiScreen).mockResolvedValue(undefined);
-  await using screen = await render(<GeminiLiveButton prepared={prepared} />);
+  await using _calls = windowCalls();
+  await using screen = await render(<Composer />);
   const press = (name: string) =>
     act(() =>
       (screen.getByRole("button", { name, exact: true }).element() as HTMLButtonElement).click(),
@@ -52,7 +66,6 @@ it("ends screen sharing independently and releases the call on navigation", asyn
   await openOptions();
   await press("Share your screen with Gemini Live");
   const first = vi.mocked(shareGeminiScreen).mock.calls[0]![0];
-  await openOptions();
   await press("Stop sharing your screen");
   expect(first.aborted).toBe(true);
   expect(callSignal.aborted).toBe(false);
@@ -60,6 +73,14 @@ it("ends screen sharing independently and releases the call on navigation", asyn
   await press("Share your screen with Gemini Live");
   const second = vi.mocked(shareGeminiScreen).mock.calls[1]![0];
   await screen.unmount();
+  expect(callSignal.aborted).toBe(false);
+  await using elsewhere = await render(<LiveCallIndicator />);
+  await expect.element(elsewhere.getByRole("button", { name: "thread" })).toBeVisible();
+  await act(() =>
+    (
+      elsewhere.getByRole("button", { name: "End Gemini Live call" }).element() as HTMLButtonElement
+    ).click(),
+  );
   expect(second.aborted).toBe(true);
   expect(callSignal.aborted).toBe(true);
 });
@@ -69,7 +90,8 @@ it("selects the provider on an idle primary hold and uses it on the next short p
   const original = book.provider();
   book.selectProvider("gemini");
   try {
-    await using screen = await render(<GeminiLiveButton prepared={prepared} />);
+    await using _calls = windowCalls();
+    await using screen = await render(<Composer />);
     const phone = screen
       .getByRole("button", { name: "Talk to Gemini Live" })
       .element() as HTMLButtonElement;
@@ -96,7 +118,7 @@ it("selects the provider on an idle primary hold and uses it on the next short p
         screen.getByRole("button", { name: "Talk to ChatGPT Live" }).element() as HTMLButtonElement
       ).click(),
     );
-    expect(vi.mocked(openGeminiLive).mock.calls.at(-1)?.[4]).toMatchObject({
+    expect(vi.mocked(openGeminiLive).mock.calls.at(-1)?.[0]).toMatchObject({
       provider: "openai",
       preferences: { voice: "marin" },
     });
@@ -110,7 +132,8 @@ it("releases the previous control's call before starting a different provider", 
   const original = book.provider();
   book.selectProvider("gemini");
   try {
-    await using first = await render(<GeminiLiveButton prepared={prepared} />);
+    await using _calls = windowCalls();
+    await using first = await render(<Composer thread="first" />);
     await act(() =>
       (
         first.getByRole("button", { name: "Talk to Gemini Live" }).element() as HTMLButtonElement
@@ -118,7 +141,7 @@ it("releases the previous control's call before starting a different provider", 
     );
     const previous = vi.mocked(openGeminiLive).mock.calls.at(-1)![1];
     await act(() => book.selectProvider("openai"));
-    await using second = await render(<GeminiLiveButton prepared={prepared} />);
+    await using second = await render(<Composer thread="second" />);
     await act(() =>
       (
         second.getByRole("button", { name: "Talk to ChatGPT Live" }).element() as HTMLButtonElement

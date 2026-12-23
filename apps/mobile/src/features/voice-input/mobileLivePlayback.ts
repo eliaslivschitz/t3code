@@ -21,6 +21,13 @@ export class MobileLivePlayback {
     this.pump();
   }
 
+  /** Android stops JavaScript timers off screen, so each microphone frame moves the queue on. */
+  tick() {
+    if (this.timer === null) return;
+    clearTimeout(this.timer);
+    this.pump();
+  }
+
   enqueue(frame: GeminiLiveAudioFrame) {
     if (!frame.bytes.length) return;
     if (frame.cue) {
@@ -73,8 +80,8 @@ export class MobileLivePlayback {
   }
 
   private pump() {
-    if (this.gate) return;
     this.timer = null;
+    if (this.gate) return;
     const now = performance.now();
     this.until = Math.max(this.until, now);
     while (this.frames.length > 0) {
