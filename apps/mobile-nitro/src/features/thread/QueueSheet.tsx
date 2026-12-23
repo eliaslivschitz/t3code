@@ -7,6 +7,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
+  THREAD_PAGE_MESSAGE_LABEL,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -293,9 +294,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
                     />
-                  ) : attribution === "t3code" ? (
+                  ) : attribution === "t3code" || attribution === "page" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
+                      {attribution === "page"
+                        ? m(THREAD_PAGE_MESSAGE_LABEL)
+                        : m(msg("Sent by T3 Code"))}
                     </Text>
                   ) : null}
                   <Text

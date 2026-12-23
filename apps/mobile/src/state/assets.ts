@@ -168,6 +168,14 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await refreshAssetUrlSuccess(environmentId, resource, signal))?.url ?? null;
+}
+
+async function refreshAssetUrlSuccess(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -182,12 +190,14 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
 }
 
 export interface AuthorizedAssetUrl {
   readonly url: string;
   readonly authorizedAt: number;
+  /** Moves when the file is written again, unlike the URL, which each mint signs anew. */
+  readonly fileRevision: string | undefined;
 }
 
 interface FreshAssetUrlKey {
@@ -217,7 +227,7 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
       try: async (signal) =>
         key.environmentId === null
           ? null
-          : await refreshAssetUrl(key.environmentId, key.resource, signal),
+          : await refreshAssetUrlSuccess(key.environmentId, key.resource, signal),
       catch: (cause) =>
         new AssetUrlUnavailableError({
           ...(cause instanceof Error
@@ -227,11 +237,12 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
           cause,
         }),
     }).pipe(
-      Effect.flatMap((url) =>
-        url
+      Effect.flatMap((minted) =>
+        minted
           ? Effect.map(Clock.currentTimeMillis, (authorizedAt): AuthorizedAssetUrl => ({
-              url,
+              url: minted.url,
               authorizedAt,
+              fileRevision: minted.fileRevision,
             }))
           : Effect.fail(
               new AssetUrlUnavailableError({

@@ -204,7 +204,7 @@ const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
 
 // Changes only what the page shows on an item, so read-only sandboxes and plan mode may use it.
 const ThreadPageAckTool = Tool.make(THREAD_PAGE_ACK_TOOL_NAME, {
-  description: `Answer the reader on this thread's page, item by item. A "[Thread page · batch …]" message lists what the reader pressed, answered, wrote or said on the page. Call this for each listed item when you take it up and again when it is settled; the status and your note appear on that item at once, without reloading the page. It changes nothing else, so do the work itself with your other tools.`,
+  description: `Answer the reader on this thread's page, item by item. A message with a "[Thread page · batch …]" record lists what the reader chose, pressed, wrote or said on the page. Call this for each listed item when you take it up and again when it is settled; the status and your note appear on that item at once, without reloading the page. It changes nothing else, so do the work itself with your other tools.`,
   parameters: Schema.Struct({
     batchId: Schema.optional(
       Schema.String.check(Schema.isMaxLength(64)).annotate({

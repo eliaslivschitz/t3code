@@ -345,6 +345,8 @@ export class HtmlRender extends Context.Service<
         readonly source: string | undefined;
       }) => readonly [A, string | undefined],
     ) => Effect.Effect<A, HtmlRenderStoreError>;
+    /** What `modifyThreadPageState` last stored for every page that has any. */
+    readonly threadPageStates: Effect.Effect<ReadonlyArray<string>, HtmlRenderStoreError>;
     readonly preview: (
       input: HtmlRenderSource & {
         readonly threadId?: ThreadId | undefined;
@@ -1008,6 +1010,15 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const threadPageStates = Effect.gen(function* () {
+    const names = yield* fileSystem.readDirectory(config.attachmentsDir);
+    const states = yield* Effect.forEach(
+      names.filter((name) => name.endsWith(`.html${THREAD_PAGE_STATE_SUFFIX}`)),
+      (name) => readSidecar(path.join(config.attachmentsDir, name)),
+    );
+    return states.filter((state) => state !== undefined);
+  }).pipe(Effect.mapError((cause) => new HtmlRenderStoreError({ cause })));
+
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
       readonly threadId?: ThreadId | undefined;
@@ -1069,6 +1080,7 @@ const make = Effect.gen(function* () {
     publishThreadPage,
     readThreadPage,
     modifyThreadPageState,
+    threadPageStates,
     preview,
   });
 });

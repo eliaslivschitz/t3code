@@ -1,140 +1,84 @@
 import { useAtomValue } from "@effect/atom-react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  createThreadPageOutbox,
-  threadPageRejection,
-  type ThreadPageSendResult,
-} from "@t3tools/client-runtime/voice-input";
-import type {
-  EnvironmentId,
-  ThreadId,
-  ThreadPageSpeech,
-  ThreadPageState,
-} from "@t3tools/contracts";
-import type { ThreadPageRequest, ThreadPageShown } from "@t3tools/shared/threadPage";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { openThreadPageRelay } from "@t3tools/client-runtime/thread-page-relay";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
+import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
+import { useThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import type { ThreadPageVoiceHandle } from "./ThreadPageVoice";
 
 const REFRESH_MS = 5_000;
 const quiet = { reportFailure: false, reportDefect: false } as const;
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const newId = () => `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-
-export interface ThreadPageSpeechSource {
-  /** What was heard for this interaction; taking it marks that speech as used. */
-  readonly take: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
-  /** Gives back speech whose interaction the server refused. */
-  readonly restore: (speech: ThreadPageSpeech) => void;
-}
 
 /**
- * Relays what the thread page asks for to the server and holds the state to post back into it.
- * The page only names items; this supplies the thread. A viewer that may not operate the thread
- * never answers the page, so its reaction bars stay hidden.
+ * Carries what the reader does on the thread page to the server, and holds the state to post back
+ * into it. A viewer that may not operate the thread never answers the page, which then says that
+ * it is read-only here.
  */
 export function useThreadPageInteractions(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadRef: ScopedThreadRef,
   options: {
-    /** The screen is in front; nothing is asked of the server behind another screen or app. */
+    /** The page is the screen the reader is on; leaving it is what sends their choices. */
+    readonly focused: boolean;
+    /** The app is in front too; nothing is asked of the server behind another app. */
     readonly active: boolean;
-    readonly speech?: ThreadPageSpeechSource;
+    readonly voice: RefObject<ThreadPageVoiceHandle | null>;
   },
 ) {
+  const { environmentId, threadId } = threadRef;
+  const { focused, active, voice } = options;
   const canOperate = useAtomValue(
     serverEnvironment.threadPageInteract.permissionAtom(environmentId),
   );
-  const readState = useAtomCommand(serverEnvironment.threadPageState, quiet);
+  const read = useAtomCommand(serverEnvironment.threadPageState, quiet);
   const interact = useAtomCommand(serverEnvironment.threadPageInteract, quiet);
   const flush = useAtomCommand(serverEnvironment.threadPageFlush, quiet);
-  // The screen shows one thread for its whole life, so replies only need ordering.
-  const [served, setState] = useState<ThreadPageState | null>(null);
-  // Items whose last interaction never reached the server, so the page can say so on them.
-  const [unsent, setLost] = useState<ReadonlyArray<string>>([]);
-  const state: ThreadPageShown | null =
-    served !== null && unsent.length > 0 ? { ...served, unsent } : served;
-  const setUnsent = (itemId: string, missing: boolean) =>
-    setLost((current) =>
-      current.includes(itemId) === missing
-        ? current
-        : missing
-          ? [...current, itemId]
-          : current.filter((id) => id !== itemId),
-    );
-  const order = useRef({ asked: 0, applied: 0 });
-  const accept = (asked: number, next: ThreadPageState) => {
-    if (asked < order.current.applied) return;
-    order.current.applied = asked;
-    setState((current) => (current?.revision === next.revision ? current : next));
-  };
+  // The screen shows one thread for its whole life.
+  const [relay] = useState(() =>
+    openThreadPageRelay({
+      key: scopedThreadKey(threadRef),
+      read: () => read({ environmentId, input: { threadId } }),
+      interact: (interaction, speech) =>
+        interact({
+          environmentId,
+          input: { threadId, interaction, ...(speech === undefined ? {} : { speech }) },
+        }),
+      flush: () => flush({ environmentId, input: { threadId } }),
+      speech: {
+        take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+        restore: (said) => voice.current?.restore(said),
+      },
+    }),
+  );
+  const state = useSyncExternalStore(relay.subscribe, relay.shown);
 
-  // `_reason` is what made the caller ask, so an effect can name it as its dependency.
-  const refresh = useEffectEvent((_reason?: string | boolean) => {
-    if (!canOperate) return;
-    const asked = (order.current.asked += 1);
-    void readState({ environmentId, input: { threadId } }).then((result) => {
-      if (result._tag === "Success") accept(asked, result.value);
-    });
-  });
-
-  const send = async (run: () => ReturnType<typeof flush>): Promise<ThreadPageSendResult> => {
-    const asked = (order.current.asked += 1);
-    const result = await run();
-    if (result._tag !== "Success") return threadPageRejection(squashAtomCommandFailure(result));
-    accept(asked, result.value);
-    return { _tag: "Accepted", state: result.value };
-  };
-  // Made on the first request and kept, so what is queued survives a render.
-  const made = useRef<ReturnType<typeof createThreadPageOutbox> | null>(null);
-  const outbox = () => {
-    if (!made.current) {
-      made.current = createThreadPageOutbox({
-        take: (heldMs) => options.speech?.take(heldMs) ?? Promise.resolve(undefined),
-        restore: (said) => options.speech?.restore(said),
-        interact: (interaction, said) =>
-          send(() =>
-            interact({
-              environmentId,
-              input: { threadId, interaction, ...(said === undefined ? {} : { speech: said }) },
-            }),
-          ),
-        flush: () => send(() => flush({ environmentId, input: { threadId } })),
-        // Each send already showed the state it got back.
-        onState: () => {},
-        onRejected: (interaction) => {
-          if (interaction !== undefined) setUnsent(interaction.itemId, true);
-          refresh();
-        },
-        newId,
-        wait,
-      });
-    }
-    return made.current;
-  };
-  const onRequest = (request: ThreadPageRequest) => {
-    if (!canOperate || request.type === "gesture") return;
-    if (request.type === "ready") refresh();
-    else if (request.type === "flush") void outbox().flush();
-    else {
-      setUnsent(request.interaction.itemId, false);
-      void outbox().interact(request.interaction, request.heldMs);
-    }
-  };
-
-  const { active } = options;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the agent may have answered while the screen was covered or the app was in the background
+  const live = canOperate && active;
+  const latestRun = useThreadShell(threadRef)?.latestRun ?? null;
+  const moment = live ? `${latestRun?.runId ?? ""}:${latestRun?.completedAt ?? ""}` : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent's acknowledgements land while its turn runs, so the page coming on screen and a turn starting or ending are when its state moved
   useEffect(() => {
-    if (active) refresh(active);
-  }, [active]);
-  const polling = served?.awaiting === true && active;
+    if (moment !== null) void relay.refresh();
+  }, [moment, relay]);
+
+  const polling = live && state?.awaiting === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server again while the concierge or the agent still owes the page an answer
   useEffect(() => {
     if (!polling) return;
-    const timer = setInterval(() => refresh(polling), REFRESH_MS);
+    const timer = setInterval(() => void relay.refresh(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [polling]);
+  }, [polling, relay]);
 
-  return { state, onRequest, canOperate };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader going back, or on to another screen, is what sends their choices without a wait
+  useEffect(() => (focused ? () => relay.leave() : undefined), [focused, relay]);
+
+  return {
+    state,
+    canOperate,
+    onRequest: (request: ThreadPageRequest) => {
+      if (canOperate) void relay.request(request);
+    },
+  };
 }

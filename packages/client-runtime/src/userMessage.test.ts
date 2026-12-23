@@ -90,4 +90,22 @@ describe("resolveUserMessagePresentation", () => {
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
+
+  it("shows what the reader did on the thread page without the agent's record of it", () => {
+    const message = {
+      id: "thread-page:thread-1:tpb_1",
+      role: "user",
+      createdBy: "user",
+      text: "- Release: Ship it\n\n[Thread page · batch tpb_1] Items: Q1",
+    } as const;
+    expect(resolveUserMessagePresentation({ ...message, creationSource: "server" })).toEqual({
+      text: "- Release: Ship it",
+      attribution: "page",
+      scheduledTaskId: undefined,
+    });
+    expect(resolveUserMessagePresentation({ ...message, creationSource: "web" })).toMatchObject({
+      text: message.text,
+      attribution: null,
+    });
+  });
 });

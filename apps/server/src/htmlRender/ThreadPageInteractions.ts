@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  THREAD_PAGE_MESSAGE_ID_PREFIX,
   THREAD_PAGE_WHOLE_PAGE_ITEM_ID,
   ThreadPageInteractionError,
   type ThreadId,
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import {
   applyAcks,
@@ -28,6 +30,7 @@ import {
   beginFlush,
   completeFlush,
   failFlush,
+  hasPending,
   prunePatches,
   readStoredPage,
   recordInteraction,
@@ -88,7 +91,7 @@ export class ThreadPageInteractions extends Context.Service<
     ) => Effect.Effect<ConciergeTurn | undefined, ThreadPageInteractionError>;
     readonly completeConciergeTurn: (
       threadId: ThreadId,
-      eventIds: ReadonlyArray<string>,
+      turn: ConciergeTurn,
       outcome: ConciergeOutcome | "failed",
     ) => Effect.Effect<void, ThreadPageInteractionError>;
   }
@@ -146,7 +149,10 @@ const make = Effect.gen(function* () {
           const page = source === undefined ? stored : prunePatches(stored, known);
           const [result, next] = change(page, { declared, known, source, now });
           const kept = next ?? (page === stored ? undefined : page);
-          return [result, kept === undefined ? undefined : writeStoredPage(kept)] as const;
+          return [
+            result,
+            kept === undefined ? undefined : writeStoredPage({ ...kept, threadId }),
+          ] as const;
         }),
       ),
       Effect.mapError(() => fail("storage", "The thread page's reactions could not be saved.")),
@@ -160,10 +166,10 @@ const make = Effect.gen(function* () {
 
   const sendBatch = Effect.fn("ThreadPageInteractions.sendBatch")(function* (
     threadId: ThreadId,
-    only: ReadonlySet<string> | undefined,
+    seen: ReadonlySet<string> | undefined,
   ) {
     const begun = yield* modify(threadId, (page, context) => {
-      const next = beginFlush(page, context.declared, THREAD_PAGE_ACK_TOOL_NAME, only);
+      const next = beginFlush(page, context.declared, THREAD_PAGE_ACK_TOOL_NAME, seen);
       return [
         next?.flushing === undefined
           ? undefined
@@ -177,7 +183,9 @@ const make = Effect.gen(function* () {
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:thread-page:${threadId}:${flushing.batchId}`),
-        messageId: MessageId.make(`thread-page:${threadId}:${flushing.batchId}`),
+        messageId: MessageId.make(
+          `${THREAD_PAGE_MESSAGE_ID_PREFIX}${threadId}:${flushing.batchId}`,
+        ),
         threadId,
         text: flushing.text,
         attachments: [],
@@ -209,11 +217,11 @@ const make = Effect.gen(function* () {
    */
   const flushOnce = Effect.fn("ThreadPageInteractions.flushOnce")(function* (
     threadId: ThreadId,
-    only?: ReadonlySet<string>,
+    seen?: ReadonlySet<string>,
   ) {
-    const first = yield* sendBatch(threadId, only);
+    const first = yield* sendBatch(threadId, seen);
     if (first !== "retried") return first === "sent";
-    return (yield* sendBatch(threadId, only)) !== "failed";
+    return (yield* sendBatch(threadId, seen)) !== "failed";
   });
 
   // The idle clock lives in the sidecar, so a restart or a new interaction only moves the time
@@ -235,6 +243,23 @@ const make = Effect.gen(function* () {
     FiberMap.run(autoSends, threadId, autoSend(threadId).pipe(Effect.ignore), {
       onlyIfMissing: true,
     }).pipe(Effect.asVoid);
+
+  // A page promises to send itself, also when the server stopped in between and nobody opens it.
+  yield* forkParked(
+    htmlRender.threadPageStates.pipe(
+      Effect.flatMap((states) =>
+        Effect.forEach(states, (raw) => {
+          const page = readStoredPage(raw);
+          return page.threadId !== undefined && hasPending(page)
+            ? armAutoSend(page.threadId)
+            : Effect.void;
+        }),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("thread pages with unsent reactions could not be read", { cause }),
+      ),
+    ),
+  );
 
   const wakeConcierge = (threadId: ThreadId) =>
     Effect.suspend(() => {
@@ -330,22 +355,16 @@ const make = Effect.gen(function* () {
   });
 
   const completeConciergeTurn = Effect.fn("ThreadPageInteractions.completeConciergeTurn")(
-    function* (
-      threadId: ThreadId,
-      eventIds: ReadonlyArray<string>,
-      outcome: ConciergeOutcome | "failed",
-    ) {
-      yield* modify(
-        threadId,
-        (page, context) =>
-          [
-            undefined,
-            applyConcierge(page, eventIds, outcome, context.declared, context.now),
-          ] as const,
-      );
-      if (outcome !== "failed" && outcome.forwardNow) {
-        // Only what the concierge saw: an interaction that arrived meanwhile gets its own decision.
-        yield* flushes.withLock(threadId, flushOnce(threadId, new Set(eventIds)));
+    function* (threadId: ThreadId, turn: ConciergeTurn, outcome: ConciergeOutcome | "failed") {
+      const forward = yield* modify(threadId, (page, context) => {
+        const next = applyConcierge(page, turn, outcome, context.declared, context.now);
+        // The same page when the reader has overtaken the concierge, which is then asked again.
+        return [next !== page && outcome !== "failed" && outcome.forwardNow, next] as const;
+      });
+      if (forward) {
+        // Up to what the concierge was asked: an interaction that arrived since gets its own decision.
+        const asked = new Set(turn.events.map((event) => event.id));
+        yield* flushes.withLock(threadId, flushOnce(threadId, asked));
       }
       const { page, context } = yield* read(threadId);
       if (view(page, context).pending > 0) yield* armAutoSend(threadId);

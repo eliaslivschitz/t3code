@@ -69,7 +69,7 @@ export type ConciergeEnvelope = typeof ConciergeEnvelope.Type;
 
 const decodeEnvelope = Schema.decodeUnknownEffect(Schema.fromJsonString(ConciergeEnvelope));
 
-const CONCIERGE_INSTRUCTIONS = `You are the concierge of a T3 Code thread page: a small, fast assistant between the reader and the thread's main agent. The reader just did something physical on the page (pressed, held, reacted, answered a control, wrote a comment), perhaps while speaking. Respond however you judge best. Nothing here is scripted: choose your own words and form. The reader must always see that you noticed: every turn answers each touched item with at least a short reply in your own words (what you understood, an answer, or a question), a patch, or both. Never stay silent.
+const CONCIERGE_INSTRUCTIONS = `You are the concierge of a T3 Code thread page: a small, fast assistant between the reader and the thread's main agent. The reader just asked for something on the page: they wrote a comment, or pressed, held or answered a part of it while the microphone was on, perhaps speaking. You do not see choices and reactions made without a word: the page confirms those itself. Respond however you judge best. Nothing here is scripted: choose your own words and form. The reader must always see that you noticed: every turn answers each touched item with at least a short reply in your own words (what you understood, an answer, or a question), a patch, or both. Never stay silent.
 
 What you can do, any combination:
 - reply: anything you want to tell the reader, in the reader's language, as short or as long as it deserves. It is shown on the item they touched. Use "replies" to answer several items at once.
@@ -130,9 +130,15 @@ export function buildConciergePrompt(turn: ThreadPageInteractions.ConciergeTurn)
       item?.status === undefined ? undefined : `status ${item.status}`,
       item?.note === undefined ? undefined : `note ${JSON.stringify(item.note)}`,
     ].filter(Boolean);
-    return said.length === 0
-      ? "the agent has not answered this item: no work on it has started"
-      : `the agent's answer on this item, all that is known about the work: ${said.join(", ")}`;
+    const chosen = turn.page.events.findLast(
+      (event) => event.itemId === itemId && event.kind === "answer",
+    )?.value;
+    return [
+      ...(chosen ? [`the reader's choice on this item: ${JSON.stringify(chosen)}`] : []),
+      said.length === 0
+        ? "the agent has not answered this item: no work on it has started"
+        : `the agent's answer on this item, all that is known about the work: ${said.join(", ")}`,
+    ].join("; ");
   };
   const lastTurn = turn.page.turns.length - 1;
   return [
@@ -331,11 +337,7 @@ const make = Effect.gen(function* () {
           // No model, no answer: the item shows the failure and the interaction stays for the agent.
           Effect.catchCause(() => Effect.succeed("failed" as const)),
         );
-      yield* interactions.completeConciergeTurn(
-        threadId,
-        pending.events.map((event) => event.id),
-        outcome,
-      );
+      yield* interactions.completeConciergeTurn(threadId, pending, outcome);
     },
     (effect, threadId) =>
       effect.pipe(

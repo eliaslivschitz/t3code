@@ -31,6 +31,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
+  isThreadPageAnswer,
   readThreadPageRequest,
   threadPageGestureAllows,
   threadPageStateMessage,
@@ -552,12 +553,8 @@ export function HtmlRenderDocument(props: {
     }
     const pageRequest =
       props.threadPage === undefined ? undefined : readThreadPageRequest(event.data);
-    // Asking for the state changes nothing, and the page asks as it loads, before any input.
-    if (pageRequest?.type === "ready") {
-      // A reloaded or rewritten page asks again, and the state it needs may not have moved since.
-      if (pageState !== null) {
-        frame.contentWindow?.postMessage(threadPageStateMessage(pageState, pageListening), "*");
-      }
+    // These change nothing in the thread, and the page asks for its state before any input.
+    if (pageRequest?.type === "ready" || pageRequest?.type === "place") {
       props.threadPage?.onRequest(pageRequest);
       return;
     }
@@ -581,8 +578,12 @@ export function HtmlRenderDocument(props: {
         (vouched && !hold) ||
         threadPageGestureAllows(pageRequest, pageGestureAt.current, now, focused)
       ) {
-        // One press speaks once: what follows needs the browser's word or a new press.
-        pageGestureAt.current = vouched && !hold ? now : Number.NEGATIVE_INFINITY;
+        if (vouched && !hold) pageGestureAt.current = now;
+        // One press speaks once: what follows needs the browser's word or a new press. Only an
+        // answer goes on, since a reader who dictates it touches nothing between its parts.
+        else if (!isThreadPageAnswer(pageRequest)) {
+          pageGestureAt.current = Number.NEGATIVE_INFINITY;
+        }
         props.threadPage?.onRequest(
           pageRequest.type === "interact" && pageRequest.heldMs !== undefined
             ? { ...pageRequest, heldMs: Math.min(pageRequest.heldMs, sincePress) }

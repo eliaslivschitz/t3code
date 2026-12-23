@@ -20,6 +20,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  THREAD_PAGE_MESSAGE_LABEL,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -1156,6 +1157,9 @@ function UserTimelineRow({
         >
           <T>Sent by T3 Code</T>
         </p>
+      ) : null}
+      {userMessage.attribution === "page" ? (
+        <p className="me-1 text-2xs text-muted-foreground/70">{m(THREAD_PAGE_MESSAGE_LABEL)}</p>
       ) : null}
       {/* The row's heading already names the guest for screen readers. */}
       {userMessage.guestName !== undefined ? (

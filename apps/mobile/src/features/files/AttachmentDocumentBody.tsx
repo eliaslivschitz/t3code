@@ -1,7 +1,7 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import {
   AppState,
   Platform,
@@ -35,26 +35,53 @@ export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>[
   return null;
 }
 
+type ShownDocument = Pick<
+  ReturnType<typeof useAttachmentDocument>,
+  | "kind"
+  | "activeMode"
+  | "uri"
+  | "content"
+  | "table"
+  | "error"
+  | "errorMissing"
+  | "needsText"
+  | "retry"
+  | "revision"
+> & { readonly fileRevision?: string | undefined };
+
+type DocumentLoad = Pick<ShownDocument, "uri" | "revision" | "fileRevision">;
+
+// An address stays the same for an hour, also when the page behind it changed or is tried again.
+const loadKey = (load: DocumentLoad) => `${load.revision}:${load.fileRevision}:${load.uri}`;
+
+/**
+ * What a thread page on screen was loaded from. Loading it again interrupts the reader, so it
+ * stays while the connection is away and through newly signed addresses, until the page's file
+ * changes, it failed to load, or it is asked for again.
+ */
+function useOpenPage(document: ShownDocument | null, failed: string | null) {
+  const [open, setOpen] = useState<DocumentLoad | null>(null);
+  if (document === null) return null;
+  const { uri, revision, fileRevision } = document;
+  if (uri === null) return open;
+  const same =
+    open !== null &&
+    open.revision === revision &&
+    (open.fileRevision ?? open.uri) === (fileRevision ?? uri);
+  if (same && (open.uri === uri || loadKey(open) !== failed)) return open;
+  const next = { uri, revision, fileRevision };
+  setOpen(next);
+  return next;
+}
+
 export function AttachmentDocumentBody(props: {
-  readonly document: Pick<
-    ReturnType<typeof useAttachmentDocument>,
-    | "kind"
-    | "activeMode"
-    | "uri"
-    | "content"
-    | "table"
-    | "error"
-    | "errorMissing"
-    | "needsText"
-    | "retry"
-    | "revision"
-  >;
+  readonly document: ShownDocument;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly threadPage?: boolean;
   /** The thread whose page this is; with it the page's reactions reach that thread. */
-  readonly threadPageOf?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  readonly threadPageOf?: ScopedThreadRef | undefined;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -62,10 +89,13 @@ export function AttachmentDocumentBody(props: {
   const { document } = props;
   const gt = useGT();
   const headerInset = useContentTopInset();
-  // The address minted fine but the server then refused it; a new address clears this.
-  const [failedUri, setFailedUri] = useState<string | null>(null);
-  const loadFailed = props.htmlRender && failedUri !== null && failedUri === document.uri;
-  if (document.error || loadFailed) {
+  // The address minted fine but the server then refused it; the next load clears this.
+  const [failed, setFailed] = useState<string | null>(null);
+  const page = useOpenPage(props.threadPageOf && !document.needsText ? document : null, failed);
+  const { uri } = page ?? document;
+  const load = loadKey(page ?? document);
+  const loadFailed = props.htmlRender && failed === load;
+  if ((page === null && document.error) || loadFailed) {
     const noPageYet = props.threadPage && document.errorMissing && !loadFailed;
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
@@ -92,7 +122,7 @@ export function AttachmentDocumentBody(props: {
     return <FilePreviewLoading message={gt`Opening in file viewer...`} />;
   }
   // ZIP text entries are read into memory and have no file URI.
-  if (document.needsText ? !document.content : !document.uri) {
+  if (document.needsText ? !document.content : !uri) {
     return <FilePreviewLoading message={gt`Loading file...`} />;
   }
   if (document.needsText && document.content) {
@@ -121,42 +151,32 @@ export function AttachmentDocumentBody(props: {
       </View>
     );
   }
-  if (!document.uri) return null;
-  if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+  if (!uri) return null;
+  if (document.kind === "epub") return <EpubFilePreview key={uri} uri={uri} name={props.name} />;
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return <AudioFilePreview key={document.revision} uri={uri} onRetry={document.retry} />;
   }
   if (document.kind === "html") {
-    const uri = document.uri;
-    return THREAD_PAGE_REACTIONS && props.htmlRender && props.threadPageOf ? (
+    return props.htmlRender && props.threadPageOf ? (
       <InteractiveThreadPage
-        key={uri}
+        load={load}
         uri={uri}
         title={props.name}
         top={headerInset + 8}
-        {...props.threadPageOf}
-        onLoadError={() => setFailedUri(uri)}
-      />
-    ) : props.htmlRender && props.threadPageOf && NativeTimeline ? (
-      <TimelineThreadPage
-        key={uri}
-        uri={uri}
-        title={props.name}
-        environmentId={props.threadPageOf.environmentId}
-        onLoadError={() => setFailedUri(uri)}
+        threadRef={props.threadPageOf}
+        onLoadError={() => setFailed(load)}
       />
     ) : props.htmlRender ? (
       <HtmlRenderWebView
-        key={uri}
+        key={load}
         uri={uri}
         title={props.name}
         nested={false}
         environmentId={props.environmentId}
-        onLoadError={() => setFailedUri(uri)}
+        onLoadError={() => setFailed(load)}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} />
+      <WorkspaceFileWebPreview uri={uri} />
     );
   }
   return (
@@ -191,6 +211,7 @@ function TimelineThreadPage(props: {
   readonly title: string;
   readonly environmentId: EnvironmentId;
   readonly onLoadError: () => void;
+  readonly threadPage: ComponentProps<typeof HtmlRenderWebView>["threadPage"];
 }) {
   const ref = useRef<WebView<object>>(null);
   const actionId = useRef(0);
@@ -247,42 +268,46 @@ function TimelineThreadPage(props: {
       <HtmlRenderWebView
         {...props}
         nested={false}
-        timeline={{
-          ref,
-          close,
-          open: () => {
-            if (!openRef.current) {
-              openRef.current = true;
-              unavailableRef.current = false;
-              setOpen(true);
-            } else if (unavailableRef.current) {
-              readyRef.current = false;
-              unavailableRef.current = false;
-              setEngineGeneration((g) => g + 1);
-            } else if (readyRef.current) {
-              if (lastReadyPayloadRef.current !== null) publish(lastReadyPayloadRef.current);
-              if (lastProfileStatePayloadRef.current !== null)
-                publish(lastProfileStatePayloadRef.current);
-            }
-          },
-          action: (value) => {
-            if (!openRef.current) {
-              pendingAction.current = value;
-              openRef.current = true;
-              unavailableRef.current = false;
-              setOpen(true);
-            } else if (unavailableRef.current) {
-              pendingAction.current = value;
-              readyRef.current = false;
-              unavailableRef.current = false;
-              setEngineGeneration((g) => g + 1);
-            } else if (!readyRef.current) {
-              pendingAction.current = value;
-            } else {
-              sendAction(value);
-            }
-          },
-        }}
+        timeline={
+          NativeTimeline === null
+            ? undefined
+            : {
+                ref,
+                close,
+                open: () => {
+                  if (!openRef.current) {
+                    openRef.current = true;
+                    unavailableRef.current = false;
+                    setOpen(true);
+                  } else if (unavailableRef.current) {
+                    readyRef.current = false;
+                    unavailableRef.current = false;
+                    setEngineGeneration((g) => g + 1);
+                  } else if (readyRef.current) {
+                    if (lastReadyPayloadRef.current !== null) publish(lastReadyPayloadRef.current);
+                    if (lastProfileStatePayloadRef.current !== null)
+                      publish(lastProfileStatePayloadRef.current);
+                  }
+                },
+                action: (value) => {
+                  if (!openRef.current) {
+                    pendingAction.current = value;
+                    openRef.current = true;
+                    unavailableRef.current = false;
+                    setOpen(true);
+                  } else if (unavailableRef.current) {
+                    pendingAction.current = value;
+                    readyRef.current = false;
+                    unavailableRef.current = false;
+                    setEngineGeneration((g) => g + 1);
+                  } else if (!readyRef.current) {
+                    pendingAction.current = value;
+                  } else {
+                    sendAction(value);
+                  }
+                },
+              }
+        }
       />
       {open && NativeTimeline ? (
         // Android HWUI skips opacity:0 views and can throttle a headless WebView; a 2x2 dot at 0.01 stays invisible but active.
@@ -337,8 +362,8 @@ function TimelineThreadPage(props: {
   );
 }
 
-// desktop-only: thread page reactions and voice wait for a run on a real phone; until then the page stays read-only here
-const THREAD_PAGE_REACTIONS: boolean = false;
+// desktop-only: the page's microphone waits for a run on a real phone; choices and comments work without it
+const THREAD_PAGE_VOICE: boolean = false;
 
 const subscribeAppState = (notify: () => void) => {
   const subscription = AppState.addEventListener("change", notify);
@@ -347,38 +372,38 @@ const subscribeAppState = (notify: () => void) => {
 const readAppActive = () => AppState.currentState === "active";
 
 function InteractiveThreadPage(props: {
+  readonly load: string;
   readonly uri: string;
   readonly title: string;
   readonly top: number;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadRef: ScopedThreadRef;
   readonly onLoadError: () => void;
 }) {
+  const { environmentId, threadId } = props.threadRef;
   const voice = useRef<ThreadPageVoiceHandle>(null);
   const [listening, setListening] = useState(false);
   const focused = useIsFocused();
   const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
-  const interactions = useThreadPageInteractions(props.environmentId, props.threadId, {
+  const { state, canOperate, onRequest } = useThreadPageInteractions(props.threadRef, {
+    focused,
     active,
-    speech: {
-      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
-      restore: (said) => voice.current?.restore(said),
-    },
+    voice,
   });
   return (
     <View className="flex-1">
-      <HtmlRenderWebView
+      <TimelineThreadPage
+        // The page is loaded again after each change; what the reader did on it is kept out here.
+        key={props.load}
         uri={props.uri}
         title={props.title}
-        nested={false}
-        environmentId={props.environmentId}
+        environmentId={environmentId}
         onLoadError={props.onLoadError}
-        threadPage={{ state: interactions.state, listening, onRequest: interactions.onRequest }}
+        threadPage={{ state, listening, onRequest }}
       />
-      {interactions.canOperate ? (
+      {canOperate && THREAD_PAGE_VOICE ? (
         <ThreadPageVoice
           ref={voice}
-          threadKey={`${props.environmentId}:${props.threadId}`}
+          threadKey={`${environmentId}:${threadId}`}
           top={props.top}
           active={active}
           onListeningChange={setListening}

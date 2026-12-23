@@ -4,6 +4,10 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
+  THREAD_PAGE_APP_STATE_METHOD,
+  THREAD_PAGE_GESTURE_MS,
+  THREAD_PAGE_REACTIONS_CODE,
+  isThreadPageAnswer,
   readThreadPageRequest,
   threadPageGestureAllows,
   threadPageStateMessage,
@@ -23,7 +27,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View, type ColorValue } from "react-native";
+import { Keyboard, Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -68,9 +72,8 @@ function postThreadPageState(
   state: ThreadPageShown,
   listening: boolean,
 ) {
-  view?.injectJavaScript(
-    `window.postMessage(${JSON.stringify(threadPageStateMessage(state, listening))}, "*"); true;`,
-  );
+  const message = threadPageStateMessage(state, listening, THREAD_PAGE_APP_STATE_METHOD);
+  view?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
@@ -159,7 +162,8 @@ export function HtmlRenderWebView(props: {
     postTheme(webView.current, theme);
   }, [theme, webView]);
   // The page can post anything at any time, so it speaks for the reader only around a touch this
-  // view saw itself. The page's own report of a gesture counts for nothing here.
+  // view saw itself, or one the page reports and the system confirms.
+  const [openedAt] = useState(() => Date.now());
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
   const touched = () => {
     touchedAt.current = Date.now();
@@ -237,9 +241,10 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          // The page's controls come with the app, so they do not wait for the server to update.
+          (props.threadPage === undefined ? "" : THREAD_PAGE_REACTIONS_CODE) +
+          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           // Opening the trusted view only reads engine and profile status; it never starts capture
@@ -286,11 +291,30 @@ export function HtmlRenderWebView(props: {
           const pageRequest =
             props.threadPage === undefined ? undefined : readThreadPageRequest(message);
           if (pageRequest !== undefined) {
-            // A page that loaded again asks again, and its state may not have moved since.
-            if (pageRequest.type === "ready" && pageState !== null)
-              postThreadPageState(webView.current, pageState, pageListening);
-            if (threadPageGestureAllows(pageRequest, touchedAt.current, Date.now(), true))
+            // These change nothing in the thread, and the page asks for its state before any touch.
+            if (pageRequest.type === "ready" || pageRequest.type === "place") {
               props.threadPage?.onRequest(pageRequest);
+              return;
+            }
+            const now = Date.now();
+            if (pageRequest.type === "gesture") {
+              // Android Fabric can hide a touch from this view, but not from the activity. The
+              // press that opened this page was not one in it.
+              const window = Math.min(THREAD_PAGE_GESTURE_MS, now - openedAt);
+              if (checkRecentAndroidUserInteraction(window, false)) touchedAt.current = now;
+              return;
+            }
+            const answers = isThreadPageAnswer(pageRequest);
+            // An open keyboard is a reader still typing their answer, long after that touch.
+            const typing = answers && touchedAt.current >= openedAt && Keyboard.isVisible();
+            const lastTouch = typing ? now : touchedAt.current;
+            if (!threadPageGestureAllows(pageRequest, lastTouch, now, true)) return;
+            if (!answers) {
+              // One press speaks once: what follows needs a new one.
+              touchedAt.current = Number.NEGATIVE_INFINITY;
+              checkRecentAndroidUserInteraction(THREAD_PAGE_GESTURE_MS, true);
+            }
+            props.threadPage?.onRequest(pageRequest);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;

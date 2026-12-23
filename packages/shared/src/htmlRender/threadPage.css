@@ -1,0 +1,220 @@
+/* The page's own controls live in shadow roots, so the agent's styles and these never meet. */
+:host {
+  color: var(--foreground, inherit);
+  font: 14px/1.45 var(--font-sans, system-ui);
+  text-align: start;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+button:hover,
+button[aria-pressed="true"] {
+  background: var(--secondary, rgb(127 127 127 / 0.2));
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--border, rgb(127 127 127 / 0.45));
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 1px;
+}
+
+button.main {
+  padding: 0 14px;
+  background: var(--primary, #444);
+  color: var(--primary-foreground, #fff);
+}
+
+button.plain {
+  padding: 0 12px;
+  border-color: var(--border, rgb(127 127 127 / 0.45));
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted-foreground, inherit);
+}
+
+.line[data-tone="saved"],
+.line[data-tone="done"] {
+  color: var(--success, inherit);
+}
+
+.line[data-tone="sent"],
+.line[data-tone="handling"] {
+  color: var(--info, inherit);
+}
+
+.line[data-tone="failed"],
+.line[data-tone="blocked"],
+.line[data-tone="declined"] {
+  color: var(--destructive, inherit);
+}
+
+.line button {
+  color: var(--foreground, inherit);
+}
+
+.notes > div {
+  margin-block-start: 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.notes > .short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.notes b {
+  font-weight: 600;
+}
+
+.notes .quiet {
+  color: var(--muted-foreground, inherit);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.bar.idle > button {
+  opacity: 0.55;
+}
+
+.bar.idle:hover > button,
+.bar.idle:focus-within > button {
+  opacity: 1;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 6px;
+}
+
+textarea {
+  box-sizing: border-box;
+  flex: 1 1 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: 1px solid var(--input, var(--border, rgb(127 127 127 / 0.45)));
+  border-radius: var(--radius, 8px);
+  background: var(--background, transparent);
+  color: var(--foreground, inherit);
+  /* A smaller font makes a phone zoom the page as the field takes focus. */
+  font: 16px/1.4 var(--font-sans, system-ui);
+  resize: vertical;
+}
+
+/* Until there are words to go by, the box follows the page rather than reading left to right. */
+textarea:placeholder-shown {
+  direction: inherit;
+  unicode-bidi: normal;
+}
+
+.foot {
+  position: fixed;
+  inset-block-end: 0;
+  inset-inline: 0;
+  z-index: 2147483000;
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px;
+  padding-block-end: max(8px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+
+.panel {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 8px;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 60vh;
+  padding: 6px 10px;
+  overflow: auto;
+  border: 1px solid var(--border, rgb(127 127 127 / 0.45));
+  border-radius: var(--radius, 10px);
+  background: var(--popover, var(--card, Canvas));
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.18);
+  color: var(--popover-foreground, var(--foreground, CanvasText));
+  pointer-events: auto;
+}
+
+.panel:has(.rows > :not([hidden]):not(:empty)) {
+  flex: 1;
+}
+
+.rows {
+  align-self: center;
+  min-width: 0;
+}
+
+.slot {
+  grid-column: 1 / -1;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 3px;
+}
+
+.row > span {
+  font-variant-numeric: tabular-nums;
+}
+
+.row[data-tone="failed"] > span {
+  color: var(--destructive, inherit);
+}
+
+.row > button {
+  flex: none;
+}
+
+/* A finger needs a bigger target, and a bar under every item would bury the page: there each item
+   shows one button until it is opened. */
+@media (hover: none) {
+  button {
+    min-width: 40px;
+    height: 38px;
+  }
+
+  .bar.idle > button {
+    opacity: 0.8;
+  }
+
+  .bar:not(.open) > .react:not([aria-pressed="true"]) {
+    display: none;
+  }
+}

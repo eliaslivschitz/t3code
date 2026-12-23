@@ -1,4 +1,4 @@
-# Visual replies and MCP apps
+# Visual replies, thread pages, and MCP apps
 
 Agents can render self-contained HTML visuals (charts, diagrams, tables, image collages, mockups) and interactive MCP Apps inline in a thread on web, desktop, and mobile.
 
@@ -9,6 +9,14 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 - **Local images**: Embedded when published so they stay intact even if the original files move or are deleted. Only threads with Full access can reference a local image by path; other threads embed it as a `data:` URI.
 - **Preview browser**: Before publishing, agents verify their visual with T3 Code's bundled headless Chromium (~120 MB one-time download, shared with [remote browser tabs](./remote-access.md#browser-host-setup)).
 - **Network restrictions**: Previews can load public CDN assets but block private/local-network IPs. If Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
+
+## Thread pages
+
+Ask an agent for a page for the thread. It keeps that one page current with where the work stands, and you open it from the thread's header on web, desktop, and mobile.
+
+- **Answering on the page**: When the page asks something, pick or type your answer. It is saved at once, and the line under it says where it stands: saved, sent to the agent, in progress, or done. Items also take a reaction or a comment.
+- **When it reaches the agent**: Your choices go together, as one message in the thread, when you leave the page, three minutes after the last one, or when you press **Send now**. Until then you can change them.
+- **Not saved**: The page says so when it could not save a choice, and keeps trying. If you only have view access, write your answer in the thread instead.
 
 ## MCP apps
 

@@ -209,6 +209,7 @@ export function useAttachmentDocument(input: {
     kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
     uri,
+    fileRevision: remoteUrl?.fileRevision,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
     content,

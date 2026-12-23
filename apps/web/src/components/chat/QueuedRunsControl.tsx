@@ -27,7 +27,10 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  THREAD_PAGE_MESSAGE_LABEL,
+} from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
@@ -618,6 +621,7 @@ function QueuedMessage(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
@@ -657,6 +661,9 @@ function QueuedMessage(props: {
         <p className="me-1 text-2xs text-muted-foreground/70">
           <T>Sent by T3 Code</T>
         </p>
+      ) : null}
+      {attribution === "page" ? (
+        <p className="me-1 text-2xs text-muted-foreground/70">{m(THREAD_PAGE_MESSAGE_LABEL)}</p>
       ) : null}
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />

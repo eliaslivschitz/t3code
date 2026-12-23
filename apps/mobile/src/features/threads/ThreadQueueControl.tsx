@@ -14,6 +14,7 @@ import {
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
+  THREAD_PAGE_MESSAGE_LABEL,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -98,6 +99,7 @@ function QueuedRunSender(props: {
   readonly message: QueuedRunMessage;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
   const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
@@ -124,7 +126,9 @@ function QueuedRunSender(props: {
           }
         : attribution === "t3code"
           ? { icon: null, label: gt`Sent by T3 Code` }
-          : null;
+          : attribution === "page"
+            ? { icon: null, label: m(THREAD_PAGE_MESSAGE_LABEL) }
+            : null;
   if (sender === null) return null;
   return (
     <View className="flex-row items-center gap-1">

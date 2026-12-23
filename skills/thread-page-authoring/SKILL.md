@@ -26,6 +26,7 @@ Request `{"components":["surface"]}` for a static A2UI v0.9.1 example. Place it 
 Request only the pieces needed in the same read, for example `{"template":"status","components":["timeline","steps","flow"]}`. Use the returned HTML directly inside the template's main element. For custom documents include `<!--t3-page:v1-->` in head and wrap snippets in `<main class="t3-page">`. Preserve existing custom styles. Free HTML and inline SVG can sit between components.
 
 - Choose summary and decision for the first screen. Keep one page heading.
+- Use decision to ask, one snippet per question. The reader's choice is saved on the page and reaches you in the words of its label, so write each label as a whole answer. Give a new question a new id: under an old id the reader sees their old choice.
 - Use timeline for dated changes, flow for dependencies and comparison for before versus target.
 - Use steps for verified, blocked and upcoming work. Keep status labels visible in text.
 - Show progress only for measured counts with a known positive total. Set both numeric attributes and the visible counts.

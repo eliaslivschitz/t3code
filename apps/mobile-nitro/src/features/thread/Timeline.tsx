@@ -17,6 +17,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  THREAD_PAGE_MESSAGE_LABEL,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -792,14 +793,16 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
-        {presentation.attribution === "t3code" ? (
+        {presentation.attribution === "t3code" || presentation.attribution === "page" ? (
           <Text
             fontSize={11}
             fontWeight="medium"
             color={theme.muted}
             layout={USER_ATTRIBUTION_LAYOUT}
           >
-            {m(msg("Sent by T3 Code"))}
+            {presentation.attribution === "page"
+              ? m(THREAD_PAGE_MESSAGE_LABEL)
+              : m(msg("Sent by T3 Code"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />

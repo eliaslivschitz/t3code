@@ -11,6 +11,8 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,
+  THREAD_PAGE_MESSAGE_ID_PREFIX,
+  THREAD_PAGE_MESSAGE_RECORD,
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
@@ -35,6 +37,9 @@ export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   onReturn: msg("Context compacted before sending"),
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
+
+/** Stands above a message that carries what the reader chose and wrote on the thread page. */
+export const THREAD_PAGE_MESSAGE_LABEL = msg("From the thread page");
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
@@ -136,6 +141,23 @@ export function resolveUserMessageFileCards(message: {
   return remaining.trim() === "" ? files : null;
 }
 
+/** What the reader did on the thread page, or undefined for a message sent any other way. */
+export function threadPageMessageText(message: {
+  readonly id?: string;
+  readonly text: string;
+  readonly creationSource?: OrchestrationV2CreationSource;
+}): string | undefined {
+  if (
+    message.creationSource !== "server" ||
+    message.id?.startsWith(THREAD_PAGE_MESSAGE_ID_PREFIX) !== true
+  ) {
+    return undefined;
+  }
+  // The last one is the record: the reader may have pasted such a message into an answer.
+  const end = message.text.lastIndexOf(THREAD_PAGE_MESSAGE_RECORD);
+  return end < 0 ? message.text : message.text.slice(0, end);
+}
+
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
@@ -146,7 +168,7 @@ export function resolveUserMessagePresentation(message: {
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "t3code" | "guest" | "page" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
@@ -163,6 +185,10 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: undefined,
       guestName: guest.name,
     };
+  }
+  const pageText = threadPageMessageText(message);
+  if (pageText !== undefined) {
+    return { text: pageText, attribution: "page", scheduledTaskId: undefined };
   }
   if (message.scheduledTaskId !== undefined) {
     return {

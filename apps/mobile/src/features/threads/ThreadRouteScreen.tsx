@@ -1056,7 +1056,10 @@ function ThreadRouteContent(
   };
   const threadPageId = selectedThread ? threadPageAttachmentId(selectedThread.id) : null;
   const handleOpenThreadPage =
-    selectedThread && threadPageId !== null
+    selectedThread &&
+    threadPageId !== null &&
+    // T3 Lite and the cover screen have no page route.
+    navigation.getState()?.routeNames.includes("ThreadAttachment")
       ? () =>
           void navigation.navigate("ThreadAttachment", {
             environmentId: String(selectedThread.environmentId),

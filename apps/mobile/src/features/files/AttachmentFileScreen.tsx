@@ -1,6 +1,6 @@
 import { overviewRevision } from "@t3tools/client-runtime/thread-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useSideChats } from "../../state/entities";
+import { useSideChats, useThreadShell } from "../../state/entities";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId, type ProjectScript } from "@t3tools/contracts";
@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Activity, useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
@@ -24,7 +24,7 @@ import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import { useRefreshAssetUrl } from "../../state/assets";
+import { useRefreshAssetUrl, useRefreshAssetUrlSuccess } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadOverview } from "../threads/ThreadOverview";
@@ -310,10 +310,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   return (
     <View className="flex-1 bg-sheet">
       {pageRef && (
-        <OverviewUpdates
+        <PageUpdates
           key={pageKey}
           threadRef={pageRef}
-          refresh={() => {
+          document={document}
+          onOverview={() => {
             document.retry();
             setOverview(null);
           }}
@@ -379,20 +380,30 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   );
 }
 
-function OverviewUpdates({
-  threadRef,
-  refresh,
-}: {
-  threadRef: ScopedThreadRef;
-  refresh: () => void;
+function PageUpdates(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly document: ReturnType<typeof useAttachmentDocument>;
+  readonly onOverview: () => void;
 }) {
-  const completed = overviewRevision(useSideChats(threadRef));
-  const previous = useRef(completed);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the side chat writes the parent attachment independently of the parent run
+  const { threadRef, document } = props;
+  const shell = useThreadShell(threadRef);
+  const run = `${shell?.latestRun?.runId ?? ""}:${shell?.latestRun?.completedAt ?? ""}:${
+    shell?.pendingBackgroundTasks.length ?? 0
+  }`;
+  const overviews = overviewRevision(useSideChats(threadRef));
+  const mint = useRefreshAssetUrlSuccess(threadRef.environmentId, document.resource);
+  const previous = useRef({ run, overviews });
+  const onMoved = useEffectEvent(async (before: typeof previous.current) => {
+    if (before.overviews !== overviews) return props.onOverview();
+    if (before.run === run || document.uri === null) return;
+    const latest = await mint();
+    if (latest !== null && latest.fileRevision !== document.fileRevision) document.retry();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread's run, its children and its overview side chats write the page on the server
   useEffect(() => {
-    if (previous.current === completed) return;
-    previous.current = completed;
-    refresh();
-  }, [completed, refresh]);
+    const before = previous.current;
+    previous.current = { run, overviews };
+    void onMoved(before);
+  }, [run, overviews]);
   return null;
 }

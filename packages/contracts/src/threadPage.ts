@@ -10,6 +10,11 @@ export const THREAD_PAGE_PENDING_SPEECH_MAX_CHARS = 16_000;
 /** The target of an interaction with no marked item around it, and of page-level comments. */
 export const THREAD_PAGE_WHOLE_PAGE_ITEM_ID = "page";
 
+/** Message ids of the batches that carry a page's interactions to the thread's agent. */
+export const THREAD_PAGE_MESSAGE_ID_PREFIX = "thread-page:";
+/** Where such a message turns from what its reader did to the record only the agent needs. */
+export const THREAD_PAGE_MESSAGE_RECORD = "\n\n[Thread page · batch ";
+
 /** A `data-t3-item` value. The server only accepts ids the current page source declares. */
 export const ThreadPageItemId = Schema.String.check(
   Schema.isMinLength(1),
@@ -20,7 +25,7 @@ export type ThreadPageItemId = typeof ThreadPageItemId.Type;
 
 /**
  * `tap` and `hold` are a press on any part of the page; `clear` takes back an emoji, or an unsent
- * comment by its interaction id.
+ * comment or answer by its interaction id.
  */
 export const ThreadPageInteractionKind = Schema.Literals([
   "tap",
@@ -105,6 +110,8 @@ export const ThreadPageItemState = Schema.Struct({
   itemId: ThreadPageItemId,
   emoji: Schema.Array(Schema.String),
   answer: Schema.optional(Schema.String),
+  /** The interaction that gave `answer`, while the agent has not been sent it. */
+  unsentAnswerId: Schema.optional(Schema.String),
   comments: Schema.Array(
     Schema.Struct({ id: Schema.String, text: Schema.String, sent: Schema.Boolean }),
   ),
@@ -112,8 +119,9 @@ export const ThreadPageItemState = Schema.Struct({
   status: Schema.optional(ThreadPageItemStatus),
   /** The agent's own word on the item, from `thread_page_ack`. */
   note: Schema.optional(Schema.String),
-  /** The batch that last carried this item to the agent. */
+  /** The batch that last carried this item to the agent, and when. */
   batchId: Schema.optional(Schema.String),
+  sentAt: Schema.optional(Schema.Number),
   /** The concierge's latest reply about this item, in its own words. */
   reply: Schema.optional(Schema.String),
   /** The concierge has not answered the latest interaction here yet. */

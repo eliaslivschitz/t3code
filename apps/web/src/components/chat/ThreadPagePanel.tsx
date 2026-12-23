@@ -106,10 +106,7 @@ export function ThreadPagePanel(props: {
   const [listening, setListening] = useState(false);
   const interactions = useThreadPageInteractions(threadRef, {
     visible: pageSrc !== null && !showOverview,
-    speech: {
-      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
-      restore: (said) => voice.current?.restore(said),
-    },
+    voice,
   });
 
   const reload = () => setReloads((count) => count + 1);
