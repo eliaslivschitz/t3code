@@ -136,6 +136,7 @@ interface ReceiptBase {
   readonly installed?: boolean | undefined;
   readonly runtime?: string | undefined;
   readonly updateCertificate?: string | undefined;
+  readonly versionCode?: number | undefined;
 }
 
 // The release record carries why a release exists; the delivery queue row stays byte-stable across servers.
@@ -277,6 +278,9 @@ export function newestOta(items: readonly InboxItem[]) {
   const ota = items.findLastIndex((item) => item.kind === "ota");
   return ota > items.findLastIndex((item) => item.kind === "apk") ? items[ota] : undefined;
 }
+
+const fitsApk = (ota: InboxItem, apk: InboxItem) =>
+  ota.runtimeVersion === apk.runtimeVersion && ota.updateCertificate === apk.updateCertificate;
 
 export class AndroidReleaseDelivery extends Context.Service<
   AndroidReleaseDelivery,
@@ -928,17 +932,24 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           proof: string;
         }>`SELECT proof FROM android_release_observation WHERE target=${ota.variant}`;
         const observed = seen ? yield* decodeRecord(seen.proof).pipe(Effect.option) : Option.none();
-        const bases = [receipt, Option.getOrUndefined(observed)].flatMap((base) =>
+        const found = [receipt, Option.getOrUndefined(observed)].flatMap((base) =>
           base && typeof base.runtime === "string"
             ? [
                 {
                   runtime: base.runtime,
                   updateCertificate: base.updateCertificate,
                   installed: base.installed === true,
+                  versionCode: typeof base.versionCode === "number" ? base.versionCode : 0,
                 },
               ]
             : [],
         );
+        // The receipts file is refreshed when a build starts, so the phone can have a newer APK by now.
+        const newest = Math.max(
+          0,
+          ...found.filter((base) => base.installed).map((base) => base.versionCode),
+        );
+        const bases = found.filter((base) => base.versionCode >= newest);
         // A source that was never confirmed installed, or has no certificate, cannot vouch for the base on its own.
         if (!bases.some((base) => base.installed && typeof base.updateCertificate === "string"))
           return "No installed build was observed for this variant, so the OTA's base runtime cannot be checked.";
@@ -952,6 +963,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       });
       const deliverOta = Effect.fn("AndroidReleaseDelivery.deliverOta")(function* (
         variant: "plus" | "lite",
+        ota: InboxItem | undefined,
+        followsApk: boolean,
         inbox: { readonly items: readonly InboxItem[] },
         path: string,
         stamp: string,
@@ -961,7 +974,6 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         receipt: ReceiptBase | undefined,
       ) {
         const target = otaTarget(variant);
-        const ota = newestOta(inbox.items.filter((item) => item.variant === variant));
         const digest = ota?.artifactSha256 ?? "";
         yield* reconcileOta(variant);
         // The newest release wins whatever its kind, so older OTA offers are retired.
@@ -975,7 +987,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           AND j.sha256 IN (SELECT digest FROM android_release_intent WHERE target=${target})
           AND j.state IN ('queued','downloaded') AND j.revoked_at IS NULL`;
         for (const job of stale) yield* mailbox.revokeJob(job.job_id);
-        if (!ota) {
+        if (!ota || followsApk) {
           yield* sql`DELETE FROM android_release_delay WHERE target=${target}`;
           return;
         }
@@ -997,14 +1009,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         yield* revokeStale();
         const [staged] =
           yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND state='staged'`;
-        if (staged) {
+        const stagedApk = staged ? yield* decodeInboxItem(staged.item) : undefined;
+        if (staged && stagedApk && !fitsApk(ota, stagedApk)) {
           // A staged APK cannot be revoked and installing it changes the base runtime, so the OTA waits for it.
-          return yield* delayed(
-            variant,
-            staged.reason ?? "staged",
-            yield* decodeInboxItem(staged.item),
-            staged.version,
-          );
+          return yield* delayed(variant, staged.reason ?? "staged", stagedApk, staged.version);
         }
         yield* sql`DELETE FROM android_release_delay WHERE target=${variant}`;
 
@@ -1165,9 +1173,14 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             if (shell && shell.archivedAt === null && shell.deletedAt === null)
               targets.push(target);
           }
+          // The release planner builds an update for one of these instead of the same APK again.
+          const apks = yield* sql<{
+            digest: string;
+          }>`SELECT digest FROM android_release_intent WHERE winner=1 AND state IN ('pending','offered','staged','installed')`;
           const consumer = yield* encode({
             at: yield* Clock.currentTimeMillis,
             targets,
+            apks: apks.map((apk) => apk.digest),
           });
           yield* writeFileAtomically(heartbeat, consumer);
           yield* alerts();
@@ -1225,8 +1238,23 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 !["held", "failed", "installed", "imported", "superseded"].includes(current.state)
               )
                 yield* reconcile(current, yield* decodeInboxItem(current.item));
+              const items = inbox.items.filter((item) => item.variant === variant);
+              const ota = newestOta(items);
+              const apk = items.findLast((item) => item.kind === "apk");
+              const [offer] = yield* sql<{
+                state: string;
+              }>`SELECT state FROM android_release_intent WHERE digest=${apk?.artifactSha256 ?? ""}`;
+              // An update for an APK that the owner can still install goes out once it is installed.
+              const followsApk =
+                ota !== undefined &&
+                apk !== undefined &&
+                fitsApk(ota, apk) &&
+                ["pending", "offered", "staged"].includes(offer?.state ?? "pending") &&
+                (yield* baseMismatch(ota, receiptBases[variant])) !== undefined;
               yield* deliverOta(
                 variant,
+                ota,
+                followsApk,
                 inbox,
                 path,
                 stamp,
@@ -1240,8 +1268,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 ),
               );
               // Nothing older than the newest release is published, even if that release is still unverified.
-              if (newestOta(inbox.items.filter((i) => i.variant === variant))) return;
-              const rows = inbox.items.filter((i) => i.variant === variant && i.kind === "apk");
+              if (ota && !followsApk) return;
+              const rows = items.filter((item) => item.kind === "apk");
               const seq = new Map(rows.map((item, index) => [item.artifactSha256, index]));
               const [previous] =
                 yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND winner=1`;

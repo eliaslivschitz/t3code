@@ -179,11 +179,12 @@ it.effect("sends what differs from the newest release, not from the installed AP
     const update = yield* commit("apps/mobile/src/App.tsx", "after");
     const docsOnly = yield* commit("docs/readme.md", "docs");
     const undone = yield* commit("apps/mobile/src/App.tsx", "before");
+    const docsAgain = yield* commit("docs/readme.md", "docs again");
     const candidate = { runtime: "rt-1", updateCertificate: CERT_FP };
-    const proof = (variant: "plus" | "lite", name: string) => ({
+    const proof = (variant: "plus" | "lite") => ({
       ...candidate,
       variant,
-      package: name,
+      package: variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite",
       sourceSha: installed,
       privateRouteVerified: true,
       installed: true,
@@ -193,19 +194,26 @@ it.effect("sends what differs from the newest release, not from the installed AP
       fs.writeFileString(
         receipts,
         JSON.stringify({
-          plus: { ...proof("plus", "com.t3tools.t3code"), ...installedPlus },
-          lite: proof("lite", "local.t3.lite"),
+          plus: { ...proof("plus"), ...installedPlus },
+          lite: proof("lite"),
           candidates,
         }),
       );
     const measured = { plus: candidate, lite: candidate };
     yield* write({}, measured);
-    const planned = Effect.fn("planned")(function* (sourceSha: string) {
-      const plan = yield* approvalFromGit(sourceSha, receipts, undefined, { repoRoot });
+    const plannedJobs = Effect.fn("plannedJobs")(function* (
+      sourceSha: string,
+      apks: ReadonlyArray<string> = [],
+    ) {
+      const plan = yield* approvalFromGit(sourceSha, receipts, undefined, { repoRoot, apks });
       return plan.kind === "release"
-        ? planPersonalAndroidRelease(plan.approval, plan.surfaces).jobs.map((job) => job.action)
-        : plan.kind;
+        ? planPersonalAndroidRelease(plan.approval, plan.surfaces).jobs
+        : [];
     });
+    const planned = (sourceSha: string, apks?: ReadonlyArray<string>) =>
+      plannedJobs(sourceSha, apks).pipe(
+        Effect.map((jobs) => (jobs.length > 0 ? jobs.map((job) => job.action) : "none")),
+      );
     expect(yield* planned(docsOnly)).toEqual(["ota", "ota"]);
     expect(yield* planned(undone)).toBe("none");
     // Not knowing what changed is no reason to send nothing.
@@ -213,18 +221,18 @@ it.effect("sends what differs from the newest release, not from the installed AP
     expect((yield* planned(undone).pipe(Effect.flip)).message).toContain("git diff");
     yield* write({}, measured);
 
-    const artifactPath = path.join(stateDir, "artifact");
     const release = Effect.fn("release")(function* (
       variant: "plus" | "lite",
       kind: "apk" | "ota",
       sourceSha = update,
     ) {
+      const artifactPath = path.join(stateDir, kind);
       yield* fs.writeFileString(artifactPath, kind);
       yield* enqueueDeliveryItem(stateDir, {
         jobId: `${sourceSha}:${variant}`,
         sourceSha,
         variant,
-        package: variant,
+        package: proof(variant).package,
         kind,
         artifactPath,
         artifactSha256: NodeCrypto.createHash("sha256").update(kind).digest("hex"),
@@ -241,7 +249,7 @@ it.effect("sends what differs from the newest release, not from the installed AP
     yield* write({ runtime: "rt-2" }, measured);
     expect(yield* planned(docsOnly)).toEqual(["apk", "ota"]);
     yield* write({}, measured);
-    yield* fs.writeFileString(artifactPath, "damaged");
+    yield* fs.writeFileString(path.join(stateDir, "ota"), "damaged");
     expect(yield* planned(docsOnly)).toEqual(["ota", "ota"]);
 
     yield* release("plus", "apk");
@@ -254,6 +262,23 @@ it.effect("sends what differs from the newest release, not from the installed AP
     yield* release("plus", "apk", installed);
     yield* write({ sourceSha: update }, measured);
     expect(yield* planned(update)).toEqual(["skip", "ota"]);
+
+    // An APK with this native part waits for the owner. An update follows it if the phone can get it.
+    yield* release("plus", "apk", docsOnly);
+    yield* write({ runtime: "rt-0" }, measured);
+    expect(yield* planned(undone)).toEqual(["apk", "ota"]);
+    const waiting = [NodeCrypto.createHash("sha256").update("apk").digest("hex")];
+    expect((yield* plannedJobs(undone, waiting))[0]).toMatchObject({
+      action: "ota",
+      since: docsOnly,
+      detail: expect.stringContaining("APK vc2, which is installed first"),
+    });
+    // It cannot follow an APK with another native part.
+    yield* write({ runtime: "rt-0" }, { ...measured, plus: { ...candidate, runtime: "rt-2" } });
+    expect(yield* planned(undone, waiting)).toEqual(["apk", "ota"]);
+    yield* write({ runtime: "rt-0" }, measured);
+    yield* release("plus", "ota", undone);
+    expect(yield* planned(docsAgain, waiting)).toEqual(["skip", "ota"]);
 
     // Numbers that someone left in the file do not replace a measurement.
     yield* write({}, measured);

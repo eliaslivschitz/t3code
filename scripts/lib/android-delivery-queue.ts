@@ -715,36 +715,73 @@ export const sha256File = Effect.fn("sha256File")(function* (filePath: string) {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 });
 
+const isIntact = (item: DeliveryItem) =>
+  sha256File(item.artifactPath).pipe(
+    Effect.map((sha256) => sha256 === item.artifactSha256),
+    Effect.orElseSucceed(() => false),
+  );
+
+export interface ReleaseBase {
+  readonly runtime: string;
+  readonly updateCertificate: string;
+  readonly versionCode?: number | undefined;
+}
+
+export const fitsBase = (update: ReleaseBase, base: ReleaseBase | undefined) =>
+  update.runtime === base?.runtime && update.updateCertificate === base.updateCertificate;
+
+/** The receipt of an APK that the owner has yet to install. `apks` are those the phone can get. */
+export const waitingApk = Effect.fn("waitingApk")(function* (
+  stateDir: string,
+  options: {
+    readonly variant: PersonalAndroidVariant;
+    readonly sourceSha: string;
+    readonly installed: ReleaseBase;
+    readonly apks: ReadonlyArray<string>;
+  },
+) {
+  const { variant, sourceSha, installed, apks } = options;
+  const { items } = yield* getDeliveryQueueStatus(stateDir);
+  const apk = items.findLast((entry) => entry.variant === variant && entry.kind === "apk");
+  if (!apk?.versionCode || apk.versionCode <= (installed.versionCode ?? 0)) return undefined;
+  if (apk.sourceSha === sourceSha || !apks.includes(apk.artifactSha256)) return undefined;
+  if (!(yield* isIntact(apk))) return undefined;
+  return {
+    variant,
+    package: apk.package,
+    sourceSha: apk.sourceSha,
+    runtime: apk.runtimeVersion,
+    updateCertificate: apk.updateCertificate,
+    versionCode: apk.versionCode,
+    privateRouteVerified: true,
+    installed: true,
+  };
+});
+
 /** The newest release of an app, apart from one of the same commit. */
 export const newestRelease = Effect.fn("newestRelease")(function* (
   stateDir: string,
   options: {
     readonly variant: PersonalAndroidVariant;
     readonly sourceSha: string;
-    readonly installed?:
-      | {
-          readonly runtime: string;
-          readonly updateCertificate: string;
-          readonly versionCode?: number | undefined;
-        }
-      | undefined;
+    readonly installed?: ReleaseBase | undefined;
+    readonly waiting?: ReleaseBase | undefined;
   },
 ) {
-  const { variant, sourceSha, installed } = options;
+  const { variant, sourceSha, installed, waiting } = options;
   const { items } = yield* getDeliveryQueueStatus(stateDir);
   const item = items.findLast(
     (entry) => entry.variant === variant && entry.sourceSha !== sourceSha,
   );
   if (!item) return undefined;
+  const update = { runtime: item.runtimeVersion, updateCertificate: item.updateCertificate };
   const fits =
     item.kind === "apk"
       ? (item.versionCode ?? 0) >= (installed?.versionCode ?? 0)
-      : item.runtimeVersion === installed?.runtime &&
-        item.updateCertificate === installed.updateCertificate;
-  const sha256 = yield* sha256File(item.artifactPath).pipe(Effect.orElseSucceed(() => undefined));
+      : fitsBase(update, installed) || fitsBase(update, waiting);
   return {
     item,
     /** The phone has it or can still get it. */
-    live: item.state !== "failed" && fits && sha256 === item.artifactSha256,
+    live: item.state !== "failed" && fits && (yield* isIntact(item)),
   };
 });

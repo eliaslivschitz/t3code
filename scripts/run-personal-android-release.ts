@@ -170,6 +170,7 @@ const PlanJob = Schema.Struct({
   action: Schema.Literals(["apk", "ota", "skip", "fail"]),
   reason: Schema.NullOr(Schema.String),
   detail: Schema.optional(Schema.String),
+  since: Schema.optional(Schema.NonEmptyString),
 });
 export type ReleasePlanJob = typeof PlanJob.Type;
 
@@ -2182,7 +2183,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
           const reason = job.detail ?? job.reason ?? undefined;
-          const since = yield* installedCommit(job.variant);
+          const since = job.since ?? (yield* installedCommit(job.variant));
           const summary = since ? yield* changeSummary(job, since) : undefined;
           const why = {
             ...(reason ? { reason } : {}),

@@ -1135,7 +1135,11 @@ describe("AndroidUpdateMailbox", () => {
                   yield* worker.drain();
                   expect(sentTargets).toHaveLength(countAfterFallback + 1);
                   acceptAlert = false;
-                  const offerApk = Effect.fn("offerApk")(function* (name: string, state: string) {
+                  const offerApk = Effect.fn("offerApk")(function* (
+                    name: string,
+                    state: string,
+                    runtimeVersion = "other-runtime",
+                  ) {
                     const apkOfferPath = NodePath.join(artifacts, name + ".apk");
                     NodeFS.writeFileSync(apkOfferPath, name);
                     const offer = yield* mailbox.enqueueUpdate({
@@ -1151,11 +1155,11 @@ describe("AndroidUpdateMailbox", () => {
                       variant: "plus",
                       package: "com.t3tools.t3code",
                       kind: "apk",
-                      runtimeVersion: "other-runtime",
+                      runtimeVersion,
                       updateCertificate: "a".repeat(64),
                     };
                     yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${offer.job.sha256},'plus',130,${offer.job.jobId},${state},0,${JSON.stringify(item)},1)`;
-                    return offer.job;
+                    return { ...offer.job, item };
                   });
                   const plusIntents = sql`SELECT target,state FROM android_release_intent WHERE target LIKE 'plus%' ORDER BY target`;
                   // A staged APK cannot be revoked, so a newer OTA waits for it instead of retiring it.
@@ -1196,8 +1200,65 @@ describe("AndroidUpdateMailbox", () => {
                   );
                   yield* worker.drain();
                   expect(yield* plusIntents).toEqual([{ target: "plus-ota", state: "pending" }]);
+                  yield* sql`DELETE FROM android_release_intent WHERE target LIKE 'plus%'`;
+                  // An update for the native part of an APK leaves that offer alone and follows its install.
+                  const firstApk = yield* offerApk("first-offer", "offered", "runtime");
+                  NodeFS.writeFileSync(
+                    receiptsFile,
+                    JSON.stringify({
+                      ...JSON.parse(goodReceipts),
+                      plus: { ...firstApk.item, installed: true, runtime: "old", versionCode: 129 },
+                    }),
+                  );
+                  NodeFS.writeFileSync(
+                    queueFile,
+                    JSON.stringify({ version: 1, items: [release, firstApk.item, plusRelease] }),
+                  );
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([{ target: "plus", state: "offered" }]);
+                  expect(
+                    JSON.parse(
+                      NodeFS.readFileSync(
+                        NodePath.join(
+                          serverState,
+                          "android-release-delivery",
+                          "alert-consumer.json",
+                        ),
+                        "utf8",
+                      ),
+                    ).apks,
+                  ).toEqual([firstApk.sha256]);
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='imported',last_receipt_json='{"installedLocally":true,"observedVersionCode":130}' WHERE job_id=${firstApk.jobId}`;
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([
+                    { target: "plus", state: "installed" },
+                    { target: "plus-ota", state: "offered" },
+                  ]);
+                  // A staged APK with the native part of the installed one does not hold the update back.
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='staged_notified',last_receipt_json=NULL WHERE job_id=${firstApk.jobId}`;
+                  yield* sql`UPDATE android_release_intent SET state='staged' WHERE target='plus'`;
+                  yield* sql`DELETE FROM android_release_intent WHERE target='plus-ota'`;
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([
+                    { target: "plus", state: "staged" },
+                    { target: "plus-ota", state: "offered" },
+                  ]);
+                  // Without a record of the install the update waits for that APK, and its own offer stays.
+                  NodeFS.writeFileSync(receiptsFile, "{}");
+                  yield* sql`DELETE FROM android_release_observation`;
+                  yield* worker.drain();
+                  expect((yield* plusIntents)[1]).toEqual({ target: "plus-ota", state: "offered" });
+                  // An APK that the phone refused does not come, so the wait counts as a delay.
+                  yield* sql`UPDATE android_release_intent SET state='failed' WHERE target='plus'`;
+                  yield* worker.drain();
+                  expect(
+                    yield* sql`SELECT target FROM android_release_delay WHERE target LIKE 'plus%'`,
+                  ).toEqual([{ target: "plus-ota" }]);
+                  NodeFS.writeFileSync(queueFile, inboxWithPlus);
                   NodeFS.writeFileSync(receiptsFile, goodReceipts);
                   yield* sql`DELETE FROM android_release_intent WHERE target LIKE 'plus%'`;
+                  yield* sql`DELETE FROM android_release_observation`;
+                  yield* sql`DELETE FROM android_release_floor WHERE target='plus'`;
                   yield* sql`DELETE FROM android_release_delay WHERE target LIKE 'plus%'`;
                   // Newest wins across kinds: an unfinished plus APK offer is retired when a newer OTA arrives.
                   const apkOffer = { job: yield* offerApk("superseded-offer", "offered") };

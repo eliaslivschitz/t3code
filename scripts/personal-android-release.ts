@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/nested-effect-gen-yield -- build and release tooling is a plain Node script that runs outside an Effect service.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +13,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { measureCandidateProof } from "./lib/android-candidate-proof.ts";
-import { newestRelease } from "./lib/android-delivery-queue.ts";
+import { fitsBase, newestRelease, waitingApk } from "./lib/android-delivery-queue.ts";
 import { commandOutput } from "./lib/command-output.ts";
 import { MEASURED_BY_RESULT, updateRoute, type AndroidVariant } from "./lib/update-route.ts";
 
@@ -35,6 +36,8 @@ const Evidence = Schema.Struct({
       privateRouteVerified: Schema.Boolean,
     }),
   ),
+  /** The APK that `installed` describes, while the owner has yet to install it. */
+  waiting: Schema.optional(Schema.Struct({ sourceSha: Sha, versionCode: Schema.Int })),
 });
 const VariantJob = Schema.Union([
   Schema.Struct({ scope: Schema.Literal("skip"), reason: Schema.NonEmptyString }),
@@ -105,10 +108,14 @@ function apkDetail(reason: string, evidence: Evidence, paths: AndroidSurfacePath
   }
 }
 
-const otaDetail = (paths: AndroidSurfacePaths | undefined) =>
-  paths?.bundle.length
-    ? `JS-only: ${paths.bundle.length} bundle file(s) changed and the runtime matches the installed build: ${pathList(paths.bundle)}.`
-    : "JS-only: the runtime and update certificate match the installed build.";
+function otaDetail({ waiting }: Evidence, paths: AndroidSurfacePaths | undefined) {
+  const build = waiting
+    ? `APK vc${waiting.versionCode}, which is installed first`
+    : "the installed build";
+  return paths?.bundle.length
+    ? `JS-only: ${paths.bundle.length} bundle file(s) changed and the runtime matches ${build}: ${pathList(paths.bundle)}.`
+    : `JS-only: the runtime and update certificate match ${build}.`;
+}
 
 export function planPersonalAndroidRelease(approval: Approval, surfaces?: AndroidReleaseSurfaces) {
   const base = (variant: keyof typeof packages) => ({
@@ -142,7 +149,9 @@ export function planPersonalAndroidRelease(approval: Approval, surfaces?: Androi
       ...base(variant),
       action: reason ? ("apk" as const) : ("ota" as const),
       reason,
-      detail: reason ? apkDetail(reason, evidence, paths) : otaDetail(paths),
+      detail: reason ? apkDetail(reason, evidence, paths) : otaDetail(evidence, paths),
+      // The changes that an update lists start at the build it follows.
+      ...(!reason && evidence.waiting ? { since: evidence.waiting.sourceSha } : {}),
     };
   };
   return {
@@ -215,10 +224,7 @@ type CandidateProof = typeof CandidateProof.Type;
 
 const unverifiedInstall = (): Evidence => ({ installUnverified: true });
 
-function evidenceFor(
-  receipt: Receipt | undefined,
-  candidate: CandidateProof | undefined,
-): Evidence {
+function evidenceFor({ receipt, candidate, waiting }: VariantChanges): Evidence {
   if (!receipt) return {};
   return {
     ...(candidate ? { candidate } : {}),
@@ -229,6 +235,7 @@ function evidenceFor(
       updateCertificate: receipt.updateCertificate,
       privateRouteVerified: receipt.privateRouteVerified,
     },
+    ...(waiting ? { waiting } : {}),
   };
 }
 
@@ -238,6 +245,8 @@ interface VariantChanges {
   /** The newest release of this app already has everything in the commit. */
   readonly upToDate?: boolean;
   readonly receipt?: Receipt | undefined;
+  /** Set when the receipt is of an APK that the owner has yet to install. */
+  readonly waiting?: Evidence["waiting"];
   readonly candidate?: CandidateProof | undefined;
   readonly measurementError?: string | undefined;
 }
@@ -255,7 +264,7 @@ export function collectPersonalAndroidRelease(
     if (measurementError !== undefined)
       return { evidence: { measurementError }, surfaces: emptySurfaces };
     return {
-      evidence: evidenceFor(receipt, candidate),
+      evidence: evidenceFor(input[variant]),
       surfaces: surfacesFor(paths, variant, candidate),
     };
   };
@@ -329,6 +338,21 @@ const ReceiptsFile = Schema.Struct({
 });
 const decodeReceipts = Schema.decodeEffect(Schema.fromJsonString(ReceiptsFile));
 const decodeSha = Schema.decodeEffect(Sha);
+const decodeDeliveryStatus = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ apks: Schema.Array(Schema.String) })),
+);
+
+/** The APKs that the phone has or can still get, from the server that delivers them. */
+const reportedApks = Effect.fn("reportedApks")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const observations = yield* Config.String("T3_ANDROID_RELEASE_OBSERVATIONS");
+    const status = path.join(path.dirname(observations), "alert-consumer.json");
+    return (yield* decodeDeliveryStatus(yield* fs.readFileString(status))).apks;
+  },
+  Effect.orElseSucceed((): ReadonlyArray<string> => []),
+);
 
 const changedPaths = Effect.fn("changedPaths")(function* (
   from: string,
@@ -397,6 +421,7 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   base: string | undefined,
   options?: {
     readonly measureCandidates?: boolean;
+    readonly apks?: ReadonlyArray<string>;
     readonly repoRoot?: string;
   },
 ) {
@@ -419,15 +444,24 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   const collect = Effect.fn("approvalFromGit.collect")(function* (variant: AndroidVariant) {
     const receipt = receipts?.[variant];
     const from = receipt ?? receipts?.plus;
+    const stateDir = path.dirname(receiptsPath);
+    const installed = receipt?.installed ? receipt : undefined;
+    const waiting =
+      base || !installed
+        ? undefined
+        : yield* waitingApk(stateDir, {
+            variant,
+            sourceSha,
+            installed,
+            apks: options?.apks ?? [],
+          }).pipe(Effect.orElseSucceed(() => undefined));
     // The installed app decides between an APK and an update. The newest release decides whether
     // there is anything to send: it may still wait on the phone, and a commit can undo it.
     const newest = base
       ? undefined
-      : yield* newestRelease(path.dirname(receiptsPath), {
-          variant,
-          sourceSha,
-          installed: receipt?.installed ? receipt : undefined,
-        }).pipe(Effect.orElseSucceed(() => undefined));
+      : yield* newestRelease(stateDir, { variant, sourceSha, installed, waiting }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
     const sinceNewest = newest
       ? yield* changedPaths(newest.item.sourceSha, sourceSha, options?.repoRoot).pipe(
           Effect.orElseSucceed(() => undefined),
@@ -443,15 +477,20 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
       upToDate || !from?.installed
         ? []
         : yield* changedPaths(base ?? from.sourceSha, sourceSha, options?.repoRoot);
-    const paths = reachesVariant(sinceInstalled, variant)
-      ? sinceInstalled
-      : (sinceNewest ?? sinceInstalled);
+    const orSinceNewest = (since: readonly string[]) =>
+      reachesVariant(since, variant) ? since : (sinceNewest ?? since);
+    const paths = orSinceNewest(sinceInstalled);
     const measured = !options?.measureCandidates
       ? { candidate: receipts?.candidates?.[variant] }
       : !upToDate && receipt?.installed && reachesVariant(paths, variant)
         ? yield* measureCandidate(repoRoot, sourceSha, variant)
         : {};
-    return { paths, upToDate, receipt, ...measured };
+    const candidate = "candidate" in measured ? measured.candidate : undefined;
+    if (!waiting || !candidate || fitsBase(candidate, receipt) || !fitsBase(candidate, waiting))
+      return { paths, upToDate, receipt, ...measured };
+    // The native part is the one of an APK that waits for the owner, so an update can follow it.
+    const sinceWaiting = yield* changedPaths(waiting.sourceSha, sourceSha, options?.repoRoot);
+    return { paths: orSinceNewest(sinceWaiting), upToDate, receipt: waiting, waiting, candidate };
   });
   const collected = collectPersonalAndroidRelease({
     plus: yield* collect("plus"),
@@ -507,6 +546,7 @@ const command = Command.make(
               Option.getOrUndefined(base),
               {
                 measureCandidates,
+                apks: yield* reportedApks(),
                 ...(resolvedRepoRoot ? { repoRoot: resolvedRepoRoot } : {}),
               },
             );
