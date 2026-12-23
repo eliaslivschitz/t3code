@@ -4,7 +4,6 @@ import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
 
 const reactTests = [
-  "src/features/updates/PluginPendingUpdateBanner.test.tsx",
   "src/features/whatsapp/openwa-native-document.test.mjs",
   "src/features/whatsapp/WhatsAppScreen.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",

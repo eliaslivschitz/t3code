@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
-import { useWhatsAppDocument } from "./whatsapp-document-update";
 import { createCheckpointSync } from "./chat-checkpoint";
 import { chatCheckpointStorage, checkpointBinding } from "./chat-checkpoint-storage";
 import { useAtomValue } from "@effect/atom-react";
@@ -10,7 +9,7 @@ import { whatsAppContextFragment } from "@t3tools/shared/composerContextReferenc
 import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
-import { use, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -79,22 +78,10 @@ export function WhatsAppInbox({
   const lang = useFormattingLocale();
   const { themeAppearance } = useAppearancePreferences();
   const view = useRef<WebView<object>>(null);
-  const downloaded = useWhatsAppDocument();
-  const [displayed, setDisplayed] = useState(downloaded);
-  const [pendingWrites, setPendingWrites] = useState(0);
-  const [bundledSource, setSource] = useState<{ html: string; baseUrl: string } | null>(null);
+  const [source, setSource] = useState<{ html: string; baseUrl: string } | null>(null);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversation, setConversation] = useState(false);
-  if (downloaded && displayed !== downloaded && !conversation && pendingWrites === 0) {
-    setDisplayed(downloaded);
-    setReady(false);
-    setFailed(false);
-  }
-  const source = useMemo(
-    () => (displayed ? { html: displayed.html, baseUrl: INBOX_ORIGIN + "/" } : bundledSource),
-    [displayed, bundledSource],
-  );
   const controls = useWorkspaceTabControls();
   const publishConversation = useEffectEvent((open: boolean) => {
     controls?.dispatch({ type: "whatsAppConversation", open });
@@ -109,7 +96,6 @@ export function WhatsAppInbox({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expo resolves the bundled HTML asset to a platform-specific local file.
   useEffect(() => {
     let active = true;
-    if (displayed) return;
     void loadInboxDocument().then(
       (html) => {
         if (active) setSource({ html, baseUrl: INBOX_ORIGIN + "/" });
@@ -121,7 +107,7 @@ export function WhatsAppInbox({
     return () => {
       active = false;
     };
-  }, [displayed]);
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An embedded script can fail before it posts its first bridge message.
   useEffect(() => {
     if (!source || ready) return;
@@ -185,10 +171,6 @@ export function WhatsAppInbox({
       post(target, { type: "openwa-response", id: message.id, ok: false });
       return;
     }
-    const writes =
-      message.operation === "send" ||
-      (message.operation === "localDraft" && "text" in message.input);
-    if (writes) setPendingWrites((count) => count + 1);
     const perform = async () =>
       message.operation === "syncChats" && supportsCheckpoint
         ? await syncCheckpoint(message.input.cursor, async (cursor) => {
@@ -231,9 +213,6 @@ export function WhatsAppInbox({
       .catch(() => {
         if (target === view.current)
           post(target, { type: "openwa-response", id: message.id, ok: false });
-      })
-      .finally(() => {
-        if (writes) setPendingWrites((count) => count - 1);
       });
   }
   if (failed)
@@ -256,7 +235,7 @@ export function WhatsAppInbox({
   return (
     <View className="flex-1">
       <WebView<object>
-        key={JSON.stringify([lang, themeAppearance, canSend, displayed?.id])}
+        key={JSON.stringify([lang, themeAppearance, canSend])}
         ref={view}
         source={source}
         accessibilityLabel="WhatsApp"

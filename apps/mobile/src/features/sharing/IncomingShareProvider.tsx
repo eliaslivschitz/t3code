@@ -35,6 +35,7 @@ import { IncomingShareInbox } from "./incoming-share-inbox";
 import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { isDraftThreadRoute } from "../threads/thread-route-state";
@@ -381,11 +382,9 @@ async function routeSharedVideosToCamera(): Promise<boolean> {
   if (destination === "chat") return false;
   try {
     for (const [index, payload] of payloads.entries()) {
-      await camera.importTake(
-        payload.value,
-        cameraImportTakeId(shareId, index),
-        sharedVideoName(payload),
-      );
+      await camera
+        .importTake(payload.value, cameraImportTakeId(shareId, index), sharedVideoName(payload))
+        .finally(beginForegroundHandoff());
     }
   } catch (cause) {
     reportCameraImportFailure(shareId, cause, await getMessages());

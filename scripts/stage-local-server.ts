@@ -15,7 +15,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   ensurePinnedRuntimeInstalled,
-  pinnedRuntimePaths,
+  pinnedRuntimeVersionsDir,
 } from "../apps/server/src/cloud/pinnedRuntime.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
@@ -24,6 +24,7 @@ import {
 import { runStagedServicePreflight } from "../apps/server/src/cloud/servicePreflight.ts";
 import * as ProcessRunner from "../apps/server/src/processRunner.ts";
 import { buildCliArchive } from "./build-cli-archive.ts";
+import { withBuildCommit } from "./lib/build-commit.ts";
 import { smokeCliArchive } from "./smoke-cli-archive.ts";
 
 class LocalBuildError extends Schema.TaggedError<LocalBuildError>()("LocalBuildError", {
@@ -40,6 +41,7 @@ export const stageLocalServer = Effect.fn("stageLocalServer")(function* (input: 
       message: "Use a unique prerelease version such as 0.1.14-dev.1.",
     });
   }
+  const version = withBuildCommit(input.version);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -50,7 +52,12 @@ export const stageLocalServer = Effect.fn("stageLocalServer")(function* (input: 
     });
   }
   const baseDir = path.resolve(input.baseDir);
-  if (yield* fs.exists(pinnedRuntimePaths(path, baseDir, input.version, platform).versionDir)) {
+  // The commit after the + does not make a version newer, so it does not make one unique either.
+  const number = (name: string) => name.split("+")[0];
+  const staged = yield* fs
+    .readDirectory(pinnedRuntimeVersionsDir(path, baseDir))
+    .pipe(Effect.orElseSucceed(() => []));
+  if (staged.some((name) => number(name) === number(version))) {
     return yield* new LocalBuildError({
       message: "This version already exists. Choose a new development version.",
     });
@@ -62,7 +69,7 @@ export const stageLocalServer = Effect.fn("stageLocalServer")(function* (input: 
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
       ["apps/server/scripts/cli.ts", "build-exe", "--target", "win-" + arch],
-      { cwd: root, env: { APP_VERSION: input.version }, stdout: "inherit", stderr: "inherit" },
+      { cwd: root, env: { APP_VERSION: version }, stdout: "inherit", stderr: "inherit" },
     ),
   );
   if (Number(yield* child.exitCode) !== 0) {
@@ -71,16 +78,16 @@ export const stageLocalServer = Effect.fn("stageLocalServer")(function* (input: 
   const archive = yield* buildCliArchive({
     platform: "win",
     arch,
-    version: input.version,
+    version,
     outputDir: scratch,
     resourceMonitorDir: input.resourceMonitorDir,
     notarySubmissionFile: Option.none(),
   });
-  yield* smokeCliArchive({ archive, expectVersion: input.version });
+  yield* smokeCliArchive({ archive, expectVersion: version });
   const runner = yield* ProcessRunner.ProcessRunner;
   const runtime = yield* ensurePinnedRuntimeInstalled({
     baseDir,
-    version: input.version,
+    version,
     fs,
     path,
     platform,
@@ -92,7 +99,7 @@ export const stageLocalServer = Effect.fn("stageLocalServer")(function* (input: 
       runStagedServicePreflight({
         runner,
         runtime,
-        targetVersion: input.version,
+        targetVersion: version,
         databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
         launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
       }),

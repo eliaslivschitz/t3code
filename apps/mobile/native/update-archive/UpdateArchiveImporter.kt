@@ -1,9 +1,8 @@
 package com.t3tools.updates
 
-import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.os.Bundle
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -25,9 +24,7 @@ import java.util.concurrent.TimeUnit
 object UpdateArchiveImporter {
     private lateinit var originHost: String
     private lateinit var staging: ArchiveStaging
-
-    @Volatile
-    internal var sawUi = false
+    private lateinit var start: UpdateStart
     private val client by lazy {
         OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .callTimeout(9, TimeUnit.MINUTES).build()
@@ -38,7 +35,8 @@ object UpdateArchiveImporter {
         if (::staging.isInitialized) return
         originHost = host
         staging = ArchiveStaging(File(context.noBackupFilesDir, "updates"))
-        watchForUi(context)
+        // An application has no application context yet while it is being attached.
+        start = UpdateStart.install(context as? Application ?: context.applicationContext as Application)
         // Secondary Android processes share the directory but never own the bridge or provider.
         if (Application.getProcessName() == context.packageName) {
             CoroutineScope(Dispatchers.IO).launch {
@@ -51,18 +49,13 @@ object UpdateArchiveImporter {
         com.facebook.react.modules.network.OkHttpClientProvider.getOkHttpClient()
     }
 
-    fun markUiStarted() {
-        sawUi = true
-    }
-
     /** A provider-spawned process has no activity. Leaving it cached makes the next open reuse the pre-import bundle. */
-    fun releaseHeadlessProcess() = scheduleHeadlessExit {
+    fun releaseHeadlessProcess() = scheduleHeadlessExit(start) {
         Process.killProcess(Process.myPid())
     }
 
-    internal fun scheduleHeadlessExit(exit: () -> Unit) {
-        if (sawUi) return
-        Handler(Looper.getMainLooper()).post { if (!sawUi) exit() }
+    internal fun scheduleHeadlessExit(start: UpdateStart, exit: () -> Unit) {
+        Handler(Looper.getMainLooper()).post { if (!start.sawWindow) exit() }
     }
 
     fun importRelease(context: Context, url: String, sha256: String, size: Long): String =
@@ -87,6 +80,7 @@ object UpdateArchiveImporter {
             when (val result = runBlocking { controller.fetchUpdate() }) {
                 is FetchUpdateResult.Success -> {
                     check(result.update.id == id) { "Expo accepted a different release" }
+                    start.imported(sha256)
                     "imported"
                 }
                 is FetchUpdateResult.Failure -> {
@@ -100,20 +94,27 @@ object UpdateArchiveImporter {
         }
     }
 
-    private fun watchForUi(context: Context) {
-        val app = context.applicationContext as? Application ?: return
-        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-                sawUi = true
-            }
-            override fun onActivityStarted(activity: Activity) {}
-            override fun onActivityResumed(activity: Activity) {}
-            override fun onActivityPaused(activity: Activity) {}
-            override fun onActivityStopped(activity: Activity) {}
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
-        })
-    }
+    /**
+     * A page of a native window from the newest update on the phone, even while that one waits for a restart:
+     * the window needs no JavaScript. Null without an update. pack-plus-update.ts writes the keys.
+     */
+    fun openPage(context: Context, path: String): InputStream? = runCatching {
+        UpdatesController.initialize(context.applicationContext)
+        val controller = UpdatesController.instance
+        // A shortcut to the page starts no React, so Expo may not have selected its update yet.
+        controller.launchAssetFile
+        val key = path.replace('/', '.') + "-"
+        val expo = controller.getConstantsForModule()
+        val waiting = expo.initialContext.downloadedManifest?.getJSONArray("assets")?.let { assets ->
+            (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("key").startsWith(key) }
+        }
+        if (waiting != null) {
+            File(controller.updatesDirectory, waiting.getString("key") + waiting.getString("fileExtension")).inputStream()
+        } else {
+            expo.localAssetFiles?.entries?.firstOrNull { it.key.key?.startsWith(key) == true }
+                ?.let { File(Uri.parse(it.value).path!!).inputStream() }
+        }
+    }.getOrNull()
 
     internal fun download(url: String): InputStream {
         val response = client.newCall(Request.Builder().url(url).build()).execute()

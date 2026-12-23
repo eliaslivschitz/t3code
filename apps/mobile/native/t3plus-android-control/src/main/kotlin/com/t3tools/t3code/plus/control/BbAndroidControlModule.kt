@@ -266,7 +266,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
-    fun drainUpdateMailboxNow(@Suppress("UNUSED_PARAMETER") foreground: Boolean, promise: Promise) {
+    fun drainUpdateMailboxNow(promise: Promise) {
         moduleScope.launch(Dispatchers.IO) {
             runCatching {
                 UpdateMailboxScheduler.enqueueImmediateDrain(reactContext.applicationContext)

@@ -11,6 +11,7 @@ import { AuthOrchestrationOperateScope, CAMERA_TAKE_TUS_ROUTE_PREFIX } from "@t3
 import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
@@ -84,7 +85,8 @@ export function uploadPendingTakes(): Promise<ReadonlyArray<CameraUploadOutcome>
     }
     return outcomes;
   });
-  queue = run.catch(() => undefined);
+  // Nothing sends the rest of a take that a restart cuts off until the camera opens again.
+  queue = run.catch(() => undefined).finally(beginForegroundHandoff());
   void queue.then(notifyCameraTakesChanged);
   return run;
 }

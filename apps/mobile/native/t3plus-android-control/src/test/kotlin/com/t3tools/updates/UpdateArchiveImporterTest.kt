@@ -81,6 +81,13 @@ class UpdateArchiveImporterTest {
             val expo = UpdatesController.instance
             assertEquals(UUID.fromString("11111111-1111-4111-8111-111111111111"), expo.getConstantsForModule().launchedUpdate?.id)
             assertTrue(expo.updatesDirectory!!.walk().any { it.isFile && it.readText() == "signed bundle" })
+
+            fun page() = UpdateArchiveImporter.openPage(app, "studio/index.html")?.reader()?.use { it.readText() }
+            assertEquals("The update still waits for a restart", "asset", page())
+            // The next process runs it.
+            UpdatesController::class.java.getDeclaredField("singletonInstance").apply { isAccessible = true }.set(null, null)
+            assertEquals("asset", page())
+            assertNull(UpdateArchiveImporter.openPage(app, "studio/icon.png"))
         } finally {
             server.shutdown()
         }
@@ -120,18 +127,17 @@ class UpdateArchiveImporterTest {
     }
 
     @Test fun headlessExitRunsAfterTheBinderReturnsAndSkipsAnOpenApp() {
-        UpdateArchiveImporter.sawUi = false
+        val start = UpdateStart({ null })
         var exited = false
-        UpdateArchiveImporter.scheduleHeadlessExit { exited = true }
+        UpdateArchiveImporter.scheduleHeadlessExit(start) { exited = true }
         assertFalse(exited)
         org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(exited)
         exited = false
-        UpdateArchiveImporter.markUiStarted()
-        UpdateArchiveImporter.scheduleHeadlessExit { exited = true }
+        start.onActivityCreated(android.app.Activity(), null)
+        UpdateArchiveImporter.scheduleHeadlessExit(start) { exited = true }
         org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertFalse(exited)
-        UpdateArchiveImporter.sawUi = false
     }
 
     @Test fun providerRejectsAnUnauthenticatedCallBeforeReadingTheOffer() {
@@ -159,12 +165,12 @@ class UpdateArchiveImporterTest {
         val extra = "asset".toByteArray()
         val name = "assets/${hex(bundle)}"
         val extraName = "assets/${hex(extra)}"
-        fun described(bytes: ByteArray, path: String, extension: String) = JSONObject()
-            .put("key", hex(bytes)).put("url", "https://$host/$path").put("fileExtension", extension)
+        fun described(bytes: ByteArray, path: String, extension: String, key: String = hex(bytes)) = JSONObject()
+            .put("key", key).put("url", "https://$host/$path").put("fileExtension", extension)
             .put("hash", Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes)))
         val manifest = JSONObject().put("id", UUID.randomUUID().toString()).put("createdAt", "2026-01-01T00:00:00.000Z")
             .put("runtimeVersion", runtime).put("launchAsset", described(bundle, name, ".bundle"))
-            .put("assets", JSONArray().put(described(extra, extraName, ".txt")))
+            .put("assets", JSONArray().put(described(extra, extraName, ".html", "studio.index.html-${hex(extra)}")))
             .put("extra", JSONObject().put("expoClient", JSONObject())).put("metadata", JSONObject()).toString().toByteArray()
         val signature = Signature.getInstance("SHA256withRSA").run { initSign(key); update(manifest); sign() }
         return ByteArrayOutputStream().apply {

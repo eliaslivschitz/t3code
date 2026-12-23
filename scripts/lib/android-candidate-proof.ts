@@ -5,8 +5,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcess } from "effect/process";
 import JSZip from "jszip";
+
+import { commandOutput } from "./command-output.ts";
 
 export type PersonalAndroidVariant = "plus" | "lite";
 
@@ -77,41 +79,32 @@ const resolveAndroidRuntime = Effect.fn("resolveAndroidRuntime")(function* (
   variant: PersonalAndroidVariant,
 ) {
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const mobileDir = path.join(repoRoot, "apps", "mobile");
-  const raw = yield* spawner
-    .string(
-      ChildProcess.make(
-        "node",
-        ["node_modules/expo-updates/bin/cli.js", "runtimeversion:resolve", "--platform", "android"],
-        {
-          cwd: mobileDir,
-          stdout: "pipe",
-          stderr: "pipe",
-          env: {
-            APP_VARIANT: variant,
-            NODE_ENV: "production",
-            CI: "true",
-          },
-          extendEnv: true,
+  const { runtimeVersion, fingerprintSources } = yield* commandOutput(
+    ChildProcess.make(
+      "node",
+      ["node_modules/expo-updates/bin/cli.js", "runtimeversion:resolve", "--platform", "android"],
+      {
+        cwd: mobileDir,
+        stdout: "pipe",
+        stderr: "inherit",
+        env: {
+          APP_VARIANT: variant,
+          NODE_ENV: "production",
+          CI: "true",
         },
-      ),
-    )
-    .pipe(
-      // Fingerprinting hashes the whole native tree; on a loaded Legion it took over 2 minutes.
-      Effect.timeout(Duration.minutes(10)),
-      Effect.mapError(
-        (error) =>
-          new CandidateMeasurementError({
-            message: `expo-updates runtimeversion:resolve failed for ${variant}: ${error instanceof Error ? error.message : String(error)}`,
-          }),
-      ),
-    );
-  const { runtimeVersion, fingerprintSources } = yield* decodeRuntimeResolve(raw).pipe(
+        extendEnv: true,
+      },
+    ),
+  ).pipe(
+    Effect.flatMap(decodeRuntimeResolve),
+    Effect.retry({ times: 1 }),
+    // Fingerprinting hashes the whole native tree; on a loaded Legion it took over 2 minutes.
+    Effect.timeout(Duration.minutes(10)),
     Effect.mapError(
       (error) =>
         new CandidateMeasurementError({
-          message: `Invalid runtimeversion:resolve JSON for ${variant}: ${error instanceof Error ? error.message : String(error)}`,
+          message: `expo-updates runtimeversion:resolve failed for ${variant}: ${error.message}`,
         }),
     ),
   );

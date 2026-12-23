@@ -22,12 +22,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { afterAll, beforeAll, expect, it, vi } from "@effect/vitest";
+import JSZip from "jszip";
 
 beforeAll(() => vi.stubEnv("T3_ANDROID_RELEASE_OBSERVATIONS", undefined));
 afterAll(() => vi.unstubAllEnvs());
 
 import {
   certificateFingerprint,
+  readApkRuntime,
   readVariantCertificateFingerprint,
 } from "./lib/android-candidate-proof.ts";
 import {
@@ -70,7 +72,7 @@ import {
   type RunningBuildHandle,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
-import { countRelevantCommitsSince } from "./lib/android-relevant-commits.ts";
+import { appChangesSince, countRelevantCommitsSince } from "./lib/android-relevant-commits.ts";
 import {
   allocateAndroidVersionCode,
   DEFAULT_VERSION_FLOORS,
@@ -206,6 +208,10 @@ it.effect("sends what differs from the newest release, not from the installed AP
     });
     expect(yield* planned(docsOnly)).toEqual(["ota", "ota"]);
     expect(yield* planned(undone)).toBe("none");
+    // Not knowing what changed is no reason to send nothing.
+    yield* write({ sourceSha: SHA_2 }, measured);
+    expect((yield* planned(undone).pipe(Effect.flip)).message).toContain("git diff");
+    yield* write({}, measured);
 
     const artifactPath = path.join(stateDir, "artifact");
     const release = Effect.fn("release")(function* (
@@ -249,12 +255,32 @@ it.effect("sends what differs from the newest release, not from the installed AP
     yield* write({ sourceSha: update }, measured);
     expect(yield* planned(update)).toEqual(["skip", "ota"]);
 
-    yield* write({}, {});
+    // Numbers that someone left in the file do not replace a measurement.
+    yield* write({}, measured);
     const elsewhere = yield* approvalFromGit(update, receipts, undefined, {
       repoRoot,
       measureCandidates: true,
     }).pipe(Effect.flip);
     expect(elsewhere.message).toContain("in its own checkout");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("takes the fingerprint of a finished APK from the APK", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const apk = path.join(yield* fs.makeTempDirectoryScoped(), "app.apk");
+    const pack = Effect.fn("pack")(function* (entry: string) {
+      const zip = new JSZip().file(entry, "abc\n");
+      yield* fs.writeFile(
+        apk,
+        yield* Effect.promise(() => zip.generateAsync({ type: "uint8array" })),
+      );
+    });
+    yield* pack("assets/fingerprint");
+    expect(yield* readApkRuntime(apk)).toBe("abc");
+    yield* pack("assets/other");
+    expect((yield* readApkRuntime(apk).pipe(Effect.flip)).message).toContain("no runtime");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -3815,7 +3841,10 @@ it("counts only APK-relevant commits in git history and returns undefined for no
     );
     expect(await countRelevantCommitsSince(repo, base, c1)).toBe(0);
 
-    const c2 = commit({ "apps/mobile/src/App.tsx": "v1\n" }, "mobile bundle");
+    const c2 = commit(
+      { "apps/mobile/src/App.tsx": "v1\n", "apps/mobile/src/features/home/List.tsx": "v1\n" },
+      "fix(mobile): shorter list",
+    );
     const c3 = commit({ "pnpm-lock.yaml": "lock\n" }, "unclassified counts as relevant");
     const c4 = commit(
       { "apps/mobile/src/App.tsx": null, "apps/web/src/App.tsx": "v1\n" },
@@ -3825,6 +3854,11 @@ it("counts only APK-relevant commits in git history and returns undefined for no
     expect(await countRelevantCommitsSince(repo, base, c3)).toBe(2);
     expect(await countRelevantCommitsSince(repo, base, c4)).toBe(3);
     expect(await countRelevantCommitsSince(repo, c4, base)).toBeUndefined();
+    expect(await appChangesSince(repo, base, c3, "lite")).toEqual([
+      { c: c3.slice(0, 9), s: "Unclassified counts as relevant", p: [] },
+      { c: c2.slice(0, 9), s: "Shorter list", p: ["threads"] },
+      { c: c1.slice(0, 9) },
+    ]);
   } finally {
     NodeFS.rmSync(repo, { recursive: true, force: true });
   }

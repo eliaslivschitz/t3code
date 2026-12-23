@@ -29,14 +29,6 @@ data class StagedPendingApk(
     val notificationsDisabled: Boolean,
 )
 
-data class PendingOtaUpdate(
-    val target: String,
-    val jobId: String,
-    val sha256: String,
-    val importedAtMs: Long,
-    val importedPid: Int,
-)
-
 data class PendingMailboxReceipt(
     val environmentId: String,
     val jobId: String,
@@ -61,8 +53,6 @@ internal data class MailboxStoreState(
     val stagedApks: Map<String, StagedPendingApk> = emptyMap(),
     val receiptIds: Map<String, String> = emptyMap(),
     val pendingReceipts: Map<String, PendingMailboxReceipt> = emptyMap(),
-    val notifiedLiteJobIds: Set<String> = emptySet(),
-    val pendingOtas: Map<String, PendingOtaUpdate> = emptyMap(),
 )
 
 object MailboxEnrollmentStore {
@@ -71,7 +61,6 @@ object MailboxEnrollmentStore {
     private const val TELEMETRY_FILE = "telemetry.json"
     private const val DOWNLOADS_DIR = "downloads"
     private const val MAX_RECEIPT_CACHE = 64
-    private const val MAX_NOTIFIED_LITE_JOBS = 32
 
     private val lock = Any()
     private val telemetryLock = Any()
@@ -192,7 +181,6 @@ object MailboxEnrollmentStore {
                     enrollments = emptyMap(),
                     receiptIds = emptyMap(),
                     pendingReceipts = emptyMap(),
-                    notifiedLiteJobIds = emptySet(),
                 ),
             )
             existing
@@ -252,23 +240,6 @@ object MailboxEnrollmentStore {
         }
     }
 
-    fun hasNotifiedLiteJob(context: Context, jobId: String): Boolean =
-        synchronized(lock) { jobId in loadLocked(context).notifiedLiteJobIds }
-
-    fun markNotifiedLiteJob(context: Context, jobId: String) {
-        synchronized(lock) {
-            val current = loadLocked(context)
-            if (jobId in current.notifiedLiteJobIds) return
-            val next = LinkedHashSet(current.notifiedLiteJobIds)
-            next.add(jobId)
-            while (next.size > MAX_NOTIFIED_LITE_JOBS) {
-                val oldest = next.firstOrNull() ?: break
-                next.remove(oldest)
-            }
-            saveLocked(context, current.copy(notifiedLiteJobIds = next))
-        }
-    }
-
     fun saveStagedApk(context: Context, staged: StagedPendingApk) {
         synchronized(lock) {
             val current = loadLocked(context)
@@ -294,24 +265,6 @@ object MailboxEnrollmentStore {
 
     fun getStagedApk(context: Context, target: String): StagedPendingApk? =
         synchronized(lock) { loadLocked(context).stagedApks[target] }
-
-    fun savePendingOta(context: Context, ota: PendingOtaUpdate) {
-        synchronized(lock) {
-            val current = loadLocked(context)
-            saveLocked(context, current.copy(pendingOtas = current.pendingOtas + (ota.target to ota)))
-        }
-    }
-
-    fun clearPendingOta(context: Context, target: String) {
-        synchronized(lock) {
-            val current = loadLocked(context)
-            if (target !in current.pendingOtas) return
-            saveLocked(context, current.copy(pendingOtas = current.pendingOtas - target))
-        }
-    }
-
-    fun listPendingOtas(context: Context): List<PendingOtaUpdate> =
-        synchronized(lock) { loadLocked(context).pendingOtas.values.toList() }
 
     fun updateTelemetry(context: Context, transform: (MailboxTelemetry) -> MailboxTelemetry) {
         synchronized(telemetryLock) {
@@ -408,34 +361,12 @@ object MailboxEnrollmentStore {
                     detailJson = if (obj.has("detailJson") && !obj.isNull("detailJson")) obj.optString("detailJson") else null,
                 )
             }
-            val notifiedLiteJobIds = LinkedHashSet<String>()
-            val liteArr = root.optJSONArray("notifiedLiteJobIds") ?: JSONArray()
-            for (i in 0 until liteArr.length()) {
-                val id = liteArr.optString(i)
-                if (id.isNotEmpty()) notifiedLiteJobIds.add(id)
-            }
-            val pendingOtas = LinkedHashMap<String, PendingOtaUpdate>()
-            val otaArr = root.optJSONArray("pendingOtas") ?: JSONArray()
-            for (i in 0 until otaArr.length()) {
-                val obj = otaArr.optJSONObject(i) ?: continue
-                val target = obj.optString("target")
-                if (target.isEmpty()) continue
-                pendingOtas[target] = PendingOtaUpdate(
-                    target = target,
-                    jobId = obj.optString("jobId"),
-                    sha256 = obj.optString("sha256"),
-                    importedAtMs = obj.optLong("importedAtMs", 0L),
-                    importedPid = obj.optInt("importedPid", 0),
-                )
-            }
             MailboxStoreState(
                 enabled = enabled,
                 enrollments = enrollments,
                 stagedApks = stagedApks,
                 receiptIds = receiptIds,
                 pendingReceipts = pendingReceipts,
-                notifiedLiteJobIds = notifiedLiteJobIds,
-                pendingOtas = pendingOtas,
             )
         }.getOrElse { MailboxStoreState() }
     }
@@ -487,29 +418,12 @@ object MailboxEnrollmentStore {
                     .put("detailJson", entry.detailJson ?: JSONObject.NULL),
             )
         }
-        val liteArr = JSONArray()
-        for (jobId in state.notifiedLiteJobIds) {
-            liteArr.put(jobId)
-        }
-        val otaArr = JSONArray()
-        for (entry in state.pendingOtas.values) {
-            otaArr.put(
-                JSONObject()
-                    .put("target", entry.target)
-                    .put("jobId", entry.jobId)
-                    .put("sha256", entry.sha256)
-                    .put("importedAtMs", entry.importedAtMs)
-                    .put("importedPid", entry.importedPid),
-            )
-        }
         val root = JSONObject()
             .put("enabled", state.enabled)
             .put("enrollments", enrollmentsArr)
             .put("stagedApks", stagedArr)
             .put("receiptIds", receiptsObj)
             .put("pendingReceipts", pendingArr)
-            .put("notifiedLiteJobIds", liteArr)
-            .put("pendingOtas", otaArr)
         writeAtomic(file, root.toString())
     }
 

@@ -10,6 +10,7 @@ import {
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { autoDownload } from "./cameraToggles";
@@ -113,7 +114,7 @@ export const downloadFinishedEdits = coalescedRun(async () => {
         cameraTakeEnvironment.deliverEdit,
         { environmentId, input: { takeId: next.takeId, clientId } },
         { reportFailure: false, reportDefect: false },
-      );
+      ).finally(beginForegroundHandoff());
       const m = await getMessages();
       if (delivered._tag === "Failure") {
         if (next.tries < MAX_TRIES) continue;

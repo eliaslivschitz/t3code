@@ -12,20 +12,40 @@ if (!majorVersion) {
   throw new Error("fingerprint.config.js could not read the app version from app.config.ts");
 }
 
+const variant = process.env.APP_VARIANT ?? "";
+const isPersonal = variant === "plus" || variant === "lite";
+
 module.exports = {
   nativeModuleSourceType: "files",
-  // Gradle writes machine-specific compiler caches beside the Expo plugin source in pnpm's store.
-  ...(["plus", "lite"].includes(process.env.APP_VARIANT ?? "")
+  // docs/operations/update-route.md: what is measured here decides between an APK and an update.
+  ...(isPersonal
     ? {
-        ignorePaths: [".gradle", ".kotlin", "build"].map(
-          (dir) =>
-            `../../node_modules/.pnpm/*/node_modules/expo-updates/expo-updates-gradle-plugin/${dir}/**/*`,
-        ),
+        ignorePaths: [
+          // Gradle writes machine-specific compiler caches beside the Expo plugin source in pnpm's store.
+          ...[".gradle", ".kotlin", "build"].map(
+            (dir) =>
+              `../../node_modules/.pnpm/*/node_modules/expo-updates/expo-updates-gradle-plugin/${dir}/**/*`,
+          ),
+          "native/t3plus-android-control/src/test/**/*",
+          // plugins/withLiteWithoutCamera.cjs keeps these modules out of the Lite APK.
+          ...(variant === "lite" ? ["modules/t3-camera/**/*", "modules/t3-image-gen/**/*"] : []),
+        ],
+        // Expo's defaults, which this list replaces, and two files that no APK is built from.
+        sourceSkips: [
+          "PackageJsonAndroidAndIosScriptsIfNotContainRun",
+          "ExpoConfigVersions",
+          "ExpoConfigRuntimeVersionIfString",
+          "EasJson",
+          "Easignore",
+          "AutolinkingConfigPaths",
+          "PackageJsonScriptsAll",
+          "GitIgnore",
+        ],
       }
     : {}),
   extraSources: [
     { type: "contents", id: "appMajorVersion", contents: majorVersion },
-    ...(process.env.APP_VARIANT === "plus"
+    ...(variant === "plus"
       ? [
           { type: "dir", filePath: "native/t3plus-android-control/src", reasons: ["plusBridge"] },
           {
@@ -43,24 +63,41 @@ module.exports = {
             filePath: "native/t3plus-android-control/consumer-rules.pro",
             reasons: ["plusBridge"],
           },
+        ]
+      : []),
+    ...(isPersonal
+      ? [
+          { type: "dir", filePath: "native/update-archive", reasons: ["signedUpdates"] },
+          { type: "dir", filePath: "../../native/libghostty-vt/include", reasons: ["terminal"] },
+          // Expo follows the paths of some pictures in app.config.ts, but not of these.
+          ...[
+            `assets/android-icon-mono-${variant}.png`,
+            `assets/android-notification-icon-${variant}.png`,
+            `assets/android-splash-icon-${variant}.png`,
+            "clerk-theme.json",
+            "generated-uniwind-default-theme-variables.json",
+          ].map((filePath) => ({ type: "file", filePath, reasons: ["appResources"] })),
+        ]
+      : []),
+    ...(variant === "lite"
+      ? [
+          { type: "dir", filePath: "native/lite-update", reasons: ["liteUpdateProvider"] },
           {
             type: "file",
-            filePath: "../../packages/shared/assets/sound-studio.html",
-            reasons: ["plusBridge"],
+            filePath: "assets/android-icon-background-lite.png",
+            reasons: ["appResources"],
           },
         ]
       : []),
-    ...(["plus", "lite"].includes(process.env.APP_VARIANT ?? "")
-      ? [{ type: "dir", filePath: "native/update-archive", reasons: ["signedUpdates"] }]
-      : []),
-    ...(process.env.APP_VARIANT === "lite"
-      ? [{ type: "dir", filePath: "native/lite-update", reasons: ["liteUpdateProvider"] }]
-      : []),
-    // Expo skips symlinks when hashing local modules.
-    {
-      type: "file",
-      filePath: "../../native/apple-speech/AppleSpeechEngine.swift",
-      reasons: ["appleSpeech"],
-    },
+    // Expo skips symlinks when hashing local modules. The personal apps run on Android only.
+    ...(isPersonal
+      ? []
+      : [
+          {
+            type: "file",
+            filePath: "../../native/apple-speech/AppleSpeechEngine.swift",
+            reasons: ["appleSpeech"],
+          },
+        ]),
   ],
 };

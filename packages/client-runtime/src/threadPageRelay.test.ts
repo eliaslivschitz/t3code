@@ -9,7 +9,11 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AtomCommandResult } from "./state/runtime.ts";
-import { openThreadPageRelay, type ThreadPageRelayOptions } from "./threadPageRelay.ts";
+import {
+  holdsThreadPageAnswers,
+  openThreadPageRelay,
+  type ThreadPageRelayOptions,
+} from "./threadPageRelay.ts";
 
 type Reply = AtomCommandResult<ThreadPageState, unknown>;
 
@@ -130,6 +134,7 @@ describe("openThreadPageRelay", () => {
     void closed.request(interact("e2", "Wait"));
     await longAway.promise;
     closed.leave();
+    expect(holdsThreadPageAnswers()).toBe(true);
 
     const reopened = setup(options);
     expect(reopened.shown()).toMatchObject({
@@ -141,6 +146,7 @@ describe("openThreadPageRelay", () => {
     await reopened.request({ type: "flush" });
     expect(taken).toEqual(["Ship", "Wait"]);
     expect(reopened.shown()).toMatchObject({ revision: "sent", unsent: [], inFlight: [] });
+    expect(holdsThreadPageAnswers()).toBe(false);
   });
 
   it("takes a choice back before a send that has not got through", async () => {
@@ -166,6 +172,8 @@ describe("openThreadPageRelay", () => {
     online = false;
     void relay.request({ type: "flush" });
     await stalled.promise;
+    // The server has the choice; only its message to the agent waits.
+    expect(holdsThreadPageAnswers()).toBe(false);
     online = true;
     await relay.request({
       type: "interact",

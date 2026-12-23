@@ -1485,8 +1485,8 @@ export function stageTimeoutMs(stage: string): number {
   // The Legion also runs renders and voice jobs; a contended Plus build needs well over 45 minutes.
   if (stage.startsWith("build-apk")) return 90 * 60 * 1000;
   if (stage.startsWith("pack-ota")) return 45 * 60 * 1000;
-  // It measures both apps. Each gets ten minutes and a second try.
-  if (stage === "planner") return 45 * 60 * 1000;
+  // It measures both apps, and each gets ten minutes.
+  if (stage === "planner") return 30 * 60 * 1000;
   if (stage === "install") return 15 * 60 * 1000;
   return 5 * 60 * 1000;
 }
@@ -2144,35 +2144,46 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         const appConfigSource = (yield* fs.exists(appConfigPath))
           ? yield* fs.readFileString(appConfigPath)
           : "";
-        // What changed since the installed build, for the phone notification. Never blocks a release.
-        const changeSummary = Effect.fn("changeSummary")(
-          function* (job: ReleasePlanJob) {
+        const installedCommit = Effect.fn("installedCommit")(
+          function* (variant: ReleasePlanJob["variant"]) {
             const receipts = yield* fs
               .readFileString(receiptsPath)
               .pipe(Effect.flatMap(decodeInstalledReceipts));
-            const from = receipts[job.variant]?.sourceSha;
-            if (typeof from !== "string" || from === job.sourceSha) return undefined;
+            const commit = receipts[variant]?.sourceSha;
+            return typeof commit === "string" ? commit : undefined;
+          },
+          Effect.orElseSucceed(() => undefined),
+        );
+        // What the app gets since the installed build, for its notification. Never blocks a release.
+        const changeSummary = Effect.fn("changeSummary")(
+          function* (job: ReleasePlanJob, since: string) {
             const subjects = (yield* runCommandCapture(
               `summary:${job.variant}`,
-              "git",
-              ["log", "--no-merges", "--format=%s", `${from}..${job.sourceSha}`],
+              "node",
+              [
+                path.join(worktreeDir, "scripts", "lib", "android-relevant-commits.ts"),
+                worktreeDir,
+                since,
+                job.sourceSha,
+                job.variant,
+              ],
               { cwd: worktreeDir, logPath: stageLog(`summary-${job.variant}`) },
             ))
               .split(/\r?\n/)
-              .map((line) => line.trim())
               .filter((line) => line.length > 0);
             if (subjects.length === 0) return undefined;
             const shown = subjects.slice(0, 3).map((line) => line.slice(0, 80));
             const more = subjects.length - shown.length;
             return `${shown.join("; ")}${more > 0 ? ` (+${more} more)` : ""}`;
           },
-          Effect.catch(() => Effect.undefined),
+          Effect.orElseSucceed(() => undefined),
         );
         const buildReleaseJob = Effect.fn("buildReleaseJob")(function* (
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
           const reason = job.detail ?? job.reason ?? undefined;
-          const summary = yield* changeSummary(job);
+          const since = yield* installedCommit(job.variant);
+          const summary = since ? yield* changeSummary(job, since) : undefined;
           const why = {
             ...(reason ? { reason } : {}),
             ...(summary ? { summary } : {}),
@@ -2187,6 +2198,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 path.join(worktreeDir, "scripts", "pack-plus-update.ts"),
                 "--variant",
                 job.variant,
+                ...(since ? ["--since", since] : []),
                 "--key",
                 keyPath,
                 "--output",

@@ -14,11 +14,21 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import JSZip from "jszip";
 
 import { certificateFingerprint } from "./lib/android-candidate-proof.ts";
+import { appChangesSince } from "./lib/android-relevant-commits.ts";
+import { commandOutput } from "./lib/command-output.ts";
+import type { AndroidVariant } from "./lib/update-route.ts";
 
 class ReleaseError extends Schema.TaggedError<ReleaseError>()("ReleaseError", {
   message: Schema.String,
 }) {}
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// Pages that open in a native window, also when React has not started. They travel beside the
+// bundle, and UpdateArchiveImporter.openPage finds them by the start of their key.
+const NATIVE_PAGES: Readonly<Record<AndroidVariant, ReadonlyArray<readonly [string, string]>>> = {
+  plus: [["sound-studio/index.html", "packages/shared/assets/sound-studio.html"]],
+  lite: [],
+};
 
 const ExportMetadata = Schema.fromJsonString(
   Schema.Struct({
@@ -37,30 +47,26 @@ const decodeRuntime = Schema.decodeEffect(Runtime);
 const decodePublicConfig = Schema.decodeEffect(PublicConfig);
 
 export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
-  variant?: "plus" | "lite";
-  plugin?: string;
-  documentOnly?: boolean;
+  variant: AndroidVariant;
+  since?: string;
   key: string;
   output: string;
   json?: boolean;
 }) {
-  if (options.plugin && !/^[a-z][a-z0-9-]*$/.test(options.plugin))
-    return yield* new ReleaseError({ message: "Invalid plugin ID" });
-  if (options.documentOnly && options.plugin !== "whatsapp")
-    return yield* new ReleaseError({ message: "Document-only updates require --plugin whatsapp" });
   if (!options.output.endsWith(".t3update"))
     return yield* new ReleaseError({ message: "Output must end in .t3update" });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const mobile = yield* path.fromFileUrl(new URL("../apps/mobile/", import.meta.url));
+  const root = path.resolve(mobile, "../..");
   const dist = yield* fs.makeTempDirectoryScoped();
   const cli = (args: string[], stdout: "pipe" | "inherit" = "pipe") =>
     ChildProcess.make("node", args, {
       cwd: mobile,
       stdout,
       stderr: "inherit",
-      env: { APP_VARIANT: options.variant ?? "plus", NODE_ENV: "production", CI: "true" },
+      env: { APP_VARIANT: options.variant, NODE_ENV: "production", CI: "true" },
       extendEnv: true,
     });
   const expo = "node_modules/expo/bin/cli";
@@ -74,7 +80,7 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
   const metadataText = yield* fs.readFileString(path.join(dist, "metadata.json"));
   const metadata = yield* decodeExportMetadata(metadataText);
   const { runtimeVersion } = yield* decodeRuntime(
-    yield* spawner.string(
+    yield* commandOutput(
       cli([
         "node_modules/expo-updates/bin/cli.js",
         "runtimeversion:resolve",
@@ -84,54 +90,51 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     ),
   );
   const expoClient = yield* decodePublicConfig(
-    yield* spawner.string(cli([expo, "config", "--type", "public", "--json"])),
+    yield* commandOutput(cli([expo, "config", "--type", "public", "--json"])),
   );
   const archive = new JSZip();
   const asset = Effect.fn("packPlusUpdate.asset")(function* (
     file: string,
     ext: string,
-    launch = false,
+    // The phone keeps an asset under its key and never loads the same key twice.
+    keyOf: (hash: string) => string = () => path.basename(file),
   ) {
-    const bytes = yield* fs.readFile(path.join(dist, file));
+    const bytes = yield* fs.readFile(path.resolve(dist, file));
     const hash = NodeCrypto.createHash("sha256").update(bytes).digest();
     const name = `assets/${hash.toString("hex")}`;
     archive.file(name, bytes);
     return {
-      key: launch ? hash.toString("hex") : path.basename(file),
+      key: keyOf(hash.toString("hex")),
       hash: hash.toString("base64url"),
       fileExtension: `.${ext}`,
       contentType: "application/octet-stream",
-      url: `https://updates.t3${options.variant ?? "plus"}.invalid/${name}`,
+      url: `https://updates.t3${options.variant}.invalid/${name}`,
     };
   });
   const android = metadata.fileMetadata.android;
   const assets = yield* Effect.forEach(android.assets, (item) => asset(item.path, item.ext));
-  let t3Document: { key: string; sha256: string } | undefined;
-  if (options.documentOnly) {
-    const html = yield* fs.readFile(
-      path.resolve(mobile, "../../packages/shared/assets/openwa-personal.html"),
-    );
-    const hash = NodeCrypto.createHash("sha256").update(html).digest();
-    const document = assets.find(
-      (item) => item.fileExtension === ".html" && item.hash === hash.toString("base64url"),
-    );
-    if (!document)
-      return yield* new ReleaseError({ message: "Export is missing the WhatsApp document" });
-    t3Document = { key: document.key, sha256: hash.toString("hex") };
-  }
+  const pages = yield* Effect.forEach(NATIVE_PAGES[options.variant], ([page, file]) =>
+    asset(path.join(root, file), "html", (hash) => `${page.replaceAll("/", ".")}-${hash}`),
+  );
+  const { since } = options;
+  // Without the list the phone only says that there is an update, so it never blocks one.
+  const t3Changes = since
+    ? yield* Effect.promise(() =>
+        appChangesSince(root, since, "HEAD", options.variant).catch(() => undefined),
+      )
+    : undefined;
   const updateId = NodeCrypto.randomUUID();
   const manifest = Buffer.from(
     yield* encodeJson({
       id: updateId,
       createdAt: DateTime.formatIso(yield* DateTime.now),
       runtimeVersion,
-      launchAsset: yield* asset(android.bundle, "bundle", true),
-      assets,
+      launchAsset: yield* asset(android.bundle, "bundle", (hash) => hash),
+      assets: [...assets, ...pages],
       metadata: {},
       extra: {
         expoClient,
-        ...(options.plugin ? { t3Plugin: options.plugin } : {}),
-        ...(t3Document ? { t3Document } : {}),
+        ...(t3Changes ? { t3Changes } : {}),
       },
     }),
   );
@@ -155,7 +158,7 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
   yield* fs.writeFile(options.output, bytes);
   const result = {
     output: path.resolve(options.output),
-    variant: options.variant ?? "plus",
+    variant: options.variant,
     runtimeVersion,
     updateId,
     sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
@@ -164,7 +167,7 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     // Expo names the bundle and every asset after a hash of its source, so equal metadata is an
     // equal app. The compiled bundle itself holds a random temporary path.
     contentHash: NodeCrypto.createHash("sha256")
-      .update(`${runtimeVersion}\n${metadataText}`)
+      .update([runtimeVersion, metadataText, ...pages.map((page) => page.key)].join("\n"))
       .digest("hex"),
   };
   if (options.json) {
@@ -179,8 +182,10 @@ const command = Command.make(
   "pack-plus-update",
   {
     variant: Flag.Literals("variant", ["plus", "lite"]).pipe(Flag.withDefault("plus")),
-    plugin: Flag.String("plugin").pipe(Flag.withDefault("")),
-    documentOnly: Flag.Boolean("document-only").pipe(Flag.withDefault(false)),
+    since: Flag.String("since").pipe(
+      Flag.withDescription("The commit of the installed APK. The update lists what came after it."),
+      Flag.withDefault(""),
+    ),
     key: Flag.String("key"),
     output: Flag.String("output"),
     json: Flag.Boolean("json").pipe(Flag.withDefault(false)),

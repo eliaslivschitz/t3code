@@ -1,4 +1,6 @@
 import { useFocusEffect } from "@react-navigation/native";
+import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import { useGT } from "gt-react-native";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { Alert, AppState, Linking, View } from "react-native";
@@ -42,6 +44,8 @@ import {
   type AndroidMailboxStatusSummary,
 } from "../../lib/native/android-control";
 import { useEnvironments } from "../../state/environments";
+import { updateChanges } from "../updates/private-update-rules";
+import { startUpdateNow } from "../updates/private-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -90,6 +94,10 @@ export function SettingsAndroidRouteScreen() {
   const threadSyncAvailable = isThreadSyncControlAvailable();
   const [threadSync, setThreadSync] = useState(readThreadSync);
   const [threadSyncStarting, setThreadSyncStarting] = useState(false);
+  const { downloadedUpdate, isRestarting, isUpdatePending } = Updates.useUpdates();
+  const waitingChanges = updateChanges(downloadedUpdate?.manifest, Constants.expoConfig?.version)
+    .map((change) => change.subject)
+    .join(" · ");
 
   const refresh = useCallback(async () => {
     if (!available) return;
@@ -357,28 +365,27 @@ export function SettingsAndroidRouteScreen() {
                 }}
               />
             ))}
-            {(mailboxStatus?.pendingOtas ?? []).map((ota) => (
-              <View key={`${ota.target}:${ota.jobId}`} className="bg-grouped-card">
-                <ListRowLayout
-                  icon="info.circle"
-                  label={
-                    ota.target === "lite" ? gt`T3 Lite update ready` : gt`T3Code+ update ready`
-                  }
-                  description={
-                    ota.target === "lite"
-                      ? gt`Downloaded and verified. Applies the next time T3 Lite opens.`
-                      : gt`Downloaded and verified. Close and reopen T3Code+ to apply.`
-                  }
-                />
-              </View>
-            ))}
-            {mailboxStatus?.lastSync?.lastOutcome === "lite_ota_waiting_for_foreground" ? (
-              <View className="bg-grouped-card">
-                <ListRowLayout
-                  icon="info.circle"
-                  label={gt`Open T3Code+ to finish the Lite update`}
-                />
-              </View>
+            {isUpdatePending ? (
+              <ListActionRow
+                icon="arrow.down.circle"
+                label={gt`T3Code+ update ready`}
+                description={waitingChanges || gt`Reload to apply the update.`}
+                detail={gt({
+                  context: "button, reloads the app to apply a downloaded update",
+                })`Reload`}
+                loading={busyKey === "update:start" || isRestarting}
+                onPress={() => {
+                  void runAction("update:start", async () => {
+                    let failure: string | null = null;
+                    await startUpdateNow({
+                      onFailure: (message) => {
+                        failure = message;
+                      },
+                    });
+                    return failure;
+                  });
+                }}
+              />
             ) : null}
             <SettingsSwitchRow
               icon="arrow.down.circle"
@@ -403,7 +410,7 @@ export function SettingsAndroidRouteScreen() {
               loading={busyKey === "mailbox:drain"}
               onPress={() => {
                 void runAction("mailbox:drain", async () =>
-                  (await drainAndroidUpdateMailboxNow(true)) ? null : incomplete(),
+                  (await drainAndroidUpdateMailboxNow()) ? null : incomplete(),
                 );
               }}
             />

@@ -48,6 +48,8 @@ vi.mock("./voiceDestination", async () => {
 });
 
 import { setAudioModeAsync } from "expo-audio";
+import { isAudioSessionHeld } from "../../lib/audioSession";
+import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
 import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
@@ -110,6 +112,46 @@ it("uses the loaded microphone order when recording starts", async () => {
     expect(setInput).toHaveBeenCalledWith("iphone");
   } finally {
     await session.controller.stop();
+    session.controller.cancel();
+    registry.dispose();
+  }
+});
+
+it("holds back a restart until what was said is in its draft", async () => {
+  const registry = AtomRegistry.make();
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ microphones: [] }>>,
+    AsyncResult.success({ microphones: [] }),
+  );
+  const transcribing = Promise.withResolvers<void>();
+  const transcript = Promise.withResolvers<string>();
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({
+      locale: "en-US",
+      transcribe: () => {
+        transcribing.resolve();
+        return transcript.promise;
+      },
+    }),
+  });
+  setupLocalRecorder();
+  const commitDraft = vi.fn(() => expect(isForegroundHandoffActive()).toBe(true));
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    await session.start(
+      createVoiceInputTarget("draft", () => "", commitDraft, { start: 0, end: 0 }),
+    );
+    const stopped = session.controller.stop();
+    await transcribing.promise;
+    // The microphone is free again, so nothing else tells that the words are still on their way.
+    expect(isAudioSessionHeld()).toBe(false);
+    expect(isForegroundHandoffActive()).toBe(true);
+    transcript.resolve("spoken words");
+    await stopped;
+    expect(commitDraft).toHaveBeenCalledOnce();
+    expect(isForegroundHandoffActive()).toBe(false);
+  } finally {
+    transcript.resolve("");
     session.controller.cancel();
     registry.dispose();
   }

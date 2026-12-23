@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { APP_VERSION } from "../../branding";
+import { APP_BUILD } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -37,10 +37,10 @@ export function AboutVersionTitle() {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_VERSION }}`}
-              onClick={() => copyToClipboard(APP_VERSION, undefined)}
+              aria-label={gt`Copy version ${{ version: APP_BUILD }}`}
+              onClick={() => copyToClipboard(APP_BUILD, undefined)}
             >
-              {APP_VERSION}
+              {APP_BUILD}
             </InlineButton>
           }
           label={

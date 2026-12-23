@@ -1,8 +1,9 @@
 import { requireNativeView } from "expo";
-import { useState, type Ref } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { processColor, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { flattenThemeColor } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SecretRevealButton } from "./SecretRevealButton";
@@ -52,6 +53,9 @@ export function SecretTextInput({
   const theme = useUniwindTheme();
   const surface = theme[plain ? "--color-grouped-card" : "--color-input"];
   const [revealed, setRevealed] = useState(false);
+  const typed = props.value !== "";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a restart into an update would empty this field, and it asks for holds outside React
+  useEffect(() => (typed ? beginForegroundHandoff() : undefined), [typed]);
   return (
     <View
       className={cn(

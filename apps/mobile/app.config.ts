@@ -1,6 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
+import { withBuildCommit } from "../../scripts/lib/build-commit.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 type AppVariant = "development" | "preview" | "production" | "plus" | "lite";
@@ -622,5 +623,9 @@ const config: ExpoConfig = {
     reactCompiler: true,
   },
 };
+
+if ((isPlusVariant || isLiteVariant) && config.version) {
+  config.version = withBuildCommit(config.version);
+}
 
 export default config;

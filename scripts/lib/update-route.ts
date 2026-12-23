@@ -38,7 +38,7 @@ const PHONE_RULES: ReadonlyArray<readonly [files: RegExp, part: PhonePart | Vari
   // Metro reads neither the workspace's Vite settings nor the skills.
   [/^(vite\.config\.ts$|skills\/)/, "none"],
   [/^apps\/mobile\/(.+\/)?(ios\/|[^/]+\.(xcframework\/|podspec$))/, "none"],
-  [/^apps\/mobile\/modules\/[^/]+\/tests\//, "none"],
+  [/^apps\/mobile\/(modules\/[^/]+\/tests|native\/[^/]+\/src\/test)\//, "none"],
   // The halves of shared packages that only a server imports.
   [/^packages\/(provider|source-control)-[^/]+\/src\/server\//, "none"],
   [/^packages\/(effect-acp|provider-acp|provider-testing|source-control-testing)\//, "none"],
@@ -49,6 +49,7 @@ const PHONE_RULES: ReadonlyArray<readonly [files: RegExp, part: PhonePart | Vari
   [/^apps\/mobile\/assets\/android-.+-plus\.png$/, { plus: "native", lite: "none" }],
   [/^apps\/mobile\/assets\/android-.+-lite\.png$/, { plus: "none", lite: "native" }],
   [/^apps\/mobile\/assets\/android-/, "none"],
+  [/^apps\/mobile\/generated-uniwind-default-theme-variables\.json$/, "native"],
   [/^scripts\/lib\/(brand-assets|public-config)\.ts$/, "native"],
   // Kotlin, Java, C++ and what is packed into the APK beside them.
   [/^apps\/mobile\/native\/t3plus-android-control\//, { plus: "native", lite: "none" }],
@@ -64,18 +65,33 @@ const PHONE_RULES: ReadonlyArray<readonly [files: RegExp, part: PhonePart | Vari
     "native",
   ],
   [/^native\/libghostty-vt\/include\//, "native"],
-  [/^packages\/shared\/assets\/sound-studio\.html$/, { plus: "native", lite: "none" }],
+  // The app's own studio screen has this page in the bundle, and pack-plus-update.ts adds it beside
+  // the bundle for the native window. T3 Lite has no studio.
+  [/^packages\/shared\/assets\/sound-studio\.html$/, { plus: "bundle", lite: "none" }],
   // metro.config.js writes parts of the bundle with these.
   [/^apps\/mobile\/scripts\/generate-device-stream\.mts$/, "bundle"],
-  [/^scripts\/lib\/third-party-licenses\.ts$/, "bundle"],
+  [/^scripts\/lib\/(build-commit|third-party-licenses)\.ts$/, "bundle"],
   [/^apps\/server\/src\/device\/deviceToolVersions\.json$/, "bundle"],
   [/^apps\/mobile\/(scripts\/|vite\.config\.ts$|eas\.json$|[^/]+\.(md|yml)$)/, "none"],
   [/^(scripts|native)\//, "none"],
 ];
 
+// The page of the phone app that shows a file. A feature folder that is not here names its own page.
+const PHONE_PAGES: ReadonlyArray<readonly [files: RegExp, page: string]> = [
+  [
+    /^apps\/mobile\/src\/features\/(diffs|home|hooks|image-gen|prompt-links|read-aloud|sharing|top-git|voice-input)\//,
+    "threads",
+  ],
+  [/^apps\/mobile\/src\/features\/(archive|cloud|connection|diagnostics)\//, "settings"],
+  [/^packages\/thread-graph-dom\//, "threads"],
+  [/^packages\/project-dashboard-dom\//, "projects"],
+  [/^packages\/shared\/assets\/openwa-personal\.html$/, "whatsapp"],
+  [/^packages\/(client-runtime\/src\/studio\/|shared\/assets\/sound-studio\.html$)/, "studio"],
+];
+
 /** Native by rule, but the fingerprint covers what these files produce and not the files. */
 export const MEASURED_BY_RESULT =
-  /^(packages\/sound-studio|scripts)\/|^apps\/mobile\/(app\.config\.ts$|fingerprint\.config\.js$|plugins\/|modules\/[^/]+\/expo-module\.config\.json$)/;
+  /^scripts\/|^apps\/mobile\/(app\.config\.ts$|fingerprint\.config\.js$|plugins\/|modules\/[^/]+\/expo-module\.config\.json$)/;
 
 const packages = readWorkspace();
 const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
@@ -93,9 +109,13 @@ const phonePackages = withDependencies("@t3tools/mobile");
 const serverPackages = withDependencies("t3", "@t3tools/web");
 const desktopPackages = withDependencies("@t3tools/desktop", "t3", "@t3tools/web");
 
+/** The committed page that a page's source is built into, or the file itself. */
+const travelsAs = (source: string) =>
+  PAGE_SOURCES.find(([files]) => files.test(source))?.[1] ?? source;
+
 export function updateRoute(file: string): UpdateRoute {
   const source = file.replaceAll("\\", "/");
-  const path = PAGE_SOURCES.find(([files]) => files.test(source))?.[1] ?? source;
+  const path = travelsAs(source);
   if (REACHES_NOTHING.test(source) && path === source) {
     return { plus: "none", lite: "none", server: false, desktop: false };
   }
@@ -118,6 +138,15 @@ export function updateRoute(file: string): UpdateRoute {
 export function reachesPhone(file: string): boolean {
   const { plus, lite } = updateRoute(file);
   return plus !== "none" || lite !== "none";
+}
+
+/** Named as the app's paths and tabs name it. Undefined for code that no single page owns. */
+export function phonePage(file: string): string | undefined {
+  const path = travelsAs(file);
+  return (
+    PHONE_PAGES.find(([files]) => files.test(path))?.[1] ??
+    /^apps\/mobile\/src\/features\/([^/]+)\//.exec(path)?.[1]
+  );
 }
 
 const appsWith = ({ plus, lite }: UpdateRoute, part: PhonePart) =>

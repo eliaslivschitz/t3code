@@ -130,7 +130,7 @@ it("lets the measured runtime decide, whatever kind of file changed", () => {
 
 it("builds an APK for a native file that the fingerprint leaves out", () => {
   const header = "native/libghostty-vt/include/ghostty/vt.h";
-  const paths = [header, "apps/mobile/app.config.ts", "packages/sound-studio/src/main.ts"];
+  const paths = [header, "apps/mobile/app.config.ts"];
   expect(
     jobsFor({
       plus: { paths, receipt: receipt.plus, candidate: measured("plus") },
@@ -259,7 +259,8 @@ it.each([
   ["apps/mobile/modules/t3-camera/android/src/main/Camera.kt", "native", "none"],
   ["apps/mobile/modules/t3-camera/expo-module.config.json", "native", "none"],
   ["apps/mobile/native/t3plus-android-control/src/main/Main.kt", "native", "none"],
-  ["packages/shared/assets/sound-studio.html", "native", "none"],
+  ["apps/mobile/native/t3plus-android-control/src/test/MainTest.kt", "none", "none"],
+  ["packages/shared/assets/sound-studio.html", "bundle", "none"],
   ["pnpm-lock.yaml", "unknown", "unknown"],
   ["patches/expo-widgets@58.0.29.patch", "unknown", "unknown"],
   ["third-party-licenses.config.json", "unknown", "unknown"],
@@ -270,7 +271,7 @@ it.each([
   ["package.json", "none", "none"],
   ["apps/server/package.json", "none", "none"],
   ["packages/provider-cursor/src/server/CursorSdk.ts", "none", "none"],
-  ["packages/sound-studio/src/app.ts", "native", "none"],
+  ["packages/sound-studio/src/app.ts", "bundle", "none"],
   ["oxlint-plugin-t3code/rules/example.ts", "none", "none"],
   [".github/workflows/ci.yml", "none", "none"],
 ] as const)("routes %s to Plus as %s and to Lite as %s", (file, plus, lite) => {

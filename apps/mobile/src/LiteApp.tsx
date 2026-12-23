@@ -18,6 +18,8 @@ import {
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { LiteThreadEntry } from "./features/connection/LiteThreadEntry";
+import { installPrivateUpdates } from "./features/updates/private-updates";
+import { UpdateNotice } from "./features/updates/UpdateNotice";
 import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
@@ -25,7 +27,10 @@ import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { disposeOnFoundationReplace, type FoundationHotModule } from "./lib/foundation-fast-refresh";
+import {
+  disposeOnFoundationReplace,
+  type FoundationHotModule,
+} from "./lib/foundation-fast-refresh";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
@@ -50,6 +55,7 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installThreadOutboxDelivery(),
   installComposerAttachmentUploads(),
+  installPrivateUpdates(),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -65,6 +71,8 @@ const LiteStack = createNativeStackNavigator({
 });
 
 const Navigation = createStaticNavigation(LiteStack);
+
+const LITE_PAGES = ["threads"];
 
 function Splash() {
   const { isReady } = useAppearancePreferences();
@@ -116,6 +124,7 @@ function LiteContent() {
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
                 <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                <UpdateNotice pages={LITE_PAGES} />
                 <Dialog.Host />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>

@@ -35,6 +35,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { useStableCallback } from "../../lib/useStableCallback";
 import {
   formatBytes,
@@ -784,6 +785,7 @@ function CameraScreenInner() {
     void camera
       .downloadAiModel(modelId)
       .finally(() => downloadsRef.current.delete(modelId))
+      .finally(beginForegroundHandoff())
       .then((models) => {
         setAiModels(models);
         notifyCameraModelsChanged();

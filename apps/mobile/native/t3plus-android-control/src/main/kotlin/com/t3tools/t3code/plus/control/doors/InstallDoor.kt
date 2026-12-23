@@ -1,6 +1,7 @@
 package com.t3tools.t3code.plus.control.doors
 
 import com.t3tools.updates.UpdatePeer
+import com.t3tools.updates.UpdateStart
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,6 +11,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.t3tools.t3code.plus.control.R
@@ -270,7 +272,8 @@ class InstallDoor(private val context: Context) {
         return true
     }
 
-    internal fun postOtaReadyNotification(lite: Boolean = false): Boolean {
+    /** Says what the update brings. An archive that does not say it gets the general text. */
+    internal fun postOtaReadyNotification(lite: Boolean, sha256: String, changes: List<String>?): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
@@ -278,63 +281,35 @@ class InstallDoor(private val context: Context) {
         if (!manager.areNotificationsEnabled() ||
             manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
         ) return false
-        val body = context.getString(if (lite) R.string.lite_ota_downloaded_body else R.string.plus_ota_downloaded_body)
-        val launch = context.packageManager.getLaunchIntentForPackage(if (lite) LitePairGate.PACKAGE else context.packageName)
-        val contentIntent = launch?.let {
-            PendingIntent.getActivity(
-                context,
-                if (lite) 12 else 11,
-                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        }
+        val tag = if (lite) "lite-ota-updates" else "plus-ota-updates"
+        // This replaces a notice that was not opened yet, so it repeats what that one said.
+        val unread = manager.activeNotifications.firstOrNull { it.tag == tag }
+            ?.notification?.extras?.getStringArray(EXTRA_CHANGES).orEmpty()
+        val told = (changes.orEmpty() + unread).distinct().take(MAX_CHANGES)
+        val general = context.getString(R.string.ota_ready_body)
+        val contentIntent = context.packageManager
+            .getLaunchIntentForPackage(if (lite) LitePairGate.PACKAGE else context.packageName)
+            ?.let {
+                PendingIntent.getActivity(
+                    context,
+                    if (lite) 12 else 11,
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(UpdateStart.START_NOW, sha256),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            }
         manager.notify(
-            if (lite) "lite-ota-updates" else "plus-ota-updates",
+            tag,
             0,
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(context.getString(if (lite) R.string.lite_ota_downloaded else R.string.plus_ota_downloaded))
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentTitle(context.getString(if (lite) R.string.lite_ota_ready else R.string.plus_ota_ready))
+                .setContentText(told.joinToString(" · ").ifEmpty { general })
+                .setStyle(NotificationCompat.BigTextStyle().bigText(told.joinToString("\n") { "• $it" }.ifEmpty { general }))
+                .addExtras(Bundle().apply { putStringArray(EXTRA_CHANGES, told.toTypedArray()) })
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
-                .apply { if (contentIntent != null) setContentIntent(contentIntent) }
-                .build(),
-        )
-        return true
-    }
-
-    internal fun postLiteOtaOpenPlusNotification(): Boolean {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        if (!manager.areNotificationsEnabled() ||
-            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
-        ) return false
-        val body = context.getString(R.string.lite_ota_open_plus_body)
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val contentIntent = launch?.let {
-            PendingIntent.getActivity(
-                context,
-                13,
-                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        }
-        manager.notify(
-            "lite-ota-open-plus",
-            0,
-            NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(context.getString(R.string.lite_ota_open_plus))
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setOnlyAlertOnce(true)
-                .setAutoCancel(true)
-                .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+                .setContentIntent(contentIntent)
                 .build(),
         )
         return true
@@ -362,6 +337,8 @@ class InstallDoor(private val context: Context) {
     companion object {
         private const val TAG = "InstallDoor"
         private const val CHANNEL = "plus-apk-updates"
+        private const val EXTRA_CHANGES = "t3Changes"
+        private const val MAX_CHANGES = 40
         internal const val MAILBOX_STAGED_DIR = "update-mailbox-staged"
         private const val RETENTION_MS = 24 * 60 * 60 * 1000L
         private const val MAILBOX_STAGED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000L

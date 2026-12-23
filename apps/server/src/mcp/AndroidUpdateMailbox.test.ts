@@ -1246,17 +1246,10 @@ describe("AndroidUpdateMailbox", () => {
                   );
                   expect(
                     yield* sql`SELECT state,job FROM android_release_intent WHERE target='plus-ota'`,
-                  ).toEqual([{ state: "notified", job: otaJob!.job }]);
-                  // The import is announced once, under a stable id that replaces the previous notice.
+                  ).toEqual([{ state: "imported", job: otaJob!.job }]);
+                  // The phone tells the owner about an update inside the app, so the server does not.
                   yield* worker.drain();
-                  const notices = phoneCalls.filter((call) => call.method === "notify");
-                  expect(notices).toHaveLength(1);
-                  expect(notices[0]?.params).toMatchObject({
-                    action: "post",
-                    id: "release-ota-plus",
-                    title: expect.stringContaining("ffffffff".slice(0, 7)),
-                    text: expect.stringContaining("Applies the next time"),
-                  });
+                  expect(phoneCalls.filter((call) => call.method === "notify")).toEqual([]);
                   NodeFS.writeFileSync(queueFile, inbox);
                   yield* sql`DELETE FROM android_release_intent`;
                   const apkPath = NodePath.join(artifacts, "receipt-fixture.apk");

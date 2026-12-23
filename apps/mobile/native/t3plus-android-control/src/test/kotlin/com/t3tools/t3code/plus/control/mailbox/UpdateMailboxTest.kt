@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -33,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.security.MessageDigest
@@ -41,6 +43,8 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -59,7 +63,6 @@ class UpdateMailboxTest {
         MailboxEnrollmentStore.setEnabled(app, true)
         UpdateMailboxExecutor.clientFactory = { MailboxClient() }
         UpdateMailboxExecutor.applier = DefaultMailboxArtifactApplier
-        UpdateMailboxExecutor.foregroundProvider = { false }
         server = MockWebServer()
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
@@ -69,7 +72,6 @@ class UpdateMailboxTest {
         server.shutdown()
         UpdateMailboxExecutor.applier = DefaultMailboxArtifactApplier
         UpdateMailboxExecutor.clientFactory = { MailboxClient() }
-        UpdateMailboxExecutor.foregroundProvider = { ctx -> UpdateMailboxExecutor.isProcessInForeground(ctx) }
         MailboxEnrollmentStore.clearAllEnrollments(app)
     }
 
@@ -223,134 +225,91 @@ class UpdateMailboxTest {
     }
 
     @Test
-    fun backgroundWorkerDefersLiteOtaAndForegroundDrainAppliesIt() = runBlocking {
+    fun oneReleaseReachesBothAppsAndIsToldOnce() = runBlocking {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(manager).setNotificationsEnabled(true)
         enroll()
-        val jobId = "job-lite-ota"
-        val receipts = mutableListOf<JSONObject>()
-        var liteImportedUrl: String? = null
-
+        val jobs = LinkedHashMap<String, Pair<String, ByteArray>>()
+        val receipts = mutableListOf<String>()
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/api/android-updates/mailbox/jobs" -> {
-                    val list = if (receipts.any { it.optString("status") == "imported" }) {
-                        JSONArray()
-                    } else {
-                        JSONArray().put(
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = requireNotNull(request.path)
+                if (path == "/api/android-updates/mailbox/jobs") {
+                    val list = JSONArray()
+                    for ((id, job) in jobs) {
+                        list.put(
                             JSONObject()
-                                .put("jobId", jobId)
+                                .put("jobId", id)
                                 .put("enrollmentId", "enr-1")
                                 .put("clientId", "t3plus-fold")
                                 .put("artifactKind", "t3update")
-                                .put("updateTarget", "lite")
-                                .put("fileName", "lite-22.t3update")
-                                .put("sizeBytes", 1024)
-                                .put("sha256", "a".repeat(64))
-                                .put("state", "queued")
-                                .put("attemptCount", 0)
-                                .put("maxAttempts", 5)
-                                .put("expiresAt", "2027-01-01T00:00:00.000Z"),
+                                .put("updateTarget", job.first)
+                                .put("fileName", "$id.t3update")
+                                .put("sizeBytes", job.second.size)
+                                .put("sha256", hex(job.second))
+                                .put("state", "queued"),
                         )
                     }
-                    MockResponse().setResponseCode(200).setBody(JSONObject().put("jobs", list).toString())
+                    return MockResponse().setBody(JSONObject().put("jobs", list).toString())
                 }
-                "/api/android-updates/mailbox/jobs/$jobId/lite-transfer-url" -> {
-                    MockResponse().setResponseCode(200).setBody(
-                        JSONObject()
-                            .put("ok", true)
-                            .put("url", "https://host.invalid/api/android-bridge/file?t=oneshot")
-                            .put("sha256", "a".repeat(64))
-                            .put("sizeBytes", 1024)
-                            .toString(),
-                    )
-                }
-                "/api/android-updates/mailbox/jobs/$jobId/receipt" -> {
-                    val body = JSONObject(request.body.readUtf8())
-                    receipts.add(body)
-                    MockResponse().setResponseCode(200).setBody(JSONObject().put("ok", true).put("state", body.getString("status")).toString())
-                }
-                else -> MockResponse().setResponseCode(404)
+                val id = path.removePrefix("/api/android-updates/mailbox/jobs/").substringBefore("/")
+                if (path.endsWith("/artifact")) return MockResponse().setBody(Buffer().write(jobs.getValue(id).second))
+                val status = JSONObject(request.body.readUtf8()).getString("status")
+                receipts += "$id $status"
+                if (status.endsWith("imported")) jobs.remove(id)
+                return MockResponse().setBody("""{"ok":true}""")
             }
         }
-
+        var plusStatus = "imported"
         UpdateMailboxExecutor.applier = object : MailboxArtifactApplier by DefaultMailboxArtifactApplier {
-            override fun importLiteOta(context: android.content.Context, url: String, sha256: String, sizeBytes: Long): String {
-                liteImportedUrl = url
-                return "imported"
-            }
+            override fun importPlusOta(context: android.content.Context, file: File, sha256: String): String =
+                plusStatus.also { assertEquals(sha256, hex(file.readBytes())) }
+            override fun importLiteOta(context: android.content.Context, file: File, sha256: String): String =
+                "imported".also { assertEquals(sha256, hex(file.readBytes())) }
+        }
+        fun told() = manager.activeNotifications.associate {
+            it.tag to it.notification.extras.getCharSequence(NotificationCompat.EXTRA_BIG_TEXT).toString()
         }
 
-        // Background run defers Lite OTA and notifies user to open Plus.
-        val bgSummary = UpdateMailboxExecutor.drainAll(app, foreground = false)
-        assertEquals(DrainOutcome.SUCCESS, bgSummary.outcome)
-        assertEquals(1, bgSummary.deferredLiteOtaJobs)
-        assertEquals(null, liteImportedUrl)
-        assertTrue(manager.activeNotifications.any { it.tag == "lite-ota-open-plus" })
+        jobs["plus-1"] = "plus" to updateArchive("b" to "second", "a" to "first")
+        jobs["lite-1"] = "lite" to updateArchive("b" to "second", "a" to "first")
+        assertEquals(2, UpdateMailboxExecutor.drainAll(app).processedJobs)
+        assertEquals(listOf("plus-1 downloaded", "plus-1 imported", "lite-1 downloaded", "lite-1 imported"), receipts)
+        assertEquals(mapOf("plus-ota-updates" to "• second\n• first"), told())
 
-        // Foreground reconnect run completes Lite OTA via single-use transfer URL.
-        val fgSummary = UpdateMailboxExecutor.drainAll(app, foreground = true)
-        assertEquals(DrainOutcome.SUCCESS, fgSummary.outcome)
-        assertEquals(1, fgSummary.processedJobs)
-        assertEquals("https://host.invalid/api/android-bridge/file?t=oneshot", liteImportedUrl)
-        assertEquals(listOf("imported"), receipts.map { it.getString("status") })
+        // Not opened yet, so the next notice replaces it and repeats what it said.
+        jobs["plus-2"] = "plus" to updateArchive("d" to null, "c" to "third", "b" to "second", "a" to "first")
+        UpdateMailboxExecutor.drainAll(app)
+        assertEquals(mapOf("plus-ota-updates" to "• third\n• second\n• first"), told())
+
+        manager.cancelAll()
+        jobs["lite-3"] = "lite" to updateArchive("d" to "only in Lite", "c" to "third")
+        UpdateMailboxExecutor.drainAll(app)
+        assertEquals(mapOf("lite-ota-updates" to "• only in Lite"), told())
+
+        // The app was killed between the import and the notice.
+        manager.cancelAll()
+        plusStatus = "already-imported"
+        jobs["plus-4"] = "plus" to updateArchive("e" to "told late", "c" to "third")
+        UpdateMailboxExecutor.drainAll(app)
+        assertEquals(mapOf("plus-ota-updates" to "• told late"), told())
+
+        manager.cancelAll()
+        jobs["plus-5"] = "plus" to updateArchive("e" to "told late", "c" to "third")
+        UpdateMailboxExecutor.drainAll(app)
+        assertEquals(emptyMap<String, String>(), told())
     }
 
-    @Test
-    fun plusOtaImportStaysPendingUntilTheProcessIsReplaced() = runBlocking {
-        // Robolectric reports pid 0, which the store reserves for "no process to outlive".
-        org.robolectric.shadows.ShadowProcess.setPid(4242)
-        enroll()
-        val artifact = ByteArray(1024) { 3 }
-        val sha = hex(artifact)
-        val jobId = "job-plus-ota"
-        val receipts = mutableListOf<JSONObject>()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/api/android-updates/mailbox/jobs" -> {
-                    val list = if (receipts.any { it.optString("status") == "imported" }) {
-                        JSONArray()
-                    } else {
-                        JSONArray().put(
-                            JSONObject()
-                                .put("jobId", jobId)
-                                .put("enrollmentId", "enr-1")
-                                .put("clientId", "t3plus-fold")
-                                .put("artifactKind", "t3update")
-                                .put("updateTarget", "plus")
-                                .put("fileName", "plus.t3update")
-                                .put("sizeBytes", artifact.size)
-                                .put("sha256", sha)
-                                .put("state", "queued")
-                                .put("attemptCount", 0)
-                                .put("maxAttempts", 5)
-                                .put("expiresAt", "2027-01-01T00:00:00.000Z"),
-                        )
-                    }
-                    MockResponse().setResponseCode(200).setBody(JSONObject().put("jobs", list).toString())
-                }
-                "/api/android-updates/mailbox/jobs/$jobId/artifact" ->
-                    MockResponse().setResponseCode(200).setBody(Buffer().write(artifact))
-                "/api/android-updates/mailbox/jobs/$jobId/receipt" -> {
-                    receipts.add(JSONObject(request.body.readUtf8()))
-                    MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
-                }
-                else -> MockResponse().setResponseCode(404)
+    private fun updateArchive(vararg changes: Pair<String, String?>): ByteArray {
+        val list = JSONArray()
+        for ((commit, subject) in changes) list.put(JSONObject().put("c", commit).put("s", subject))
+        val manifest = JSONObject().put("extra", JSONObject().put("t3Changes", list))
+        return ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use {
+                it.putNextEntry(ZipEntry("manifest.json"))
+                it.write(manifest.toString().toByteArray())
             }
-        }
-        UpdateMailboxExecutor.applier = object : MailboxArtifactApplier by DefaultMailboxArtifactApplier {
-            override fun importPlusOta(context: android.content.Context, file: File, sha256: String): String = "imported"
-        }
-
-        UpdateMailboxExecutor.drainAll(app, foreground = false)
-
-        val pending = UpdateMailboxSelfTest.buildStatusJson(app).getJSONArray("pendingOtas")
-        assertEquals(1, pending.length())
-        assertEquals("plus", pending.getJSONObject(0).getString("target"))
-        assertEquals(jobId, pending.getJSONObject(0).getString("jobId"))
-
-        UpdateMailboxExecutor.reconcilePendingOtas(app, currentPid = android.os.Process.myPid() + 1)
-        assertEquals(0, UpdateMailboxSelfTest.buildStatusJson(app).getJSONArray("pendingOtas").length())
+        }.toByteArray()
     }
 
     @Test
@@ -435,7 +394,7 @@ class UpdateMailboxTest {
         }
 
         // CAS markAuthRevoked with a stale token must return false and preserve the newer enrollment.
-        val summary = UpdateMailboxExecutor.drainAll(app, foreground = false)
+        val summary = UpdateMailboxExecutor.drainAll(app)
         assertEquals(DrainOutcome.SUCCESS, summary.outcome)
         assertEquals(0, summary.authRevokedEnvironments)
         val stored = MailboxEnrollmentStore.getEnrollment(app, oldEnrollment.environmentId)
@@ -456,7 +415,7 @@ class UpdateMailboxTest {
                     .setBody("""{"ok":false,"error":"invalid_dpop_proof","dpopFailureReason":"replay"}""")
         }
 
-        val summary = UpdateMailboxExecutor.drainAll(app, foreground = false)
+        val summary = UpdateMailboxExecutor.drainAll(app)
         assertEquals(DrainOutcome.RETRY, summary.outcome)
         assertEquals(0, summary.authRevokedEnvironments)
         assertFalse(MailboxEnrollmentStore.getEnrollment(app, enrollment.environmentId)!!.authRevoked)
@@ -528,13 +487,13 @@ class UpdateMailboxTest {
         }
 
         // First run downloads once, stages, and fails final receipt -> returns RETRY and saves outbox.
-        val run1 = UpdateMailboxExecutor.drainAll(app, foreground = false)
+        val run1 = UpdateMailboxExecutor.drainAll(app)
         assertEquals(DrainOutcome.RETRY, run1.outcome)
         assertEquals(1, artifactDownloads.get())
         assertTrue(MailboxEnrollmentStore.hasPendingReceipt(app, jobId))
 
         // Second run flushes the pending receipt and completes WITHOUT downloading the artifact again!
-        val run2 = UpdateMailboxExecutor.drainAll(app, foreground = false)
+        val run2 = UpdateMailboxExecutor.drainAll(app)
         assertEquals(DrainOutcome.SUCCESS, run2.outcome)
         assertEquals(1, artifactDownloads.get())
         assertFalse(MailboxEnrollmentStore.hasPendingReceipt(app, jobId))
@@ -589,7 +548,7 @@ class UpdateMailboxTest {
             override fun deleteStagedApkFile(context: android.content.Context, stagedFileName: String) = Unit
         }
 
-        val busyRun = UpdateMailboxExecutor.drainAll(app, foreground = false)
+        val busyRun = UpdateMailboxExecutor.drainAll(app)
         assertEquals(DrainOutcome.RETRY, busyRun.outcome)
         assertFalse("Busy install must NOT post terminal failed receipt", receipts.any { it.optString("status") == "failed" })
 

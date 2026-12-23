@@ -12,6 +12,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 
+import { beginForegroundHandoff } from "../lib/foreground-handoff";
 import {
   ANDROID_BRIDGE_CAPABILITIES,
   dispatchAndroidBridge,
@@ -249,36 +250,40 @@ export const layerAndroidBridge = Layer.effectDiscard(
                 Effect.asVoid,
               );
             }
-            return SubscriptionRef.get(registry.entries).pipe(
-              Effect.flatMap((entries) =>
-                Effect.promise(() =>
-                  dispatchAndroidBridge(
-                    event.method,
-                    event.params,
-                    withEnvironmentFallback(
-                      event.caller,
-                      environmentId,
-                      entries.get(environmentId)?.target?.label,
+            return Effect.acquireUseRelease(
+              // A restart into an update waits until the agent has its reply.
+              Effect.sync(beginForegroundHandoff),
+              () =>
+                SubscriptionRef.get(registry.entries).pipe(
+                  Effect.flatMap((entries) =>
+                    Effect.promise(() =>
+                      dispatchAndroidBridge(
+                        event.method,
+                        event.params,
+                        withEnvironmentFallback(
+                          event.caller,
+                          environmentId,
+                          entries.get(environmentId)?.target?.label,
+                        ),
+                      ),
                     ),
                   ),
+                  Effect.flatMap((reply) =>
+                    registry
+                      .run(
+                        environmentId,
+                        request(WS_METHODS.phoneBridgeRespond, {
+                          requestId: event.requestId,
+                          ok: reply.ok,
+                          ...(reply.result !== undefined ? { result: reply.result } : {}),
+                          ...(reply.error !== undefined ? { error: reply.error } : {}),
+                        }),
+                      )
+                      .pipe(Effect.timeout(`${RESPOND_TIMEOUT_MS} millis`), Effect.ignoreCause),
+                  ),
                 ),
-              ),
-              Effect.flatMap((reply) =>
-                registry
-                  .run(
-                    environmentId,
-                    request(WS_METHODS.phoneBridgeRespond, {
-                      requestId: event.requestId,
-                      ok: reply.ok,
-                      ...(reply.result !== undefined ? { result: reply.result } : {}),
-                      ...(reply.error !== undefined ? { error: reply.error } : {}),
-                    }),
-                  )
-                  .pipe(Effect.timeout(`${RESPOND_TIMEOUT_MS} millis`), Effect.ignoreCause),
-              ),
-              Effect.forkDetach,
-              Effect.asVoid,
-            );
+              (endHandoff) => Effect.sync(endHandoff),
+            ).pipe(Effect.forkDetach, Effect.asVoid);
           }),
           Effect.ensuring(
             Effect.sync(() => {

@@ -9,6 +9,7 @@ import "./src/i18n/initializeI18n";
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
+import { startWaitingUpdate } from "./src/features/updates/start-waiting-update";
 import { registerRootComponent } from "expo";
 import { createElement, useEffect, useState, type ComponentType } from "react";
 import { LogBox } from "react-native";
@@ -31,7 +32,7 @@ function loadApp(): ComponentType {
 }
 
 function startAppLoad(): Promise<ComponentType> {
-  loadAppPromise ??= waitForEarlyStartup().then(loadApp);
+  loadAppPromise ??= Promise.all([waitForEarlyStartup(), startWaitingUpdate()]).then(loadApp);
   return loadAppPromise;
 }
 

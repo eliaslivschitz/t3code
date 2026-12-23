@@ -10,19 +10,19 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcess } from "effect/process";
 
+import { commandOutput } from "./lib/command-output.ts";
 import { routeSteps } from "./lib/update-route.ts";
 
 const git = Effect.fn("updateRoute.git")(function* (...args: ReadonlyArray<string>) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const output = yield* spawner.string(
+  const output = yield* commandOutput(
     ChildProcess.make("git", ["-c", "core.quotepath=false", ...args], {
       cwd: `${import.meta.dirname}/..`,
       stderr: "inherit",
     }),
   );
-  return output.split("\n").filter((line) => line.length > 0);
+  return output.split(/\r?\n/).filter((line) => line.length > 0);
 });
 
 const count = (files: ReadonlyArray<string>) =>

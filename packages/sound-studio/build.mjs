@@ -42,7 +42,9 @@ const html = (await NodeFSP.readFile(src("page.html"), "utf8")).replace("/*SCRIP
   page.replaceAll("</script", "<\\/script"),
 );
 const css = await NodeFSP.readFile(src("page.css"), "utf8");
-const out = process.argv[2] ?? NodePath.join(here, "../shared/assets/sound-studio.html");
+const [target] = process.argv.slice(2);
+const check = target === "--check";
+const out = target && !check ? target : NodePath.join(here, "../shared/assets/sound-studio.html");
 const built = (ms) =>
   html
     .replace("/*CSS*/", () => css)
@@ -52,7 +54,11 @@ const built = (ms) =>
 const kept = await NodeFSP.readFile(out, "utf8").catch(() => "");
 const last = Date.parse(/"t3-page" content="([^;"]+)/.exec(kept)?.[1]) || 0;
 const done = kept === built(last) ? kept : built(Math.max(Date.now(), last + 1000));
-await NodeFSP.writeFile(out, done);
+if (check && done !== kept) {
+  console.error(`${out} is not the build of its source. Run: node packages/sound-studio/build.mjs`);
+  process.exit(1);
+}
+if (!check) await NodeFSP.writeFile(out, done);
 console.log(
   `${out} ${Math.round(Buffer.byteLength(done) / 1000)} KB, worker ${Math.round(worker.length / 1000)} KB`,
 );

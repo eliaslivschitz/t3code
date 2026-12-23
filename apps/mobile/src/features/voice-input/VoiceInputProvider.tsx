@@ -38,6 +38,7 @@ import {
   voiceSpeechStatusAtom,
 } from "./voiceDestination";
 import { subscribeAppActive } from "../../lib/appState";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { whenLaunchSettled } from "../../lib/launchSettled";
 import {
@@ -250,6 +251,22 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`hex-live:${++keepAwakeSequence}`),
   });
+  // A restart into an update would lose what was said and is not in its draft yet.
+  let endHandoff: (() => void) | undefined;
+  const holdRestart = () => {
+    if (
+      [session, hexLiveSession].some((input) =>
+        voiceInputBlocksSubmission(input.getSnapshot().state),
+      )
+    ) {
+      endHandoff ??= beginForegroundHandoff();
+    } else {
+      endHandoff?.();
+      endHandoff = undefined;
+    }
+  };
+  session.subscribe(holdRestart);
+  hexLiveSession.subscribe(holdRestart);
   get.subscribe(voiceRouteAtom, () => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
     hexLiveSession.cancel();
@@ -276,6 +293,7 @@ export const voiceInputAtom = Atom.make((get) => {
     permission.dispose();
     hexLiveSession.dispose();
     session.dispose();
+    endHandoff?.();
     recorder.release();
   });
   return { session, hexLiveSession, audioLevels };

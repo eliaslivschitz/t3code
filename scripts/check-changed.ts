@@ -701,6 +701,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
+    // Every app ships the committed page, so a change of the code in it, also of shared code,
+    // reaches no device without a build.
+    ...(affected.includes("@t3tools/sound-studio")
+      ? [
+          command("sound studio page", [
+            "exec",
+            "node",
+            "packages/sound-studio/build.mjs",
+            "--check",
+          ]),
+        ]
+      : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]

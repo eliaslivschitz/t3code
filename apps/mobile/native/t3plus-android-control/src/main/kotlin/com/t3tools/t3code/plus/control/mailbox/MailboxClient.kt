@@ -53,12 +53,6 @@ data class MailboxPingInfo(
     val pendingCount: Int,
 )
 
-data class LiteTransferOffer(
-    val url: String,
-    val sha256: String,
-    val sizeBytes: Long,
-)
-
 class MailboxClient(
     private val http: OkHttpClient = defaultOkHttpClient(),
 ) {
@@ -107,23 +101,6 @@ class MailboxClient(
                 }
             }
             MailboxHttpResult.Ok(jobs, code)
-        }
-    }
-
-    suspend fun mintLiteTransferUrl(
-        enrollment: MailboxEnrollment,
-        jobId: String,
-    ): MailboxHttpResult<LiteTransferOffer> {
-        val url = "${enrollment.baseUrl}/api/android-updates/mailbox/jobs/$jobId/lite-transfer-url"
-        return executeJson(enrollment, "POST", url, ByteArray(0).toRequestBody(JSON_MEDIA_TYPE)) { json, code ->
-            MailboxHttpResult.Ok(
-                LiteTransferOffer(
-                    url = json.getString("url"),
-                    sha256 = json.getString("sha256"),
-                    sizeBytes = json.getLong("sizeBytes"),
-                ),
-                code,
-            )
         }
     }
 

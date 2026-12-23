@@ -123,7 +123,7 @@ interface NativeT3PlusAndroidControl {
   removeMailboxEnrollment?(environmentId: string): Promise<boolean>;
   clearAllMailboxEnrollments?(): Promise<boolean>;
   setBackgroundUpdatesEnabled?(enabled: boolean): Promise<string>;
-  drainUpdateMailboxNow?(foreground: boolean): Promise<boolean>;
+  drainUpdateMailboxNow?(): Promise<boolean>;
   getMailboxStatus?(): Promise<string>;
   runMailboxSelfTest?(environmentId: string | null): Promise<string>;
   openStagedUpdateInstaller?(target: "plus" | "lite"): Promise<boolean>;
@@ -147,13 +147,6 @@ export interface AndroidMailboxStagedApk {
   readonly notificationsDisabled: boolean;
 }
 
-export interface AndroidMailboxPendingOta {
-  readonly target: "plus" | "lite";
-  readonly jobId: string;
-  readonly sha256: string;
-  readonly importedAtMs: number;
-}
-
 export interface AndroidMailboxStatusSummary {
   readonly enabled: boolean;
   readonly enrolledCount: number;
@@ -166,7 +159,6 @@ export interface AndroidMailboxStatusSummary {
     readonly authRevoked: boolean;
   }>;
   readonly stagedApks: ReadonlyArray<AndroidMailboxStagedApk>;
-  readonly pendingOtas?: ReadonlyArray<AndroidMailboxPendingOta>;
   readonly periodicWorkState: string;
   readonly drainWorkState: string;
   readonly notificationsEnabled: boolean;
@@ -393,10 +385,10 @@ export async function setAndroidBackgroundUpdatesEnabled(
   return JSON.parse(raw) as AndroidMailboxStatusSummary;
 }
 
-export async function drainAndroidUpdateMailboxNow(foreground = true): Promise<boolean> {
+export async function drainAndroidUpdateMailboxNow(): Promise<boolean> {
   const mod = getNativeModule();
   if (!mod?.drainUpdateMailboxNow) return false;
-  return mod.drainUpdateMailboxNow(foreground);
+  return mod.drainUpdateMailboxNow();
 }
 
 export async function getAndroidMailboxStatus(): Promise<AndroidMailboxStatusSummary | null> {

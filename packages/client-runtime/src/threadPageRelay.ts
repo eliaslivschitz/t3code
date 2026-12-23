@@ -44,6 +44,8 @@ export interface ThreadPageRelay {
 interface HeldRelay extends ThreadPageRelay {
   /** Goes on for another view of the same page. */
   readonly adopt: (options: ThreadPageRelayOptions) => void;
+  /** Whether it holds something of the reader's that the server does not have yet. */
+  readonly unsaved: () => boolean;
 }
 
 /** Something the reader did, held until the server has it. */
@@ -104,6 +106,9 @@ const withAnswers = (
 
 /** Relays that still owe the server something: a page opened again goes on from there. */
 const owing = new Map<string, HeldRelay>();
+
+/** Whether a restart of the app would lose something the reader did on a thread page. */
+export const holdsThreadPageAnswers = () => [...owing.values()].some((relay) => relay.unsaved());
 
 /**
  * Stands between a thread page and the server: it carries what the reader does there, one request
@@ -315,6 +320,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     adopt: (next) => {
       commands = next;
     },
+    unsaved: () => owed.some(({ sends }) => !sends),
   };
   return relay;
 }

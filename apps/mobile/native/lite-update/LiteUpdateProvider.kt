@@ -22,15 +22,17 @@ class LiteUpdateProvider : ContentProvider() {
         try {
             // Plus downloads for us: a provider-started Lite process often has no network.
             @Suppress("DEPRECATION")
-            val archive = extras.getParcelable<ParcelFileDescriptor>("archive")
-            val sha256 = extras.getString("sha256") ?: run { archive?.close(); error("Missing release digest") }
-            val status = archive?.use { UpdateArchiveImporter.importRelease(app, it, sha256, extras.getLong("size")) }
-                ?: UpdateArchiveImporter.importRelease(app, requireNotNull(extras.getString("url")), sha256,
-                    extras.getLong("size"))
+            val archive = requireNotNull(extras.getParcelable<ParcelFileDescriptor>("archive")) { "Missing update archive" }
+            val status = archive.use {
+                UpdateArchiveImporter.importRelease(app, it, extras.getString("sha256").orEmpty(), extras.getLong("size"))
+            }
             return Bundle().apply { putString("status", status) }
         } catch (error: Exception) {
-            // ContentProvider transports only a subset of exception types across Binder.
-            throw IllegalStateException(error.message ?: "Lite update import failed")
+            // Only a few exception types cross Binder, and Plus gives up on those. The rest can pass.
+            if (error is IllegalArgumentException || error is IllegalStateException || error is SecurityException) {
+                throw IllegalStateException(error.message ?: "Lite update import failed")
+            }
+            return Bundle().apply { putString("retry", error.toString()) }
         } finally {
             Binder.restoreCallingIdentity(identity)
             UpdateArchiveImporter.releaseHeadlessProcess()

@@ -1,9 +1,6 @@
 package com.t3tools.t3code.plus.control.mailbox
 
-import android.app.ActivityManager
 import android.content.Context
-import android.os.Process
-import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.BbLog
 import com.t3tools.t3code.plus.control.PlusUpdateArchive
 import com.t3tools.t3code.plus.control.doors.AlreadyInstalledUpdateException
@@ -18,10 +15,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.io.IOException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 
 enum class DrainOutcome {
     SUCCESS,
@@ -32,7 +25,6 @@ data class DrainSummary(
     val outcome: DrainOutcome,
     val checkedEnvironments: Int,
     val processedJobs: Int,
-    val deferredLiteOtaJobs: Int,
     val authRevokedEnvironments: Int,
     val transientErrors: Int,
 )
@@ -40,9 +32,8 @@ data class DrainSummary(
 internal interface MailboxArtifactApplier {
     fun stageApk(context: Context, file: File, sha256: String, lite: Boolean): JSONObject
     fun importPlusOta(context: Context, file: File, sha256: String): String
-    fun importLiteOta(context: Context, url: String, sha256: String, sizeBytes: Long): String
-    fun postOtaReadyNotification(context: Context, lite: Boolean): Boolean
-    fun postLiteOtaOpenPlusNotification(context: Context): Boolean
+    fun importLiteOta(context: Context, file: File, sha256: String): String
+    fun postOtaReadyNotification(context: Context, lite: Boolean, sha256: String, changes: List<String>?): Boolean
     fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean
     fun installedStagedVersion(context: Context, packageName: String, versionCode: Long): Long?
     fun stagedApkExists(context: Context, stagedFileName: String): Boolean
@@ -56,14 +47,11 @@ internal object DefaultMailboxArtifactApplier : MailboxArtifactApplier {
     override fun importPlusOta(context: Context, file: File, sha256: String): String =
         UpdateArchiveImporter.importRelease(context, file, sha256)
 
-    override fun importLiteOta(context: Context, url: String, sha256: String, sizeBytes: Long): String =
-        PlusUpdateArchive.importRelease(context, "lite", url, sha256, sizeBytes)
+    override fun importLiteOta(context: Context, file: File, sha256: String): String =
+        PlusUpdateArchive.importLite(context, file, sha256)
 
-    override fun postOtaReadyNotification(context: Context, lite: Boolean): Boolean =
-        InstallDoor(context).postOtaReadyNotification(lite)
-
-    override fun postLiteOtaOpenPlusNotification(context: Context): Boolean =
-        InstallDoor(context).postLiteOtaOpenPlusNotification()
+    override fun postOtaReadyNotification(context: Context, lite: Boolean, sha256: String, changes: List<String>?): Boolean =
+        InstallDoor(context).postOtaReadyNotification(lite, sha256, changes)
 
     override fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean =
         InstallDoor(context).repostStagedApkNotification(stagedFileName, lite)
@@ -91,17 +79,6 @@ object UpdateMailboxExecutor {
 
     @Volatile
     internal var applier: MailboxArtifactApplier = DefaultMailboxArtifactApplier
-
-    @Volatile
-    internal var foregroundProvider: (Context) -> Boolean = { ctx -> isProcessInForeground(ctx) }
-
-    internal fun isProcessInForeground(context: Context): Boolean {
-        if (BbBridgeCoordinator.foreground) return true
-        val am = context.getSystemService(ActivityManager::class.java) ?: return false
-        val pid = Process.myPid()
-        val proc = runCatching { am.runningAppProcesses?.firstOrNull { it.pid == pid } }.getOrNull()
-        return proc?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-    }
 
     /** Keep installation evidence across a restart before removing the staged record. */
     fun reconcileStagedApks(context: Context) {
@@ -138,36 +115,13 @@ object UpdateMailboxExecutor {
         }
     }
 
-    /** A Plus OTA applies once this process is replaced; Lite cannot be observed, so it only ages out. */
-    fun reconcilePendingOtas(context: Context, currentPid: Int = Process.myPid(), nowMs: Long = System.currentTimeMillis()) {
-        val appCtx = context.applicationContext
-        for (entry in MailboxEnrollmentStore.listPendingOtas(appCtx)) {
-            val age = nowMs - entry.importedAtMs
-            val done = when (entry.target) {
-                "plus" -> (entry.importedPid != 0 && entry.importedPid != currentPid) || age > 48L * 60 * 60 * 1000L
-                "lite" -> age > 24L * 60 * 60 * 1000L
-                else -> false
-            }
-            if (done) MailboxEnrollmentStore.clearPendingOta(appCtx, entry.target)
-        }
-    }
-
-    private fun recordPendingOta(context: Context, target: String, job: RemoteMailboxJob, importStatus: String, pid: Int) {
-        if (importStatus == "already-imported") return
-        MailboxEnrollmentStore.savePendingOta(
-            context,
-            PendingOtaUpdate(target, job.jobId, job.sha256, System.currentTimeMillis(), pid),
-        )
-    }
-
     suspend fun drainAll(
         context: Context,
-        foreground: Boolean = foregroundProvider(context.applicationContext),
         budgetMs: Long = RUN_BUDGET_MS,
     ): DrainSummary = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         if (!MailboxEnrollmentStore.isEnabled(appCtx)) {
-            return@withContext DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0, 0)
+            return@withContext DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0)
         }
         drainMutex.withLock {
             reconcileStagedApks(appCtx)
@@ -175,12 +129,11 @@ object UpdateMailboxExecutor {
             val deadline = startedAt + budgetMs
             val initialEnrollments = MailboxEnrollmentStore.listEnrollments(appCtx).filterNot { it.authRevoked }
             if (initialEnrollments.isEmpty()) {
-                return@withLock DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0, 0)
+                return@withLock DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0)
             }
 
             val client = clientFactory()
             var processedJobs = 0
-            var deferredLiteOta = 0
             var authRevoked = 0
             var transientErrors = 0
             var shouldRetry = false
@@ -319,14 +272,11 @@ object UpdateMailboxExecutor {
                             }
 
                             handledInEnv.add(nextJob.jobId)
-                            val jobOutcome = processJob(appCtx, client, enrollment, nextJob, foreground)
+                            val jobOutcome = processJob(appCtx, client, enrollment, nextJob)
                             when (jobOutcome) {
                                 JobProcessResult.DONE -> {
                                     processedJobs++
                                     seenPendingJobIds.remove(nextJob.jobId)
-                                }
-                                JobProcessResult.DEFERRED_LITE_OTA -> {
-                                    deferredLiteOta++
                                 }
                                 JobProcessResult.AUTH_REVOKED -> {
                                     authRevoked++
@@ -351,7 +301,6 @@ object UpdateMailboxExecutor {
                 outcome = if (shouldRetry) DrainOutcome.RETRY else DrainOutcome.SUCCESS,
                 checkedEnvironments = initialEnrollments.size,
                 processedJobs = processedJobs,
-                deferredLiteOtaJobs = deferredLiteOta,
                 authRevokedEnvironments = authRevoked,
                 transientErrors = transientErrors,
             )
@@ -442,7 +391,6 @@ object UpdateMailboxExecutor {
 
     private enum class JobProcessResult {
         DONE,
-        DEFERRED_LITE_OTA,
         AUTH_REVOKED,
         RETRY,
     }
@@ -452,24 +400,8 @@ object UpdateMailboxExecutor {
         client: MailboxClient,
         initialEnrollment: MailboxEnrollment,
         job: RemoteMailboxJob,
-        foreground: Boolean,
     ): JobProcessResult {
         var enrollment = initialEnrollment
-        // Lite .t3update downloads run inside Lite's ContentProvider process; under Doze/background
-        // Lite may not hold network access, so prompt the user once to open Plus and apply on foreground drain.
-        if (job.artifactKind == "t3update" && job.updateTarget == "lite") {
-            if (foreground) return processLiteOtaForeground(context, client, enrollment, job)
-            if (!MailboxEnrollmentStore.hasNotifiedLiteJob(context, job.jobId) &&
-                applier.postLiteOtaOpenPlusNotification(context)
-            ) {
-                MailboxEnrollmentStore.markNotifiedLiteJob(context, job.jobId)
-            }
-            MailboxEnrollmentStore.updateTelemetry(context) {
-                it.copy(lastJobId = job.jobId, lastOutcome = "lite_ota_waiting_for_foreground")
-            }
-            return JobProcessResult.DEFERRED_LITE_OTA
-        }
-
         val partFile = File(MailboxEnrollmentStore.downloadsDir(context), "${job.jobId}.part")
         val (afterDownloadEnrollment, download) = downloadWithTokenReload(context, client, enrollment, job, partFile)
         enrollment = afterDownloadEnrollment
@@ -568,11 +500,19 @@ object UpdateMailboxExecutor {
                     detail = staged,
                 )
             } else {
-                // Plus signed .t3update archive (verified RSA signature, runtime fingerprint, and asset hashes).
-                val rawImportStatus = applier.importPlusOta(context, partFile, job.sha256)
-                recordPendingOta(context, "plus", job, rawImportStatus, Process.myPid())
-                val normalizedStatus = if (rawImportStatus == "already-imported") "already_imported" else "imported"
-                val notified = applier.postOtaReadyNotification(context, lite = false)
+                // The app that imports it checks the RSA signature, the runtime and every asset hash.
+                val lite = job.updateTarget == "lite"
+                val imported = if (lite) {
+                    applier.importLiteOta(context, partFile, job.sha256)
+                } else {
+                    applier.importPlusOta(context, partFile, job.sha256)
+                }
+                val normalizedStatus = if (imported == "already-imported") "already_imported" else "imported"
+                val notified = UpdateNews.tell(context, job.updateTarget, partFile) { changes ->
+                    // An update that was imported before was told before too, unless its list has something new.
+                    (imported != "already-imported" || changes != null) &&
+                        applier.postOtaReadyNotification(context, lite, job.sha256, changes)
+                }
                 partFile.delete()
                 MailboxEnrollmentStore.updateTelemetry(context) {
                     it.copy(lastError = null, lastJobId = job.jobId, lastOutcome = normalizedStatus)
@@ -585,10 +525,9 @@ object UpdateMailboxExecutor {
                     stage = normalizedStatus,
                     status = normalizedStatus,
                     detail = JSONObject()
-                        .put("target", "plus")
-                        .put("importStatus", rawImportStatus)
-                        .put("notificationPosted", notified)
-                        .put("activatesOnNextColdStart", true),
+                        .put("target", job.updateTarget)
+                        .put("importStatus", imported)
+                        .put("notificationPosted", notified),
                 )
             }
         } catch (e: CancellationException) {
@@ -648,80 +587,6 @@ object UpdateMailboxExecutor {
                 JobProcessResult.RETRY
             }
             if (permanent) receiptResult else JobProcessResult.RETRY
-        }
-    }
-
-    private suspend fun processLiteOtaForeground(
-        context: Context,
-        client: MailboxClient,
-        initialEnrollment: MailboxEnrollment,
-        job: RemoteMailboxJob,
-    ): JobProcessResult {
-        val (enrollment, offerResult) = executeWithTokenReload(context, initialEnrollment) { e ->
-            client.mintLiteTransferUrl(e, job.jobId)
-        }
-        val offer = when (offerResult) {
-            is MailboxHttpResult.Ok -> offerResult.value
-            is MailboxHttpResult.AuthRevoked -> {
-                MailboxEnrollmentStore.markAuthRevoked(context, enrollment.environmentId, enrollment.mailboxToken)
-                return JobProcessResult.AUTH_REVOKED
-            }
-            is MailboxHttpResult.NotFound -> return JobProcessResult.DONE
-            is MailboxHttpResult.TransientFailure -> return JobProcessResult.RETRY
-        }
-        return try {
-            val rawImportStatus = applier.importLiteOta(context, offer.url, offer.sha256, offer.sizeBytes)
-            recordPendingOta(context, "lite", job, rawImportStatus, 0)
-            val normalizedStatus = if (rawImportStatus == "already-imported") "already_imported" else "imported"
-            val notified = applier.postOtaReadyNotification(context, lite = true)
-            MailboxEnrollmentStore.updateTelemetry(context) {
-                it.copy(lastError = null, lastJobId = job.jobId, lastOutcome = normalizedStatus)
-            }
-            sendTerminalReceipt(
-                context,
-                client,
-                enrollment,
-                job.jobId,
-                stage = normalizedStatus,
-                status = normalizedStatus,
-                detail = JSONObject()
-                    .put("target", "lite")
-                    .put("importStatus", rawImportStatus)
-                    .put("notificationPosted", notified)
-                    .put("activatesOnNextColdStart", true),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            val retryable = isRetryableLiteError(e)
-            val errorMsg = e.message ?: e.javaClass.simpleName
-            MailboxEnrollmentStore.updateTelemetry(context) {
-                it.copy(lastError = errorMsg, lastJobId = job.jobId, lastOutcome = "failed")
-            }
-            if (retryable) {
-                sendBestEffortProgressReceipt(
-                    context,
-                    client,
-                    enrollment,
-                    job.jobId,
-                    stage = "failed-lite-retry-${System.currentTimeMillis()}",
-                    status = "failed",
-                    retryable = true,
-                    detail = JSONObject().put("error", errorMsg).put("target", "lite"),
-                )
-                JobProcessResult.RETRY
-            } else {
-                sendTerminalReceipt(
-                    context,
-                    client,
-                    enrollment,
-                    job.jobId,
-                    stage = "failed-lite-permanent",
-                    status = "failed",
-                    retryable = false,
-                    detail = JSONObject().put("error", errorMsg).put("target", "lite"),
-                )
-            }
         }
     }
 
@@ -803,19 +668,6 @@ object UpdateMailboxExecutor {
             error is IllegalArgumentException ||
             error is SecurityException ||
             error is IllegalStateException
-
-    private fun isRetryableLiteError(error: Throwable): Boolean {
-        if (error is IOException || error is SocketTimeoutException || error is SocketException || error is UnknownHostException) {
-            return true
-        }
-        val msg = error.message.orEmpty()
-        return msg.contains("timeout", ignoreCase = true) ||
-            msg.contains("timed out", ignoreCase = true) ||
-            msg.contains("network", ignoreCase = true) ||
-            msg.contains("connect", ignoreCase = true) ||
-            msg.contains("http 5", ignoreCase = true) ||
-            msg.contains("download", ignoreCase = true)
-    }
 
     private fun pruneStalePartFiles(context: Context, activeJobIds: Set<String>) {
         MailboxEnrollmentStore.downloadsDir(context).listFiles()?.forEach { file ->

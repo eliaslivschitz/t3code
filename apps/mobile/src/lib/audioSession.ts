@@ -70,6 +70,11 @@ export function acquireAudioSession(
   return token;
 }
 
+/** Whether something is recording, playing or in a voice conversation. */
+export function isAudioSessionHeld(): boolean {
+  return owner !== null && !owner.released;
+}
+
 export function isAudioSessionOwner(token: AudioSessionToken): boolean {
   return owner === token && !token.released;
 }

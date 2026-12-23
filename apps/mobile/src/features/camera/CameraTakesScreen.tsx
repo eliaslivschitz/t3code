@@ -31,6 +31,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import {
@@ -597,7 +598,8 @@ function TakeViewer(props: {
           revision: shownEdit.revision,
         });
       })
-      .finally(() => setDelivering(false));
+      .finally(() => setDelivering(false))
+      .finally(beginForegroundHandoff());
   };
 
   const when = new Date(take.capturedAt).toLocaleString([], {

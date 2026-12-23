@@ -14,6 +14,7 @@ import android.text.TextUtils
 import android.util.Base64
 import android.webkit.WebResourceResponse
 import androidx.webkit.WebViewAssetLoader
+import com.t3tools.updates.UpdateArchiveImporter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -149,17 +150,20 @@ object LocalPages {
             return runCatching { privateFile.name to FileInputStream(privateFile) as InputStream }.getOrNull()
         }
         if (bundledName != null) {
-            return runCatching { bundledName to context.assets.open(bundledName) }.getOrNull()
+            return runCatching { bundledName to openOwn(context, bundledName) }.getOrNull()
         }
         return null
     }
+
+    private fun openOwn(context: Context, bundledName: String): InputStream =
+        UpdateArchiveImporter.openPage(context, bundledName) ?: context.assets.open(bundledName)
 
     /**
      * A page with a stamp that comes with the app gives way only to a newer one that this app can run.
      * Without this, a copy that was pushed once hides the page of every later version of the app.
      */
     private fun mayReplace(context: Context, bundledName: String, copy: File): Boolean {
-        val own = stamp { context.assets.open(bundledName) } ?: return true
+        val own = stamp { openOwn(context, bundledName) } ?: return true
         val other = stamp { FileInputStream(copy) } ?: return false
         return other.built > own.built && other.native <= NATIVE_LEVEL
     }

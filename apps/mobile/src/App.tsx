@@ -151,6 +151,8 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installBackgroundThreadSync, savesEveryThread } from "./connection/background-thread-sync";
 import { installHotThreadKeepAlive } from "./state/hot-thread-keep-alive";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
+import { installPrivateUpdates } from "./features/updates/private-updates";
+import { takeRestartURL } from "./features/updates/restart-place";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -225,7 +227,9 @@ const appLinking = {
       consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+    })) ??
+    takeRestartURL() ??
+    (await launchWorkspaceURL()),
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -329,6 +333,7 @@ const appServiceDisposers = [
   installDoneThreadAppBadge(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installPrivateUpdates(),
   ...(Constants.expoConfig?.extra?.appVariant === "plus" ? [installLitePairHost()] : []),
   installShowcaseCapture(rootPathnameFromState),
 ];

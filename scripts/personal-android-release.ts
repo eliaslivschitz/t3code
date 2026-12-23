@@ -13,6 +13,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { measureCandidateProof } from "./lib/android-candidate-proof.ts";
 import { newestRelease } from "./lib/android-delivery-queue.ts";
+import { commandOutput } from "./lib/command-output.ts";
 import { MEASURED_BY_RESULT, updateRoute, type AndroidVariant } from "./lib/update-route.ts";
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
@@ -334,23 +335,18 @@ const changedPaths = Effect.fn("changedPaths")(function* (
   to: string,
   repoRoot?: string,
 ) {
-  const git = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const output = yield* git
-    .string(
-      ChildProcess.make(
-        "git",
-        ["diff", "--name-only", "--diff-filter=ACDMRTUXB", from, to],
-        repoRoot ? { cwd: repoRoot } : undefined,
-      ),
-    )
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new ReleasePlanError({
-            message: `git diff ${from} ${to} failed: ${error instanceof Error ? error.message : String(error)}`,
-          }),
-      ),
-    );
+  const output = yield* commandOutput(
+    ChildProcess.make(
+      "git",
+      ["-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", from, to],
+      { cwd: repoRoot, stderr: "inherit" },
+    ),
+  ).pipe(
+    Effect.mapError(
+      (error) =>
+        new ReleasePlanError({ message: `git diff ${from} ${to} failed: ${error.message}` }),
+    ),
+  );
   return output.split(/\r?\n/).filter((file) => file.length > 0);
 });
 
@@ -379,8 +375,7 @@ const measureCandidate = Effect.fn("measureCandidate")(function* (
   sourceSha: string,
   variant: AndroidVariant,
 ) {
-  const git = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const head = (yield* git.string(
+  const head = (yield* commandOutput(
     ChildProcess.make("git", ["rev-parse", "HEAD"], { cwd: repoRoot }),
   )).trim();
   if (head !== sourceSha) {
@@ -391,7 +386,6 @@ const measureCandidate = Effect.fn("measureCandidate")(function* (
   // An APK needs the same measurement, so without one this app has nothing to release. The other
   // app still goes out.
   return yield* measureCandidateProof({ repoRoot, variant }).pipe(
-    Effect.retry({ times: 1 }),
     Effect.map((candidate) => ({ candidate })),
     Effect.catch(({ message }) => Effect.succeed({ measurementError: message })),
   );
@@ -452,11 +446,11 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     const paths = reachesVariant(sinceInstalled, variant)
       ? sinceInstalled
       : (sinceNewest ?? sinceInstalled);
-    const known = receipts?.candidates?.[variant];
-    const measured =
-      !known && options?.measureCandidates && receipt?.installed && reachesVariant(paths, variant)
+    const measured = !options?.measureCandidates
+      ? { candidate: receipts?.candidates?.[variant] }
+      : !upToDate && receipt?.installed && reachesVariant(paths, variant)
         ? yield* measureCandidate(repoRoot, sourceSha, variant)
-        : { candidate: known };
+        : {};
     return { paths, upToDate, receipt, ...measured };
   });
   const collected = collectPersonalAndroidRelease({

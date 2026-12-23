@@ -2,6 +2,7 @@ import type { CameraAiSettings } from "@t3tools/client-runtime/camera/pipelines"
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { nativeImageGen, type T3ImageGenModule } from "../image-gen/nativeImageGen";
 import { nativeCamera, type CameraAiModelProgress } from "./nativeCamera";
@@ -169,7 +170,8 @@ export function useCameraAiShot(options: {
           .finally(() => {
             generating = null;
             progress.remove();
-          });
+          })
+          .finally(beginForegroundHandoff());
         followPainting(generating);
         const result = await generating;
         const seconds = Math.round(result.wallMs / 1000);
@@ -237,9 +239,12 @@ export function useCameraAiShot(options: {
     },
     getPainter: () => {
       if (!nativeImageGen || installing) return;
-      installing = nativeImageGen.installModels().finally(() => {
-        installing = null;
-      });
+      installing = nativeImageGen
+        .installModels()
+        .finally(() => {
+          installing = null;
+        })
+        .finally(beginForegroundHandoff());
       followInstall(installing);
     },
   };

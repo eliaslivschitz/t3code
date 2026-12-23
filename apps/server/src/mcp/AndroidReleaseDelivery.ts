@@ -794,13 +794,13 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             : (detail.error ?? (job.state === "revoked" ? "offer revoked externally" : job.state));
         yield* sql`UPDATE android_release_intent SET since=CASE WHEN state!='staged' AND ${state}='staged' THEN ${yield* Clock.currentTimeMillis} ELSE since END,state=${state},reason=${reason} WHERE digest=${intent.digest}`;
         if (state === "staged") {
-          const why = (yield* readWhy(item)).reason;
+          const { reason: why, summary } = yield* readWhy(item);
           if (why)
             yield* notifyPhone(
               intent.digest,
               "release-apk-" + item.variant,
               `${appName(item.variant)} APK${intent.version == null ? "" : ` vc${intent.version}`} ready to install`,
-              `Why an APK: ${why}`.slice(0, 600),
+              `${summary ? `${summary}\n` : ""}Why an APK: ${why}`.slice(0, 600),
             );
         }
       });
@@ -858,81 +858,65 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       ) {
         const now = yield* Clock.currentTimeMillis;
         const intents =
-          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${otaTarget(variant)} AND state IN ('pending','offered','imported') AND job IS NOT NULL ORDER BY since`;
+          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${otaTarget(variant)} AND state IN ('pending','offered') AND job IS NOT NULL ORDER BY since`;
         for (const intent of intents) {
           const ota = yield* decodeInboxItem(intent.item);
           const setState = (state: string, reason: string | null = null) =>
             sql`UPDATE android_release_intent SET state=${state},reason=${reason},since=${now} WHERE digest=${intent.digest}`;
-          if (intent.state !== "imported") {
-            const [job] = yield* sql<{
-              state: string;
-              expires_at: string;
-              last_receipt_json: string | null;
-            }>`SELECT state,expires_at,last_receipt_json FROM android_update_mailbox_jobs WHERE job_id=${intent.job} AND sha256=${intent.digest}`;
-            // A stop after the mailbox job was published but before this row said so leaves a job in any state.
-            if (intent.state === "pending") {
-              if (!job) continue;
-              yield* setState("offered");
-            }
-            if (
-              !job ||
-              job.state === "expired" ||
-              (job.state === "queued" && Date.parse(job.expires_at) <= now)
-            ) {
-              yield* sql`UPDATE android_release_intent SET state='pending',job=NULL,reason='offer expired' WHERE digest=${intent.digest}`;
-              continue;
-            }
-            if (job.state === "failed") {
-              const detail = job.last_receipt_json
-                ? yield* decodeReceiptDetail(job.last_receipt_json).pipe(
-                    Effect.orElseSucceed(() => ({}) as typeof receiptDetail.Type),
-                  )
-                : {};
-              const error = detail.error ?? "The phone reported an OTA update failure.";
-              yield* settleOta(
-                intent,
-                ota,
-                "failed",
-                error,
-                releaseAlertText(
-                  yield* readWhy(ota),
-                  undefined,
-                  error,
-                  "The OTA update was not applied.",
-                  "The phone rejected the archive; check the reason, or ship an APK if the runtime changed.",
-                ),
-              );
-              continue;
-            }
-            if (job.state === "revoked") {
-              yield* settleOta(
-                intent,
-                ota,
-                "held",
-                "offer revoked externally",
-                heldReleaseAlertText(ota, undefined, "offer revoked externally"),
-              );
-              continue;
-            }
-            if (job.state !== "imported" && job.state !== "already_imported") continue;
-            // The phone verified and staged the update. Expo applies it on the next cold launch; the phone reports nothing later.
-            yield* setState("imported");
-            yield* sql`DELETE FROM android_release_delay WHERE target=${intent.target}`;
+          const [job] = yield* sql<{
+            state: string;
+            expires_at: string;
+            last_receipt_json: string | null;
+          }>`SELECT state,expires_at,last_receipt_json FROM android_update_mailbox_jobs WHERE job_id=${intent.job} AND sha256=${intent.digest}`;
+          // A stop after the mailbox job was published but before this row said so leaves a job in any state.
+          if (intent.state === "pending") {
+            if (!job) continue;
+            yield* setState("offered");
           }
-          const [floor] = yield* sql<{
-            version: number | null;
-          }>`SELECT version FROM android_release_floor WHERE target=${variant}`;
-          const shown = yield* readWhy(ota);
-          const done = yield* notifyPhone(
-            intent.digest,
-            "release-ota-" + variant,
-            `${appName(variant)} ${floor?.version ? `vc${floor.version} ` : ""}updated to ${ota.sourceSha.slice(0, 7)}`,
-            `${shown.summary ?? shown.reason ?? "JavaScript update"}\nApplies the next time the app starts.`.slice(
-              0,
-              600,
-            ),
-          );
-          if (done) yield* setState("notified");
+          if (
+            !job ||
+            job.state === "expired" ||
+            (job.state === "queued" && Date.parse(job.expires_at) <= now)
+          ) {
+            yield* sql`UPDATE android_release_intent SET state='pending',job=NULL,reason='offer expired' WHERE digest=${intent.digest}`;
+            continue;
+          }
+          if (job.state === "failed") {
+            const detail = job.last_receipt_json
+              ? yield* decodeReceiptDetail(job.last_receipt_json).pipe(
+                  Effect.orElseSucceed(() => ({}) as typeof receiptDetail.Type),
+                )
+              : {};
+            const error = detail.error ?? "The phone reported an OTA update failure.";
+            yield* settleOta(
+              intent,
+              ota,
+              "failed",
+              error,
+              releaseAlertText(
+                yield* readWhy(ota),
+                undefined,
+                error,
+                "The OTA update was not applied.",
+                "The phone rejected the archive; check the reason, or ship an APK if the runtime changed.",
+              ),
+            );
+            continue;
+          }
+          if (job.state === "revoked") {
+            yield* settleOta(
+              intent,
+              ota,
+              "held",
+              "offer revoked externally",
+              heldReleaseAlertText(ota, undefined, "offer revoked externally"),
+            );
+            continue;
+          }
+          if (job.state !== "imported" && job.state !== "already_imported") continue;
+          // The phone tells the owner about the update and starts it. It reports nothing later.
+          yield* setState("imported");
+          yield* sql`DELETE FROM android_release_delay WHERE target=${intent.target}`;
         }
       });
       // An OTA is only valid for the runtime it was planned against, so every observed install must still match it.

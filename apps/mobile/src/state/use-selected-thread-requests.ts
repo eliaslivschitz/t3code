@@ -69,6 +69,11 @@ const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:user-input-drafts"));
 
+/** Answers to an agent's question stay in memory only, until they are sent. */
+export function hasUnsentAnswers(): boolean {
+  return Object.keys(appAtomRegistry.get(userInputDraftsByRequestKeyAtom)).length > 0;
+}
+
 // Writes start from the suggested answer the user was looking at.
 function seededDraft(
   drafts: Record<string, PendingUserInputDraftAnswer> | undefined,

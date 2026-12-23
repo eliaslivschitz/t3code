@@ -16,7 +16,6 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { openSettings } from "../settings/settings-navigation";
-import { PluginPendingUpdateBanner } from "../updates/PluginPendingUpdateBanner";
 import {
   resolveWhatsAppEnvironment,
   sameWhatsAppResolution,
@@ -25,7 +24,6 @@ import {
 } from "./resolveWhatsAppEnvironment";
 
 import { useCheckpointBinding } from "./useCheckpointBinding";
-import { applyWhatsAppDocument, useAppliedWhatsAppDocumentId } from "./whatsapp-document-update";
 import { WhatsAppInbox } from "./WhatsAppInbox";
 
 const whatsappResolutionAtom = Atom.make((get): WhatsAppResolution => {
@@ -79,47 +77,34 @@ export function WhatsAppScreen() {
   const navigation = useNavigation();
   const workspace = useWorkspaceTabControls();
   const insets = useSafeAreaInsets();
-  const appliedDocumentId = useAppliedWhatsAppDocumentId();
   if (resolution.status === "inactive") return null;
-  const updateBanner = (
-    <PluginPendingUpdateBanner
-      plugin="whatsapp"
-      pluginLabel="WhatsApp"
-      applyDocument={applyWhatsAppDocument}
-      appliedUpdateId={appliedDocumentId}
-      topInset={Platform.OS === "android" ? insets.top : 0}
-    />
-  );
   if (resolution.status !== "ready") {
     return (
-      <View className="flex-1">
-        {updateBanner}
-        <View className="flex-1 items-center justify-center gap-3 p-4">
-          <AppText className="text-xl font-t3-semibold">WhatsApp</AppText>
-          {resolution.status === "empty" ? (
+      <View className="flex-1 items-center justify-center gap-3 p-4">
+        <AppText className="text-xl font-t3-semibold">WhatsApp</AppText>
+        {resolution.status === "empty" ? (
+          <AppText>
+            <T>No environments connected yet.</T>
+          </AppText>
+        ) : resolution.status === "forbidden" ? (
+          <AppText>
+            <T>WhatsApp access is required.</T>
+          </AppText>
+        ) : resolution.status === "unavailable" ? (
+          <>
             <AppText>
-              <T>No environments connected yet.</T>
+              <T>WhatsApp is unavailable.</T>
             </AppText>
-          ) : resolution.status === "forbidden" ? (
-            <AppText>
-              <T>WhatsApp access is required.</T>
-            </AppText>
-          ) : resolution.status === "unavailable" ? (
-            <>
-              <AppText>
-                <T>WhatsApp is unavailable.</T>
-              </AppText>
-              <Button label={gt`Retry`} onPress={refreshWhatsAppAccounts} />
-              <Button
-                tone="text"
-                label={gt`Check connection`}
-                onPress={() => openSettings(navigation, "SettingsOpenWa")}
-              />
-            </>
-          ) : (
-            <AppActivityIndicator />
-          )}
-        </View>
+            <Button label={gt`Retry`} onPress={refreshWhatsAppAccounts} />
+            <Button
+              tone="text"
+              label={gt`Check connection`}
+              onPress={() => openSettings(navigation, "SettingsOpenWa")}
+            />
+          </>
+        ) : (
+          <AppActivityIndicator />
+        )}
       </View>
     );
   }
@@ -131,7 +116,6 @@ export function WhatsAppScreen() {
           Platform.OS === "android" ? 0 : (workspace?.bottomClearance ?? insets.bottom),
       }}
     >
-      {updateBanner}
       <WhatsAppInbox
         key={JSON.stringify([
           resolution.environmentId,
