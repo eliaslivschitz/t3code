@@ -141,6 +141,8 @@ const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_CONFIG_GLOBAL: emptyConfig,
   GIT_CONFIG_NOSYSTEM: "1",
+  // The fixture runs no heavy job, so it must not wait for one of this PC.
+  T3_HEAVY_TURN: "1",
   GIT_CONFIG_COUNT: String(Object.keys(fixtureConfig).length),
   ...Object.fromEntries(
     Object.entries(fixtureConfig).flatMap(([key, value], index) => [
@@ -162,6 +164,7 @@ function launcherFixture() {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/lib/heavy-queue.ts",
     "scripts/lib/update-route.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {

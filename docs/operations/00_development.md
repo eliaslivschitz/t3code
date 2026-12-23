@@ -82,6 +82,12 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 - `apps/web` uses real Chromium (`*.browser.test.{ts,tsx}`) for DOM/React tests (no jsdom) and Node for `*.test.ts`.
 - `vp run check` is the one static check: format, lint, type errors and the Effect rules in Oxlint's type-aware pass, plus `astro check` for `apps/marketing`. Pass paths to check part of the workspace. It runs `effect-tsgo vp check`, the Effect build of Oxlint; stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin. On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
 
+### Heavy jobs one at a time
+
+On a PC where many agents work, two heavy jobs at once run it out of memory, and then everything on it is slow. Create the folder `~/.t3/heavy-queue` to let them take turns, and delete it to turn that off. The queue then covers Android builds, `check:changed`, and `check` for the whole repository, a whole app or the RPC client. An Android build goes first, except before a job that asked more than 20 minutes earlier. Each job also waits up to five minutes for 6 GB of free memory.
+
+`node scripts/heavy-queue.ts` shows what runs and what waits. `node scripts/heavy-queue.ts android|check|blender -- <command>` gives any other command a turn. A command that was killed while it waited gets its place back if it runs again within 15 minutes, an Android build within two hours. If a job runs very long or the queue fails, the others go on without waiting.
+
 ## Desktop artifacts
 
 Unsigned local builds write to `release/`:

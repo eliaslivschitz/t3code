@@ -19,6 +19,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { withHeavyTurn } from "./lib/heavy-queue.ts";
+
 export type NativePlatform = "ios" | "android";
 const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: Schema.String });
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
@@ -788,7 +790,7 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
       ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
       true,
       android,
-    );
+    ).pipe(withHeavyTurn("android", "development app"));
     return yield* fs.copyFile(
       path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),
@@ -843,7 +845,7 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
       [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
       true,
       android,
-    );
+    ).pipe(withHeavyTurn("android", "Nitro development app"));
     return yield* fs.copyFile(
       path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),

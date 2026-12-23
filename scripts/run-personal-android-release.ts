@@ -56,6 +56,7 @@ import {
   writeBuildOutcome,
   writeSkippedBuildOutcome,
 } from "./lib/android-release-watcher.ts";
+import { HEAVY_TURN_ENV, withHeavyTurn } from "./lib/heavy-queue.ts";
 
 const observation = Schema.Struct({
   variant: Schema.Literals(["plus", "lite"]),
@@ -2290,7 +2291,10 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             {
               cwd: worktreeDir,
               logPath: stageLog(`build-apk-${job.variant}`),
-              env: { T3CODE_PLUS_CXX_DIR: NodePath.join(worktreeDir, ".c") },
+              env: {
+                ...HEAVY_TURN_ENV,
+                T3CODE_PLUS_CXX_DIR: NodePath.join(worktreeDir, ".c"),
+              },
             },
           );
           const { runtimeVersion, updateCertificate, artifactSha256 } = yield* Effect.all({
@@ -2343,7 +2347,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           sourceSha: options.sourceSha,
           ledgerPlan: parsedPlan.plan,
           jobs: plan.jobs,
-          buildJob: buildReleaseJob,
+          // Without the commit in the label, the release that replaces this one keeps its place.
+          buildJob: (job) =>
+            buildReleaseJob(job).pipe(withHeavyTurn("android", `release ${job.variant}`)),
         });
 
         const delivery = Option.isSome(observations)

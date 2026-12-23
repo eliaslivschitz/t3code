@@ -43,6 +43,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { HEAVY_TURN_ENV, withHeavyTurn } from "./lib/heavy-queue.ts";
 import { routeSteps } from "./lib/update-route.ts";
 
 const GiB = 1024 ** 3;
@@ -467,7 +468,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   // Output is piped, so keep the colors a terminal would get.
-  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  const env = { ...HEAVY_TURN_ENV, ...(process.stdout.isTTY ? { FORCE_COLOR: "1" } : {}) };
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -759,7 +760,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const results = [
     ...preResults,
-    ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact })),
+    ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact }).pipe(
+      withHeavyTurn("check", "check:changed"),
+    )),
   ];
 
   const summary = ["check:changed summary"];

@@ -211,10 +211,21 @@ function Test-StaleGeneratedAndroidGradle {
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
-$ErrorActionPreference = "Stop"
-
 $mobileDir = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $mobileDir)
+
+# On a PC where heavy jobs take turns, the build starts itself again when it is its turn.
+if (-not $env:T3_HEAVY_TURN) {
+  $ErrorActionPreference = "Continue"
+  $again = @(foreach ($given in $PSBoundParameters.GetEnumerator()) {
+    if ($given.Value -is [switch]) { if ($given.Value) { "-$($given.Key)" } }
+    elseif ("$($given.Value)") { "-$($given.Key)"; "$($given.Value)" }
+  })
+  & node "$repoRoot\scripts\heavy-queue.ts" android -- powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @again
+  exit $LASTEXITCODE
+}
+
+$ErrorActionPreference = "Stop"
 
 if (-not $env:JAVA_HOME) {
   $jbr = "C:\Program Files\Android\Android Studio\jbr"
