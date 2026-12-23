@@ -39,6 +39,9 @@ export function projectTaskLabels(resolve: M) {
       })`Waiting for you`,
     ),
     closeTask: resolve(msg({ context: "verb, close a task" })`Close`),
+    keepTask: resolve(
+      msg({ context: "keep a task waiting for the owner open, so it runs as usual" })`Keep open`,
+    ),
     branchOne: resolve(msg({ context: "one linked branch, after its count" })`branch`),
     branchOther: resolve(msg({ context: "linked branches, after their count" })`branches`),
     noBranches: resolve(msg("No linked branches")),

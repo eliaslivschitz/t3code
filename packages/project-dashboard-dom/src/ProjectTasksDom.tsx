@@ -91,6 +91,8 @@ interface TaskViewContext {
   readonly onBranchAction: ((request: BranchActionRequest) => void) | null;
   /** Null when the owner cannot close tasks here. */
   readonly onCloseTask: ((issueId: string) => void) | null;
+  /** Null when the owner cannot keep tasks open here. */
+  readonly onKeepTask: ((issueId: string) => void) | null;
   readonly pending: boolean;
   /** False when the branches could not be read, so no task may claim it has none. */
   readonly branchesKnown: boolean;
@@ -219,7 +221,7 @@ function BranchItem({
 }
 
 function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: TaskViewContext }) {
-  const { labels, locale, branchesKnown, onCloseTask, pending } = context;
+  const { labels, locale, branchesKnown, onCloseTask, onKeepTask, pending } = context;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const { task, counts } = row;
@@ -303,6 +305,17 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
           >
             {labels.closeTask}
           </button>
+          {onKeepTask ? (
+            <button
+              type="button"
+              className="pd-task-action"
+              disabled={pending}
+              aria-label={`${labels.keepTask} ${task.title}`}
+              onClick={() => onKeepTask(task.id)}
+            >
+              {labels.keepTask}
+            </button>
+          ) : null}
         </div>
       ) : (
         rowButton
@@ -371,6 +384,8 @@ export interface ProjectTasksDomProps {
   readonly onBranchAction: (request: BranchActionRequest) => void;
   /** The owner closes a task waiting for them; `canChange` gates it like a branch change. */
   readonly onCloseTask: (issueId: string) => void;
+  /** The owner keeps a task waiting for them open, which drops its waiting label. */
+  readonly onKeepTask: (issueId: string) => void;
 }
 
 /**
@@ -388,6 +403,7 @@ export function ProjectTasksDom({
   onRefresh,
   onBranchAction,
   onCloseTask,
+  onKeepTask,
 }: ProjectTasksDomProps) {
   const [showDone, setShowDone] = useState(false);
   const running = listedTasks(data);
@@ -406,6 +422,7 @@ export function ProjectTasksDom({
     titles,
     onBranchAction: canChange ? onBranchAction : null,
     onCloseTask: canChange ? onCloseTask : null,
+    onKeepTask: canChange ? onKeepTask : null,
     pending,
     branchesKnown: running?.branchesError === null,
   };

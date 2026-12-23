@@ -113,12 +113,20 @@ interface ThreadBead {
   readonly id: string;
   readonly status: string;
   readonly ownerCloses: boolean;
+  readonly assignee: string | null;
   /** `waiting-owner` as this bead spells it; bd removes a label only by its exact spelling. */
   readonly waitingLabels: ReadonlyArray<string>;
   readonly closeReason: string | null;
 }
 
 const SYNC_CLOSE_REASON = "Its thread settled:";
+
+/** Claimed by another thread (a claim assigns `t3:<threadId>`) and still being worked on there. */
+const workedOnElsewhere = (bead: ThreadBead, threadId: ThreadId) =>
+  bead.status === "in_progress" &&
+  bead.assignee !== null &&
+  bead.assignee.trim() !== "" &&
+  bead.assignee !== `t3:${threadId}`;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
@@ -145,6 +153,7 @@ const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadB
         id: record.id,
         status: record.status,
         ownerCloses: labels.some(isLabel(BEADS_OWNER_CLOSES_LABEL)),
+        assignee: typeof record.assignee === "string" ? record.assignee : null,
         waitingLabels: labels.filter(
           (label): label is string =>
             typeof label === "string" && isLabel(BEADS_WAITING_OWNER_LABEL)(label),
@@ -282,33 +291,39 @@ const make = Effect.gen(function* () {
                 bead,
                 `Its thread settled: ${link}. Only you close this task, so it waits for you.`,
               )
-            : // Tracked before the close, so a crash between the two still lets unsettle reopen it.
-              sql`
+            : workedOnElsewhere(bead, threadId)
+              ? holdForOwner(
+                  projectId,
+                  bead,
+                  `Its thread settled: ${link}, but ${bead.assignee} is still working on it, so it stays open and waits for you.`,
+                )
+              : // Tracked before the close, so a crash between the two still lets unsettle reopen it.
+                sql`
                 INSERT INTO beads_thread_sync_closed (thread_id, project_id, bead_id, wake_noted)
                 VALUES (${threadId}, ${projectId}, ${bead.id}, 0)
                 ON CONFLICT (thread_id, project_id, bead_id) DO UPDATE SET wake_noted = 0
               `.pipe(
-                Effect.andThen(
-                  beads
-                    .request(projectId, {
-                      method: "POST",
-                      path: issuePath(bead.id, ":close"),
-                      body: { actor: SYNC_ACTOR, reason: `${SYNC_CLOSE_REASON} ${link}` },
-                    })
-                    .pipe(
-                      // A close that never happened is not this sync's to reopen later.
-                      Effect.catchCause((cause) =>
-                        untrack(bead.id).pipe(Effect.andThen(Effect.failCause(cause))),
+                  Effect.andThen(
+                    beads
+                      .request(projectId, {
+                        method: "POST",
+                        path: issuePath(bead.id, ":close"),
+                        body: { actor: SYNC_ACTOR, reason: `${SYNC_CLOSE_REASON} ${link}` },
+                      })
+                      .pipe(
+                        // A close that never happened is not this sync's to reopen later.
+                        Effect.catchCause((cause) =>
+                          untrack(bead.id).pipe(Effect.andThen(Effect.failCause(cause))),
+                        ),
                       ),
-                    ),
+                  ),
+                  // The turn judge closed it first: the judge's close is not this sync's to undo.
+                  Effect.flatMap((response) =>
+                    asRecord(response)?.already_closed === true
+                      ? Effect.asVoid(untrack(bead.id))
+                      : Effect.void,
+                  ),
                 ),
-                // The turn judge closed it first: the judge's close is not this sync's to undo.
-                Effect.flatMap((response) =>
-                  asRecord(response)?.already_closed === true
-                    ? Effect.asVoid(untrack(bead.id))
-                    : Effect.void,
-                ),
-              ),
         );
         return;
       case "reopen": {

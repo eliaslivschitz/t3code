@@ -487,6 +487,7 @@ function TasksPage(props: {
           canRefresh
           onRefresh={vi.fn()}
           onCloseTask={vi.fn()}
+          onKeepTask={vi.fn()}
         />
       ),
     },
@@ -556,6 +557,7 @@ it("says why a failed read lists nothing instead of claiming there are no tasks"
       onRefresh={vi.fn()}
       onBranchAction={vi.fn()}
       onCloseTask={vi.fn()}
+      onKeepTask={vi.fn()}
     />,
   );
   await expect.element(screen.getByText("Beads answered HTTP 500.")).toBeVisible();

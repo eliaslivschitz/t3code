@@ -533,6 +533,14 @@ export function ProjectDashboardView({
                       }),
                     )
                   }
+                  onKeepTask={(issueId) =>
+                    changeTasks(() =>
+                      ownerAction({
+                        environmentId,
+                        input: { projectId: project.id, issueId, action: "keep" },
+                      }),
+                    )
+                  }
                 />
               ),
             }}

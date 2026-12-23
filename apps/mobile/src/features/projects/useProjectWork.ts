@@ -113,6 +113,14 @@ export function useProjectWork(
           }),
         );
         return true;
+      case "task-keep":
+        change(() =>
+          ownerAction({
+            environmentId,
+            input: { projectId, issueId: action.issueId, action: "keep" },
+          }),
+        );
+        return true;
       default:
         return false;
     }

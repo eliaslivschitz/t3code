@@ -128,7 +128,8 @@ export type BeadsProjectInput = typeof BeadsProjectInput.Type;
 export const BeadsOwnerActionInput = Schema.Struct({
   projectId: ProjectId,
   issueId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-  action: Schema.Literals(["close", "reopen", "release"]),
+  /** `keep`: the owner keeps a task waiting for them open, which drops `waiting-owner`. */
+  action: Schema.Literals(["close", "reopen", "release", "keep"]),
 });
 export type BeadsOwnerActionInput = typeof BeadsOwnerActionInput.Type;
 

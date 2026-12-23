@@ -35,6 +35,7 @@ interface Bead {
   labels: Array<string>;
   readonly thread: ThreadId;
   readonly comments: Array<string>;
+  assignee?: string;
   /** The turn judge closes it right after the sync reads it. */
   judgedAfterRead?: boolean;
   /** bd refuses to close it, as with an open blocker. */
@@ -67,6 +68,7 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
               status: entry.status,
               labels: [...entry.labels],
               metadata: { t3_thread: entry.thread },
+              ...(entry.assignee === undefined ? {} : { assignee: entry.assignee }),
               ...(entry.closeReason === undefined ? {} : { close_reason: entry.closeReason }),
             };
             if (entry.judgedAfterRead === true) entry.status = "closed";
@@ -238,11 +240,12 @@ it("treats only a client's bare UUID command as the owner", () => {
 });
 
 it.effect(
-  "settling closes the thread's beads, holds owner-closes ones, and repeats do nothing",
+  "settling closes the thread's beads, holds owner-closes and taken ones, and repeats do nothing",
   () => {
     const h = harness([
       bead("b-open"),
-      bead("b-working", "in_progress"),
+      { ...bead("b-working", "in_progress"), assignee: `t3:${threadId}` },
+      { ...bead("b-taken", "in_progress"), assignee: `t3:${otherThreadId}` },
       bead("b-owner", "open", ["owner-closes"]),
       bead("b-done", "closed"),
       bead("b-elsewhere", "open", [], otherThreadId),
@@ -251,16 +254,14 @@ it.effect(
       h.push("thread.settled", AGENT);
       yield* h.run;
       const status = (id: string) => h.bd.byId.get(id)?.status;
-      expect(["b-open", "b-working", "b-owner", "b-done", "b-elsewhere"].map(status)).toEqual([
-        "closed",
-        "closed",
-        "open",
-        "closed",
-        "open",
-      ]);
+      expect(
+        ["b-open", "b-working", "b-taken", "b-owner", "b-done", "b-elsewhere"].map(status),
+      ).toEqual(["closed", "closed", "in_progress", "open", "closed", "open"]);
       const owner = h.bd.byId.get("b-owner")!;
       expect(owner.labels).toEqual(["owner-closes", "waiting-owner"]);
       expect(owner.comments).toHaveLength(1);
+      // Another thread still works on it, so it waits for the owner instead of closing.
+      expect(h.bd.byId.get("b-taken")?.labels).toEqual(["waiting-owner"]);
 
       // The owner settling it again finds nothing left to do.
       const before = [...h.bd.writes];

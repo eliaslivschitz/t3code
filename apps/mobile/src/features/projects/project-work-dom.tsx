@@ -21,6 +21,7 @@ export function projectWorkProps(
           onRefresh={() => send({ kind: "tasks-refresh" })}
           onBranchAction={(request) => send({ kind: "branch-action", ...request })}
           onCloseTask={(issueId) => send({ kind: "task-close", issueId })}
+          onKeepTask={(issueId) => send({ kind: "task-keep", issueId })}
         />
       ),
     },

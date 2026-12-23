@@ -146,6 +146,14 @@ function TaskRows({
                 onPress={() => onAction({ kind: "task-close", issueId: task.id })}
               />
             ) : null}
+            {waiting && canChange ? (
+              <ListActionRow
+                label={labels.keepTask}
+                disabled={pending}
+                accessibilityLabel={`${labels.keepTask} ${isolateText(task.title)}`}
+                onPress={() => onAction({ kind: "task-keep", issueId: task.id })}
+              />
+            ) : null}
             {expanded && branchesKnown && row.branches.length === 0 ? (
               <Notice>{labels.noBranches}</Notice>
             ) : null}

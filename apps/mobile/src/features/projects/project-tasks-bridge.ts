@@ -19,7 +19,7 @@ export type ProjectTasksAction =
   | { readonly kind: "work-view"; readonly view: ProjectWorkView }
   | { readonly kind: "tasks-refresh" }
   | ({ readonly kind: "branch-action" } & BranchActionRequest)
-  | { readonly kind: "task-close"; readonly issueId: string };
+  | { readonly kind: "task-close" | "task-keep"; readonly issueId: string };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -36,9 +36,10 @@ export function parseProjectTasksAction(
     }
     case "tasks-refresh":
       return { kind: "tasks-refresh" };
-    case "task-close": {
+    case "task-close":
+    case "task-keep": {
       const issueId = field("issueId");
-      return isText(issueId) ? { kind: "task-close", issueId } : null;
+      return isText(issueId) ? { kind: message.kind, issueId } : null;
     }
     case "branch-action": {
       const [action, issueId, branch, reason] = ["action", "issueId", "branch", "reason"].map(

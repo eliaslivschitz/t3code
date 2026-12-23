@@ -577,7 +577,7 @@ export class BeadsService extends Context.Service<
       projectId: ProjectId,
       branches: Effect.Effect<ReadonlyArray<BeadsBranchLink>, BeadsError>,
     ) => Effect.Effect<BeadsProjectTasks>;
-    /** The owner closes, reopens, or releases a bead from `owner-closes`. */
+    /** The owner closes, reopens, keeps open, or releases a bead from `owner-closes`. */
     readonly ownerAction: (
       projectId: ProjectId,
       issueId: string,
@@ -1450,7 +1450,20 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
   ) {
     const target = yield* targetOf(projectId);
     const path = `/issues/${encodeURIComponent(issueId)}`;
+    const dropWaiting = async () => {
+      const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
+      const waiting = Array.isArray(labels)
+        ? labels.filter((label) => hasWaitingOwner({ labels: [label] }))
+        : [];
+      if (waiting.length === 0) return null;
+      return call(target, {
+        method: "PATCH",
+        path,
+        body: { actor: OWNER_ACTOR, patch: { remove_labels: waiting } },
+      });
+    };
     yield* send(target, async () => {
+      if (action === "keep") return dropWaiting();
       if (action === "release") {
         // bd matches a label by its exact spelling, so remove it the way the issue spells it.
         const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
@@ -1472,20 +1485,8 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
         },
       });
-      if (action === "close") {
-        // The owner answered; a later reopen must not show it as waiting again.
-        const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
-        const waiting = Array.isArray(labels)
-          ? labels.filter((label) => hasWaitingOwner({ labels: [label] }))
-          : [];
-        if (waiting.length > 0) {
-          await call(target, {
-            method: "PATCH",
-            path,
-            body: { actor: OWNER_ACTOR, patch: { remove_labels: waiting } },
-          });
-        }
-      }
+      // The owner answered; a later reopen must not show it as waiting again.
+      if (action === "close") await dropWaiting();
       return result;
     });
   });

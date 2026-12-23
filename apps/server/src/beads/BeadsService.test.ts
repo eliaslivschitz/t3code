@@ -1084,7 +1084,7 @@ it("gates only a close or the removal of owner-closes, on one issue", () => {
 it.effect("refuses an agent's close of an owner-closes bead; the owner changes it", () => {
   const fake = fakeBeads({
     modes: { [ALPHA_ROOT]: "server" },
-    labels: { "app-voice": ["Owner-Closes"], "app-fix": ["bug"] },
+    labels: { "app-voice": ["Owner-Closes"], "app-fix": ["bug"], "app-wait": ["Waiting-Owner"] },
   });
   return Effect.gen(function* () {
     const beads = yield* BeadsService;
@@ -1129,6 +1129,9 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
     yield* beads.ownerAction(alpha, "app-voice", "close");
     yield* beads.ownerAction(alpha, "app-voice", "reopen");
     yield* beads.ownerAction(alpha, "app-voice", "release");
+    // Keeping a task open only drops its waiting label; one without it is left alone.
+    yield* beads.ownerAction(alpha, "app-wait", "keep");
+    yield* beads.ownerAction(alpha, "app-fix", "keep");
     const writes = fake
       .requests()
       .filter((request) => request.method !== "GET")
@@ -1140,7 +1143,11 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
       "POST /issues/app-voice:close",
       "POST /issues/app-voice:reopen",
       "PATCH /issues/app-voice",
+      "PATCH /issues/app-wait",
     ]);
+    expect(fake.requests().filter((request) => request.method === "PATCH")[1]?.body).toMatchObject({
+      patch: { remove_labels: ["Waiting-Owner"] },
+    });
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
 });
 
