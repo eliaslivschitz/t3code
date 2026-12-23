@@ -13,7 +13,9 @@ If processing falls behind, the recording is not affected. The remaining work fi
 
 ## Try different paths
 
-Tap a connection point to continue it with another node, or tap a wire to put a node in the middle. **קנבסים** (canvases) has ready-made paths for live transcription, noise removal, speaker labels, and a spoken password. To compare paths, open the **ניסוי** (test) tab, type the sentence that was read, and see which path came closest.
+Tap a connection point to continue it with another node, or tap a wire to put a node in the middle. **קנבסים** (canvases) has ready-made paths for live transcription, noise removal, speaker labels, transcribing one saved voice, and a spoken password. To compare paths, open the **ניסוי** (test) tab, type the sentence that was read, and see which path came closest.
+
+Some nodes answer a question, such as **זה הקול?** (is it this voice?). To transcribe only while the answer is yes, connect it straight to the transcription. The studio adds the node that stops everything else on the way.
 
 Each node can run on the CPU, GPU, or NPU where its model supports it. The NPU is available only in T3Code+ on a phone that has one.
 

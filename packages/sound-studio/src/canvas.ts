@@ -1,4 +1,4 @@
-import { wireProblem, type Board, type Graph, type Port, type Wire } from "./board.ts";
+import type { Board, Graph, Port, Wire } from "./board.ts";
 import { $, button, fill, h, icon, iconButton } from "./dom.ts";
 
 interface Held {
@@ -104,7 +104,6 @@ export class CanvasView {
                     "data-node": n.id,
                     "data-port": p.id,
                     "data-side": side,
-                    "data-kind": p.kind,
                     role: "button",
                     "aria-label": `${side === "in" ? "כניסה" : "יציאה"}: ${p.label}`,
                   },
@@ -278,8 +277,7 @@ export class CanvasView {
     });
   }
   private fits(held: Held, el: HTMLElement) {
-    if (el.dataset.kind !== held.port.kind || el.dataset.side === held.side) return false;
-    return !wireProblem(this.board.kit, this.board.graph, this.wireTo(held, el));
+    return el.dataset.side !== held.side && !this.board.problem(this.wireTo(held, el));
   }
   private wireTo(held: Held, el: HTMLElement): Wire {
     const id = el.dataset.node!,
@@ -303,6 +301,14 @@ export class CanvasView {
     this.held = undefined;
     this.loose = undefined;
     this.select();
+  }
+  /** Connects what is held to this port, and makes room for a node that came in between. */
+  private connect(el: HTMLElement) {
+    const wire = this.wireTo(this.held!, el);
+    this.drop();
+    if (!this.board.connect(wire)) return;
+    this.board.tidy(this.height, false);
+    this.fit();
   }
 
   private apply() {
@@ -329,6 +335,8 @@ export class CanvasView {
     this.zoom = next;
     this.apply();
   }
+  /** How far from the top a card stays. The hint lies there, and must not cover an input. */
+  private clear = (id: string) => (this.board.def(id).inputs.length ? 74 : 28);
   fit() {
     const { nodes } = this.board.graph;
     if (!nodes.length) return;
@@ -337,10 +345,11 @@ export class CanvasView {
       right = Math.max(...nodes.map((n) => n.x + 208)),
       top = Math.min(...nodes.map((n) => n.y)),
       bottom = Math.max(...nodes.map((n) => n.y + this.height(n.id))),
-      zoom = Math.min((r.width - 36) / (right - left), (r.height - 56) / (bottom - top), 1.1);
-    this.zoom = Math.max(0.3, zoom);
+      zoom = Math.min((r.width - 36) / (right - left), (r.height - 56) / (bottom - top), 1.1),
+      above = Math.max(...nodes.map((n) => this.clear(n.id) - (n.y - top) * zoom));
+    this.zoom = Math.max(0.3, Math.min(zoom, (r.height - above - 28) / (bottom - top)));
     this.x = (r.width - (left + right) * this.zoom) / 2;
-    this.y = Math.max(28 - top * this.zoom, (r.height - (top + bottom) * this.zoom) / 2);
+    this.y = Math.max(above - top * this.zoom, (r.height - (top + bottom) * this.zoom) / 2);
     this.apply();
   }
   /** Where a new node goes when nothing says otherwise. */
@@ -370,10 +379,11 @@ export class CanvasView {
       x = n.x * this.zoom + this.x,
       y = n.y * this.zoom + this.y,
       w = 208 * this.zoom,
-      t = this.height(id) * this.zoom;
+      t = this.height(id) * this.zoom,
+      above = this.clear(id);
     if (x < 8) this.x += 8 - x;
     else if (x + w > r.width - 8) this.x -= x + w - r.width + 8;
-    if (y < 24) this.y += 24 - y;
+    if (y < above) this.y += above - y;
     else if (y + t > r.height - 24) this.y -= y + t - r.height + 24;
     this.apply();
   }
@@ -530,16 +540,11 @@ export class CanvasView {
       } else if (was === "wire") {
         const port = target!.closest<HTMLElement>(".port")!;
         if (wasHeld && !moved) {
-          const wire = this.wireTo(this.held!, port);
-          this.drop();
-          this.board.connect(wire);
+          this.connect(port);
         } else if (moved && this.held) {
           const to = portUnder(e.clientX, e.clientY);
-          if (to) {
-            const wire = this.wireTo(this.held, to);
-            this.drop();
-            this.board.connect(wire);
-          } else {
+          if (to) this.connect(to);
+          else {
             const at = this.toWorld(e.clientX, e.clientY);
             tap(() => this.pickFromHeld(at));
           }

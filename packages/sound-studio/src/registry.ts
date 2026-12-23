@@ -193,7 +193,7 @@ export const NODES: readonly NodeDef[] = [
         5,
         30,
         5,
-        "שניות",
+        "שנ׳",
         "ארוך יותר מדויק יותר, וגם מגיע מאוחר יותר.",
       ),
     ],
@@ -299,7 +299,7 @@ export const NODES: readonly NodeDef[] = [
     outputs: [GATE_OUT],
     fields: [
       range("level", "רגישות", 0.5, 0.1, 0.9, 0.05, undefined, "נמוך יותר תופס גם לחש."),
-      range("hang", "להישאר דלוק אחרי הדיבור", 0.4, 0, 2, 0.1, "שניות"),
+      range("hang", "להישאר דלוק אחרי הדיבור", 0.4, 0, 2, 0.1, "שנ׳"),
     ],
     models: () => ["vad"],
     cost: 0.05,
@@ -325,7 +325,7 @@ export const NODES: readonly NodeDef[] = [
         undefined,
         "גבוה יותר חוסם יותר זרים, ולפעמים גם את הקול הנכון.",
       ),
-      range("span", "על כמה דיבור להחליט", 1.5, 0.5, 5, 0.5, "שניות"),
+      range("span", "על כמה דיבור להחליט", 1.5, 0.5, 5, 0.5, "שנ׳"),
     ],
     models: (p) => [String(p.model ?? "spk-base")],
     cost: 0.25,
@@ -478,7 +478,7 @@ export const NODES: readonly NodeDef[] = [
     inputs: [AUDIO_IN],
     outputs: [EVENT_OUT, { id: "on", kind: "gate", label: "סיים" }],
     fields: [
-      range("pause", "אחרי כמה שקט לשאול", 0.3, 0.1, 1.5, 0.1, "שניות"),
+      range("pause", "אחרי כמה שקט לשאול", 0.3, 0.1, 1.5, 0.1, "שנ׳"),
       range("level", "כמה בטוח", 0.5, 0.1, 0.9, 0.05),
     ],
     models: () => ["turn", "vad"],
@@ -579,7 +579,16 @@ export const NODES: readonly NodeDef[] = [
     outputs: [AUDIO_OUT],
     fields: [
       { id: "invert", label: "הפוך: להעביר כשהתנאי כבוי", type: "toggle", value: false },
-      range("before", "לפתוח מעט לפני ואחרי", 0.2, 0, 1, 0.05, "שניות"),
+      range(
+        "before",
+        "לפתוח מעט לפני ואחרי",
+        1,
+        0,
+        2,
+        0.05,
+        "שנ׳",
+        "נמוך יותר עלול לחתוך מילה ראשונה. גבוה יותר מגיע מאוחר יותר, ומכניס קצת ממי שדיבר לפני ואחרי.",
+      ),
     ],
   },
   {
@@ -674,6 +683,7 @@ export const KIT = kitOf<NodeDef>({
     speakers: { name: "דוברים", color: "--speakers" },
     events: { name: "אירוע", color: "--events" },
   } satisfies Record<Kind, unknown>,
+  between: { "gate>audio": "gate-audio", "gate>text": "gate-text" },
 });
 export const DEFS = KIT.defs;
 

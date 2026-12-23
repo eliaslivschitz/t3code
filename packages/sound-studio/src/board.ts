@@ -97,6 +97,8 @@ export interface Kit<D extends NodeDef = NodeDef> {
   readonly defs: ReadonlyMap<string, D>;
   /** Every kind of wire: what it carries, and the CSS variable of its colour. */
   readonly kinds: Readonly<Record<string, { readonly name: string; readonly color: string }>>;
+  /** The type of node two kinds meet through, by "from>to". A condition reaches sound that way. */
+  readonly between?: Readonly<Record<string, string>>;
 }
 export const kitOf = <D extends NodeDef>(kit: Omit<Kit<D>, "defs">): Kit<D> => ({
   ...kit,
@@ -114,14 +116,24 @@ export const defaults = <D extends NodeDef>(def: D) =>
     D["fields"][number]["value"]
   >;
 
-/** Why two ports cannot be connected, in words, or nothing. */
-export function wireProblem(kit: Kit, graph: Graph, wire: Wire): string | undefined {
+/** The node this wire has to go through, when its ends are of two kinds that only meet in one. */
+function between<D extends NodeDef>(kit: Kit<D>, graph: Graph, wire: Wire): D | undefined {
+  const defOf = (id: string) => kit.defs.get(graph.nodes.find((n) => n.id === id)?.type ?? ""),
+    to = defOf(wire.to),
+    a = defOf(wire.from)?.outputs.find((p) => p.id === wire.out)?.kind,
+    b = to?.inputs.find((p) => p.id === wire.in)?.kind;
+  // A node with an input of its own for the first kind takes it there.
+  if (to?.inputs.some((p) => p.kind === a)) return undefined;
+  return kit.defs.get(kit.between?.[`${a}>${b}`] ?? "");
+}
+/** Why two ports cannot be connected, in words, or nothing. `via` is the node they meet through. */
+export function wireProblem(kit: Kit, graph: Graph, wire: Wire, via?: NodeDef): string | undefined {
   const from = graph.nodes.find((n) => n.id === wire.from),
     to = graph.nodes.find((n) => n.id === wire.to),
     a = from && kit.defs.get(from.type)?.outputs.find((p) => p.id === wire.out),
     b = to && kit.defs.get(to.type)?.inputs.find((p) => p.id === wire.in);
   if (!a || !b) return "החיבור לא קיים";
-  if (a.kind !== b.kind) return `כאן מתחבר רק ${kit.kinds[b.kind]!.name}`;
+  if (a.kind !== b.kind && !via) return `כאן מתחבר רק ${kit.kinds[b.kind]!.name}`;
   const seen = new Set([wire.to]);
   for (const id of seen) for (const w of graph.wires) if (w.from === id) seen.add(w.to);
   if (seen.has(wire.from)) return "החיבור הזה היה סוגר מעגל";
@@ -210,10 +222,16 @@ export function tidy(graph: Graph, heightOf: (id: string) => number) {
   }
 }
 
+interface End {
+  readonly id: string;
+  readonly port: string;
+}
 export interface Near {
-  readonly from?: { readonly id: string; readonly port: string };
-  readonly to?: { readonly id: string; readonly port: string };
+  readonly from?: End;
+  readonly to?: End;
   readonly wire?: Wire;
+  /** Another output that goes into the new node. */
+  readonly also?: End;
 }
 export type Part = "graph" | "status" | "select" | "panel" | "takes" | "voices";
 
@@ -288,13 +306,47 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
       g.wires = graph.wires;
     });
   }
-  connect(wire: Wire) {
-    const problem = wireProblem(this.kit, this.graph, wire);
-    if (problem) {
-      toast(problem);
-      return;
-    }
-    this.change((g) => plug(this.kit, g, wire));
+  /** Why these two ports cannot be connected, in words, or nothing. */
+  problem = (wire: Wire) =>
+    wireProblem(this.kit, this.graph, wire, between(this.kit, this.graph, wire));
+  /** Connects two ports, and returns the node that had to go between them, if there is one. */
+  connect(wire: Wire): N | undefined {
+    const via = between(this.kit, this.graph, wire),
+      problem = wireProblem(this.kit, this.graph, wire, via);
+    if (via && !problem) return this.join(via, wire);
+    if (problem) toast(problem);
+    else this.change((g) => plug(this.kit, g, wire));
+    return undefined;
+  }
+  /** Connects two ports of different kinds through a new node. */
+  private join(via: D, wire: Wire) {
+    const from = this.node(wire.from)!,
+      to = this.node(wire.to)!,
+      { kind } = this.def(wire.to).inputs.find((p) => p.id === wire.in)!,
+      // What went in there until now, or else what the condition itself listens to.
+      feed =
+        this.graph.wires.find((w) => w.to === wire.to && w.in === wire.in) ??
+        this.upstream(wire.from, kind);
+    toast(`"${via.title}" נוסף באמצע`);
+    return this.add(
+      via,
+      { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+      {
+        ...(feed ? { from: { id: feed.from, port: feed.out } } : {}),
+        to: { id: wire.to, port: wire.in },
+        also: { id: wire.from, port: wire.out },
+      },
+    );
+  }
+  /** The nearest wire of this kind on the way to a node. */
+  private upstream(id: string, kind: string) {
+    const seen = new Set([id]);
+    for (const at of seen)
+      for (const w of this.graph.wires.filter((w) => w.to === at)) {
+        if (this.def(w.from).outputs.find((p) => p.id === w.out)!.kind === kind) return w;
+        seen.add(w.from);
+      }
+    return undefined;
   }
   disconnect(wire: Wire) {
     this.change((g) => {
@@ -312,11 +364,12 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
       g.nodes = g.nodes.filter((n) => n.id !== id);
       g.wires = g.wires.filter((w) => w.from !== id && w.to !== id);
       // Taking a step out of a chain leaves the chain connected.
-      if (ins.length === 1)
-        for (const o of outs) {
-          const wire = { from: ins[0]!.from, out: ins[0]!.out, to: o.to, in: o.in };
-          if (!wireProblem(this.kit, g, wire)) g.wires.push(wire);
-        }
+      for (const o of outs) {
+        const [wire, other] = ins
+          .map((i) => ({ from: i.from, out: i.out, to: o.to, in: o.in }))
+          .filter((w) => !wireProblem(this.kit, g, w));
+        if (wire && !other) plug(this.kit, g, wire);
+      }
     });
   }
   setParam(id: string, key: string, value: Value, step = true) {
@@ -368,9 +421,9 @@ export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef =
       const from = near?.wire ? { id: near.wire.from, port: near.wire.out } : near?.from,
         to = near?.wire ? { id: near.wire.to, port: near.wire.in } : near?.to;
       if (near?.wire) g.wires = g.wires.filter((w) => !sameWire(w, near.wire!));
-      if (from) {
-        const into = def.inputs.find((p) => p.kind === kind("outputs", from.id, from.port));
-        if (into) g.wires.push({ from: from.id, out: from.port, to: node.id, in: into.id });
+      for (const end of [from, near?.also]) {
+        const into = end && def.inputs.find((p) => p.kind === kind("outputs", end.id, end.port));
+        if (into) g.wires.push({ from: end.id, out: end.port, to: node.id, in: into.id });
       }
       if (to) {
         const out = def.outputs.find((p) => p.kind === kind("inputs", to.id, to.port));

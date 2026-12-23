@@ -296,7 +296,7 @@ const gateAudio: CreateProcessor = (c) => {
   const held = new Held(),
     spans: GateItem[] = [],
     invert = c.params.invert === true,
-    before = Math.round(num(c, "before", 0.2) * SR);
+    before = Math.round(num(c, "before", 1) * SR);
   let until = -1,
     open = false;
   const move = (last: boolean) => {
