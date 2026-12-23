@@ -23,7 +23,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useNavigation, useRoute, type StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -59,6 +59,22 @@ const THREADS_SHOWN = 5;
 
 const windowKey = (window: LimitPoolWindow) => `${window.kind}:${window.id}`;
 const points = (value: number, locale: string) => formatPercent(value / 100, 1, locale);
+const whole = (value: number, locale: string) => formatPercent(value / 100, 0, locale);
+
+/** Counted labels that read right for one. */
+function useCounts() {
+  const m = useMessages();
+  return {
+    threads: (count: number) =>
+      m(
+        msg`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+      ),
+    subagents: (count: number) =>
+      m(
+        msg`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`,
+      ),
+  };
+}
 
 function driverInstances(
   driver: ProviderDriverKind,
@@ -97,6 +113,7 @@ export function QuotaBreakdownRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const counts = useCounts();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   const { driver } = props.pool;
@@ -115,7 +132,7 @@ export function QuotaBreakdownRow(props: {
       {active.threads + active.subagents > 0 ? (
         <Text fontSize={13} color={theme.secondary}>
           {m(
-            msg`${{ threads: active.threads }} working · ${{ subagents: active.subagents }} subagents`,
+            msg`${{ threads: active.threads }} working · ${{ subagents: counts.subagents(active.subagents) }}`,
           )}
         </Text>
       ) : null}
@@ -243,6 +260,7 @@ function WindowBreakdown(props: {
   const { presentations, window } = props;
   const theme = useTheme();
   const m = useMessages();
+  const counts = useCounts();
   const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState<string | null>(null);
   const query = usageAttributionInput(props.provider, props.windows, props.now);
@@ -297,11 +315,11 @@ function WindowBreakdown(props: {
     <View layout={{ gap: 12 }}>
       <Card gap={12}>
         <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-          {m(msg`${{ used: points(window.usedPercent, locale) }} used`)}
+          {m(msg`${{ used: whole(window.usedPercent, locale) }} used`)}
         </Text>
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {m(
-            msg`${{ added: points(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`,
+            msg`${{ added: whole(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`,
           )}
         </Text>
         <QuotaChart breakdown={breakdown} chart={chart} time={time} />
@@ -366,7 +384,7 @@ function WindowBreakdown(props: {
                   </Text>
                   <Text fontSize={12} color={theme.secondary}>
                     {thread.subagents > 0
-                      ? `${formatUsd(thread.costUsd, locale)} · ${m(msg`+${{ count: thread.subagents }} subagents`)}`
+                      ? `${formatUsd(thread.costUsd, locale)} · +${counts.subagents(thread.subagents)}`
                       : formatUsd(thread.costUsd, locale)}
                   </Text>
                 </View>
@@ -473,7 +491,7 @@ function QuotaChart(props: {
       {column ? (
         <View layout={{ gap: 4 }}>
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-            {m(msg`${{ time: time(column.at) }}: ${{ used: points(column.used, locale) }} used`)}
+            {m(msg`${{ time: time(column.at) }}: ${{ used: whole(column.used, locale) }} used`)}
           </Text>
           {rises.map((segment) => (
             <View key={segment.key} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -499,6 +517,7 @@ function WorkingNow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const counts = useCounts();
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const active = activeProviderThreads(shells, driverInstances(props.driver, props.presentations));
@@ -509,7 +528,7 @@ function WorkingNow(props: {
     <Card>
       <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
         {m(
-          msg`Working now: ${{ threads: active.threads }} threads · ${{ subagents: active.subagents }} subagents`,
+          msg`Working now: ${{ threads: counts.threads(active.threads) }} · ${{ subagents: counts.subagents(active.subagents) }}`,
         )}
       </Text>
       {active.rows.map(({ thread, subagent, nativeSubagents }) => (
@@ -531,7 +550,7 @@ function WorkingNow(props: {
             {[
               projectName(thread.environmentId, thread.projectId),
               thread.modelSelection.model,
-              nativeSubagents > 0 ? m(msg`+${{ count: nativeSubagents }} subagents`) : null,
+              nativeSubagents > 0 ? `+${counts.subagents(nativeSubagents)}` : null,
             ]
               .filter(Boolean)
               .join(" · ")}

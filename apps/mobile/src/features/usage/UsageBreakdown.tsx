@@ -24,7 +24,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useLocale } from "gt-react-native";
+import { T, useGT, useLocale, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View, type GestureResponderEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -55,6 +55,18 @@ const THREADS_SHOWN = 5;
 
 const windowKey = (window: LimitPoolWindow) => `${window.kind}:${window.id}`;
 const points = (value: number, locale: string) => formatPercent(value / 100, 1, locale);
+const whole = (value: number, locale: string) => formatPercent(value / 100, 0, locale);
+
+/** Counted labels that read right for one. */
+function useCounts() {
+  const gt = useGT();
+  return {
+    threads: (count: number) =>
+      gt`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+    subagents: (count: number) =>
+      gt`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`,
+  };
+}
 
 function driverInstances(
   driver: ProviderDriverKind,
@@ -79,6 +91,7 @@ export function QuotaBreakdownRow({
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const counts = useCounts();
   const shells = useThreadShells();
   if (usageProviderOfDriver(pool.driver) === null) return null;
   const active = activeProviderThreads(shells, driverInstances(pool.driver, presentations));
@@ -95,7 +108,7 @@ export function QuotaBreakdownRow({
       </Text>
       {active.threads + active.subagents > 0 ? (
         <Text className="text-sm text-foreground-muted">
-          {gt`${{ threads: active.threads }} working · ${{ subagents: active.subagents }} subagents`}
+          {gt`${{ threads: active.threads }} working · ${{ subagents: counts.subagents(active.subagents) }}`}
         </Text>
       ) : null}
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-tertiary" />
@@ -238,6 +251,7 @@ function WindowBreakdown({
   readonly rangeMs: number | null;
 }) {
   const gt = useGT();
+  const counts = useCounts();
   const locale = useLocale();
   const openThread = useOpenLinkedThread();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -293,10 +307,10 @@ function WindowBreakdown({
     <View className="gap-3">
       <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
         <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-          {gt`${{ used: points(window.usedPercent, locale) }} used`}
+          {gt`${{ used: whole(window.usedPercent, locale) }} used`}
         </Text>
         <Text className="text-sm text-foreground-muted">
-          {gt`${{ added: points(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`}
+          {gt`${{ added: whole(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`}
         </Text>
         <QuotaChart breakdown={breakdown} chart={chart} time={time} />
         {breakdown.estimatedUntil !== null && breakdown.estimatedUntil > breakdown.from ? (
@@ -350,9 +364,7 @@ function WindowBreakdown({
                   </Text>
                   <Text className="text-xs tabular-nums text-foreground-muted">
                     {formatUsd(thread.costUsd, locale)}
-                    {thread.subagents > 0
-                      ? ` · ${gt`+${{ count: thread.subagents }} subagents`}`
-                      : ""}
+                    {thread.subagents > 0 ? ` · +${counts.subagents(thread.subagents)}` : ""}
                   </Text>
                 </View>
                 <Text className="text-sm tabular-nums text-foreground">
@@ -470,7 +482,7 @@ function QuotaChart({
       {column ? (
         <View className="gap-1">
           <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-            {gt`${{ time: time(column.at) }}: ${{ used: points(column.used, locale) }} used`}
+            {gt`${{ time: time(column.at) }}: ${{ used: whole(column.used, locale) }} used`}
           </Text>
           {rises.map((segment) => (
             <View key={segment.key} className="flex-row items-center gap-2">
@@ -498,6 +510,7 @@ function WorkingNow({
   readonly presentations: Presentations;
 }) {
   const gt = useGT();
+  const counts = useCounts();
   const shells = useThreadShells();
   const projects = useProjects();
   const openThread = useOpenLinkedThread();
@@ -508,7 +521,7 @@ function WorkingNow({
   return (
     <View className="gap-1 rounded-[24px] border-continuous bg-grouped-card p-4">
       <Text className="text-base font-t3-medium text-foreground">
-        {gt`Working now: ${{ threads: active.threads }} threads · ${{ subagents: active.subagents }} subagents`}
+        {gt`Working now: ${{ threads: counts.threads(active.threads) }} · ${{ subagents: counts.subagents(active.subagents) }}`}
       </Text>
       {active.rows.map(({ thread, subagent, nativeSubagents }) => (
         <Pressable
@@ -525,7 +538,7 @@ function WorkingNow({
             {[
               projectName(thread.environmentId, thread.projectId),
               thread.modelSelection.model,
-              nativeSubagents > 0 ? gt`+${{ count: nativeSubagents }} subagents` : null,
+              nativeSubagents > 0 ? `+${counts.subagents(nativeSubagents)}` : null,
             ]
               .filter(Boolean)
               .join(" · ")}

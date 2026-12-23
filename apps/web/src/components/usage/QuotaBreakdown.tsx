@@ -24,7 +24,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useLocale } from "gt-react";
+import { T, useGT, useLocale, plural, part } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -63,6 +63,18 @@ const THREADS_SHOWN = 5;
 
 const windowKey = (window: LimitPoolWindow) => `${window.kind}:${window.id}`;
 const points = (value: number, locale: string) => formatPercent(value / 100, 1, locale);
+const whole = (value: number, locale: string) => formatPercent(value / 100, 0, locale);
+
+/** Counted labels that read right for one. */
+function useCounts() {
+  const gt = useGT();
+  return {
+    threads: (count: number) =>
+      gt`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+    subagents: (count: number) =>
+      gt`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`,
+  };
+}
 
 function driverInstances(pool: LimitPool, presentations: LimitPresentations): QuotaInstance[] {
   return [...presentations].flatMap(([environmentId, presentation]) =>
@@ -84,6 +96,7 @@ export function QuotaBreakdownButton({
 }) {
   const [open, setOpen] = useState(false);
   const gt = useGT();
+  const counts = useCounts();
   const provider = usageProviderOfDriver(pool.driver);
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   if (provider === null) return null;
@@ -93,7 +106,7 @@ export function QuotaBreakdownButton({
       <Button variant="ghost" size="xs" className="ms-auto" onClick={() => setOpen(true)}>
         {active.threads + active.subagents > 0 ? (
           <span className="text-muted-foreground">
-            {gt`${{ threads: active.threads }} working · ${{ subagents: active.subagents }} subagents`}
+            {gt`${{ threads: active.threads }} working · ${{ subagents: counts.subagents(active.subagents) }}`}
           </span>
         ) : null}
         <T>Who used it</T>
@@ -299,10 +312,10 @@ function QuotaWindowBreakdown({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-2xl font-semibold tabular-nums">
-          {gt`${{ used: points(window.usedPercent, locale) }} used`}
+          {gt`${{ used: whole(window.usedPercent, locale) }} used`}
         </span>
         <span className="text-sm text-muted-foreground">
-          {gt`${{ added: points(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`}
+          {gt`${{ added: whole(breakdown.percent, locale) }} added since ${{ time: time(breakdown.from) }}`}
         </span>
       </div>
 
@@ -411,7 +424,7 @@ function QuotaChart({
         {column ? (
           <>
             <span className="font-medium tabular-nums">
-              {gt`${{ time: time(column.at) }}: ${{ used: points(column.used, locale) }} used`}
+              {gt`${{ time: time(column.at) }}: ${{ used: whole(column.used, locale) }} used`}
             </span>
             {rises.map((segment) => (
               <span key={segment.key} className="flex items-center gap-1 text-muted-foreground">
@@ -450,6 +463,7 @@ function ProjectRow({
   readonly showEnvironment: boolean;
 }) {
   const gt = useGT();
+  const counts = useCounts();
   const locale = useLocale();
   const [showAll, setShowAll] = useState(false);
   const openThread = useOpenThread();
@@ -477,7 +491,7 @@ function ProjectRow({
           <span className="min-w-0 flex-1 truncate">{thread.title}</span>
           {thread.subagents > 0 ? (
             <span className="text-xs text-muted-foreground">
-              {gt`+${{ count: thread.subagents }} subagents`}
+              +{counts.subagents(thread.subagents)}
             </span>
           ) : null}
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -519,6 +533,7 @@ function WorkingNow({
   readonly presentations: LimitPresentations;
 }) {
   const gt = useGT();
+  const counts = useCounts();
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   const projects = useProjects();
   const openThread = useOpenThread();
@@ -529,7 +544,7 @@ function WorkingNow({
   return (
     <section className="flex flex-col gap-1">
       <h3 className="text-sm font-medium">
-        {gt`Working now: ${{ threads: active.threads }} threads · ${{ subagents: active.subagents }} subagents`}
+        {gt`Working now: ${{ threads: counts.threads(active.threads) }} · ${{ subagents: counts.subagents(active.subagents) }}`}
       </h3>
       {active.rows.map(({ thread, subagent, nativeSubagents }) => (
         <button
@@ -544,7 +559,7 @@ function WorkingNow({
           </span>
           {nativeSubagents > 0 ? (
             <span className="text-xs text-muted-foreground">
-              {gt`+${{ count: nativeSubagents }} subagents`}
+              +{counts.subagents(nativeSubagents)}
             </span>
           ) : null}
           <span className="truncate text-xs text-muted-foreground">
