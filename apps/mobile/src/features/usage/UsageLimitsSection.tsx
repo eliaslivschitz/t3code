@@ -10,9 +10,10 @@ import {
   type ProviderConsumeResetCreditInput,
   type ServerProvider,
   type ServerProviderResetCredits,
-  type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
+  limitWindows,
+  type LimitWindow,
   type ResetCreditChoice,
   paceOf,
   paceRemainingPercent,
@@ -59,7 +60,7 @@ function useBarColor(driver: Driver): string | null {
 }
 
 function WindowRow(props: {
-  readonly window: ServerProviderUsageWindow;
+  readonly window: LimitWindow;
   readonly color: string | null;
   readonly now: number;
 }) {
@@ -228,7 +229,7 @@ export function AccountLimits(props: {
         <Text className="text-sm text-foreground-muted">{notice}</Text>
       ) : (
         <View className="gap-3">
-          {limits.windows.map((window) => (
+          {limitWindows(limits, now).map((window) => (
             <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
         </View>
@@ -392,7 +393,7 @@ export function useRefreshLimits(
 }
 
 export function resetLabels(
-  window: ServerProviderUsageWindow,
+  window: LimitWindow,
   now: number,
   resolve: MessageResolver,
 ): { readonly full: string; readonly compact: string } | null {
@@ -407,11 +408,15 @@ export function resetLabels(
     return { full: momentarily, compact: momentarily };
   }
   const duration = formatDuration(countdown.ms, resolve);
-  return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
+  const full =
+    countdown.kind === "credit"
+      ? resolve(msg`reset credit expires in ${{ duration }}`)
+      : resolve(msg`resets in ${{ duration }}`);
+  return { full, compact: duration };
 }
 
 export function refillLabel(
-  window: ServerProviderUsageWindow,
+  window: LimitWindow,
   now: number,
   percent: number,
   resolve: MessageResolver,
@@ -423,6 +428,11 @@ export function refillLabel(
   }
   if (countdown.kind === "momentarily") {
     return resolve(msg`↻ +${{ percent }}% Resets momentarily`);
+  }
+  if (countdown.kind === "credit") {
+    return resolve(
+      msg`reset credit expires in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    );
   }
   return resolve(
     msg({

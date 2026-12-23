@@ -33,6 +33,13 @@ export const ServerProviderResetCreditOption = Schema.Struct({
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 
+/** When a banked reset is lost, and the usage windows it refills until then. */
+export const ServerProviderResetCreditExpiry = Schema.Struct({
+  expiresAt: IsoDateTime,
+  windowIds: Schema.Array(TrimmedNonEmptyString),
+});
+export type ServerProviderResetCreditExpiry = typeof ServerProviderResetCreditExpiry.Type;
+
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
@@ -40,6 +47,8 @@ export const ServerProviderResetCredits = Schema.Struct({
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),
+  /** Sent with `options`: every credit that expires, not only the next one of each kind. */
+  expiries: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditExpiry)),
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 

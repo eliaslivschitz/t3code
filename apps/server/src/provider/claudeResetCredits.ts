@@ -1,5 +1,6 @@
 import type {
   ProviderConsumeResetCreditOutcome,
+  ServerProviderResetCreditExpiry,
   ServerProviderResetCreditOption,
   ServerProviderResetCredits,
 } from "@t3tools/contracts";
@@ -9,8 +10,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+import { claudeLimitWindowId, type ClaudeScopedLimitNames } from "./claudeUsageLimits.ts";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -127,9 +131,13 @@ const grantKind = (grant: typeof Grant.Type): ResetKind => {
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 };
 
+const endMillis = (grant: typeof Grant.Type) =>
+  grant.ends_at == null ? Number.MAX_SAFE_INTEGER : Date.parse(grant.ends_at);
+
 export function claudeResetCreditsToContract(
   block: unknown,
   nowMs: number,
+  names: ClaudeScopedLimitNames,
 ): ServerProviderResetCredits | undefined {
   const parsed = decodeCedarEmber(block);
   if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
@@ -140,7 +148,9 @@ export function claudeResetCreditsToContract(
         !grant.paused &&
         grant.usable_now &&
         (grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs)),
-    );
+    )
+    // Of two grants of one kind, offer the one that would be lost first.
+    .toSorted((left, right) => endMillis(left) - endMillis(right));
   const next = live.find((grant) => grant.id === parsed.value.next_grant_id);
   const expiresAt = (grant: typeof Grant.Type | undefined) => {
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
@@ -168,12 +178,20 @@ export function claudeResetCreditsToContract(
       ];
     },
   );
+  const expiries = live.flatMap((grant): Array<ServerProviderResetCreditExpiry> => {
+    const at = expiresAt(grant);
+    if (!at || grant.resets_left === 0) return [];
+    const windowIds = (grant.clears ?? []).flatMap((limit) =>
+      typeof limit === "string" ? (claudeLimitWindowId(limit, names) ?? []) : [],
+    );
+    return windowIds.length > 0 ? [{ expiresAt: at, windowIds }] : [];
+  });
   const nextExpiresAt = expiresAt(next);
   return {
     availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
     ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { options } : {}),
+    ...(next ? { options, expiries } : {}),
   };
 }
 
@@ -208,7 +226,7 @@ const withClaudeHeaders = (token: string, version: string) =>
   });
 
 export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
+  function* (configDir: string, version: string, limitNames: Ref.Ref<ClaudeScopedLimitNames>) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
     const client = yield* HttpClient.HttpClient;
@@ -223,6 +241,7 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
     return claudeResetCreditsToContract(
       body.cedar_ember,
       DateTime.toEpochMillis(yield* DateTime.now),
+      yield* Ref.get(limitNames),
     );
   },
   Effect.timeout("10 seconds"),

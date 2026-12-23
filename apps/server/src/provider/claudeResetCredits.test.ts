@@ -9,6 +9,7 @@ import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
+import { makeClaudeScopedLimitNames } from "./claudeUsageLimits.ts";
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 const grant = (overrides: Record<string, unknown>) => ({
@@ -43,7 +44,12 @@ describe("claudeResetCreditsToContract", () => {
         eligible: true,
         next_grant_id: "weekly_a",
         grants: [
-          grant({ id: "weekly_a", clears: ["seven_day"], ends_at: "2026-12-10T22:00:00Z" }),
+          grant({ id: "weekly_b", clears: ["seven_day"], ends_at: "2026-12-20T22:00:00Z" }),
+          grant({
+            id: "weekly_a",
+            clears: ["seven_day", "seven_day_overage_included", "seven_day_cowork"],
+            ends_at: "2026-12-10T22:00:00Z",
+          }),
           grant({
             id: "fable_a",
             clears: ["seven_day_overage_included"],
@@ -56,6 +62,7 @@ describe("claudeResetCreditsToContract", () => {
         ],
       },
       NOW,
+      { overageIncluded: "Fable" },
     );
     expect(
       credits?.options?.map(({ creditId, label, availableCount }) => [
@@ -65,10 +72,18 @@ describe("claudeResetCreditsToContract", () => {
       ]),
     ).toEqual([
       ["session_a", "5-hour reset", 1],
-      ["weekly_a", "Weekly reset", 1],
+      ["weekly_a", "Weekly reset", 2],
       ["fable_a", "Fable reset", 2],
     ]);
-    expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
+    expect(credits).toMatchObject({
+      availableCount: 5,
+      nextCreditId: "weekly_a",
+      expiries: [
+        { expiresAt: "2026-12-10T22:00:00.000Z", windowIds: ["seven_day", "seven_day_fable"] },
+        { expiresAt: "2026-12-20T22:00:00.000Z", windowIds: ["seven_day"] },
+        { expiresAt: "2027-03-09T07:59:00.000Z", windowIds: ["seven_day_fable"] },
+      ],
+    });
   });
 });
 
@@ -92,7 +107,11 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(
+        configDir,
+        "2.1.0",
+        yield* makeClaudeScopedLimitNames,
+      ).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );

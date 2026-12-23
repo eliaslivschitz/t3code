@@ -1,14 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type {
-  EnvironmentId,
-  ServerProviderUsageWindow,
-  ThreadId,
-  UsageLimitsReport,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, UsageLimitsReport } from "@t3tools/contracts";
 import {
   collectProviderUsageLimits,
+  limitWindows,
+  type LimitWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -29,6 +26,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -42,16 +40,16 @@ type Account = UsageLimitsReport["accounts"][number];
 
 /**
  * apps/mobile's ComposerUsageLimits: the composer's `/usage` card with the limits of the accounts
- * the thread's current provider and model draw on, read when it opens.
+ * the thread's current provider and model draw on.
  */
 export function ComposerUsageLimits(props: {
   readonly threadRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  readonly openedAt: number;
   readonly maxHeight: number;
   readonly onClose: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const now = useNowMinuteMs();
   const picks = useThreadPicks(props.threadRef);
   const report =
     picks.selection && picks.config
@@ -59,11 +57,10 @@ export function ComposerUsageLimits(props: {
           picks.selection.instanceId,
           picks.config.providers,
           picks.config.usageLimitSources ?? [],
-          props.openedAt,
+          now,
           picks.selection.model,
         )
       : null;
-  const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
     <Pressable onPress={props.onClose} layout={{ padding: 4 }}>
       <Icon name="xmark" size={14} color={theme.muted} />
@@ -179,7 +176,7 @@ function AccountLimits(props: {
           {notice}
         </Text>
       ) : (
-        account.limits.windows.map((window) => (
+        limitWindows(account.limits, now).map((window) => (
           <WindowRow key={window.id} window={window} color={color} now={now} />
         ))
       )}
@@ -216,7 +213,7 @@ function InstanceLabel(props: { readonly value: string }) {
 }
 
 function WindowRow(props: {
-  readonly window: ServerProviderUsageWindow;
+  readonly window: LimitWindow;
   readonly color: string;
   readonly now: number;
 }) {

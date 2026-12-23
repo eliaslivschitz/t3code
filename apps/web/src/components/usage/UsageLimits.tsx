@@ -5,7 +5,6 @@ import {
   ProviderConsumeResetCreditInput,
   ServerProvider,
   ServerProviderResetCredits,
-  ServerProviderUsageWindow,
   UsageProviderKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,16 +12,18 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
+  type LimitWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
+import { GaugeIcon, TicketIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
@@ -41,7 +42,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatResetsIn,
+  formatTimeShare,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -127,7 +132,7 @@ function WindowBar({
   now,
 }: {
   readonly color: string;
-  readonly window: ServerProviderUsageWindow;
+  readonly window: LimitWindow;
   readonly now: number;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -143,22 +148,12 @@ function WindowBar({
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
-  const label = window.label;
-  const summary = showUsed
-    ? tick === null
-      ? resetsIn
-        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ used: displayed }}% used`
-      : resetsIn
-        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ elapsed: tick }}% of the window elapsed, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ used: displayed }}% used, ${{ elapsed: tick }}% of the window elapsed`
-    : timeLeft === null
-      ? resetsIn
-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ remaining }}% left`
-      : resetsIn
-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
+  const creditExpiresAt = window.creditExpiresAt
+    ? formatUpcomingTimestamp(window.creditExpiresAt, timestampFormat, now, undefined, m)
+    : null;
+  const quota = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`;
+  const timeShare = tick === null ? null : formatTimeShare(window, tick, showUsed, m);
+  const summary = [`${window.label}: ${quota}`, timeShare, resetsIn].filter(Boolean).join(", ");
 
   return (
     <SharedTooltipTrigger
@@ -174,23 +169,20 @@ function WindowBar({
       label={
         <>
           <div className="flex flex-col gap-0.5">
-            <span className="text-foreground">
-              {showUsed
-                ? tick !== null
-                  ? gt`${{ used: displayed }}% used · ${{ elapsed: tick }}% of the window elapsed`
-                  : gt`${{ used: displayed }}% used`
-                : timeLeft !== null
-                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-                  : gt`${{ remaining }}% left`}
-            </span>
+            <span className="text-foreground">{timeShare ? `${quota} · ${timeShare}` : quota}</span>
             {timeLeft !== null ? (
               <span className="text-muted-foreground">
                 <T>The line is where even spending would be.</T>
               </span>
             ) : null}
+            {creditExpiresAt ? (
+              <span className="text-muted-foreground">
+                {gt`Reset credit expires ${{ creditExpiresAt }} · ${{ expiresIn: formatResetsIn(window, now, m, "in") }}`}
+              </span>
+            ) : null}
             {resetsAt ? (
               <span className="text-muted-foreground">
-                {resetsIn
+                {resetsIn && !creditExpiresAt
                   ? gt`Resets ${{ resetsAt }} · ${{ resetsIn }}`
                   : gt`Resets ${{ resetsAt }}`}
               </span>
@@ -229,7 +221,7 @@ export function LimitWindows({
 }: {
   readonly driver: ServerProvider["driver"];
   readonly accentColor?: string | undefined;
-  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly windows: ReadonlyArray<LimitWindow>;
   readonly now: number;
   readonly compact?: boolean;
 }) {
@@ -261,7 +253,14 @@ export function LimitWindows({
             <WindowBar color={color} window={window} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              {window.creditExpiresAt ? (
+                <span aria-hidden className="ms-auto inline-flex shrink-0 items-center gap-0.5">
+                  <TicketIcon className="size-3" />
+                  {formatResetsIn(window, now, m, "refill")}
+                </span>
+              ) : (
+                <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              )}
             </span>
           </Fragment>
         );
@@ -392,16 +391,14 @@ export function ResetCredits({
   );
 }
 
-/** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
-  now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly now: number;
 }) {
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),

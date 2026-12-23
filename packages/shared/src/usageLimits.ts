@@ -11,6 +11,8 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderResetCreditExpiry,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -599,9 +601,18 @@ export function unshownFailedHubAccounts(
   return failed;
 }
 
+/** A window as clients show it; `collectLimitPools` and `limitWindows` build it. */
+export interface LimitWindow extends ServerProviderUsageWindow {
+  /**
+   * When the first banked reset that refills this window is lost, if that comes before `resetsAt`.
+   * What is left is then best spent by this time, so pace and countdowns run to it.
+   */
+  readonly creditExpiresAt?: string;
+}
+
 export interface LimitPoolMember {
   readonly account: LimitAccount;
-  readonly window: ServerProviderUsageWindow;
+  readonly window: LimitWindow;
   readonly refillPercent: number;
 }
 
@@ -618,6 +629,10 @@ export interface LimitPoolWindow {
   readonly pace: LimitPace | null;
   readonly paceElapsedPercent: number | null;
   readonly paceRemainingPercent: number | null;
+  /**
+   * When each member resets, soonest first. In a pool of several, `member.window` has no
+   * `creditExpiresAt`: a banked reset refills its own account, not the pool.
+   */
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
     readonly at: number;
@@ -939,7 +954,7 @@ export function collectLimitPools(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
       );
       return (
-        (window ? resetMillis(poolMember(account, window, now).window) : null) ??
+        (window ? deadlineMillis(poolMember(account, window, now).window) : null) ??
         Number.POSITIVE_INFINITY
       );
     };
@@ -994,7 +1009,13 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
               : account.driver === "codex" && window.kind === "weekly"),
         )
       : undefined;
-  if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
+  if (!spentWeekly) {
+    return {
+      account,
+      window: withCreditExpiry(reported, account.limits, now),
+      refillPercent: reported.usedPercent,
+    };
+  }
 
   const weeklyReset = resetMillis(spentWeekly);
   const sessionReset = resetMillis(reported);
@@ -1086,11 +1107,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
+        const { creditExpiresAt: _creditExpiresAt, ...window } = member.window;
         return at === null
           ? []
           : [
               {
-                member,
+                member: members.length > 1 ? { ...member, window } : member,
                 at,
                 restoresPercent: Math.round(
                   (member.refillPercent * weightOf.get(member)!) / totalWeight,
@@ -1144,32 +1166,86 @@ function resetMillis(window: ServerProviderUsageWindow): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
-export function elapsedShare(window: ServerProviderUsageWindow, now: number): number | null {
+function deadlineMillis(window: LimitWindow): number | null {
+  return window.creditExpiresAt ? Date.parse(window.creditExpiresAt) : resetMillis(window);
+}
+
+// What Claude's resets refill, for servers from before `expiries`.
+const CLAUDE_RESET_REFILLS: Readonly<Record<string, readonly string[]>> = {
+  "5-hour reset": ["five_hour"],
+  "Weekly reset": ["seven_day", claudeScopedWindowId("Fable")],
+  "Full reset": ["five_hour", "seven_day", claudeScopedWindowId("Fable")],
+  "Fable reset": [claudeScopedWindowId("Fable")],
+};
+
+function creditExpiries(
+  credits: ServerProviderResetCredits,
+): readonly ServerProviderResetCreditExpiry[] {
+  if (credits.expiries) return credits.expiries;
+  if (credits.options) {
+    return credits.options.flatMap(({ expiresAt, label }) =>
+      expiresAt ? [{ expiresAt, windowIds: CLAUDE_RESET_REFILLS[label] ?? [] }] : [],
+    );
+  }
+  // Codex has one kind of reset, which clears the plan's own windows.
+  return credits.availableCount > 0 && credits.nextExpiresAt
+    ? [{ expiresAt: credits.nextExpiresAt, windowIds: ["primary", "secondary"] }]
+    : [];
+}
+
+function withCreditExpiry(
+  window: ServerProviderUsageWindow,
+  { checkedAt, resetCredits }: ServerProviderUsageLimits,
+  now: number,
+): LimitWindow {
   const resetsAt = resetMillis(window);
-  if (resetsAt === null || window.windowDurationMins === undefined) return null;
-  const length = window.windowDurationMins * MINUTE;
-  if (length <= 0) return null;
-  return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
+  if (!resetCredits || resetsAt === null) return window;
+  // Merged reports can pair an older report's credits with a newer check, and widgets have no clock.
+  const cutoff = Math.max(now, Date.parse(checkedAt));
+  let creditExpiresAt: string | undefined;
+  let earliest = resetsAt;
+  for (const { expiresAt, windowIds } of creditExpiries(resetCredits)) {
+    const at = Date.parse(expiresAt);
+    if (windowIds.includes(window.id) && at > cutoff && at < earliest) {
+      earliest = at;
+      creditExpiresAt = expiresAt;
+    }
+  }
+  return creditExpiresAt === undefined ? window : { ...window, creditExpiresAt };
+}
+
+/** One account's windows. Build them with a current `now`: a credit that is lost stops counting. */
+export function limitWindows(
+  limits: ServerProviderUsageLimits,
+  now: number,
+): ReadonlyArray<LimitWindow> {
+  return limits.windows.map((window) => withCreditExpiry(window, limits, now));
+}
+
+export function elapsedShare(window: LimitWindow, now: number): number | null {
+  const resetsAt = resetMillis(window);
+  const endsAt = deadlineMillis(window);
+  if (resetsAt === null || endsAt === null || window.windowDurationMins === undefined) return null;
+  const startsAt = resetsAt - window.windowDurationMins * MINUTE;
+  if (endsAt <= startsAt) return null;
+  return Math.max(0, Math.min(1, (now - startsAt) / (endsAt - startsAt)));
 }
 
 // The elapsed view places even pace at time elapsed.
-export function paceElapsedPercent(window: ServerProviderUsageWindow, now: number): number | null {
+export function paceElapsedPercent(window: LimitWindow, now: number): number | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : Math.round(elapsed * 100);
 }
 
 // The remaining view places even pace at time remaining.
-export function paceRemainingPercent(
-  window: ServerProviderUsageWindow,
-  now: number,
-): number | null {
+export function paceRemainingPercent(window: LimitWindow, now: number): number | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : Math.round((1 - elapsed) * 100);
 }
 
 export type LimitPace = "ahead" | "on" | "under";
 
-export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
+export function paceOf(window: LimitWindow, now: number): LimitPace | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
 }
@@ -1194,14 +1270,16 @@ export interface ResetCreditChoice {
 export type ResetCountdown =
   | { readonly kind: "now" }
   | { readonly kind: "momentarily" }
-  | { readonly kind: "in"; readonly ms: number };
+  | { readonly kind: "in"; readonly ms: number }
+  /** Until `creditExpiresAt`, which comes before the reset. */
+  | { readonly kind: "credit"; readonly ms: number };
 
-export function resetCountdown(
-  window: ServerProviderUsageWindow,
-  now: number,
-): ResetCountdown | null {
+export function resetCountdown(window: LimitWindow, now: number): ResetCountdown | null {
   const resetsAt = resetMillis(window);
   if (resetsAt === null) return null;
+  if (window.creditExpiresAt) {
+    return { kind: "credit", ms: Date.parse(window.creditExpiresAt) - now };
+  }
   if (resetsAt <= now) return { kind: "now" };
   if (resetsAt - now < MINUTE) return { kind: "momentarily" };
   return { kind: "in", ms: resetsAt - now };

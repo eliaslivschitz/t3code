@@ -14,6 +14,7 @@ import {
   instanceHubs,
   sortUsageWindows,
   type LimitPoolWindow,
+  limitWindows,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
@@ -46,10 +47,14 @@ export function resolveThreadDetailsLimits(
       ? { ...fallbackOwn, windows: fallbackWindows! }
       : fallbackOwn);
   if (!own) return null;
+  const instance = {
+    kind: "instance",
+    limits: { ...own, windows: limitWindows(own, now) },
+  } as const;
   const hubs = instanceHubs(provider, sources);
-  if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
+  if (limitsNotice(own) === null || hubs.length === 0) return instance;
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  return hubPool(provider.driver, model, providers, hubs, now) ?? instance;
 }
 
 export function resolveThreadHttpQuotas(

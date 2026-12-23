@@ -48,6 +48,17 @@ export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
   overageIncluded: undefined,
 });
 
+/** The window that shows a limit Claude names; none for limits T3 Code does not show. */
+export function claudeLimitWindowId(
+  limit: string,
+  names: ClaudeScopedLimitNames,
+): string | undefined {
+  if (Object.hasOwn(WINDOWS, limit)) return limit;
+  return limit === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded
+    ? claudeScopedWindowId(names.overageIncluded)
+    : undefined;
+}
+
 function scopedWindow(
   displayName: string,
   usedPercent: number,

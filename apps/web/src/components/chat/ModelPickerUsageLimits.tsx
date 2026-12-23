@@ -13,6 +13,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { cursorUsageWindowDetails, formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
+import { TicketIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -151,7 +152,8 @@ function PickerUsageBar(props: {
           {quotaText}
         </span>
         {reset ? (
-          <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+            {next?.member.window.creditExpiresAt ? <TicketIcon className="size-3" /> : null}
             {reset}
           </span>
         ) : null}

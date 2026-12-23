@@ -709,7 +709,7 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
@@ -1247,7 +1247,7 @@ export const Composer = memo(function Composer(props: {
     }
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
       clearDraft();
-      setUsageOpenedAt(Date.now());
+      setUsageOpen(true);
       return;
     }
     if (
@@ -1988,14 +1988,13 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
-      {usageOpenedAt === null ? null : (
+      {usageOpen ? (
         <ComposerUsageLimits
           threadRef={props.threadRef}
-          openedAt={usageOpenedAt}
           maxHeight={280}
-          onClose={() => setUsageOpenedAt(null)}
+          onClose={() => setUsageOpen(false)}
         />
-      )}
+      ) : null}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
         dictation.state.errorCode === "no-speech" ? (

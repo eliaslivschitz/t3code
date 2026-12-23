@@ -284,7 +284,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           <Box contentAlignment="centerEnd" modifiers={[fillMaxSize(), padding(0, 0, 3, 0)]}>
             <Box modifiers={[background(colors.surface), cornerRadius(4), padding(4, 1, 4, 1)]}>
               <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 9 }}>
-                {`↻ ${account.reset}`}
+                {`${account.untilCreditExpiry ? "🎟" : "↻"} ${account.reset}`}
               </Text>
             </Box>
           </Box>

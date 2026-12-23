@@ -17,7 +17,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -236,6 +236,18 @@ export function UsageAccountScreen() {
                   )
                 : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
             </Text>
+            {window.creditExpiresAt ? (
+              <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+                {m(
+                  msg`Reset credit expires ${{
+                    time: new Date(window.creditExpiresAt).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }),
+                  }} · ${{ expiresIn: formatResetsIn(window, now, m, "in") }}`,
+                )}
+              </Text>
+            ) : null}
             {window.resetsAt ? (
               <Text fontSize={14} color={theme.secondary}>
                 {m(

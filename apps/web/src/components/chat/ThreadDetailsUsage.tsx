@@ -4,19 +4,19 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
+  type LimitWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, formatTimeShare, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -419,11 +419,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   );
 }
 
-function limitReading(
-  window: ServerProviderUsageWindow | LimitPoolWindow,
-  now: number,
-  showUsed: boolean,
-) {
+function limitReading(window: LimitWindow | LimitPoolWindow, now: number, showUsed: boolean) {
   const pool = "members" in window ? window : null;
   const weeklyMembers =
     pool?.kind === "weekly" && pool.columns.length > 1
@@ -439,12 +435,31 @@ function limitReading(
   const pace = pool ? pool.pace : paceOf(window, now);
   const timeLeft = pool ? pool.paceRemainingPercent : paceRemainingPercent(window, now);
   const next = pool && nextPoolReset(pool, now);
+  const nextWindow = "members" in window ? next?.member.window : window;
   // A pooled limit can be ahead on average but refill before it runs out.
   const untilReset = pool ? next && paceRemainingPercent(next.member.window, now) : timeLeft;
   const ahead =
-    pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
+    pace === "ahead" &&
+    // Running out early costs nothing while a banked reset can refill the window.
+    !nextWindow?.creditExpiresAt &&
+    left > 0 &&
+    untilReset !== null &&
+    left < untilReset &&
+    untilReset < 100;
   const tone = limitTone(left, ahead);
-  return { window, pool, weeklyMembers, left, displayed, pace, timeLeft, next, ahead, tone };
+  return {
+    window,
+    pool,
+    weeklyMembers,
+    left,
+    displayed,
+    pace,
+    timeLeft,
+    next,
+    nextWindow,
+    ahead,
+    tone,
+  };
 }
 
 function limitValueColor(tone: UsageTone) {
@@ -473,7 +488,7 @@ function LimitRow({
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
+  const { window, pool, left, displayed, pace, timeLeft, next, nextWindow, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
   const from = member ? poolSources({ members: [member] }) : pool && poolSources(pool);
   const name = member?.account.displayName ?? member?.account.email;
@@ -483,27 +498,30 @@ function LimitRow({
     ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
     : [];
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
-  const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
-  const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
-  const reset =
-    resetsAt && resetAt > now
+  const upcoming = (at: string | undefined) =>
+    at && Date.parse(at) > now
       ? {
-          duration: formatDuration(resetAt - now, m),
-          time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
+          duration: formatDuration(Date.parse(at) - now, m),
+          time: formatUpcomingTimestamp(at, timestampFormat, now, undefined, m),
         }
       : null;
+  const credit = upcoming(nextWindow?.creditExpiresAt);
+  const reset = upcoming(nextWindow?.resetsAt);
   const windowProgress =
     tick === null
       ? null
-      : showUsed
-        ? gt`${{ elapsed: tick }}% of the window elapsed`
-        : gt`${{ timeLeft: tick }}% of the window left`;
+      : formatTimeShare(accounts === 1 && nextWindow ? nextWindow : {}, tick, showUsed, m);
   const timing = [
     pace && windowProgress ? `${m(PACE_LABEL[pace])} · ${windowProgress}` : null,
+    credit
+      ? gt`Reset credit expires in ${{ duration: credit.duration }} · ${{ time: credit.time }}`
+      : null,
     reset
-      ? accounts > 1 && next
-        ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
-        : gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
+      ? credit
+        ? gt`Resets ${{ time: reset.time }}`
+        : accounts > 1 && next
+          ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
+          : gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
       : null,
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
   ].filter((detail) => detail !== null);

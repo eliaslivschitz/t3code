@@ -45,6 +45,8 @@ export interface WidgetLimitAccount {
   resetsAt?: number;
   reset?: string;
   durationMs?: number;
+  /** `resetsAt` is when a banked reset is lost, which comes before the window resets. */
+  untilCreditExpiry?: boolean;
 }
 
 export interface SubscriptionUsageSnapshot {
@@ -139,7 +141,9 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
     const account = { name, ...(color && { color }) };
     if (column.window === null) return account;
     const checkedAt = Date.parse(column.account.limits.checkedAt);
-    const resetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
+    const windowResetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
+    const { creditExpiresAt } = column.window;
+    const resetsAt = creditExpiresAt ? Date.parse(creditExpiresAt) : windowResetsAt;
     // A reset at or before the observation already happened.
     const reset = resetsAt > checkedAt;
     return {
@@ -151,8 +155,11 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
         reset: clockLabel(resetsAt, checkedAt),
       }),
       ...(column.window.windowDurationMins && {
-        durationMs: column.window.windowDurationMins * 60_000,
+        durationMs:
+          column.window.windowDurationMins * 60_000 -
+          (creditExpiresAt ? windowResetsAt - resetsAt : 0),
       }),
+      ...(creditExpiresAt && { untilCreditExpiry: true }),
     };
   });
 }
@@ -263,9 +270,12 @@ function subscriptionUsageProps(
         const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
         const expiresAt = Math.min(
           checkedAt + SNAPSHOT_MAX_AGE,
-          ...pool.windows.flatMap((window) =>
-            window.resets.filter(isUpcoming).map((reset) => reset.at),
-          ),
+          ...pool.windows.flatMap((window) => [
+            ...window.resets.filter(isUpcoming).map((reset) => reset.at),
+            ...window.members.flatMap(({ window: { creditExpiresAt } }) =>
+              creditExpiresAt ? [Date.parse(creditExpiresAt)] : [],
+            ),
+          ]),
         );
         const fresh = Number.isFinite(expiresAt) && expiresAt > now;
         const sortedWindows = [...pool.windows].sort(
@@ -305,9 +315,13 @@ function subscriptionUsageProps(
                 label: window.label,
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
-                  ? isUpcoming(window.resets[0])
-                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
-                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+                  ? window.resets[0].member.window.creditExpiresAt
+                    ? resolve(
+                        msg`Reset credit expires ${{ time: resetTime(Date.parse(window.resets[0].member.window.creditExpiresAt)) }}`,
+                      )
+                    : isUpcoming(window.resets[0])
+                      ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
+                      : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
                   : resolve(msg("Reset time unavailable")),
                 accounts: widgetAccounts(window, resolve),
               }))

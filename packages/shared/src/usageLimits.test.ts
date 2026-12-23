@@ -1042,6 +1042,75 @@ describe("pooled account columns", () => {
     },
   );
 
+  const inDays = (days: number) => `2026-09-${String(3 + days).padStart(2, "0")}T12:00:00.000Z`;
+  const lost = (days: number, ...windowIds: string[]) => ({ expiresAt: inDays(days), windowIds });
+  const banked = (
+    driver: string,
+    credits: Partial<NonNullable<LimitAccount["limits"]["resetCredits"]>>,
+  ): LimitAccount => {
+    const id = driver === "codex" ? "secondary" : weekly.id;
+    const base = account("a", [{ ...weekly, id, resetsAt: inDays(6) }]);
+    return {
+      ...base,
+      driver: ProviderDriverKind.make(driver),
+      limits: { ...base.limits, resetCredits: { availableCount: 1, ...credits } },
+    };
+  };
+  const olderServerReset = {
+    creditId: "weekly_a",
+    label: "Weekly reset",
+    description: "Refills your weekly limit.",
+    availableCount: 1,
+    expiresAt: inDays(1),
+  };
+  it.each([
+    ["a credit lost first", "claudeAgent", { expiries: [lost(1, "seven_day")] }, inDays(1), 50],
+    [
+      "the next credit once one is lost",
+      "claudeAgent",
+      { expiries: [lost(-1, "seven_day"), lost(2, "seven_day")] },
+      inDays(2),
+      33,
+    ],
+    [
+      "its reset beside a credit for another limit",
+      "claudeAgent",
+      { options: [olderServerReset], expiries: [lost(1)] },
+      undefined,
+      14,
+    ],
+    [
+      "its reset before a later credit",
+      "claudeAgent",
+      { expiries: [lost(7, "seven_day")] },
+      undefined,
+      14,
+    ],
+    ["an older server's credit", "claudeAgent", { options: [olderServerReset] }, inDays(1), 50],
+    ["a Codex credit", "codex", { nextExpiresAt: inDays(1) }, inDays(1), 50],
+  ] as const)("runs a week to %s", (_name, driver, credits, creditExpiresAt, elapsed) => {
+    const [pool] = collectLimitPools([banked(driver, credits)], now);
+    expect(pool?.windows[0]).toMatchObject({
+      paceElapsedPercent: elapsed,
+      resets: [{ at: Date.parse(inDays(6)) }],
+    });
+    expect(pool?.windows[0]?.members[0]?.window.creditExpiresAt).toBe(creditExpiresAt);
+  });
+
+  it("refills a pool of several accounts by its resets, not by one account's credit", () => {
+    const other = account("b", [{ ...weekly, resetsAt: inDays(5) }]);
+    const [pool] = collectLimitPools(
+      [banked("claudeAgent", { expiries: [lost(1, "seven_day")] }), other],
+      now,
+    );
+    const { members, resets } = pool!.windows[0]!;
+    expect(members.map(({ window }) => window.creditExpiresAt)).toEqual([inDays(1), undefined]);
+    expect(resets.map(({ at, member }) => [at, member.window.creditExpiresAt])).toEqual([
+      [Date.parse(inDays(5)), undefined],
+      [Date.parse(inDays(6)), undefined],
+    ]);
+  });
+
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,

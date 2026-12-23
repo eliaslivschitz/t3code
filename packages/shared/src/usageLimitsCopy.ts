@@ -2,7 +2,6 @@ import type {
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -12,6 +11,7 @@ import {
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
+  type LimitWindow,
   providersWithLimits,
   type ResetCreditChoice,
   resetCountdown,
@@ -214,11 +214,12 @@ export function resetCreditChoices(
 }
 
 /**
- * `full` reads "resets in 2h 5m", `in` reads "in 2h 5m", `refill` reads "↻ 2h 5m".
+ * `full` reads "resets in 2h 5m", `in` reads "in 2h 5m", `refill` reads "↻ 2h 5m". With
+ * `creditExpiresAt`, `full` names the credit and `refill` is the bare time, to put by a ticket icon.
  * @public
  */
 export function formatResetsIn(
-  window: ServerProviderUsageWindow,
+  window: LimitWindow,
   now: number,
   resolve: M = mSource,
   style: "full" | "in" | "refill" = "full",
@@ -231,6 +232,29 @@ export function formatResetsIn(
   if (style === "in") {
     return resolve(msg({ context: "time until a usage window resets" })`in ${{ duration }}`);
   }
+  if (countdown.kind === "credit") {
+    return style === "refill" ? duration : resolve(msg`reset credit expires in ${{ duration }}`);
+  }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/**
+ * Says what the pace marker stands for: `percent` of the window elapsed, or left.
+ * @public
+ */
+export function formatTimeShare(
+  window: Pick<LimitWindow, "creditExpiresAt">,
+  percent: number,
+  elapsed: boolean,
+  resolve: M = mSource,
+): string {
+  if (window.creditExpiresAt) {
+    return elapsed
+      ? resolve(msg`${{ elapsed: percent }}% of the time to use the reset credit elapsed`)
+      : resolve(msg`${{ timeLeft: percent }}% of the time to use the reset credit left`);
+  }
+  return elapsed
+    ? resolve(msg`${{ elapsed: percent }}% of the window elapsed`)
+    : resolve(msg`${{ timeLeft: percent }}% of the window left`);
 }

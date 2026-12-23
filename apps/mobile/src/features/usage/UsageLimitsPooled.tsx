@@ -14,11 +14,14 @@ import {
   usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
+  type LimitWindow,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatResetsIn,
+  formatTimeShare,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -182,6 +185,48 @@ function AccountSegment({
   );
 }
 
+/** The time to the reset and the banked credits, or only the time left to use a credit. */
+function ResetAndCredits({
+  window,
+  resetsIn,
+  credits,
+}: {
+  readonly window: LimitWindow;
+  readonly resetsIn: string | undefined;
+  readonly credits: number;
+}) {
+  if (window.creditExpiresAt) {
+    // Without the count: the other credits may last longer.
+    return (
+      <>
+        <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
+        <Text className="text-xs tabular-nums text-foreground">{resetsIn}</Text>
+      </>
+    );
+  }
+  return (
+    <>
+      {resetsIn ? (
+        <>
+          <SymbolView
+            name="arrow.clockwise"
+            size={12}
+            tintColorClassName="accent-foreground-muted"
+          />
+          <Text className="text-xs tabular-nums text-foreground-muted">{resetsIn}</Text>
+        </>
+      ) : null}
+      {resetsIn && credits ? <Text className="text-xs text-foreground-tertiary">·</Text> : null}
+      {credits ? (
+        <>
+          <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
+          <Text className="text-xs font-t3-medium tabular-nums text-foreground">{credits}</Text>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function PoolWindowRow({
   pool,
   color,
@@ -226,6 +271,7 @@ function PoolWindowRow({
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const resetWindow = nextRefill?.member.window ?? single?.window;
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const quotaLabel = showUsed
@@ -267,7 +313,12 @@ function PoolWindowRow({
       {reset || pool.pace ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
           {reset ? (
-            <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
+            <View className="flex-row items-center gap-1">
+              {resetWindow?.creditExpiresAt ? (
+                <SymbolView name="ticket" size={14} tintColorClassName="accent-icon" />
+              ) : null}
+              <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
+            </View>
           ) : null}
           {pool.pace ? (
             <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
@@ -285,11 +336,7 @@ function PoolWindowRow({
           label === null ? null : (label ?? pool.label),
           description,
           quotaLabel,
-          tick === null
-            ? null
-            : showUsed
-              ? gt`${{ elapsed: tick }}% of the window elapsed`
-              : gt`${{ timeLeft: tick }}% of the window left`,
+          tick === null ? null : formatTimeShare(single.window, tick, showUsed, m),
           reset,
           pool.pace && m(PACE_LABEL[pool.pace]),
         ]
@@ -327,15 +374,14 @@ function PoolWindowRow({
           <Pressable
             key={account.key}
             accessibilityRole="button"
-            accessibilityLabel={
+            accessibilityLabel={[
               showUsed
-                ? tick === null
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ elapsed: tick }}% of the window elapsed`
-                : timeLeft === null
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
-            }
+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
+                : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`,
+              tick === null ? null : formatTimeShare(window, tick, showUsed, m),
+            ]
+              .filter(Boolean)
+              .join(", ")}
             accessibilityHint={gt`Show account details`}
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
@@ -371,26 +417,7 @@ function PoolWindowRow({
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
                   <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5">
-                    {resetsIn ? (
-                      <>
-                        <SymbolView
-                          name="arrow.clockwise"
-                          size={11}
-                          tintColorClassName="accent-foreground-muted"
-                        />
-                        <Text className="text-xs tabular-nums text-foreground-muted">
-                          {resetsIn}
-                        </Text>
-                      </>
-                    ) : null}
-                    {credits ? (
-                      <>
-                        <SymbolView name="ticket" size={12} tintColorClassName="accent-icon" />
-                        <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                          {credits}
-                        </Text>
-                      </>
-                    ) : null}
+                    <ResetAndCredits window={window} resetsIn={resetsIn} credits={credits} />
                   </View>
                 ) : null}
               </View>
@@ -491,27 +518,7 @@ function PoolWindowRow({
               {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
             </Text>
             <View className="flex-row items-center gap-1">
-              {resetsIn ? (
-                <>
-                  <SymbolView
-                    name="arrow.clockwise"
-                    size={12}
-                    tintColorClassName="accent-foreground-muted"
-                  />
-                  <Text className="text-xs tabular-nums text-foreground-muted">
-                    {reset?.compact}
-                  </Text>
-                </>
-              ) : null}
-              {credits ? (
-                <>
-                  {resetsIn ? <Text className="text-xs text-foreground-tertiary">·</Text> : null}
-                  <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
-                  <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                    {credits}
-                  </Text>
-                </>
-              ) : null}
+              <ResetAndCredits window={window} resetsIn={reset?.compact} credits={credits} />
             </View>
           </Pressable>
         );
@@ -749,6 +756,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -802,6 +810,23 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
+              {window.creditExpiresAt ? (
+                <View className="flex-row items-center gap-1">
+                  <SymbolView name="ticket" size={14} tintColorClassName="accent-icon" />
+                  <Text selectable className="shrink text-sm text-foreground">
+                    <T>
+                      Reset credit expires{" "}
+                      <Var>
+                        {new Date(window.creditExpiresAt).toLocaleString(undefined, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </Var>{" "}
+                      · <Var>{formatResetsIn(window, now, m, "in")}</Var>
+                    </T>
+                  </Text>
+                </View>
+              ) : null}
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>

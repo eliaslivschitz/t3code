@@ -1,12 +1,11 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
-import { resetCountdown } from "@t3tools/shared/usageLimits";
+import { type LimitWindow, resetCountdown } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 
 export function resetLabels(
-  window: ServerProviderUsageWindow,
+  window: LimitWindow,
   now: number,
   resolve: MessageResolver,
 ): { readonly full: string; readonly compact: string } | null {
@@ -21,11 +20,15 @@ export function resetLabels(
     return { full: momentarily, compact: momentarily };
   }
   const duration = formatDuration(countdown.ms, resolve);
-  return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
+  const full =
+    countdown.kind === "credit"
+      ? resolve(msg`reset credit expires in ${{ duration }}`)
+      : resolve(msg`resets in ${{ duration }}`);
+  return { full, compact: duration };
 }
 
 export function refillLabel(
-  window: ServerProviderUsageWindow,
+  window: LimitWindow,
   now: number,
   percent: number,
   resolve: MessageResolver,
@@ -37,6 +40,11 @@ export function refillLabel(
   }
   if (countdown.kind === "momentarily") {
     return resolve(msg`+${{ percent }}% Resets momentarily`);
+  }
+  if (countdown.kind === "credit") {
+    return resolve(
+      msg`reset credit expires in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    );
   }
   return resolve(
     msg({

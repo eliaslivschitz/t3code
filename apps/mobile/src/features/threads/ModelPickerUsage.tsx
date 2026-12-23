@@ -31,6 +31,8 @@ export type PickerUsageWindow = {
   readonly paceTimeLeft: number | null;
   readonly resetCompact: string | null;
   readonly resetFull: string | null;
+  /** The reset texts count down to a banked reset that is lost before the window resets. */
+  readonly untilCreditExpiry: boolean;
 };
 
 export type PickerProviderUsage = {
@@ -92,6 +94,7 @@ export function modelPickerUsage(
         paceTimeLeft: window.paceRemainingPercent,
         resetCompact: reset?.compact ?? null,
         resetFull: reset?.full ?? null,
+        untilCreditExpiry: resetWindow?.creditExpiresAt !== undefined,
       };
     };
     const summary = toPickerWindow(limits.summary);
@@ -243,7 +246,7 @@ function UsageLimitBar(props: {
         {resetCompact ? (
           <View className="shrink-0 flex-row items-center gap-0.5">
             <SymbolView
-              name="arrow.clockwise"
+              name={props.window.untilCreditExpiry ? "ticket" : "arrow.clockwise"}
               size={compact ? 9 : 10}
               tintColorClassName="accent-foreground-muted"
               type="monochrome"

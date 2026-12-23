@@ -200,6 +200,7 @@ function PoolWindowRow(props: {
 
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
   const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const untilCreditExpiry = (nextRefill?.member.window ?? single?.window)?.creditExpiresAt;
   const summary = (
     <View layout={{ gap: 6 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -307,9 +308,13 @@ function PoolWindowRow(props: {
       </View>
       {resetDetail || pool.pace ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {refill === null ? null : (
-            <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
-          )}
+          {refill !== null || untilCreditExpiry ? (
+            <Icon
+              name={untilCreditExpiry ? "ticket" : "arrow.clockwise"}
+              size={12}
+              color={theme.secondary}
+            />
+          ) : null}
           <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
             {resetDetail ?? ""}
           </Text>
@@ -376,13 +381,17 @@ function PoolWindowRow(props: {
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
+                  <Icon
+                    name={window.creditExpiresAt ? "ticket" : "arrow.clockwise"}
+                    size={12}
+                    color={theme.secondary}
+                  />
                   <Text fontSize={12} color={theme.secondary}>
                     {reset.compact}
                   </Text>
                 </View>
               ) : null}
-              <CreditCount account={account} />
+              {window.creditExpiresAt ? null : <CreditCount account={account} />}
             </Pressable>
           );
         })}

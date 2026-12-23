@@ -51,6 +51,7 @@ import {
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
+  formatTimeShare,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
@@ -234,10 +235,16 @@ function SegmentPopover({
         >
           {displayed}%
         </Row>
+        {window.creditExpiresAt ? (
+          <Row label={gt({ context: "when a reset credit expires" })`Credit ends`}>
+            {formatUpcomingTimestamp(window.creditExpiresAt, timestampFormat, now, undefined, m)}
+            {resetsIn ? ` · ${resetsIn}` : ""}
+          </Row>
+        ) : null}
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
-            {resetsIn ? ` · ${resetsIn}` : ""}
+            {resetsIn && !window.creditExpiresAt ? ` · ${resetsIn}` : ""}
           </Row>
         ) : null}
         {timeLeft !== null ? (
@@ -417,7 +424,6 @@ function SegmentTriggers({
   const [segmentRef, paceMark] = usePaceMark(tick);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   const name =
@@ -427,11 +433,7 @@ function SegmentTriggers({
       ? gt`${{ name }}: ${{ used: displayed }}% used`
       : gt`${{ name }}: ${{ remaining }}% left`,
     resetsIn,
-    tick === null
-      ? null
-      : showUsed
-        ? gt`${{ elapsed: tick }}% of the window elapsed`
-        : gt`${{ timeLeft: tick }}% of the window left`,
+    tick === null ? null : formatTimeShare(window, tick, showUsed, m),
     credits
       ? gt`${plural(
           { count: credits },
@@ -527,25 +529,54 @@ function SegmentTriggers({
           ) : null}
           {resetsIn || credits ? (
             <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-              {refillIn ?? ""}
-              {credits ? (
-                <>
-                  {resetsIn ? (
-                    <span aria-hidden className="text-muted-foreground">
-                      ·
-                    </span>
-                  ) : null}
-                  <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
-                    <TicketIcon className="size-3" aria-hidden />
-                    {credits}
-                  </span>
-                </>
-              ) : null}
+              <ResetAndCredits window={window} credits={credits} now={now} />
             </span>
           ) : null}
         </div>
       </PopoverTrigger>
       <LegendRow payload={payload} color={color} now={now} index={index} />
+    </>
+  );
+}
+
+/** The time to the reset and the banked credits, or only the time left to use a credit. */
+function ResetAndCredits({
+  window,
+  credits,
+  now,
+}: {
+  readonly window: LimitPoolMember["window"];
+  readonly credits: number;
+  readonly now: number;
+}) {
+  const m = useMessages();
+  const time = formatResetsIn(window, now, m, "refill");
+  if (window.creditExpiresAt) {
+    // Without the count: the other credits may last longer.
+    return (
+      <span aria-hidden className="inline-flex items-center gap-1 text-foreground">
+        <TicketIcon className="size-3" aria-hidden />
+        {time}
+      </span>
+    );
+  }
+  return (
+    <>
+      {time}
+      {time && credits ? (
+        <span aria-hidden className="text-muted-foreground">
+          ·
+        </span>
+      ) : null}
+      {credits ? (
+        <span
+          aria-hidden
+          className="inline-flex items-center gap-0.5 font-semibold text-foreground"
+        >
+          <TicketIcon className="size-3" aria-hidden />
+          {credits}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -566,7 +597,6 @@ function LegendRow({
   const { account, window } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   return (
@@ -591,27 +621,20 @@ function LegendRow({
         {usageLimitDisplayPercent(remaining, showUsed)}%
       </span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-        {resetsIn ?? ""}
+        <ResetAndCredits window={window} credits={credits} now={now} />
+        {window.creditExpiresAt ? (
+          <span className="sr-only">{formatResetsIn(window, now, m)}</span>
+        ) : null}
         {credits ? (
-          <>
-            {resetsIn ? <span aria-hidden>·</span> : null}
-            <span
-              aria-hidden
-              className="inline-flex items-center gap-0.5 font-semibold text-foreground"
-            >
-              <TicketIcon className="size-3" aria-hidden />
-              {credits}
-            </span>
-            <span className="sr-only">
-              {gt`${plural(
-                { count: credits },
-                {
-                  one: part`${{ count: credits }} reset credit banked`,
-                  other: part`${{ count: credits }} reset credits banked`,
-                },
-              )}`}
-            </span>
-          </>
+          <span className="sr-only">
+            {gt`${plural(
+              { count: credits },
+              {
+                one: part`${{ count: credits }} reset credit banked`,
+                other: part`${{ count: credits }} reset credits banked`,
+              },
+            )}`}
+          </span>
         ) : null}
       </span>
     </PopoverTrigger>
