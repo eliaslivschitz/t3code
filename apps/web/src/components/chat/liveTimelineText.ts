@@ -1,7 +1,7 @@
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { buildCollapsedProposedPlanPreviewMarkdown } from "../../proposedPlan";
 import { isThreadMoveMessage } from "@t3tools/contracts";
-import { visibleLiveMessage } from "@t3tools/client-runtime/voice-input";
+import { liveMessageAuthor, visibleLiveMessage } from "@t3tools/client-runtime/voice-input";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -60,14 +60,15 @@ export function readLiveTimelineRows(
     const el = mounted.get(row.id);
     if (el) {
       const text = renderedText(el);
-      return text ? [row.kind === "message" ? row.message.role + ": " + text : text] : [];
+      if (!text) return [];
+      return [row.kind === "message" ? liveMessageAuthor(row.message) + ": " + text : text];
     }
     switch (row.kind) {
       case "message": {
         if (opening?.messageId === row.message.id) return [opening.name ?? "Workflow"];
         if (isThreadMoveMessage(row.message)) return ["Thread moved"];
         const text = visibleLiveMessage(row.message, "unmeasured");
-        return text ? [row.message.role + ": " + text] : [];
+        return text ? [liveMessageAuthor(row.message) + ": " + text] : [];
       }
       case "proposed-plan": {
         const markdown = row.proposedPlan.planMarkdown;

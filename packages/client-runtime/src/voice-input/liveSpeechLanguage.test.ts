@@ -1,9 +1,12 @@
 ﻿import { expect, it } from "vite-plus/test";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { buildGeminiLiveSetupMessage } from "./geminiLive.ts";
 import { defaultLivePreferences } from "./geminiLiveHistory.ts";
+import { liveThreadFeed } from "./liveThreadFeed.ts";
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 
-function setup(visibleThread: string[], language = "") {
+function setup(visibleThread: readonly string[], language = "") {
   const options = {
     visibleThread,
     preferences: { ...defaultLivePreferences, language },
@@ -26,6 +29,28 @@ it("uses recent caller language as a soft transcription and spoken reply hint", 
   expect(
     setup(["user: בוא נמשיך", "user: Let's switch to English"]).openai.audio.input.transcription,
   ).not.toHaveProperty("prompt");
+});
+it("does not take another agent's request for the caller's words", () => {
+  const message = (role: "user" | "assistant", createdBy: "user" | "agent", text: string) =>
+    ({ role, createdBy, text }) as OrchestrationV2ConversationMessage;
+  const messages = [
+    message("user", "user", "בוא נמשיך"),
+    message("user", "agent", "Rebase and report back."),
+    message("assistant", "agent", "Rebased."),
+  ];
+  const thread = Atom.make({
+    projection: { runs: [], turnItems: [], runtimeRequests: [], messages },
+  });
+  const { google, openai } = setup(liveThreadFeed(AtomRegistry.make(), thread).rows());
+  const parts = google.systemInstruction!.parts.map((part) => part.text);
+  expect(parts.join(" ")).toContain("natural spoken Hebrew");
+  expect(openai.audio.input.transcription).toMatchObject({
+    prompt: expect.stringContaining("עברית"),
+  });
+  expect(JSON.parse(parts.at(-1)!).recent).toEqual([
+    "another agent: Rebase and report back.",
+    "assistant: Rebased.",
+  ]);
 });
 it("respects the selected spoken language even when the thread is in another language", () => {
   const { openai, google } = setup(["user: מה הפעולה הבאה?"], "en-US");

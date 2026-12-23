@@ -15,11 +15,12 @@ const threadId = ThreadId.make("thread-live-voice-eval");
 export async function answerEvalThread(lines: readonly string[], question: string) {
   const messages = lines.map((line, index) => {
     const role = line.startsWith("assistant:") ? "assistant" : "user";
-    const text = line.replace(/^(?:user|assistant|guest):\s*/u, "");
+    const text = line.replace(/^(?:user|assistant|guest|another agent):\s*/u, "");
+    const createdBy = line.startsWith("another agent:") ? "agent" : "user";
     return {
       index,
       role,
-      payload: JSON.stringify({ text }),
+      payload: JSON.stringify({ text, createdBy }),
     };
   });
   return Effect.runPromise(

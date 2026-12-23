@@ -11,6 +11,13 @@ import { resolveUserMessagePresentation } from "../userMessage.ts";
 
 export type LiveThreadReader = () => readonly string[];
 
+/** Who a row comes from. "user" is the caller alone: another agent can send a request too. */
+export function liveMessageAuthor(message: Parameters<typeof resolveUserMessagePresentation>[0]) {
+  const { attribution } = resolveUserMessagePresentation(message);
+  if (attribution === null || attribution === "page") return message.role;
+  return attribution === "agent" ? "another agent" : attribution;
+}
+
 export function visibleLiveMessage(
   message: Parameters<typeof resolveUserMessagePresentation>[0] & {
     attachments?: readonly { name?: string }[] | undefined;

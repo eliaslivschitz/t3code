@@ -233,7 +233,7 @@ function recentLiveThreadText(rows: readonly string[]) {
   let assistantAt = -1;
   for (let i = rows.length - 1; i >= 0 && (userAt < 0 || assistantAt < 0); i--) {
     const row = rows[i]!;
-    if (userAt < 0 && /^(?:user|guest): /u.test(row)) userAt = i;
+    if (userAt < 0 && /^(?:user|guest|another agent|automation|t3code): /u.test(row)) userAt = i;
     else if (assistantAt < 0 && /^assistant: /u.test(row)) assistantAt = i;
   }
   const picked = [userAt, assistantAt].filter((index) => index >= 0).sort((a, b) => a - b);

@@ -42,6 +42,14 @@ Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "What 
 node evals/live-voice/ask-thread.ts --question /path/to/question.pcm --out evals/runs/live-voice-ask-thread
 ```
 
+## Who asked
+
+Other agents and T3 Code itself also write requests into a thread. A caller who asked what they had last asked for got another agent's request instead. This case has no audio: it puts such a request after the caller's own and asks the server model. Passing requires the caller's request and nothing from the other one. Configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/who-asked.ts
+```
+
 ## Said on this call
 
 A caller who asked "what did I tell you I need?" got an answer about old requests from the thread, because the call looked up everything that sounded like the past. This case plays a statement and then that question, in a thread that has its own answer to it. Passing requires the expected word in the spoken answer, no `ask_thread`, and nothing sent to the coding agent. "Earlier decision" is the other side of the same line, so run both.

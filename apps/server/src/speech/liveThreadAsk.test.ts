@@ -46,7 +46,14 @@ const insertThread = (id: ThreadId, deletedAt: string | null = null) =>
     `;
   });
 
-const insertMessage = (id: ThreadId, index: number, role: "user" | "assistant", text: string) =>
+const insertMessage = (
+  id: ThreadId,
+  index: number,
+  role: "user" | "assistant",
+  text: string,
+  createdBy = role === "user" ? "user" : "agent",
+  creationSource = "mcp",
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -57,7 +64,7 @@ const insertMessage = (id: ThreadId, index: number, role: "user" | "assistant", 
         ${id},
         ${role},
         ${String(index).padStart(6, "0")},
-        ${JSON.stringify({ text })},
+        ${JSON.stringify({ text, createdBy, creationSource })},
         ${null}
       )
     `;
@@ -133,6 +140,8 @@ it.effect("answers from the thread and does not invent when the model is not nee
     yield* insertMessage(threadId, 0, "user", "Decision: keep the amber ledger.");
     yield* insertMessage(threadId, 1, "user", ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
     yield* insertMessage(threadId, 2, "assistant", "Noted.");
+    yield* insertMessage(threadId, 3, "user", "Rebase and report back.", "agent");
+    yield* insertMessage(threadId, 4, "user", "Delegated task finished.", "agent", "server");
     const ask = yield* LiveThreadAsk;
     const answer = yield* ask.answer({
       threadId,
@@ -140,7 +149,9 @@ it.effect("answers from the thread and does not invent when the model is not nee
       language: "en",
     });
     assert.equal(answer, "We kept the amber ledger. The draft was dropped.");
-    assert.match(prompts[0] ?? "", /keep the amber ledger/);
+    assert.match(prompts[0] ?? "", /user: Decision: keep the amber ledger/);
+    assert.match(prompts[0] ?? "", /another agent: Rebase and report back/);
+    assert.match(prompts[0] ?? "", /t3code: Delegated task finished/);
     assert.match(prompts[0] ?? "", /Never invent/);
     assert.match(prompts[0] ?? "", /language of this code: en/);
     assert.notMatch(prompts[0] ?? "", /attached one or more files/);

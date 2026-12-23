@@ -7,7 +7,11 @@ import type {
 import * as DateTime from "effect/DateTime";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { terminalRunStatus, type ThreadStructureTurnItem } from "../state/models.ts";
-import { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";
+import {
+  liveMessageAuthor,
+  visibleLiveMessage,
+  type LiveThreadReader,
+} from "./geminiLiveVisibleThread.ts";
 
 export type LiveThreadProjection = {
   runs: readonly OrchestrationV2Run[];
@@ -156,15 +160,19 @@ export function liveThreadNote(
   };
 }
 
-/** The last finished exchange as rows, for a call whose thread is not on screen. */
+/** The last finished exchange and the caller's last words, for a call whose thread is not on screen. */
 function liveThreadRows(projection: LiveThreadProjection | null | undefined): readonly string[] {
   const messages = projection?.messages.filter((message) => !message.streaming) ?? [];
-  const last = (["user", "assistant"] as const).map((role) =>
-    messages.findLast((message) => message.role === role),
-  );
+  const last = [
+    messages.findLast((message) => liveMessageAuthor(message) === "user"),
+    messages.findLast((message) => message.role === "user"),
+    messages.findLast((message) => message.role === "assistant"),
+  ];
   return messages
     .filter((message) => last.includes(message))
-    .map((message) => message.role + ": " + visibleLiveMessage(message, "unmeasured"));
+    .map(
+      (message) => liveMessageAuthor(message) + ": " + visibleLiveMessage(message, "unmeasured"),
+    );
 }
 
 export type LiveThreadFeed = {

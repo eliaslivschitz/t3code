@@ -1,4 +1,8 @@
-import { visibleLiveMessage, type LiveThreadReader } from "@t3tools/client-runtime/voice-input";
+import {
+  liveMessageAuthor,
+  visibleLiveMessage,
+  type LiveThreadReader,
+} from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkPastedSecretReferences,
@@ -4703,7 +4707,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   ? "open"
                   : "unmeasured",
             );
-            return text ? [message.role + ": " + text] : [];
+            return text ? [liveMessageAuthor(message) + ": " + text] : [];
           }
           case "guest-pending":
             return ["guest: " + entry.message.text];

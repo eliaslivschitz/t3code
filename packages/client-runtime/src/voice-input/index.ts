@@ -113,7 +113,11 @@ export {
 } from "./transcription.ts";
 export * from "./geminiLiveHistory.ts";
 
-export { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";
+export {
+  liveMessageAuthor,
+  visibleLiveMessage,
+  type LiveThreadReader,
+} from "./geminiLiveVisibleThread.ts";
 
 export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
