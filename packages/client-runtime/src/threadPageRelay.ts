@@ -35,7 +35,7 @@ export interface ThreadPageRelay {
   /** What to post into the page; `null` until there is something to say about it. */
   readonly shown: () => ThreadPageShown | null;
   readonly refresh: () => Promise<void>;
-  /** Settles once everything the reader did is delivered, or no longer tried. */
+  /** Settles once the server has everything the reader did, or can never take it. */
   readonly request: (request: ThreadPageRequest) => Promise<void>;
   /** The reader closed the page: what they did here goes to the agent without waiting. */
   readonly leave: () => void;
@@ -53,10 +53,16 @@ interface Owed {
   readonly said: Promise<ThreadPageSpeech | undefined>;
   /** The reader's send; its interaction only carries what they said before it. */
   readonly sends: boolean;
+  /** How often the agent's thread did not take that send. */
+  refused: number;
 }
 
-// About ten minutes of trying. After that it takes a new look at the page, or a new choice there.
-const RETRY_DELAYS_MS = [1_000, 3_000, 8_000, ...Array.from({ length: 60 }, () => 10_000)];
+// Quick at first, then every ten seconds for as long as it takes: until the server has it, what the
+// reader did exists only here.
+const FIRST_DELAYS_MS = [1_000, 3_000, 8_000];
+const DELAY_MS = 10_000;
+// About ten minutes, for a thread that may never take a message. The server has the choices by then.
+const MAX_REFUSALS = 60;
 // Failed tries after which the page says that something is not saved, rather than being saved.
 const TRIES_UNTIL_UNSENT = 4;
 
@@ -170,7 +176,6 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       // The server is there, so what it is owed need not wait out its delay.
       wake();
     }
-    void goOn();
   };
 
   /** `null` once the server took it, otherwise why it did not. */
@@ -183,8 +188,9 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     return null;
   };
 
-  const deliver = async ({ interaction, said, sends }: Owed) => {
-    const words = await said;
+  const deliver = async (next: Owed) => {
+    const { interaction, sends } = next;
+    const words = await next.said;
     if (!sends || words !== undefined) {
       const failure = await call(() => commands.interact(interaction, words));
       if (failure !== null) return failure;
@@ -192,7 +198,10 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     if (!sends) return null;
     const failure = await call(commands.flush);
     // The server answers also when the agent's thread did not take the message.
-    return failure ?? (served?.sendFailed === true ? { error: undefined } : null);
+    if (failure !== null || served?.sendFailed !== true) return failure;
+    next.refused += 1;
+    // Given up, the page goes on saying that it was not sent, and offers to send it again.
+    return next.refused < MAX_REFUSALS ? { error: undefined } : null;
   };
 
   // Oldest first, but a send that did not get through goes after what the reader did since: they
@@ -214,39 +223,30 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
         if (final) await refresh();
         continue;
       }
-      const delay = RETRY_DELAYS_MS[tries];
+      const delay = FIRST_DELAYS_MS[tries] ?? DELAY_MS;
       tries += 1;
       if (tries === TRIES_UNTIL_UNSENT) publish();
-      if (delay === undefined) break;
       const woken = new Promise<void>((resolve) => {
         wake = resolve;
       });
       await Promise.race([wait(delay), woken]);
     }
     working = null;
-    if (owed.length === 0 && owing.get(key) === relay) owing.delete(key);
-  };
-
-  /** Delivers what is owed, also once it had given up. */
-  const goOn = () => {
-    if (working === null && owed.length > 0) {
-      tries = 0;
-      working = work();
-      publish();
-    }
-    return working ?? Promise.resolve();
+    if (owing.get(key) === relay) owing.delete(key);
   };
 
   const add = (interaction: ThreadPageInteraction, heldMs: number | undefined, sends: boolean) => {
     const said = commands.speech.take(heldMs).catch(() => undefined);
-    owed = [...owed, { interaction, said, sends }];
+    owed = [...owed, { interaction, said, sends, refused: 0 }];
   };
 
+  /** Delivers what is owed, without waiting out a delay. */
   const start = () => {
     tries = 0;
     wake();
-    if (working !== null) publish();
-    return goOn();
+    working ??= work();
+    publish();
+    return working;
   };
 
   const interact = (interaction: ThreadPageInteraction, heldMs: number | undefined) => {

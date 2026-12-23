@@ -107,8 +107,16 @@ describe("openThreadPageRelay", () => {
 
   it("keeps what the server did not take, in order, for the page to open again with", async () => {
     let online = false;
+    let tries = 0;
+    const longAway = Promise.withResolvers<void>();
     const taken: Array<string> = [];
     const options: Partial<ThreadPageRelayOptions> = {
+      wait: () => {
+        tries += 1;
+        if (tries < 500) return Promise.resolve();
+        longAway.resolve();
+        return new Promise(() => {});
+      },
       read: async () => (online ? served("empty") : offline),
       interact: async ({ id, value }) => {
         if (!online) return offline;
@@ -119,7 +127,8 @@ describe("openThreadPageRelay", () => {
     };
     const closed = setup(options);
     void closed.request(interact("e1", "Ship"));
-    await closed.request(interact("e2", "Wait"));
+    void closed.request(interact("e2", "Wait"));
+    await longAway.promise;
     closed.leave();
 
     const reopened = setup(options);
@@ -252,5 +261,10 @@ describe("openThreadPageRelay", () => {
     void relay.request(interact("e1", "Ship"));
     await relay.request({ type: "flush" });
     expect(relay.shown()).toMatchObject({ revision: "sent", sendFailed: false });
+
+    // A thread that never takes it is not asked for good: the reader is told, and can send again.
+    const refusing = setup({ flush: async () => served("refused", [answered("Ship")], true) });
+    await refusing.request({ type: "flush" });
+    expect(refusing.shown()).toMatchObject({ sending: false, sendFailed: true });
   });
 });
