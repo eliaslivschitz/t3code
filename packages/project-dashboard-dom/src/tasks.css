@@ -195,6 +195,14 @@
     background: var(--pd-hover);
   }
 }
+.pd-task-actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-inline-start: auto;
+}
+.pd-task-actions > .pd-task-action {
+  margin-inline-start: 0;
+}
 .pd-task-abandon {
   display: grid;
   gap: 0.4rem;

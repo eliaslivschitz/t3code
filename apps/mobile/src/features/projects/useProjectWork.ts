@@ -50,7 +50,10 @@ export function useProjectWork(
     serverEnvironment.beadsBranchAction,
     "change a bead's branch link",
   );
-  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, "close a bead");
+  const ownerAction = useAtomCommand(
+    serverEnvironment.beadsOwnerAction,
+    "change a bead as the owner",
+  );
   const page: ProjectWorkPage = {
     view,
     tasks: {

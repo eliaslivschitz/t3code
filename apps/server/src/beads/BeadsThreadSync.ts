@@ -125,7 +125,7 @@ const SYNC_CLOSE_REASON = "Its thread settled:";
 const workedOnElsewhere = (bead: ThreadBead, threadId: ThreadId) =>
   bead.status === "in_progress" &&
   bead.assignee !== null &&
-  bead.assignee.trim() !== "" &&
+  bead.assignee !== "" &&
   bead.assignee !== `t3:${threadId}`;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -153,7 +153,7 @@ const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadB
         id: record.id,
         status: record.status,
         ownerCloses: labels.some(isLabel(BEADS_OWNER_CLOSES_LABEL)),
-        assignee: typeof record.assignee === "string" ? record.assignee : null,
+        assignee: typeof record.assignee === "string" ? record.assignee.trim() : null,
         waitingLabels: labels.filter(
           (label): label is string =>
             typeof label === "string" && isLabel(BEADS_WAITING_OWNER_LABEL)(label),

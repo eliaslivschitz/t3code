@@ -296,26 +296,28 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
       {waiting && onCloseTask ? (
         <div className="pd-task-head">
           {rowButton}
-          <button
-            type="button"
-            className="pd-task-action"
-            disabled={pending}
-            aria-label={`${labels.closeTask} ${task.title}`}
-            onClick={() => onCloseTask(task.id)}
-          >
-            {labels.closeTask}
-          </button>
-          {onKeepTask ? (
+          <div className="pd-task-actions">
             <button
               type="button"
               className="pd-task-action"
               disabled={pending}
-              aria-label={`${labels.keepTask} ${task.title}`}
-              onClick={() => onKeepTask(task.id)}
+              aria-label={`${labels.closeTask} ${task.title}`}
+              onClick={() => onCloseTask(task.id)}
             >
-              {labels.keepTask}
+              {labels.closeTask}
             </button>
-          ) : null}
+            {onKeepTask ? (
+              <button
+                type="button"
+                className="pd-task-action"
+                disabled={pending}
+                aria-label={`${labels.keepTask} ${task.title}`}
+                onClick={() => onKeepTask(task.id)}
+              >
+                {labels.keepTask}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : (
         rowButton

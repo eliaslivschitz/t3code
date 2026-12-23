@@ -235,7 +235,7 @@ export function ProjectDashboardView({
     label: "change a bead's branch link",
   });
   const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, {
-    label: "close a bead",
+    label: "change a bead as the owner",
   });
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
