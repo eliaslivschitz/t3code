@@ -87,7 +87,8 @@ export const resolveAndroidRuntimeVersion = Effect.fn("resolveAndroidRuntimeVers
       ),
     )
     .pipe(
-      Effect.timeout(Duration.minutes(2)),
+      // Fingerprinting hashes the whole native tree; on a loaded Legion it took over 2 minutes.
+      Effect.timeout(Duration.minutes(10)),
       Effect.mapError(
         (error) =>
           new CandidateMeasurementError({
