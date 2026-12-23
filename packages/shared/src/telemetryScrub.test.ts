@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { extractAppStackFrames, scrubFeedback, scrubModelId } from "./telemetryScrub.ts";
+import {
+  extractAppStackFrames,
+  scrubFeedback,
+  scrubModelId,
+  scrubSecrets,
+} from "./telemetryScrub.ts";
 
 describe("scrubFeedback", () => {
   it.each([
@@ -105,6 +110,13 @@ describe("scrubFeedback", () => {
     expect(scrubFeedback(`kept\nsee ${url} now`, [], 1_000)).toBe("kept\n[redacted]");
     expect(scrubFeedback(`${"b\n".repeat(2_000)}tail`, [], 1_000)).toBe("b\n".repeat(500));
   });
+});
+
+it("hides the keys in a command and keeps the rest readable", () => {
+  const key = `owa_k1_${"4f9c1e7ab2d85360".repeat(4)}`;
+  expect(
+    scrubSecrets(`curl -H "X-API-Key: ${key}" https://me:pw@host.test/x > /srv/app/notes.md`),
+  ).toBe('curl -H "X-API-Key: [redacted]" [redacted] > /srv/app/notes.md');
 });
 
 describe("scrubModelId", () => {

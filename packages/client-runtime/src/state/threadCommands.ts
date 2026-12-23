@@ -22,6 +22,7 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
+import { createResponseTimeAtoms } from "./responseTimes.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
@@ -465,6 +466,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   return {
     ...commands,
+    ...createResponseTimeAtoms(runtime, snapshotAtom),
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,

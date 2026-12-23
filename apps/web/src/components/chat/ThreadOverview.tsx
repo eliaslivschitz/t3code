@@ -37,6 +37,7 @@ import {
   TelescopeIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { ThreadResponseTimes } from "./ThreadResponseTimes";
 import { useSideChat } from "./useSideChat";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useQuietThreadProjection, useThreadHistory, useThreadShell } from "../../state/entities";
@@ -184,6 +185,7 @@ export function ThreadOverview({
             </Button>
           )}
         </header>
+        {!sectionId && <ThreadResponseTimes threadRef={threadRef} />}
         {requests.length > 0 && (
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             {copy.partial}

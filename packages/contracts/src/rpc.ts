@@ -282,6 +282,13 @@ import {
   ThreadPageState,
   ThreadPageStateInput,
 } from "./threadPage.ts";
+import {
+  CheckResponseTimeInput,
+  ResponseTimeCheck,
+  ResponseTimesError,
+  ThreadResponseTimes,
+  ThreadResponseTimesInput,
+} from "./responseTimes.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -1039,6 +1046,9 @@ export const WS_METHODS = {
   threadPageState: "threadPage.state",
   threadPageInteract: "threadPage.interact",
   threadPageFlush: "threadPage.flush",
+
+  threadsResponseTimes: "threads.responseTimes",
+  threadsCheckResponseTime: "threads.checkResponseTime",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2994,6 +3004,21 @@ const WsThreadPageFlushRpc = Rpc.make(WS_METHODS.threadPageFlush, {
   error: threadPageRpcError,
 });
 
+const responseTimesRpcError = Schema.Union([ResponseTimesError, EnvironmentAuthorizationError]);
+
+const WsThreadsResponseTimesRpc = Rpc.make(WS_METHODS.threadsResponseTimes, {
+  payload: ThreadResponseTimesInput,
+  success: ThreadResponseTimes,
+  error: responseTimesRpcError,
+});
+
+/** Runs a model on this environment's providers; asking while one runs joins it. */
+const WsThreadsCheckResponseTimeRpc = Rpc.make(WS_METHODS.threadsCheckResponseTime, {
+  payload: CheckResponseTimeInput,
+  success: ResponseTimeCheck,
+  error: responseTimesRpcError,
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3854,6 +3879,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadPageStateRpc,
   WsThreadPageInteractRpc,
   WsThreadPageFlushRpc,
+  WsThreadsResponseTimesRpc,
+  WsThreadsCheckResponseTimeRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
