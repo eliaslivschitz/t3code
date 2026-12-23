@@ -29,6 +29,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { keepResponsive } from "../process/keepResponsive.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
@@ -125,6 +126,7 @@ const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
 const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
+const RELAY_CLIENT_RESIDENT_BYTES = 64 * 1024 * 1024;
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
 const RELAY_CLIENT_PROTOCOL = /\bprotocol=(\w+)/u;
 const RELAY_CLIENT_CONN_INDEX = /\bconnIndex=(\d+)/u;
@@ -1124,6 +1126,7 @@ export const make = Effect.gen(function* () {
             ? Effect.void
             : Effect.gen(function* () {
                 forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
+                yield* keepResponsive(Number(child.pid), RELAY_CLIENT_RESIDENT_BYTES);
                 const connector = {
                   child,
                   executable,

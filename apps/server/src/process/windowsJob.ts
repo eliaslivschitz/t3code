@@ -23,7 +23,12 @@ const loadFfi = () => {
   return ffi;
 };
 
-const call = (funcName: string, params: ReadonlyArray<bigint | number>, returnsHandle: boolean) => {
+/** Calls a kernel32 function: a number goes in as a DWORD, a bigint as a handle or a size. */
+export const call = (
+  funcName: string,
+  params: ReadonlyArray<bigint | number>,
+  returnsHandle: boolean,
+) => {
   const { DataType, load } = loadFfi();
   return load({
     library: KERNEL32,
