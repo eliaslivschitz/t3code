@@ -11,18 +11,17 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import {
-  measureCandidateProof,
-  type PersonalAndroidVariant,
-} from "./lib/android-candidate-proof.ts";
+import { measureCandidateProof } from "./lib/android-candidate-proof.ts";
+import { newestRelease } from "./lib/android-delivery-queue.ts";
+import { MEASURED_BY_RESULT, updateRoute, type AndroidVariant } from "./lib/update-route.ts";
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 const Fingerprint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const Variant = Schema.Literals(["plus", "lite"]);
 const Evidence = Schema.Struct({
-  nativeChanged: Schema.Boolean,
-  unclassified: Schema.optional(Schema.Boolean),
   installUnverified: Schema.optional(Schema.Boolean),
+  /** Why the new build could not be measured. */
+  measurementError: Schema.optional(Schema.String),
   candidate: Schema.optional(
     Schema.Struct({ runtime: Schema.NonEmptyString, updateCertificate: Fingerprint }),
   ),
@@ -37,8 +36,8 @@ const Evidence = Schema.Struct({
   ),
 });
 const VariantJob = Schema.Union([
-  Evidence,
   Schema.Struct({ scope: Schema.Literal("skip"), reason: Schema.NonEmptyString }),
+  Evidence,
 ]);
 const Approval = Schema.Struct({
   approvalId: Schema.NonEmptyString,
@@ -69,43 +68,37 @@ const shortHash = (value: string) => value.slice(0, 10);
 const pathList = (paths: readonly string[]) =>
   `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ` (+${paths.length - 3} more)` : ""}`;
 
-// The human reason an APK is needed. It names the trigger so a release never reads as a bare "native-change".
+const dependencyFile =
+  /(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.cjs)$|^patches\/|\/deps\//;
+
+// The human reason an APK is needed. It names the trigger so a release never reads as a bare "runtime-mismatch".
 function apkDetail(reason: string, evidence: Evidence, paths: AndroidSurfacePaths | undefined) {
   const { installed, candidate } = evidence;
   switch (reason) {
     case "install-unverified":
       return "The previous APK was delivered but never observed installed, so there is no verified base to update from.";
-    case "unclassified-path":
-    case "native-change": {
-      // Name native files first: they are the real native trigger, and an unrelated unclassified file must not hide them.
-      const parts = [
-        ...(paths?.native.length
-          ? [
-              `${paths.native.length} native file(s) changed since the installed build: ${pathList(paths.native)}`,
-            ]
-          : []),
-        ...(paths?.unclassified.length
-          ? [
-              `${paths.unclassified.length} changed file(s) fall outside the known Android surfaces, which fails closed to an APK: ${pathList(paths.unclassified)}`,
-            ]
-          : []),
-      ];
-      return parts.length > 0
-        ? `${parts.join("; ")}.`
-        : "Native or unclassified files changed since the installed build (paths were not recorded).";
-    }
     case "missing-compatibility-evidence":
       return installed
         ? "The new commit's runtime fingerprint and update certificate were not measured, so JS-only compatibility is unproven."
         : "No installed receipt for this variant, so there is no verified base to update from.";
     case "installed-variant-mismatch":
       return `The installed receipt is ${installed?.package ?? "unknown"} (${installed?.variant ?? "unknown"}), not this variant.`;
-    case "runtime-mismatch":
+    case "runtime-mismatch": {
+      if (paths?.native.length) {
+        return `${paths.native.length} native file(s) changed since the installed build: ${pathList(paths.native)}.`;
+      }
+      const dependencies = paths?.bundle.filter((file) => dependencyFile.test(file)) ?? [];
+      if (dependencies.length > 0) {
+        return `A native dependency changed since the installed build: ${pathList(dependencies)}.`;
+      }
       return `Installed runtime ${shortHash(installed?.runtime ?? "")} differs from the new build's ${shortHash(candidate?.runtime ?? "")}, so the installed app cannot load a JS-only update.`;
+    }
     case "update-certificate-mismatch":
       return `Installed update certificate ${shortHash(installed?.updateCertificate ?? "")} differs from the new build's ${shortHash(candidate?.updateCertificate ?? "")}.`;
     case "private-route-unverified":
       return "The private update route was not verified on the installed build.";
+    case "native-unmeasured":
+      return `The fingerprint does not cover ${paths?.unmeasured.length} native file(s) that changed since the installed build: ${pathList(paths?.unmeasured ?? [])}. Add them to apps/mobile/fingerprint.config.js.`;
     default:
       return reason;
   }
@@ -124,25 +117,26 @@ export function planPersonalAndroidRelease(approval: Approval, surfaces?: Androi
     package: packages[variant],
   });
   const evaluate = (variant: keyof typeof packages, evidence: Evidence) => {
-    const { installed, candidate } = evidence;
+    const { installed, candidate, measurementError } = evidence;
+    if (measurementError !== undefined) {
+      return { ...base(variant), action: "fail" as const, reason: measurementError };
+    }
+    const paths = surfaces?.[variant];
     const reason = evidence.installUnverified
       ? "install-unverified"
-      : evidence.unclassified
-        ? "unclassified-path"
-        : evidence.nativeChanged
-          ? "native-change"
-          : !installed || !candidate
-            ? "missing-compatibility-evidence"
-            : installed.variant !== variant || installed.package !== packages[variant]
-              ? "installed-variant-mismatch"
-              : installed.runtime !== candidate.runtime
-                ? "runtime-mismatch"
-                : installed.updateCertificate !== candidate.updateCertificate
-                  ? "update-certificate-mismatch"
-                  : !installed.privateRouteVerified
-                    ? "private-route-unverified"
-                    : null;
-    const paths = surfaces?.[variant];
+      : !installed || !candidate
+        ? "missing-compatibility-evidence"
+        : installed.variant !== variant || installed.package !== packages[variant]
+          ? "installed-variant-mismatch"
+          : installed.runtime !== candidate.runtime
+            ? "runtime-mismatch"
+            : installed.updateCertificate !== candidate.updateCertificate
+              ? "update-certificate-mismatch"
+              : !installed.privateRouteVerified
+                ? "private-route-unverified"
+                : paths?.unmeasured.length
+                  ? "native-unmeasured"
+                  : null;
     return {
       ...base(variant),
       action: reason ? ("apk" as const) : ("ota" as const),
@@ -156,9 +150,9 @@ export function planPersonalAndroidRelease(approval: Approval, surfaces?: Androi
     clientRequestId: `personal-android:${approval.sourceSha}`,
     ...(surfaces ? { surfaces } : {}),
     jobs: [
-      "nativeChanged" in approval.plus
-        ? evaluate("plus", approval.plus)
-        : { ...base("plus"), action: "skip" as const, reason: approval.plus.reason },
+      "scope" in approval.plus
+        ? { ...base("plus"), action: "skip" as const, reason: approval.plus.reason }
+        : evaluate("plus", approval.plus),
       approval.lite.scope === "shared"
         ? evaluate("lite", approval.lite.evidence)
         : { ...base("lite"), action: "skip" as const, reason: approval.lite.reason },
@@ -166,113 +160,39 @@ export function planPersonalAndroidRelease(approval: Approval, surfaces?: Androi
   };
 }
 
-const testFile = /(^|\/)[^/]*\.test\.[cm]?[jt]sx?$/;
-const fileIs = (path: string, exact: string) => path === exact;
-const fileUnder = (path: string, prefix: string) => path.startsWith(prefix);
-
-export type AndroidReleaseSurface =
-  | "shared-native"
-  | "plus-native"
-  | "lite-native"
-  | "lite-bundle"
-  | "bundle"
-  | "irrelevant"
-  | "unclassified";
-
-// Unclassified paths fail closed to an APK. Expo's fingerprint hashes more than this list.
-export function classifyAndroidReleasePath(file: string): AndroidReleaseSurface {
-  const path = file.replaceAll("\\", "/");
-  if (testFile.test(path)) return "irrelevant";
-  if (
-    fileIs(path, "apps/mobile/app.config.ts") ||
-    fileIs(path, "apps/mobile/fingerprint.config.js") ||
-    fileIs(path, "apps/mobile/eas.json") ||
-    fileIs(path, "apps/mobile/package.json") ||
-    fileIs(path, "scripts/lib/brand-assets.ts") ||
-    fileIs(path, "scripts/lib/public-config.ts") ||
-    fileUnder(path, "apps/mobile/android/") ||
-    fileUnder(path, "apps/mobile/modules/") ||
-    fileUnder(path, "apps/mobile/plugins/") ||
-    fileUnder(path, "apps/mobile/native/update-archive/") ||
-    fileUnder(path, "apps/mobile/assets/android-") ||
-    fileUnder(path, "native/") ||
-    fileUnder(path, "patches/")
-  ) {
-    return "shared-native";
-  }
-  if (fileUnder(path, "apps/mobile/native/t3plus-android-control/")) return "plus-native";
-  if (fileUnder(path, "apps/mobile/native/lite-update/")) return "lite-native";
-  if (fileIs(path, "apps/mobile/metro.lite-entry.cjs")) return "lite-bundle";
-  if (
-    fileUnder(path, "apps/mobile/src/") ||
-    fileUnder(path, "apps/mobile/assets/") ||
-    fileIs(path, "apps/mobile/index.ts") ||
-    fileIs(path, "apps/mobile/metro.config.js") ||
-    fileIs(path, "apps/mobile/babel.config.js") ||
-    fileIs(path, "apps/mobile/scripts/generate-device-stream.mts") ||
-    fileUnder(path, "packages/client-runtime/") ||
-    fileUnder(path, "packages/shared/") ||
-    fileUnder(path, "packages/contracts/") ||
-    fileUnder(path, "packages/project-dashboard-dom/") ||
-    fileUnder(path, "packages/thread-graph-dom/")
-  ) {
-    return "bundle";
-  }
-  if (
-    fileUnder(path, "docs/") ||
-    fileUnder(path, "apps/web/") ||
-    fileUnder(path, "apps/desktop/") ||
-    fileUnder(path, "apps/server/") ||
-    fileUnder(path, "apps/marketing/") ||
-    fileUnder(path, "apps/mobile/ios/") ||
-    fileUnder(path, "apps/mobile-nitro/") ||
-    fileUnder(path, ".github/") ||
-    fileUnder(path, "scripts/") ||
-    fileUnder(path, "oxlint-plugin-t3code/") ||
-    // No module reachable from apps/mobile's entry points lives in these (checked by import-graph walk).
-    fileUnder(path, "infra/") ||
-    fileUnder(path, "evals/") ||
-    fileUnder(path, "packages/effect-acp/") ||
-    fileUnder(path, "packages/effect-codex-app-server/") ||
-    fileUnder(path, "packages/ssh/") ||
-    fileUnder(path, "packages/tailscale/") ||
-    fileUnder(path, "packages/terminal-ghostty/") ||
-    fileUnder(path, "packages/provider-acp/") ||
-    fileUnder(path, "packages/provider-testing/") ||
-    /^packages\/provider-[^/]+\/src\/server\//.test(path) ||
-    fileUnder(path, "packages/source-control-testing/") ||
-    fileUnder(path, "packages/source-control-github/schema/") ||
-    fileUnder(path, "packages/source-control-github/scripts/") ||
-    /^packages\/source-control-[^/]+\/src\/server\//.test(path)
-  ) {
-    return "irrelevant";
-  }
-  return "unclassified";
-}
-
 type AndroidSurfacePaths = {
+  /** Changed files that can change the native part. They explain an APK, the runtime decides it. */
   readonly native: ReadonlyArray<string>;
+  /** The native files that the runtime says nothing about, because its fingerprint leaves them out. */
+  readonly unmeasured: ReadonlyArray<string>;
+  /** Everything else that can reach the app. */
   readonly bundle: ReadonlyArray<string>;
-  readonly unclassified: ReadonlyArray<string>;
 };
 
-const emptySurfaces: AndroidSurfacePaths = { native: [], bundle: [], unclassified: [] };
+const emptySurfaces: AndroidSurfacePaths = { native: [], unmeasured: [], bundle: [] };
 
-function surfacesFor(paths: readonly string[], variant: "plus" | "lite"): AndroidSurfacePaths {
+const reachesVariant = (paths: readonly string[], variant: AndroidVariant) =>
+  paths.some((file) => updateRoute(file)[variant] !== "none");
+
+function surfacesFor(
+  paths: readonly string[],
+  variant: AndroidVariant,
+  candidate: CandidateProof | undefined,
+): AndroidSurfacePaths {
   const native: Array<string> = [];
+  const unmeasured: Array<string> = [];
   const bundle: Array<string> = [];
-  const unclassified: Array<string> = [];
+  const measured = (file: string) =>
+    candidate?.nativeInputs?.some((input) => file === input || file.startsWith(`${input}/`));
   for (const file of paths) {
-    const surface = classifyAndroidReleasePath(file);
-    if (surface === "shared-native" || surface === `${variant}-native`) native.push(file);
-    else if (surface === "bundle" || surface === `${variant}-bundle`) bundle.push(file);
-    else if (surface === "unclassified") unclassified.push(file);
+    const part = updateRoute(file)[variant];
+    if (part === "native" || measured(file)) native.push(file);
+    else if (part !== "none") bundle.push(file);
+    if (part === "native" && !measured(file) && !MEASURED_BY_RESULT.test(file))
+      unmeasured.push(file);
   }
-  return { native, bundle, unclassified };
+  return { native, unmeasured, bundle };
 }
-
-const touched = (surfaces: AndroidSurfacePaths) =>
-  surfaces.native.length + surfaces.bundle.length + surfaces.unclassified.length > 0;
 
 const Receipt = Schema.Struct({
   variant: Variant,
@@ -282,28 +202,24 @@ const Receipt = Schema.Struct({
   updateCertificate: Fingerprint,
   privateRouteVerified: Schema.Boolean,
   installed: Schema.Boolean,
+  versionCode: Schema.optional(Schema.Int),
 });
 type Receipt = typeof Receipt.Type;
 const CandidateProof = Schema.Struct({
   runtime: Schema.NonEmptyString,
   updateCertificate: Fingerprint,
+  nativeInputs: Schema.optional(Schema.Array(Schema.String)),
 });
 type CandidateProof = typeof CandidateProof.Type;
 
-const unverifiedInstall = (): Evidence => ({ nativeChanged: true, installUnverified: true });
+const unverifiedInstall = (): Evidence => ({ installUnverified: true });
 
 function evidenceFor(
-  surfaces: AndroidSurfacePaths,
   receipt: Receipt | undefined,
   candidate: CandidateProof | undefined,
 ): Evidence {
-  const unclassified = surfaces.unclassified.length > 0;
-  const nativeChanged = unclassified || surfaces.native.length > 0;
-  if (nativeChanged || !receipt) {
-    return { nativeChanged, ...(unclassified ? { unclassified: true } : {}) };
-  }
+  if (!receipt) return {};
   return {
-    nativeChanged,
     ...(candidate ? { candidate } : {}),
     installed: {
       variant: receipt.variant,
@@ -315,51 +231,51 @@ function evidenceFor(
   };
 }
 
-export function collectPersonalAndroidRelease(input: {
-  readonly plus: {
-    readonly paths: readonly string[];
-    readonly receipt?: Receipt;
-    readonly candidate?: CandidateProof;
+interface VariantChanges {
+  /** Files that changed since the installed build. */
+  readonly paths: readonly string[];
+  /** The newest release of this app already has everything in the commit. */
+  readonly upToDate?: boolean;
+  readonly receipt?: Receipt | undefined;
+  readonly candidate?: CandidateProof | undefined;
+  readonly measurementError?: string | undefined;
+}
+
+export function collectPersonalAndroidRelease(
+  input: Readonly<Record<AndroidVariant, VariantChanges>>,
+) {
+  const collect = (variant: AndroidVariant) => {
+    const { paths, upToDate, receipt, candidate, measurementError } = input[variant];
+    // Lite without a receipt goes by the installed Plus.
+    const verified = (receipt ?? input.plus.receipt)?.installed === true;
+    if (upToDate || (verified && !reachesVariant(paths, variant)))
+      return { surfaces: emptySurfaces };
+    if (!verified) return { evidence: unverifiedInstall(), surfaces: emptySurfaces };
+    if (measurementError !== undefined)
+      return { evidence: { measurementError }, surfaces: emptySurfaces };
+    return {
+      evidence: evidenceFor(receipt, candidate),
+      surfaces: surfacesFor(paths, variant, candidate),
+    };
   };
-  readonly lite: {
-    readonly paths: readonly string[];
-    readonly receipt?: Receipt;
-    readonly candidate?: CandidateProof;
-  };
-}) {
-  const plusInstalled = input.plus.receipt?.installed === true;
-  const liteInstalled = input.lite.receipt?.installed === true;
-  const plusDeliveryOnly = input.plus.receipt !== undefined && !plusInstalled;
-  const liteDeliveryOnly = input.lite.receipt !== undefined && !liteInstalled;
-  const plus = plusDeliveryOnly ? emptySurfaces : surfacesFor(input.plus.paths, "plus");
-  const lite = liteDeliveryOnly ? emptySurfaces : surfacesFor(input.lite.paths, "lite");
-  if (!plusDeliveryOnly && !liteDeliveryOnly && !touched(plus) && !touched(lite)) {
+  const plus = collect("plus");
+  const lite = collect("lite");
+  if (!plus.evidence && !lite.evidence) {
     return { kind: "none" as const, reason: "no-android-surface" as const };
   }
-  const liteUnverified = liteDeliveryOnly || (plusDeliveryOnly && input.lite.receipt === undefined);
   return {
     kind: "release" as const,
-    plus: plusDeliveryOnly
-      ? unverifiedInstall()
-      : touched(plus)
-        ? evidenceFor(plus, plusInstalled ? input.plus.receipt : undefined, input.plus.candidate)
-        : { scope: "skip" as const, reason: "No Plus files changed since the installed receipt." },
-    lite: liteUnverified
-      ? { scope: "shared" as const, evidence: unverifiedInstall() }
-      : touched(lite)
-        ? {
-            scope: "shared" as const,
-            evidence: evidenceFor(
-              lite,
-              liteInstalled ? input.lite.receipt : undefined,
-              input.lite.candidate,
-            ),
-          }
-        : {
-            scope: "plus-only" as const,
-            reason: "No Lite files changed since the installed receipt.",
-          },
-    surfaces: { plus, lite },
+    plus: plus.evidence ?? {
+      scope: "skip" as const,
+      reason: "No Plus files changed since the newest release.",
+    },
+    lite: lite.evidence
+      ? { scope: "shared" as const, evidence: lite.evidence }
+      : {
+          scope: "plus-only" as const,
+          reason: "No Lite files changed since the newest release.",
+        },
+    surfaces: { plus: plus.surfaces, lite: lite.surfaces },
   };
 }
 
@@ -372,6 +288,8 @@ export const recordPersonalAndroidRelease = Effect.fn("recordPersonalAndroidRele
   const path = yield* Path.Path;
   yield* fs.makeDirectory(directory, { recursive: true });
   const plan = planPersonalAndroidRelease(approval, surfaces);
+  const failed = plan.jobs.find((job) => job.action === "fail");
+  if (failed) return yield* new ReleasePlanError({ message: failed.reason });
   const entry = path.join(directory, `${plan.sourceSha}.json`);
   const contents = yield* encodeJson(plan);
   return yield* Effect.scoped(
@@ -456,29 +374,28 @@ const assertOnMain = Effect.fn("assertOnMain")(function* (sourceSha: string, rep
   );
 });
 
-function needsCandidateMeasurement(
-  receipt: Receipt | undefined,
-  paths: readonly string[],
-  variant: PersonalAndroidVariant,
-  existingCandidate: CandidateProof | undefined,
-): boolean {
-  if (existingCandidate || receipt?.installed !== true) return false;
-  const surfaces = surfacesFor(paths, variant);
-  return (
-    surfaces.bundle.length > 0 && surfaces.native.length === 0 && surfaces.unclassified.length === 0
+const measureCandidate = Effect.fn("measureCandidate")(function* (
+  repoRoot: string,
+  sourceSha: string,
+  variant: AndroidVariant,
+) {
+  const git = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const head = (yield* git.string(
+    ChildProcess.make("git", ["rev-parse", "HEAD"], { cwd: repoRoot }),
+  )).trim();
+  if (head !== sourceSha) {
+    return yield* new ReleasePlanError({
+      message: `Measure ${sourceSha} in its own checkout. ${repoRoot} is at ${head}.`,
+    });
+  }
+  // An APK needs the same measurement, so without one this app has nothing to release. The other
+  // app still goes out.
+  return yield* measureCandidateProof({ repoRoot, variant }).pipe(
+    Effect.retry({ times: 1 }),
+    Effect.map((candidate) => ({ candidate })),
+    Effect.catch(({ message }) => Effect.succeed({ measurementError: message })),
   );
-}
-
-// A measurement failure for one variant must not block the other: that variant falls back to an APK.
-const measureCandidate = (repoRoot: string, variant: "plus" | "lite") =>
-  measureCandidateProof({ repoRoot, variant }).pipe(
-    Effect.catch((error) =>
-      Console.error(
-        `Could not measure the ${variant} candidate; building a full APK`,
-        String(error),
-      ).pipe(Effect.as(undefined)),
-    ),
-  );
+});
 
 export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   source: string,
@@ -490,6 +407,7 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   },
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const sourceSha = yield* decodeSha(source);
   const receipts = yield* fs.readFileString(receiptsPath).pipe(
     Effect.flatMap(decodeReceipts),
@@ -503,55 +421,47 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
       ),
     ),
   );
-  if (!receipts) {
-    return {
-      kind: "release" as const,
-      surfaces: { plus: emptySurfaces, lite: emptySurfaces },
-      approval: {
-        approvalId: `collected:${sourceSha}`,
-        sourceSha,
-        plus: unverifiedInstall(),
-        lite: { scope: "shared" as const, evidence: unverifiedInstall() },
-      } satisfies Approval,
-    };
-  }
-  const plusFrom = receipts.plus.installed ? (base ?? receipts.plus.sourceSha) : undefined;
-  const liteFrom = receipts.lite?.installed
-    ? (base ?? receipts.lite.sourceSha)
-    : receipts.lite
-      ? undefined
-      : plusFrom;
-  const plusPaths = plusFrom ? yield* changedPaths(plusFrom, sourceSha, options?.repoRoot) : [];
-  const litePaths =
-    liteFrom === undefined
-      ? []
-      : liteFrom === plusFrom
-        ? plusPaths
-        : yield* changedPaths(liteFrom, sourceSha, options?.repoRoot);
   const repoRoot = options?.repoRoot ?? process.cwd();
-  const plusCandidate =
-    receipts.candidates?.plus ??
-    (options?.measureCandidates &&
-    needsCandidateMeasurement(receipts.plus, plusPaths, "plus", receipts.candidates?.plus)
-      ? yield* measureCandidate(repoRoot, "plus")
-      : undefined);
-  const liteCandidate =
-    receipts.candidates?.lite ??
-    (options?.measureCandidates &&
-    needsCandidateMeasurement(receipts.lite, litePaths, "lite", receipts.candidates?.lite)
-      ? yield* measureCandidate(repoRoot, "lite")
-      : undefined);
+  const collect = Effect.fn("approvalFromGit.collect")(function* (variant: AndroidVariant) {
+    const receipt = receipts?.[variant];
+    const from = receipt ?? receipts?.plus;
+    // The installed app decides between an APK and an update. The newest release decides whether
+    // there is anything to send: it may still wait on the phone, and a commit can undo it.
+    const newest = base
+      ? undefined
+      : yield* newestRelease(path.dirname(receiptsPath), {
+          variant,
+          sourceSha,
+          installed: receipt?.installed ? receipt : undefined,
+        }).pipe(Effect.orElseSucceed(() => undefined));
+    const sinceNewest = newest
+      ? yield* changedPaths(newest.item.sourceSha, sourceSha, options?.repoRoot).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    // The owner can install this app while the other one is still being built, or fails.
+    const installedAlready =
+      !base && receipt?.installed === true && receipt.sourceSha === sourceSha;
+    const upToDate =
+      installedAlready ||
+      (newest?.live === true && sinceNewest !== undefined && !reachesVariant(sinceNewest, variant));
+    const sinceInstalled =
+      upToDate || !from?.installed
+        ? []
+        : yield* changedPaths(base ?? from.sourceSha, sourceSha, options?.repoRoot);
+    const paths = reachesVariant(sinceInstalled, variant)
+      ? sinceInstalled
+      : (sinceNewest ?? sinceInstalled);
+    const known = receipts?.candidates?.[variant];
+    const measured =
+      !known && options?.measureCandidates && receipt?.installed && reachesVariant(paths, variant)
+        ? yield* measureCandidate(repoRoot, sourceSha, variant)
+        : { candidate: known };
+    return { paths, upToDate, receipt, ...measured };
+  });
   const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: plusPaths,
-      receipt: receipts.plus,
-      ...(plusCandidate ? { candidate: plusCandidate } : {}),
-    },
-    lite: {
-      paths: litePaths,
-      ...(receipts.lite ? { receipt: receipts.lite } : {}),
-      ...(liteCandidate ? { candidate: liteCandidate } : {}),
-    },
+    plus: yield* collect("plus"),
+    lite: yield* collect("lite"),
   });
   if (collected.kind === "none") return collected;
   return {

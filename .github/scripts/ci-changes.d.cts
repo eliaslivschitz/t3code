@@ -7,6 +7,12 @@ interface WorkspacePackage {
 
 export function readWorkspace(): Array<WorkspacePackage>;
 
+/** [] when no package reads the file, null when every package may. */
+export function ownersOf(
+  file: string,
+  roots: ReadonlyMap<string, WorkspacePackage>,
+): Array<string> | null;
+
 export function decide(
   files: ReadonlyArray<string> | null,
   packages: ReadonlyArray<WorkspacePackage>,

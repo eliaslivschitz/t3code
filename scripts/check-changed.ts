@@ -43,6 +43,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { routeSteps } from "./lib/update-route.ts";
 
 const GiB = 1024 ** 3;
 
@@ -767,6 +768,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+  const routes = routeSteps(files).map((step) => `${step.title} (${step.files.length})`);
+  summary.push(
+    `  reaches: ${routes.join("; ") || "no device"}. More: vp run update-route --since <ref>`,
+  );
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
   yield* Console.log(`\n${summary.join("\n")}`);

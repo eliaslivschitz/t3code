@@ -400,8 +400,8 @@ export default defineConfig({
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
-      // Built from packages/sound-studio.
-      "packages/shared/assets/sound-studio.html",
+      // Built from packages/sound-studio and scripts/openwa.
+      "packages/shared/assets/{sound-studio,openwa-personal}.html",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
       "apps/mobile/android/**",

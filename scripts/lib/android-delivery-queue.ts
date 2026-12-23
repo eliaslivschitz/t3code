@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Release files are identified by their SHA-256.
+import * as NodeCrypto from "node:crypto";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -705,4 +707,44 @@ export const getDeliveryQueueStatus = Effect.fn("getDeliveryQueueStatus")(functi
   const path = yield* Path.Path;
   const queuePath = path.join(stateDir, "delivery-queue.json");
   return yield* readQueueFile(queuePath);
+});
+
+export const sha256File = Effect.fn("sha256File")(function* (filePath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs.readFile(filePath);
+  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+});
+
+/** The newest release of an app, apart from one of the same commit. */
+export const newestRelease = Effect.fn("newestRelease")(function* (
+  stateDir: string,
+  options: {
+    readonly variant: PersonalAndroidVariant;
+    readonly sourceSha: string;
+    readonly installed?:
+      | {
+          readonly runtime: string;
+          readonly updateCertificate: string;
+          readonly versionCode?: number | undefined;
+        }
+      | undefined;
+  },
+) {
+  const { variant, sourceSha, installed } = options;
+  const { items } = yield* getDeliveryQueueStatus(stateDir);
+  const item = items.findLast(
+    (entry) => entry.variant === variant && entry.sourceSha !== sourceSha,
+  );
+  if (!item) return undefined;
+  const fits =
+    item.kind === "apk"
+      ? (item.versionCode ?? 0) >= (installed?.versionCode ?? 0)
+      : item.runtimeVersion === installed?.runtime &&
+        item.updateCertificate === installed.updateCertificate;
+  const sha256 = yield* sha256File(item.artifactPath).pipe(Effect.orElseSucceed(() => undefined));
+  return {
+    item,
+    /** The phone has it or can still get it. */
+    live: item.state !== "failed" && fits && sha256 === item.artifactSha256,
+  };
 });

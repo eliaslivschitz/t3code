@@ -2,8 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { expect, it } from "@effect/vitest";
+import { updateRoute } from "./lib/update-route.ts";
 import {
-  classifyAndroidReleasePath,
   collectPersonalAndroidRelease,
   planPersonalAndroidRelease,
   recordPersonalAndroidRelease,
@@ -14,11 +14,10 @@ const candidate = { runtime: "runtime", updateCertificate: "b".repeat(64) };
 const approval = {
   approvalId: "approved-intake-message",
   sourceSha,
-  plus: { nativeChanged: true },
+  plus: {},
   lite: {
     scope: "shared",
     evidence: {
-      nativeChanged: false,
       candidate,
       installed: {
         ...candidate,
@@ -83,212 +82,148 @@ const receipt = {
   },
 };
 
+const measured = (variant: "plus" | "lite", nativeInputs: readonly string[] = []) => ({
+  runtime: receipt[variant].runtime,
+  updateCertificate: receipt[variant].updateCertificate,
+  nativeInputs,
+});
+
+function jobsFor(input: Parameters<typeof collectPersonalAndroidRelease>[0]) {
+  const collected = collectPersonalAndroidRelease(input);
+  if (collected.kind !== "release") throw new Error("expected a release");
+  return planPersonalAndroidRelease(
+    { approvalId: "collected", sourceSha, plus: collected.plus, lite: collected.lite },
+    collected.surfaces,
+  ).jobs;
+}
+
 it("an installed receipt alone does not permit OTA", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: ["apps/mobile/src/App.tsx", "docs/operations/03_release.md"],
-      receipt: receipt.plus,
-    },
-    lite: {
-      paths: ["apps/mobile/src/App.tsx", "docs/operations/03_release.md"],
-      receipt: receipt.lite,
-    },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
+  const paths = ["apps/mobile/src/App.tsx", "docs/operations/03_release.md"];
   expect(
-    planPersonalAndroidRelease(
-      { approvalId: "collected", sourceSha, plus: collected.plus, lite: collected.lite },
-      collected.surfaces,
-    ).jobs,
+    jobsFor({ plus: { paths, receipt: receipt.plus }, lite: { paths, receipt: receipt.lite } }),
   ).toMatchObject([
     { action: "apk", reason: "missing-compatibility-evidence" },
     { action: "apk", reason: "missing-compatibility-evidence" },
   ]);
 });
 
-it("permits OTA only when a separate candidate matches the installed receipt", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: ["apps/mobile/src/App.tsx"],
-      receipt: receipt.plus,
-      candidate: {
-        runtime: receipt.plus.runtime,
-        updateCertificate: receipt.plus.updateCertificate,
-      },
-    },
-    lite: {
-      paths: ["apps/mobile/src/App.tsx"],
-      receipt: receipt.lite,
-      candidate: { runtime: "other-runtime", updateCertificate: receipt.lite.updateCertificate },
-    },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
+it("lets the measured runtime decide, whatever kind of file changed", () => {
+  const paths = ["pnpm-lock.yaml", "apps/mobile/modules/t3-camera/index.ts"];
   expect(
-    planPersonalAndroidRelease({
-      approvalId: "collected",
-      sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
-    }).jobs,
+    jobsFor({
+      plus: { paths, receipt: receipt.plus, candidate: measured("plus") },
+      lite: {
+        paths,
+        receipt: receipt.lite,
+        candidate: { ...measured("lite"), runtime: "other-runtime" },
+      },
+    }),
   ).toMatchObject([
     { action: "ota", reason: null },
-    { action: "apk", reason: "runtime-mismatch" },
+    {
+      action: "apk",
+      reason: "runtime-mismatch",
+      detail: "A native dependency changed since the installed build: pnpm-lock.yaml.",
+    },
   ]);
+});
+
+it("builds an APK for a native file that the fingerprint leaves out", () => {
+  const header = "native/libghostty-vt/include/ghostty/vt.h";
+  const paths = [header, "apps/mobile/app.config.ts", "packages/sound-studio/src/main.ts"];
+  expect(
+    jobsFor({
+      plus: { paths, receipt: receipt.plus, candidate: measured("plus") },
+      lite: {
+        paths,
+        receipt: receipt.lite,
+        candidate: measured("lite", ["native/libghostty-vt/include"]),
+      },
+    }),
+  ).toMatchObject([
+    {
+      action: "apk",
+      reason: "native-unmeasured",
+      detail: `The fingerprint does not cover 1 native file(s) that changed since the installed build: ${header}. Add them to apps/mobile/fingerprint.config.js.`,
+    },
+    { action: "ota", reason: null },
+  ]);
+});
+
+it("fails only the app that could not be measured", () => {
+  const paths = ["apps/mobile/src/App.tsx"];
+  expect(
+    jobsFor({
+      plus: { paths, receipt: receipt.plus, candidate: measured("plus") },
+      lite: { paths, receipt: receipt.lite, measurementError: "timed out" },
+    }),
+  ).toMatchObject([{ action: "ota" }, { action: "fail", reason: "timed out" }]);
 });
 
 it("builds Plus and skips Lite when only the Plus bridge changed", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: ["apps/mobile/native/t3plus-android-control/src/Main.kt"],
-      receipt: receipt.plus,
-    },
-    lite: {
-      paths: ["apps/mobile/native/t3plus-android-control/src/Main.kt"],
-      receipt: receipt.lite,
-    },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
+  const source = "apps/mobile/native/t3plus-android-control/src";
+  const paths = Array.from({ length: 5 }, (_, n) => `${source}/main/F${n}.kt`);
   expect(
-    planPersonalAndroidRelease({
-      approvalId: "collected",
-      sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
-    }).jobs,
-  ).toMatchObject([
-    { action: "apk", reason: "native-change" },
-    { action: "skip", reason: "No Lite files changed since the installed receipt." },
-  ]);
-});
-
-it("ignores mobile-nitro files when planning personal Plus and Lite releases", () => {
-  expect(classifyAndroidReleasePath("apps/mobile-nitro/src/features/home/HomeScreen.tsx")).toBe(
-    "irrelevant",
-  );
-  expect(
-    collectPersonalAndroidRelease({
+    jobsFor({
       plus: {
-        paths: ["apps/mobile-nitro/src/features/home/HomeScreen.tsx"],
+        paths,
         receipt: receipt.plus,
+        candidate: { ...measured("plus", [source]), runtime: "new-runtime" },
       },
-      lite: {
-        paths: ["apps/mobile-nitro/src/features/home/HomeScreen.tsx"],
-        receipt: receipt.lite,
-      },
+      lite: { paths, receipt: receipt.lite },
     }),
-  ).toEqual({ kind: "none", reason: "no-android-surface" });
-});
-
-it("fails closed to an APK when a path is outside the known surfaces", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: { paths: ["pnpm-lock.yaml"], receipt: receipt.plus },
-    lite: { paths: ["pnpm-lock.yaml"], receipt: receipt.lite },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
-  expect(
-    planPersonalAndroidRelease({
-      approvalId: "collected",
-      sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
-    }).jobs,
   ).toMatchObject([
-    { action: "apk", reason: "unclassified-path" },
-    { action: "apk", reason: "unclassified-path" },
+    {
+      action: "apk",
+      reason: "runtime-mismatch",
+      detail: `5 native file(s) changed since the installed build: ${source}/main/F0.kt, ${source}/main/F1.kt, ${source}/main/F2.kt (+2 more).`,
+    },
+    { action: "skip", reason: "No Lite files changed since the newest release." },
   ]);
 });
 
 it("does not reuse a delivered build that the device has not installed", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: ["apps/mobile/src/App.tsx"],
-      receipt: { ...receipt.plus, installed: false },
-    },
-    lite: {
-      paths: ["apps/mobile/src/App.tsx"],
-      receipt: receipt.lite,
-    },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
+  const paths = ["apps/mobile/src/App.tsx"];
   expect(
-    planPersonalAndroidRelease({
-      approvalId: "collected",
-      sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
-    }).jobs,
+    jobsFor({
+      plus: { paths, receipt: { ...receipt.plus, installed: false } },
+      lite: { paths, receipt: receipt.lite },
+    }),
   ).toMatchObject([
-    { action: "apk", reason: "install-unverified" },
+    {
+      action: "apk",
+      reason: "install-unverified",
+      detail: expect.stringContaining("never observed installed"),
+    },
     { action: "apk", reason: "missing-compatibility-evidence" },
   ]);
 });
 
 it("plans an APK for a delivery-only variant instead of skipping it", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: { paths: [], receipt: { ...receipt.plus, installed: true } },
-    lite: { paths: [], receipt: { ...receipt.lite, installed: false } },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
   expect(
-    planPersonalAndroidRelease({
-      approvalId: "collected",
-      sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
-    }).jobs,
+    jobsFor({
+      plus: { paths: [], receipt: receipt.plus },
+      lite: { paths: [], receipt: { ...receipt.lite, installed: false } },
+    }),
   ).toMatchObject([
-    { action: "skip", reason: "No Plus files changed since the installed receipt." },
+    { action: "skip", reason: "No Plus files changed since the newest release." },
     { action: "apk", reason: "install-unverified" },
   ]);
 });
 
 it("records no release when the diff does not touch Android", () => {
+  const paths = [
+    "apps/server/src/ws.ts",
+    "apps/mobile/src/App.test.tsx",
+    "apps/mobile-nitro/src/features/home/HomeScreen.tsx",
+    "AGENTS.md",
+  ];
   expect(
     collectPersonalAndroidRelease({
-      plus: {
-        paths: ["apps/server/src/ws.ts", "apps/mobile/src/App.test.tsx"],
-        receipt: receipt.plus,
-      },
-      lite: {
-        paths: ["apps/server/src/ws.ts", "apps/mobile/src/App.test.tsx"],
-        receipt: receipt.lite,
-      },
+      plus: { paths, receipt: receipt.plus },
+      lite: { paths, receipt: receipt.lite },
     }),
   ).toEqual({ kind: "none", reason: "no-android-surface" });
-});
-
-it("classifies packages/project-dashboard-dom changes as Android bundle updates", () => {
-  const collected = collectPersonalAndroidRelease({
-    plus: {
-      paths: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
-      receipt: receipt.plus,
-      candidate: {
-        runtime: receipt.plus.runtime,
-        updateCertificate: receipt.plus.updateCertificate,
-      },
-    },
-    lite: {
-      paths: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
-      receipt: receipt.lite,
-      candidate: {
-        runtime: receipt.lite.runtime,
-        updateCertificate: receipt.lite.updateCertificate,
-      },
-    },
-  });
-  expect(collected.kind).toBe("release");
-  if (collected.kind !== "release") return;
-  expect(collected.surfaces.plus).toEqual({
-    native: [],
-    bundle: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
-    unclassified: [],
-  });
 });
 
 it.effect("records concurrent retries once and rejects a different plan for the same source", () =>
@@ -309,69 +244,35 @@ it.effect("records concurrent retries once and rejects a different plan for the 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it("marks non-bundled lint and server source-control paths irrelevant while keeping bundled paths relevant", () => {
-  for (const file of [
-    "oxlint-plugin-t3code/rules/example.ts",
-    "packages/source-control-github/src/server/driver.ts",
-    "packages/source-control-core/src/server/SourceControlHost.ts",
-    "packages/source-control-testing/src/TestSourceControlHost.ts",
-    "packages/source-control-github/schema/github.graphql",
-    "packages/source-control-github/scripts/measure-pr-preview.ts",
-    "apps/mobile-nitro/src/App.tsx",
-    "infra/relay/src/index.ts",
-    "evals/thread-titles/run.ts",
-    "packages/effect-acp/src/index.ts",
-    "packages/provider-cursor/src/server/CursorSdk.ts",
-    "packages/provider-acp/src/index.ts",
-  ]) {
-    expect(classifyAndroidReleasePath(file)).toBe("irrelevant");
-  }
-  for (const file of [
-    "third-party-licenses.config.json",
-    "packages/source-control-definitions/src/registry.ts",
-    "packages/source-control-github/src/shared/definition.ts",
-    "packages/source-control-core/src/shared/definition.ts",
-    "packages/provider-cursor/src/client.ts",
-    "pnpm-lock.yaml",
-    "package.json",
-    "pnpm-workspace.yaml",
-  ]) {
-    expect(classifyAndroidReleasePath(file)).not.toBe("irrelevant");
-  }
-  expect(classifyAndroidReleasePath("packages/thread-graph-dom/src/Graph.tsx")).toBe("bundle");
-});
-
-it("names the actual trigger of every APK job", () => {
-  const plan = (plus: readonly string[], lite: readonly string[], plusReceipt = receipt.plus) => {
-    const collected = collectPersonalAndroidRelease({
-      plus: { paths: plus, receipt: plusReceipt },
-      lite: { paths: lite, receipt: receipt.lite },
-    });
-    if (collected.kind !== "release") throw new Error("expected a release");
-    return planPersonalAndroidRelease(
-      { approvalId: "collected", sourceSha, plus: collected.plus, lite: collected.lite },
-      collected.surfaces,
-    ).jobs;
-  };
-  const native = Array.from({ length: 5 }, (_, n) => `apps/mobile/android/app/f${n}.gradle`);
-  expect(plan(native, native)[0]).toMatchObject({
-    reason: "native-change",
-    detail:
-      "5 native file(s) changed since the installed build: apps/mobile/android/app/f0.gradle, apps/mobile/android/app/f1.gradle, apps/mobile/android/app/f2.gradle (+2 more).",
-  });
-  expect(plan(["pnpm-lock.yaml", "apps/mobile/app.config.ts"], [])[0]).toMatchObject({
-    detail: expect.stringMatching(
-      /^1 native file\(s\) changed since the installed build: apps\/mobile\/app\.config\.ts; 1 changed file\(s\) fall outside .*pnpm-lock\.yaml\.$/,
-    ),
-  });
-  expect(plan(["pnpm-lock.yaml"], [])[0]).toMatchObject({
-    reason: "unclassified-path",
-    detail: expect.stringContaining("pnpm-lock.yaml"),
-  });
-  expect(
-    plan(["apps/mobile/src/a.ts"], [], { ...receipt.plus, installed: false })[0],
-  ).toMatchObject({
-    reason: "install-unverified",
-    detail: expect.stringContaining("never observed installed"),
-  });
+it.each([
+  ["apps/mobile/src/App.tsx", "bundle", "bundle"],
+  ["apps/mobile/modules/t3-camera/index.ts", "bundle", "bundle"],
+  ["packages/thread-graph-dom/src/Graph.tsx", "bundle", "bundle"],
+  ["packages/provider-cursor/src/client.ts", "bundle", "bundle"],
+  ["packages/source-control-core/src/shared/definition.ts", "bundle", "bundle"],
+  ["apps/mobile/modules/t3-terminal/android/src/main/Terminal.kt", "native", "native"],
+  [
+    "apps/mobile/modules/t3-widget-expiry/android/src/main/res/drawable/tile.png",
+    "native",
+    "native",
+  ],
+  ["apps/mobile/modules/t3-camera/android/src/main/Camera.kt", "native", "none"],
+  ["apps/mobile/modules/t3-camera/expo-module.config.json", "native", "none"],
+  ["apps/mobile/native/t3plus-android-control/src/main/Main.kt", "native", "none"],
+  ["packages/shared/assets/sound-studio.html", "native", "none"],
+  ["pnpm-lock.yaml", "unknown", "unknown"],
+  ["patches/expo-widgets@58.0.29.patch", "unknown", "unknown"],
+  ["third-party-licenses.config.json", "unknown", "unknown"],
+  ["apps/server/src/device/deviceToolVersions.json", "bundle", "bundle"],
+  ["apps/mobile/modules/t3-camera/ios/Camera.swift", "none", "none"],
+  ["apps/mobile/vite.config.ts", "none", "none"],
+  ["vite.config.ts", "none", "none"],
+  ["package.json", "none", "none"],
+  ["apps/server/package.json", "none", "none"],
+  ["packages/provider-cursor/src/server/CursorSdk.ts", "none", "none"],
+  ["packages/sound-studio/src/app.ts", "native", "none"],
+  ["oxlint-plugin-t3code/rules/example.ts", "none", "none"],
+  [".github/workflows/ci.yml", "none", "none"],
+] as const)("routes %s to Plus as %s and to Lite as %s", (file, plus, lite) => {
+  expect(updateRoute(file)).toMatchObject({ plus, lite });
 });

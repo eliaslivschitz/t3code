@@ -20,7 +20,6 @@ import { Command, Flag } from "effect/cli";
 
 import {
   attemptOutcomeIsFinalizing,
-  countRelevantCommitsSince,
   hasFailureRecordSince,
   confirmProcessStop,
   MainReleaseWatchController,
@@ -109,6 +108,26 @@ function appendWatcherLog(filePath: string, line: string): void {
   } catch {
     // A closed console must not take the watcher down.
   }
+}
+
+// A process of its own reads the rules of the new commit. This one keeps those it started with.
+function countRelevantCommits(
+  repoRoot: string,
+  fromSha: string,
+  toSha: string,
+): Promise<number | undefined> {
+  const script = NodePath.join(repoRoot, "scripts", "lib", "android-relevant-commits.ts");
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      process.execPath,
+      [script, repoRoot, fromSha, toSha],
+      { timeout: 60_000, windowsHide: true },
+      (error, stdout) => {
+        const count = Number.parseInt(stdout, 10);
+        resolve(error || Number.isNaN(count) ? undefined : count);
+      },
+    );
+  });
 }
 
 const processCommandLineCache = new Map<
@@ -279,7 +298,7 @@ const command = Command.make(
               recordBuildOutcome: (sha, pid, code, attempt) =>
                 writeBuildOutcome(stateDir, sha, pid, code, attempt?.startedAt, attempt?.attemptId),
               countRelevantCommits: (fromSha, toSha) =>
-                countRelevantCommitsSince(resolvedRepo, fromSha, toSha),
+                countRelevantCommits(resolvedRepo, fromSha, toSha),
               recordSkippedOutcome: (sha, reason) =>
                 writeSkippedBuildOutcome(stateDir, sha, process.pid, reason),
               externalBuildMatch,

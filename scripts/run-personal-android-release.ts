@@ -25,15 +25,19 @@ import type { ChildProcessSpawner } from "effect/process";
 import { acquireServiceSelectionLock } from "@t3tools/shared/serviceSelectionLock";
 
 import {
-  measureCandidateProof,
   type PersonalAndroidVariant,
+  readApkRuntime,
+  readVariantCertificateFingerprint,
 } from "./lib/android-candidate-proof.ts";
 import {
   callAcpMcpTool,
   type DeliveryItem,
   enqueueDeliveryItems,
   drainDeliveryQueue,
+  getDeliveryQueueStatus,
   makeMcpAndroidBridgeClient,
+  newestRelease,
+  sha256File,
 } from "./lib/android-delivery-queue.ts";
 import {
   allocateAndroidVersionCode,
@@ -163,7 +167,7 @@ const PlanJob = Schema.Struct({
   sourceSha: Schema.NonEmptyString,
   variant: Schema.Literals(["plus", "lite"]),
   package: Schema.NonEmptyString,
-  action: Schema.Literals(["apk", "ota", "skip"]),
+  action: Schema.Literals(["apk", "ota", "skip", "fail"]),
   reason: Schema.NullOr(Schema.String),
   detail: Schema.optional(Schema.String),
 });
@@ -202,11 +206,14 @@ const PackUpdateOutput = Schema.fromJsonString(
     sha256: Schema.NonEmptyString,
     updateCertificate: Schema.NonEmptyString,
     sizeBytes: Schema.Number,
+    contentHash: Schema.optional(Schema.NonEmptyString),
   }),
 );
+const ReleaseRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 
 const decodePlannerOutput = Schema.decodeEffect(PlannerOutput);
 const decodePackUpdateOutput = Schema.decodeEffect(PackUpdateOutput);
+const decodeReleaseRecord = Schema.decodeEffect(ReleaseRecord);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isPipelineError = Schema.is(PipelineError);
 
@@ -1034,6 +1041,7 @@ function isSilentRetryStage(stage: string): boolean {
     SILENT_RETRY_STAGES.has(stage) ||
     stage.startsWith("version-alloc:") ||
     stage.startsWith("enqueue:") ||
+    stage.startsWith("measure:") ||
     stage.startsWith("measure-apk:") ||
     stage.startsWith("build-apk:") ||
     stage.startsWith("pack-ota:")
@@ -1082,11 +1090,11 @@ export function redactOwnerAlertText(
 }
 
 function ownerAlertText(payload: EscalationPayload, recordPath: string): string {
-  const packageName = payload.stage.endsWith(":lite")
-    ? "local.t3.lite"
-    : payload.stage.endsWith(":plus")
-      ? "com.t3tools.t3code"
-      : "unknown";
+  const packageName =
+    [
+      ...(/:plus\b/.test(payload.stage) ? ["com.t3tools.t3code"] : []),
+      ...(/:lite\b/.test(payload.stage) ? ["local.t3.lite"] : []),
+    ].join(" and ") || "unknown";
   return [
     "בניית האנדרואיד נכשלה.",
     `SHA: ${payload.sourceSha.slice(0, 10)}`,
@@ -1476,7 +1484,9 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
 export function stageTimeoutMs(stage: string): number {
   // The Legion also runs renders and voice jobs; a contended Plus build needs well over 45 minutes.
   if (stage.startsWith("build-apk")) return 90 * 60 * 1000;
-  if (stage.startsWith("pack-ota")) return 15 * 60 * 1000;
+  if (stage.startsWith("pack-ota")) return 45 * 60 * 1000;
+  // It measures both apps. Each gets ten minutes and a second try.
+  if (stage === "planner") return 45 * 60 * 1000;
   if (stage === "install") return 15 * 60 * 1000;
   return 5 * 60 * 1000;
 }
@@ -1700,11 +1710,88 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
   return result.stdout;
 });
 
-const sha256File = Effect.fn("sha256File")(function* (filePath: string) {
+interface ReleaseDirectories {
+  readonly stateDir: string;
+  readonly releasesDir: string;
+}
+
+const readReleaseRecord = Effect.fn("readReleaseRecord")(function* (
+  { releasesDir }: ReleaseDirectories,
+  { sourceSha, variant }: Pick<DeliveryItem, "sourceSha" | "variant">,
+) {
   const fs = yield* FileSystem.FileSystem;
-  const bytes = yield* fs.readFile(filePath);
-  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const path = yield* Path.Path;
+  return yield* fs
+    .readFileString(path.join(releasesDir, `${sourceSha}-${variant}.json`))
+    .pipe(Effect.flatMap(decodeReleaseRecord));
 });
+
+/** What an attempt that was cut off, or that failed for the other app, already sent. */
+const sentBefore = Effect.fn("sentBefore")(
+  function* (directories: ReleaseDirectories, job: ReleasePlanJob) {
+    const { items } = yield* getDeliveryQueueStatus(directories.stateDir);
+    const item = items.findLast((entry) => entry.variant === job.variant);
+    if (item?.jobId !== job.jobId || item.kind !== job.action || item.state === "failed")
+      return undefined;
+    if ((yield* sha256File(item.artifactPath)) !== item.artifactSha256) return undefined;
+    return yield* readReleaseRecord(directories, item);
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+const repeatsNewestRelease = Effect.fn("repeatsNewestRelease")(
+  function* (
+    directories: ReleaseDirectories,
+    { variant, releaseRecord, deliveryItem }: StagedReleaseJob,
+  ) {
+    const newest = yield* newestRelease(directories.stateDir, {
+      variant,
+      sourceSha: deliveryItem.sourceSha,
+      installed: {
+        runtime: deliveryItem.runtimeVersion,
+        updateCertificate: deliveryItem.updateCertificate,
+      },
+    });
+    if (!newest?.live || newest.item.kind !== "ota") return false;
+    const { contentHash } = yield* readReleaseRecord(directories, newest.item);
+    return contentHash !== undefined && contentHash === releaseRecord.contentHash;
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+const publishRelease = Effect.fn("publishRelease")(
+  function* (
+    { stateDir, releasesDir }: ReleaseDirectories,
+    { variant, releaseRecord, deliveryItem }: StagedReleaseJob,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(releasesDir, { recursive: true });
+    const target = path.join(releasesDir, `${deliveryItem.sourceSha}-${variant}.json`);
+    const temp = `${target}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+    yield* fs.writeFileString(temp, `${yield* encodeJson(releaseRecord)}\n`);
+    yield* Effect.tryPromise({
+      try: () => renameReplacing(temp, target, { removeSourceOnError: true }),
+      catch: errorText,
+    });
+    yield* enqueueDeliveryItems(stateDir, [deliveryItem]);
+  },
+  (effect, _directories, { variant }) =>
+    effect.pipe(
+      Effect.mapError(
+        (error) => new PipelineError({ stage: `enqueue:${variant}`, message: errorText(error) }),
+      ),
+    ),
+);
+
+function joinFailures(failures: ReadonlyArray<PipelineError>): PipelineError | undefined {
+  if (failures.length < 2) return failures[0];
+  return new PipelineError({
+    stage: failures.map((failure) => failure.stage).join(" and "),
+    message: failures.map((failure) => `${failure.stage}: ${failure.message}`).join("; "),
+    logTail: failures.map((failure) => `${failure.stage}:\n${failure.logTail ?? ""}`).join("\n"),
+  });
+}
 
 export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(function* (input: {
   readonly stateDir: string;
@@ -1751,8 +1838,7 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
   }
 
   const builtJobs: Array<Record<string, unknown>> = [];
-  const staged: Array<StagedReleaseJob> = [];
-  let measureFailure: PipelineError | undefined;
+  const failures: Array<PipelineError> = [];
 
   for (const job of input.jobs) {
     if (job.action === "skip") {
@@ -1764,61 +1850,42 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
       });
       continue;
     }
-    const built = yield* input.buildJob({ ...job, action: job.action }).pipe(Effect.result);
-    if (built._tag === "Failure") {
-      // A failed measurement fails only its own variant; the other variant is still queued.
-      if (!isPipelineError(built.failure) || !built.failure.stage.startsWith("measure-apk:"))
-        return yield* built.failure;
-      measureFailure ??= built.failure;
+    if (job.action === "fail") {
+      failures.push(
+        new PipelineError({ stage: `measure:${job.variant}`, message: job.reason ?? "" }),
+      );
       continue;
     }
-    staged.push(built.success);
+    // The ledger entry is written last. Without one, no attempt for this commit has finished.
+    const sent = ledgerExists ? undefined : yield* sentBefore(input, job);
+    if (sent) {
+      builtJobs.push(sent);
+      continue;
+    }
+    const built = yield* input.buildJob({ ...job, action: job.action }).pipe(Effect.result);
+    if (built._tag === "Failure") {
+      failures.push(built.failure);
+      // These fail only their own variant; the other variant is still built.
+      if (/^(measure-apk|pack-ota):/.test(built.failure.stage)) continue;
+      break;
+    }
+    if (yield* repeatsNewestRelease(input, built.success)) {
+      builtJobs.push({
+        jobId: job.jobId,
+        variant: job.variant,
+        action: "skip",
+        reason: "The newest release already has this content.",
+      });
+      continue;
+    }
+    // Lite must not hold back a finished Plus, so each app goes out as soon as it is ready.
+    yield* publishRelease(input, built.success);
     builtJobs.push(built.success.releaseRecord);
   }
 
-  if (staged.length > 0) {
-    yield* fs
-      .makeDirectory(input.releasesDir, { recursive: true })
-      .pipe(
-        Effect.mapError(
-          (error) => new PipelineError({ stage: "enqueue:paired", message: errorText(error) }),
-        ),
-      );
-    for (const entry of staged) {
-      const target = path.join(input.releasesDir, `${input.sourceSha}-${entry.variant}.json`);
-      const temp = `${target}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
-      const body = `${yield* encodeJson(entry.releaseRecord).pipe(
-        Effect.mapError(
-          (error) =>
-            new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
-        ),
-      )}\n`;
-      yield* fs
-        .writeFileString(temp, body)
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
-          ),
-        );
-      yield* Effect.tryPromise({
-        try: () => renameReplacing(temp, target, { removeSourceOnError: true }),
-        catch: (error) =>
-          new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
-      });
-    }
-    yield* enqueueDeliveryItems(
-      input.stateDir,
-      staged.map((entry) => entry.deliveryItem),
-    ).pipe(
-      Effect.mapError(
-        (error) => new PipelineError({ stage: "enqueue:paired", message: errorText(error) }),
-      ),
-    );
-  }
-
-  // Left out of the ledger so the retry can replan this variant.
-  if (measureFailure) return yield* measureFailure;
+  // Left out of the ledger so the retry can replan what failed.
+  const failure = joinFailures(failures);
+  if (failure) return yield* failure;
 
   yield* fs
     .makeDirectory(input.ledgerDir, { recursive: true })
@@ -2149,6 +2216,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               artifactPath: packed.output,
               artifactSha256: packed.sha256,
               sizeBytes: packed.sizeBytes,
+              ...(packed.contentHash ? { contentHash: packed.contentHash } : {}),
               ...why,
               recordedAt: DateTime.formatIso(yield* DateTime.now),
             };
@@ -2169,20 +2237,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               },
             };
           });
-          let apkWhy: typeof why = why;
-          if (job.action === "ota") {
-            const packed = yield* packOta().pipe(Effect.result);
-            if (packed._tag === "Success") return packed.success;
-            // One variant failing to pack must not abort the paired release; it ships as an APK instead.
-            apkWhy = {
-              ...why,
-              reason: `OTA packing failed (${errorText(packed.failure).slice(0, 300)}), so this ships as a full APK.`,
-            };
-            yield* Effect.logWarning("OTA packing failed; building an APK instead", {
-              variant: job.variant,
-              error: errorText(packed.failure),
-            });
-          }
+          if (job.action === "ota") return yield* packOta();
 
           const floorVersionCode = readCommittedAndroidVersionFloor(appConfigSource, job.variant);
           const allocation = yield* allocateAndroidVersionCode({
@@ -2225,24 +2280,16 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               env: { T3CODE_PLUS_CXX_DIR: NodePath.join(worktreeDir, ".c") },
             },
           );
-          const candidate = yield* measureCandidateProof({
-            repoRoot: worktreeDir,
-            variant: job.variant,
+          const { runtimeVersion, updateCertificate, artifactSha256 } = yield* Effect.all({
+            runtimeVersion: readApkRuntime(outApk),
+            updateCertificate: readVariantCertificateFingerprint(worktreeDir, job.variant),
+            artifactSha256: sha256File(outApk),
           }).pipe(
             Effect.mapError(
               (error) =>
                 new PipelineError({
                   stage: `measure-apk:${job.variant}`,
-                  message: error.message,
-                }),
-            ),
-          );
-          const artifactSha256 = yield* sha256File(outApk).pipe(
-            Effect.mapError(
-              (error) =>
-                new PipelineError({
-                  stage: `measure-apk:${job.variant}`,
-                  message: errorText(error),
+                  message: `Built ${outApk}, but could not read it: ${errorText(error)}`,
                 }),
             ),
           );
@@ -2252,11 +2299,11 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             package: job.package,
             action: "apk" as const,
             versionCode: allocation.versionCode,
-            runtimeVersion: candidate.runtime,
-            updateCertificate: candidate.updateCertificate,
+            runtimeVersion,
+            updateCertificate,
             artifactPath: outApk,
             artifactSha256,
-            ...apkWhy,
+            ...why,
             recordedAt: DateTime.formatIso(yield* DateTime.now),
           };
           return {
@@ -2270,8 +2317,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               kind: "apk" as const,
               artifactPath: outApk,
               artifactSha256,
-              runtimeVersion: candidate.runtime,
-              updateCertificate: candidate.updateCertificate,
+              runtimeVersion,
+              updateCertificate,
               versionCode: allocation.versionCode,
             },
           };

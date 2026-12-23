@@ -71,9 +71,8 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     ),
   );
   if (exit !== 0) return yield* new ReleaseError({ message: `Expo export exited with ${exit}` });
-  const metadata = yield* decodeExportMetadata(
-    yield* fs.readFileString(path.join(dist, "metadata.json")),
-  );
+  const metadataText = yield* fs.readFileString(path.join(dist, "metadata.json"));
+  const metadata = yield* decodeExportMetadata(metadataText);
   const { runtimeVersion } = yield* decodeRuntime(
     yield* spawner.string(
       cli([
@@ -162,6 +161,11 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
     updateCertificate: certificateFingerprint(cert),
     sizeBytes: bytes.byteLength,
+    // Expo names the bundle and every asset after a hash of its source, so equal metadata is an
+    // equal app. The compiled bundle itself holds a random temporary path.
+    contentHash: NodeCrypto.createHash("sha256")
+      .update(`${runtimeVersion}\n${metadataText}`)
+      .digest("hex"),
   };
   if (options.json) {
     yield* Console.log(yield* encodeJson(result));

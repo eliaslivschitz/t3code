@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/any-unknown-in-error-context, effecttsgo/global-date-in-effect, effecttsgo/global-timers, effecttsgo/node-builtin-import -- build and release tooling is a plain Node script that runs outside an Effect service.
-import { approvalFromGit } from "./personal-android-release.ts";
+import { approvalFromGit, planPersonalAndroidRelease } from "./personal-android-release.ts";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -40,11 +41,11 @@ import {
   reconcileQueuedUpdate,
   getDeliveryQueueStatus,
   makeMcpAndroidBridgeClient,
+  sha256File,
 } from "./lib/android-delivery-queue.ts";
 import {
   classifyBuildExit,
   clearBuildOutcome,
-  countRelevantCommitsSince,
   hasFailureRecordSince,
   initialAttemptedShaForRestart,
   isSkippedBuildOutcome,
@@ -69,6 +70,7 @@ import {
   type RunningBuildHandle,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
+import { countRelevantCommitsSince } from "./lib/android-relevant-commits.ts";
 import {
   allocateAndroidVersionCode,
   DEFAULT_VERSION_FLOORS,
@@ -153,6 +155,107 @@ it.effect(
       expect(yield* fs.exists(path.join(dir, "alerts", ack))).toBe(false);
       expect(yield* fs.readFileString(receipts)).toBe("{");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("sends what differs from the newest release, not from the installed APK", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const repoRoot = yield* fs.makeTempDirectoryScoped();
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const git = (...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+    const commit = Effect.fn("commit")(function* (file: string, content: string) {
+      yield* fs.makeDirectory(path.dirname(path.join(repoRoot, file)), { recursive: true });
+      yield* fs.writeFileString(path.join(repoRoot, file), content);
+      git("add", "-A");
+      git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", content);
+      return git("rev-parse", "HEAD");
+    });
+    git("init");
+    const installed = yield* commit("apps/mobile/src/App.tsx", "before");
+    const update = yield* commit("apps/mobile/src/App.tsx", "after");
+    const docsOnly = yield* commit("docs/readme.md", "docs");
+    const undone = yield* commit("apps/mobile/src/App.tsx", "before");
+    const candidate = { runtime: "rt-1", updateCertificate: CERT_FP };
+    const proof = (variant: "plus" | "lite", name: string) => ({
+      ...candidate,
+      variant,
+      package: name,
+      sourceSha: installed,
+      privateRouteVerified: true,
+      installed: true,
+    });
+    const receipts = path.join(stateDir, "installed.json");
+    const write = (installedPlus: object, candidates: object) =>
+      fs.writeFileString(
+        receipts,
+        JSON.stringify({
+          plus: { ...proof("plus", "com.t3tools.t3code"), ...installedPlus },
+          lite: proof("lite", "local.t3.lite"),
+          candidates,
+        }),
+      );
+    const measured = { plus: candidate, lite: candidate };
+    yield* write({}, measured);
+    const planned = Effect.fn("planned")(function* (sourceSha: string) {
+      const plan = yield* approvalFromGit(sourceSha, receipts, undefined, { repoRoot });
+      return plan.kind === "release"
+        ? planPersonalAndroidRelease(plan.approval, plan.surfaces).jobs.map((job) => job.action)
+        : plan.kind;
+    });
+    expect(yield* planned(docsOnly)).toEqual(["ota", "ota"]);
+    expect(yield* planned(undone)).toBe("none");
+
+    const artifactPath = path.join(stateDir, "artifact");
+    const release = Effect.fn("release")(function* (
+      variant: "plus" | "lite",
+      kind: "apk" | "ota",
+      sourceSha = update,
+    ) {
+      yield* fs.writeFileString(artifactPath, kind);
+      yield* enqueueDeliveryItem(stateDir, {
+        jobId: `${sourceSha}:${variant}`,
+        sourceSha,
+        variant,
+        package: variant,
+        kind,
+        artifactPath,
+        artifactSha256: NodeCrypto.createHash("sha256").update(kind).digest("hex"),
+        runtimeVersion: candidate.runtime,
+        updateCertificate: CERT_FP,
+        ...(kind === "apk" ? { versionCode: 2 } : {}),
+      });
+    });
+    yield* release("plus", "ota");
+    expect(yield* planned(docsOnly)).toEqual(["skip", "ota"]);
+    expect(yield* planned(undone)).toEqual(["ota", "skip"]);
+
+    // An APK with another native part was installed meanwhile, so the update no longer fits.
+    yield* write({ runtime: "rt-2" }, measured);
+    expect(yield* planned(docsOnly)).toEqual(["apk", "ota"]);
+    yield* write({}, measured);
+    yield* fs.writeFileString(artifactPath, "damaged");
+    expect(yield* planned(docsOnly)).toEqual(["ota", "ota"]);
+
+    yield* release("plus", "apk");
+    yield* release("lite", "apk");
+    yield* fs.remove(receipts);
+    expect(yield* planned(docsOnly)).toBe("none");
+    expect(yield* planned(undone)).toEqual(["apk", "apk"]);
+
+    // The owner installed Plus while Lite was still being built, and then Lite failed.
+    yield* release("plus", "apk", installed);
+    yield* write({ sourceSha: update }, measured);
+    expect(yield* planned(update)).toEqual(["skip", "ota"]);
+
+    yield* write({}, {});
+    const elsewhere = yield* approvalFromGit(update, receipts, undefined, {
+      repoRoot,
+      measureCandidates: true,
+    }).pipe(Effect.flip);
+    expect(elsewhere.message).toContain("in its own checkout");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("merges confirmed observations once and preserves a newer installed APK", () =>
@@ -3831,32 +3934,47 @@ it("supersedes an in-flight build only after 3 relevant commits and skips irrele
   ]);
 });
 
-it.live("queues the other variant when one variant's APK measurement fails", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const stateDir = yield* fs.makeTempDirectoryScoped();
-    const ledgerDir = path.join(stateDir, "ledger");
-    const releasesDir = path.join(stateDir, "releases");
-    const jobs = (["plus", "lite"] as const).map((variant) => ({
-      jobId: `${SHA_1}:${variant}`,
-      sourceSha: SHA_1,
-      variant,
-      package: variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite",
-      action: "apk" as const,
-      reason: "native-change",
-    }));
-    const error = yield* executePairedReleaseJobs({
-      stateDir,
-      ledgerDir,
-      releasesDir,
-      sourceSha: SHA_1,
-      ledgerPlan: { approvalId: "measure", sourceSha: SHA_1, jobs },
-      jobs,
-      buildJob: (job) =>
-        job.variant === "lite"
-          ? Effect.fail(new PipelineError({ stage: "measure-apk:lite", message: "timeout" }))
-          : Effect.succeed({
+it.live.each(["measure:lite", "measure-apk:lite", "pack-ota:lite", "build-apk:lite"])(
+  "queues Plus once, before Lite is built, when %s fails and is tried again",
+  (stage) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const ledgerDir = path.join(stateDir, "ledger");
+      const releasesDir = path.join(stateDir, "releases");
+      const jobs = (["plus", "lite"] as const).map((variant) => ({
+        jobId: `${SHA_1}:${variant}`,
+        sourceSha: SHA_1,
+        variant,
+        package: variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite",
+        action: "apk" as const,
+        reason: "native-change",
+      }));
+      const built: Array<string> = [];
+      const jobIds = getDeliveryQueueStatus(stateDir).pipe(
+        Effect.map(({ items }) => items.map((item) => item.jobId)),
+      );
+      // Nothing but the state directory links the attempts, so the second can be a new process.
+      const attempt = (retry: boolean) =>
+        executePairedReleaseJobs({
+          stateDir,
+          ledgerDir,
+          releasesDir,
+          sourceSha: SHA_1,
+          ledgerPlan: { approvalId: "measure", sourceSha: SHA_1, jobs },
+          jobs: jobs.map((job) =>
+            stage === `measure:${job.variant}` && !retry ? { ...job, action: "fail" } : job,
+          ),
+          buildJob: Effect.fnUntraced(function* (job) {
+            built.push(`${job.variant}${retry ? " again" : ""}`);
+            if (job.variant === "lite") {
+              expect(yield* Effect.orDie(jobIds)).toEqual([`${SHA_1}:plus`]);
+              if (!retry) return yield* new PipelineError({ stage, message: "timeout" });
+            }
+            const artifactPath = path.join(stateDir, `${job.variant}.apk`);
+            yield* Effect.orDie(fs.writeFileString(artifactPath, job.variant));
+            return {
               variant: job.variant,
               releaseRecord: { sourceSha: job.sourceSha, variant: job.variant, action: "apk" },
               deliveryItem: {
@@ -3865,230 +3983,155 @@ it.live("queues the other variant when one variant's APK measurement fails", () 
                 variant: job.variant,
                 package: job.package,
                 kind: "apk" as const,
-                artifactPath: path.join(stateDir, "plus.apk"),
-                artifactSha256: "1".repeat(64),
+                artifactPath,
+                artifactSha256: yield* Effect.orDie(sha256File(artifactPath)),
                 runtimeVersion: "rt-1",
                 updateCertificate: CERT_FP,
                 versionCode: 1,
               },
-            }),
+            };
+          }),
+        });
+      expect((yield* Effect.flip(attempt(false))).stage).toBe(stage);
+      expect(releaseFailureDisposition({ attempt: 1, stage })).toBe("retry-silently");
+      expect(yield* jobIds).toEqual([`${SHA_1}:plus`]);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
+
+      expect(yield* attempt(true)).toMatchObject([{ variant: "plus" }, { variant: "lite" }]);
+      expect(built.filter((variant) => variant.startsWith("plus"))).toEqual(["plus"]);
+      expect(built.at(-1)).toBe("lite again");
+      expect(yield* jobIds).toEqual([`${SHA_1}:plus`, `${SHA_1}:lite`]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live.each([
+  { plus: "pack-ota:plus", lite: "pack-ota:lite" },
+  { plus: "measure:plus", lite: "build-apk:lite" },
+])("names every app that failed: $plus and $lite", (stages) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const jobs = (["plus", "lite"] as const).map((variant) => ({
+      jobId: `${SHA_1}:${variant}`,
+      sourceSha: SHA_1,
+      variant,
+      package: variant,
+      action: stages[variant].startsWith("measure:") ? ("fail" as const) : ("ota" as const),
+      reason: `no ${variant}`,
+    }));
+    const failure = yield* executePairedReleaseJobs({
+      stateDir,
+      ledgerDir: stateDir,
+      releasesDir: stateDir,
+      sourceSha: SHA_1,
+      ledgerPlan: {},
+      jobs,
+      buildJob: ({ variant }) =>
+        Effect.fail(new PipelineError({ stage: stages[variant], message: `no ${variant}` })),
     }).pipe(Effect.flip);
-    expect(error.stage).toBe("measure-apk:lite");
-    const queue = yield* getDeliveryQueueStatus(stateDir);
-    expect(queue.items.map((item) => item.jobId)).toEqual([`${SHA_1}:plus`]);
-    expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
+    expect(failure.stage).toBe(`${stages.plus} and ${stages.lite}`);
+    expect(failure.message).toBe(`${stages.plus}: no plus; ${stages.lite}: no lite`);
+    expect(releaseFailureDisposition({ attempt: 1, stage: failure.stage })).toBe("retry-silently");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live(
-  "enqueues paired variants atomically after all variants verify and keeps silent retry clean",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const ledgerDir = path.join(stateDir, "ledger");
-      const releasesDir = path.join(stateDir, "releases");
-      const artifactsDir = path.join(stateDir, "artifacts");
-      yield* fs.makeDirectory(artifactsDir, { recursive: true });
-
-      const jobs = [
-        {
-          jobId: `${SHA_1}:plus`,
-          sourceSha: SHA_1,
-          variant: "plus" as const,
-          package: "com.t3tools.t3code",
-          action: "apk" as const,
-          reason: "native-change",
-        },
-        {
-          jobId: `${SHA_1}:lite`,
-          sourceSha: SHA_1,
-          variant: "lite" as const,
-          package: "local.t3.lite",
-          action: "apk" as const,
-          reason: "native-change",
-        },
-      ];
-
-      let failLite = true;
-      let sawQueueDuringLite = true;
-      let sawPlusReleaseDuringLite = true;
-      let sawLedgerDuringLite = true;
-      const allocatedCodes: Array<{ variant: string; versionCode: number; reused: boolean }> = [];
-
-      const runAttempt = (ledgerPlan: unknown) =>
-        executePairedReleaseJobs({
-          stateDir,
-          ledgerDir,
-          releasesDir,
-          sourceSha: SHA_1,
-          ledgerPlan,
-          jobs,
-          buildJob: (job) =>
-            Effect.gen(function* () {
-              const alloc = yield* allocateAndroidVersionCode({
-                stateDir,
-                packageName: job.package,
-                sourceSha: job.sourceSha,
-              }).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new PipelineError({
-                      stage: `version-alloc:${job.variant}`,
-                      message: String(error),
-                    }),
-                ),
-              );
-              allocatedCodes.push({
-                variant: job.variant,
-                versionCode: alloc.versionCode,
-                reused: alloc.reused,
-              });
-              if (job.variant === "lite") {
-                sawQueueDuringLite = yield* fs
-                  .exists(path.join(stateDir, "delivery-queue.json"))
-                  .pipe(Effect.orElseSucceed(() => false));
-                sawPlusReleaseDuringLite = yield* fs
-                  .exists(path.join(releasesDir, `${SHA_1}-plus.json`))
-                  .pipe(Effect.orElseSucceed(() => false));
-                sawLedgerDuringLite = yield* fs
-                  .exists(path.join(ledgerDir, `${SHA_1}.json`))
-                  .pipe(Effect.orElseSucceed(() => false));
-                if (failLite) {
-                  return yield* new PipelineError({
-                    stage: "build-apk:lite",
-                    message: "simulated lite gradle failure",
-                  });
-                }
-              }
-              const outApk = path.join(
-                artifactsDir,
-                `${SHA_1.slice(0, 10)}-${job.variant}-vc${alloc.versionCode}.apk`,
-              );
-              const artifactSha256 = job.variant === "plus" ? "1".repeat(64) : "2".repeat(64);
-              yield* fs.writeFileString(outApk, `${job.variant}-${alloc.versionCode}`).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new PipelineError({
-                      stage: `build-apk:${job.variant}`,
-                      message: String(error),
-                    }),
-                ),
-              );
-              return {
-                variant: job.variant,
-                releaseRecord: {
-                  sourceSha: job.sourceSha,
-                  variant: job.variant,
-                  package: job.package,
-                  action: "apk",
-                  versionCode: alloc.versionCode,
-                  runtimeVersion: "rt-1",
-                  updateCertificate: CERT_FP,
-                  artifactPath: outApk,
-                  artifactSha256,
-                },
-                deliveryItem: {
-                  jobId: job.jobId,
-                  sourceSha: job.sourceSha,
-                  variant: job.variant,
-                  package: job.package,
-                  kind: "apk" as const,
-                  artifactPath: outApk,
-                  artifactSha256,
-                  runtimeVersion: "rt-1",
-                  updateCertificate: CERT_FP,
-                  versionCode: alloc.versionCode,
-                },
-              };
-            }),
-        });
-
-      // Attempt 1: Plus builds, Lite fails -> nothing enqueued, recorded, or locked in ledger.
-      const firstError = yield* runAttempt({
-        approvalId: "attempt-1",
-        sourceSha: SHA_1,
-        jobs,
-      }).pipe(Effect.flip);
-      expect(firstError.stage).toBe("build-apk:lite");
-      expect(releaseFailureDisposition({ attempt: 1, stage: firstError.stage })).toBe(
-        "retry-silently",
-      );
-      expect(sawQueueDuringLite).toBe(false);
-      expect(sawPlusReleaseDuringLite).toBe(false);
-      expect(sawLedgerDuringLite).toBe(false);
-      expect(yield* fs.exists(path.join(stateDir, "delivery-queue.json"))).toBe(false);
-      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(false);
-      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
-
-      // Attempt 2 (silent retry): even if the replanned ledger differs, it succeeds without
-      // hitting "A different personal Android plan already exists" and enqueues both together.
-      failLite = false;
-      const attempt2Plan = { approvalId: "attempt-2", sourceSha: SHA_1, jobs };
-      const built = yield* runAttempt(attempt2Plan);
-      expect(built).toHaveLength(2);
-      expect(allocatedCodes.slice(2)).toEqual([
-        {
-          variant: "plus",
-          versionCode: DEFAULT_VERSION_FLOORS["com.t3tools.t3code"] + 1,
-          reused: true,
-        },
-        { variant: "lite", versionCode: DEFAULT_VERSION_FLOORS["local.t3.lite"] + 1, reused: true },
-      ]);
-      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(true);
-      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-lite.json`))).toBe(true);
-      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(true);
-      const queue = yield* getDeliveryQueueStatus(stateDir);
-      expect(queue.items.map((item) => item.jobId)).toEqual([`${SHA_1}:plus`, `${SHA_1}:lite`]);
-
-      // Once committed, a different plan for the same SHA fails fast before building anything.
-      let builtOnConflict = false;
-      const conflict = yield* executePairedReleaseJobs({
+it.live("leaves out an update with the same content as the newest release of its app", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const releasesDir = path.join(stateDir, "releases");
+    const artifact = (commit: string) => path.join(stateDir, `${commit}.t3update`);
+    const release = Effect.fn("release")(function* (
+      commit: string,
+      action: "apk" | "ota",
+      contentHash?: string,
+    ) {
+      const sourceSha = commit.repeat(40);
+      yield* fs.writeFileString(artifact(commit), commit);
+      const job = {
+        jobId: `${sourceSha}:plus`,
+        sourceSha,
+        variant: "plus" as const,
+        package: "com.t3tools.t3code",
+        action,
+        reason: null,
+      };
+      const [built] = yield* executePairedReleaseJobs({
         stateDir,
-        ledgerDir,
+        ledgerDir: path.join(stateDir, "ledger"),
         releasesDir,
-        sourceSha: SHA_1,
-        ledgerPlan: { approvalId: "conflict", sourceSha: SHA_1, jobs },
-        jobs,
-        buildJob: () => {
-          builtOnConflict = true;
-          return Effect.fail(new PipelineError({ stage: "build-apk:plus", message: "unexpected" }));
-        },
-      }).pipe(Effect.flip);
-      expect(conflict.stage).toBe("planner");
-      expect(conflict.message).toContain("A different personal Android plan already exists");
-      expect(builtOnConflict).toBe(false);
-
-      // Plus alone ships cleanly when Lite's plan is skip.
-      const plusOnlyDir = yield* fs.makeTempDirectoryScoped();
-      const plusOnlyJobs = [
-        {
-          jobId: `${SHA_2}:plus`,
-          sourceSha: SHA_2,
-          variant: "plus" as const,
-          package: "com.t3tools.t3code",
-          action: "apk" as const,
-          reason: "native-change",
-        },
-        {
-          jobId: `${SHA_2}:lite`,
-          sourceSha: SHA_2,
-          variant: "lite" as const,
-          package: "local.t3.lite",
-          action: "skip" as const,
-          reason: "No Lite files changed since the installed receipt.",
-        },
-      ];
-      yield* executePairedReleaseJobs({
-        stateDir: plusOnlyDir,
-        ledgerDir: path.join(plusOnlyDir, "ledger"),
-        releasesDir: path.join(plusOnlyDir, "releases"),
-        sourceSha: SHA_2,
-        ledgerPlan: { approvalId: "plus-only", sourceSha: SHA_2, jobs: plusOnlyJobs },
-        jobs: plusOnlyJobs,
-        buildJob: (job) =>
+        sourceSha,
+        ledgerPlan: { sourceSha, jobs: [job] },
+        jobs: [job],
+        buildJob: () =>
           Effect.succeed({
+            variant: job.variant,
+            releaseRecord: { sourceSha, variant: job.variant, action, contentHash },
+            deliveryItem: {
+              jobId: job.jobId,
+              sourceSha,
+              variant: job.variant,
+              package: job.package,
+              kind: action,
+              artifactPath: artifact(commit),
+              artifactSha256: NodeCrypto.createHash("sha256").update(commit).digest("hex"),
+              runtimeVersion: "rt-1",
+              updateCertificate: CERT_FP,
+            },
+          }),
+      });
+      return built?.action;
+    });
+    expect(yield* release("1", "ota", "content-1")).toBe("ota");
+    expect(yield* release("2", "ota", "content-1")).toBe("skip");
+    expect(yield* release("3", "ota", "content-2")).toBe("ota");
+    expect(yield* release("4", "apk")).toBe("apk");
+    expect(yield* release("5", "ota", "content-2")).toBe("ota");
+    yield* fs.remove(artifact("5"));
+    expect(yield* release("6", "ota", "content-2")).toBe("ota");
+    const queue = yield* getDeliveryQueueStatus(stateDir);
+    expect(queue.items.map((item) => item.sourceSha[0])).toEqual(["1", "3", "4", "5", "6"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("releases Plus alone and refuses another plan for a commit that is out", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const releasesDir = path.join(stateDir, "releases");
+    const jobs = [
+      {
+        jobId: `${SHA_2}:plus`,
+        sourceSha: SHA_2,
+        variant: "plus" as const,
+        package: "com.t3tools.t3code",
+        action: "apk" as const,
+        reason: "native-change",
+      },
+      {
+        jobId: `${SHA_2}:lite`,
+        sourceSha: SHA_2,
+        variant: "lite" as const,
+        package: "local.t3.lite",
+        action: "skip" as const,
+        reason: "No Lite files changed since the newest release.",
+      },
+    ];
+    let builds = 0;
+    const release = (approvalId: string) =>
+      executePairedReleaseJobs({
+        stateDir,
+        ledgerDir: path.join(stateDir, "ledger"),
+        releasesDir,
+        sourceSha: SHA_2,
+        ledgerPlan: { approvalId, sourceSha: SHA_2, jobs },
+        jobs,
+        buildJob: (job) => {
+          builds += 1;
+          return Effect.succeed({
             variant: job.variant,
             releaseRecord: { sourceSha: SHA_2, variant: "plus", action: "apk" },
             deliveryItem: {
@@ -4097,22 +4140,24 @@ it.live(
               variant: "plus" as const,
               package: job.package,
               kind: "apk" as const,
-              artifactPath: path.join(plusOnlyDir, "plus.apk"),
+              artifactPath: path.join(stateDir, "plus.apk"),
               artifactSha256: ARTIFACT_SHA,
               runtimeVersion: "rt-1",
               updateCertificate: CERT_FP,
               versionCode: 55,
             },
-          }),
+          });
+        },
       });
-      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-plus.json`))).toBe(true);
-      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-lite.json`))).toBe(
-        false,
-      );
-      expect((yield* getDeliveryQueueStatus(plusOnlyDir)).items.map((item) => item.jobId)).toEqual([
-        `${SHA_2}:plus`,
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    yield* release("first");
+    expect(yield* fs.readDirectory(releasesDir)).toEqual([`${SHA_2}-plus.json`]);
+    expect((yield* getDeliveryQueueStatus(stateDir)).items.map((item) => item.jobId)).toEqual([
+      `${SHA_2}:plus`,
+    ]);
+    const conflict = yield* release("second").pipe(Effect.flip);
+    expect(conflict.message).toContain("A different personal Android plan already exists");
+    expect(builds).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it("logs build_finished with superseded:false and settles when a build exits on its own during cancel", async () => {

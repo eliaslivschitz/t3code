@@ -21,67 +21,10 @@ import {
   lockStampPredatesBoot,
   processStartedAfter,
 } from "./android-version-allocator.ts";
-import { classifyAndroidReleasePath } from "../personal-android-release.ts";
 
 export const SUPERSEDE_RELEVANT_COMMIT_THRESHOLD = 3;
 
 export type SkippedBuildReason = "dry-run" | "lock-busy" | "worktree-busy" | "irrelevant";
-
-export function countRelevantCommitsFromGitLog(output: string): number {
-  let relevant = 0;
-  let inCommit = false;
-  let commitHasRelevant = false;
-  for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0) continue;
-    if (line.startsWith("COMMIT:")) {
-      if (inCommit && commitHasRelevant) relevant += 1;
-      inCommit = true;
-      commitHasRelevant = false;
-      continue;
-    }
-    if (inCommit && !commitHasRelevant && classifyAndroidReleasePath(line) !== "irrelevant") {
-      commitHasRelevant = true;
-    }
-  }
-  if (inCommit && commitHasRelevant) relevant += 1;
-  return relevant;
-}
-
-export async function countRelevantCommitsSince(
-  repoRoot: string,
-  fromSha: string,
-  toSha: string,
-): Promise<number | undefined> {
-  if (fromSha === toSha) return 0;
-  const execGit = (args: ReadonlyArray<string>) =>
-    new Promise<{ readonly ok: boolean; readonly stdout: string }>((resolve) => {
-      NodeChildProcess.execFile(
-        "git",
-        args,
-        { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-        (error, stdout) => {
-          resolve({ ok: error === null, stdout: error === null ? stdout : "" });
-        },
-      );
-    });
-  const ancestor = await execGit(["merge-base", "--is-ancestor", fromSha, toSha]);
-  if (!ancestor.ok) return undefined;
-  const log = await execGit([
-    "-c",
-    "core.quotepath=false",
-    "log",
-    "--first-parent",
-    "-m",
-    "--no-renames",
-    "--diff-filter=ACDMRTUXB",
-    "--format=COMMIT:%H",
-    "--name-only",
-    `${fromSha}..${toSha}`,
-  ]);
-  if (!log.ok) return undefined;
-  return countRelevantCommitsFromGitLog(log.stdout);
-}
 
 function isoNow(): string {
   return DateTime.formatIso(DateTime.nowUnsafe());

@@ -6,12 +6,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import JSZip from "jszip";
 
 export type PersonalAndroidVariant = "plus" | "lite";
 
 export interface MeasuredCandidateProof {
   readonly runtime: string;
   readonly updateCertificate: string;
+  /** Files and folders of this repo that the runtime fingerprint was computed from. */
+  readonly nativeInputs: ReadonlyArray<string>;
 }
 
 export class CandidateMeasurementError extends Schema.TaggedError<CandidateMeasurementError>()(
@@ -24,6 +27,14 @@ export class CandidateMeasurementError extends Schema.TaggedError<CandidateMeasu
 const RuntimeResolveOutput = Schema.fromJsonString(
   Schema.Struct({
     runtimeVersion: Schema.NonEmptyString,
+    fingerprintSources: Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        filePath: Schema.optional(Schema.String),
+        // Null for a folder whose files the config ignores.
+        hash: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
   }),
 );
 const decodeRuntimeResolve = Schema.decodeEffect(RuntimeResolveOutput);
@@ -61,7 +72,7 @@ export const readVariantCertificateFingerprint = Effect.fn("readVariantCertifica
   },
 );
 
-export const resolveAndroidRuntimeVersion = Effect.fn("resolveAndroidRuntimeVersion")(function* (
+const resolveAndroidRuntime = Effect.fn("resolveAndroidRuntime")(function* (
   repoRoot: string,
   variant: PersonalAndroidVariant,
 ) {
@@ -96,7 +107,7 @@ export const resolveAndroidRuntimeVersion = Effect.fn("resolveAndroidRuntimeVers
           }),
       ),
     );
-  const { runtimeVersion } = yield* decodeRuntimeResolve(raw).pipe(
+  const { runtimeVersion, fingerprintSources } = yield* decodeRuntimeResolve(raw).pipe(
     Effect.mapError(
       (error) =>
         new CandidateMeasurementError({
@@ -104,16 +115,41 @@ export const resolveAndroidRuntimeVersion = Effect.fn("resolveAndroidRuntimeVers
         }),
     ),
   );
-  return runtimeVersion;
+  return {
+    runtime: runtimeVersion,
+    nativeInputs: fingerprintSources
+      .flatMap(({ type, filePath, hash }) =>
+        (type === "file" || type === "dir") && filePath && hash !== null
+          ? [path.relative(repoRoot, path.resolve(mobileDir, filePath)).replaceAll("\\", "/")]
+          : [],
+      )
+      .filter((input) => !input.includes("node_modules/")),
+  };
+});
+
+/**
+ * The fingerprint that the installed app compares an update with. build-android-plus.ps1 checked it
+ * against the sources. Measuring those again could time out and cost the finished build.
+ */
+export const readApkRuntime = Effect.fn("readApkRuntime")(function* (apkPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs.readFile(apkPath);
+  const runtime = yield* Effect.tryPromise({
+    try: async () => (await JSZip.loadAsync(bytes)).file("assets/fingerprint")?.async("string"),
+    catch: (error) => new CandidateMeasurementError({ message: String(error) }),
+  });
+  if (!runtime?.trim())
+    return yield* new CandidateMeasurementError({ message: "It has no runtime fingerprint" });
+  return runtime.trim();
 });
 
 export const measureCandidateProof = Effect.fn("measureCandidateProof")(function* (options: {
   readonly repoRoot: string;
   readonly variant: PersonalAndroidVariant;
 }) {
-  const [runtime, updateCertificate] = yield* Effect.all([
-    resolveAndroidRuntimeVersion(options.repoRoot, options.variant),
+  const [measured, updateCertificate] = yield* Effect.all([
+    resolveAndroidRuntime(options.repoRoot, options.variant),
     readVariantCertificateFingerprint(options.repoRoot, options.variant),
   ]);
-  return { runtime, updateCertificate } satisfies MeasuredCandidateProof;
+  return { ...measured, updateCertificate } satisfies MeasuredCandidateProof;
 });
