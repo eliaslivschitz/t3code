@@ -347,8 +347,8 @@ object LocalPages {
         scanRoot(privateRoot(context), "local", byId)
         runCatching { scanRoot(externalRoot(), "sdcard", byId) }
             .onFailure { BbLog.w("LocalPages", "Could not list shared-storage pages", it) }
-        if ("launcher" !in byId) {
-            byId["launcher"] = WebApp(id = "launcher", title = "Launcher", page = "local:launcher/", iconText = "T3") to "bundled"
+        if (EntryPages.SOUND_STUDIO !in byId) {
+            getWebApp(context, EntryPages.SOUND_STUDIO)?.let { byId[it.id] = it to "bundled" }
         }
         return byId.values.toList()
     }
@@ -390,7 +390,6 @@ object LocalPages {
     private fun countFilesForPage(context: Context, page: String): Int {
         if (!page.startsWith("local:")) return 0
         val rel = safeRelativePath(page.removePrefix("local:"), allowDirectory = true)?.trimEnd('/') ?: return 0
-        if (rel == "launcher") return 1
         val folder = rel.substringBefore('/')
         val priv = File(privateRoot(context), folder)
         if (priv.isDirectory) return priv.walkTopDown().count { it.isFile }

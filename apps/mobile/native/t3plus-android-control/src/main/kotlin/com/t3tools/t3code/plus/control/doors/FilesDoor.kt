@@ -206,13 +206,13 @@ class FilesDoor(private val context: Context) {
         }
 
         fun resolveUrl(raw: String, serverUrl: String?): String {
-            if (raw.startsWith("bb:/")) {
+            if (raw.startsWith("t3:/")) {
                 val origin = serverUrl?.let(AndroidBridge::originRule)
                     ?: throw Failure("This phone has no T3 server set yet, so $raw can't be resolved")
-                return origin + raw.removePrefix("bb:")
+                return origin + raw.removePrefix("t3:")
             }
             if (!raw.startsWith("https://") && !raw.startsWith("http://")) {
-                throw Failure("url must be http(s) or bb:/<path>")
+                throw Failure("url must be http(s) or t3:/<path>")
             }
             return raw
         }

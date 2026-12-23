@@ -2,13 +2,10 @@ package com.t3tools.t3code.plus.control
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +14,6 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -39,7 +35,6 @@ class WebAppActivity : FragmentActivity() {
     private lateinit var rootLayout: FrameLayout
     private lateinit var previewWeb: WebView
     private lateinit var devRibbon: TextView
-    private lateinit var dockPill: LinearLayout
 
     private var previewGone = false
     private var lastCrashMs = 0L
@@ -51,7 +46,6 @@ class WebAppActivity : FragmentActivity() {
     private var keepAwake = false
     private var previewMode = false
     private var fullScreenMode = false
-    private var pillHidden = false
     private val fileChooser = WebFileChooser(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,47 +70,6 @@ class WebAppActivity : FragmentActivity() {
         rootLayout = FrameLayout(this)
         previewWeb = createPreviewWebView()
 
-        dockPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 22 * dp
-                setColor(Color.parseColor("#D9161B22"))
-                setStroke((1.5f * dp).toInt(), Color.parseColor("#D4AF37"))
-            }
-            setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
-            elevation = 8 * dp
-        }
-        val t3PillBtn = TextView(this).apply {
-            text = "T3+"
-            setTextColor(Color.parseColor("#D4AF37"))
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
-            setOnClickListener { showQuickMenu() }
-            setOnLongClickListener {
-                showQuickMenu()
-                true
-            }
-        }
-        val refreshPillBtn = TextView(this).apply {
-            text = "↻"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setPadding((8 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
-            setOnClickListener { reloadPreview(hard = true) }
-            setOnLongClickListener {
-                showQuickMenu()
-                true
-            }
-        }
-        dockPill.addView(t3PillBtn)
-        dockPill.addView(refreshPillBtn)
-
-        val pillParams = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, (14 * dp).toInt(), (24 * dp).toInt())
-        }
-
         rootLayout.addView(previewWeb, FrameLayout.LayoutParams(-1, -1))
         devRibbon = TextView(this).apply {
             text = "dev"
@@ -127,7 +80,6 @@ class WebAppActivity : FragmentActivity() {
             visibility = View.GONE
         }
         rootLayout.addView(devRibbon, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
-        rootLayout.addView(dockPill, pillParams)
         setContentView(rootLayout)
 
         openFromIntent(intent)
@@ -223,7 +175,6 @@ class WebAppActivity : FragmentActivity() {
 
         applyKeepAwakeFlag()
         applySystemBars()
-        dockPill.visibility = if (pillHidden) View.GONE else View.VISIBLE
 
         loadPreviewUrl(
             url,
@@ -291,46 +242,6 @@ class WebAppActivity : FragmentActivity() {
             controller.show(WindowInsetsCompat.Type.systemBars())
             previewWeb.padForSystemBars()
         }
-    }
-
-    private fun showQuickMenu() {
-        val app = currentApp ?: return
-        val items = arrayOf(
-            R.string.webapp_menu_return,
-            R.string.webapp_menu_reload,
-            if (keepAwake) R.string.webapp_menu_keep_awake_on else R.string.webapp_menu_keep_awake_off,
-            if (fullScreenMode) R.string.webapp_menu_fullscreen_on else R.string.webapp_menu_fullscreen_off,
-            R.string.webapp_menu_pin,
-            R.string.webapp_menu_hide_pill,
-            R.string.webapp_menu_close,
-        ).map { getString(it) }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(app.title)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> BbBridgeCoordinator.navigateToBb(this, "/", bringToFront = true)
-                    1 -> reloadPreview(hard = true)
-                    2 -> setKeepAwake(!keepAwake)
-                    3 -> {
-                        fullScreenMode = !fullScreenMode
-                        applySystemBars()
-                    }
-                    4 -> {
-                        LocalPages.saveWebApp(this, app.copy(fullScreen = fullScreenMode))
-                        val (supported, requested) = WebAppShortcuts.requestPin(this, app)
-                        val msg = if (!supported) getString(R.string.webapp_pin_unsupported)
-                        else if (requested) getString(R.string.webapp_pin_requested, app.title)
-                        else getString(R.string.webapp_pin_ignored)
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                    }
-                    5 -> {
-                        pillHidden = true
-                        dockPill.visibility = View.GONE
-                    }
-                    6 -> finish()
-                }
-            }
-            .show()
     }
 
     fun reloadPreview(hard: Boolean = true) {

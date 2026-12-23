@@ -15,9 +15,7 @@ object WebAppLaunches {
         val title: String?,
         val themeColor: String?,
         val fullScreen: Boolean,
-        val splitOpen: Boolean,
         val keepAwake: Boolean,
-        val companion: Boolean,
         val previewMode: Boolean,
     ) {
         fun toJson(atMs: Long): JSONObject = JSONObject()
@@ -26,9 +24,7 @@ object WebAppLaunches {
             .put("title", title ?: JSONObject.NULL)
             .put("themeColor", themeColor ?: JSONObject.NULL)
             .put("fullScreen", fullScreen)
-            .put("splitOpen", splitOpen)
             .put("keepAwake", keepAwake)
-            .put("companion", companion)
             .put("previewMode", previewMode)
             .put("atMs", atMs)
 
@@ -42,9 +38,7 @@ object WebAppLaunches {
                     title = text("title"),
                     themeColor = text("themeColor"),
                     fullScreen = json.optBoolean("fullScreen"),
-                    splitOpen = json.optBoolean("splitOpen"),
                     keepAwake = json.optBoolean("keepAwake"),
-                    companion = json.optBoolean("companion"),
                     previewMode = json.optBoolean("previewMode"),
                 )
             }

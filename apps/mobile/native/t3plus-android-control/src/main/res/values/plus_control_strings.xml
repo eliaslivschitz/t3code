@@ -50,8 +50,8 @@
     <string name="webapps_remove_local">Removes saved local files for %1$s and unregisters this Web App.</string>
     <string name="webapps_remove_remote">Unregisters %1$s from Web Apps.</string>
     <string name="webapps_cancel">Cancel</string>
-    <string name="webapps_local_title_hint">Title (e.g. Launcher)</string>
-    <string name="webapps_local_page_hint">Page (e.g. local:launcher/)</string>
+    <string name="webapps_local_title_hint">Title (e.g. My app)</string>
+    <string name="webapps_local_page_hint">Page (e.g. local:my-app/)</string>
     <string name="webapps_fullscreen">Fullscreen (hide system bars)</string>
     <string name="webapps_add_local">Add Local Web App</string>
     <string name="webapps_save">Save</string>

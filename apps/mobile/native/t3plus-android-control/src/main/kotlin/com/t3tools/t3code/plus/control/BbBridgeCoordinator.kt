@@ -88,13 +88,13 @@ object BbBridgeCoordinator {
         pendingNavigationPath.also { pendingNavigationPath = null }
     }
 
-    fun navigateToBb(context: Context, path: String, bringToFront: Boolean = false) {
+    fun navigateToBb(context: Context, path: String) {
         synchronized(this) { pendingNavigationPath = path }
         val rc = reactContextRef?.get()
         if (rc != null && rc.hasActiveReactInstance()) {
             ui.post { emitToReact("t3PlusAndroidNavigate", path) }
         }
-        if ((bringToFront || rc == null || !rc.hasActiveReactInstance()) &&
+        if ((rc == null || !rc.hasActiveReactInstance()) &&
             context.javaClass.name != "${context.packageName}.MainActivity") {
             val launch = Intent().setComponent(ComponentName(context.packageName, "${context.packageName}.MainActivity"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -120,6 +120,8 @@ object BbBridgeCoordinator {
         when (page) {
             is EntryPages.BbPath -> navigateToBb(activity, page.path)
             is EntryPages.Local -> {
+                // The page can be gone since it was chosen. Home then opens T3Code+ itself.
+                if (!LocalPages.exists(activity, page.path)) return
                 val url = LocalPages.pageUrl(activity, page, null) ?: return
                 activity.startActivity(Intent(activity, LocalPageActivity::class.java).putExtra(LocalPageActivity.EXTRA_URL, url))
             }

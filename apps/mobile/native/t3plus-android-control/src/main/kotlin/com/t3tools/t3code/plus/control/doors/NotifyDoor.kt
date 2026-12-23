@@ -36,7 +36,7 @@ class NotifyDoor(private val context: Context) {
                 ensureChannels()
                 val page = p.optString("page").ifEmpty { null }?.let { raw ->
                     runCatching { EntryPages.parse(raw, null) }.getOrNull() as? EntryPages.BbPath
-                        ?: throw FilesDoor.Failure("page must be bb:/<path>")
+                        ?: throw FilesDoor.Failure("page must be t3:/<path>")
                 }
                 val builder = NotificationCompat.Builder(context, channelId(channel))
                     .setSmallIcon(android.R.drawable.ic_dialog_info)

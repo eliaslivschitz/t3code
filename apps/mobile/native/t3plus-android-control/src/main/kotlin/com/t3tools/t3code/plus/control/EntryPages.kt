@@ -21,12 +21,11 @@ object EntryPages {
 
     fun parse(text: String?, serverUrl: String?): Page? {
         val t = text?.trim().orEmpty()
-        if (t.isEmpty() || t == "t3" || t == "bb") return null
+        if (t.isEmpty() || t == "t3") return null
         if (t.length > MAX_CHARS || t.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) throw BadPage(FORMS)
         return when {
             t.startsWith("local:") -> local(t.removePrefix("local:"))
             t.startsWith("t3:") -> appPath(t.removePrefix("t3:"))
-            t.startsWith("bb:") -> appPath(t.removePrefix("bb:"))
             t.startsWith("/") -> appPath(t)
             t.startsWith("https://") || t.startsWith("http://") -> {
                 val base = serverUrl ?: throw BadPage("No active server origin is set for this page")
@@ -69,7 +68,7 @@ object EntryPages {
         val trimmed = path.trimStart('/')
         if (trimmed.isEmpty()) return null
         val segments = trimmed.split('/')
-        if (segments.first() != "launcher" && segments.first() != SOUND_STUDIO) return null
+        if (segments.first() != SOUND_STUDIO) return null
         val bad = segments.dropLast(1).any { !it.matches(LOCAL_SEGMENT) || it == "." || it == ".." } ||
             segments.last().let { it.isNotEmpty() && (!it.matches(LOCAL_SEGMENT) || it == "." || it == "..") }
         if (bad) return null

@@ -22811,7 +22811,6 @@
   "33432e15bc534886": "思考词元",
   "334518564ac8e591": "Opens on",
   "339e0ab1059fbe48": ["took ", ["ms"], " ms"],
-  "33a85cbe75908740": "有多个匹配的 BB 工作区",
   "33daa2933547ad7a": "包含最近可见的消息。通话期间，语音助手会读取代理当前正在做的事，搜索线程，并在运行结束或等待你时告诉你。",
   "33db9717f03232b4": "未读",
   "33f26ea7b031bbfb": "无",
@@ -22871,7 +22870,6 @@
   "3d7e01fcec917d57": "推理令牌",
   "3d9ec39ef0cb624e": "拆分自",
   "3da5b37c0ca3a403": "排序方式",
-  "3e57bbf24e217a22": "BB 会话",
   "3e8066a9f64752ff": "An MCP server with this name already exists.",
   "3edad2fe9b8fdb3d": "Interaction mode",
   "3f1b3e4ccabefb32": ["正常 · ", ["model"], " · ", ["ms"], " ms"],
@@ -23129,7 +23127,6 @@
   "68e56a0623cc6664": "创建技能",
   "68e74a911479947e": ["代理正在等待：", ["request"]],
   "68f616beb44f7d1b": "所有来源",
-  "6955953d41859cfe": "BB 历史不可用",
   "698be6b550911b65": "Could not load hook runs",
   "69d4fe857d5bc0e1": "Undo action",
   "33115cba78083fb0": "当 Magic Composer 无法判断提示词应归属何处时。默认会停止并询问，而不是默默继续。",
@@ -23360,7 +23357,6 @@
   ],
   "8c97255d28c6fbe1": "Enter a server name.",
   "8c97d7fc6e82e14d": "自上次访问以来",
-  "8ce90c415ffb4140": "访问 BB 历史记录需要额外权限",
   "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "8d017bb1459e51dc": "A turn is running but has recorded nothing for a long time.",
   "8d29af5e985a7ed9": "Fix dictated phrases",
@@ -23650,7 +23646,6 @@
   "bb694f3577f82366": "Interrupted",
   "bb9c368dd15e5118": "Send here",
   "bba1e3a22505b87f": "Starting…",
-  "bbb7bdf2f21f2683": "没有匹配的 BB 工作区",
   "bbc26f7fc7991081": "Magic Composer detail level",
   "bbcaa620cee86923": [
     [
@@ -23703,7 +23698,6 @@
   "c0d01f50349abdb5": "Previous direct send",
   "c10a593755b0b6e7": "On dependent tasks",
   "94ddc34aa0ed62e5": "所有目标均已允许。取消勾选以阻止某一项。",
-  "c130a0b11424da5d": "未找到 BB 数据库",
   "c13c18a4cd5ccbc6": "Held in draft",
   "c14d209714891932": "打开线程图谱",
   "c16e34ce864737c3": "刷新图谱",
@@ -23811,7 +23805,6 @@
   "cebe418937a589c9": ["展开代理计划，已完成 ", ["done"], "/", ["total"]],
   "cf0435234df789b5": "Needs the Read WhatsApp and Manage providers permissions on this environment.",
   "cf336140fd4e1000": "Abandon",
-  "cf5f750703dc17df": "令牌计数需要用量记录。",
   "cf7ab2748a114ad3": [
     "This removes the shared T3 Code sign-in for ",
     {
@@ -24062,7 +24055,6 @@
   "f6e71f2437c706bd": "Done",
   "f769c2eece4c5389": "与 ChatGPT Live 对话",
   "48479c7a28b0d3b2": "按实际使用测试",
-  "f7c8a2647e9da3e4": "已匹配的 BB 历史",
   "f7ec630e4093b7ab": "当前显示原始需求措辞。点击切换为精简意图。",
   "f80557b7a03acd84": "Model rotation",
   "f81837d92703b1cc": "Next pass",

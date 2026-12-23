@@ -90,9 +90,7 @@ object WebAppBridge {
                     title = r.title ?: existing?.title ?: targetId,
                     themeColor = r.themeColor ?: existing?.themeColor ?: LocalPages.DEFAULT_THEME_COLOR,
                     fullScreen = r.fullScreen || existing?.fullScreen == true,
-                    splitOpen = false,
                     keepAwake = false,
-                    companion = false,
                     previewMode = false,
                 ),
             ),
@@ -157,7 +155,7 @@ object WebAppBridge {
         val targetSpec = if (raw.startsWith("http://") || raw.startsWith("https://")) {
             raw
         } else {
-            EntryPages.parse(raw, serverUrl)?.spec ?: "local:launcher/"
+            EntryPages.parse(raw, serverUrl)?.spec ?: return AndroidBridge.error(r.id, "params.url is required")
         }
         val awake = r.awake ?: true
         startActivity(
@@ -170,9 +168,7 @@ object WebAppBridge {
                     title = r.title ?: "Live Preview",
                     themeColor = r.themeColor ?: LocalPages.DEFAULT_THEME_COLOR,
                     fullScreen = r.fullScreen ?: false,
-                    splitOpen = false,
                     keepAwake = awake,
-                    companion = false,
                     previewMode = true,
                 ),
             ),

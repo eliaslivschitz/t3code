@@ -25985,7 +25985,6 @@
   "33432e15bc534886": "Токены рассуждений",
   "334518564ac8e591": "Opens on",
   "339e0ab1059fbe48": ["took ", ["ms"], " ms"],
-  "33a85cbe75908740": "Найдено несколько рабочих пространств BB",
   "33daa2933547ad7a": "Включаются последние видимые сообщения. Во время звонка голосовой ассистент читает, что агент делает сейчас, ищет по треду и сообщает, когда запуск завершается или ждёт вас.",
   "33db9717f03232b4": "Непрочитанные",
   "33f26ea7b031bbfb": "нет",
@@ -26045,7 +26044,6 @@
   "3d7e01fcec917d57": "Токены рассуждения",
   "3d9ec39ef0cb624e": "Отделено от",
   "3da5b37c0ca3a403": "Сортировка",
-  "3e57bbf24e217a22": "Обсуждения BB",
   "3e8066a9f64752ff": "An MCP server with this name already exists.",
   "3edad2fe9b8fdb3d": "Interaction mode",
   "3f1b3e4ccabefb32": ["Работает · ", ["model"], " · ", ["ms"], " мс"],
@@ -26309,7 +26307,6 @@
   "68e56a0623cc6664": "Создать навык",
   "68e74a911479947e": ["Агент ждёт: ", ["request"]],
   "68f616beb44f7d1b": "Все источники",
-  "6955953d41859cfe": "История BB недоступна",
   "698be6b550911b65": "Could not load hook runs",
   "69d4fe857d5bc0e1": "Undo action",
   "33115cba78083fb0": "Когда Magic Composer не может определить, куда отнести промпт. «По умолчанию» останавливается и спрашивает вместо того, чтобы молча продолжать.",
@@ -26543,7 +26540,6 @@
   ],
   "8c97255d28c6fbe1": "Enter a server name.",
   "8c97d7fc6e82e14d": "С прошлого визита",
-  "8ce90c415ffb4140": "Для истории BB нужны дополнительные разрешения",
   "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "8d017bb1459e51dc": "A turn is running but has recorded nothing for a long time.",
   "8d29af5e985a7ed9": "Fix dictated phrases",
@@ -26836,7 +26832,6 @@
   "bb694f3577f82366": "Interrupted",
   "bb9c368dd15e5118": "Send here",
   "bba1e3a22505b87f": "Starting…",
-  "bbb7bdf2f21f2683": "Подходящее рабочее пространство BB не найдено",
   "bbc26f7fc7991081": "Magic Composer detail level",
   "bbcaa620cee86923": [
     [
@@ -26892,7 +26887,6 @@
   "c0d01f50349abdb5": "Previous direct send",
   "c10a593755b0b6e7": "On dependent tasks",
   "94ddc34aa0ed62e5": "Все назначения разрешены. Снимите отметку, чтобы заблокировать одно.",
-  "c130a0b11424da5d": "База данных BB не найдена",
   "c13c18a4cd5ccbc6": "Held in draft",
   "c14d209714891932": "Открыть граф тредов",
   "c16e34ce864737c3": "Обновить граф",
@@ -27000,7 +26994,6 @@
   "cebe418937a589c9": ["Развернуть план агента, выполнено ", ["done"], " из ", ["total"]],
   "cf0435234df789b5": "Needs the Read WhatsApp and Manage providers permissions on this environment.",
   "cf336140fd4e1000": "Abandon",
-  "cf5f750703dc17df": "Для подсчёта токенов нужна запись об использовании.",
   "cf7ab2748a114ad3": [
     "This removes the shared T3 Code sign-in for ",
     {
@@ -27264,7 +27257,6 @@
   "f6e71f2437c706bd": "Done",
   "f769c2eece4c5389": "Поговорить с ChatGPT Live",
   "48479c7a28b0d3b2": "Проверить как используется",
-  "f7c8a2647e9da3e4": "Связанная история BB",
   "f7ec630e4093b7ab": "Показана исходная формулировка. Нажмите, чтобы переключить на краткую суть.",
   "f80557b7a03acd84": "Model rotation",
   "f81837d92703b1cc": "Next pass",

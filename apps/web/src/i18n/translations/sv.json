@@ -24258,7 +24258,6 @@
   "33432e15bc534886": "Resonemangstoken",
   "334518564ac8e591": "Opens on",
   "339e0ab1059fbe48": ["took ", ["ms"], " ms"],
-  "33a85cbe75908740": "Flera matchande BB-arbetsytor",
   "33daa2933547ad7a": "De senaste synliga meddelandena ingår. Under samtalet läser röstassistenten vad agenten gör just nu, söker i tråden och säger till när en körning är klar eller väntar på dig.",
   "33db9717f03232b4": "Olästa",
   "33f26ea7b031bbfb": "ingen",
@@ -24318,7 +24317,6 @@
   "3d7e01fcec917d57": "Resonemangstoken",
   "3d9ec39ef0cb624e": "Delad från",
   "3da5b37c0ca3a403": "Sortera efter",
-  "3e57bbf24e217a22": "BB-trådar",
   "3e8066a9f64752ff": "An MCP server with this name already exists.",
   "3edad2fe9b8fdb3d": "Interaction mode",
   "3f1b3e4ccabefb32": ["Fungerar · ", ["model"], " · ", ["ms"], " ms"],
@@ -24578,7 +24576,6 @@
   "68e56a0623cc6664": "Skapa en färdighet",
   "68e74a911479947e": ["Agenten väntar: ", ["request"]],
   "68f616beb44f7d1b": "Alla källor",
-  "6955953d41859cfe": "BB-historiken är inte tillgänglig",
   "698be6b550911b65": "Could not load hook runs",
   "69d4fe857d5bc0e1": "Undo action",
   "33115cba78083fb0": "När Magic Composer inte kan avgöra var prompten hör hemma. Standard stoppar och frågar i stället för att tyst fortsätta.",
@@ -24810,7 +24807,6 @@
   ],
   "8c97255d28c6fbe1": "Enter a server name.",
   "8c97d7fc6e82e14d": "Sedan ditt senaste besök",
-  "8ce90c415ffb4140": "BB-historiken kräver ytterligare behörigheter",
   "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "8d017bb1459e51dc": "A turn is running but has recorded nothing for a long time.",
   "8d29af5e985a7ed9": "Fix dictated phrases",
@@ -25101,7 +25097,6 @@
   "bb694f3577f82366": "Interrupted",
   "bb9c368dd15e5118": "Send here",
   "bba1e3a22505b87f": "Starting…",
-  "bbb7bdf2f21f2683": "Ingen matchande BB-arbetsyta",
   "bbc26f7fc7991081": "Magic Composer detail level",
   "bbcaa620cee86923": [
     [
@@ -25155,7 +25150,6 @@
   "c0d01f50349abdb5": "Previous direct send",
   "c10a593755b0b6e7": "On dependent tasks",
   "94ddc34aa0ed62e5": "Alla mål är tillåtna. Avmarkera ett för att blockera det.",
-  "c130a0b11424da5d": "BB-databasen hittades inte",
   "c13c18a4cd5ccbc6": "Held in draft",
   "c14d209714891932": "Öppna trådgraf",
   "c16e34ce864737c3": "Uppdatera graf",
@@ -25263,7 +25257,6 @@
   "cebe418937a589c9": ["Expandera agentplan, ", ["done"], " av ", ["total"], " klara"],
   "cf0435234df789b5": "Needs the Read WhatsApp and Manage providers permissions on this environment.",
   "cf336140fd4e1000": "Abandon",
-  "cf5f750703dc17df": "Tokenantal kräver en användningspost.",
   "cf7ab2748a114ad3": [
     "This removes the shared T3 Code sign-in for ",
     {
@@ -25521,7 +25514,6 @@
   "f6e71f2437c706bd": "Done",
   "f769c2eece4c5389": "Prata med ChatGPT Live",
   "48479c7a28b0d3b2": "Testa som använd",
-  "f7c8a2647e9da3e4": "Matchad BB-historik",
   "f7ec630e4093b7ab": "Visar ursprunglig formulering. Klicka för att växla till kortfattad avsikt.",
   "f80557b7a03acd84": "Model rotation",
   "f81837d92703b1cc": "Next pass",

@@ -50,8 +50,8 @@
     <string name="webapps_remove_local">הקבצים המקומיים השמורים של %1$s יימחקו ורישום אפליקציית הרשת יבוטל.</string>
     <string name="webapps_remove_remote">הרישום של %1$s יוסר מאפליקציות הרשת.</string>
     <string name="webapps_cancel">ביטול</string>
-    <string name="webapps_local_title_hint">כותרת (למשל Launcher)</string>
-    <string name="webapps_local_page_hint">דף (למשל local:launcher/)</string>
+    <string name="webapps_local_title_hint">כותרת (למשל האפליקציה שלי)</string>
+    <string name="webapps_local_page_hint">דף (למשל local:my-app/)</string>
     <string name="webapps_fullscreen">מסך מלא (הסתרת סרגלי המערכת)</string>
     <string name="webapps_add_local">הוספת אפליקציית רשת מקומית</string>
     <string name="webapps_save">שמירה</string>

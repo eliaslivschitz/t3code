@@ -66,7 +66,7 @@ object AndroidBridge {
     ) : Request
     data class Preview(
         override val id: Any?, val action: String, val url: String?, val title: String?,
-        val split: Boolean?, val awake: Boolean?, val fullScreen: Boolean?, val hard: Boolean,
+        val awake: Boolean?, val fullScreen: Boolean?, val hard: Boolean,
         val themeColor: String?,
     ) : Request
 
@@ -281,7 +281,6 @@ object AndroidBridge {
                     action = action,
                     url = resolvedUrl,
                     title = params.text("title"),
-                    split = false,
                     awake = awake,
                     fullScreen = fullScreen,
                     hard = params.optBoolean("hard", true),

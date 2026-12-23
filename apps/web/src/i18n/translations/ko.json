@@ -23201,7 +23201,6 @@
   "33432e15bc534886": "사고 토큰",
   "334518564ac8e591": "Opens on",
   "339e0ab1059fbe48": ["took ", ["ms"], " ms"],
-  "33a85cbe75908740": "여러 BB 작업 공간이 일치함",
   "33daa2933547ad7a": "최근에 표시된 메시지가 포함됩니다. 통화 중 음성 어시스턴트는 에이전트가 지금 하는 일을 읽고, 스레드를 검색하며, 실행이 끝나거나 사용자를 기다릴 때 알려 줍니다.",
   "33db9717f03232b4": "읽지 않음",
   "33f26ea7b031bbfb": "없음",
@@ -23261,7 +23260,6 @@
   "3d7e01fcec917d57": "추론 토큰",
   "3d9ec39ef0cb624e": "분할 원본",
   "3da5b37c0ca3a403": "정렬 기준",
-  "3e57bbf24e217a22": "BB 스레드",
   "3e8066a9f64752ff": "An MCP server with this name already exists.",
   "3edad2fe9b8fdb3d": "Interaction mode",
   "3f1b3e4ccabefb32": ["정상 작동 · ", ["model"], " · ", ["ms"], " ms"],
@@ -23519,7 +23517,6 @@
   "68e56a0623cc6664": "스킬 만들기",
   "68e74a911479947e": ["에이전트 대기 중: ", ["request"]],
   "68f616beb44f7d1b": "모든 출처",
-  "6955953d41859cfe": "BB 기록을 사용할 수 없음",
   "698be6b550911b65": "Could not load hook runs",
   "69d4fe857d5bc0e1": "Undo action",
   "33115cba78083fb0": "Magic Composer가 프롬프트를 보낼 곳을 결정하지 못할 때. 기본값은 조용히 계속하지 않고 멈춰서 확인합니다.",
@@ -23750,7 +23747,6 @@
   ],
   "8c97255d28c6fbe1": "Enter a server name.",
   "8c97d7fc6e82e14d": "마지막 방문 이후",
-  "8ce90c415ffb4140": "BB 기록을 보려면 추가 권한이 필요합니다",
   "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "8d017bb1459e51dc": "A turn is running but has recorded nothing for a long time.",
   "8d29af5e985a7ed9": "Fix dictated phrases",
@@ -24040,7 +24036,6 @@
   "bb694f3577f82366": "Interrupted",
   "bb9c368dd15e5118": "Send here",
   "bba1e3a22505b87f": "Starting…",
-  "bbb7bdf2f21f2683": "일치하는 BB 작업 공간 없음",
   "bbc26f7fc7991081": "Magic Composer detail level",
   "bbcaa620cee86923": [
     [
@@ -24093,7 +24088,6 @@
   "c0d01f50349abdb5": "Previous direct send",
   "c10a593755b0b6e7": "On dependent tasks",
   "94ddc34aa0ed62e5": "모든 대상이 허용되어 있습니다. 차단하려면 하나를 선택 해제하세요.",
-  "c130a0b11424da5d": "BB 데이터베이스를 찾을 수 없음",
   "c13c18a4cd5ccbc6": "Held in draft",
   "c14d209714891932": "스레드 그래프 열기",
   "c16e34ce864737c3": "그래프 새로고침",
@@ -24201,7 +24195,6 @@
   "cebe418937a589c9": ["에이전트 계획 펼치기, ", ["total"], "개 중 ", ["done"], "개 완료"],
   "cf0435234df789b5": "Needs the Read WhatsApp and Manage providers permissions on this environment.",
   "cf336140fd4e1000": "Abandon",
-  "cf5f750703dc17df": "토큰 수를 표시하려면 사용 기록이 필요합니다.",
   "cf7ab2748a114ad3": [
     "This removes the shared T3 Code sign-in for ",
     {
@@ -24452,7 +24445,6 @@
   "f6e71f2437c706bd": "Done",
   "f769c2eece4c5389": "ChatGPT Live와 대화하기",
   "48479c7a28b0d3b2": "사용된 대로 테스트",
-  "f7c8a2647e9da3e4": "연결된 BB 기록",
   "f7ec630e4093b7ab": "원래 요청 문구를 표시 중입니다. 클릭하여 간결한 의도로 전환하세요.",
   "f80557b7a03acd84": "Model rotation",
   "f81837d92703b1cc": "Next pass",

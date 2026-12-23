@@ -86,7 +86,7 @@ class LocalPageActivity : FragmentActivity() {
     }
 
     private fun loadFromIntent(intent: Intent) {
-        val url = intent.getStringExtra(EXTRA_URL) ?: "${EntryPages.ORIGIN}/launcher/"
+        val url = intent.getStringExtra(EXTRA_URL) ?: return finish()
         val nextTrust = BbWebViewHost.profileForUrl(url, BbBridgeCoordinator.getActiveServerUrl(this))
         if (nextTrust != currentTrust) {
             currentTrust = nextTrust
@@ -98,10 +98,6 @@ class LocalPageActivity : FragmentActivity() {
         if (web.url != url) {
             clearHistoryOnLoad = true
             web.loadUrl(url)
-        } else {
-            BbWebViewHost.trustedOrigin(currentTrust)?.let { origin ->
-                BbWebViewHost.dispatchEvent(web, "bbhost:home", "{}", origin)
-            }
         }
     }
 
