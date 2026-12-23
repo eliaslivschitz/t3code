@@ -372,7 +372,7 @@ export function apiKeyForm(
         ? resolve(
             msg`${{ service: API_KEY_SERVICE_NAMES[ownRow] }} has its own row. Add its key there, or choose another name.`,
           )
-        : target === null && typedName !== ""
+        : target === null && (typedName !== "" || key !== "")
           ? resolve(msg("Start the name with a letter or number, up to 40 characters."))
           : key !== "" && !isApiKey(key)
             ? resolve(msg("Paste only the key."))

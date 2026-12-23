@@ -103,7 +103,9 @@ async function editKey(machines: ReadonlyArray<ApiKeyMachine>, target: ApiKeyTar
   const name = target === null ? (typed[0] ?? "") : "";
   const form = apiKeyForm(machines, { target, name, key }, mNow);
   if (form.target === null || !form.canSave) {
-    if (form.problem !== null) alert(form.title, form.problem);
+    // With a name and a key, only a secret provider or a lock on every machine is in the way.
+    const reason = form.problem ?? (key.trim() === "" ? null : form.save.notes.join("\n"));
+    if (reason !== null) alert(form.title, reason);
     return;
   }
   if (target === null && form.remove.machines.length > 0) {
@@ -190,7 +192,7 @@ export function ApiKeysScreen() {
           <>
             <GroupedSection
               title={m(msg("Keys T3 Code uses"))}
-              footer={m(msg("Every T3 Code feature that needs a service uses its key from here."))}
+              footer={m(msg("The features named under each service use its key."))}
             >
               {API_KEY_SERVICES.map((service) => row({ service }, apiKeyServiceUses(service, m)))}
             </GroupedSection>

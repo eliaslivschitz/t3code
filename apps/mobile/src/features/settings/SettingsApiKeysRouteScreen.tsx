@@ -82,7 +82,7 @@ export function SettingsApiKeysRouteScreen() {
           <>
             <SettingsSection
               title={gt`Keys T3 Code uses`}
-              footer={gt`Every T3 Code feature that needs a service uses its key from here.`}
+              footer={gt`The features named under each service use its key.`}
             >
               {API_KEY_SERVICES.map((service) => row({ service }, apiKeyServiceUses(service, m)))}
             </SettingsSection>

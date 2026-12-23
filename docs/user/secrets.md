@@ -6,7 +6,7 @@ Keep credentials in 1Password instead of storing raw values in T3 Code, and let 
 
 ## Save API keys once
 
-**Settings → API keys** holds the keys T3 Code itself uses: Gemini, OpenAI, xAI, OpenRouter, ElevenLabs and Jev. Every feature that needs a service uses its key from here, so you never look for the right page to add one. Each row says what uses the key and whether the service accepts it.
+**Settings → API keys** holds the keys T3 Code itself uses: Gemini, OpenAI, xAI, OpenRouter, ElevenLabs and Jev. Each row says which features use the key and whether the service accepts it, so you never look for the right page to add one. Provider accounts and custom text generators keep their own keys.
 
 - Under **Other keys**, save a key for an experiment under any name. No feature uses it; you pick it when an agent asks for a secret.
 - Saving changes every environment the page covers. To give one machine a different key, choose only that machine in the picker first.

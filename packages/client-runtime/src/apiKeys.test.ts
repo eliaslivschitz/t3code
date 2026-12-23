@@ -106,11 +106,12 @@ describe("apiKeyRecipients", () => {
 describe("apiKeyForm", () => {
   it("adds a named key only where a feature or a saved key doesn't already have that name", () => {
     const machines = [machine("Laptop", { otherApiKeys: { Suno: "••••••" } })];
-    const form = (name: string) => apiKeyForm(machines, { target: null, name, key: "sk-1" });
+    const form = (name: string, key = "sk-1") => apiKeyForm(machines, { target: null, name, key });
     expect(form(" suno ")).toMatchObject({ target: { name: "Suno" }, canSave: true });
     expect(form("openai")).toMatchObject({ target: null, canSave: false });
     expect(form("Runway")).toMatchObject({ target: { name: "Runway" }, problem: null });
-    expect(form("")).toMatchObject({ canSave: false, problem: null });
+    expect(form("")).toMatchObject({ canSave: false, problem: expect.any(String) });
+    expect(form("", "")).toMatchObject({ canSave: false, problem: null });
   });
 });
 
@@ -123,7 +124,7 @@ describe("apiKeySummary", () => {
     expect(apiKeySummary([ready, checking, offline], GEMINI)).toBe(
       "\u2068Laptop\u2069: Ready\n\u2068Server\u2069: Checking…\n\u2068Desk\u2069: Offline",
     );
-    // A server that predates a service doesn't report on it.
+    // A server leaves out a service it doesn't know, or whose answer didn't settle it.
     expect(apiKeySummary([{ ...ready, check: {} }], GEMINI)).toBe("Couldn't check");
   });
 

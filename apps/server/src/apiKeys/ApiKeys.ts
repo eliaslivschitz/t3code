@@ -51,15 +51,23 @@ const CHECK_REQUESTS: Readonly<
     ),
 };
 
-function stateFromAnswer(service: ApiKeyService, status: number, body: string): ApiKeyState {
+/** Undefined for a refusal that says nothing about the key, such as an unsupported region. */
+function stateFromAnswer(
+  service: ApiKeyService,
+  status: number,
+  body: string,
+): ApiKeyState | undefined {
   if (status >= 200 && status < 300) return "ready";
   if (status === 402 || status === 429) return "rate-limit";
   // OpenAI and ElevenLabs keys can be limited to the calls a feature makes, which excludes this one.
   if (/missing[ _](?:scope|permission)/i.test(body)) return "ready";
-  if (status === 401 || status === 403) return "rejected-key";
-  // Jev is refusing the empty body, while Gemini and xAI answer a wrong key this way.
-  if (status >= 400 && status < 500) return service === "jev" ? "ready" : "rejected-key";
-  return "not-answering";
+  // Gemini and xAI answer a wrong key with 400, and only the text tells it from other refusals.
+  if (status === 401 || ((status === 400 || status === 403) && /api[ _]key/i.test(body))) {
+    return "rejected-key";
+  }
+  // Jev is refusing the empty body, after it accepted the key.
+  if (service === "jev" && (status === 400 || status === 422)) return "ready";
+  return status >= 500 ? "not-answering" : undefined;
 }
 
 const isSendable = Schema.is(CloudSpeechApiKey);
@@ -95,7 +103,7 @@ const make = Effect.gen(function* () {
       Effect.tapError((error) =>
         Effect.logWarning("Could not check an API key", { service, errorTag: error._tag }),
       ),
-      Effect.orElseSucceed((): ApiKeyState => "not-answering"),
+      Effect.orElseSucceed(() => "not-answering" as const),
     );
   });
 
@@ -105,11 +113,11 @@ const make = Effect.gen(function* () {
       ApiKeyService.literals,
       (service) =>
         stateOf(service, savedApiKey(current, { service })).pipe(
-          Effect.map((state) => [service, state] as const),
+          Effect.map((state) => (state === undefined ? [] : [[service, state] as const])),
         ),
       { concurrency: "unbounded" },
     );
-    return Object.fromEntries(states);
+    return Object.fromEntries(states.flat());
   });
 
   return ApiKeys.of({ check });

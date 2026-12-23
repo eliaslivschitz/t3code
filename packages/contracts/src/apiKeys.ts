@@ -43,7 +43,10 @@ export const ApiKeyState = Schema.Literals([
 ]);
 export type ApiKeyState = typeof ApiKeyState.Type;
 
-/** By service. Keyed by plain strings so a service one side does not know is ignored. */
+/**
+ * By service, without those whose answer said nothing about the key. Keyed by plain strings so a
+ * service one side does not know is ignored.
+ */
 export const ApiKeyStates = Schema.Record(Schema.String, ApiKeyState);
 export type ApiKeyStates = typeof ApiKeyStates.Type;
 

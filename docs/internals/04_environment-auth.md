@@ -39,11 +39,12 @@ The optional personal release worker acts under explicit host configuration. Eac
   the method's scope. Clients hide the secret provider picker from sessions without it. Answering a
   secret request with a key from Settings → API keys needs it too, because the answer hands a key
   the session cannot read to an agent.
-- **One key per service per environment.** Every feature that calls a hosted service on the user's
+- **One key per service per environment.** A new feature that calls a hosted service on the user's
   account reads that service's key with `savedApiKey` from
   [`apiKeys.ts`](../../packages/contracts/src/apiKeys.ts). A feature with a key setting of its own
-  would leave the user with several places to save, replace and check the same key. These keys pay
-  for T3 Code itself, so agents get one only when the user picks it in a secret request.
+  would leave the user with several places to save, replace and check the same key. A text generator
+  keeps its own key, because the user names the endpoint it belongs to. These keys pay for T3 Code
+  itself, so agents get one only when the user picks it in a secret request.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update. A scheduled

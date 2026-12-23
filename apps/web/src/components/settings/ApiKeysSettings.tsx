@@ -72,7 +72,7 @@ export function ApiKeysSettings() {
     <>
       <SettingsSection
         {...setting("api-keys-services")}
-        description={gt`Every T3 Code feature that needs a service uses its key from here.`}
+        description={gt`The features named under each service use its key.`}
         headerAction={
           <Button size="xs" variant="ghost" onClick={recheck}>
             {gt`Check again`}

@@ -116,6 +116,20 @@ it.effect("tells a wrong key from a limited one, an empty balance and a service 
   }),
 );
 
+it.effect("doesn't call a key wrong when the service refuses for another reason", () =>
+  Effect.gen(function* () {
+    const { states } = yield* check(KEYS, {
+      gemini: [400, '{"error":{"message":"User location is not supported for the API use."}}'],
+      openai: [403, '{"error":{"code":"unsupported_country_region_territory"}}'],
+      xai: [403, '{"error":"The API key is blocked"}'],
+      openrouter: [404, ""],
+      elevenlabs: [200, "[]"],
+      jev: [404, ""],
+    });
+    assert.deepEqual(states, { xai: "rejected-key", elevenlabs: "ready" });
+  }),
+);
+
 it.effect("sends nothing for a key that is missing, unreadable or not a key", () =>
   Effect.gen(function* () {
     const { states, sent } = yield* check(
