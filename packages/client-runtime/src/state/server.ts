@@ -25,6 +25,7 @@ import {
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
+  type UsageAttributionInput,
   type UsageSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
@@ -1515,7 +1516,31 @@ export function createServerEnvironmentAtoms<R, E>(
       ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere")),
   );
 
+  const usageAttribution = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:usage-attribution",
+    tag: WS_METHODS.serverGetUsageAttribution,
+    staleTimeMs: 60_000,
+  });
+  // One breakdown over every chosen machine, since they spend the same subscriptions.
+  const usageAttributionEverywhere = Atom.family(
+    ({
+      environmentIds,
+      input,
+    }: {
+      readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly input: UsageAttributionInput;
+    }) =>
+      Atom.make((get) =>
+        environmentIds.map((environmentId) => ({
+          environmentId,
+          result: get(usageAttribution({ environmentId, input })),
+        })),
+      ).pipe(Atom.withLabel("environment-data:server:usage-attribution-everywhere")),
+  );
+
   return {
+    usageAttribution,
+    usageAttributionEverywhere,
     configValueAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
