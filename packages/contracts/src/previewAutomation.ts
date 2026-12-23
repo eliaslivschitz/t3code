@@ -97,6 +97,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   control: Schema.optional(
     Schema.Struct({
       owner: PreviewAutomationTabOwner,
+      /** Also true for a tab an earlier turn opened. Acting in that one takes its tabId. */
       ownedByCaller: Schema.Boolean,
       generation: Schema.Number,
     }),
@@ -842,7 +843,7 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
     if (this.reason === "humanControl")
       return "A human controls this browser tab. Wait until they release control.";
     if (this.reason === "tabRequired")
-      return "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
+      return "Several browser tabs belong to this session, or this one is from an earlier turn. Pass a tabId from preview_open or from the tabs listed by preview_status.";
     if (this.reason === "dialogPending")
       return "A browser dialog is pending. Read preview_status and resolve it with preview_dialog.";
     if (this.reason === "tabLimit")

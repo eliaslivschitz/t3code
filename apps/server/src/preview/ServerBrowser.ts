@@ -2549,10 +2549,7 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
-  const tabStatuses = (
-    threadId: string,
-    agentSessionId: string | undefined,
-  ): NonNullable<PreviewAutomationStatus["tabs"]> =>
+  const tabStatuses = (threadId: string): NonNullable<PreviewAutomationStatus["tabs"]> =>
     [...tabs.values()]
       .filter((candidate) => candidate.threadId === threadId)
       .map((candidate) => ({
@@ -2560,15 +2557,12 @@ const make = Effect.gen(function* () {
         url: statusUrlOf(candidate),
         ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
         owner: tabOwner(candidate),
-        ownedByCaller: candidate.control.agentId === agentSessionId,
+        ownedByCaller: candidate.control.agentId !== null,
         visible: isVisible(candidate),
         ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
       }));
 
-  const statusWithTitle = async (
-    tab: ServerTab | undefined,
-    agentSessionId?: string,
-  ): Promise<PreviewAutomationStatus> => {
+  const statusWithTitle = async (tab: ServerTab | undefined): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
         available: true,
@@ -2607,7 +2601,7 @@ const make = Effect.gen(function* () {
       ...(loadError ? { loadError } : {}),
       control: {
         owner: tabOwner(tab),
-        ownedByCaller: tab.control.agentId === agentSessionId,
+        ownedByCaller: tab.control.agentId !== null,
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab),
@@ -2617,13 +2611,13 @@ const make = Effect.gen(function* () {
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [
-        ...tabStatuses(tab.threadId, agentSessionId),
+        ...tabStatuses(tab.threadId),
         ...linkedChrome.tabs(tab.threadId).map((linked) => ({
           tabId: linked.tabId,
           url: linked.navStatus._tag === "Idle" ? null : linked.navStatus.url,
           ...(linked.openerTabId === undefined ? {} : { openerTabId: linked.openerTabId }),
           owner: linked.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
-          ownedByCaller: linked.automationOwner === agentSessionId,
+          ownedByCaller: linked.automationOwner !== undefined,
           profileId: linked.profileId,
         })),
       ],
@@ -3091,14 +3085,15 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
+    // The user may still need what an earlier turn left open, so acting in it takes its tabId.
     if (
+      !request.tabIdExplicit &&
       !PreviewAutomationBroker.READ_OPERATIONS.has(request.operation) &&
       !tab.control.agentMayAct(request.agentSessionId)
     )
       throw new BrowserControlInterrupted({
-        message:
-          "This tab belongs to another agent session. You can read it, but open your own tab to act.",
-        reason: "agentMismatch",
+        message: "This tab is from an earlier turn. Pass its tabId to act in it.",
+        reason: "tabRequired",
       });
     return tab;
   };
@@ -3140,7 +3135,15 @@ const make = Effect.gen(function* () {
     const input = request.input as OpenInput;
     const reuses = input.reuseExistingTab !== false;
     if (request.tabIdExplicit && reuses) return namesLinkedTab;
-    if (input.profileId === undefined) return namesLinkedTab && reuses && !opensLoopback(input);
+    // As on this server, only the agent's own tab is reused without being named.
+    if (input.profileId === undefined)
+      return (
+        reuses &&
+        !opensLoopback(input) &&
+        linked.some(
+          (tab) => tab.tabId === request.tabId && tab.automationOwner === request.agentSessionId,
+        )
+      );
     if (SharedChrome.namesMyChrome(input.profileId))
       await runPromise(linkedChrome.locate({ wait: true }));
     return resolveOpenProfile(input.profileId) === MY_CHROME_BROWSER_PROFILE.id;
@@ -3168,7 +3171,7 @@ const make = Effect.gen(function* () {
     const status = result as PreviewAutomationStatus;
     return {
       ...status,
-      tabs: [...tabStatuses(request.threadId, request.agentSessionId), ...(status.tabs ?? [])],
+      tabs: [...tabStatuses(request.threadId), ...(status.tabs ?? [])],
       defaultProfileId: undefined,
       ...profileStatus(),
     };
@@ -3210,7 +3213,6 @@ const make = Effect.gen(function* () {
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
             : tabs.get(tabKey(request.threadId, request.tabId)),
-          request.agentSessionId,
         );
       case "open": {
         if (!request.agentSessionId)
@@ -3284,7 +3286,7 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         return tab.control.agent(
-          request.agentSessionId,
+          tab.control.agentId ?? request.agentSessionId,
           async () => {
             // A new tab's first page may already be asking for sign-in; report it.
             if (tab.dialog && (existing || tab.dialog.type !== "auth"))
@@ -3340,7 +3342,7 @@ const make = Effect.gen(function* () {
                 ).then(constVoid);
             }
             await shown;
-            return statusWithTitle(tab, request.agentSessionId);
+            return statusWithTitle(tab);
           },
           deadlineMs,
         );
@@ -3349,14 +3351,15 @@ const make = Effect.gen(function* () {
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
-            candidate.control.agentMayAct(request.agentSessionId ?? "") &&
+            (!request.tabIdExplicit || candidate.tabId === request.tabId) &&
             (candidate.recording || candidate.recordingStart),
         );
-        const targetTabId =
-          request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
-        const tab =
-          recordings.find((candidate) => candidate.tabId === targetTabId) ??
-          (!request.tabIdExplicit && recordings.length === 1 ? recordings[0] : undefined);
+        if (recordings.length > 1)
+          throw new BrowserControlInterrupted({
+            message: "Several tabs are being recorded. Pass the tabId of one.",
+            reason: "tabRequired",
+          });
+        const tab = recordings[0];
         if (!tab) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationRecordingNotActiveError",
@@ -3365,7 +3368,7 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        return tab.control.agent(tab.control.agentId ?? "", () => stopRecording(tab));
       }
     }
     const tab = await requireTab(request);
@@ -3400,9 +3403,10 @@ const make = Effect.gen(function* () {
         });
       const { accept, promptText, authChallengeId } = response;
       await resolveDialog(tab, { accept, promptText, authChallengeId });
-      return statusWithTitle(tab, request.agentSessionId);
+      return statusWithTitle(tab);
     }
-    const agentSessionId = request.agentSessionId!;
+    // A tab stays with the session that opened it. A later turn acts there in its name.
+    const agentSessionId = tab.control.agentId ?? request.agentSessionId!;
     tab.usedAt = Date.now();
     await setDrawing(tab, true);
 
@@ -3465,7 +3469,7 @@ const make = Effect.gen(function* () {
             deadlineMs - request.timeoutMs,
           ),
         );
-        return statusWithTitle(tab, request.agentSessionId);
+        return statusWithTitle(tab);
       }
       case "resize": {
         const setting = resolvePreviewViewport(input as PreviewAutomationResizeInput);

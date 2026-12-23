@@ -1014,7 +1014,7 @@ it.effect("saves a large recording as a binary download and removes its staged f
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("saves the last page state when stopping a recording", () =>
+it.effect("saves the last page state when a later turn stops a recording", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
@@ -1027,55 +1027,80 @@ it.effect("saves the last page state when stopping a recording", () =>
         if (method !== "Page.captureScreenshot") return send(method, input);
         return Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
       });
-      const artifact = yield* broker.invoke<{ path: string }>({
-        scope,
-        tabId,
+      const nextTurn = asSession("agent-a-next-turn");
+      const stop = broker.invoke<{ path: string }>({
+        scope: nextTurn,
         operation: "recordingStop",
         input: {},
       });
-      expect(yield* fs.readFileString(artifact.path)).toBe("final frame");
+      yield* broker.invoke({ scope: nextTurn, operation: "open", input: { show: false } });
+      yield* broker.invoke({ scope: nextTurn, operation: "recordingStart", input: {} });
+      expect(yield* stop.pipe(Effect.flip)).toMatchObject({ reason: "tabRequired" });
+      yield* broker.invoke({ scope: nextTurn, operation: "close", input: {} });
+      expect(yield* fs.readFileString((yield* stop).path)).toBe("final frame");
     }),
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
+it.effect("a later turn goes on in an earlier turn's tab only when it names it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const earlierPage = contexts[0]!.page;
+      const nextTurn = asSession("agent-a-next-turn");
+      const url = "http://localhost:5173/next-turn";
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope: nextTurn,
+        operation: "status",
+        input: {},
+      });
+      const navigate = { scope: nextTurn, operation: "navigate", input: { url } } as const;
+      const refused = broker.invoke<void>(navigate).pipe(Effect.flip);
+      expect(yield* status).toMatchObject({
+        tabId,
+        control: { owner: "agent", ownedByCaller: true },
+      });
+      expect(yield* refused).toMatchObject({ reason: "tabRequired" });
+      yield* broker.invoke({ ...navigate, tabId });
+      expect(earlierPage.goto).toHaveBeenCalledWith(url, expect.anything());
+      yield* broker.invoke({ scope: nextTurn, tabId, operation: "snapshot", input: {} });
+      expect(yield* refused, "naming it once is not enough").toMatchObject({
+        reason: "tabRequired",
+      });
+
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: nextTurn,
+        operation: "open",
+        input: { url, show: false },
+      });
+      expect(opened.tabId).not.toBe(tabId);
+      yield* broker.invoke({ ...navigate, input: { url: `${url}/own` } });
+      expect(contexts[1]!.page.goto).toHaveBeenCalledWith(`${url}/own`, expect.anything());
+      expect(earlierPage.goto).toHaveBeenCalledOnce();
+
+      yield* broker.invoke({ scope: nextTurn, tabId, operation: "close", input: {} });
+      expect((yield* status).tabs?.map((tab) => tab.tabId)).toEqual([opened.tabId]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("enforces thread ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const foreign = yield* broker
         .invoke<void>({
-          scope: asSession("agent-b"),
+          scope: { ...scope, thread: { ...testThread, threadId: ThreadId.make("other-thread") } },
           tabId,
           operation: "navigate",
           input: { url: "http://localhost:5173/foreign" },
         })
         .pipe(Effect.flip);
-      expect(foreign).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
+      expect(foreign).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
       expect(contexts[0]!.page.goto).not.toHaveBeenCalledWith(
         "http://localhost:5173/foreign",
         expect.anything(),
       );
-      yield* broker.invoke<PreviewAutomationSnapshot>({
-        scope: asSession("agent-b"),
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-      const foreignEvaluate = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "evaluate",
-          input: { expression: "read()" },
-        })
-        .pipe(Effect.flip);
-      expect(foreignEvaluate).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
       yield* broker.invoke({
         scope,
         operation: "open",
@@ -3254,6 +3279,8 @@ it.live("picking an element describes it to the viewer without pressing it", () 
       const events = evaluate(`document.body.dataset.events ?? ""`);
       yield* viewer.input({ type: "pick", active: true });
       yield* click(140, 75);
+      // At once, as only a second press within half a second counts as part of a double-click.
+      yield* click(140, 75);
       const [picked] = (yield* output("picked")) as unknown as ReadonlyArray<{
         readonly annotation: PreviewAnnotationPayload;
       }>;
@@ -3262,9 +3289,7 @@ it.live("picking an element describes it to the viewer without pressing it", () 
       expect(yield* Effect.promise(() => page.locator(element.selector!).textContent())).toBe(
         "Delete",
       );
-      expect(yield* events, "the page never saw the press").toBe("");
-      yield* click(140, 75);
-      expect(yield* events, "nor a double-click's second press").toBe("");
+      expect(yield* events, "the page saw neither press").toBe("");
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3745,7 +3770,7 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
       expect(status.tabs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ tabId, owner: "agent", ownedByCaller: true }),
-          expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: false }),
+          expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: true }),
         ]),
       );
     }),
@@ -4487,17 +4512,19 @@ it.effect(
               message: "Desk did not answer.",
             });
           }
-          linkedTabs.push({
-            threadId,
-            tabId: "linked",
-            navStatus: { _tag: "Idle" },
-            canGoBack: false,
-            canGoForward: false,
-            profileId: MY_CHROME_BROWSER_PROFILE.id,
-            runtime: "server",
-            automationOwner: agentSessionId!,
-            updatedAt: "2026-12-23T00:00:00.000Z",
-          });
+          if (operation === "open") {
+            linkedTabs.push({
+              threadId,
+              tabId: "linked",
+              navStatus: { _tag: "Idle" },
+              canGoBack: false,
+              canGoForward: false,
+              profileId: MY_CHROME_BROWSER_PROFILE.id,
+              runtime: "server",
+              automationOwner: agentSessionId!,
+              updatedAt: "2026-12-23T00:00:00.000Z",
+            });
+          }
           return { tabId: "linked", tabs: [{ tabId: "linked" }] };
         }),
     });
@@ -4522,12 +4549,31 @@ it.effect(
         expect(contextRequests).toHaveLength(1);
         expect(asked).toEqual(["open"]);
 
+        // Nor does a public page of a later turn, which has only looked at that tab.
+        const nextTurn = asSession("agent-a-next-turn");
+        yield* broker.invoke({
+          scope: nextTurn,
+          tabId: PreviewTabId.make("linked"),
+          operation: "status",
+          input: {},
+        });
+        const publicPage = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: nextTurn,
+          operation: "open",
+          input: { url: "https://example.com", show: false },
+        });
+        expect(publicPage.tabs).toContainEqual(
+          expect.objectContaining({ tabId: "linked", owner: "agent", ownedByCaller: true }),
+        );
+        expect(contextRequests).toHaveLength(2);
+        expect(asked).toEqual(["open", "status"]);
+
         answers = false;
         const failed = yield* open({ profileId: "my-chrome", reuseExistingTab: false }).pipe(
           Effect.flip,
         );
         expect(JSON.stringify(failed)).toContain("Desk did not answer.");
-        expect(contextRequests).toHaveLength(1);
+        expect(contextRequests).toHaveLength(2);
       }),
     ).pipe(
       Effect.provide(
