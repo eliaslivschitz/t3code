@@ -43,9 +43,16 @@ module.exports = {
             filePath: "native/t3plus-android-control/consumer-rules.pro",
             reasons: ["plusBridge"],
           },
+          {
+            type: "file",
+            filePath: "../../packages/shared/assets/sound-studio.html",
+            reasons: ["plusBridge"],
+          },
         ]
       : []),
-    ...(["plus", "lite"].includes(process.env.APP_VARIANT ?? "") ? [{ type: "dir", filePath: "native/update-archive", reasons: ["signedUpdates"] }] : []),
+    ...(["plus", "lite"].includes(process.env.APP_VARIANT ?? "")
+      ? [{ type: "dir", filePath: "native/update-archive", reasons: ["signedUpdates"] }]
+      : []),
     ...(process.env.APP_VARIANT === "lite"
       ? [{ type: "dir", filePath: "native/lite-update", reasons: ["liteUpdateProvider"] }]
       : []),

@@ -7,7 +7,7 @@ import { NativeModules, Platform } from "react-native";
 
 import { nativeImageGen } from "../../features/image-gen/nativeImageGen";
 
-export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps";
+export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps" | "sound-studio";
 
 export interface AndroidControlStatusSummary {
   readonly app: string;

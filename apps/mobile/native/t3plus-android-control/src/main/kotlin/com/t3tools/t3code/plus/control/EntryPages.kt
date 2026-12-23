@@ -6,6 +6,7 @@ import java.net.URI
 object EntryPages {
     const val ORIGIN = "https://pages.t3plus.invalid"
     const val EXTERNAL_ORIGIN = "https://sdcard.t3plus.invalid"
+    const val SOUND_STUDIO = "sound-studio"
     val ENTRIES = listOf("home")
     private const val MAX_CHARS = 1024
     private val LOCAL_SEGMENT = Regex("[A-Za-z0-9._~-]+")
@@ -68,7 +69,7 @@ object EntryPages {
         val trimmed = path.trimStart('/')
         if (trimmed.isEmpty()) return null
         val segments = trimmed.split('/')
-        if (segments.first() != "launcher") return null
+        if (segments.first() != "launcher" && segments.first() != SOUND_STUDIO) return null
         val bad = segments.dropLast(1).any { !it.matches(LOCAL_SEGMENT) || it == "." || it == ".." } ||
             segments.last().let { it.isNotEmpty() && (!it.matches(LOCAL_SEGMENT) || it == "." || it == "..") }
         if (bad) return null

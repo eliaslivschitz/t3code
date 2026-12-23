@@ -1,0 +1,281 @@
+import type { Mic, MicHooks, MicOptions } from "./audio.ts";
+import type { Pinned } from "./assets.ts";
+import { MODELS } from "./models.ts";
+import type { Gap } from "./store.ts";
+import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool } from "./types.ts";
+
+/** The phone's own processors and microphone, when the page is open inside T3Code+. */
+export interface Native {
+  readonly devices: ReadonlySet<Device>;
+  readonly tools: ReadonlySet<Tool>;
+  /** Set by the engine: how much of a model file has arrived. */
+  onLoad?: (label: string, got: number, total: number) => void;
+  run(
+    key: string,
+    model: string,
+    device: Device,
+    feeds: Tensors,
+    options: RunOptions,
+  ): Promise<Tensors>;
+  tool(
+    key: string,
+    name: Tool,
+    device: Device,
+    x: Float32Array,
+    options: Readonly<Record<string, number | string>>,
+  ): Promise<Tensors>;
+  /** The node is gone; whatever its models remember can be dropped. */
+  close(key: string): void;
+  /** Frees every model that is not in the list. */
+  keep(models: readonly string[]): void;
+  /** Set by the engine: what a node's model really ran on, when it is not simply what was asked. */
+  onPlace?: (key: string, text: string, devices: readonly Device[]) => void;
+  /** Recordings that the phone still keeps, because no page has said that it has a copy. */
+  readonly takes: readonly { id: string; samples: number; running: boolean }[];
+  /**
+   * The phone records by itself, to a file, and the page follows. With `from` it goes on with a
+   * recording that is already there, open or not, from that sample.
+   */
+  openMic(options: MicOptions, hooks: MicHooks, take: string, from?: number): Promise<Mic>;
+  /** The rest of a recording that has ended. */
+  fetchTake(
+    id: string,
+    from: number,
+    onAudio: (x: Float32Array) => void,
+  ): Promise<{ gaps: readonly Gap[]; reason: string }>;
+  dropTake(id: string): void;
+}
+
+type Head = Record<string, unknown>;
+interface Listed {
+  name: string;
+  type: Tensor["type"];
+  dims: number[];
+  at: number;
+  size: number;
+}
+const aligned = (n: number) => (n + 7) & ~7;
+/** The length of a JSON header, the header, then the numbers it lists, each on an 8-byte boundary. */
+export function pack(head: Head, tensors: Tensors = {}): ArrayBuffer {
+  let at = 0;
+  const listed: Listed[] = Object.entries(tensors).map(([name, t]) => {
+    const item = { name, type: t.type, dims: [...t.dims], at, size: t.data.byteLength };
+    at += aligned(item.size);
+    return item;
+  });
+  const text = new TextEncoder().encode(JSON.stringify({ ...head, tensors: listed })),
+    start = aligned(4 + text.length),
+    out = new Uint8Array(start + at);
+  new DataView(out.buffer).setUint32(0, text.length, true);
+  out.set(text, 4);
+  Object.values(tensors).forEach(({ data }, i) =>
+    out.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), start + listed[i]!.at),
+  );
+  return out.buffer;
+}
+export function unpack(bytes: ArrayBuffer): { head: Head; tensors: Tensors } {
+  const length = new DataView(bytes).getUint32(0, true),
+    { tensors: listed = [], ...head } = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(bytes, 4, length)),
+    ) as Head & { tensors?: Listed[] },
+    start = aligned(4 + length),
+    tensors: Tensors = {};
+  for (const { name, type, dims, at, size } of listed) {
+    const from = start + at,
+      data =
+        type === "float32"
+          ? new Float32Array(bytes, from, size / 4)
+          : type === "int64"
+            ? new BigInt64Array(bytes, from, size / 8)
+            : type === "int32"
+              ? new Int32Array(bytes, from, size / 4)
+              : new Uint8Array(bytes, from, size);
+    tensors[name] = { type, dims, data };
+  }
+  return { head, tensors };
+}
+
+/** Two minutes of sound: longer passages go to the phone's tools in parts. */
+const PART = 120 * SR;
+/** Why the phone stopped a recording that the page did not stop. */
+const ENDS: Record<string, string> = {
+  full: "אין מקום פנוי בטלפון. ההקלטה נעצרה, ומה שהוקלט עד עכשיו נשמר.",
+  lost: "המיקרופון נותק או נתפס על ידי אפליקציה אחרת.",
+};
+
+export interface Pipe {
+  postMessage(message: ArrayBuffer): void;
+  onmessage: ((e: { data: unknown }) => void) | null;
+}
+/** Undefined in a browser, and in a version of the app that has no runner of its own. */
+export async function connect(
+  pipe: Pipe | undefined = (globalThis as unknown as { t3plusSound?: Pipe }).t3plusSound,
+): Promise<Native | undefined> {
+  if (!pipe) return undefined;
+  let calls = 0;
+  const waiting = new Map<
+      number,
+      { resolve: (v: { head: Head; tensors: Tensors }) => void; reject: (e: Error) => void }
+    >(),
+    placed = new Map<string, string>(),
+    labels = new Map<string, { label: string; total: number }>();
+  const ask = (head: Head, tensors?: Tensors) =>
+    new Promise<{ head: Head; tensors: Tensors }>((resolve, reject) => {
+      const id = ++calls;
+      waiting.set(id, { resolve, reject });
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a WebMessageListener port takes no origin.
+      pipe.postMessage(pack({ ...head, id }, tensors));
+    });
+  pipe.onmessage = ({ data }) => {
+    if (!(data instanceof ArrayBuffer)) return;
+    const { head, tensors } = unpack(data);
+    if (head.event === "load") {
+      const m = labels.get(String(head.of));
+      if (m) native.onLoad?.(m.label, Number(head.got), m.total);
+    } else {
+      const w = waiting.get(Number(head.id));
+      waiting.delete(Number(head.id));
+      if (typeof head.error === "string") w?.reject(new Error(head.error));
+      else w?.resolve({ head, tensors });
+    }
+  };
+  const fileOf = (model: string, device: Device): Pinned => {
+    const m = MODELS[model]!;
+    return device === "gpu" ? (m.gpu ?? m.cpu) : m.cpu;
+  };
+  const place = (key: string, text: string, devices: readonly Device[]) => {
+    if (placed.get(key) === text) return;
+    placed.set(key, text);
+    native.onPlace?.(key, text, devices);
+  };
+  /** Asks for whatever there is after `from`. The phone waits a moment when that is nothing. */
+  const read = async (take: string, from: number) => {
+    const { head, tensors } = await ask({ op: "mic-read", take, from });
+    return {
+      x: tensors.pcm!.data as Float32Array,
+      gaps: head.gaps as Gap[],
+      silenced: head.silenced === true,
+      end: typeof head.end === "string" ? (ENDS[head.end] ?? "") : undefined,
+    };
+  };
+  // A cold start loads the NPU driver first. Giving up early would mean recording without the phone.
+  const hello = await Promise.race([
+    ask({ op: "hello" }).catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 20_000)),
+  ]);
+  if (!hello) return undefined;
+  const native: Native = {
+    devices: new Set(hello.head.devices as Device[]),
+    tools: new Set(hello.head.tools as Tool[]),
+    takes: hello.head.takes as Native["takes"],
+    async run(key, model, device, feeds, options) {
+      const file = fileOf(model, device),
+        dims = device === "npu" ? MODELS[model]!.npu : undefined;
+      labels.set(file.sha256, { label: MODELS[model]!.label, total: file.bytes });
+      const { head, tensors } = await ask(
+        {
+          op: "run",
+          node: key,
+          device,
+          model: { url: file.url, bytes: file.bytes, sha256: file.sha256 },
+          ...(dims ? { dims } : {}),
+          ...(options.carry ? { carry: options.carry } : {}),
+          ...(options.reset ? { reset: true } : {}),
+        },
+        feeds,
+      );
+      if (head.partial)
+        place(key, `חלק מהמודל לא נכנס ל‑${device.toUpperCase()} ורץ על ה‑CPU.`, [device, "cpu"]);
+      return tensors;
+    },
+    async tool(key, name, device, x, options) {
+      labels.set(name, { label: `DesertAnt ${name}`, total: 1 });
+      const send = (from: number, to: number) =>
+        ask(
+          { op: "tool", tool: name, node: key, device, options, total: x.length, at: from },
+          { x: { type: "float32", dims: [to - from], data: x.subarray(from, to) } },
+        );
+      let at = 0;
+      for (; x.length - at > PART; at += PART) await send(at, at + PART);
+      const { head, tensors } = await send(at, x.length);
+      native.onLoad?.(`DesertAnt ${name}`, 1, 1);
+      if (typeof head.ranOn === "string") {
+        const ran = head.ranOn.toLowerCase();
+        place(
+          key,
+          `רץ על ${head.ranOn}.`,
+          (["npu", "gpu", "cpu"] as const).filter((d) => ran.includes(d)),
+        );
+      }
+      return tensors;
+    },
+    close(key) {
+      placed.delete(key);
+      void ask({ op: "forget", node: key }).catch(() => undefined);
+    },
+    keep: (models) =>
+      void ask({
+        op: "keep",
+        models: models.flatMap((m) => [
+          MODELS[m]!.cpu.sha256,
+          ...(MODELS[m]!.gpu ? [MODELS[m]!.gpu!.sha256] : []),
+        ]),
+      }).catch(() => undefined),
+    async openMic(options, hooks, take, from) {
+      if (from === undefined)
+        await ask({ op: "mic-start", take, ...options }).catch((e: Error) => {
+          throw new Error(
+            e.message === "permission"
+              ? "אין הרשאה למיקרופון. מאשרים אותה ולוחצים שוב."
+              : e.message === "busy"
+                ? "הקלטה אחרת כבר רצה בטלפון. סוגרים ופותחים את האולפן כדי לחזור אליה."
+                : `המיקרופון לא נפתח: ${e.message}`,
+          );
+        });
+      let asked = false,
+        silenced = false,
+        known = 0;
+      const follow = async () => {
+        for (let at = from ?? 0; ;) {
+          const r = await read(take, at);
+          for (let i = 0; i < r.x.length; i += 1600) hooks.hear(r.x.subarray(i, i + 1600));
+          at += r.x.length;
+          if (r.gaps.length > known) {
+            known = r.gaps.length;
+            hooks.gaps(r.gaps);
+          }
+          if (r.silenced !== silenced) hooks.silenced((silenced = r.silenced));
+          if (r.end !== undefined) return r.end;
+        }
+      };
+      let broken: Error | undefined;
+      const all = follow().then(
+        (reason) => {
+          if (!asked) hooks.lost(reason);
+        },
+        (e: Error) => {
+          broken = e;
+          if (!asked) hooks.lost(`הקשר עם ההקלטה בטלפון נותק: ${e.message}`);
+        },
+      );
+      return {
+        stop: async () => {
+          asked = true;
+          await ask({ op: "mic-stop", take });
+          await all;
+          if (broken) throw broken;
+        },
+      };
+    },
+    async fetchTake(id, from, onAudio) {
+      for (let at = from; ;) {
+        const { x, gaps, end } = await read(id, at);
+        onAudio(x);
+        at += x.length;
+        if (end !== undefined) return { gaps, reason: end };
+      }
+    },
+    dropTake: (id) => void ask({ op: "mic-drop", take: id }).catch(() => undefined),
+  };
+  return native;
+}

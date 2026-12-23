@@ -1,0 +1,12 @@
+{
+  "name": "@t3tools/sound-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

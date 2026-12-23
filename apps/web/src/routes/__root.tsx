@@ -19,6 +19,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { SoundStudioWorkspace } from "../components/sound/SoundStudioWorkspace";
 import { WhatsAppWorkspace } from "../components/whatsapp/WhatsAppWorkspace";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
@@ -262,6 +263,7 @@ function RootRouteBranch() {
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <WhatsAppWorkspace visible={pathname === "/whatsapp"} />
+        <SoundStudioWorkspace visible={pathname === "/sound-studio"} />
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}

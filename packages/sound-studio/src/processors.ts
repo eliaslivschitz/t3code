@@ -1,0 +1,963 @@
+import { concat, dot, Fbank, FFT, Framer, meanUnit, OverlapAdd, peak, rms, unit } from "./dsp.ts";
+import {
+  f32,
+  i64,
+  SR,
+  type CreateProcessor,
+  type EventItem,
+  type GateItem,
+  type SpeakerItem,
+  type Tensor,
+  type TextItem,
+  type Word,
+} from "./types.ts";
+import { audio, AudioOut, BLOCK, embedding, Held, num, Speech, str, voiceVector } from "./kit.ts";
+import { dpdfnet, noise, pitch, zipenhancer } from "./sound.ts";
+import { clear, uhm, who } from "./ant.ts";
+import { ear, keyword, language, sounds, turn } from "./hear.ts";
+import { translate, whisper } from "./words.ts";
+
+const gtcrn: CreateProcessor = (c) => {
+  const N = 512,
+    HOP = 256,
+    fft = new FFT(N),
+    win = Float32Array.from({ length: N }, (_, i) =>
+      Math.sqrt(0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)),
+    ),
+    frames = new Framer(N, HOP, HOP),
+    ola = new OverlapAdd(N, HOP),
+    out = new AudioOut(c, HOP),
+    re = new Float64Array(N),
+    im = new Float64Array(N),
+    mix = num(c, "strength", 1);
+  let first = true;
+  const step = async (frame: Float32Array) => {
+    for (let i = 0; i < N; i++) {
+      re[i] = frame[i]! * win[i]!;
+      im[i] = 0;
+    }
+    fft.run(re, im);
+    const spec = new Float32Array(514);
+    for (let k = 0; k < 257; k++) {
+      spec[2 * k] = re[k]!;
+      spec[2 * k + 1] = im[k]!;
+    }
+    const r = await c.run(
+      "gtcrn",
+      { mix: f32(spec, [1, 257, 1, 2]) },
+      {
+        carry: {
+          conv_cache_out: "conv_cache",
+          tra_cache_out: "tra_cache",
+          inter_cache_out: "inter_cache",
+        },
+        reset: first,
+      },
+    );
+    first = false;
+    const e = r.enh!.data as Float32Array;
+    for (let k = 0; k < N; k++) {
+      const m = k <= 256 ? k : N - k;
+      re[k] = e[2 * m]! * mix + spec[2 * m]! * (1 - mix);
+      im[k] = (e[2 * m + 1]! * mix + spec[2 * m + 1]! * (1 - mix)) * (k <= 256 ? 1 : -1);
+    }
+    fft.run(re, im, true);
+    out.push(ola.push(re.map((v, i) => (v / N) * win[i]!)));
+  };
+  return {
+    async push(_, item) {
+      out.input(audio(item));
+      for (const f of frames.push(audio(item).x)) await step(f);
+    },
+    async flush() {
+      for (const f of frames.push(new Float32Array(N))) await step(f);
+      out.end();
+    },
+  };
+};
+
+/** The loudest stretch of the saved voice, repeated when it is too short. */
+export function loudest(x: Float32Array, seconds = 3) {
+  const w = seconds * SR;
+  if (x.length <= w) return Float32Array.from({ length: w }, (_, i) => x[i % x.length] ?? 0);
+  let best = 0,
+    top = -1;
+  for (let a = 0; a + w <= x.length; a += 1600) {
+    const e = rms(x, a, a + w);
+    if (e > top) {
+      top = e;
+      best = a;
+    }
+  }
+  return x.slice(best, best + w);
+}
+
+const isolate: CreateProcessor = async (c) => {
+  if (c.voice.length < SR) throw new Error("קודם שומרים את הקול שלך");
+  const N = 512,
+    HOP = 128,
+    K = 10,
+    S = (K - 1) * HOP + N;
+  const lead = loudest(c.voice);
+  const enrolled = await c.run("iso-enroll", { enroll: f32(lead, [1, 48000]) });
+  const fixed: Record<string, Tensor> = {};
+  for (const k of ["enroll_n", "k", "v"]) fixed[k] = enrolled[k]!;
+  const frames = new Framer(S, K * HOP, N / 2),
+    ola = new OverlapAdd(
+      N,
+      HOP,
+      Float32Array.from(
+        { length: N },
+        (_, i) => (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)) ** 2,
+      ),
+    ),
+    quiet = new Residue(num(c, "residue", 0.1)),
+    // The model locks onto whoever speaks first, so the saved voice always goes first and is cut off.
+    out = new AudioOut(c, lead.length + N / 2);
+  let first = true,
+    skip = lead.length + N / 2;
+  const step = async (wav: Float32Array) => {
+    const r = await c.run(
+      "iso-chunk",
+      { wav: f32(wav, [1, S]), ...fixed },
+      {
+        carry: { h_out: "h", c_out: "c" },
+        reset: first,
+      },
+    );
+    first = false;
+    const fr = r.frames!.data as Float32Array;
+    for (let j = 0; j < K; j++) {
+      const x = ola.push(fr.subarray(j * N, (j + 1) * N));
+      if (skip > 0) {
+        skip -= x.length;
+        out.push(x);
+      } else for (const y of quiet.push(x)) out.push(y);
+    }
+  };
+  for (const f of frames.push(lead)) await step(f);
+  return {
+    async push(_, item) {
+      out.input(audio(item));
+      for (const f of frames.push(audio(item).x)) await step(f);
+    },
+    async flush() {
+      for (const f of frames.push(new Float32Array(S + K * HOP))) await step(f);
+      for (const y of quiet.end()) out.push(y);
+      out.end();
+    },
+  };
+};
+
+/** Silences what is left of other voices: tenths far below the wanted voice's own level. */
+class Residue {
+  private readonly ratio: number;
+  private held: { x: Float32Array; level: number }[] = [];
+  private parts: Float32Array[] = [];
+  private size = 0;
+  private loud = 0;
+  private open = false;
+  constructor(ratio: number) {
+    this.ratio = ratio;
+  }
+  *push(x: Float32Array): Generator<Float32Array> {
+    this.parts.push(x);
+    this.size += x.length;
+    if (this.size < 1600) return;
+    const block = concat(this.parts);
+    this.parts = [];
+    this.size = 0;
+    const level = rms(block);
+    this.loud = Math.max(level, this.loud * 0.998);
+    this.held.push({ x: block, level });
+    if (this.held.length > 4) yield this.release();
+  }
+  *end(): Generator<Float32Array> {
+    if (this.size) this.held.push({ x: concat(this.parts), level: 0 });
+    while (this.held.length) yield this.release();
+  }
+  private past: number[] = [];
+  private release() {
+    const { x, level } = this.held.shift()!;
+    const near = [...this.past, level, ...this.held.slice(0, 2).map((h) => h.level)];
+    this.past = [...this.past, level].slice(-2);
+    const open = near.some((v) => v >= this.loud * this.ratio && v > 1e-4),
+      was = this.open;
+    this.open = open;
+    if (open && was) return x;
+    if (!open && !was) return new Float32Array(x.length);
+    return x.map((v, i) => {
+      const f = Math.min(1, i / 160);
+      return v * (open ? f : 1 - f);
+    });
+  }
+}
+
+const highpass: CreateProcessor = (c) => {
+  // Two RBJ biquads: cut the rumble below, and optionally the hiss above.
+  const biquad = (type: "high" | "low", freq: number) => {
+    const w = (2 * Math.PI * freq) / SR,
+      cos = Math.cos(w),
+      a = Math.sin(w) / Math.SQRT2,
+      k = type === "high" ? 1 + cos : 1 - cos,
+      b0 = k / 2,
+      b1 = type === "high" ? -k : k,
+      n = 1 + a;
+    let x1 = 0,
+      x2 = 0,
+      y1 = 0,
+      y2 = 0;
+    return (x: number) => {
+      const y = (b0 * x + b1 * x1 + b0 * x2 + 2 * cos * y1 - (1 - a) * y2) / n;
+      x2 = x1;
+      x1 = x;
+      y2 = y1;
+      return (y1 = y);
+    };
+  };
+  const low = num(c, "low", 90),
+    high = num(c, "high", 7800),
+    hp = biquad("high", low),
+    lp = high < 7700 ? biquad("low", high) : (v: number) => v;
+  return {
+    push(_, item) {
+      const { t, x } = audio(item);
+      c.emit("out", "audio", { t, x: x.map((v) => lp(hp(v))) });
+    },
+  };
+};
+
+const gain: CreateProcessor = (c) => {
+  const auto = c.params.auto !== false,
+    target = 0.08,
+    fixed = 10 ** (num(c, "db", 0) / 20);
+  let g = 1,
+    loud = 0;
+  return {
+    push(_, item) {
+      const { t, x } = audio(item);
+      let next = fixed;
+      if (auto) {
+        const level = rms(x);
+        loud = level > loud ? loud * 0.7 + level * 0.3 : loud * 0.995;
+        next = loud > 1e-3 ? Math.min(12, Math.max(0.2, target / loud)) : g;
+      }
+      const from = g;
+      g = auto ? from + (next - from) * 0.25 : next;
+      const top = peak(x) * Math.max(from, g),
+        limit = top > 0.98 ? 0.98 / top : 1;
+      c.emit("out", "audio", {
+        t,
+        x: x.map((v, i) => v * (from + ((g - from) * i) / x.length) * limit),
+      });
+    },
+  };
+};
+
+const mix: CreateProcessor = (c) => {
+  const a = new Held(),
+    b = new Held(),
+    ga = num(c, "a", 1),
+    gb = num(c, "b", 1);
+  const move = (last: boolean) => {
+    const from = a.t >= 0 && b.t >= 0 ? Math.min(a.t, b.t) : last ? Math.max(a.t, b.t) : -1;
+    if (from < 0) return;
+    for (;;) {
+      const t = Math.min(a.length ? a.t : Infinity, b.length ? b.t : Infinity);
+      if (!Number.isFinite(t)) return;
+      const until = last ? Math.max(a.end, b.end) : Math.min(a.end, b.end),
+        n = Math.min(until - t, 1600);
+      if (n <= 0) return;
+      const x = new Float32Array(n);
+      for (const [h, g] of [
+        [a, ga],
+        [b, gb],
+      ] as const) {
+        const at = h.t - t;
+        if (!h.length || at >= n) continue;
+        const part = h.take(n - at);
+        for (let i = 0; i < part.length; i++) x[at + i]! += part[i]! * g;
+      }
+      const top = peak(x);
+      c.emit("out", "audio", { t, x: top > 1 ? x.map((v) => v / top) : x });
+    }
+  };
+  return {
+    push(port, item) {
+      (port === "b" ? b : a).push(audio(item));
+      move(false);
+    },
+    flush: () => move(true),
+  };
+};
+
+/** Lets audio through only where the gate says yes. */
+const gateAudio: CreateProcessor = (c) => {
+  const held = new Held(),
+    spans: GateItem[] = [],
+    invert = c.params.invert === true,
+    before = Math.round(num(c, "before", 0.2) * SR);
+  let until = -1,
+    open = false;
+  const move = (last: boolean) => {
+    const limit = last ? held.end : Math.min(held.end, until - before);
+    while (held.length && held.t < limit) {
+      const n = Math.min(1600, limit - held.t),
+        t = held.t,
+        x = held.take(n);
+      while (spans.length && spans[0]!.t + spans[0]!.n + before <= t) spans.shift();
+      const yes =
+        spans.some((s) => s.on && s.t < t + n + before && s.t + s.n + before > t) !== invert;
+      const was = open;
+      open = yes;
+      c.emit("out", "audio", {
+        t,
+        x:
+          yes && was
+            ? x
+            : !yes && !was
+              ? new Float32Array(n)
+              : x.map((v, i) => v * (yes ? Math.min(1, i / 160) : Math.max(0, 1 - i / 160))),
+      });
+    }
+  };
+  return {
+    push(port, item) {
+      if (port === "gate") {
+        const g = item as GateItem;
+        spans.push(g);
+        until = Math.max(until, g.t + g.n);
+      } else held.push(audio(item));
+      move(false);
+    },
+    flush: () => move(true),
+  };
+};
+
+/** Both gates open, or either. */
+const logic: CreateProcessor = (c) => {
+  const seen: { a: GateItem[]; b: GateItem[] } = { a: [], b: [] },
+    either = c.params.mode === "or";
+  let t = -1;
+  const endOf = (l: GateItem[]) => (l.length ? l.at(-1)!.t + l.at(-1)!.n : -1);
+  const at = (l: GateItem[], p: number) => l.find((g) => g.t <= p && p < g.t + g.n);
+  return {
+    push(port, item) {
+      const g = item as GateItem;
+      (port === "b" ? seen.b : seen.a).push(g);
+      if (t < 0) t = g.t;
+      const until = Math.min(endOf(seen.a), endOf(seen.b));
+      for (; t + 1600 <= until; t += 1600) {
+        const a = at(seen.a, t),
+          b = at(seen.b, t),
+          x = a?.v ?? 0,
+          y = b?.v ?? 0;
+        c.emit("out", "gate", {
+          t,
+          n: 1600,
+          v: either ? Math.max(x, y) : Math.min(x, y),
+          on: either ? Boolean(a?.on || b?.on) : Boolean(a?.on && b?.on),
+        });
+      }
+      for (const l of [seen.a, seen.b]) while (l.length && l[0]!.t + l[0]!.n < t) l.shift();
+    },
+  };
+};
+
+const vad: CreateProcessor = (c) => {
+  const speech = new Speech(c),
+    level = num(c, "level", 0.5),
+    hang = Math.round((num(c, "hang", 0.4) * SR) / 512);
+  let t = -1,
+    left = 0;
+  return {
+    async push(_, item) {
+      if (t < 0) t = audio(item).t;
+      for await (const { v } of speech.push(audio(item).x)) {
+        left = v >= level ? hang : v < level - 0.15 ? left - 1 : left;
+        c.emit("out", "gate", { t, n: 512, v, on: left > 0 });
+        t += 512;
+      }
+    },
+  };
+};
+
+/** Is this the saved voice? Half-second blocks, judged on the last few that held speech. */
+const voiceprint: CreateProcessor = async (c) => {
+  const model = str(c, "model", "spk-base"),
+    me = await voiceVector(c, model);
+  if (!me) throw new Error("קודם שומרים את הקול שלך");
+  const frames = new Framer(BLOCK, BLOCK),
+    threshold = num(c, "threshold", 0.45),
+    span = Math.max(1, Math.round(num(c, "span", 1.5) * 2));
+  let t = -1,
+    loud = 0,
+    quiet = 0,
+    recent: Float32Array[] = [];
+  return {
+    async push(_, item) {
+      if (t < 0) t = audio(item).t;
+      for (const x of frames.push(audio(item).x)) {
+        const level = rms(x);
+        loud = Math.max(level, loud * 0.99);
+        let v = 0;
+        if (level > 0.002 && level >= loud * 0.12) {
+          recent = [...recent, await embedding(c, model, x)].slice(-span);
+          v = Math.max(0, dot(meanUnit(recent), me));
+          quiet = 0;
+        } else if (++quiet > 1) recent = [];
+        c.emit("out", "gate", { t, n: BLOCK, v, on: v >= threshold });
+        t += BLOCK;
+      }
+    },
+  };
+};
+
+const SEG = 160_000,
+  SETS = [[], [0], [1], [2], [0, 1], [0, 2], [1, 2]] as const;
+interface Voice {
+  readonly sum: Float32Array;
+  weight: number;
+  me: number | undefined;
+}
+/**
+ * A 10 s window moves one second at a time. Inside it the segmentation model separates up to three
+ * voices, overlaps included; half-second embeddings, computed once each, tie those to known people.
+ */
+const diarize: CreateProcessor = async (c) => {
+  const model = str(c, "model", "spk-base"),
+    same = num(c, "same", 0.4),
+    most = num(c, "most", 8),
+    me = await voiceVector(c, model),
+    HOP = SR,
+    voices: Voice[] = [],
+    blocks = new Map<number, Float32Array | null>();
+  let base = -1,
+    total = 0,
+    done = 0,
+    count = 0,
+    loud = 0,
+    ring = new Float32Array(SEG);
+  const open: (SpeakerItem | undefined)[] = [];
+  const step = async (fresh: number, last: boolean) => {
+    // ring holds [total - SEG, total)
+    const start = total - SEG,
+      out = Object.values(await c.run("seg", { input_values: f32(ring.slice(), [1, 1, SEG]) }))[0]!,
+      F = out.dims[1]!,
+      p = out.data as Float32Array,
+      on = [new Uint8Array(F), new Uint8Array(F), new Uint8Array(F)];
+    for (let f = 0; f < F; f++) {
+      let best = 0;
+      for (let k = 1; k < 7; k++) if (p[f * 7 + k]! > p[f * 7 + best]!) best = k;
+      for (const s of SETS[best]!) on[s]![f] = 1;
+    }
+    for (let a = Math.ceil(Math.max(0, start) / BLOCK) * BLOCK; a + BLOCK <= total; a += BLOCK) {
+      if (blocks.has(a)) continue;
+      const x = ring.slice(a - start, a - start + BLOCK),
+        level = rms(x);
+      loud = Math.max(level, loud * 0.995);
+      blocks.set(a, level > 0.002 && level > loud * 0.1 ? await embedding(c, model, x) : null);
+    }
+    for (const a of blocks.keys()) if (a < start) blocks.delete(a);
+    const frame = (sample: number) => Math.floor(((sample - start) / SEG) * F);
+    const local = on.map((mine, s) => {
+      const sum = new Float32Array(512);
+      let weight = 0;
+      for (const [a, v] of blocks) {
+        if (!v) continue;
+        let solo = 0;
+        const from = Math.max(0, frame(a)),
+          to = Math.min(F, frame(a + BLOCK));
+        for (let f = from; f < to; f++)
+          if (mine[f] && 1 === on[0]![f]! + on[1]![f]! + on[2]![f]!) solo++;
+        const share = solo / Math.max(1, to - from);
+        if (share < 0.6) continue;
+        weight += share;
+        for (let i = 0; i < v.length; i++) sum[i]! += v[i]! * share;
+      }
+      return { s, sum, weight, any: mine.some((v) => v) };
+    });
+    const map = [-1, -1, -1],
+      pairs: { s: number; g: number; sim: number }[] = [];
+    for (const l of local)
+      if (l.weight > 0)
+        voices.forEach((v, g) => pairs.push({ s: l.s, g, sim: dot(unit(l.sum), unit(v.sum)) }));
+    for (const { s, g, sim } of pairs.toSorted((a, b) => b.sim - a.sim))
+      if (map[s] === -1 && !map.includes(g) && sim >= same) map[s] = g;
+    for (const l of local) {
+      if (!l.any) continue;
+      if (map[l.s] === -1 && l.weight >= 1.5 && voices.length < most) {
+        map[l.s] = voices.push({ sum: new Float32Array(512), weight: 0, me: undefined }) - 1;
+      }
+      // Too little speech for a new person: the closest known one, if any.
+      if (map[l.s] === -1)
+        map[l.s] =
+          pairs
+            .filter((q) => q.s === l.s && !map.includes(q.g))
+            .toSorted((a, b) => b.sim - a.sim)[0]?.g ?? -1;
+      const g = map[l.s]!;
+      if (g < 0 || l.weight < 1) continue;
+      const v = voices[g]!,
+        u = unit(l.sum);
+      for (let i = 0; i < u.length; i++) v.sum[i]! += u[i]! * Math.min(1, l.weight / 4);
+      v.weight += l.weight;
+      if (me) v.me = dot(unit(v.sum), me);
+    }
+    const from = done,
+      until = last ? base + total : base + fresh;
+    for (let k = Math.ceil((from - base) / 1600); (k + 1) * 1600 <= until - base; k++) {
+      const a = Math.max(0, frame(k * 1600)),
+        b = Math.max(a + 1, Math.min(F, frame((k + 1) * 1600))),
+        t = (base + k * 1600) / SR;
+      for (let s = 0; s < 3; s++) {
+        const g = map[s]!;
+        if (g < 0) continue;
+        let hit = 0;
+        for (let f = a; f < b; f++) hit += on[s]![f]!;
+        if (hit * 2 < b - a) continue;
+        const now = open[g];
+        const next: SpeakerItem =
+          now && t - now.t1 < 0.35
+            ? { ...now, t1: t + 0.1 }
+            : { id: `s${count++}`, t0: t, t1: t + 0.1, speaker: g };
+        open[g] = voices[g]!.me === undefined ? next : { ...next, me: voices[g]!.me };
+        changed.add(g);
+      }
+    }
+    done = until;
+    for (const g of changed) c.emit("out", "speakers", open[g]!);
+    changed.clear();
+    // An empty entry says how far the listening has got, so silence is known to be silence.
+    c.emit("out", "speakers", { id: "", t0: until / SR, t1: until / SR, speaker: -1, drop: true });
+  };
+  const changed = new Set<number>();
+  let pending = 0;
+  const add = async (x: Float32Array) => {
+    for (let at = 0; at < x.length;) {
+      const n = Math.min(x.length - at, HOP - pending);
+      ring.copyWithin(0, n);
+      ring.set(x.subarray(at, at + n), SEG - n);
+      at += n;
+      pending += n;
+      total += n;
+      if (pending === HOP) {
+        pending = 0;
+        // The newest half second is judged again with more context on its right.
+        await step(Math.max(0, total - SR / 2), false);
+      }
+    }
+  };
+  return {
+    async push(_, item) {
+      const { t, x } = audio(item);
+      if (base < 0) base = done = t;
+      await add(x);
+    },
+    async flush() {
+      if (base >= 0) await step(total, true);
+      ring = new Float32Array(0);
+    },
+  };
+};
+
+export function parseTokens(text: string) {
+  const list: string[] = [];
+  for (const line of text.split("\n")) {
+    const at = line.lastIndexOf(" ");
+    if (at > 0) list[Number(line.slice(at + 1))] = line.slice(0, at);
+  }
+  return list;
+}
+const zipformer: CreateProcessor = async (c) => {
+  const T = 141,
+    SHIFT = 128,
+    tokens = parseTokens(await c.text("asr-tokens")),
+    bank = new Fbank(80);
+  const states: Record<string, string> = {};
+  let rows: Float32Array = new Float32Array(0),
+    chunk = 0,
+    base = -1,
+    hist = [-1, 0],
+    dec: Float32Array | undefined,
+    line = 0,
+    words: Word[] = [];
+  const decode = async () =>
+    (await c.run("asr-dec", { y: i64(hist, [1, 2]) })).decoder_out!.data as Float32Array;
+  const say = (final: boolean) => {
+    if (!words.length) return;
+    c.emit("out", "text", {
+      id: `w${line}`,
+      t0: words[0]!.t0,
+      t1: words.at(-1)!.t1,
+      text: words.map((w) => w.text).join(" "),
+      final,
+      words,
+    });
+    if (final) {
+      words = [];
+      line++;
+    }
+  };
+  const step = async (x: Float32Array) => {
+    const enc = (
+        await c.run("asr-enc", { x: f32(x, [1, T, 80]) }, { carry: states, reset: chunk === 0 })
+      ).encoder_out!,
+      frames = enc.dims[1]!,
+      D = enc.dims[2]!,
+      e = enc.data as Float32Array,
+      zero = base / SR;
+    dec ??= (await decode()).slice();
+    let fresh = false;
+    for (let k = 0; k < frames; k++) {
+      const logit = (
+        await c.run("asr-join", {
+          encoder_out: f32(e.slice(k * D, (k + 1) * D), [1, D]),
+          decoder_out: f32(dec, [1, D]),
+        })
+      ).logit!.data as Float32Array;
+      let best = 0;
+      for (let i = 1; i < logit.length; i++) if (logit[i]! > logit[best]!) best = i;
+      if (best === 0 || best === 2) continue;
+      hist = [hist[1]!, best];
+      dec = (await decode()).slice();
+      // A token comes out about 0.3 s after its sound began.
+      const at = zero + Math.max(0, ((chunk + k / frames) * SHIFT) / 100 - 0.3),
+        piece = tokens[best] ?? "",
+        text = piece.replaceAll("\u2581", "");
+      fresh = true;
+      if (piece.startsWith("\u2581") || !words.length) {
+        const last = words.at(-1);
+        if (
+          last &&
+          (at - last.t1 > 1 ||
+            (words.length >= 12 && /[.?!]$/.test(last.text)) ||
+            words.length >= 40)
+        )
+          say(true);
+        words = [...words, { text, t0: at, t1: at + 0.2 }];
+      } else {
+        const last = words.at(-1)!;
+        words = [...words.slice(0, -1), { text: last.text + text, t0: last.t0, t1: at + 0.2 }];
+      }
+    }
+    chunk++;
+    const now = zero + (chunk * SHIFT) / 100;
+    if (words.length && now - words.at(-1)!.t1 > 2) say(true);
+    else if (fresh) say(false);
+  };
+  const feed = async (more: Float32Array) => {
+    rows = rows.length ? concat([rows, more]) : more;
+    for (; rows.length >= T * 80; rows = rows.slice(SHIFT * 80)) await step(rows.slice(0, T * 80));
+  };
+  return {
+    async push(_, item) {
+      if (base < 0) base = audio(item).t;
+      await feed(bank.push(audio(item).x));
+    },
+    async flush() {
+      await feed(bank.push(new Float32Array(24_000)));
+      await feed(bank.flush());
+      if (rows.length > 13 * 80) {
+        const x = new Float32Array(T * 80).fill(-15.9424);
+        x.set(rows);
+        await step(x);
+      }
+      say(true);
+    },
+  };
+};
+
+export const plain = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0591-\u05C7]/g, "")
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .replace(/[ךםןףץ]/g, (v) => ({ ך: "כ", ם: "מ", ן: "נ", ף: "פ", ץ: "צ" })[v] ?? v)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ");
+/** 1 for the same letters, 0 for nothing in common. */
+export function likeness(a: string, b: string) {
+  a = plain(a).replaceAll(" ", "");
+  b = plain(b).replaceAll(" ", "");
+  if (!a.length || !b.length) return 0;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(
+        row[j]! + 1,
+        next[j - 1]! + 1,
+        row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    row = next;
+  }
+  return 1 - row[b.length]! / Math.max(a.length, b.length);
+}
+/** Where in the words the phrase fits best. */
+export function findPhrase(phrase: string, words: readonly Word[]) {
+  const size = plain(phrase).split(" ").length;
+  let best = { score: 0, t0: 0, t1: 0 };
+  for (let n = Math.max(1, size - 1); n <= size + 1; n++)
+    for (let i = 0; i + n <= words.length; i++) {
+      const part = words.slice(i, i + n),
+        score = likeness(phrase, part.map((w) => w.text).join(" "));
+      if (score > best.score) best = { score, t0: part[0]!.t0, t1: part.at(-1)!.t1 };
+    }
+  return best;
+}
+const wordsOf = (item: TextItem): readonly Word[] =>
+  item.words ?? [{ text: item.text, t0: item.t0, t1: item.t1 }];
+
+const phrase: CreateProcessor = (c) => {
+  const want = str(c, "phrase", "").trim(),
+    level = num(c, "level", 0.75),
+    fired = new Set<string>();
+  if (!want) throw new Error("צריך לכתוב את המשפט");
+  return {
+    push(_, item) {
+      const text = item as TextItem,
+        hit = findPhrase(want, wordsOf(text));
+      if (hit.score < level || fired.has(text.id)) return;
+      fired.add(text.id);
+      c.emit("out", "events", { t0: hit.t0, t1: hit.t1, label: `נאמר: ${want}`, p: hit.score });
+    },
+  };
+};
+
+/** Words that fall where the gate was open; everything else is dropped. */
+const gateText: CreateProcessor = (c) => {
+  const spans: GateItem[] = [];
+  const waiting = new Map<string, TextItem>();
+  let until = -1;
+  const move = (last: boolean) => {
+    for (const [id, item] of waiting) {
+      const ready = last || item.t1 * SR <= until;
+      const words = wordsOf(item).filter((w) => {
+        const mid = ((w.t0 + w.t1) / 2) * SR;
+        return spans.some((s) => s.on && s.t <= mid && mid < s.t + s.n);
+      });
+      if (words.length)
+        c.emit("out", "text", {
+          id,
+          t0: words[0]!.t0,
+          t1: words.at(-1)!.t1,
+          text: words.map((w) => w.text).join(" "),
+          final: item.final && ready,
+          words,
+        });
+      if (ready && item.final) waiting.delete(id);
+    }
+    const keep = Math.min(until - 120 * SR, ...[...waiting.values()].map((w) => w.t0 * SR));
+    while (spans.length && spans[0]!.t + spans[0]!.n < keep) spans.shift();
+  };
+  return {
+    push(port, item) {
+      if (port === "gate") {
+        const g = item as GateItem;
+        spans.push(g);
+        until = Math.max(until, g.t + g.n);
+        if (waiting.size && g.t % (SR / 2) < g.n) move(false);
+      } else {
+        waiting.set((item as TextItem).id, item as TextItem);
+        move(false);
+      }
+    },
+    flush: () => move(true),
+  };
+};
+
+/** Gives every word the voice that was heard at that moment, and starts a line at every change. */
+const whoSaid: CreateProcessor = (c) => {
+  const turns = new Map<string, SpeakerItem>(),
+    texts = new Map<string, TextItem>(),
+    lines = new Map<string, number>();
+  const speakerAt = (t: number) => {
+    let best = -1,
+      near = 1;
+    for (const s of turns.values()) {
+      const gap = Math.max(0, s.t0 - t, t - s.t1);
+      if (gap < near) {
+        near = gap;
+        best = s.speaker;
+      }
+    }
+    return best;
+  };
+  const move = (last: boolean) => {
+    for (const [id, item] of texts) {
+      const parts: { speaker: number; words: Word[] }[] = [];
+      for (const w of wordsOf(item)) {
+        const speaker = speakerAt((w.t0 + w.t1) / 2),
+          now = parts.at(-1);
+        if (now && (now.speaker === speaker || speaker < 0)) now.words.push(w);
+        else parts.push({ speaker, words: [w] });
+      }
+      // A single word between two turns of the same person is almost always a timing slip.
+      for (let i = 1; i + 1 < parts.length; i++)
+        if (parts[i]!.words.length === 1 && parts[i - 1]!.speaker === parts[i + 1]!.speaker) {
+          parts[i - 1]!.words.push(...parts[i]!.words, ...parts[i + 1]!.words);
+          parts.splice(i--, 2);
+        }
+      const settled = item.final && (last || seen > (item.t1 + 1.5) * SR);
+      parts.forEach((p, i) =>
+        c.emit("out", "text", {
+          id: `${id}.${i}`,
+          t0: p.words[0]!.t0,
+          t1: p.words.at(-1)!.t1,
+          text: p.words.map((w) => w.text).join(" "),
+          final: settled,
+          words: p.words,
+          ...(p.speaker >= 0 ? { speaker: p.speaker } : {}),
+        }),
+      );
+      const before = lines.get(id) ?? 0;
+      for (let i = parts.length; i < before; i++)
+        c.emit("out", "text", {
+          id: `${id}.${i}`,
+          t0: item.t0,
+          t1: item.t0,
+          text: "",
+          final: true,
+        });
+      lines.set(id, parts.length);
+      if (settled) texts.delete(id);
+    }
+    for (const [id, s] of turns) if (s.t1 * SR < seen - 300 * SR) turns.delete(id);
+  };
+  let seen = 0;
+  return {
+    push(port, item) {
+      if (port === "speakers") {
+        const s = item as SpeakerItem;
+        if (s.drop) turns.delete(s.id);
+        else turns.set(s.id, s);
+        seen = Math.max(seen, s.t1 * SR);
+      } else {
+        const x = item as TextItem;
+        texts.set(x.id, x);
+      }
+      move(false);
+    },
+    flush: () => move(true),
+  };
+};
+
+/** The sound of one numbered speaker, and a gate that says when that speaker talks. */
+const pickSpeaker: CreateProcessor = (c) => {
+  const held = new Held(),
+    turns = new Map<string, SpeakerItem>(),
+    who = num(c, "speaker", 1) - 1,
+    alone = c.params.alone === true,
+    // Speaker turns are corrected for a while after they first appear.
+    WAIT = SR;
+  let seen = -1,
+    open = false;
+  const move = (last: boolean) => {
+    const limit = last ? held.end : Math.min(held.end, seen - WAIT);
+    while (held.length && held.t < limit) {
+      const n = Math.min(1600, limit - held.t),
+        t = held.t,
+        x = held.take(n),
+        mid = (t + n / 2) / SR,
+        now = [...turns.values()].filter((s) => s.t0 - 0.1 <= mid && mid < s.t1 + 0.1),
+        yes = now.some((s) => s.speaker === who) && !(alone && now.some((s) => s.speaker !== who)),
+        was = open;
+      open = yes;
+      c.emit("out", "audio", {
+        t,
+        x:
+          yes || was
+            ? x.map(
+                (v, i) => v * (yes ? (was ? 1 : Math.min(1, i / 160)) : Math.max(0, 1 - i / 160)),
+              )
+            : new Float32Array(n),
+      });
+      c.emit("on", "gate", { t, n, v: yes ? 1 : 0, on: yes });
+      for (const [id, s] of turns) if (s.t1 < mid - 30) turns.delete(id);
+    }
+  };
+  return {
+    push(port, item) {
+      if (port === "speakers") {
+        const s = item as SpeakerItem;
+        if (s.drop) turns.delete(s.id);
+        else turns.set(s.id, s);
+        seen = Math.max(seen, Math.floor(s.t1 * SR));
+      } else held.push(audio(item));
+      move(false);
+    },
+    flush: () => move(true),
+  };
+};
+
+/** Opens when the phrase was said while the voice gate was open. */
+const unlock: CreateProcessor = (c) => {
+  const gates: GateItem[] = [],
+    level = num(c, "share", 0.6);
+  let asked: EventItem[] = [],
+    seen = -1;
+  // The words can arrive before the voice has been judged; until then nothing may open.
+  const move = (last: boolean) => {
+    const ready = asked.filter((e) => last || seen >= (e.t1 + 0.3) * SR);
+    asked = asked.filter((e) => !ready.includes(e));
+    for (const e of ready) {
+      const near = gates.filter(
+          (g) => g.t + g.n > (e.t0 - 0.2) * SR && g.t < (e.t1 + 0.3) * SR && g.v > 0,
+        ),
+        share = near.length ? near.filter((g) => g.on).length / near.length : 0;
+      c.emit("out", "events", {
+        t0: e.t0,
+        t1: e.t1,
+        label: share >= level ? "נפתח" : "נחסם: הקול לא מתאים",
+        p: share,
+      });
+    }
+  };
+  return {
+    push(port, item) {
+      if (port === "gate") {
+        const g = item as GateItem;
+        gates.push(g);
+        if (gates.length > 4000) gates.shift();
+        seen = Math.max(seen, g.t + g.n);
+      } else asked.push(item as EventItem);
+      move(false);
+    },
+    flush: () => move(true),
+  };
+};
+
+export const PROCESSORS: Record<string, CreateProcessor> = {
+  gtcrn,
+  isolate,
+  highpass,
+  gain,
+  mix,
+  "gate-audio": gateAudio,
+  logic,
+  vad,
+  voiceprint,
+  diarize,
+  zipformer,
+  phrase,
+  "gate-text": gateText,
+  "who-said": whoSaid,
+  unlock,
+  dpdfnet,
+  zipenhancer,
+  noise,
+  pitch,
+  sounds,
+  language,
+  turn,
+  keyword,
+  "pick-speaker": pickSpeaker,
+  whisper,
+  translate,
+  clear,
+  uhm,
+  who,
+  ear,
+};

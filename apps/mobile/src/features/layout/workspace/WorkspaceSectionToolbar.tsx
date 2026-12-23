@@ -57,11 +57,14 @@ export function WorkspaceTabToolbarButtons() {
                     : entry.icon
                 }
                 isOn={entry.selected}
-                onPress={() =>
-                  isWorkspaceRouteApp(entry.id)
-                    ? navigation.navigate(workspaceAppRoute(entry.id))
-                    : selectTab(entry.id)
-                }
+                onPress={() => {
+                  if (isWorkspaceRouteApp(entry.id)) {
+                    navigation.navigate(workspaceAppRoute(entry.id));
+                    // The sound studio's window exists only on Android.
+                  } else if (entry.id !== "sound") {
+                    selectTab(entry.id);
+                  }
+                }}
               >
                 {entry.title}
               </Toolbar.MenuAction>

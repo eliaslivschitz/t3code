@@ -33,6 +33,7 @@ android {
         getByName("main") {
             java.srcDir("../update-archive")
             jniLibs.srcDir(layout.buildDirectory.dir("generated/tailnet").get().asFile)
+            assets.srcDir(layout.buildDirectory.dir("generated/pages").get().asFile)
         }
     }
 }
@@ -62,7 +63,17 @@ val buildTailnet by tasks.registering(Exec::class) {
         "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384", "-o", library.absolutePath, ".")
 }
 
-tasks.named("preBuild").configure { dependsOn(buildTailnet) }
+// The same page that the web app serves, so the phone can open it with no connection.
+val copySoundStudio by tasks.registering(Copy::class) {
+    val page = file("../../../../packages/shared/assets/sound-studio.html")
+    from(page)
+    // A copy of nothing succeeds, and the app would ship without the page.
+    doFirst { check(page.isFile) { "Missing $page" } }
+    rename { "index.html" }
+    into(layout.buildDirectory.dir("generated/pages/sound-studio"))
+}
+
+tasks.named("preBuild").configure { dependsOn(buildTailnet, copySoundStudio) }
 
 kotlin {
     compilerOptions {

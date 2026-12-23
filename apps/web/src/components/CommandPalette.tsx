@@ -67,6 +67,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
+  AudioLinesIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -2176,6 +2177,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <WhatsAppIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/whatsapp" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:sound-studio",
+    searchTerms: ["sound", "audio", "voice", "record", "transcribe", "speakers", "noise"],
+    title: gt`Open sound studio`,
+    icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/sound-studio" });
     },
   });
 

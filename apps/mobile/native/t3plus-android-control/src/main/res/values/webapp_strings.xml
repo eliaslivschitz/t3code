@@ -13,4 +13,7 @@
     <string name="webapp_pin_unsupported">Launcher does not support pinned shortcuts</string>
     <string name="webapp_pin_requested">Confirm Home shortcut for %1$s</string>
     <string name="webapp_pin_ignored">Shortcut request ignored</string>
+    <string name="sound_studio_title">Sound studio</string>
+    <string name="sound_studio_recording">Recording until you stop it</string>
+    <string name="sound_studio_stop">Stop recording</string>
 </resources>

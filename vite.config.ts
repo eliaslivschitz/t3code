@@ -400,6 +400,8 @@ export default defineConfig({
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
+      // Built from packages/sound-studio.
+      "packages/shared/assets/sound-studio.html",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
       "apps/mobile/android/**",
@@ -568,7 +570,12 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**", "packages/terminal-ghostty/**"],
+        files: [
+          "apps/web/**",
+          "apps/mobile/**",
+          "packages/terminal-ghostty/**",
+          "packages/sound-studio/**",
+        ],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",

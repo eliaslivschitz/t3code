@@ -1,6 +1,7 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  AudioLinesIcon,
   ChartNoAxesColumnIcon,
   CircleDotIcon,
   FoldersIcon,
@@ -290,6 +291,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/whatsapp" });
   };
+  const handleSoundStudioClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/sound-studio" });
+  };
   const handleBeadsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings/beads" });
@@ -313,6 +318,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <MenuItem onClick={handleProjectsClick}>
               <FoldersIcon />
               <T>Projects</T>
+            </MenuItem>
+            <MenuItem onClick={handleSoundStudioClick}>
+              <AudioLinesIcon />
+              <T>Sound studio</T>
             </MenuItem>
             <MenuItem onClick={handleBeadsClick}>
               <CircleDotIcon />

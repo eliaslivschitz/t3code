@@ -1,0 +1,22 @@
+# Sound studio
+
+Wire sound tools together on a canvas and hear, see, and compare what each one does with your voice. The studio's own text is in Hebrew, and so is its live transcription.
+
+- **Web and desktop**: Open **Sound studio** from the sidebar or the command palette.
+- **T3Code+ on Android**: Open **Sound studio** from the apps menu.
+
+## Record for as long as you like
+
+A recording ends when you stop it. There is no time limit other than free storage. In T3Code+, the phone itself keeps recording when you leave the studio, with a notification that can stop it. Opening the studio again picks up the same recording. In a browser, closing the page ends the recording.
+
+If processing falls behind, the recording is not affected. The remaining work finishes after you stop.
+
+## Try different paths
+
+Tap a connection point to continue it with another node, or tap a wire to put a node in the middle. **קנבסים** (canvases) has ready-made paths for live transcription, noise removal, speaker labels, and a spoken password. To compare paths, open the **ניסוי** (test) tab, type the sentence that was read, and see which path came closest.
+
+Each node can run on the CPU, GPU, or NPU where its model supports it. The NPU is available only in T3Code+ on a phone that has one.
+
+## What stays on the device
+
+Recordings, saved voices, and results stay in the browser or on the phone. A node downloads its model once, when you first use it. Recognizing a voice is an experiment for your own use. Don't rely on it as a lock: a recording of your voice can open it.

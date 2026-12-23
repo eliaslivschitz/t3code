@@ -148,13 +148,14 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     fun openNativeScreen(screen: String) {
         val activity = reactContext.currentActivity ?: return
         val target = when (screen) {
-            "roles" -> RolesActivity::class.java
-            "permissions" -> PermissionsActivity::class.java
-            "apps" -> AppsActivity::class.java
-            "webapps" -> WebAppsActivity::class.java
+            "roles" -> Intent(activity, RolesActivity::class.java)
+            "permissions" -> Intent(activity, PermissionsActivity::class.java)
+            "apps" -> Intent(activity, AppsActivity::class.java)
+            "webapps" -> Intent(activity, WebAppsActivity::class.java)
+            "sound-studio" -> WebAppActivity.appIntent(activity, screen)
             else -> return
         }
-        activity.startActivity(Intent(activity, target))
+        activity.startActivity(target)
     }
 
     @ReactMethod

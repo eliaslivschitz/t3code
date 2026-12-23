@@ -21,6 +21,7 @@ import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$proje
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatWhatsappRouteImport } from './routes/_chat.whatsapp'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
+import { Route as ChatSoundStudioRouteImport } from './routes/_chat.sound-studio'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatProjectsRouteImport } from './routes/_chat.projects'
@@ -126,6 +127,11 @@ const ChatWhatsappRoute = ChatWhatsappRouteImport.update({
 const ChatUsageRoute = ChatUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatSoundStudioRoute = ChatSoundStudioRouteImport.update({
+  id: '/sound-studio',
+  path: '/sound-studio',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSettingsRoute = ChatSettingsRouteImport.update({
@@ -389,6 +395,7 @@ export interface FileRoutesByFullPath {
   '/projects': typeof ChatProjectsRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/sound-studio': typeof ChatSoundStudioRoute
   '/usage': typeof ChatUsageRoute
   '/whatsapp': typeof ChatWhatsappRoute
   '/workflows': typeof ChatWorkflowsRoute
@@ -448,6 +455,7 @@ export interface FileRoutesByTo {
   '/projects': typeof ChatProjectsRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/sound-studio': typeof ChatSoundStudioRoute
   '/usage': typeof ChatUsageRoute
   '/whatsapp': typeof ChatWhatsappRoute
   '/workflows': typeof ChatWorkflowsRoute
@@ -510,6 +518,7 @@ export interface FileRoutesById {
   '/_chat/projects': typeof ChatProjectsRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
+  '/_chat/sound-studio': typeof ChatSoundStudioRoute
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/whatsapp': typeof ChatWhatsappRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
@@ -573,6 +582,7 @@ export interface FileRouteTypes {
     | '/projects'
     | '/pull-requests'
     | '/settings'
+    | '/sound-studio'
     | '/usage'
     | '/whatsapp'
     | '/workflows'
@@ -632,6 +642,7 @@ export interface FileRouteTypes {
     | '/projects'
     | '/pull-requests'
     | '/settings'
+    | '/sound-studio'
     | '/usage'
     | '/whatsapp'
     | '/workflows'
@@ -693,6 +704,7 @@ export interface FileRouteTypes {
     | '/_chat/projects'
     | '/_chat/pull-requests'
     | '/_chat/settings'
+    | '/_chat/sound-studio'
     | '/_chat/usage'
     | '/_chat/whatsapp'
     | '/_chat/workflows'
@@ -838,6 +850,13 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof ChatUsageRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/sound-studio': {
+      id: '/_chat/sound-studio'
+      path: '/sound-studio'
+      fullPath: '/sound-studio'
+      preLoaderRoute: typeof ChatSoundStudioRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/settings': {
@@ -1264,6 +1283,7 @@ interface ChatRouteChildren {
   ChatProjectsRoute: typeof ChatProjectsRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
+  ChatSoundStudioRoute: typeof ChatSoundStudioRoute
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWhatsappRoute: typeof ChatWhatsappRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
@@ -1279,6 +1299,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatProjectsRoute: ChatProjectsRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
+  ChatSoundStudioRoute: ChatSoundStudioRoute,
   ChatUsageRoute: ChatUsageRoute,
   ChatWhatsappRoute: ChatWhatsappRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,

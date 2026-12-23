@@ -91,7 +91,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
       navigation.navigate(workspaceAppRoute(app));
       return;
     }
-    selectTab(app);
+    // The sound studio's window exists only on Android.
+    if (app !== "sound") selectTab(app);
   };
   const openAppsMenu = () => {
     if (appsMenu.anchor !== null) {

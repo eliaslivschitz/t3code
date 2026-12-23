@@ -1,0 +1,9 @@
+The page is part of T3 Code and carries its MIT license. It also contains:
+
+- A 19-second Hebrew sample: two recordings from Google FLEURS (he_il, dev split),
+  https://huggingface.co/datasets/google/fleurs, licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). They were joined, resampled to 16 kHz and
+  compressed.
+
+Models and onnxruntime-web are not included. The page downloads them from their publishers when a
+node first needs them, and refuses any file whose hash differs from the one it expects.

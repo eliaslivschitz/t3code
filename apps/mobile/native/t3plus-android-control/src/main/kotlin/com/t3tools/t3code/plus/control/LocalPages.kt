@@ -301,6 +301,10 @@ object LocalPages {
         loadRegistry(context)[id]?.let { return it }
         readManifestMeta(File(privateRoot(context), id), id)?.let { return it }
         runCatching { readManifestMeta(File(externalRoot(), id), id) }.getOrNull()?.let { return it }
+        // Comes with the app. A private page with the same name is served in its place.
+        if (id == EntryPages.SOUND_STUDIO) {
+            return WebApp(id = id, title = context.getString(R.string.sound_studio_title), page = "local:$id/", iconText = "♪")
+        }
         val localDir = "$id/"
         if (exists(context, localDir)) {
             return WebApp(id = id, title = prettyTitle(id), page = "local:$localDir")

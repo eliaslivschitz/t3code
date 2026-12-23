@@ -19,6 +19,7 @@ export function isSidebarUtilityPage(pathname: string) {
     pathname === "/projects" ||
     pathname.startsWith("/projects/") ||
     pathname === "/whatsapp" ||
+    pathname === "/sound-studio" ||
     /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }

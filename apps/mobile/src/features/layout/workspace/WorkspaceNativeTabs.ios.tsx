@@ -216,7 +216,8 @@ export function WorkspaceNativeTabs(props: {
       navigation.navigate(workspaceAppRoute(app));
       return;
     }
-    selectTab(app);
+    // The sound studio's window exists only on Android.
+    if (app !== "sound") selectTab(app);
   };
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (

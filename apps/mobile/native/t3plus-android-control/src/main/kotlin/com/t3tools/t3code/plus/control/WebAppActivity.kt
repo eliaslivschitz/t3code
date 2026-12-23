@@ -27,6 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.t3tools.t3code.plus.control.sound.SoundDoor
 import com.t3tools.t3code.plus.control.webview.BbWebViewHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -159,6 +160,7 @@ class WebAppActivity : FragmentActivity() {
 
     private fun onPreviewCrash() {
         previewGone = true
+        SoundDoor.detach(previewWeb)
         if (isFinishing || isDestroyed) return
         if (crashLoop()) {
             Toast.makeText(this, R.string.webapp_crash_loop, Toast.LENGTH_SHORT).show()
@@ -179,7 +181,7 @@ class WebAppActivity : FragmentActivity() {
     }
 
     override fun onPause() {
-        if (!previewGone) previewWeb.onPause()
+        if (!previewGone && !SoundDoor.isRecording(previewWeb)) previewWeb.onPause()
         super.onPause()
     }
 
@@ -204,6 +206,8 @@ class WebAppActivity : FragmentActivity() {
         val app = resolved.app
         val url = resolved.url
         val previousId = currentApp?.id
+        // Coming back to a page that is recording must not reload it.
+        if (previousId == app.id && currentUrl == url && SoundDoor.isRecording(previewWeb)) return
         currentApp = app
         devRibbon.visibility = if (app.title.endsWith(" [dev]")) View.VISIBLE else View.GONE
         fullScreenMode = app.fullScreen
@@ -262,6 +266,8 @@ class WebAppActivity : FragmentActivity() {
         BbWebViewHost.applyTrust(previewWeb, previewTrust, onBridgeMessage = { msg, _, reply ->
             BbBridgeCoordinator.onBridgeMessage(this, msg, reply)
         })
+        // Here and not in the host: the home screen's page uses the host on every launch.
+        if (previewTrust == BbWebViewHost.TrustProfile.LocalPrivate) SoundDoor.attach(previewWeb) else SoundDoor.detach(previewWeb)
     }
 
     private fun applyKeepAwakeFlag() {
@@ -379,7 +385,7 @@ class WebAppActivity : FragmentActivity() {
 
     fun onLocalPageUpdated(appId: String) {
         val active = currentApp ?: return
-        if (active.id == appId && currentOrigin == EntryPages.ORIGIN) {
+        if (active.id == appId && currentOrigin == EntryPages.ORIGIN && !SoundDoor.isRecording(previewWeb)) {
             reloadPreview(hard = false)
         }
     }
@@ -428,6 +434,7 @@ class WebAppActivity : FragmentActivity() {
         BbBridgeCoordinator.onActivityDestroyed(this)
         fileChooser.cancel()
         if (!previewGone) {
+            SoundDoor.detach(previewWeb)
             BbWebViewHost.detach(previewWeb)
             previewWeb.destroy()
         }

@@ -13,4 +13,7 @@
     <string name="webapp_pin_unsupported">מסך הבית לא תומך בקיצורי דרך מוצמדים</string>
     <string name="webapp_pin_requested">יש לאשר את קיצור הדרך של %1$s במסך הבית</string>
     <string name="webapp_pin_ignored">בקשת קיצור הדרך לא טופלה</string>
+    <string name="sound_studio_title">אולפן קול</string>
+    <string name="sound_studio_recording">מקליט עד שעוצרים</string>
+    <string name="sound_studio_stop">לעצור את ההקלטה</string>
 </resources>
