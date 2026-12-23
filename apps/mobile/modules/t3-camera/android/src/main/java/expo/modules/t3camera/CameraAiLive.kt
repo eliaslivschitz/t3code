@@ -20,6 +20,8 @@ import com.google.ai.edge.litertlm.MessageCallback
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -265,7 +267,7 @@ class CameraAiLive(
         val questionText = buildPromptText(prompt, hasAudio = pcm != null && pcm.isNotEmpty())
         val contents = buildList {
           add(Content.ImageBytes(jpeg))
-          if (pcm != null && pcm.isNotEmpty()) add(Content.AudioBytes(pcm))
+          if (pcm != null && pcm.isNotEmpty()) add(Content.AudioBytes(encodeMicWav(pcm)))
           add(Content.Text(questionText))
         }
         emitState("thinking", "Analyzing frame...")
@@ -494,6 +496,24 @@ class CameraAiLive(
     }
     return out.toByteArray()
   }
+
+  // LiteRT-LM decodes AudioBytes as an audio file. AudioRecord supplies headerless mono PCM16.
+  private fun encodeMicWav(pcm: ByteArray): ByteArray =
+    ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+      put("RIFF".toByteArray())
+      putInt(36 + pcm.size)
+      put("WAVEfmt ".toByteArray())
+      putInt(16)
+      putShort(1) // PCM
+      putShort(1) // mono
+      putInt(AUDIO_SAMPLE_RATE)
+      putInt(AUDIO_SAMPLE_RATE * 2)
+      putShort(2) // bytes per frame
+      putShort(16) // bits per sample
+      put("data".toByteArray())
+      putInt(pcm.size)
+      put(pcm)
+    }.array()
 
   private fun encodeJpeg(bitmap: Bitmap): ByteArray {
     val maxSide = 512
