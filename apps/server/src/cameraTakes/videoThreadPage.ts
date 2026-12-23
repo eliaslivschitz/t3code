@@ -57,12 +57,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function statusMeta(status: CameraTakeEdit["status"]): { label: string; tone: string } {
+function statusMeta({ status, transcript }: CameraTakeEdit): { label: string; tone: string } {
   switch (status) {
     case "ready":
       return { label: "מוכן / Ready", tone: "success" };
     case "transcribed":
-      return { label: "מתומלל, מוכן לעריכה", tone: "success" };
+      return {
+        label: transcript ? "מתומלל, מוכן לעריכה" : "מוכן לעריכה, בלי תמלול",
+        tone: "success",
+      };
     case "transcribing":
       return { label: "בתמלול...", tone: "warning" };
     case "rendering":
@@ -105,7 +108,7 @@ export function shouldRefreshVideoPage(
 export function renderVideoThreadPageSource(input: VideoThreadPageInput): string {
   const { take, edit } = input;
   const sig = videoPageSignature(input);
-  const badge = statusMeta(edit.status);
+  const badge = statusMeta(edit);
   const duration = formatDuration(take.capture.durationMs, true);
   const cues = input.srtText ? parseSrt(input.srtText) : [];
   const outputs = (input.outputs ?? []).slice(0, MAX_OUTPUTS);
