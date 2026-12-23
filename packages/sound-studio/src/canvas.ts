@@ -1,51 +1,49 @@
-import type { App } from "./app.ts";
-import { $, button, clock, fill, h, icon, iconButton, megabytes } from "./dom.ts";
-import { lagOf, placesOf, rateOf, type NodeState } from "./engine.ts";
-import { MODELS } from "./models.ts";
-import {
-  DEFS,
-  KIND_NAMES,
-  modelsOf,
-  wireProblem,
-  type NodeDef,
-  type Port,
-  type Wire,
-} from "./registry.ts";
-import type { Lane } from "./results.ts";
-import { SR, type Kind, type SpeakerItem, type TextItem } from "./types.ts";
-
-export const speakerColor = (n: number) => `hsl(${(205 + n * 137) % 360} 62% 55%)`;
-export const DEVICE_NAMES = { cpu: "CPU", gpu: "GPU", npu: "NPU" } as const;
-export const loadText = (rate: number) =>
-  rate <= 1
-    ? `עומס ${Math.max(1, Math.round(rate * 100))}%`
-    : `איטי פי ${(Math.round(rate * 10) / 10).toLocaleString("he")} מהדיבור`;
+import { wireProblem, type Board, type Graph, type Port, type Wire } from "./board.ts";
+import { $, button, fill, h, icon, iconButton } from "./dom.ts";
 
 interface Held {
   readonly id: string;
   readonly port: Port;
   readonly side: "in" | "out";
 }
+export interface CardFace {
+  /** A button in the card's head. */
+  readonly button?: HTMLElement;
+  /** Runs a few times a second while something moves, so it only touches text and transforms. */
+  update(): void;
+}
+/** What the cards of one feature say. */
+export interface Face {
+  title(id: string): string;
+  /** Fills the middle of a card. */
+  card(id: string, live: HTMLElement): CardFace;
+  foot(id: string): readonly [text: string, look: "" | "failed" | "slow" | "off"];
+  /** The cards on the way a shown run took. Without it nothing is lit or faded. */
+  readonly path?: { has(id: string): boolean } | undefined;
+}
 interface CardParts {
   readonly el: HTMLElement;
-  readonly live: HTMLElement;
   readonly foot: HTMLElement;
-  readonly play: HTMLElement | undefined;
-  readonly update: (at: number, moving: boolean) => void;
+  readonly face: CardFace;
+}
+interface End {
+  readonly id: string;
+  readonly port: string;
 }
 export interface CanvasActions {
   /** Opens the list of nodes that can go in this place. */
-  pick(near: {
-    from?: { id: string; port: string; kind: Kind };
-    to?: { id: string; port: string; kind: Kind };
-    wire?: Wire;
-    at?: { x: number; y: number };
-  }): void;
+  pick(near: { from?: End; to?: End; wire?: Wire; at?: { x: number; y: number } }): void;
   inspect(id: string): void;
+}
+interface Place {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
 }
 
 export class CanvasView {
-  private readonly app: App;
+  private board: Board;
+  private face: Face;
   private readonly act: CanvasActions;
   private readonly view = $("view");
   private readonly world = $("world");
@@ -57,16 +55,31 @@ export class CanvasView {
   private zoom = 1;
   private held: Held | undefined;
   private loose: { x: number; y: number } | undefined;
+  /** Where each canvas was left, so coming back to it shows the same part. */
+  private readonly places = new WeakMap<Board, Place>();
 
-  constructor(app: App, act: CanvasActions) {
-    this.app = app;
+  constructor(board: Board, face: Face, act: CanvasActions) {
     this.act = act;
+    this.board = board;
+    this.face = face;
     this.pointers();
     new ResizeObserver(() => this.drawWires()).observe(this.view);
   }
+  /** Shows another canvas. Answers false when it was never on screen, so it has no place yet. */
+  show(board: Board, face: Face) {
+    this.places.set(this.board, { x: this.x, y: this.y, zoom: this.zoom });
+    this.board = board;
+    this.face = face;
+    this.held = undefined;
+    this.loose = undefined;
+    const place = this.places.get(board);
+    if (place) ({ x: this.x, y: this.y, zoom: this.zoom } = place);
+    this.render();
+    return place !== undefined;
+  }
 
   render() {
-    const { graph } = this.app;
+    const { graph } = this.board;
     const full = new Set(
       graph.wires.flatMap((w) => [`${w.from}:out:${w.out}`, `${w.to}:in:${w.in}`]),
     );
@@ -74,20 +87,10 @@ export class CanvasView {
     fill(
       this.cards,
       graph.nodes.map((n) => {
-        const def = DEFS.get(n.type)!,
-          audio = def.outputs.find((p) => p.kind === "audio"),
+        const def = this.board.def(n.id),
           live = h("div", { class: "live" }),
           foot = h("footer"),
-          play = audio
-            ? iconButton(
-                "האזנה לנקודה הזאת",
-                "play",
-                () => void this.app.hear(`${n.id}.${audio.id}`),
-                {
-                  "data-act": "",
-                },
-              )
-            : undefined,
+          face = this.face.card(n.id, live),
           ports = (side: "in" | "out", list: readonly Port[]) =>
             h(
               "div",
@@ -96,7 +99,8 @@ export class CanvasView {
                 h(
                   "div",
                   {
-                    class: `port k-${p.kind}${full.has(`${n.id}:${side}:${p.id}`) ? " full" : ""}`,
+                    class: `port${full.has(`${n.id}:${side}:${p.id}`) ? " full" : ""}`,
+                    style: `--c:var(${this.board.kit.kinds[p.kind]!.color})`,
                     "data-node": n.id,
                     "data-port": p.id,
                     "data-side": side,
@@ -122,12 +126,12 @@ export class CanvasView {
               },
             },
             ports("in", def.inputs),
-            h("header", {}, icon(def.icon), h("h2", {}, this.title(n.id)), play),
+            h("header", {}, icon(def.icon), h("h2", {}, this.face.title(n.id)), face.button),
             live,
             foot,
             ports("out", def.outputs),
           );
-        this.parts.set(n.id, { el, live, foot, play, update: this.content(n.id, def, live) });
+        this.parts.set(n.id, { el, foot, face });
         return el;
       }),
     );
@@ -135,191 +139,32 @@ export class CanvasView {
     this.select();
     this.tick();
   }
-  private title(id: string) {
-    const n = this.app.node(id)!,
-      def = DEFS.get(n.type)!;
-    if (n.type === "clip") {
-      const take = this.app.takes.find((t) => t.id === n.params.clip);
-      return take?.name ?? "דוגמה בעברית";
-    }
-    if (def.voice && this.app.voicesOf(def.voice).length > 1 && n.type !== "diarize")
-      return `${def.title.replace("?", "")}: ${this.app.voice(String(n.params.who), def.voice)?.name ?? ""}`;
-    return def.title;
-  }
   height = (id: string) => this.parts.get(id)?.el.offsetHeight ?? 110;
   select() {
-    for (const [id, p] of this.parts) p.el.classList.toggle("sel", id === this.app.selected);
+    for (const [id, p] of this.parts) p.el.classList.toggle("sel", id === this.board.selected);
     this.drawWires();
     this.drawHint();
   }
 
-  /** What a card shows while it works: the sound's level, the answer, the last words. */
-  private content(id: string, def: NodeDef, live: HTMLElement): CardParts["update"] {
-    const out = def.outputs[0] ?? def.inputs[0],
-      lane = (): Lane | undefined =>
-        this.app.results?.lanes.get(
-          def.outputs.length
-            ? `${id}.${out!.id}`
-            : (this.app.graph.wires
-                .filter((w) => w.to === id)
-                .map((w) => `${w.from}.${w.out}`)[0] ?? ""),
-        );
-    if (!out) return () => undefined;
-    if (out.kind === "audio") {
-      const bar = h("i");
-      live.append(h("div", { class: "meter" }, bar));
-      return (at, moving) => {
-        const l = lane(),
-          v = moving && l?.kind === "audio" ? l.peaks.top((at - 0.15) * SR, (at + 0.05) * SR) : 0;
-        bar.style.transform = `scaleX(${Math.min(1, Math.sqrt(v) * 1.15).toFixed(2)})`;
-      };
-    }
-    if (out.kind === "gate") {
-      const lamp = h("div", { class: "lamp" }),
-        bar = h("i", { style: "background:var(--gate)" }),
-        words = h("span", { class: "dim" });
-      live.append(lamp, h("div", { class: "meter" }, bar), words);
-      return (at) => {
-        const l = lane(),
-          ready = l?.kind === "gate",
-          t = Math.min(at, ready ? (l.value.length * l.value.step) / SR - 0.01 : 0) * SR,
-          v = ready ? l.value.at(t) : 0,
-          on = ready && l.on.at(t) > 0;
-        lamp.classList.toggle("on", on);
-        bar.style.transform = `scaleX(${v.toFixed(2)})`;
-        words.textContent = ready ? (on ? "כן" : "לא") : "";
-      };
-    }
-    if (out.kind === "text") {
-      const words = h("div", { class: "words" });
-      live.append(words);
-      return (at, moving) => {
-        const l = lane();
-        let last: TextItem | undefined;
-        if (l?.kind === "text")
-          for (const i of l.items.values())
-            if ((!moving || i.t0 <= at + 0.3) && (!last || i.t0 >= last.t0)) last = i;
-        const text = last?.text ?? "";
-        words.textContent = text.length > 64 ? `…${text.slice(-62)}` : text;
-      };
-    }
-    if (out.kind === "speakers") {
-      let shown = "";
-      return (at, moving) => {
-        const l = lane(),
-          now = new Map<number, SpeakerItem>();
-        if (l?.kind === "speakers")
-          for (const s of l.items.values())
-            if (!moving || (s.t0 <= at && s.t1 >= at - 1.6)) now.set(s.speaker, s);
-        const list = [...now.values()].toSorted((a, b) => a.speaker - b.speaker).slice(0, 3),
-          key = list.map((s) => this.app.speakerName(s.speaker, s.me)).join();
-        if (key === shown) return;
-        shown = key;
-        fill(
-          live,
-          list.map((s) =>
-            h(
-              "span",
-              { class: "who", style: `--c:${speakerColor(s.speaker)}` },
-              this.app.speakerName(s.speaker, s.me),
-            ),
-          ),
-        );
-      };
-    }
-    const words = h("div", { class: "words" });
-    live.append(words);
-    return (at, moving) => {
-      const l = lane(),
-        heard = l?.kind === "events" ? l.items.filter((e) => !moving || e.t0 <= at) : [],
-        end = heard.reduce((t, e) => Math.max(t, e.t1), 0),
-        last = heard.filter((e) => e.t1 > end - 0.1).toSorted((a, b) => b.p - a.p);
-      words.textContent = last.length
-        ? `${last
-            .slice(0, 3)
-            .map((e) => e.label)
-            .join(", ")} · ${clock(last[0]!.t0)}`
-        : "";
-    };
-  }
-  /** Runs a few times a second while something moves, so it only touches text and transforms. */
   tick() {
-    const { app } = this,
-      { engine } = app,
-      moving = engine.running || app.player.playing;
+    const { path } = this.face;
     for (const [id, p] of this.parts) {
-      const s = app.state(id);
-      // While working, every card shows the moment it has reached, not the moment being recorded.
-      p.update(
-        engine.running && !app.player.playing ? engine.head / SR - (s ? lagOf(s) : 0) : app.now,
-        moving,
-      );
-      const [text, look] = this.footer(id, s);
+      p.face.update();
+      const [text, look] = this.face.foot(id);
       if (p.foot.textContent !== text) p.foot.textContent = text;
       p.el.classList.toggle("failed", look === "failed");
       p.el.classList.toggle("slow", look === "slow");
       p.el.classList.toggle("off", look === "off");
-      if (p.play) {
-        const on = app.hearing?.startsWith(`${id}.`) ?? false;
-        if (p.play.classList.contains("on") !== on) {
-          p.play.classList.toggle("on", on);
-          fill(p.play, icon(on ? "pause" : "play"));
-        }
-      }
+      p.el.classList.toggle("lit", path?.has(id) ?? false);
+      p.el.classList.toggle("faded", path !== undefined && !path.has(id));
     }
-  }
-  private footer(id: string, s: NodeState | undefined): [string, string] {
-    const n = this.app.node(id)!,
-      def = DEFS.get(n.type)!,
-      open = def.inputs.filter(
-        (p) => !this.app.graph.wires.some((w) => w.to === id && w.in === p.id),
-      );
-    if (open.length)
-      return [
-        `חסר חיבור: ${open.map((p) => p.label).join(", ")}`,
-        this.app.engine.running ? "off" : "",
-      ];
-    if (
-      s &&
-      s.status !== "failed" &&
-      this.app.graph.wires.some((w) => w.to === id && this.app.state(w.from)?.status === "failed")
-    )
-      return ["נעצר: הצומת שלפניו נכשל", "off"];
-    if (n.type === "mic") return [this.app.engine.phase === "live" ? "פתוח" : "בלי הגבלת זמן", ""];
-    if (!modelsOf(n).length && !def.tool)
-      return [s?.status === "failed" ? s.message : "", s?.status ?? ""];
-    const cost = this.app.engine.running ? undefined : this.app.results?.costs[id],
-      where = (cost?.devices ?? s?.ran ?? placesOf(n, this.app.here.native))
-        .map((d) => DEVICE_NAMES[d])
-        .join(" + ");
-    if (!s || !this.app.engine.running) {
-      if (s?.status === "failed") return [s.message, "failed"];
-      return [cost ? `${where} · ${loadText(cost.rate)}` : where, ""];
-    }
-    if (s.status === "failed") return [s.message, "failed"];
-    const tool = def.tool && this.app.engine.loads.has(`DesertAnt ${def.tool}`);
-    if (tool) return ["מוריד את הכלי", ""];
-    if (s.status === "run" && this.app.engine.held(s)) return ["מחכה לתשובה בסוף ההקלטה", ""];
-    if (s.status === "load") {
-      for (const m of modelsOf(n)) {
-        const l = this.app.engine.loads.get(MODELS[m]!.label);
-        if (l) return [`מוריד ${megabytes(l.got)} מתוך ${megabytes(l.total)}`, ""];
-      }
-      return ["טוען מודל", ""];
-    }
-    const lag = lagOf(s),
-      rate = rateOf(s);
-    if (s.status === "done") return [`${where} · ${loadText(rate)}`, ""];
-    if (this.app.engine.phase === "live" && lag > 4)
-      return [`${where} · מפגר ${clock(lag)}`, "slow"];
-    return [rate ? `${where} · ${loadText(rate)}` : where, rate > 1 ? "slow" : ""];
   }
 
   private portAt(id: string, side: "in" | "out", port: string) {
-    const n = this.app.node(id),
+    const n = this.board.node(id),
       el = this.parts.get(id)?.el;
     if (!n || !el) return undefined;
-    const list = DEFS.get(n.type)![side === "in" ? "inputs" : "outputs"],
+    const list = this.board.def(id)[side === "in" ? "inputs" : "outputs"],
       i = list.findIndex((p) => p.id === port),
       // Matches `justify-content: space-around` of the port row, without asking for a layout.
       x = n.x + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
@@ -332,7 +177,7 @@ export class CanvasView {
   /** A wire that would vanish behind a card on its way goes around it. */
   private route(w: Wire, a: { x: number; y: number }, b: { x: number; y: number }) {
     const stops = [a];
-    for (const n of this.app.graph.nodes.toSorted((p, q) => p.y - q.y)) {
+    for (const n of this.board.graph.nodes.toSorted((p, q) => p.y - q.y)) {
       const el = this.parts.get(n.id)?.el,
         from = stops.at(-1)!;
       if (!el || n.id === w.from || n.id === w.to) continue;
@@ -362,14 +207,20 @@ export class CanvasView {
         parts.push(p);
         return p;
       };
-    this.app.graph.wires.forEach((w, i) => {
+    this.board.graph.wires.forEach((w, i) => {
       const a = this.portAt(w.from, "out", w.out),
         b = this.portAt(w.to, "in", w.in);
       if (!a || !b) return;
-      const kind = DEFS.get(this.app.node(w.from)!.type)!.outputs.find((p) => p.id === w.out)!.kind,
-        on = this.app.wire === w,
-        d = this.route(w, a, b);
-      add(d, `line${on ? " on" : ""}`, `var(--${kind})`);
+      const { kind } = this.board.def(w.from).outputs.find((p) => p.id === w.out)!,
+        on = this.board.wire === w,
+        d = this.route(w, a, b),
+        { path } = this.face,
+        faded = path !== undefined && !(path.has(w.from) && path.has(w.to));
+      add(
+        d,
+        `line${on ? " on" : ""}${faded ? " faded" : ""}`,
+        `var(${this.board.kit.kinds[kind]!.color})`,
+      );
       add(d, "grab").dataset.wire = String(i);
     });
     if (this.held && this.loose) {
@@ -384,7 +235,7 @@ export class CanvasView {
   private drawHint() {
     const el = $("hint"),
       { held } = this,
-      { wire } = this.app;
+      { wire } = this.board;
     for (const p of this.cards.querySelectorAll<HTMLElement>(".port")) {
       const ok = held && this.fits(held, p);
       p.classList.toggle("yes", ok === true);
@@ -397,26 +248,21 @@ export class CanvasView {
       p.classList.toggle("no", held !== undefined && !ok && !p.classList.contains("held"));
     }
     el.hidden = !held && !wire;
-    if (held)
+    if (held) {
+      const { name } = this.board.kit.kinds[held.port.kind]!;
       fill(
         el,
-        h(
-          "span",
-          {},
-          held.side === "out"
-            ? `לאן להעביר ${KIND_NAMES[held.port.kind]}?`
-            : `מאיפה להביא ${KIND_NAMES[held.port.kind]}?`,
-        ),
+        h("span", {}, held.side === "out" ? `לאן להעביר ${name}?` : `מאיפה להביא ${name}?`),
         button("צומת חדש", "plus", () => this.pickFromHeld(), { class: "b" }),
         iconButton("ביטול", "close", () => this.drop()),
       );
-    else if (wire)
+    } else if (wire)
       fill(
         el,
-        button("ניתוק", "cut", () => this.app.disconnect(wire), { class: "b" }),
+        button("ניתוק", "cut", () => this.board.disconnect(wire), { class: "b" }),
         button("צומת באמצע", "plus", () => this.act.pick({ wire }), { class: "b" }),
         iconButton("סגירה", "close", () => {
-          this.app.wire = undefined;
+          this.board.wire = undefined;
           this.select();
         }),
       );
@@ -425,7 +271,7 @@ export class CanvasView {
     const { held } = this;
     if (!held) return;
     this.drop();
-    const end = { id: held.id, port: held.port.id, kind: held.port.kind };
+    const end = { id: held.id, port: held.port.id };
     this.act.pick({
       ...(held.side === "out" ? { from: end } : { to: end }),
       ...(at ? { at } : {}),
@@ -433,7 +279,7 @@ export class CanvasView {
   }
   private fits(held: Held, el: HTMLElement) {
     if (el.dataset.kind !== held.port.kind || el.dataset.side === held.side) return false;
-    return !wireProblem(this.app.graph, this.wireTo(held, el));
+    return !wireProblem(this.board.kit, this.board.graph, this.wireTo(held, el));
   }
   private wireTo(held: Held, el: HTMLElement): Wire {
     const id = el.dataset.node!,
@@ -445,13 +291,13 @@ export class CanvasView {
   private hold(el: HTMLElement) {
     const id = el.dataset.node!,
       side = el.dataset.side as "in" | "out",
-      def = DEFS.get(this.app.node(id)!.type)!;
+      def = this.board.def(id);
     this.held = {
       id,
       side,
       port: (side === "in" ? def.inputs : def.outputs).find((p) => p.id === el.dataset.port)!,
     };
-    this.app.wire = undefined;
+    this.board.wire = undefined;
   }
   private drop() {
     this.held = undefined;
@@ -484,7 +330,7 @@ export class CanvasView {
     this.apply();
   }
   fit() {
-    const { nodes } = this.app.graph;
+    const { nodes } = this.board.graph;
     if (!nodes.length) return;
     const r = this.view.getBoundingClientRect(),
       left = Math.min(...nodes.map((n) => n.x)),
@@ -499,15 +345,17 @@ export class CanvasView {
   }
   /** Where a new node goes when nothing says otherwise. */
   spot(near?: { from?: string; to?: string; wire?: Wire }) {
-    const a = near?.from ?? near?.wire?.from ?? (near?.to ? undefined : this.app.selected),
+    const a = near?.from ?? near?.wire?.from ?? (near?.to ? undefined : this.board.selected),
       b = near?.to ?? near?.wire?.to,
       free = (x: number, y: number) => {
-        while (this.app.graph.nodes.some((n) => Math.abs(n.x - x) < 200 && Math.abs(n.y - y) < 100))
+        while (
+          this.board.graph.nodes.some((n) => Math.abs(n.x - x) < 200 && Math.abs(n.y - y) < 100)
+        )
           x += 236;
         return { x, y };
       };
-    const from = this.app.node(a),
-      to = this.app.node(b);
+    const from = this.board.node(a),
+      to = this.board.node(b);
     if (from && to) return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
     if (from) return free(from.x, from.y + this.height(from.id) + 72);
     if (to) return free(to.x, to.y - 180);
@@ -516,7 +364,7 @@ export class CanvasView {
     return free(c.x - 104, c.y - 50);
   }
   reveal(id: string) {
-    const n = this.app.node(id);
+    const n = this.board.node(id);
     if (!n) return;
     const r = this.view.getBoundingClientRect(),
       x = n.x * this.zoom + this.x,
@@ -585,9 +433,9 @@ export class CanvasView {
       } else if (card) {
         mode = "node";
         id = card.dataset.id!;
-        const n = this.app.node(id)!;
+        const n = this.board.node(id)!;
         origin = { x: n.x, y: n.y };
-        before = JSON.stringify(this.app.graph);
+        before = JSON.stringify(this.board.graph);
       } else {
         mode = "pan";
         origin = { x: this.x, y: this.y };
@@ -617,7 +465,7 @@ export class CanvasView {
         this.y = origin.y + dy;
         this.apply();
       } else if (mode === "node") {
-        const n = this.app.node(id),
+        const n = this.board.node(id),
           el = this.parts.get(id)?.el;
         if (!n || !el) return;
         n.x = Math.round(origin.x + dx / this.zoom);
@@ -671,11 +519,11 @@ export class CanvasView {
       if (was === "node") {
         if (moved) this.settle(before);
         else {
-          this.app.wire = undefined;
+          this.board.wire = undefined;
           this.held = undefined;
-          this.app.selected = id;
+          this.board.selected = id;
           tap(() => {
-            this.app.tell("select");
+            this.board.tell("select");
             this.act.inspect(id);
           });
         }
@@ -684,13 +532,13 @@ export class CanvasView {
         if (wasHeld && !moved) {
           const wire = this.wireTo(this.held!, port);
           this.drop();
-          this.app.connect(wire);
+          this.board.connect(wire);
         } else if (moved && this.held) {
           const to = portUnder(e.clientX, e.clientY);
           if (to) {
             const wire = this.wireTo(this.held, to);
             this.drop();
-            this.app.connect(wire);
+            this.board.connect(wire);
           } else {
             const at = this.toWorld(e.clientX, e.clientY);
             tap(() => this.pickFromHeld(at));
@@ -700,14 +548,14 @@ export class CanvasView {
         const path = target!.closest<SVGElement>(".grab");
         if (path) {
           this.held = undefined;
-          this.app.selected = undefined;
-          this.app.wire = this.app.graph.wires[Number(path.dataset.wire)];
+          this.board.selected = undefined;
+          this.board.wire = this.board.graph.wires[Number(path.dataset.wire)];
         } else {
           this.held = undefined;
-          this.app.selected = undefined;
-          this.app.wire = undefined;
+          this.board.selected = undefined;
+          this.board.wire = undefined;
         }
-        this.app.tell("select");
+        this.board.tell("select");
       }
     };
     this.view.addEventListener("pointerup", up);
@@ -728,16 +576,16 @@ export class CanvasView {
   }
   /** Turns a finished drag into one undo step. */
   private settle(before: string) {
-    const now = JSON.stringify(this.app.graph.nodes.map((n) => [n.id, n.x, n.y]));
-    const was = JSON.parse(before) as typeof this.app.graph;
-    for (const n of this.app.graph.nodes) {
+    const now = JSON.stringify(this.board.graph.nodes.map((n) => [n.id, n.x, n.y]));
+    const was = JSON.parse(before) as Graph;
+    for (const n of this.board.graph.nodes) {
       const old = was.nodes.find((v) => v.id === n.id);
       if (old) {
         n.x = old.x;
         n.y = old.y;
       }
     }
-    this.app.change((g) => {
+    this.board.change((g) => {
       for (const [id, x, y] of JSON.parse(now) as [string, number, number][]) {
         const n = g.nodes.find((v) => v.id === id);
         if (n) {

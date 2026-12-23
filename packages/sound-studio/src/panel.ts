@@ -1,6 +1,6 @@
 import type { App, Tab } from "./app.ts";
-import { DEVICE_NAMES, loadText, speakerColor } from "./canvas.ts";
 import { $, button, clock, fill, h, icon, iconButton, toast } from "./dom.ts";
+import { DEVICE_NAMES, loadText, speakerColor } from "./features/sound-face.ts";
 import { saveText, saveWav } from "./host.ts";
 import { DEFS } from "./registry.ts";
 import type { Recording } from "./store.ts";

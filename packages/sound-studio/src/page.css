@@ -480,21 +480,6 @@ p {
   background: var(--foreground);
   border-color: var(--foreground);
 }
-.k-audio {
-  --c: var(--audio);
-}
-.k-gate {
-  --c: var(--gate);
-}
-.k-text {
-  --c: var(--text);
-}
-.k-speakers {
-  --c: var(--speakers);
-}
-.k-events {
-  --c: var(--events);
-}
 #world.far .card header .i,
 #world.far .card .live,
 #world.far .card footer,

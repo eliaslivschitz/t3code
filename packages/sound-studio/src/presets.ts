@@ -1,4 +1,5 @@
-import { clean, defaults, DEFS, type Graph } from "./registry.ts";
+import { COLUMN, defaults, ROW } from "./board.ts";
+import { clean, DEFS, type Graph } from "./registry.ts";
 import type { Device, Params } from "./types.ts";
 
 export interface Preset {
@@ -14,9 +15,6 @@ export interface Preset {
   ])[];
   readonly wires: string;
 }
-export const COLUMN = 236,
-  ROW = 176;
-
 export const PRESETS: readonly Preset[] = [
   {
     id: "talk",
@@ -143,58 +141,4 @@ export function build(preset: Preset, device: (type: string) => Device): Graph {
       };
     }),
   });
-}
-
-/** Rows follow the flow; inside a row nodes sit under what feeds them, without overlapping. */
-export function tidy(graph: Graph, heightOf: (id: string) => number) {
-  const row = new Map<string, number>(),
-    feeds = (id: string) => graph.wires.filter((w) => w.to === id).map((w) => w.from);
-  const depth = (id: string): number => {
-    const known = row.get(id);
-    if (known !== undefined) return known;
-    const d = Math.max(-1, ...feeds(id).map(depth)) + 1;
-    row.set(id, d);
-    return d;
-  };
-  for (const n of graph.nodes) depth(n.id);
-  // A second source joining lower down sits right above what it feeds.
-  for (const n of graph.nodes)
-    if (!feeds(n.id).length) {
-      const next = graph.wires.filter((w) => w.from === n.id).map((w) => row.get(w.to)!);
-      if (next.length) row.set(n.id, Math.min(...next) - 1);
-    }
-  const rows: string[][] = [];
-  for (const [id, r] of row) (rows[r] ??= []).push(id);
-  const x = new Map(graph.nodes.map((n) => [n.id, n.x]));
-  const place = (ids: string[], want: (id: string) => number) => {
-    const wanted = ids.map((id) => ({ id, at: want(id) })).toSorted((a, b) => a.at - b.at);
-    let shift = 0;
-    wanted.forEach((w, i) => {
-      if (i) w.at = Math.max(w.at, wanted[i - 1]!.at + COLUMN);
-    });
-    for (const w of wanted) shift += want(w.id) - w.at;
-    shift /= wanted.length || 1;
-    for (const w of wanted) x.set(w.id, w.at + shift);
-  };
-  const middle = (ids: string[], fallback: number) =>
-    ids.length ? ids.reduce((a, id) => a + x.get(id)!, 0) / ids.length : fallback;
-  for (let pass = 0; pass < 4; pass++) {
-    for (const ids of rows) place(ids, (id) => middle(feeds(id), x.get(id)!));
-    for (const ids of rows.toReversed())
-      place(ids, (id) =>
-        middle(
-          graph.wires.filter((w) => w.from === id).map((w) => w.to),
-          x.get(id)!,
-        ),
-      );
-  }
-  let y = 0;
-  for (const ids of rows) {
-    for (const id of ids) {
-      const n = graph.nodes.find((v) => v.id === id)!;
-      n.x = Math.round(x.get(id)!);
-      n.y = Math.round(y);
-    }
-    y += Math.max(...ids.map(heightOf)) + 72;
-  }
 }

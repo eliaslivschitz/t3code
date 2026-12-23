@@ -1,0 +1,158 @@
+import { choicesOf, type Field, type Options, type Params, type Value } from "./board.ts";
+import { h } from "./dom.ts";
+
+export function select(
+  id: string,
+  options: Options,
+  value: string,
+  set: (v: string) => void,
+): HTMLSelectElement {
+  const el = h(
+    "select",
+    { id, onchange: () => set(el.value) },
+    options.map(([v, label]) => h("option", { value: v, selected: v === value }, label)),
+  );
+  return el;
+}
+
+export interface FieldEdit {
+  readonly value: Value;
+  readonly params: Params;
+  /** Keeps a new value. `redraw` says that other fields may depend on this one. */
+  set(value: Value, redraw?: boolean): void;
+}
+/** The control of one setting. A voice and a model are drawn by the feature that knows them. */
+export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElement {
+  const id = `f-${f.id}`,
+    note = f.hint ? h("small", {}, f.hint) : undefined,
+    boxed = (...body: Parameters<typeof h>[2][]) =>
+      h("div", { class: "field" }, h("label", { for: id }, f.label), ...body, note);
+  switch (f.type) {
+    case "toggle": {
+      const b = h(
+        "button",
+        {
+          type: "button",
+          class: "toggle",
+          role: "switch",
+          "aria-checked": String(value === true),
+          onclick: () => {
+            const next = b.getAttribute("aria-checked") !== "true";
+            b.setAttribute("aria-checked", String(next));
+            set(next, true);
+          },
+        },
+        note ? h("span", {}, h("span", {}, f.label), note) : h("span", {}, f.label),
+      );
+      return b;
+    }
+    case "range": {
+      const shown = h("span", { class: "num dim" }),
+        show = (v: string) => (shown.textContent = `${v}${f.unit ? ` ${f.unit}` : ""}`),
+        input = h("input", {
+          type: "range",
+          id,
+          min: f.min,
+          max: f.max,
+          step: f.step,
+          oninput: () => show(input.value),
+          onchange: () => set(Number(input.value)),
+        });
+      input.value = String(value);
+      show(String(value));
+      return h(
+        "div",
+        { class: "field" },
+        h("label", { for: id }, h("span", {}, f.label), shown),
+        input,
+        note,
+      );
+    }
+    case "number": {
+      const input = h("input", {
+        type: "number",
+        id,
+        inputmode: "numeric",
+        min: f.min,
+        max: f.max,
+        value: String(value ?? f.value),
+        onchange: () => {
+          const typed = Math.round(Number(input.value)),
+            next = Number.isFinite(typed) ? Math.min(f.max, Math.max(f.min, typed)) : f.value;
+          input.value = String(next);
+          set(next);
+        },
+      });
+      return boxed(
+        h("div", { class: "row" }, input, f.unit ? h("span", { class: "dim" }, f.unit) : undefined),
+      );
+    }
+    case "select": {
+      const options = choicesOf(f.options, params),
+        now = String(value ?? ""),
+        // What is saved but no longer offered stays visible, so opening a node never changes it.
+        known = options.some(([v]) => v === now),
+        all: Options = known ? options : [[now, now ? `לא נמצא: ${now}` : "לא נבחר"], ...options];
+      return boxed(select(id, all, now, (v) => set(v, true)));
+    }
+    case "many": {
+      const chosen = new Set(Array.isArray(value) ? (value as string[]) : f.value),
+        options = choicesOf(f.options, params),
+        lost = [...chosen].filter((v) => !options.some(([o]) => o === v)),
+        all: Options = [...options, ...lost.map((v) => [v, `לא נמצא: ${v}`] as const)];
+      return h(
+        "div",
+        { class: "field", role: "group", "aria-label": f.label },
+        h("span", { class: "label" }, f.label),
+        h(
+          "div",
+          { class: "picks" },
+          all.map(([v, label]) => {
+            const b = h(
+              "button",
+              {
+                type: "button",
+                class: "chip",
+                "aria-pressed": String(chosen.has(v)),
+                onclick: () => {
+                  if (!chosen.delete(v)) chosen.add(v);
+                  b.setAttribute("aria-pressed", String(chosen.has(v)));
+                  // The order of the list, not of the taps.
+                  set(
+                    all.map(([o]) => o).filter((o) => chosen.has(o)),
+                    true,
+                  );
+                },
+              },
+              label,
+            );
+            return b;
+          }),
+        ),
+        note,
+      );
+    }
+    case "area": {
+      const input = h("textarea", {
+        id,
+        rows: 5,
+        dir: "auto",
+        placeholder: f.placeholder,
+        value: String(value ?? ""),
+        onchange: () => set(input.value),
+      });
+      return boxed(input);
+    }
+    default: {
+      const input = h("input", {
+        type: "text",
+        id,
+        dir: "auto",
+        placeholder: "placeholder" in f ? f.placeholder : "",
+        value: String(value ?? ""),
+        onchange: () => set(input.value),
+      });
+      return boxed(input);
+    }
+  }
+}

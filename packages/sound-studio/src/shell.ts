@@ -1,0 +1,649 @@
+import type { Board, Field, Graph, Near, NodeDef } from "./board.ts";
+import { CanvasView, type CanvasActions, type Face } from "./canvas.ts";
+import { $, button, fill, h, icon, iconButton, toast } from "./dom.ts";
+import { fieldView, type FieldEdit } from "./fields.ts";
+
+type Child = Parameters<typeof h>[2];
+
+export interface Preset {
+  readonly title: string;
+  readonly note: string;
+  graph(): Graph;
+}
+export interface SavedCanvas {
+  readonly id: string;
+  readonly name: string;
+  readonly graph: Graph;
+}
+/** The bottom bar: one main button, what is going on, and at most one more button. */
+export interface Bar {
+  readonly go: {
+    readonly label: string;
+    readonly icon: string;
+    readonly look?: "stop" | "off";
+  };
+  /** Left out when what stands there stays true. */
+  readonly time?: string;
+  readonly text: string;
+  readonly tone?: "" | "warn" | "bad";
+  /** Empty when there is no second button. */
+  readonly second: string;
+}
+export interface Panel {
+  /** The panel lives in the side column on a wide screen and in a sheet on a narrow one. */
+  mount(tabs: HTMLElement, pane: HTMLElement): void;
+  render(): void;
+  tick(): void;
+  /** Called when a covered panel is back in view. */
+  redraw(): void;
+}
+/** One feature on the page: its canvas, and everything around it that is its own. */
+export interface Desk {
+  readonly board: Board;
+  readonly face: Face;
+  readonly panel: Panel;
+  readonly presets: readonly Preset[];
+  readonly saved: readonly SavedCanvas[];
+  saveAs(name: string): Promise<void>;
+  drop(id: string): Promise<void>;
+  /** Puts a ready-made or saved canvas in place of the current one. */
+  load(graph: Graph): void;
+  /** Whether a node can be added here and now. */
+  offers(def: NodeDef): boolean;
+  /** Said next to a node's hint in the list, such as the size of its download. */
+  extra?(def: NodeDef): Child;
+  /** Buttons at the end of the top bar. */
+  readonly top?: readonly HTMLElement[];
+  /** A control for a field that only this feature knows. */
+  field?(id: string, f: Field, edit: FieldEdit): HTMLElement | undefined;
+  /** What stands above and below the fields of a node. */
+  above?(id: string): Child;
+  below?(id: string): Child;
+  /** More buttons for a node, before delete. */
+  actions?(id: string): Child;
+  bar(): Bar;
+  /** `free` resolves when an open sheet let go of what it held, such as the microphone. */
+  go(free: Promise<void>): void;
+  second(): void;
+  /** True while a tap on the main button has to wait. */
+  readonly busy?: boolean;
+  /** The strip above the bar on a narrow screen. */
+  peek(): { readonly text: string; readonly rest: string; readonly live?: boolean };
+  /** True while something moves, so the page refreshes a few times a second. */
+  readonly moving: boolean;
+  /** The page came back into view. */
+  visible?(): void;
+  /** This feature is on screen now. */
+  shown?(): void;
+}
+export interface Feature {
+  readonly id: string;
+  readonly title: string;
+  readonly note: string;
+  readonly icon: string;
+  /** Called once, the first time it is chosen. */
+  open(shell: Shell): Promise<Desk>;
+  /** A few words in the list, such as what runs right now. */
+  status?(): string | undefined;
+  /** Something of this feature goes on while another one is on screen. */
+  running?(): string | undefined;
+}
+
+/** The page around the canvas. It knows how things look, and asks the open feature what they say. */
+export class Shell {
+  readonly narrow = matchMedia("(max-width: 759px)");
+  readonly wide = matchMedia("(min-width: 1100px)");
+  canvas!: CanvasView;
+  desk!: Desk;
+  feature!: Feature;
+  private readonly features: readonly Feature[];
+  private readonly desks = new Map<string, Desk>();
+  private readonly chosen: (id: string) => void;
+  private closing: (() => void | Promise<void>) | undefined;
+  private back: Element | null = null;
+  /** The open sheet is the results, which stay open while a recording starts or stops. */
+  private reading = false;
+  /** The node whose settings the open sheet shows. */
+  private editing: string | undefined;
+  private readonly go = h("button", { type: "button", id: "go" });
+  private readonly time = h("div", { class: "time num", "aria-live": "off" });
+  private readonly state = h("div", { class: "state" });
+  private readonly second = h("button", { type: "button", class: "b second" });
+  private readonly peekText = h("span", { class: "words" });
+  private readonly undo = iconButton("ביטול הפעולה", "undo", () => this.desk.board.undo());
+  private readonly redo = iconButton("חזרה על הפעולה", "redo", () => this.desk.board.redo());
+  private readonly runs = button("", "record", () => undefined, { class: "b quiet runs" });
+  private goLook = "";
+
+  constructor(features: readonly Feature[], chosen: (id: string) => void) {
+    this.features = features;
+    this.chosen = chosen;
+  }
+
+  /** Puts a feature on screen. */
+  async open(id: string) {
+    const feature = this.features.find((f) => f.id === id) ?? this.features[0]!;
+    if (feature === this.feature) return;
+    let desk = this.desks.get(feature.id);
+    if (!desk) {
+      desk = await feature.open(this);
+      this.desks.set(feature.id, desk);
+      const { board } = desk;
+      board.onChange((part) => {
+        if (this.desk?.board !== board) this.runningElsewhere();
+        else {
+          if (part === "graph" || part === "takes" || part === "voices") {
+            this.canvas.render();
+            this.steps();
+          }
+          if (part !== "status" && part !== "panel") {
+            this.canvas.select();
+            // Rebuilding a field that is being typed in would close the keyboard.
+            if (!$("inspect").contains(document.activeElement) || part === "select") this.inspect();
+          }
+          if (part === "panel" || part === "takes") desk!.panel.render();
+          this.tick();
+        }
+      });
+    }
+    void this.close();
+    this.feature = feature;
+    this.desk = desk;
+    this.chosen(feature.id);
+    document.title = feature.title;
+    let placed = false;
+    if (this.canvas) placed = this.canvas.show(desk.board, desk.face);
+    else {
+      this.canvas = new CanvasView(desk.board, desk.face, {
+        pick: this.pick,
+        inspect: (node) => this.openInspect(node),
+      });
+      this.canvas.render();
+    }
+    this.goLook = "";
+    this.head();
+    this.steps();
+    this.drawShelf();
+    const tabs = h("div", { id: "tabs", role: "tablist" }),
+      pane = h("div", { id: "pane" });
+    $("results").replaceChildren(tabs, pane);
+    desk.panel.mount(tabs, pane);
+    this.inspect();
+    desk.shown?.();
+    this.tick();
+    if (!placed) requestAnimationFrame(() => this.canvas.fit());
+  }
+  /** Fills the parts of the page that every feature shares, once. */
+  start() {
+    fill($("bar"), this.go, h("div", { class: "facts" }, this.time, this.state), this.second);
+    fill($("peek"), this.peekText, icon("up"));
+    $("peek").setAttribute("aria-label", "פתיחת התוצאות");
+    fill(
+      $("tools"),
+      iconButton("סידור", "tidy", () => {
+        this.desk.board.tidy(this.canvas.height);
+        this.canvas.fit();
+      }),
+      iconButton("התאמה למסך", "fit", () => this.canvas.fit()),
+      iconButton("הוספת צומת", "plus", () => this.pick({}), { class: "ib add" }),
+    );
+    $("scrim").addEventListener("click", () => void this.close());
+    let tapped = -Infinity;
+    this.go.addEventListener("click", () => {
+      // The button changes its meaning with every tap, so the second half of a double tap is ignored.
+      if (performance.now() - tapped < 700 || this.desk.busy) return;
+      tapped = performance.now();
+      this.desk.go(Promise.resolve(this.reading ? undefined : this.close()));
+    });
+    this.second.addEventListener("click", () => {
+      if (!this.reading) void this.close();
+      this.desk.second();
+    });
+    $("peek").addEventListener("click", () => this.read());
+    setInterval(() => {
+      if (document.hidden) return;
+      if (this.desk.moving) this.tick();
+      else this.runningElsewhere();
+    }, 125);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      for (const d of this.desks.values()) d.visible?.();
+      this.tick();
+    });
+    window.addEventListener("keydown", (e) => this.key(e));
+    for (const m of [this.narrow, this.wide])
+      m.addEventListener("change", () => {
+        void this.close();
+        this.drawShelf();
+        this.inspect();
+        this.canvas.fit();
+      });
+  }
+  private key(e: KeyboardEvent) {
+    const { board } = this.desk;
+    if (e.key === "Escape") {
+      void this.close();
+      return;
+    }
+    if ((e.target as Element).closest("input, textarea, select")) return;
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
+      e.preventDefault();
+      if (e.shiftKey) board.redo();
+      else board.undo();
+    } else if ((e.key === "Delete" || e.key === "Backspace") && $("sheet").hidden) {
+      if (board.wire) board.disconnect(board.wire);
+      else if (board.selected) board.remove(board.selected);
+    }
+  }
+
+  close(): void | Promise<void> {
+    if ($("sheet").hidden) return;
+    $("sheet").hidden = true;
+    $("scrim").hidden = true;
+    this.reading = false;
+    this.editing = undefined;
+    const f = this.closing;
+    this.closing = undefined;
+    const done = f?.();
+    if (this.back instanceof HTMLElement && this.back.isConnected)
+      this.back.focus({ preventScroll: true });
+    return done;
+  }
+  sheet(title: string, body: Child, tall = false, onClose?: () => void | Promise<void>) {
+    void this.close();
+    this.back = document.activeElement;
+    this.closing = onClose;
+    const el = $("sheet"),
+      x = iconButton("סגירה", "close", () => void this.close());
+    el.classList.toggle("tall", tall);
+    el.setAttribute("aria-label", title);
+    fill(el, h("header", {}, h("h2", {}, title), x), h("div", { class: "body" }, body));
+    el.hidden = false;
+    $("scrim").hidden = false;
+    x.focus({ preventScroll: true });
+  }
+
+  /** The top line: which feature this is, and what can be done with it. */
+  private head() {
+    const { feature, desk } = this;
+    fill(
+      $("top"),
+      this.features.length > 1
+        ? h(
+            "h1",
+            {},
+            h(
+              "button",
+              {
+                type: "button",
+                class: "which",
+                "aria-haspopup": "dialog",
+                onclick: () => this.choose(),
+              },
+              icon(feature.icon),
+              h("span", {}, feature.title),
+              icon("down"),
+            ),
+          )
+        : h("h1", {}, feature.title),
+      this.runs,
+      this.undo,
+      this.redo,
+      desk.top,
+      button("קנבסים", "boards", () => this.boards(), { class: "b quiet" }),
+    );
+    this.runningElsewhere();
+  }
+  private steps() {
+    (this.undo as HTMLButtonElement).disabled = !this.desk.board.canUndo;
+    (this.redo as HTMLButtonElement).disabled = !this.desk.board.canRedo;
+  }
+  /** A recording goes on when another feature is on screen, and stays one tap away. */
+  private runningElsewhere() {
+    const other = this.features.find((f) => f !== this.feature && f.running?.()),
+      text = other?.running?.() ?? "";
+    this.runs.hidden = !other;
+    if (!other) return;
+    const label = this.runs.querySelector("span");
+    if (label) label.textContent = text;
+    else this.runs.append(h("span", { class: "num" }, text));
+    this.runs.setAttribute("aria-label", `${other.title}: ${text}`);
+    this.runs.onclick = () => void this.open(other.id);
+  }
+  /** The list of features. */
+  choose() {
+    this.sheet(
+      "על מה עובדים?",
+      this.features.map((f) => {
+        const status = f.running?.() ?? f.status?.();
+        return h(
+          "button",
+          {
+            type: "button",
+            class: `item${f === this.feature ? " on" : ""}`,
+            "aria-current": f === this.feature ? "true" : undefined,
+            onclick: () => {
+              void this.close();
+              this.open(f.id).catch((e: unknown) =>
+                toast(e instanceof Error ? e.message : "לא הצלחתי לפתוח את זה"),
+              );
+            },
+          },
+          icon(f.icon),
+          h(
+            "span",
+            { class: "grow" },
+            h("strong", {}, f.title),
+            h("small", {}, f.note),
+            status ? h("small", { class: "now" }, status) : undefined,
+          ),
+          f === this.feature ? icon("check") : undefined,
+        );
+      }),
+      true,
+    );
+  }
+
+  private kindOf(near: Near, side: "from" | "to") {
+    const { board } = this.desk,
+      end = near[side],
+      { wire } = near;
+    if (wire) return board.def(wire.from).outputs.find((p) => p.id === wire.out)!.kind;
+    if (!end) return undefined;
+    return board.def(end.id)[side === "from" ? "outputs" : "inputs"].find((p) => p.id === end.port)!
+      .kind;
+  }
+  private shelf(near: Parameters<CanvasActions["pick"]>[0], chosen: () => void) {
+    const { board } = this.desk,
+      from = this.kindOf(near, "from"),
+      to = this.kindOf(near, "to"),
+      list = h("div"),
+      search = h("input", { type: "search", placeholder: "חיפוש", "aria-label": "חיפוש צומת" }),
+      suits = (d: NodeDef) =>
+        !d.fixed &&
+        !(d.single && board.graph.nodes.some((n) => n.type === d.type)) &&
+        (!from || d.inputs.some((p) => p.kind === from)) &&
+        (!to || d.outputs.some((p) => p.kind === to)) &&
+        this.desk.offers(d),
+      draw = () => {
+        const q = search.value.trim();
+        fill(
+          list,
+          board.kit.groups.map(([group, label]) => {
+            const found = board.kit.nodes.filter(
+              (d) => d.group === group && suits(d) && (!q || `${d.title} ${d.hint}`.includes(q)),
+            );
+            return found.length
+              ? [
+                  h("h3", {}, label),
+                  found.map((d) =>
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        class: "item",
+                        onclick: () => {
+                          const spot =
+                            near.at && !near.wire
+                              ? { x: near.at.x - 104, y: near.from ? near.at.y : near.at.y - 110 }
+                              : this.canvas.spot({
+                                  ...(near.from ? { from: near.from.id } : {}),
+                                  ...(near.to ? { to: near.to.id } : {}),
+                                  ...(near.wire ? { wire: near.wire } : {}),
+                                });
+                          const free = Object.keys(near).length ? near : this.followSelected(d),
+                            made = board.add(d, spot, free);
+                          chosen();
+                          if (near.wire) {
+                            board.tidy(this.canvas.height, false);
+                            this.canvas.fit();
+                          } else this.canvas.reveal(made.id);
+                        },
+                      },
+                      icon(d.icon),
+                      h(
+                        "span",
+                        { class: "grow" },
+                        h("strong", {}, d.title),
+                        h("small", {}, d.hint, this.desk.extra?.(d)),
+                      ),
+                    ),
+                  ),
+                ]
+              : undefined;
+          }),
+        );
+        if (!list.childElementCount) fill(list, h("p", { class: "empty" }, "אין צומת כזה"));
+      };
+    search.addEventListener("input", draw);
+    draw();
+    return [search, list];
+  }
+  /** With a node selected, a new one continues it whenever the kinds match. */
+  private followSelected(def: NodeDef): Near {
+    const { board } = this.desk,
+      id = board.selected,
+      out =
+        id !== undefined &&
+        board.def(id).outputs.find((p) => def.inputs.some((i) => i.kind === p.kind));
+    return id !== undefined && out ? { from: { id, port: out.id } } : {};
+  }
+  private readonly pick: CanvasActions["pick"] = (near) =>
+    this.sheet(
+      near.wire
+        ? "מה להוסיף באמצע?"
+        : near.from
+          ? "מה יקרה עם זה?"
+          : near.to
+            ? "מאיפה זה יגיע?"
+            : "הוספת צומת",
+      this.shelf(near, () => void this.close()),
+      true,
+    );
+  private drawShelf() {
+    if (this.wide.matches)
+      fill(
+        $("shelf"),
+        h("h2", { style: "margin-bottom:8px" }, "הוספת צומת"),
+        this.shelf({}, () => this.drawShelf()),
+      );
+  }
+
+  private settings(id: string): Child {
+    const { desk } = this,
+      { board } = desk,
+      def = board.def(id),
+      n = board.node(id)!;
+    return [
+      h("p", { class: "dim small" }, def.hint),
+      desk.above?.(id),
+      def.fields.map((f) => {
+        if (f.when && !f.when(n.params)) return undefined;
+        const edit: FieldEdit = {
+          value: n.params[f.id] ?? f.value,
+          params: n.params,
+          set: (v, redraw) => {
+            board.setParam(id, f.id, v);
+            if (redraw) this.again();
+          },
+        };
+        return desk.field?.(id, f, edit) ?? fieldView(f, edit);
+      }),
+      desk.below?.(id),
+      h(
+        "div",
+        { class: "actions" },
+        desk.actions?.(id),
+        def.fixed
+          ? undefined
+          : button(
+              "מחיקה",
+              "trash",
+              () => {
+                void this.close();
+                board.remove(id);
+                toast("הצומת נמחק", { label: "ביטול", run: () => board.undo() });
+              },
+              { class: "b bad" },
+            ),
+      ),
+    ];
+  }
+  /** The settings of the selected node, in the side column. */
+  inspect() {
+    const { board } = this.desk,
+      id = board.selected,
+      box = $("inspect");
+    if (!id || !board.node(id) || this.narrow.matches) {
+      if (!box.childElementCount) return;
+      fill(box);
+      // The results may have been covered, and a covered timeline has no size to draw at.
+      this.desk.panel.redraw();
+      return;
+    }
+    const def = board.def(id);
+    fill(
+      box,
+      h(
+        "div",
+        { class: "row" },
+        icon(def.icon),
+        h("h2", { class: "grow" }, def.title),
+        iconButton("סגירה", "close", () => {
+          board.selected = undefined;
+          this.canvas.select();
+          this.inspect();
+        }),
+      ),
+      this.settings(id),
+    );
+  }
+  private openInspect(id: string) {
+    if (!this.narrow.matches) return;
+    const { board } = this.desk;
+    this.sheet(board.def(id).title, this.settings(id), false, () => {
+      board.selected = undefined;
+      this.canvas.select();
+    });
+    this.editing = id;
+  }
+  /** Draws the open settings again, in place, after one of them changed what the others offer. */
+  again() {
+    const inSheet = this.editing !== undefined,
+      id = this.editing ?? this.desk.board.selected,
+      box = inSheet ? $("sheet").querySelector<HTMLElement>(".body")! : $("inspect");
+    if (id === undefined || !this.desk.board.node(id)) return;
+    const focus = document.activeElement?.id,
+      top = box.scrollTop;
+    if (inSheet) fill(box, this.settings(id));
+    else this.inspect();
+    box.scrollTop = top;
+    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+  }
+
+  load(graph: Graph) {
+    this.desk.load(graph);
+    void this.close();
+    this.desk.board.tidy(this.canvas.height);
+    this.canvas.fit();
+  }
+  private boards() {
+    const { desk } = this,
+      name = h("input", { type: "text", placeholder: "שם", "aria-label": "שם הקנבס" });
+    this.sheet(
+      "קנבסים",
+      [
+        desk.presets.map((p) =>
+          h(
+            "button",
+            { type: "button", class: "item", onclick: () => this.load(p.graph()) },
+            h("span", {}, h("strong", {}, p.title), h("small", {}, p.note)),
+          ),
+        ),
+        h("h3", {}, "השמורים שלי"),
+        desk.saved.map((c) =>
+          h(
+            "div",
+            { class: "row" },
+            h(
+              "button",
+              {
+                type: "button",
+                class: "item grow",
+                onclick: () => this.load(structuredClone(c.graph)),
+              },
+              h(
+                "span",
+                {},
+                h("strong", {}, c.name),
+                h("small", {}, `${c.graph.nodes.length} צמתים`),
+              ),
+            ),
+            iconButton("מחיקה", "trash", () => void desk.drop(c.id).then(() => this.boards())),
+          ),
+        ),
+        h(
+          "div",
+          { class: "row", style: "margin-top:8px" },
+          name,
+          button(
+            "לשמור את הנוכחי",
+            undefined,
+            () => {
+              const n = name.value.trim() || `קנבס ${desk.saved.length + 1}`;
+              void desk.saveAs(n).then(() => {
+                void this.close();
+                toast(`"${n}" נשמר`);
+              });
+            },
+            { class: "b" },
+          ),
+        ),
+      ],
+      true,
+    );
+  }
+
+  /** The results in a sheet, for a screen without a side column. */
+  read() {
+    const tabs = h("div", { id: "tabs", role: "tablist" }),
+      pane = h("div", { id: "pane" }),
+      { desk } = this;
+    // The column's own copies step aside while the sheet shows the panel.
+    $("results").replaceChildren();
+    this.sheet("תוצאות", [], true, () => {
+      const t = h("div", { id: "tabs", role: "tablist" }),
+        p = h("div", { id: "pane" });
+      $("results").replaceChildren(t, p);
+      desk.panel.mount(t, p);
+    });
+    const body = $("sheet").querySelector<HTMLElement>(".body")!;
+    body.replaceWith(h("div", { class: "hold" }, tabs, pane));
+    this.reading = true;
+    desk.panel.mount(tabs, pane);
+  }
+  private drawBar() {
+    const { go, time, text, tone, second } = this.desk.bar(),
+      look = `${go.label}|${go.icon}|${go.look ?? ""}`;
+    if (this.goLook !== look) {
+      this.goLook = look;
+      fill(this.go, icon(go.icon), h("span", {}, go.label));
+      this.go.classList.toggle("stop", go.look === "stop");
+      this.go.disabled = go.look === "off";
+    }
+    if (time !== undefined) this.time.textContent = time;
+    this.state.textContent = text;
+    this.state.className = `state ${tone ?? ""}`;
+    this.second.hidden = !second;
+    if (this.second.textContent !== second) this.second.textContent = second;
+  }
+  tick() {
+    this.canvas.tick();
+    this.desk.panel.tick();
+    this.drawBar();
+    const { text, rest, live } = this.desk.peek();
+    $("peek").classList.toggle("live", live ?? false);
+    this.peekText.textContent = text || rest;
+    this.peekText.classList.toggle("dim", !text);
+  }
+}

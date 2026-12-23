@@ -1,37 +1,23 @@
+import {
+  clean as cleanGraph,
+  kitOf,
+  type BoardNode,
+  type Field as BoardField,
+  type Graph as BoardGraph,
+  type NodeDef as BoardDef,
+  type Port as BoardPort,
+} from "./board.ts";
 import { MODELS } from "./models.ts";
 import { SOUND_NAMES } from "./names.ts";
 import type { Device, Kind, Params, ParamValue, Tool } from "./types.ts";
 
-export interface Port {
-  readonly id: string;
+export interface Port extends BoardPort {
   readonly kind: Kind;
-  readonly label: string;
 }
-interface FieldBase {
-  readonly id: string;
-  readonly label: string;
-  readonly hint?: string;
-}
-export type Field = FieldBase &
-  (
-    | {
-        readonly type: "range";
-        readonly min: number;
-        readonly max: number;
-        readonly step: number;
-        readonly value: number;
-        readonly unit?: string;
-      }
-    | {
-        readonly type: "select";
-        readonly options: readonly (readonly [value: string, label: string])[];
-        readonly value: string;
-      }
-    | { readonly type: "text"; readonly value: string; readonly placeholder: string }
-    | { readonly type: "toggle"; readonly value: boolean }
-    /** Picks one of the saved voices. */
-    | { readonly type: "voice"; readonly value: string }
-  );
+export type Field = Extract<
+  BoardField,
+  { readonly type: "range" | "select" | "text" | "toggle" | "voice" }
+>;
 export type VoiceKind = "person" | "word";
 export type Group = "source" | "clean" | "split" | "detect" | "text" | "join" | "out";
 export const GROUPS: readonly (readonly [Group, string])[] = [
@@ -43,12 +29,8 @@ export const GROUPS: readonly (readonly [Group, string])[] = [
   ["join", "חיבור ותנאים"],
   ["out", "מה קורה בסוף"],
 ];
-export interface NodeDef {
-  readonly type: string;
+export interface NodeDef extends BoardDef {
   readonly group: Group;
-  readonly title: string;
-  readonly hint: string;
-  readonly icon: string;
   readonly inputs: readonly Port[];
   readonly outputs: readonly Port[];
   readonly fields: readonly Field[];
@@ -682,29 +664,25 @@ export const NODES: readonly NodeDef[] = [
   },
 ];
 
-export const DEFS: ReadonlyMap<string, NodeDef> = new Map(NODES.map((d) => [d.type, d]));
+export const KIT = kitOf<NodeDef>({
+  groups: GROUPS,
+  nodes: NODES,
+  kinds: {
+    audio: { name: "שמע", color: "--audio" },
+    gate: { name: "תנאי", color: "--gate" },
+    text: { name: "טקסט", color: "--text" },
+    speakers: { name: "דוברים", color: "--speakers" },
+    events: { name: "אירוע", color: "--events" },
+  } satisfies Record<Kind, unknown>,
+});
+export const DEFS = KIT.defs;
 
-export interface GraphNode {
-  readonly id: string;
-  readonly type: string;
-  x: number;
-  y: number;
+export interface GraphNode extends BoardNode {
   device: Device;
   params: Record<string, ParamValue>;
 }
-export interface Wire {
-  readonly from: string;
-  readonly out: string;
-  readonly to: string;
-  readonly in: string;
-}
-export interface Graph {
-  nodes: GraphNode[];
-  wires: Wire[];
-}
+export type Graph = BoardGraph<GraphNode>;
 
-export const defaults = (def: NodeDef): Record<string, ParamValue> =>
-  Object.fromEntries(def.fields.map((f) => [f.id, f.value]));
 export const modelsOf = (node: Pick<GraphNode, "type" | "params">) =>
   DEFS.get(node.type)?.models?.(node.params) ?? [];
 /** What this device can compute on, beyond the page's own CPU. */
@@ -732,34 +710,4 @@ export function devicesOf(node: Pick<GraphNode, "type" | "params">, here: Here):
 export const missingHere = (def: NodeDef, here: Here) =>
   def.tool !== undefined && !here.tools.has(def.tool);
 
-export function wireProblem(graph: Graph, wire: Wire): string | undefined {
-  const from = graph.nodes.find((n) => n.id === wire.from),
-    to = graph.nodes.find((n) => n.id === wire.to),
-    a = from && DEFS.get(from.type)?.outputs.find((p) => p.id === wire.out),
-    b = to && DEFS.get(to.type)?.inputs.find((p) => p.id === wire.in);
-  if (!a || !b) return "החיבור לא קיים";
-  if (a.kind !== b.kind) return `כאן מתחבר רק ${KIND_NAMES[b.kind]}`;
-  const seen = new Set([wire.to]);
-  for (const id of seen) for (const w of graph.wires) if (w.from === id) seen.add(w.to);
-  if (seen.has(wire.from)) return "החיבור הזה היה סוגר מעגל";
-  return undefined;
-}
-export const KIND_NAMES: Record<Kind, string> = {
-  audio: "שמע",
-  gate: "תנאי",
-  text: "טקסט",
-  speakers: "דוברים",
-  events: "אירוע",
-};
-/** Drops what no longer makes sense, so a graph saved by another version still opens. */
-export function clean(graph: Graph): Graph {
-  const nodes = graph.nodes.flatMap((n) => {
-    const def = DEFS.get(n.type);
-    return def ? [{ ...n, params: { ...defaults(def), ...n.params } }] : [];
-  });
-  const out: Graph = { nodes, wires: [] };
-  for (const w of graph.wires)
-    if (!wireProblem(out, w) && !out.wires.some((o) => o.to === w.to && o.in === w.in))
-      out.wires.push(w);
-  return out;
-}
+export const clean = (graph: Graph) => cleanGraph(KIT, graph);

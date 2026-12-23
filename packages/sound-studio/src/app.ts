@@ -1,28 +1,26 @@
 import DEMO from "./demo.mp3";
 import { chime, decodeFile, Player } from "./audio.ts";
-import { clock, toast } from "./dom.ts";
+import { Board, defaults, freshId } from "./board.ts";
+import { toast } from "./dom.ts";
 import { Engine, type NodeState } from "./engine.ts";
 import { hasGpu, vibrate } from "./host.ts";
 import { connect, type Native } from "./native.ts";
-import { build, COLUMN, PRESETS, ROW, tidy, type Preset } from "./presets.ts";
+import { build, PRESETS, type Preset } from "./presets.ts";
 import {
   clean,
-  defaults,
   DEFS,
   devicesOf,
+  KIT,
   missingHere,
-  modelsOf,
-  wireProblem,
   type Graph,
   type GraphNode,
   type Here,
   type NodeDef,
-  type Wire,
   type VoiceKind,
 } from "./registry.ts";
 import { Results } from "./results.ts";
 import { Store, STORED_BLOCK, type Recording, type Track } from "./store.ts";
-import { SR, type Device, type EventItem, type ParamValue } from "./types.ts";
+import { SR, type Device, type EventItem } from "./types.ts";
 import WORKER from "studio:worker";
 
 export interface Voice {
@@ -38,24 +36,18 @@ export interface Canvas {
   readonly graph: Graph;
 }
 export type Tab = "words" | "time" | "test" | "takes";
-type Part = "graph" | "status" | "select" | "panel" | "takes" | "voices";
 
 export const DEMO_ID = "demo";
-const same = (a: Wire, b: Wire) =>
-  a.from === b.from && a.out === b.out && a.to === b.to && a.in === b.in;
-
 const nameAt = (ms: number) => {
   const d = new Date(ms);
   return `הקלטה ${d.toLocaleDateString("he", { day: "numeric", month: "numeric" })} ${d.toLocaleTimeString("he", { hour: "2-digit", minute: "2-digit" })}`;
 };
 
-export class App {
+/** The sound canvas: its graph, the recordings it works on, and the engine that runs it. */
+export class App extends Board<GraphNode, NodeDef> {
   readonly store: Store;
   readonly engine: Engine;
   readonly player: Player;
-  graph: Graph = { nodes: [], wires: [] };
-  selected: string | undefined;
-  wire: Wire | undefined;
   tab: Tab = "words";
   takes: Recording[] = [];
   voices: Voice[] = [];
@@ -73,9 +65,6 @@ export class App {
   /** Nothing was saved here before, so the first canvas still has to be laid out. */
   fresh = false;
   readonly here: Here;
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
-  private readonly listeners = new Set<(part: Part) => void>();
   private demo: Track | undefined;
   private readonly native: Native | undefined;
   /** The page is inside the app, but the app's sound runner never answered. */
@@ -84,6 +73,7 @@ export class App {
   }
 
   private constructor(store: Store, gpu: boolean, native: Native | undefined) {
+    super(KIT);
     this.store = store;
     this.native = native;
     this.here = { gpu, native: native?.devices ?? new Set(), tools: native?.tools ?? new Set() };
@@ -109,12 +99,6 @@ export class App {
     await app.restore();
     return app;
   }
-  onChange(f: (part: Part) => void) {
-    this.listeners.add(f);
-  }
-  tell(part: Part) {
-    for (const f of this.listeners) f(part);
-  }
   private async restore() {
     const s = this.store;
     this.voices = (await s.get<Voice[]>("voices")) ?? [];
@@ -135,6 +119,10 @@ export class App {
   }
   /** Set until the page follows the recording that the phone was already making, if there is one. */
   private rejoining: Promise<void> | undefined;
+  /** The phone is making a recording that this page has not followed yet. */
+  get rejoins() {
+    return this.native?.takes.some((t) => t.running) ?? false;
+  }
   /** Goes on with what the phone still records, then brings in what it recorded without this page. */
   async recover() {
     const takes = this.native?.takes ?? [];
@@ -177,47 +165,13 @@ export class App {
     }
   }
 
-  node = (id: string | undefined) => this.graph.nodes.find((n) => n.id === id);
-  /** Every edit goes through here, so all of them can be undone and reach a live run. */
-  change(edit: (g: Graph) => void, step = true) {
-    const before = JSON.stringify(this.graph);
-    edit(this.graph);
-    if (JSON.stringify(this.graph) === before) return;
-    if (step) {
-      this.undoStack.push(before);
-      if (this.undoStack.length > 80) this.undoStack.shift();
-      this.redoStack = [];
-    }
-    this.changed();
-  }
-  private changed() {
-    if (!this.node(this.selected)) this.selected = undefined;
-    if (this.wire && !this.graph.wires.some((w) => same(w, this.wire!))) this.wire = undefined;
+  protected override edited() {
     void this.store.set("graph", structuredClone(this.graph));
     if (this.engine.phase === "live")
       void this.clips(this.graph).then((clips) => this.engine.edit(this.graph, clips));
-    this.tell("graph");
   }
-  get canUndo() {
-    return this.undoStack.length > 0;
-  }
-  get canRedo() {
-    return this.redoStack.length > 0;
-  }
-  private step(from: string[], to: string[]) {
-    const next = from.pop();
-    if (!next) return;
-    to.push(JSON.stringify(this.graph));
-    this.graph = JSON.parse(next) as Graph;
-    this.changed();
-  }
-  undo = () => this.step(this.undoStack, this.redoStack);
-  redo = () => this.step(this.redoStack, this.undoStack);
-  replace(graph: Graph) {
-    this.change((g) => {
-      g.nodes = this.settle(graph).nodes;
-      g.wires = graph.wires;
-    });
+  override replace(graph: Graph) {
+    super.replace(this.settle(graph));
   }
   device(node: Pick<GraphNode, "type" | "params">): Device {
     const can = devicesOf(node, this.here);
@@ -234,118 +188,22 @@ export class App {
   preset(p: Preset) {
     return build(p, (type) => this.device({ type, params: defaults(DEFS.get(type)!) }));
   }
-  make(type: string, x: number, y: number): GraphNode {
-    const def = DEFS.get(type)!,
-      params = defaults(def),
-      node = { type, params };
-    return {
-      id: Math.random().toString(36).slice(2, 9),
-      type,
-      x: Math.round(x),
-      y: Math.round(y),
-      params,
-      device: this.device(node),
-    };
+  make(type: string, x: number, y: number) {
+    return this.build(DEFS.get(type)!, { x, y });
   }
-  connect(wire: Wire) {
-    const problem = wireProblem(this.graph, wire);
-    if (problem) {
-      toast(problem);
-      return;
-    }
-    this.change((g) => {
-      g.wires = g.wires.filter((w) => w.to !== wire.to || w.in !== wire.in);
-      g.wires.push(wire);
-    });
+  protected override build(def: NodeDef, at: { x: number; y: number }): GraphNode {
+    const node = { type: def.type, params: defaults(def) };
+    return { id: freshId(), ...at, ...node, device: this.device(node) };
   }
-  disconnect(wire: Wire) {
-    this.change((g) => {
-      g.wires = g.wires.filter((w) => !same(w, wire));
-    });
-  }
-  remove(id: string) {
-    this.change((g) => {
-      const ins = g.wires.filter((w) => w.to === id),
-        outs = g.wires.filter((w) => w.from === id);
-      g.nodes = g.nodes.filter((n) => n.id !== id);
-      g.wires = g.wires.filter((w) => w.from !== id && w.to !== id);
-      // Taking a cleaner out of a chain leaves the chain connected.
-      if (ins.length === 1)
-        for (const o of outs) {
-          const wire = { from: ins[0]!.from, out: ins[0]!.out, to: o.to, in: o.in };
-          if (!wireProblem(g, wire)) g.wires.push(wire);
-        }
-    });
-  }
-  setParam(id: string, key: string, value: ParamValue, step = true) {
-    this.change((g) => {
-      const n = g.nodes.find((v) => v.id === id);
-      if (!n) return;
-      n.params = { ...n.params, [key]: value };
-      // Another model may not run where the last one did.
-      if (!devicesOf(n, this.here).includes(n.device)) n.device = this.device(n);
-    }, step);
+  protected override adjust(n: GraphNode) {
+    // Another model may not run where the last one did.
+    if (!devicesOf(n, this.here).includes(n.device)) n.device = this.device(n);
   }
   setDevice(id: string, device: Device) {
     this.change((g) => {
       const n = g.nodes.find((v) => v.id === id);
       if (n) n.device = device;
     });
-  }
-  /** Copies a node and everything after it next to the original, fed by the same source. */
-  duplicate(id: string) {
-    const ids = new Set([id]);
-    for (const a of ids) for (const w of this.graph.wires) if (w.from === a) ids.add(w.to);
-    const fresh = new Map([...ids].map((a) => [a, Math.random().toString(36).slice(2, 9)]));
-    this.change((g) => {
-      const right = Math.max(...g.nodes.map((n) => n.x)) + COLUMN,
-        left = Math.min(...[...ids].map((a) => this.node(a)!.x));
-      for (const a of ids) {
-        const n = this.node(a)!;
-        g.nodes.push({ ...structuredClone(n), id: fresh.get(a)!, x: n.x - left + right });
-      }
-      for (const w of g.wires.filter((w) => ids.has(w.to)))
-        g.wires.push({ ...w, from: fresh.get(w.from) ?? w.from, to: fresh.get(w.to)! });
-    });
-    this.selected = fresh.get(id);
-    this.tell("select");
-  }
-  /** Adds a node, wired to `near` when that is given: after a port, before one, or on a wire. */
-  add(
-    def: NodeDef,
-    at: { x: number; y: number },
-    near?: { from?: { id: string; port: string }; to?: { id: string; port: string }; wire?: Wire },
-  ) {
-    const node = this.make(def.type, at.x, at.y);
-    this.change((g) => {
-      g.nodes.push(node);
-      const kindOut = (id: string, port: string) =>
-          DEFS.get(g.nodes.find((n) => n.id === id)!.type)!.outputs.find((p) => p.id === port)!
-            .kind,
-        kindIn = (id: string, port: string) =>
-          DEFS.get(g.nodes.find((n) => n.id === id)!.type)!.inputs.find((p) => p.id === port)!.kind;
-      const from = near?.wire ? { id: near.wire.from, port: near.wire.out } : near?.from,
-        to = near?.wire ? { id: near.wire.to, port: near.wire.in } : near?.to;
-      if (near?.wire) g.wires = g.wires.filter((w) => !same(w, near.wire!));
-      if (from) {
-        const into = def.inputs.find((p) => p.kind === kindOut(from.id, from.port));
-        if (into) g.wires.push({ from: from.id, out: from.port, to: node.id, in: into.id });
-      }
-      if (to) {
-        const out = def.outputs.find((p) => p.kind === kindIn(to.id, to.port));
-        if (out) {
-          g.wires = g.wires.filter((w) => w.to !== to.id || w.in !== to.port);
-          g.wires.push({ from: node.id, out: out.id, to: to.id, in: to.port });
-        }
-      }
-    });
-    this.selected = node.id;
-    this.wire = undefined;
-    this.tell("select");
-    return node;
-  }
-  tidy(heightOf: (id: string) => number, step = true) {
-    this.change((g) => tidy(g, heightOf), step);
   }
   async saveCanvas(name: string) {
     this.canvases = [
@@ -616,4 +474,3 @@ export class App {
     return names.join(" ← ");
   }
 }
-export { clock, modelsOf, ROW };

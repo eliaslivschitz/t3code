@@ -1,0 +1,388 @@
+import { toast } from "./dom.ts";
+
+/** What a node remembers. Sound keeps plain values; the settings of a server also hold lists. */
+export type Value =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly Value[]
+  | { readonly [key: string]: Value };
+
+export interface Port {
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  /** Takes any number of wires. Without it a new wire replaces the old one. */
+  readonly many?: true;
+  /** Fine without a wire. */
+  readonly optional?: true;
+}
+export type Params = Readonly<Record<string, Value>>;
+export type Options = readonly (readonly [value: string, label: string])[];
+interface FieldBase {
+  readonly id: string;
+  readonly label: string;
+  readonly hint?: string;
+  /** Shown only while the node's other settings make it matter. */
+  readonly when?: (params: Params) => boolean;
+}
+/** Fixed choices, or choices that depend on the server or on the node's other settings. */
+type Choices = Options | ((params: Params) => Options);
+export const choicesOf = (choices: Choices, params: Params) =>
+  typeof choices === "function" ? choices(params) : choices;
+export type Field = FieldBase &
+  (
+    | {
+        readonly type: "range";
+        readonly min: number;
+        readonly max: number;
+        readonly step: number;
+        readonly value: number;
+        readonly unit?: string;
+      }
+    | {
+        readonly type: "number";
+        readonly min: number;
+        readonly max: number;
+        readonly value: number;
+        readonly unit?: string;
+      }
+    | { readonly type: "select"; readonly options: Choices; readonly value: string }
+    | { readonly type: "many"; readonly options: Choices; readonly value: readonly string[] }
+    | { readonly type: "text"; readonly value: string; readonly placeholder: string }
+    | { readonly type: "area"; readonly value: string; readonly placeholder: string }
+    | { readonly type: "toggle"; readonly value: boolean }
+    /** Picks one of the saved voices. */
+    | { readonly type: "voice"; readonly value: string }
+    /** A model of one of the server's providers. `none` is what leaving it empty means. */
+    | { readonly type: "model"; readonly value: null; readonly none?: string }
+  );
+export interface NodeDef {
+  readonly type: string;
+  readonly group: string;
+  readonly title: string;
+  readonly hint: string;
+  readonly icon: string;
+  readonly inputs: readonly Port[];
+  readonly outputs: readonly Port[];
+  readonly fields: readonly Field[];
+  /** At most one on a canvas. */
+  readonly single?: true;
+  /** A step the system always takes: it can be moved, not deleted. */
+  readonly fixed?: true;
+}
+export interface BoardNode {
+  readonly id: string;
+  readonly type: string;
+  x: number;
+  y: number;
+  params: Record<string, Value>;
+}
+export interface Wire {
+  readonly from: string;
+  readonly out: string;
+  readonly to: string;
+  readonly in: string;
+}
+export interface Graph<N extends BoardNode = BoardNode> {
+  nodes: N[];
+  wires: Wire[];
+}
+/** Everything a canvas needs to know about one subject: its nodes, their groups and its wires. */
+export interface Kit<D extends NodeDef = NodeDef> {
+  readonly groups: Options;
+  readonly nodes: readonly D[];
+  readonly defs: ReadonlyMap<string, D>;
+  /** Every kind of wire: what it carries, and the CSS variable of its colour. */
+  readonly kinds: Readonly<Record<string, { readonly name: string; readonly color: string }>>;
+}
+export const kitOf = <D extends NodeDef>(kit: Omit<Kit<D>, "defs">): Kit<D> => ({
+  ...kit,
+  defs: new Map(kit.nodes.map((d) => [d.type, d])),
+});
+
+export const COLUMN = 236,
+  ROW = 176;
+export const freshId = () => Math.random().toString(36).slice(2, 9);
+export const sameWire = (a: Wire, b: Wire) =>
+  a.from === b.from && a.out === b.out && a.to === b.to && a.in === b.in;
+export const defaults = <D extends NodeDef>(def: D) =>
+  Object.fromEntries(def.fields.map((f) => [f.id, f.value])) as Record<
+    string,
+    D["fields"][number]["value"]
+  >;
+
+/** Why two ports cannot be connected, in words, or nothing. */
+export function wireProblem(kit: Kit, graph: Graph, wire: Wire): string | undefined {
+  const from = graph.nodes.find((n) => n.id === wire.from),
+    to = graph.nodes.find((n) => n.id === wire.to),
+    a = from && kit.defs.get(from.type)?.outputs.find((p) => p.id === wire.out),
+    b = to && kit.defs.get(to.type)?.inputs.find((p) => p.id === wire.in);
+  if (!a || !b) return "החיבור לא קיים";
+  if (a.kind !== b.kind) return `כאן מתחבר רק ${kit.kinds[b.kind]!.name}`;
+  const seen = new Set([wire.to]);
+  for (const id of seen) for (const w of graph.wires) if (w.from === id) seen.add(w.to);
+  if (seen.has(wire.from)) return "החיבור הזה היה סוגר מעגל";
+  return undefined;
+}
+/** Adds a wire. A port that takes one wire lets go of the one it had. */
+function plug(kit: Kit, graph: Graph, wire: Wire) {
+  const def = kit.defs.get(graph.nodes.find((n) => n.id === wire.to)!.type)!,
+    many = def.inputs.find((p) => p.id === wire.in)!.many;
+  graph.wires = graph.wires.filter((w) =>
+    many ? !sameWire(w, wire) : w.to !== wire.to || w.in !== wire.in,
+  );
+  graph.wires.push(wire);
+}
+/** Drops what no longer makes sense, so a graph saved by another version still opens. */
+export function clean<N extends BoardNode>(kit: Kit, graph: Graph<N>): Graph<N> {
+  const nodes = graph.nodes.flatMap((n) => {
+    const def = kit.defs.get(n.type);
+    return def ? [{ ...n, params: { ...defaults(def), ...n.params } }] : [];
+  });
+  const out: Graph<N> = { nodes, wires: [] };
+  for (const w of graph.wires) {
+    const many = kit.defs
+      .get(nodes.find((n) => n.id === w.to)?.type ?? "")
+      ?.inputs.find((p) => p.id === w.in)?.many;
+    if (
+      !wireProblem(kit, out, w) &&
+      !out.wires.some((o) => (many ? sameWire(o, w) : o.to === w.to && o.in === w.in))
+    )
+      out.wires.push(w);
+  }
+  return out;
+}
+
+/** Rows follow the flow; inside a row nodes sit under what feeds them, without overlapping. */
+export function tidy(graph: Graph, heightOf: (id: string) => number) {
+  const row = new Map<string, number>(),
+    feeds = (id: string) => graph.wires.filter((w) => w.to === id).map((w) => w.from);
+  const depth = (id: string): number => {
+    const known = row.get(id);
+    if (known !== undefined) return known;
+    const d = Math.max(-1, ...feeds(id).map(depth)) + 1;
+    row.set(id, d);
+    return d;
+  };
+  for (const n of graph.nodes) depth(n.id);
+  // A second source joining lower down sits right above what it feeds.
+  for (const n of graph.nodes)
+    if (!feeds(n.id).length) {
+      const next = graph.wires.filter((w) => w.from === n.id).map((w) => row.get(w.to)!);
+      if (next.length) row.set(n.id, Math.min(...next) - 1);
+    }
+  const rows: string[][] = [];
+  for (const [id, r] of row) (rows[r] ??= []).push(id);
+  const x = new Map(graph.nodes.map((n) => [n.id, n.x]));
+  const place = (ids: string[], want: (id: string) => number) => {
+    const wanted = ids.map((id) => ({ id, at: want(id) })).toSorted((a, b) => a.at - b.at);
+    let shift = 0;
+    wanted.forEach((w, i) => {
+      if (i) w.at = Math.max(w.at, wanted[i - 1]!.at + COLUMN);
+    });
+    for (const w of wanted) shift += want(w.id) - w.at;
+    shift /= wanted.length || 1;
+    for (const w of wanted) x.set(w.id, w.at + shift);
+  };
+  const middle = (ids: string[], fallback: number) =>
+    ids.length ? ids.reduce((a, id) => a + x.get(id)!, 0) / ids.length : fallback;
+  for (let pass = 0; pass < 4; pass++) {
+    for (const ids of rows) place(ids, (id) => middle(feeds(id), x.get(id)!));
+    for (const ids of rows.toReversed())
+      place(ids, (id) =>
+        middle(
+          graph.wires.filter((w) => w.from === id).map((w) => w.to),
+          x.get(id)!,
+        ),
+      );
+  }
+  let y = 0;
+  for (const ids of rows) {
+    for (const id of ids) {
+      const n = graph.nodes.find((v) => v.id === id)!;
+      n.x = Math.round(x.get(id)!);
+      n.y = Math.round(y);
+    }
+    y += Math.max(...ids.map(heightOf)) + 72;
+  }
+}
+
+export interface Near {
+  readonly from?: { readonly id: string; readonly port: string };
+  readonly to?: { readonly id: string; readonly port: string };
+  readonly wire?: Wire;
+}
+export type Part = "graph" | "status" | "select" | "panel" | "takes" | "voices";
+
+/** One canvas that a person edits: its graph, what is selected, and every step back. */
+export abstract class Board<N extends BoardNode = BoardNode, D extends NodeDef = NodeDef> {
+  readonly kit: Kit<D>;
+  graph: Graph<N> = { nodes: [], wires: [] };
+  selected: string | undefined;
+  wire: Wire | undefined;
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private readonly listeners = new Set<(part: Part) => void>();
+
+  constructor(kit: Kit<D>) {
+    this.kit = kit;
+  }
+  /** Follows an edit: saves it, and passes it on to whatever runs. */
+  protected abstract edited(): void;
+  protected abstract build(def: D, at: { x: number; y: number }): N;
+
+  onChange(f: (part: Part) => void) {
+    this.listeners.add(f);
+    return () => this.listeners.delete(f);
+  }
+  tell(part: Part) {
+    for (const f of this.listeners) f(part);
+  }
+  node = (id: string | undefined) => this.graph.nodes.find((n) => n.id === id);
+  def = (id: string) => this.kit.defs.get(this.node(id)!.type)!;
+
+  /** Every edit goes through here, so all of them can be undone and reach a live run. */
+  change(edit: (g: Graph<N>) => void, step = true) {
+    const before = JSON.stringify(this.graph);
+    edit(this.graph);
+    if (JSON.stringify(this.graph) === before) return;
+    if (step) {
+      this.undoStack.push(before);
+      if (this.undoStack.length > 80) this.undoStack.shift();
+      this.redoStack = [];
+    }
+    this.changed();
+  }
+  private changed() {
+    if (!this.node(this.selected)) this.selected = undefined;
+    if (this.wire && !this.graph.wires.some((w) => sameWire(w, this.wire!))) this.wire = undefined;
+    this.edited();
+    this.tell("graph");
+  }
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  /** What was undoable belongs to a graph that is gone. */
+  protected forget() {
+    this.undoStack = [];
+    this.redoStack = [];
+  }
+  private step(from: string[], to: string[]) {
+    const next = from.pop();
+    if (!next) return;
+    to.push(JSON.stringify(this.graph));
+    this.graph = JSON.parse(next) as Graph<N>;
+    this.changed();
+  }
+  undo = () => this.step(this.undoStack, this.redoStack);
+  redo = () => this.step(this.redoStack, this.undoStack);
+  replace(graph: Graph<N>) {
+    this.change((g) => {
+      g.nodes = graph.nodes;
+      g.wires = graph.wires;
+    });
+  }
+  connect(wire: Wire) {
+    const problem = wireProblem(this.kit, this.graph, wire);
+    if (problem) {
+      toast(problem);
+      return;
+    }
+    this.change((g) => plug(this.kit, g, wire));
+  }
+  disconnect(wire: Wire) {
+    this.change((g) => {
+      g.wires = g.wires.filter((w) => !sameWire(w, wire));
+    });
+  }
+  remove(id: string) {
+    if (this.def(id).fixed) {
+      toast("הצעד הזה תמיד קורה, אז אי אפשר למחוק אותו");
+      return;
+    }
+    this.change((g) => {
+      const ins = g.wires.filter((w) => w.to === id),
+        outs = g.wires.filter((w) => w.from === id);
+      g.nodes = g.nodes.filter((n) => n.id !== id);
+      g.wires = g.wires.filter((w) => w.from !== id && w.to !== id);
+      // Taking a step out of a chain leaves the chain connected.
+      if (ins.length === 1)
+        for (const o of outs) {
+          const wire = { from: ins[0]!.from, out: ins[0]!.out, to: o.to, in: o.in };
+          if (!wireProblem(this.kit, g, wire)) g.wires.push(wire);
+        }
+    });
+  }
+  setParam(id: string, key: string, value: Value, step = true) {
+    this.change((g) => {
+      const n = g.nodes.find((v) => v.id === id);
+      if (!n) return;
+      n.params = { ...n.params, [key]: value };
+      this.adjust(n);
+    }, step);
+  }
+  /** Brings a node back in line after one of its settings changed. */
+  protected adjust(_node: N) {}
+
+  /** Copies a node and everything after it next to the original, fed by the same source. */
+  duplicate(id: string) {
+    const ids = new Set([id]);
+    for (const a of ids) for (const w of this.graph.wires) if (w.from === a) ids.add(w.to);
+    // What exists once is shared by both copies.
+    const copied = [...ids].filter((a) => a === id || !this.def(a).single),
+      fresh = new Map(copied.map((a) => [a, freshId()]));
+    this.change((g) => {
+      const right = Math.max(...g.nodes.map((n) => n.x)) + COLUMN,
+        left = Math.min(...copied.map((a) => this.node(a)!.x));
+      for (const a of copied) {
+        const n = this.node(a)!;
+        g.nodes.push({ ...structuredClone(n), id: fresh.get(a)!, x: n.x - left + right });
+      }
+      for (const w of g.wires.filter((w) => fresh.has(w.to) || fresh.has(w.from))) {
+        const wire = {
+            ...w,
+            from: fresh.get(w.from) ?? w.from,
+            to: fresh.get(w.to) ?? w.to,
+          },
+          into = this.def(w.to).inputs.find((p) => p.id === w.in)!;
+        // A shared node cannot take the copy's wire where it already has the original's.
+        if (fresh.has(w.to) || into.many) g.wires.push(wire);
+      }
+    });
+    this.selected = fresh.get(id);
+    this.tell("select");
+  }
+  /** Adds a node, wired to `near` when that is given: after a port, before one, or on a wire. */
+  add(def: D, at: { x: number; y: number }, near?: Near) {
+    const node = this.build(def, { x: Math.round(at.x), y: Math.round(at.y) });
+    this.change((g) => {
+      g.nodes.push(node);
+      const kind = (side: "inputs" | "outputs", id: string, port: string) =>
+        this.def(id)[side].find((p) => p.id === port)!.kind;
+      const from = near?.wire ? { id: near.wire.from, port: near.wire.out } : near?.from,
+        to = near?.wire ? { id: near.wire.to, port: near.wire.in } : near?.to;
+      if (near?.wire) g.wires = g.wires.filter((w) => !sameWire(w, near.wire!));
+      if (from) {
+        const into = def.inputs.find((p) => p.kind === kind("outputs", from.id, from.port));
+        if (into) g.wires.push({ from: from.id, out: from.port, to: node.id, in: into.id });
+      }
+      if (to) {
+        const out = def.outputs.find((p) => p.kind === kind("inputs", to.id, to.port));
+        if (out) plug(this.kit, g, { from: node.id, out: out.id, to: to.id, in: to.port });
+      }
+    });
+    this.selected = node.id;
+    this.wire = undefined;
+    this.tell("select");
+    return node;
+  }
+  tidy(heightOf: (id: string) => number, step = true) {
+    this.change((g) => tidy(g, heightOf), step);
+  }
+}

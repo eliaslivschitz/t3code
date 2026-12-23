@@ -1,4 +1,5 @@
 import { Monitor, openMic, type Mic, type MicOptions } from "./audio.ts";
+import type { Wire } from "./board.ts";
 import { MODELS, placeOf } from "./models.ts";
 import type { Native } from "./native.ts";
 import {
@@ -7,7 +8,6 @@ import {
   type Graph,
   type GraphNode,
   type NodeDef,
-  type Wire,
   type VoiceKind,
 } from "./registry.ts";
 import { Results } from "./results.ts";
