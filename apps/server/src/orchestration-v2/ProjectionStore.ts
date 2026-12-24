@@ -1074,6 +1074,7 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
   >;
+  /** `turnItems` holds the run's prompts and its last item, and earlier fresh-context prompts. */
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -1154,6 +1155,8 @@ export interface ProjectionStoreV2Shape {
       readonly runIds: ReadonlyArray<RunId | null>;
       readonly types: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
       readonly limit: number;
+      /** Ends the page before the stored items pass this size together; the first always fits. */
+      readonly maxBytes?: number;
       readonly before?: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
@@ -7992,11 +7995,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
+            // A steer can restart a run that already stored a gigabyte of tool output. The fold index
+            // holds each row's type, so those payloads stay unread.
             const currentRunTurnItems = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_turn_items
-              -- Look up one run's items by key, not by walking the thread's whole history in ordinal order.
-              INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-              WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal ASC, turn_item_id ASC
+              INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+              WHERE thread_id = ${threadId} AND run_id = ${runId} AND inline_work_output >= 0
+                AND (type = 'user_message' OR ordinal = (
+                  SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE thread_id = ${threadId} AND run_id = ${runId} AND inline_work_output >= 0
+                ))
+              ORDER BY ordinal ASC, turn_item_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
             const [current] = yield* sql<{ provider_thread_id: string | null }>`
               SELECT provider_thread_id FROM orchestration_v2_projection_runs
@@ -8353,8 +8363,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // page costs its own rows however long the thread is. It holds run_id and type, so skipped
         // rows are rejected without a table read. A list of matching rowids (the run index, or a
         // UNION for imported rows) would be built in full before the limit applies.
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
+        const page = (columns: Statement.Fragment) => sql`
+          SELECT ${columns} FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
           WHERE thread_id = ${threadId}
             AND inline_work_output >= 0
@@ -8377,6 +8387,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY ordinal DESC, turn_item_id DESC
           LIMIT ${input.limit}
         `;
+        // octet_length on a bare column reads the record header, so rows past the size stay unread.
+        const rows = yield* input.maxBytes === undefined
+          ? sql<PayloadRow>`${page(sql`payload_json`)}`
+          : sql<PayloadRow>`
+              SELECT item.payload_json FROM (
+                SELECT item_rowid, bytes, SUM(bytes) OVER (
+                  ORDER BY ordinal DESC, turn_item_id DESC ROWS UNBOUNDED PRECEDING
+                ) AS total
+                FROM (${page(sql`rowid AS item_rowid, ordinal, turn_item_id, octet_length(payload_json) AS bytes`)})
+              ) AS tail
+              CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.rowid = tail.item_rowid
+              WHERE tail.total <= ${input.maxBytes} OR tail.total = tail.bytes
+              ORDER BY tail.total
+            `;
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
       (effect, threadId, _input) =>

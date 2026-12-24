@@ -96,6 +96,8 @@ type Snapshot = {
   readonly problems: StepProblems | null;
 };
 
+const stopped = () => translatableError(msg("Transcription on this device stopped. Try again."));
+
 /** The hidden page that runs drawn steps on this phone, and the dictations in it. */
 class PhoneSteps {
   private snapshot: Snapshot = { page: null, loading: null, problems: null };
@@ -121,19 +123,26 @@ class PhoneSteps {
   private send(message: ToStepsPage) {
     if (this.snapshot.page === null) return;
     if (this.post) this.post(message);
+    else if (message.op === "close")
+      // Cancelled before the page was there, so the page never needs to hear of it.
+      this.queue = this.queue.filter(
+        (waiting) => !("key" in waiting) || waiting.key !== message.key,
+      );
     else this.queue.push(message);
   }
 
   open(input: {
     readonly steps: SpeechSteps;
+    readonly tried?: boolean;
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
+    readonly onLoading?: (share: number | null, over?: true) => void;
     readonly onQuietLimit?: () => void;
     readonly onError: (error: Error) => void;
   }) {
     input.signal.throwIfAborted();
     const key = `dictation-${++this.dictations}`;
-    const { steps } = input;
+    const { steps, tried = false } = input;
     const problems: StepsPageProblem[] = [];
     clearTimeout(this.idleTimer);
     if (this.snapshot.page === null) {
@@ -143,27 +152,58 @@ class PhoneSteps {
         START_LIMIT_MS,
       );
     }
+    const { page } = this.snapshot;
     const opened = openStepsPageStream({
       key,
       steps,
+      tried,
       signal: input.signal,
       post: (message) => {
         this.send(message);
-        if (message.op === "close")
-          this.closed(key, problems.length ? { steps, list: problems } : null);
+        if (message.op !== "close") return;
+        const own = problems.length ? { steps, list: problems } : null;
+        // A way that is only tried says nothing about the last dictation.
+        this.closed(key, tried ? this.snapshot.problems : own);
       },
       encodeBase64: encodePcm16Base64,
       rewrite,
       onUpdate: input.onUpdate,
       onQuietLimit: () => input.onQuietLimit?.(),
-      onLoading: (loading) => {
+      onLoading: (loading, over) => {
         if (loading !== this.snapshot.loading) this.publish({ loading });
+        input.onLoading?.(loading, over);
       },
       onProblem: (problem) => void problems.push(problem),
       onError: input.onError,
     });
-    this.streams.set(key, opened);
+    // The page can turn out to be gone when it is told to open.
+    if (page === this.snapshot.page) this.streams.set(key, opened);
+    else void Promise.resolve().then(() => opened.fail(stopped()));
     return opened.stream;
+  }
+  /** Takes a whole recording through a way that need not be saved. */
+  async hear(
+    { sound, steps }: { readonly sound: Uint8Array; readonly steps: SpeechSteps },
+    signal: AbortSignal,
+  ) {
+    let began = Date.now(),
+      coming = false;
+    const stream = this.open({
+      steps,
+      tried: true,
+      signal,
+      onUpdate: () => {},
+      // How long the models took to download says nothing about how heavy this way is.
+      onLoading: (share, over) => {
+        if (coming && share === null && !over) began = Date.now();
+        coming = share !== null;
+      },
+      // Its failure also ends `finish`, which is what this waits for.
+      onError: () => {},
+    });
+    stream.feedPcm16le(sound);
+    const { text, cards = [] } = await stream.finish();
+    return { text, cards, ms: Date.now() - began };
   }
   private closed(key: string, problems: StepProblems | null) {
     this.streams.delete(key);
@@ -199,7 +239,7 @@ class PhoneSteps {
     const streams = [...this.streams.values()];
     this.streams.clear();
     this.leave();
-    const error = translatableError(msg("Transcription on this device stopped. Try again."));
+    const error = stopped();
     for (const { fail } of streams) fail(error);
   }
 }

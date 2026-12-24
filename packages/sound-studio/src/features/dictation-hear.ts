@@ -5,6 +5,7 @@ import type { NodeDef } from "../board.ts";
 import { button, clock, fill, h, toast } from "../dom.ts";
 import { concat, peak, rms } from "../dsp.ts";
 import type { PipeDesk, Run } from "../pipe.ts";
+import { Refusal } from "../server.ts";
 import { pcm16 } from "../store.ts";
 import { SR } from "../types.ts";
 import { base64 } from "../voice-code.ts";
@@ -36,8 +37,8 @@ function whyDeaf({
   reading,
   title,
 }: PipeDesk): readonly [text: string, choose?: string] | undefined {
-  if (!server.has("voice.hear"))
-    return ["הגרסה של האפליקציה לא יודעת להקליט מכאן. צריך לעדכן אותה."];
+  const old = ["הגרסה של האפליקציה לא יודעת להקליט מכאן. צריך לעדכן אותה."] as const;
+  if (!server.has("voice.hear")) return old;
   const device = see.get("voice.device"),
     steps = running(see),
     choose = "לבחור מי שומע";
@@ -47,16 +48,18 @@ function whyDeaf({
     case "unset":
       return ["עוד לא נבחר מי שומע את ההכתבות שלך, אז אין לאן לשלוח הקלטה.", choose];
     case "device":
-      return [
-        onDevice(see)
-          ? "במכשיר הזה מנסים את הדרך בהכתבה עצמה, בתיבת ההודעה. ניסיון מכאן, עם מה שכל כרטיס עשה, עובד כשמחשב שומע."
-          : "הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.",
-        choose,
-      ];
+      if (!onDevice(see))
+        return ["הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.", choose];
+      if (!server.has("voice.hear.device")) return old;
+      if (!wayOf(reading.values, see).own)
+        return [
+          "כשיש כאן רק התמלול הרגיל, המכשיר מתמלל בעצמו ואי אפשר להעביר לו הקלטה. מוסיפים כרטיס, למשל תמלול עברית חי, ואז אפשר לנסות מכאן.",
+        ];
+      break;
     default:
       if (!device || steps === undefined) return ["בודק מי שומע את ההכתבה במכשיר הזה."];
+      if (steps === null) return [`בשביל לנסות הקלטה צריך גרסה חדשה יותר של T3 Code ${see.at}.`];
   }
-  if (steps === null) return [`בשביל לנסות הקלטה צריך גרסה חדשה יותר של T3 Code ${see.at}.`];
   const [problem] = reading.problems;
   if (!problem) return undefined;
   const { node, text } = problem;
@@ -102,7 +105,8 @@ const REASONS: readonly (readonly [said: RegExp, why: string])[] = [
   [/ did not download$/, "המודל שלו לא ירד, אז ההקלטה דילגה עליו"],
   [/^missing input/, "חסר לו חיבור, אז ההקלטה דילגה עליו"],
   [/ in time$/, "המודל לא ענה בזמן, אז הטקסט עבר כמו שהוא"],
-  [/^nothing is asked/, "לא כתוב מה לעשות, אז הטקסט עבר כמו שהוא"],
+  [/^nothing is asked|does not say what to do/, "לא כתוב מה לעשות, אז הטקסט עבר כמו שהוא"],
+  [/ is not connected/, "המחשב עם המודל לא מחובר, אז הטקסט עבר כמו שהוא"],
 ];
 const why = (message: string) =>
   REASONS.find(([said]) => said.test(message))?.[1] ??
@@ -156,15 +160,19 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
 
 /** A recording goes through the way that is drawn now, and can go through another one again. */
 export function recording(desk: PipeDesk) {
-  let state: "idle" | "opening" | "on" | "sending" = "idle",
+  let state: "idle" | "opening" | "on" | "sending" | "fixing" = "idle",
     /** Counts the recordings, so that a microphone that opens late cannot join another one. */
     turn = 0,
     mic: Mic | undefined,
     parts: Float32Array[] = [],
     length = 0,
-    take: { readonly sound: string; readonly seconds: number } | undefined,
+    /** Whether the recording that is made now was promised to stay on this device. */
+    stays = false,
+    take: { readonly sound: string; readonly seconds: number; readonly stays: boolean } | undefined,
+    asked: AbortController | undefined,
     results: readonly Result[] = [],
-    drawn = "";
+    drawn = "",
+    waited = "";
   const bar = h("i"),
     time = h("span", { class: "num" }),
     level = h("div", { class: "row", hidden: true }, time, h("div", { class: "meter" }, bar)),
@@ -173,19 +181,31 @@ export function recording(desk: PipeDesk) {
     out = h("div", { class: "story", role: "status" }),
     el = h("div", {}, note, level, acts, out);
 
+  const here = () => desk.see.get("voice.device")?.route === "device",
+    /** The recording that can go through the way again, wherever that is now. */
+    kept = () => (take?.stays && !here() ? undefined : take);
   const draw = () => {
     const no = whyDeaf(desk),
       busy = state !== "idle",
-      { cleaned, device } = wayOf(desk.reading.values, desk.see),
-      key = JSON.stringify([state, take === undefined, no]);
+      { cleaned, device, unfixed } = wayOf(desk.reading.values, desk.see),
+      { graph } = desk.board,
+      way = onTheWay(graph),
+      again = kept() !== undefined,
+      key = JSON.stringify([state, again, no]);
     note.textContent = (
       no && state !== "on"
         ? [no[0]]
         : [
             "מדברים עד דקה, וההקלטה עוברת בדרך שמצוירת כאן עכשיו, גם אם היא עוד לא שמורה. אחר כך אפשר לשנות משהו ולהעביר שוב את אותה הקלטה.",
             desk.changes.some((c) => c.path !== STEPS)
-              ? "מה ששונה בתמלול הרגיל, בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה."
+              ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
               : "",
+            !here()
+              ? ""
+              : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
+                  (unfixed === undefined && canFix(desk))
+                ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
+                : "הקול לא יוצא מהמכשיר הזה.",
             device?.route === "cloud"
               ? "בהכתבה עצמה מתמלל שירות בענן, ובניסיון התמלול הרגיל במקומו."
               : "",
@@ -194,6 +214,7 @@ export function recording(desk: PipeDesk) {
     )
       .filter(Boolean)
       .join(" ");
+    if (state === "sending") wait();
     if (key === drawn) return;
     drawn = key;
     level.hidden = state !== "on";
@@ -201,22 +222,25 @@ export function recording(desk: PipeDesk) {
       acts,
       state === "on"
         ? button("לסיים", "stop", () => void finish(), { class: "b main" })
-        : no
-          ? no[1] && toSettings(desk, no[1])
-          : [
-              take &&
-                button("שוב, באותה הקלטה", "retry", () => void send(), {
-                  class: "b main",
+        : state === "sending" && asked
+          ? button("לבטל", "close", () => asked?.abort(), { class: "b" })
+          : no
+            ? no[1] && toSettings(desk, no[1])
+            : [
+                again &&
+                  button("שוב, באותה הקלטה", "retry", () => void send(), {
+                    class: "b main",
+                    disabled: busy,
+                  }),
+                button(again ? "הקלטה חדשה" : "להקליט", "record", () => void start(), {
+                  class: again ? "b" : "b main",
                   disabled: busy,
                 }),
-              button(take ? "הקלטה חדשה" : "להקליט", "record", () => void start(), {
-                class: take ? "b" : "b main",
-                disabled: busy,
-              }),
-            ],
+              ],
     );
   };
-  const tell = (more?: HTMLElement) =>
+  const tell = (more?: HTMLElement) => {
+      waited = "";
       fill(
         out,
         more,
@@ -237,9 +261,19 @@ export function recording(desk: PipeDesk) {
               )
             : undefined,
         ]),
-      ),
+      );
+    },
     bad = (text: string) => tell(h("p", { class: "said bad" }, text)),
-    say = (text: string) => tell(h("p", { class: "dim" }, text)),
+    wait = () => {
+      const { loading } = onDevice(desk.see) ?? {},
+        text =
+          typeof loading === "number"
+            ? `המודלים יורדים למכשיר הזה, ${Math.round(loading * 100)}%. זה קורה פעם אחת לכל מודל.`
+            : "ההקלטה עוברת בדרך. כרטיס כבד יכול לקחת דקה ויותר.";
+      if (text === waited) return;
+      tell(h("p", { class: "dim" }, text));
+      waited = text;
+    },
     to = (next: typeof state) => {
       state = next;
       draw();
@@ -250,6 +284,7 @@ export function recording(desk: PipeDesk) {
     const mine = ++turn;
     parts = [];
     length = 0;
+    stays = here();
     time.textContent = clock(0);
     desk.look(undefined);
     to("opening");
@@ -298,13 +333,22 @@ export function recording(desk: PipeDesk) {
     to("idle");
     if (x.length < SHORTEST) return bad("ההקלטה קצרה מדי.");
     if (peak(x) < SILENCE) return bad("לא נשמע כלום. אולי המיקרופון מושתק.");
-    take = { sound: base64(pcm16(x)), seconds: x.length / SR };
+    take = { sound: base64(pcm16(x)), seconds: x.length / SR, stays };
     results = [];
     await send();
   };
   const send = async () => {
-    if (!take || state !== "idle" || whyDeaf(desk)) return draw();
-    const { seconds, sound } = take,
+    const recorded = kept();
+    if (!recorded || state !== "idle" || whyDeaf(desk)) {
+      if (state === "idle") {
+        if (take && !recorded)
+          bad("ההקלטה הזאת נשארת במכשיר, אז היא לא נשלחת למחשב. אפשר להקליט חדשה.");
+        else tell();
+      }
+      return draw();
+    }
+    const { seconds, sound } = recorded,
+      { signal } = (asked = new AbortController()),
       way = wayName(desk),
       checked = checksFirst(desk),
       { device, unfixed } = wayOf(desk.reading.values, desk.see),
@@ -319,21 +363,29 @@ export function recording(desk: PipeDesk) {
       };
     desk.look(undefined);
     to("sending");
-    say("ההקלטה עוברת בדרך. כרטיס כבד יכול לקחת דקה ויותר.");
     try {
-      const heard = await desk.server.ask(
-        "voice.hear",
-        { sound, steps },
-        { env: device!.computer, seconds: 300 },
-      );
+      const heard = await (device!.route === "device"
+        ? // The first time also downloads the models, and a phone is slower than a computer.
+          desk.server.ask("voice.hear.device", { sound, steps: steps! }, { seconds: 1800, signal })
+        : desk.server.ask(
+            "voice.hear",
+            { sound, steps },
+            { env: device!.computer, seconds: 300, signal },
+          ));
+      to("fixing");
       show({ way, heard, checked }, true);
       if (heard.text && unfixed === undefined && canFix(desk)) {
         const fixed = await desk.server.ask("voice.try", { text: heard.text });
         show({ way, heard, checked, fixed }, false);
       }
     } catch (e) {
-      bad(e instanceof Error ? e.message : "זה לא הצליח");
+      if (signal.aborted) tell();
+      // Folding the phone also starts the app's side over.
+      else if (e instanceof Refusal && e.code === "unknown")
+        bad("הניסיון נקטע. אפשר להעביר שוב את אותה הקלטה.");
+      else bad(e instanceof Error ? e.message : "זה לא הצליח");
     } finally {
+      asked = undefined;
       to("idle");
     }
   };

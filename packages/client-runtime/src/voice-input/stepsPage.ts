@@ -1,4 +1,4 @@
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
@@ -10,7 +10,13 @@ import type { HexLiveFinishResult, HexLiveUpdate } from "./hexStream.ts";
  * the microphone, the draft and the way to the user's computers.
  */
 export type ToStepsPage =
-  | { readonly op: "open"; readonly key: string; readonly steps: SpeechSteps }
+  | {
+      readonly op: "open";
+      readonly key: string;
+      readonly steps: SpeechSteps;
+      /** The way is only tried: `finished` tells what each card did. */
+      readonly tried?: true;
+    }
   /** 16 kHz PCM16LE as base64. */
   | { readonly op: "sound"; readonly key: string; readonly pcm: string }
   | { readonly op: "finish"; readonly key: string }
@@ -50,7 +56,12 @@ export type FromStepsPage =
   /** A step that this dictation goes on without. */
   | { readonly op: "problem"; readonly key: string; readonly problem: StepsPageProblem }
   | ({ readonly op: "rewrite"; readonly key: string; readonly ask: number } & StepsPageRewrite)
-  | { readonly op: "finished"; readonly key: string; readonly add: string }
+  | {
+      readonly op: "finished";
+      readonly key: string;
+      readonly add: string;
+      readonly cards?: ReadonlyArray<SpeechStepCard>;
+    }
   | { readonly op: "failed"; readonly key: string; readonly message: string };
 
 /** Five seconds. A whole recording in one message would be many megabytes at once. */
@@ -58,22 +69,27 @@ const MOST_BYTES = 5 * 2 * 16_000;
 
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<HexLiveUpdate, "sessionId" | "seq" | "add" | "tentative">;
+type StepsPageResult = HexLiveFinishResult & {
+  /** Of a way that was only tried. */
+  readonly cards?: ReadonlyArray<SpeechStepCard>;
+};
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
-  readonly finish: () => Promise<HexLiveFinishResult>;
+  readonly finish: () => Promise<StepsPageResult>;
   readonly cancel: () => void;
 };
 export type StepsPageStreamInput = {
   readonly key: string;
   readonly steps: SpeechSteps;
+  readonly tried?: boolean;
   readonly signal: AbortSignal;
   readonly post: (message: ToStepsPage) => void;
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
   readonly onQuietLimit: () => void;
-  /** Part of the files that came, from 0 to 1, and null once all are here. */
-  readonly onLoading: (share: number | null) => void;
+  /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
+  readonly onLoading: (share: number | null, over?: true) => void;
   readonly onProblem: (problem: StepsPageProblem) => void;
   readonly onError: (error: Error) => void;
 };
@@ -81,9 +97,9 @@ export type StepsPageStreamInput = {
 /** One dictation in the page, with the face of a live dictation on a computer. */
 export function openStepsPageStream(input: StepsPageStreamInput) {
   const { key, post } = input;
-  let resolveFinal!: (result: HexLiveFinishResult) => void;
+  let resolveFinal!: (result: StepsPageResult) => void;
   let rejectFinal!: (error: Error) => void;
-  const final = new Promise<HexLiveFinishResult>((resolve, reject) => {
+  const final = new Promise<StepsPageResult>((resolve, reject) => {
     resolveFinal = resolve;
     rejectFinal = reject;
   });
@@ -96,7 +112,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   const end = () => {
     closed = true;
     input.signal.removeEventListener("abort", cancel);
-    input.onLoading(null);
+    input.onLoading(null, true);
   };
   const fail = (error: Error, tell = true) => {
     if (closed) return;
@@ -167,7 +183,13 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
         add(message.add);
         end();
         post({ op: "close", key });
-        resolveFinal({ sessionId: key, seq: ++seq, add: message.add, text: said });
+        resolveFinal({
+          sessionId: key,
+          seq: ++seq,
+          add: message.add,
+          text: said,
+          ...(message.cards && { cards: message.cards }),
+        });
         break;
       case "failed":
         fail(new Error(message.message));
@@ -177,6 +199,6 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
 
   input.signal.throwIfAborted();
   input.signal.addEventListener("abort", cancel, { once: true });
-  post({ op: "open", key, steps: input.steps });
+  post({ op: "open", key, steps: input.steps, ...(input.tried && { tried: true }) });
   return { stream, receive, fail };
 }

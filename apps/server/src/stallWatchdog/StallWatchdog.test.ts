@@ -118,7 +118,6 @@ const harness = (options: HarnessOptions) => {
           getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
             Effect.succeed({
               thread: shell,
-              turnItems: [],
               messages: fields.includes("messages")
                 ? [
                     message("user", "Once the server is up, queue Lite 34 then Plus 52.", 0),
@@ -128,6 +127,7 @@ const harness = (options: HarnessOptions) => {
                   ]
                 : [],
             }),
+          getTurnItemTail: () => Effect.succeed([]),
         } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
         Layer.succeed(BeadsService.BeadsService, {
           request: (_project: ProjectId, request: BeadsService.BeadsHttpRequest) => {

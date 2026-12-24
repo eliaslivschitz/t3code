@@ -12,6 +12,7 @@ import {
   hasSteps,
   shape,
   shapeWithout,
+  triedCards,
   usesEngine,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
@@ -262,10 +263,7 @@ const make = Effect.gen(function* () {
       sound: (x, last, limitMs) => answered(last, () => dictation.sound(x, last, limitMs)),
       said: (add, tentative, last, limitMs) =>
         answered(last, () => dictation.said(add, tentative, last, limitMs)),
-      cards: () => [
-        ...cards.filter(({ id }) => !failed.has(id)),
-        ...[...failed].map(([id, why]) => ({ ...cards.find((c) => c.id === id), id, failed: why })),
-      ],
+      cards: () => triedCards(cards, failed),
     } satisfies SteppedDictation;
   });
 
