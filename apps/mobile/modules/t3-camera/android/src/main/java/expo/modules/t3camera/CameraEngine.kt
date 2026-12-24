@@ -591,9 +591,14 @@ object CameraEngine {
           outputs,
           executor,
           object : CameraCaptureSession.StateCallback() {
-            override fun onConfigured(configured: CameraCaptureSession) = continuation.resume(configured)
-            override fun onConfigureFailed(failed: CameraCaptureSession) =
-              continuation.resumeWithException(IllegalStateException("This camera mode is not supported"))
+            override fun onConfigured(configured: CameraCaptureSession) {
+              if (continuation.isActive) continuation.resume(configured) else configured.close()
+            }
+            override fun onConfigureFailed(failed: CameraCaptureSession) {
+              if (continuation.isActive) {
+                continuation.resumeWithException(IllegalStateException("This camera mode is not supported"))
+              }
+            }
           },
         ),
       )

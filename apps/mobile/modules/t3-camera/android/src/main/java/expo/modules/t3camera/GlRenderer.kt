@@ -155,8 +155,9 @@ class GlRenderer(
 
   private class Target(val surface: Surface, val egl: EGLSurface, var width: Int, var height: Int)
 
-  private var preview: Target? = null
+  @Volatile private var preview: Target? = null
   private var encoder: Target? = null
+  @Volatile private var released = false
 
   /** Texture coordinates arrive upright for the device's natural orientation. */
   @Volatile var contentWidth = 1920
@@ -295,6 +296,7 @@ class GlRenderer(
   fun captureStill(maxSide: Int = 1024, zoom: Float = 1f): Bitmap? {
     var bitmap: Bitmap? = null
     runBlocking {
+      if (released) return@runBlocking
       val (fullWidth, fullHeight) = uprightSize()
       val srcW = fullWidth / zoom
       val srcH = fullHeight / zoom
@@ -312,6 +314,7 @@ class GlRenderer(
 
   fun setInputSize(width: Int, height: Int, sensorOrientation: Int) {
     runBlocking {
+      if (released) return@runBlocking
       surfaceTexture.setDefaultBufferSize(width, height)
       bufferWidth = width
       bufferHeight = height
@@ -323,6 +326,7 @@ class GlRenderer(
 
   fun setPreview(surface: Surface?, width: Int, height: Int) {
     runBlocking {
+      if (released) return@runBlocking
       val current = preview
       if (current != null && current.surface === surface) {
         current.width = width
@@ -346,6 +350,7 @@ class GlRenderer(
     containerRotation: Int,
   ) {
     runBlocking {
+      if (released) return@runBlocking
       encoder?.let { releaseTarget(it) }
       encoder = createTarget(surface, width, height)
       encoderRotationDegrees = rotationDegrees
@@ -364,15 +369,22 @@ class GlRenderer(
   }
 
   /** Until everything that was drawn so far is done. */
-  fun awaitGpu() = runBlocking { GLES20.glFinish() }
+  fun awaitGpu() = runBlocking {
+    if (released) return@runBlocking
+    GLES20.glFinish()
+  }
 
   /** Stops drawing into the encoder but keeps its EGL surface, so the encoder can still end its stream. */
   fun pauseEncoding() {
-    runBlocking { encoderPaused = true }
+    runBlocking {
+      if (released) return@runBlocking
+      encoderPaused = true
+    }
   }
 
   fun stopEncoding() {
     runBlocking {
+      if (released) return@runBlocking
       encoderPaused = false
       encoder?.let { releaseTarget(it) }
       encoder = null
@@ -382,13 +394,26 @@ class GlRenderer(
   }
 
   fun release() {
+    if (released) return
     runBlocking {
+      if (released) return@runBlocking
+      // Set before teardown because postAtFrontOfQueue can jump ahead of queued drawFrame callbacks.
+      released = true
+      surfaceTexture.setOnFrameAvailableListener(null)
+      ownEffect?.release()
+      ownEffect = null
       preview?.let { releaseTarget(it) }
       encoder?.let { releaseTarget(it) }
       preview = null
       encoder = null
       tapReadback?.release()
+      tapReadback = null
       liveReadback?.release()
+      liveReadback = null
+      while (true) {
+        val request = liveRequests.poll() ?: break
+        request.frames.completeExceptionally(IllegalStateException("Camera closed"))
+      }
       surfaceTexture.release()
       inputSurface.release()
       EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -448,6 +473,7 @@ class GlRenderer(
   }
 
   private fun drawFrame() {
+    if (released) return
     surfaceTexture.updateTexImage()
     surfaceTexture.getTransformMatrix(stMatrix)
     val timestampNs = surfaceTexture.timestamp
@@ -565,6 +591,7 @@ class GlRenderer(
     val request = LiveRequest(views)
     liveRequests.add(request)
     try {
+      check(!released) { "Camera closed" }
       return request.frames.await()
     } finally {
       liveRequests.remove(request)
@@ -800,10 +827,11 @@ class GlRenderer(
       block()
       return
     }
+    if (released) return
     val done = CountDownLatch(1)
     var failure: Throwable? = null
     // Before the frames that wait: a heavy effect takes long for each of them.
-    handler.postAtFrontOfQueue {
+    if (!handler.postAtFrontOfQueue {
       try {
         block()
       } catch (error: Throwable) {
@@ -811,7 +839,7 @@ class GlRenderer(
       } finally {
         done.countDown()
       }
-    }
+    }) return
     check(done.await(5, TimeUnit.SECONDS)) { "GL thread did not respond" }
     failure?.let { throw it }
   }

@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
+import android.media.AudioRouting
 import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -110,6 +111,8 @@ class AudioCapture(
   @Volatile var route: AudioRoute? = null
     private set
   private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+  private var routingListener: AudioRouting.OnRoutingChangedListener? = null
+  @Volatile private var released = false
 
   private var encoder: MediaCodec? = null
   private var writer: TakeWriter? = null
@@ -149,7 +152,9 @@ class AudioCapture(
       record.startRecording()
     }
     disableVoiceProcessing(record.audioSessionId)
-    record.addOnRoutingChangedListener({ publishRoute() }, null)
+    routingListener = AudioRouting.OnRoutingChangedListener { publishRoute() }.also {
+      record.addOnRoutingChangedListener(it, null)
+    }
     recordingCallback = object : AudioManager.AudioRecordingCallback() {
       override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
         publishRoute(configs.firstOrNull { it.clientAudioSessionId == record.audioSessionId })
@@ -228,6 +233,7 @@ class AudioCapture(
   }
 
   private fun publishRoute(config: AudioRecordingConfiguration? = null) {
+    if (released) return
     val routed = config?.audioDevice ?: record.routedDevice
     val next = AudioRoute(
       requested = requested.kind,
@@ -397,8 +403,13 @@ class AudioCapture(
 
   /** Safe after a partial start: whatever was taken is given back, the call audio mode first. */
   private fun release() {
+    released = true
     recordingCallback?.let { runCatching { manager.unregisterAudioRecordingCallback(it) } }
     recordingCallback = null
+    if (::record.isInitialized) {
+      routingListener?.let { runCatching { record.removeOnRoutingChangedListener(it) } }
+      routingListener = null
+    }
     for (effect in effects) runCatching { effect.release() }
     effects.clear()
     if (::record.isInitialized) {
