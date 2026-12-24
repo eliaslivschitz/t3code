@@ -8,11 +8,12 @@ import "./src/i18n/initializeI18n";
 // Record errors thrown while the rest of the app loads.
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
+import { markLaunchSettled } from "./src/lib/launchSettled";
 import { waitForEarlyStartup } from "./src/startup";
 import { startWaitingUpdate } from "./src/features/updates/start-waiting-update";
 import { registerRootComponent } from "expo";
 import { createElement, useEffect, useState, type ComponentType } from "react";
-import { LogBox } from "react-native";
+import { AppRegistry, LogBox, Platform } from "react-native";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
@@ -54,3 +55,12 @@ function LaunchRoot() {
 }
 
 registerRootComponent(LaunchRoot);
+if (Platform.OS === "android") {
+  AppRegistry.registerComponent("T3Dictation", () => {
+    // The dictation window has no splash screen to release the on-device speech probe.
+    markLaunchSettled();
+    return (
+      require("./src/features/voice-input/FloatingDictation") as typeof import("./src/features/voice-input/FloatingDictation")
+    ).FloatingDictation;
+  });
+}

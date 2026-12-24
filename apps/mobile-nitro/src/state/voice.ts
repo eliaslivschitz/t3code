@@ -62,6 +62,10 @@ const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(
   Atom.withLabel("nitro:voice-choice"),
 );
 
+export const voiceGrantLoadedAtom = Atom.make((get) =>
+  get(choice) !== undefined || AsyncResult.isSuccess(get(storedGrant)),
+);
+
 export const voiceGrantAtom = Atom.make((get) => {
   const chosen = get(choice);
   if (chosen !== undefined) return chosen;

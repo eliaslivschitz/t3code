@@ -1,3 +1,4 @@
+import { isFloatingDictation } from "@t3tools/client-runtime/voice-input";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import { useSyncExternalStore, type ReactNode } from "react";
@@ -27,6 +28,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const session = liveCallSession();
   const { call, phase } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const dictation =
+    !isFloatingDictation(voice.ownerKey) &&
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
     !voice.ownerFocused;
   const liveCall = call !== null && !voice.focusedOwners.has(LIVE_CALL_PRESENTER);

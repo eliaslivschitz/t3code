@@ -43,6 +43,10 @@ import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantSt
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
 const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
+export const voiceGrantLoadedAtom = Atom.make(
+  (get) => get(choice) !== undefined || AsyncResult.isSuccess(get(storedGrant)),
+);
+
 export const voiceGrantAtom = Atom.make((get) => {
   const chosen = get(choice);
   if (chosen !== undefined) return chosen;

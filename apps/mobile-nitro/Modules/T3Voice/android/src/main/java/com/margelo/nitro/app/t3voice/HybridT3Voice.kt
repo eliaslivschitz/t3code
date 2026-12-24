@@ -28,6 +28,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
+import com.t3tools.dictation.DictationService
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
@@ -63,6 +66,22 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   @Volatile private var askedPermission = false
 
   private fun currentActivity() = runCatching { AndroidHost.activity }.getOrNull()
+
+  override fun supportsFloatingDictation() = Build.VERSION.SDK_INT >= 33
+
+  override fun openDictationSettings() {
+    mainHandler.post { currentActivity()?.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+  }
+
+  override fun setDictationListener(listener: Callback<(String, String) -> Unit>?) {
+    if (Build.VERSION.SDK_INT >= 33) mainHandler.post {
+      DictationService.listen(listener?.let { callback -> { id, action -> callback.callAndForget(id, action) } })
+    }
+  }
+
+  override fun updateDictation(id: String, phase: String, value: String) {
+    if (Build.VERSION.SDK_INT >= 33) mainHandler.post { DictationService.update(id, phase, value) }
+  }
 
   override fun microphonePermission(): String {
     val activity = currentActivity() ?: return "undetermined"

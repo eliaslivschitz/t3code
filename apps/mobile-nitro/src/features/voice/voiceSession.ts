@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  isFloatingDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -349,7 +350,9 @@ class GlobalVoiceSession {
   }
 
   private handleStateChange(state: VoiceInputState): void {
-    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
+    if (state.phase === "idle" && (this.target?.recordingHandler || isFloatingDictation(this.target?.ownerKey))) {
+      this.target = null;
+    }
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;

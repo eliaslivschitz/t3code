@@ -117,7 +117,7 @@ const dictationEnabledAtom = Atom.make((get) => {
 
 /** Where words are written down while they are spoken: a computer with Hex, or the drawn way here. */
 const liveRouteAtom = Atom.make((get) => get(voiceHexLiveRouteAtom) ?? get(phoneStepsRouteAtom));
-const liveAvailableAtom = Atom.make(
+export const liveAvailableAtom = Atom.make(
   (get) => get(dictationWantedAtom) && get(liveRouteAtom) !== null,
 );
 

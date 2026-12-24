@@ -1,3 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  createFloatingDictation,
+  isFloatingDictation,
+  resolveVoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
+import { Platform } from "nitro-ui-core";
+import { getNativeVoice, voiceGrantLoadedAtom } from "../../state/voice.ts";
 import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 
@@ -10,7 +18,7 @@ import { useGlobalVoiceInput } from "./voiceSession.ts";
 /**
  * Mirrors apps/mobile's GlobalVoiceInputControl: renders a floating edge-docked dictation pill
  * above all tabs, pushed screens, and sheets whenever dictation is active or errored away from
- * the composer that started it. Does zero native work while idle or while that composer is focused.
+ * the composer that started it. Android’s external editor has its own controls.
  */
 export function GlobalVoiceInputControl() {
   const voice = useGlobalVoiceInput();
@@ -18,6 +26,7 @@ export function GlobalVoiceInputControl() {
   const shownRef = useRef(false);
   const presentation = resolveVoiceComposerPresentation(voice.state, m);
   const visible =
+    !isFloatingDictation(voice.ownerKey) &&
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
 
@@ -34,6 +43,24 @@ export function GlobalVoiceInputControl() {
 
   // The hook returns a new object on every level update; the session behind it never changes.
   const { session } = voice;
+  const grantLoaded = useAtomValue(voiceGrantLoadedAtom);
+  const available = grantLoaded && voice.isAvailable;
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const native = getNativeVoice();
+    if (!native.supportsFloatingDictation()) return;
+    const bridge = createFloatingDictation({
+      session: () => (available ? session : null),
+      describe: (state) =>
+        resolveVoiceComposerPresentation(resolveVoiceInputState(state, m), m).statusLabel ?? "",
+      update: (id, phase, value) => native.updateDictation(id, phase, value),
+    });
+    native.setDictationListener(bridge.receive);
+    return () => {
+      bridge.dispose();
+      native.setDictationListener(undefined);
+    };
+  }, [available, m, session]);
 
   useEffect(() => {
     if (!visible) {

@@ -1,0 +1,4 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFlags="flagInputMethodEditor"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/t3_dictation_description" />

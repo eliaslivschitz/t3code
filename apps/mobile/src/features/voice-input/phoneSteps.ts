@@ -88,6 +88,7 @@ export type StepProblems = {
   readonly list: ReadonlyArray<StepsPageProblem>;
 };
 type Snapshot = {
+  readonly floating: boolean;
   /** The page to show, by number. A new number replaces a page that broke. */
   readonly page: number | null;
   /** How much of the models came from the internet, from 0 to 1, while somebody waits for them. */
@@ -98,7 +99,7 @@ type Snapshot = {
 
 /** The hidden page that runs drawn steps on this phone, and the dictations in it. */
 class PhoneSteps {
-  private snapshot: Snapshot = { page: null, loading: null, problems: null };
+  private snapshot: Snapshot = { floating: false, page: null, loading: null, problems: null };
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Map<string, ReturnType<typeof openStepsPageStream>>();
   private pages = 0;
@@ -116,6 +117,14 @@ class PhoneSteps {
   private publish(next: Partial<Snapshot>) {
     this.snapshot = { ...this.snapshot, ...next };
     for (const listener of this.listeners) listener();
+  }
+
+  // There can be two React roots, but only one WebView can own the transcription stream.
+  setFloatingHost(floating: boolean) {
+    if (this.snapshot.floating === floating || this.streams.size !== 0) return;
+    clearTimeout(this.idleTimer);
+    this.leave();
+    this.publish({ floating });
   }
 
   private send(message: ToStepsPage) {

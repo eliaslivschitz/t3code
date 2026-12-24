@@ -1,5 +1,6 @@
 import {
   VoiceInputController,
+  isFloatingDictation,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
@@ -307,7 +308,13 @@ export class VoiceInputSession {
         })
       : null;
     if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
-    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
+    if (
+      state.phase === "idle" &&
+      (this.target?.recordingHandler || isFloatingDictation(this.target?.ownerKey))
+    ) {
+      this.target = null;
+      this.transcript = null;
+    }
     this.publish({
       ...this.snapshot,
       state,

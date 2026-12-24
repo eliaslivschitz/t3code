@@ -1,6 +1,7 @@
 package expo.modules.t3voicetranscription
 
 import android.content.res.Resources
+import com.t3tools.dictation.DictationService
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
@@ -58,7 +59,19 @@ class T3VoiceTranscriptionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
-    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation")
+
+    AsyncFunction("listenForDictation") { enabled: Boolean ->
+      if (Build.VERSION.SDK_INT >= 33) {
+        DictationService.listen(if (enabled) { id, action ->
+          sendEvent("onFloatingDictation", mapOf("id" to id, "action" to action))
+        } else null)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("updateDictation") { id: String, phase: String, value: String ->
+      if (Build.VERSION.SDK_INT >= 33) DictationService.update(id, phase, value)
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("startLiveCallService") { title: String, text: String, label: String, promise: Promise ->
       val activity = appContext.currentActivity

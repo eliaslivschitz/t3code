@@ -8,6 +8,11 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   private var recorder: AVAudioRecorder?
   private var sessionConfigured = false
 
+  func supportsFloatingDictation() throws -> Bool { false }
+  func openDictationSettings() throws {}
+  func setDictationListener(listener: (any Callback<(String, String), Void>)?) throws {}
+  func updateDictation(id: String, phase: String, value: String) throws {}
+
   func microphonePermission() throws -> String {
     switch AVAudioApplication.shared.recordPermission {
     case .granted: return "granted"

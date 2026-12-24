@@ -21,6 +21,11 @@ export interface VoiceAudioInput {
 export declare class T3Voice extends HybridObject {
   public constructor();
 
+  supportsFloatingDictation(): boolean;
+  openDictationSettings(): void;
+  setDictationListener(listener: ((id: string, action: string) => void) | undefined): void;
+  updateDictation(id: string, phase: string, value: string): void;
+
   /** `granted`, `denied` (Settings only) or `undetermined`. */
   microphonePermission(): string;
   /** Asks once; resolves whether access is granted. */

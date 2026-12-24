@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 
+import { createFloatingDictation } from "../../../../../packages/client-runtime/src/voice-input/floatingDictation";
 import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/hexPcmRecorder";
 import {
   HexLiveMobileSession,
@@ -672,3 +673,55 @@ it("keeps the words of a draft that takes them at once until the end, also when 
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])(
+  "inserts only the final words in an external editor (at once: %s)",
+  async (atOnce) => {
+    const { session } = setup(
+      {},
+      {
+        prepared: null,
+        atOnce,
+        canSend: () => true,
+        open: (input) => {
+          input.onUpdate({ sessionId: "here", seq: 1, add: "first", tentative: "partial" });
+          return {
+            feedPcm16le: () => {},
+            cancel: () => {},
+            finish: async () => ({ sessionId: "here", seq: 2, add: "last", text: "first last" }),
+          };
+        },
+      },
+    );
+    const update = vi.fn();
+    let started: Promise<void> | undefined;
+    let stopped: Promise<boolean> | undefined;
+    const bridge = createFloatingDictation({
+      session: () => ({
+        subscribe: session.subscribe,
+        getSnapshot: session.getSnapshot,
+        start: (target) => (started = session.start(target)),
+        stop: () => {
+          stopped = session.stop();
+        },
+        cancel: (key) => session.cancel(key),
+      }),
+      describe: (state) => state.phase,
+      update,
+    });
+    try {
+      bridge.receive("editor", "start");
+      await started;
+      expect(update.mock.calls.some(([, , text]) => text === "first partial")).toBe(!atOnce);
+      bridge.receive("editor", "stop");
+      await stopped;
+      expect(update.mock.calls.filter(([, phase]) => phase === "idle")).toEqual([
+        ["editor", "idle", "first last"],
+      ]);
+    } finally {
+      bridge.dispose();
+      session.dispose();
+      vi.unstubAllGlobals();
+    }
+  },
+);

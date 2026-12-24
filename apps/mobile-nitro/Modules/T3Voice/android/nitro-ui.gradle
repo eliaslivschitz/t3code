@@ -1,0 +1,3 @@
+def dictation = rootProject.file("../../mobile/modules/t3-voice-transcription/android/src/main")
+android.sourceSets.main.java.srcDir(new File(dictation, "java/com/t3tools/dictation"))
+android.sourceSets.main.res.srcDir(new File(dictation, "res"))

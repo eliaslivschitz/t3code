@@ -752,6 +752,21 @@ export function VoiceScreen() {
           onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
       </GroupedSection>
+      {Platform.OS === "android" && getNativeVoice().supportsFloatingDictation() ? (
+        <GroupedSection
+          footer={m(
+            msg(
+              "Turn T3 Dictation on or off in Accessibility. Tap the floating microphone in a text field, then stop to insert the words using these dictation settings.",
+            ),
+          )}
+        >
+          <ActionRow
+            icon="mic"
+            title={m(msg("Dictate in other apps"))}
+            onPress={() => getNativeVoice().openDictationSettings()}
+          />
+        </GroupedSection>
+      ) : null}
       <GroupedSection title={m(msg("Transcribe on"))}>
         <ChoiceRow
           title={m(msg("This device"))}

@@ -1,0 +1,15 @@
+<resources>
+  <bool name="t3_dictation_supported">false</bool>
+  <string name="t3_dictation">T3 Dictation</string>
+  <string name="t3_dictation_description">Shows a floating microphone in text fields. Tap to record, then stop to insert the transcript using your T3 voice settings. Password fields are excluded.</string>
+  <string name="t3_dictation_unavailable">Open T3 and check dictation and microphone access in Voice settings.</string>
+  <string name="t3_dictation_stop">Stop dictation</string>
+  <style name="T3DictationPanel" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowIsFloating">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">false</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowAnimationStyle">@null</item>
+  </style>
+</resources>

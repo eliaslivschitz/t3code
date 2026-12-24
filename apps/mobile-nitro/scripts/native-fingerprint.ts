@@ -34,6 +34,8 @@ const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
     // android/app/build.gradle.kts and Modules/T3Terminal/android/nitro-ui.cmake.
     "apps/mobile/modules/t3-terminal/android/src/main/jniLibs",
     "native/libghostty-vt/include",
+    "apps/mobile/modules/t3-voice-transcription/android/src/main/java/com/t3tools/dictation",
+    "apps/mobile/modules/t3-voice-transcription/android/src/main/res",
   ],
 };
 // A module's other platform never reaches this platform's binary.

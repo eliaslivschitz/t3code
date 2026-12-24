@@ -149,6 +149,7 @@ const SETTINGS_SEARCH_TERMS = {
     "gemini",
   ],
   SettingsVoice: [
+    msg("Dictate in other apps"),
     msg("Raw audio"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,

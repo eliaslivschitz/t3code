@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
+import {
+  createFloatingDictation,
+  type PreparedVoiceTranscription,
+} from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
 import {
   acquireAudioSession,
@@ -65,6 +68,52 @@ function createSession(
 
 describe("global voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
+
+  it("never inserts a late transcript into the next external editor", async () => {
+    const { session, prepare } = createSession();
+    const waiting = Promise.withResolvers<string>();
+    const transcribing = Promise.withResolvers<void>();
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: () => {
+        transcribing.resolve();
+        return waiting.promise;
+      },
+    });
+    let started: Promise<void> | undefined;
+    let stopped: Promise<void> | undefined;
+    const update = vi.fn();
+    const bridge = createFloatingDictation({
+      session: () => ({
+        subscribe: session.subscribe,
+        getSnapshot: session.getSnapshot,
+        start: (target) => (started = session.start(target)),
+        stop: () => {
+          stopped = session.controller.stop();
+        },
+        cancel: (key) => session.cancel(key),
+      }),
+      describe: (state) => state.phase,
+      update,
+    });
+    bridge.receive("old", "start");
+    await started;
+    bridge.receive("old", "stop");
+    await transcribing.promise;
+    bridge.receive("old", "cancel");
+    waiting.resolve("private words");
+    await stopped;
+    bridge.receive("new", "start");
+    await started;
+    bridge.receive("old", "stop");
+    expect(session.getSnapshot().state.phase).toBe("recording");
+    bridge.receive("new", "stop");
+    await stopped;
+    expect(update.mock.calls.filter(([, phase]) => phase === "idle")).toEqual([
+      ["new", "idle", "spoken text"],
+    ]);
+    bridge.dispose();
+  });
 
   it.each(["complete"])(
     "protects recording from inline playback and releases its session after %s",

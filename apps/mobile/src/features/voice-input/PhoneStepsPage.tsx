@@ -21,9 +21,12 @@ async function loadPage() {
 }
 
 /** The page that runs drawn dictation steps on this phone, while somebody dictates or just did. */
-export function PhoneStepsPage() {
-  const { page } = useSyncExternalStore(phoneSteps.subscribe, phoneSteps.getSnapshot);
-  return page === null ? null : <Page key={page} page={page} />;
+export function PhoneStepsPage({ floating = false }: { floating?: boolean }) {
+  const { page, floating: host } = useSyncExternalStore(
+    phoneSteps.subscribe,
+    phoneSteps.getSnapshot,
+  );
+  return page === null || host !== floating ? null : <Page key={page} page={page} />;
 }
 
 function Page({ page }: { readonly page: number }) {

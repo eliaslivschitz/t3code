@@ -1,3 +1,4 @@
+export { createFloatingDictation, isFloatingDictation } from "./floatingDictation.ts";
 export {
   VoiceInputController,
   resolveVoiceInputState,
