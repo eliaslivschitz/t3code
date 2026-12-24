@@ -38,12 +38,14 @@ type LiveStreamInput = {
   readonly signal: AbortSignal;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
   readonly onQuietLimit: () => void;
+  readonly stopOnQuiet?: boolean;
   readonly onError: (error: Error) => void;
 };
 export type HexLiveMobileRoute = {
   readonly canSend: () => boolean;
   /** Keeps the words out of the draft until the end. */
   readonly atOnce: boolean;
+  readonly onDraft?: (sessionId: string, ownerKey: string, text: string) => void;
 } & (
   | { readonly prepared: PreparedConnection; readonly open?: undefined }
   | {
@@ -69,6 +71,7 @@ async function openStream(route: HexLiveMobileRoute, input: LiveStreamInput) {
 }
 
 export type HexLiveMobileTarget = {
+  readonly sendAfterQuiet?: (text: string) => void;
   readonly ownerKey: string;
   readonly label?: string;
   readonly readText: () => string | null;
@@ -106,6 +109,7 @@ type ActiveRun = {
   stream: StepsPageStream | null;
   pullPromise: Promise<void> | null;
   liveState: MobileLiveDictationState;
+  quietStop: boolean;
   ending: "finish" | "cancel" | null;
   finishPromise: Promise<boolean> | null;
   failurePromise: Promise<void> | null;
@@ -309,6 +313,7 @@ export class HexLiveMobileSession {
       stream: null,
       pullPromise: null,
       liveState: createMobileLiveDictationState(initialText, initialSelection),
+      quietStop: false,
       ending: null,
       finishPromise: null,
       failurePromise: null,
@@ -400,7 +405,10 @@ export class HexLiveMobileSession {
           const stream = await openStream(route, {
             signal: abortController.signal,
             onUpdate: (update) => this.handleUpdate(run, update),
+            stopOnQuiet: !!target.sendAfterQuiet && !initialText && !!route.onDraft,
             onQuietLimit: () => {
+              if (this.run !== run || run.ending !== null) return;
+              run.quietStop = true;
               void this.stop();
             },
             onError: (error) => {
@@ -501,9 +509,12 @@ export class HexLiveMobileSession {
       }
 
       let finalAdd = "";
+      let verifiedText = "";
       try {
         if (run.stream) {
           const drained = await run.stream.finish();
+          run.sessionId = drained.sessionId;
+          if (run.quietStop && drained.verifiedQuiet) verifiedText = drained.text;
           finalAdd = joined(run.held.add, drained.add);
         }
       } catch (error) {
@@ -634,6 +645,17 @@ export class HexLiveMobileSession {
       }
 
       if (this.run !== run || isCancelled()) return false;
+      if (
+        run.route.onDraft &&
+        finishedDictation?.ownedSpans.length &&
+        run.target.readResetGeneration() === run.initialResetGen &&
+        correctionState !== "failed" &&
+        correctionState !== "cancelled"
+      ) {
+        const text = run.target.readText();
+        if (text?.trim() && text === finishedDictation.nextText)
+          run.route.onDraft(run.sessionId, run.target.ownerKey, text);
+      }
       const shouldSubmit =
         correctionState !== "failed" &&
         correctionState !== "cancelled" &&
@@ -658,6 +680,16 @@ export class HexLiveMobileSession {
         correctionPreview: this.snapshot.correctionPreview,
       });
       if (shouldSubmit && submit) submit();
+      else if (
+        verifiedText.trim() &&
+        run.sendState === "idle" &&
+        writeConfirmed &&
+        correctionState !== "failed" &&
+        correctionState !== "cancelled" &&
+        run.target.readResetGeneration() === run.initialResetGen &&
+        run.target.readText() === verifiedText
+      )
+        run.target.sendAfterQuiet?.(verifiedText);
       return writeConfirmed;
     })();
 

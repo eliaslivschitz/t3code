@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
  * The sound studio page's line to the phone's processors, sound tools and microphone. Only a page
  * of the private origin gets it, so sound and models never reach a page that came from outside.
  */
-internal class SoundDoor private constructor(private val web: WebView) : WebViewCompat.WebMessageListener {
+internal class SoundDoor private constructor(private val web: WebView, private val modelsOnly: Boolean) : WebViewCompat.WebMessageListener {
     private val main = Handler(Looper.getMainLooper())
     private var line: Line? = null
 
@@ -76,6 +76,7 @@ internal class SoundDoor private constructor(private val web: WebView) : WebView
             return
         }
         val op = head.optString("op")
+        if (modelsOnly && op !in MODEL_OPS) return
         if (op == "hello") {
             close()
             val fresh = Line(replyProxy)
@@ -93,8 +94,8 @@ internal class SoundDoor private constructor(private val web: WebView) : WebView
                     SoundFrames.write(
                         answer(head)
                             .put("devices", JSONArray(devices))
-                            .put("tools", JSONArray(SoundTools.NAMES))
-                            .put("takes", JSONArray(SoundTake.all(web.context).map(::summary))),
+                            .put("tools", if (modelsOnly) JSONArray() else JSONArray(SoundTools.NAMES))
+                            .put("takes", if (modelsOnly) JSONArray() else JSONArray(SoundTake.all(web.context).map(::summary))),
                     ),
                 )
             }
@@ -209,12 +210,14 @@ internal class SoundDoor private constructor(private val web: WebView) : WebView
         private const val MOST = 10 * SoundTake.RATE
         private val doors = WeakHashMap<WebView, SoundDoor>()
 
-        fun attach(web: WebView) {
+        private val MODEL_OPS = setOf("hello", "run", "forget", "keep")
+
+        fun attach(web: WebView, modelsOnly: Boolean = false) {
             if (doors.containsKey(web)) return
             // The same window opens every other local page, and those must open whatever happens here.
             runCatching {
                 if (!supported()) return
-                val door = SoundDoor(web)
+                val door = SoundDoor(web, modelsOnly)
                 WebViewCompat.addWebMessageListener(web, JS_NAME, setOf(EntryPages.ORIGIN), door)
                 doors[web] = door
             }.onFailure { BbLog.w(TAG, "Could not add the listener", it) }

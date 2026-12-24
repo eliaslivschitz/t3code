@@ -10,6 +10,7 @@ import {
   type AudioItem,
   type ChainEnd,
   type ChainGraph,
+  type VoiceProfile,
   type ChainNode,
   type ChainProblem,
   type EventItem,
@@ -58,11 +59,14 @@ export const askOf = ({ params: { ask } }: ChainNode) =>
 
 const isStep = (n: { readonly type: string }) => !Object.hasOwn(ENDS, n.type);
 
+export const requiresVoice = (graph: ChainGraph) =>
+  graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true);
+
 /**
  * Plans the steps and closes the way where it would lose words: a draft that nothing writes takes
  * the recognition's text, and a recognition whose text is used hears the microphone if nothing else.
  */
-export function shape(given: ChainGraph) {
+export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainProblem[] } {
   const nodes = [
     ...Object.keys(ENDS).map((id) => ({ id, type: id, params: {} })),
     ...given.nodes.filter((n) => isStep(n) && !Object.hasOwn(ENDS, n.id)),
@@ -76,11 +80,32 @@ export function shape(given: ChainGraph) {
   else if (!wires.some((w) => w.to === "engine"))
     wires.push({ from: "mic", out: "out", to: "engine", in: "in" });
   const second = plan({ nodes: first.graph.nodes, wires }, ENDS, "engine");
-  return { graph: second.graph, problems: [...first.problems, ...second.problems] };
+  const problems = [...first.problems, ...second.problems];
+  if (requiresVoice(given)) {
+    const missing = given.nodes.find(
+      (n) =>
+        n.type === "voiceprint" &&
+        n.params.verify === true &&
+        !second.graph.nodes.some((m) => m.id === n.id),
+    );
+    if (missing)
+      problems.push({
+        id: missing.id,
+        type: missing.type,
+        message: "Voice verification is disconnected",
+      });
+    // Preserve the requirement even if planning dropped the broken node. No wire may carry raw sound.
+    if (problems.length) return { graph: { nodes, wires: [] }, problems };
+  }
+  return { graph: second.graph, problems };
 }
 export const hasSteps = (graph: ChainGraph) => graph.nodes.some(isStep);
-export const shapeWithout = (graph: ChainGraph, left: Iterable<string>) =>
-  shape(without(graph, left, ENDS, "engine")).graph;
+export const shapeWithout = (graph: ChainGraph, left: Iterable<string>): ChainGraph => {
+  const absent = [...left];
+  if (requiresVoice(graph) && (!graph.wires.length || absent.length))
+    return { nodes: [], wires: [] };
+  return shape(without(graph, absent, ENDS, "engine")).graph;
+};
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
 /** For a place without a recognition: a step that hears by itself does what the recognition would. */
@@ -102,6 +127,7 @@ export const hasTextSteps = (graph: ChainGraph) =>
   graph.wires.some((w) => w.from === "engine" && w.to !== "draft");
 
 export type StepsHost = {
+  readonly profile?: VoiceProfile | undefined;
   readonly run: (
     key: string,
     model: string,
@@ -269,13 +295,16 @@ export class StepsDictation {
 
   /** The microphone's next samples. One call at a time: each waits for the steps to finish. */
   async sound(x: Float32Array, last: boolean) {
+    if (!this.graph.wires.length) return this.reply();
     if (x.length) {
       const t = this.head;
       this.head += x.length;
-      this.kept.push(x);
-      const from = Math.max(this.head - MAX_KEPT, this.keepFrom());
-      while (this.kept.length && this.keptFrom + this.kept[0]!.length <= from)
-        this.keptFrom += this.kept.shift()!.length;
+      if (!requiresVoice(this.base)) {
+        this.kept.push(x);
+        const from = Math.max(this.head - MAX_KEPT, this.keepFrom());
+        while (this.kept.length && this.keptFrom + this.kept[0]!.length <= from)
+          this.keptFrom += this.kept.shift()!.length;
+      }
       this.chain.push("mic", "out", "audio", { t, x });
     }
     if (last && !this.micEnded) {
@@ -457,6 +486,7 @@ export class StepsDictation {
       this.rewrites.set(id, { finals, script, open: new Map(), shown: "" });
     }
     return new Chain(this.graph, ENDS, {
+      profile: this.host.profile,
       run: (node, model, feeds, options) => this.host.run(prefix + node, model, feeds, options),
       bytes: (file) => this.host.bytes(file),
       take: (node, _port, kind, item) => {
@@ -523,6 +553,10 @@ export class StepsDictation {
     this.graph = shapeWithout(this.base, this.left);
     this.chain = this.build();
     this.openTexts.clear();
+    if (!this.graph.wires.length) {
+      this.kept = [];
+      return;
+    }
     this.saidUntil = Math.max(this.saidUntil, written);
     let at = this.keptFrom;
     for (const part of this.kept) {

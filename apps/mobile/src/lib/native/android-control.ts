@@ -118,6 +118,8 @@ interface NativeT3PlusAndroidControl {
   openNativeScreen(screen: AndroidControlScreen): void;
   attachStudioPage?(viewTag: number): Promise<string | null>;
   releaseStudioPage?(): void;
+  attachDictationModels?(viewTag: number): Promise<void>;
+  releaseDictationModels?(): void;
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
   setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
@@ -318,6 +320,15 @@ export async function requestAndroidRole(
 
 export function openAndroidControlScreen(screen: AndroidControlScreen): void {
   getNativeModule()?.openNativeScreen(screen);
+}
+
+export function dictationModels() {
+  const mod = getNativeModule();
+  if (!mod?.attachDictationModels) return null;
+  return {
+    attach: (tag: number) => mod.attachDictationModels!(tag),
+    release: () => mod.releaseDictationModels?.(),
+  };
 }
 
 /** False in an older T3Code+, which gives the phone's sound only to a window of its own. */

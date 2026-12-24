@@ -89,7 +89,12 @@ export interface ChainProblem {
   readonly type: string;
   readonly message: string;
 }
+export interface VoiceProfile {
+  reference(model: string, anchor: Float32Array): Promise<Float32Array>;
+  observe(model: string, vector: Float32Array, similarity: number): void;
+}
 export interface ChainHost {
+  readonly profile?: VoiceProfile | undefined;
   /** One model of `models.ts` for one node; what `carry` keeps belongs to that node. */
   run(node: string, model: string, feeds: Tensors, options: RunOptions): Promise<Tensors>;
   /** One file of `FILES` in `models.ts`. */

@@ -33,6 +33,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val studioPage = StudioPage(reactContext)
+    private val dictationPage = StudioPage(reactContext, modelsOnly = true)
 
     private val activityListener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
@@ -59,7 +60,10 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         BbBridgeCoordinator.setReactContext(null)
         LitePairBridge.setHost(null)
         moduleScope.cancel()
-        UiThreadUtil.runOnUiThread { studioPage.close() }
+        UiThreadUtil.runOnUiThread {
+            studioPage.close()
+            dictationPage.close()
+        }
         super.invalidate()
     }
 
@@ -148,6 +152,23 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
             else -> return
         }
         activity.startActivity(target)
+    }
+
+    @ReactMethod
+    fun attachDictationModels(viewTag: Double, promise: Promise) {
+        moduleScope.launch {
+            runCatching { dictationPage.attach(viewTag.toInt()) }
+                .onSuccess { promise.resolve(null) }
+                .onFailure { promise.reject("DICTATION_MODELS", it) }
+        }
+    }
+
+    @ReactMethod
+    fun releaseDictationModels() {
+        moduleScope.launch {
+            delay(2_000)
+            dictationPage.closeIfGone()
+        }
     }
 
     /** Resolves with the copy of the studio that was pushed to this phone, when that is the one to open. */

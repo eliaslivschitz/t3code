@@ -9,6 +9,7 @@ import {
   type Graph,
   type Params,
 } from "../board.ts";
+import { focusWay, personalVoice } from "../focus.ts";
 import { button, h } from "../dom.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Pipe, PipeDesk, Values } from "../pipe.ts";
@@ -158,6 +159,20 @@ const USUAL = ["mic > engine > draft"],
       cards: { engine: HEBREW },
       way: USUAL,
     },
+    ...[true, false].map((full) => {
+      const preset = focusWay(full);
+      return {
+        ...preset,
+        cards: {
+          ...preset.cards,
+          voiceprint: { ...preset.cards.voiceprint, learn: true },
+          "voiceprint-2": { ...preset.cards["voiceprint-2"], learn: true },
+        },
+        note:
+          preset.note + ". שמירה מסנכרנת דגימת קול להגדרות. גרסאות ישנות עלולות לדלג על שלב שנכשל",
+        way: [...preset.way, "zipformer > draft"],
+      };
+    }),
     {
       title: "מקום רועש",
       note: "קודם מורידים את הרעש, ורק אז מתמללים",
@@ -203,7 +218,9 @@ const USUAL = ["mic > engine > draft"],
   ];
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
 function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see }: PipeEdit) {
-  const wires = wiresOf(way),
+  const verified = cards.voiceprint?.verify === true,
+    who = verified ? personalVoice(voicesOf(see, "person")) : undefined,
+    wires = wiresOf(way),
     stay = graph.nodes.filter((n) => n.type === "check" || kit.defs.get(n.type)!.fixed),
     ids = new Set([...stay.map((n) => n.id), ...wires.flatMap((w) => [w.from, w.to])]),
     next: Graph = {
@@ -221,6 +238,7 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
             // It says itself how the words enter, by the cards that it has.
             ...(type === "draft" ? { enter: "live" } : {}),
             ...cards[id],
+            ...(verified && needsVoice(type) ? { who: who ?? "" } : {}),
           },
         };
       }),

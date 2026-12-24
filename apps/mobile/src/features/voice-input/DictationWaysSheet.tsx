@@ -1,4 +1,6 @@
 import type { DictationWays, DictationWaysView } from "@t3tools/sound-studio/ways";
+import { useAtomValue } from "@effect/atom-react";
+import { drawnStepsAtom } from "./phoneSteps";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -12,8 +14,15 @@ import { Sheet } from "../../components/ui/Sheet";
 import { hasStudio, openStudioAt } from "../studio/openStudio";
 
 /** The canvases of dictation, saved and ready-made. The one that is chosen works everywhere. */
-export function DictationWaysSheet(props: { readonly onClose: () => void }) {
+export function DictationWaysSheet(props: {
+  readonly onClose: () => void;
+  readonly onQuietStart?: (() => void) | undefined;
+}) {
   const gt = useGT();
+  const drawn = useAtomValue(drawnStepsAtom);
+  const checks = drawn?.nodes.filter(
+    (n) => n.type === "voiceprint" && n.params.verify === true && n.params.learn === true,
+  );
   const menu = useRef<DictationWays | null>(null);
   const [view, setView] = useState<DictationWaysView>({});
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The list follows the computers while it is open. Its code is large, so it is loaded with the first list.
@@ -67,6 +76,21 @@ export function DictationWaysSheet(props: { readonly onClose: () => void }) {
         )}
         {view.ways ? (
           <>
+            {props.onQuietStart &&
+            checks?.length === 2 &&
+            ways.some((w) => w.current && w.id === "made:אירוע · בידוד ואימות כפול") ? (
+              <ListSection>
+                <ListRow
+                  icon="waveform"
+                  label={gt`Dictate once and send after 2 seconds of silence`}
+                  onPress={() => {
+                    if (choosing !== undefined) return;
+                    props.onClose();
+                    props.onQuietStart?.();
+                  }}
+                />
+              </ListSection>
+            ) : null}
             {mine.length > 0 ? <ListSection title={gt`Saved`}>{mine}</ListSection> : null}
             <ListSection
               title={gt`Ready-made`}

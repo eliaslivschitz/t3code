@@ -10,9 +10,15 @@ import type { HexLiveFinishResult, HexLiveUpdate } from "./hexStream.ts";
  * the microphone, the draft and the way to the user's computers.
  */
 export type ToStepsPage =
-  | { readonly op: "open"; readonly key: string; readonly steps: SpeechSteps }
+  | {
+      readonly op: "open";
+      readonly key: string;
+      readonly steps: SpeechSteps;
+      readonly stopOnQuiet?: boolean;
+    }
   /** 16 kHz PCM16LE as base64. */
   | { readonly op: "sound"; readonly key: string; readonly pcm: string }
+  | { readonly op: "accepted"; readonly key: string }
   | { readonly op: "finish"; readonly key: string }
   | { readonly op: "close"; readonly key: string }
   | {
@@ -50,7 +56,12 @@ export type FromStepsPage =
   /** A step that this dictation goes on without. */
   | { readonly op: "problem"; readonly key: string; readonly problem: StepsPageProblem }
   | ({ readonly op: "rewrite"; readonly key: string; readonly ask: number } & StepsPageRewrite)
-  | { readonly op: "finished"; readonly key: string; readonly add: string }
+  | {
+      readonly op: "finished";
+      readonly key: string;
+      readonly add: string;
+      readonly verifiedQuiet?: boolean;
+    }
   | { readonly op: "failed"; readonly key: string; readonly message: string };
 
 /** Five seconds. A whole recording in one message would be many megabytes at once. */
@@ -58,14 +69,16 @@ const MOST_BYTES = 5 * 2 * 16_000;
 
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<HexLiveUpdate, "sessionId" | "seq" | "add" | "tentative">;
+type Result = HexLiveFinishResult & { readonly verifiedQuiet?: boolean };
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
-  readonly finish: () => Promise<HexLiveFinishResult>;
+  readonly finish: () => Promise<Result>;
   readonly cancel: () => void;
 };
 export type StepsPageStreamInput = {
   readonly key: string;
   readonly steps: SpeechSteps;
+  readonly stopOnQuiet?: boolean;
   readonly signal: AbortSignal;
   readonly post: (message: ToStepsPage) => void;
   readonly encodeBase64: (bytes: Uint8Array) => string;
@@ -81,9 +94,9 @@ export type StepsPageStreamInput = {
 /** One dictation in the page, with the face of a live dictation on a computer. */
 export function openStepsPageStream(input: StepsPageStreamInput) {
   const { key, post } = input;
-  let resolveFinal!: (result: HexLiveFinishResult) => void;
+  let resolveFinal!: (result: Result) => void;
   let rejectFinal!: (error: Error) => void;
-  const final = new Promise<HexLiveFinishResult>((resolve, reject) => {
+  const final = new Promise<Result>((resolve, reject) => {
     resolveFinal = resolve;
     rejectFinal = reject;
   });
@@ -167,7 +180,13 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
         add(message.add);
         end();
         post({ op: "close", key });
-        resolveFinal({ sessionId: key, seq: ++seq, add: message.add, text: said });
+        resolveFinal({
+          sessionId: key,
+          seq: ++seq,
+          add: message.add,
+          text: said,
+          ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
+        });
         break;
       case "failed":
         fail(new Error(message.message));
@@ -177,6 +196,11 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
 
   input.signal.throwIfAborted();
   input.signal.addEventListener("abort", cancel, { once: true });
-  post({ op: "open", key, steps: input.steps });
+  post({
+    op: "open",
+    key,
+    steps: input.steps,
+    ...(input.stopOnQuiet ? { stopOnQuiet: true } : {}),
+  });
   return { stream, receive, fail };
 }

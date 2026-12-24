@@ -21,6 +21,12 @@ Some nodes answer a question, such as **זה הקול?** (is it this voice?). To
 
 Each node can run on the CPU, GPU, or NPU where its model supports it. The NPU is available only in T3Code+ on a phone that has one.
 
+## Try Hebrew dictation in a crowd
+
+Under **קולות**, record about ten seconds of your voice alone and save it as **אני**. In **קנבסים**, try **אירוע · בידוד ואימות כפול**. The studio shows speakers on a separate timeline. It cleans the sound, isolates the saved voice and checks it against two speaker models before transcribing. Try **אירוע · סינון מהיר** if the phone falls behind. It uses one speaker check and skips isolation. Download the models before leaving Wi-Fi.
+
+Record a short test with someone speaking nearby and check the words. Overlapping voices can still get through, and the checks can cut off parts of your speech. Recording here saves a local take without sending a message. Saving a voice for use in [chat dictation](./voice-input.md#try-speaker-checks-on-a-phone) also copies up to eight seconds of it to your synced settings.
+
 ## Hear a text read aloud
 
 Choose **להקריא טקסט** (read a text) under **קנבסים**, write or paste the text, and press **הקראה**. Tap the reading node to choose one of fifteen voices, change the speed, or save what you heard as a sound file. It reads Hebrew and English, also in the same sentence. If a Hebrew word comes out wrong, add its vowel points.

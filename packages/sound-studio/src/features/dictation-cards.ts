@@ -99,21 +99,35 @@ const middleOn = (see: See): readonly NodeDef[] =>
     ...def,
     ...link(def),
     outputs: def.outputs.map(through),
-    fields: def.fields.map((f): Field => {
-      if (f.type !== "voice") return f;
-      const kind = voiceKind(def.type)!;
-      return {
-        id: f.id,
-        label: f.label,
-        hint: "נשמר גם בהגדרות שלך, כי המחשב שמתמלל צריך לשמוע אותו.",
-        type: "select",
-        value: "",
-        options: () => [
-          ["", !needsVoice(def.type) ? "בלי קול מוכר" : "עוד לא נבחר"],
-          ...voicesOf(see, kind),
-        ],
-      };
-    }),
+    fields: [
+      ...def.fields.map((f): Field => {
+        if (f.type !== "voice") return f;
+        const kind = voiceKind(def.type)!;
+        return {
+          id: f.id,
+          label: f.label,
+          hint: "נשמר גם בהגדרות שלך, כי המחשב שמתמלל צריך לשמוע אותו.",
+          type: "select",
+          value: "",
+          options: () => [
+            ["", !needsVoice(def.type) ? "בלי קול מוכר" : "עוד לא נבחר"],
+            ...voicesOf(see, kind),
+          ],
+        };
+      }),
+      ...(def.type === "voiceprint"
+        ? [
+            {
+              id: "learn",
+              type: "toggle" as const,
+              value: false,
+              label: "ללמוד מהודעות שקטות שנשלחו מהטלפון",
+              hint: "בהכתבה במכשיר הזה, אחרי אישור השליחה נשמרת טביעת קול מקומית. איפוס באולפן קול תחת קולות.",
+              when: (p: Params) => p.verify === true,
+            },
+          ]
+        : []),
+    ],
   }));
 
 const END = { single: true, main: true } as const;

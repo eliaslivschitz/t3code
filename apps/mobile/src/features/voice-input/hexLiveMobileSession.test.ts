@@ -635,6 +635,51 @@ it("keeps a failed correction editable and does not send it", async () => {
   }
 });
 
+it.each([true, false])(
+  "sends a quiet recording only after the final speaker check passes (%s)",
+  async (verifiedQuiet) => {
+    let quiet: (() => void) | undefined;
+    const onDraft = vi.fn();
+    const sendAfterQuiet = vi.fn();
+    const { session, target, setDraft } = setup(
+      {},
+      {
+        prepared: null,
+        atOnce: false,
+        canSend: () => true,
+        onDraft,
+        open: (input) => {
+          expect(input.stopOnQuiet).toBe(true);
+          quiet = input.onQuietLimit;
+          return {
+            feedPcm16le: () => {},
+            cancel: () => {},
+            finish: async () => ({
+              sessionId: "here",
+              seq: 1,
+              add: "hello",
+              text: "hello",
+              verifiedQuiet,
+            }),
+          };
+        },
+      },
+    );
+    try {
+      setDraft("");
+      await session.start({ ...target, sendAfterQuiet });
+      expect(quiet).toBeDefined();
+      quiet?.();
+      await session.stop();
+      expect(onDraft).toHaveBeenCalledWith("here", target.ownerKey, "hello");
+      expect(sendAfterQuiet).toHaveBeenCalledTimes(verifiedQuiet ? 1 : 0);
+    } finally {
+      session.dispose();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("keeps the words of a draft that takes them at once until the end, also when it fails", async () => {
   const dictate = async (
     end: (input: Parameters<NonNullable<HexLiveMobileRoute["open"]>>[0]) => Promise<never> | null,

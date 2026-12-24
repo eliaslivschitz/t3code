@@ -11,7 +11,7 @@ import com.t3tools.t3code.plus.control.sound.SoundDoor
 import com.t3tools.t3code.plus.control.webview.BbWebViewHost
 
 /** The page in the app's studio screen, and its lines to the phone's sound and files. Main thread only. */
-internal class StudioPage(private val context: ReactApplicationContext) {
+internal class StudioPage(private val context: ReactApplicationContext, private val modelsOnly: Boolean = false) {
     private var tag = 0
     private var open: WebView? = null
 
@@ -22,7 +22,8 @@ internal class StudioPage(private val context: ReactApplicationContext) {
         close()
         this.tag = tag
         open = web
-        SoundDoor.attach(web)
+        SoundDoor.attach(web, modelsOnly)
+        if (modelsOnly) return
         BbWebViewHost.addBridgeListener(web, EntryPages.ORIGIN) { message, _, reply ->
             BbBridgeCoordinator.onBridgeMessage(context.currentActivity ?: context, message, reply)
         }
@@ -37,7 +38,7 @@ internal class StudioPage(private val context: ReactApplicationContext) {
         val web = open ?: return
         open = null
         SoundDoor.detach(web)
-        BbWebViewHost.detach(web)
+        if (!modelsOnly) BbWebViewHost.detach(web)
     }
 
     /** react-native-webview keeps its WebView as the only child of the view that React knows. */

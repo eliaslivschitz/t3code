@@ -149,3 +149,29 @@ it("gives a rewriting step every word once, and lets the words go on when its mo
     problems: [{ id: "list", type: "rewrite", message: "the model is away" }],
   });
 });
+
+it("never replays unverified sound when a required voice check is missing or fails", async () => {
+  const graph = {
+    nodes: [node("voiceprint", "voiceprint", { verify: true }), node("gate", "gate-audio")],
+    wires: [
+      wire("mic", "voiceprint"),
+      wire("mic", "gate"),
+      wire("voiceprint", "gate.gate"),
+      wire("gate", "engine"),
+      wire("engine", "draft"),
+    ],
+  };
+  for (const left of [[], ["voiceprint"], ["gate"]]) {
+    const dictation = new StepsDictation(
+      graph,
+      "verified",
+      { run: nobody, bytes: nobody, drop: () => undefined, rewrite: nobody },
+      left,
+    );
+    const first = await dictation.sound(spoken, false);
+    expect(first.heard).toHaveLength(0);
+    expect(first.usesEngine).toBe(false);
+    expect((await dictation.sound(spoken, true)).heard).toHaveLength(0);
+    await dictation.close();
+  }
+});

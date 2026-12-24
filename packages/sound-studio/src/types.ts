@@ -81,6 +81,7 @@ export interface RunOptions {
 
 /** What a processor may use. It never sees the graph, the page or the device it runs on. */
 export interface NodeContext {
+  readonly profile?: import("../chain.d.ts").VoiceProfile | undefined;
   readonly params: Params;
   readonly emit: <K extends Kind>(port: string, kind: K, item: Items[K]) => void;
   readonly run: (model: string, feeds: Tensors, options?: RunOptions) => Promise<Tensors>;

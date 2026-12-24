@@ -183,7 +183,10 @@ export const NODES: readonly NodeDef[] = [
     icon: "funnel",
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
-    fields: [STRENGTH],
+    fields: [
+      STRENGTH,
+      { id: "adaptive", type: "toggle", label: "להחליש את הניקוי בסביבה שקטה", value: false },
+    ],
     models: () => ["gtcrn"],
     cost: 0.2,
   },
@@ -351,6 +354,13 @@ export const NODES: readonly NodeDef[] = [
     fields: [
       VOICE,
       PRINTS,
+      {
+        id: "verify",
+        type: "toggle",
+        label: "אימות של כל חצי שנייה בנפרד",
+        hint: "גם קטע קצר צריך להתאים לקול השמור, אפילו אם הקטע הקודם התאים.",
+        value: false,
+      },
       range(
         "threshold",
         "כמה להקפיד",

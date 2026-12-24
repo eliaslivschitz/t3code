@@ -190,6 +190,8 @@ import {
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
+import { isAppActive } from "../../lib/appState";
+import { phoneSteps } from "../voice-input/phoneSteps";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -558,6 +560,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (AsyncResult.isFailure(sent) || sent.value === null) {
       throw new Error("The message was not accepted.");
     }
+    phoneSteps.accepted(identity.draftKey, identity.text);
     if (isSkillReloadCommand(identity.text) && latest.props.projectCwd) {
       void latest.refreshProviders({
         environmentId: latest.props.environmentId,
@@ -753,6 +756,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     const draft = getComposerDraftSnapshot(identity.draftKey);
     if (draft.text !== identity.text || draft.attachments.length > 0) return;
+    if (remaining === "" && outcome.receipts.some((r) => r.status === "accepted"))
+      phoneSteps.accepted(identity.draftKey, identity.text);
     setComposerDraftText(identity.draftKey, remaining);
     changeDraftMessage(remaining);
     if (remaining !== "" || outcome.review.assessment?.openDestination !== true) return;
@@ -1212,8 +1217,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = (followUp?: ActiveTurnComposerAction) => {
+  const handleSend = (followUp?: ActiveTurnComposerAction, verifiedText?: string) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (verifiedText && nativePasteSubmit.isPending()) return;
     // Atomic Send during Hex Live: drain mic + final Hex phrase before submitting.
     if (
       voiceInput.isLiveMode &&
@@ -1237,12 +1243,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       if (
         !flushed ||
         !ownsActiveDraft() ||
-        nativePasteSubmit.deferSend(followUp) ||
+        (verifiedText ? nativePasteSubmit.isPending() : nativePasteSubmit.deferSend(followUp)) ||
         appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
       ) {
         return;
       }
       const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+      if (
+        verifiedText &&
+        (draftAtSend.text !== verifiedText ||
+          verifiedText.trimStart().startsWith("/") ||
+          !stillOnSourcePage() ||
+          !magicLatestRef.current.props.canOperateThread ||
+          magicLatestRef.current.props.connectionState !== "connected" ||
+          magicLatestRef.current.props.interactionLocked ||
+          !navigation.isFocused() ||
+          !isAppActive() ||
+          draftAtSend.attachments.length ||
+          draftAtSend.context !== undefined ||
+          magicLatestRef.current.sendBlockedReason !== null)
+      )
+        return;
       if (
         handlesFork &&
         draftAtSend.attachments.length === 0 &&
@@ -2327,6 +2348,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     isAvailable={voiceInput.isAvailable}
                     disabled={isSubmissionLocked || geminiLive.running}
                     onStart={startVoiceInput}
+                    onQuietStart={
+                      !draftMessage &&
+                      !hasEditingAttachments &&
+                      !queuedEdit &&
+                      canSendAfterDictation &&
+                      !voiceInput.isBusy &&
+                      props.connectionState === "connected"
+                        ? () => voiceInput.startAndSend((text) => handleSend(undefined, text))
+                        : undefined
+                    }
                     onStop={voiceInput.stop}
                     onCancel={voiceInput.cancel}
                   />

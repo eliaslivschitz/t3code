@@ -1,3 +1,4 @@
+import { forgetLearning } from "./voice-learning.ts";
 import DEMO from "./demo.mp3";
 import { chime, decodeFile, Player } from "./audio.ts";
 import { Board, defaults, freshId } from "./board.ts";
@@ -216,6 +217,7 @@ export class App extends Board<GraphNode, NodeDef> {
     return v;
   }
   async dropVoice(id: string) {
+    await forgetLearning(this.store, id);
     this.voices = this.voices.filter((v) => v.id !== id);
     await this.store.set("voices", this.voices);
     this.tell("voices");
@@ -274,6 +276,20 @@ export class App extends Board<GraphNode, NodeDef> {
       const def = DEFS.get(n.type)!,
         { voice, title } = def;
       if (missingHere(def, this.here)) return `"${title}" רץ רק בתוך T3Code+\u200e בטלפון.`;
+      if (n.params.verify === true) {
+        const people = this.voicesOf("person");
+        const selected = this.voice(String(n.params.who));
+        if (!selected || (n.params.who ? n.params.who !== selected.id : people.length !== 1))
+          return "צריך להקליט קול בכפתור ״קולות״ ולבחור שוב את הקנבס. אם יש כמה קולות, שומרים את שלך בשם ״אני״.";
+        if (
+          this.graph.nodes.some(
+            (other) =>
+              (other.type === "isolate" || other.params.verify === true) &&
+              this.voice(String(other.params.who))?.id !== selected.id,
+          )
+        )
+          return "צריך לבחור את אותו קול בכל שלבי הבידוד והאימות.";
+      }
       if (!voice || n.type === "diarize" || this.voice(String(n.params.who), voice)) continue;
       return voice === "word"
         ? `"${title}" צריך הקלטה של המילה. מקליטים אותה בכפתור הקולות.`

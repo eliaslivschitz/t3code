@@ -226,3 +226,30 @@ it("does not choose a way that waits for a voice nobody has here", async () => {
   expect(menu.settings().speechSteps).toBeNull();
   menu.close();
 });
+
+it("requires the same saved voice before enabling both event checks", async () => {
+  const way = "made:אירוע · בידוד ואימות כפול";
+  const empty = open({});
+  await empty.first();
+  expect(await empty.choose(way)).toBe(false);
+  expect(empty.settings().speechSteps).toBeNull();
+  empty.close();
+
+  const menu = open({
+    speechSteps: {
+      ...only("voiceprint", { who: "me" }),
+      voices: { me: { name: "אני", sound: "AAAA" } },
+    },
+  });
+  await menu.first();
+  expect(await menu.choose(way)).toBe(true);
+  const steps = menu.settings().speechSteps!;
+  expect(steps.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
+    { who: "me", verify: true, model: "spk-base" },
+    { who: "me", verify: true, model: "spk-v2" },
+  ]);
+  expect(steps.wires.filter((w) => w.to === "zipformer")).toEqual([
+    { from: "gate-audio", out: "out", to: "zipformer", in: "in" },
+  ]);
+  menu.close();
+});

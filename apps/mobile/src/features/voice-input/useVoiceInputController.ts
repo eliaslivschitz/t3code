@@ -104,55 +104,72 @@ export function useVoiceInputController(input: {
     [route.key, route.name, route.params],
   );
 
-  const start = useCallback(() => {
-    const captured = latestInput.current;
-    const { ownerKey } = captured;
-    if (
-      !mounted.current ||
-      !ownerKey ||
-      ownerKey !== input.ownerKey ||
-      captured.disabled ||
-      captured.hidden ||
-      !session.getSnapshot().focusedOwners.has(ownerKey)
-    )
-      return;
-    const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
-    if (captured.supportsLive && global.isHexLiveAvailable) {
-      void hexLiveSession.start({
-        ownerKey,
+  const begin = useCallback(
+    (sendAfterQuiet?: (text: string) => void) => {
+      const captured = latestInput.current;
+      const { ownerKey } = captured;
+      if (
+        !mounted.current ||
+        !ownerKey ||
+        ownerKey !== input.ownerKey ||
+        captured.disabled ||
+        captured.hidden ||
+        !session.getSnapshot().focusedOwners.has(ownerKey)
+      )
+        return;
+      const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+      if (captured.supportsLive && global.isHexLiveAvailable) {
+        void hexLiveSession.start({
+          ...(sendAfterQuiet
+            ? {
+                sendAfterQuiet: (text: string) => {
+                  if (
+                    ownsDraft() &&
+                    !latestInput.current.hidden &&
+                    !latestInput.current.disabled &&
+                    session.getSnapshot().focusedOwners.has(ownerKey)
+                  )
+                    sendAfterQuiet(text);
+                },
+              }
+            : {}),
+          ownerKey,
+          label: captured.label,
+          readText: captured.readDraftMessage,
+          readSelection: () => (ownsDraft() ? latestInput.current.selection : captured.selection),
+          readResetGeneration: () => captured.readResetGeneration?.() ?? 0,
+          commitDraft: (text, selection) => {
+            captured.onChangeDraftMessage(text, selection);
+            if (ownsDraft()) {
+              latestInput.current.onChangeSelection(selection);
+            }
+          },
+        });
+        return;
+      }
+      if (sendAfterQuiet) return;
+      void session.start({
+        ...createVoiceInputTarget(
+          ownerKey,
+          captured.readDraftMessage,
+          (text, selection) => {
+            captured.onChangeDraftMessage(text, selection);
+            if (ownsDraft()) {
+              latestInput.current.onChangeSelection(selection);
+            }
+          },
+          () =>
+            (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
+        ),
+        readResetGeneration: captured.readResetGeneration,
+        waitForDraft: captured.waitForDraft,
         label: captured.label,
-        readText: captured.readDraftMessage,
-        readSelection: () => (ownsDraft() ? latestInput.current.selection : captured.selection),
-        readResetGeneration: () => captured.readResetGeneration?.() ?? 0,
-        commitDraft: (text, selection) => {
-          captured.onChangeDraftMessage(text, selection);
-          if (ownsDraft()) {
-            latestInput.current.onChangeSelection(selection);
-          }
-        },
+        recordingHandler: captured.recordingHandler ?? null,
+        open: opener(ownerKey),
       });
-      return;
-    }
-    void session.start({
-      ...createVoiceInputTarget(
-        ownerKey,
-        captured.readDraftMessage,
-        (text, selection) => {
-          captured.onChangeDraftMessage(text, selection);
-          if (ownsDraft()) {
-            latestInput.current.onChangeSelection(selection);
-          }
-        },
-        () =>
-          (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
-      ),
-      readResetGeneration: captured.readResetGeneration,
-      waitForDraft: captured.waitForDraft,
-      label: captured.label,
-      recordingHandler: captured.recordingHandler ?? null,
-      open: opener(ownerKey),
-    });
-  }, [global.isHexLiveAvailable, hexLiveSession, input.ownerKey, opener, session]);
+    },
+    [global.isHexLiveAvailable, hexLiveSession, input.ownerKey, opener, session],
+  );
 
   const queueSubmission = useCallback(
     (submit: () => void): boolean => {
@@ -223,7 +240,8 @@ export function useVoiceInputController(input: {
     // Allow Send during Hex Live recording (draining atomically via queueSubmission).
     blocksSubmission: isLiveMode ? state.phase === "transcribing" : isBusy,
     queueSubmission,
-    start,
+    start: () => begin(),
+    startAndSend: (send: (text: string) => void) => begin(send),
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),

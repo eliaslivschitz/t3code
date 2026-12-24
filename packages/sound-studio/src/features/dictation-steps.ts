@@ -149,6 +149,26 @@ export function lacking(type: string, see: See) {
 export function stepProblems(graph: Graph, values: Values, base: Values, see: See) {
   const way = onTheWay(graph),
     problems: Note[] = [];
+  if (graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true)) {
+    const voices = voicesOf(see, "person");
+    const checks = graph.nodes.filter((n) => needsVoice(n.type) && voiceKind(n.type) === "person");
+    const who = checks[0]?.params.who;
+    if (!who || !voices.some(([id]) => id === who) || checks.some((n) => n.params.who !== who))
+      problems.push({
+        text: "צריך לבחור את אותו קול שמור בכל שלבי הבידוד והאימות. אפשר להקליט קול בשם ״אני״ באולפן קול ולבחור שוב את הקנבס.",
+      });
+    if (
+      checks.some((n) => !way.has(n.id)) ||
+      graph.nodes.some(
+        (n) =>
+          way.has(n.id) &&
+          MIDDLE.get(n.type)?.inputs.some(
+            (p) => !graph.wires.some((w) => w.to === n.id && w.in === p.id),
+          ),
+      )
+    )
+      problems.push({ text: "חסר חיבור בדרך לאימות הקול." });
+  }
   if (!way.has("draft"))
     problems.push({ node: "draft", text: "המילים לא מגיעות לכאן. צריך לחבר כרטיס שמוציא טקסט" });
   if (between(graph).nodes.length > MOST)
@@ -193,6 +213,12 @@ export function stepWarnings(graph: Graph, values: Values, base: Values, see: Se
       );
     else if (node.type === "rewrite" && !String(params.ask ?? "").trim())
       warn("לא כתוב מה לעשות, אז הטקסט עובר כמו שהוא");
+    else if (failed && graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true))
+      warn(
+        failed.downloading
+          ? "המודל יורד. מחכים לו לפני ההכתבה"
+          : "ההכתבה נעצרה כי לא ניתן לאמת את הקול",
+      );
     else if (failed)
       warn(
         failed.downloading

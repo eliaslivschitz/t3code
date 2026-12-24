@@ -240,6 +240,7 @@ export class Chain implements Api.Chain {
       if (ends[node.type] || HOSTED[node.type]) continue;
       const context: NodeContext = {
         params: node.params as Params,
+        profile: host.profile,
         voice: node.voice ?? new Float32Array(0),
         note: () => undefined,
         emit: (port, kind, item) => this.out(node.id, port, kind, item),

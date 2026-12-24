@@ -6,6 +6,7 @@ import {
   type CreateProcessor,
   type EventItem,
   type GateItem,
+  type Processor,
   type SpeakerItem,
   type Tensor,
   type TextItem,
@@ -30,8 +31,9 @@ const gtcrn: CreateProcessor = (c) => {
     out = new AudioOut(c, HOP),
     re = new Float64Array(N),
     im = new Float64Array(N),
-    mix = num(c, "strength", 1);
-  let first = true;
+    strength = num(c, "strength", 1);
+  let first = true,
+    mix = strength;
   const step = async (frame: Float32Array) => {
     for (let i = 0; i < N; i++) {
       re[i] = frame[i]! * win[i]!;
@@ -57,6 +59,17 @@ const gtcrn: CreateProcessor = (c) => {
     );
     first = false;
     const e = r.enh!.data as Float32Array;
+    if (c.params.adaptive === true) {
+      // Estimate the noise from what GTCRN removed. Attack faster than release.
+      let removed = 0,
+        total = 0;
+      for (let i = 0; i < spec.length; i++) {
+        removed += (spec[i]! - e[i]!) ** 2;
+        total += spec[i]! ** 2;
+      }
+      const target = strength * Math.min(1, 0.25 + (3 * removed) / Math.max(1e-8, total));
+      mix += (target - mix) * (target > mix ? 0.4 : 0.04);
+    }
     for (let k = 0; k < N; k++) {
       const m = k <= 256 ? k : N - k;
       re[k] = e[2 * m]! * mix + spec[2 * m]! * (1 - mix);
@@ -316,7 +329,7 @@ const gateAudio: CreateProcessor = (c) => {
         x:
           yes && was
             ? x
-            : !yes && !was
+            : !yes && (!was || before === 0)
               ? new Float32Array(n)
               : x.map((v, i) => v * (yes ? Math.min(1, i / 160) : Math.max(0, 1 - i / 160))),
       });
@@ -388,30 +401,47 @@ const voiceprint: CreateProcessor = async (c) => {
   const model = str(c, "model", "spk-base"),
     me = await voiceVector(c, model);
   if (!me) throw new Error("קודם שומרים את הקול שלך");
+  const profile = c.params.verify === true ? c.profile : undefined;
+  const reference = profile ? await profile.reference(model, me) : me;
   const frames = new Framer(BLOCK, BLOCK),
     threshold = num(c, "threshold", 0.45),
     span = Math.max(1, Math.round(num(c, "span", 1.5) * 2));
   let t = -1,
+    total = 0,
     loud = 0,
     quiet = 0,
     recent: Float32Array[] = [];
-  return {
+  const processor: Processor = {
     async push(_, item) {
       if (t < 0) t = audio(item).t;
+      total += audio(item).x.length;
       for (const x of frames.push(audio(item).x)) {
         const level = rms(x);
         loud = Math.max(level, loud * 0.99);
         let v = 0;
         if (level > 0.002 && level >= loud * 0.12) {
-          recent = [...recent, await embedding(c, model, x)].slice(-span);
-          v = Math.max(0, dot(meanUnit(recent), me));
+          const current = await embedding(c, model, x);
+          recent = [...recent, current].slice(-span);
+          const similarity = dot(current, me);
+          profile?.observe(model, current, similarity);
+          v = Math.max(0, dot(meanUnit(recent), reference));
+          if (c.params.verify === true && similarity < threshold * 0.8) {
+            v = 0;
+            recent = [];
+          }
           quiet = 0;
         } else if (++quiet > 1) recent = [];
         c.emit("out", "gate", { t, n: BLOCK, v, on: v >= threshold });
         t += BLOCK;
       }
     },
+    async flush() {
+      const tail = total % BLOCK;
+      if (c.params.verify === true && tail >= BLOCK / 2)
+        await processor.push("in", { t, x: new Float32Array(BLOCK - tail) });
+    },
   };
+  return processor;
 };
 
 const SEG = 160_000,

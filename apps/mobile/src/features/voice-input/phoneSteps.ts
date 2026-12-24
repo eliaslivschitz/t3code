@@ -88,6 +88,7 @@ export type StepProblems = {
   readonly list: ReadonlyArray<StepsPageProblem>;
 };
 type Snapshot = {
+  readonly native: boolean;
   readonly floating: boolean;
   /** The page to show, by number. A new number replaces a page that broke. */
   readonly page: number | null;
@@ -99,9 +100,16 @@ type Snapshot = {
 
 /** The hidden page that runs drawn steps on this phone, and the dictations in it. */
 class PhoneSteps {
-  private snapshot: Snapshot = { floating: false, page: null, loading: null, problems: null };
+  private snapshot: Snapshot = {
+    floating: false,
+    native: false,
+    page: null,
+    loading: null,
+    problems: null,
+  };
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Map<string, ReturnType<typeof openStepsPageStream>>();
+  private candidate?: { key: string; owner: string; text: string } | undefined;
   private pages = 0;
   private dictations = 0;
   private post: ((message: ToStepsPage) => void) | null = null;
@@ -127,6 +135,18 @@ class PhoneSteps {
     this.publish({ floating });
   }
 
+  drafted(key: string, owner: string, text: string) {
+    if (key === `dictation-${this.dictations}` && this.snapshot.page !== null)
+      this.candidate = { key, owner, text };
+  }
+
+  accepted(owner: string, text: string) {
+    const draft = this.candidate;
+    if (!draft || draft.owner !== owner) return;
+    this.candidate = undefined;
+    if (draft.text === text) this.send({ op: "accepted", key: draft.key });
+  }
+
   private send(message: ToStepsPage) {
     if (this.snapshot.page === null) return;
     if (this.post) this.post(message);
@@ -138,18 +158,23 @@ class PhoneSteps {
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
     readonly onQuietLimit?: () => void;
+    readonly stopOnQuiet?: boolean;
     readonly onError: (error: Error) => void;
   }) {
     input.signal.throwIfAborted();
+    this.candidate = undefined;
     const key = `dictation-${++this.dictations}`;
     const { steps } = input;
     const problems: StepsPageProblem[] = [];
     clearTimeout(this.idleTimer);
+    const native = steps.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true);
+    if (!this.streams.size && this.snapshot.page !== null && this.snapshot.native !== native)
+      this.leave();
     if (this.snapshot.page === null) {
-      this.publish({ page: ++this.pages });
+      this.publish({ page: ++this.pages, native });
       this.startTimer = setTimeout(
         () => this.broken(this.pages, "The page did not start."),
-        START_LIMIT_MS,
+        native ? START_LIMIT_MS + 20_000 : START_LIMIT_MS,
       );
     }
     const opened = openStepsPageStream({
@@ -161,6 +186,7 @@ class PhoneSteps {
         if (message.op === "close")
           this.closed(key, problems.length ? { steps, list: problems } : null);
       },
+      stopOnQuiet: input.stopOnQuiet === true,
       encodeBase64: encodePcm16Base64,
       rewrite,
       onUpdate: input.onUpdate,
@@ -183,6 +209,7 @@ class PhoneSteps {
   }
   private leave() {
     clearTimeout(this.startTimer);
+    this.candidate = undefined;
     this.post = null;
     this.queue = [];
     this.publish({ page: null, loading: null });
@@ -225,6 +252,14 @@ export const phoneStepsRouteAtom = Atom.make((get): HexLiveMobileRoute | null =>
     atOnce: entersAtOnce(steps),
     canSend: () => registry.get(helperAtom) === prepared,
     open: (input) => phoneSteps.open({ steps, ...input }),
+    ...(steps.nodes.some(
+      (n) => n.type === "voiceprint" && n.params.verify === true && n.params.learn === true,
+    )
+      ? {
+          onDraft: (key: string, owner: string, text: string) =>
+            phoneSteps.drafted(key, owner, text),
+        }
+      : {}),
   };
 });
 

@@ -56,6 +56,14 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 - To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. The choice holds for every device until you change it, and a canvas you never saved is kept under a new name.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
+## Try speaker checks on a phone
+
+First [save your voice and test the event canvases in Sound studio](./sound-studio.md#try-hebrew-dictation-in-a-crowd). Select **This device** for transcription, turn off **Raw audio**, then choose the event canvas in the dictation studio and save it. This syncs up to eight seconds of the reference recording to your settings. Hold the microphone to switch pipelines or return to your previous choice.
+
+The event canvases can refine a voice profile locally after a quiet, confidently matched dictation is sent from chat. The profile uses voice features. You can turn learning off on the speaker check cards or reset the profile under **קולות** in Sound studio.
+
+Tap the microphone to review a draft. With the double check selected and an empty chat draft, hold the microphone to opt into sending once after two seconds of silence. Stay in the chat. If there is too much noise, stop manually and review the draft. Speaker checks can make mistakes, especially with overlapping voices.
+
 ## Improve recognition and cleanup
 
 - **Language & translation**: Pick a language or **Auto** (plus **Translate to English** where supported).

@@ -6,18 +6,28 @@ import {
   askOf,
   concat,
   graphOf,
+  requiresVoice,
   SR,
   StepsDictation,
   shapeWithOwnEar,
   type StepsHost,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
+import { VoiceLearning } from "./voice-learning.ts";
 import { ORT_CPU, type Pinned } from "./assets.ts";
-import { FILES, MODELS } from "./models.ts";
+import type { FromWorker, ToWorker } from "./worker.ts";
+import type { Device, Tensors } from "./types.ts";
+import { FILES, MODELS, placeOf } from "./models.ts";
 import { arrived, drop, isKept, pull, rest, runHere, says, session } from "./ort.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
-const post = (message: FromStepsPage) => {
+let native: readonly Device[] = [];
+let nextRun = 0;
+const running = new Map<number, PromiseWithResolvers<Tensors>>();
+// The native runner keeps recurrent state by node until the dictation closes.
+const post = (
+  message: FromStepsPage | Extract<FromWorker, { op: "remote" }> | { op: "forget"; node: string },
+) => {
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker's page takes no origin.
   self.postMessage(message);
 };
@@ -30,6 +40,10 @@ const QUIET = 90 * SR;
 
 interface Entry {
   readonly dictation: StepsDictation;
+  readonly verified: boolean;
+  readonly stopOnQuiet: boolean;
+  stoppedOnQuiet: boolean;
+  readonly learning: VoiceLearning | undefined;
   waiting: Float32Array[];
   finishing: boolean;
   busy: boolean;
@@ -38,6 +52,7 @@ interface Entry {
   /** Samples since the last words. */
   quiet: number;
 }
+let candidate: { key: string; save: () => Promise<void> } | undefined;
 const entries = new Map<string, Entry>();
 const asks = new Map<number, { resolve: (text: string) => void; reject: (e: Error) => void }>();
 let nextAsk = 0;
@@ -62,15 +77,49 @@ async function follow(key: string, files: readonly Pinned[]) {
   tell();
 }
 
-function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
+function open({ key, steps, stopOnQuiet }: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = shapeWithOwnEar(graphOf(steps), OWN_EAR),
     names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
-    followed = follow(key, [...Object.values(ORT_CPU), ...names.values()]);
+    remote = new Map<string, Device>(),
+    active = new Set<string>();
+  if (requiresVoice(graph))
+    for (const [name] of names) {
+      const model = MODELS[name];
+      if (!model) continue;
+      const on = placeOf(model, "npu", native);
+      if (native.includes(on) && (on !== "cpu" || !model.small)) remote.set(name, on);
+    }
+  const followed = follow(key, [
+    ...Object.values(ORT_CPU),
+    ...[...names].flatMap(([name, file]) => (remote.has(name) ? [] : [file])),
+  ]);
+  if (requiresVoice(graph) && problems.length)
+    throw new Error("אימות הקול לא מחובר. צריך לבחור שוב את מסלול ההכתבה.");
+  candidate = undefined;
+  const checks = graph.nodes.filter((n) => n.type === "voiceprint" && n.params.verify === true);
+  const who = checks[0]?.params.who;
+  const learning =
+    typeof who === "string" &&
+    who &&
+    checks.every((n) => n.params.who === who && n.params.learn === true)
+      ? new VoiceLearning(
+          who,
+          checks.map((n) => String(n.params.model ?? "spk-base")),
+        )
+      : undefined;
   const host: StepsHost = {
+    profile: learning,
     run: async (node, model, feeds, options) => {
       await followed;
       await rest();
-      return runHere(node, model, "cpu", feeds, options);
+      const device = remote.get(model);
+      if (!device) return runHere(node, model, "cpu", feeds, options);
+      const id = ++nextRun,
+        answer = Promise.withResolvers<Tensors>();
+      running.set(id, answer);
+      active.add(node);
+      post({ op: "remote", id, node, model, device, feeds, options });
+      return answer.promise;
     },
     bytes: async (file) => {
       await followed;
@@ -90,10 +139,26 @@ function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
           model: node.params.model ?? null,
         });
       }),
-    drop,
+    drop(prefix) {
+      drop(prefix);
+      for (const node of active)
+        if (node.startsWith(prefix)) {
+          active.delete(node);
+          post({ op: "forget", node });
+        }
+    },
   };
   const entry: Entry = {
     dictation: new StepsDictation(graph, key, host),
+    verified: requiresVoice(graph),
+    stopOnQuiet:
+      stopOnQuiet === true &&
+      checks.length === 2 &&
+      checks.some((n) => n.params.model === "spk-base") &&
+      checks.some((n) => n.params.model === "spk-v2") &&
+      !graph.nodes.some((n) => n.type === "rewrite"),
+    stoppedOnQuiet: false,
+    learning,
     waiting: [],
     finishing: false,
     busy: false,
@@ -106,7 +171,8 @@ function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
   // Loaded while the person begins to speak, not when the first sentence waits for them.
   void followed.then(() => {
     if (entry.closed) return;
-    for (const name of names.keys()) if (MODELS[name]) session(name, "cpu").catch(() => undefined);
+    for (const name of names.keys())
+      if (MODELS[name] && !remote.has(name)) session(name, "cpu").catch(() => undefined);
   });
 }
 
@@ -134,10 +200,31 @@ async function work(key: string, entry: Entry) {
       const reply = await entry.dictation.sound(x.slice(), last);
       if (entry.closed) return;
       for (const problem of reply.problems) post({ op: "problem", key, problem });
+      if (entry.verified && reply.problems.length)
+        throw new Error("לא ניתן לאמת את הקול. ההכתבה נעצרה.");
       // The step that hears is gone, and there is nobody else here who could.
       if (reply.usesEngine) throw new Error(reply.problems.at(-1)?.message ?? "אין כאן מי שמתמלל");
-      if (last) return post({ op: "finished", key, add: reply.add });
+      if (last) {
+        const save = entry.learning?.candidate();
+        if (save) candidate = { key, save };
+        return post({
+          op: "finished",
+          key,
+          add: reply.add,
+          ...(entry.stoppedOnQuiet && entry.learning?.ended && save ? { verifiedQuiet: true } : {}),
+        });
+      }
       told(key, entry, reply, x.length);
+      if (
+        entry.stopOnQuiet &&
+        !entry.stoppedOnQuiet &&
+        !entry.finishing &&
+        entry.learning?.ended &&
+        entry.learning.candidate()
+      ) {
+        entry.stoppedOnQuiet = true;
+        post({ op: "quiet", key });
+      }
     }
   } catch (e) {
     if (!entry.closed) post({ op: "failed", key, message: message(e) });
@@ -154,31 +241,56 @@ function samples(pcm: string) {
     (_, i) => view.getInt16(2 * i, true) / 32768,
   );
 }
-self.addEventListener("message", ({ data: m }: MessageEvent<ToStepsPage>) => {
-  if (m.op === "open") {
-    try {
-      open(m);
-    } catch (e) {
-      post({ op: "failed", key: m.key, message: message(e) });
+self.addEventListener(
+  "message",
+  ({ data: m }: MessageEvent<ToStepsPage | Extract<ToWorker, { op: "remote" | "native" }>>) => {
+    if (m.op === "native") {
+      native = m.devices;
+      return;
     }
-    return;
-  }
-  if (m.op === "rewritten") {
-    const ask = asks.get(m.ask);
-    asks.delete(m.ask);
-    if (m.text) ask?.resolve(m.text);
-    else ask?.reject(new Error(m.error ?? "המודל לא ענה"));
-    return;
-  }
-  const entry = entries.get(m.key);
-  if (!entry) return;
-  if (m.op === "close") {
-    entry.closed = true;
-    entries.delete(m.key);
-    void entry.dictation.close();
-    return;
-  }
-  if (m.op === "sound") entry.waiting.push(samples(m.pcm));
-  else entry.finishing = true;
-  void work(m.key, entry);
-});
+    if (m.op === "remote") {
+      const run = running.get(m.id);
+      running.delete(m.id);
+      if (m.out) run?.resolve(m.out);
+      else run?.reject(new Error(m.error));
+      return;
+    }
+    if (m.op === "accepted") {
+      if (candidate?.key === m.key) {
+        const current = candidate;
+        candidate = undefined;
+        void current.save().catch(() => undefined);
+      }
+      return;
+    }
+    if (m.op === "open") {
+      try {
+        open(m);
+      } catch (e) {
+        post({ op: "failed", key: m.key, message: message(e) });
+      }
+      return;
+    }
+    if (m.op === "rewritten") {
+      const ask = asks.get(m.ask);
+      asks.delete(m.ask);
+      if (m.text) ask?.resolve(m.text);
+      else ask?.reject(new Error(m.error ?? "המודל לא ענה"));
+      return;
+    }
+    const entry = entries.get(m.key);
+    if (!entry) return;
+    if (m.op === "close") {
+      entry.closed = true;
+      entries.delete(m.key);
+      void entry.dictation.close();
+      return;
+    }
+    if (m.op === "sound") {
+      const x = samples(m.pcm);
+      entry.learning?.hear(x);
+      entry.waiting.push(x);
+    } else entry.finishing = true;
+    void work(m.key, entry);
+  },
+);

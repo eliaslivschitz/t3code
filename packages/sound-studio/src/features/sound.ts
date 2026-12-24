@@ -1,3 +1,4 @@
+import { forgetLearning } from "../voice-learning.ts";
 import type { App, Voice } from "../app.ts";
 import { openMic, type Mic } from "../audio.ts";
 import { COLUMN, ROW, type Field, type Graph as AnyGraph } from "../board.ts";
@@ -5,6 +6,7 @@ import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.
 import { rms } from "../dsp.ts";
 import { placesOf } from "../engine.ts";
 import { select, type FieldEdit } from "../fields.ts";
+import { focusNodes, focusWay, personalVoice } from "../focus.ts";
 import { Panel, report } from "../panel.ts";
 import { PRESETS } from "../presets.ts";
 import {
@@ -78,11 +80,39 @@ class SoundDesk implements Desk {
       record: () => void this.start(),
       variants: () => void this.variants(),
     });
-    this.presets = PRESETS.map((p) => ({
-      title: p.title,
-      note: p.note,
-      graph: () => app.preset(p),
-    }));
+    this.presets = [
+      ...[true, false].map((full) => {
+        const { title, note } = focusWay(full);
+        return {
+          title,
+          note,
+          graph: () => {
+            const { nodes, wires } = focusNodes(full);
+            const who = personalVoice(app.voicesOf("person").map((v) => [v.id, v.name]));
+            return {
+              nodes: nodes.map(({ id, type, params }) => {
+                const node = app.make(type, 0, 0);
+                return {
+                  ...node,
+                  id,
+                  params: {
+                    ...node.params,
+                    ...params,
+                    ...(app.kit.defs.get(type)?.voice ? { who: who ?? "" } : {}),
+                  },
+                };
+              }),
+              wires: [...wires],
+            };
+          },
+        };
+      }),
+      ...PRESETS.map((p) => ({
+        title: p.title,
+        note: p.note,
+        graph: () => app.preset(p),
+      })),
+    ];
     this.top = [button("קולות", "person", () => this.voices(), { class: "b quiet" })];
     $("picker").addEventListener("change", () => this.bring());
   }
@@ -603,6 +633,16 @@ class SoundDesk implements Desk {
             t.append(v.x);
             void board.player.play(t);
           }),
+          v.word
+            ? undefined
+            : iconButton(
+                "איפוס הלמידה מהודעות במכשיר הזה",
+                "retry",
+                () =>
+                  void forgetLearning(board.store, v.id).then(() =>
+                    toast("הלמידה אופסה. דגימת הקול נשמרה."),
+                  ),
+              ),
           iconButton("מחיקה", "trash", () => void board.dropVoice(v.id).then(() => this.voices())),
         );
     text.textContent =

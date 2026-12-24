@@ -164,26 +164,39 @@ export async function connect(
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 20_000)),
   ]);
   if (!hello) return undefined;
+  const onCpu = new Map<string, Set<string>>();
   const native: Native = {
     devices: new Set(hello.head.devices as Device[]),
     tools: new Set(hello.head.tools as Tool[]),
     takes: hello.head.takes as Native["takes"],
     async run(key, model, device, feeds, options) {
+      if (device === "npu" && onCpu.get(key)?.has(model)) {
+        device = "cpu";
+        place(key, "ה־NPU לא הצליח להפעיל את המודל. רץ על CPU.", ["cpu"]);
+      }
       const file = fileOf(model, device),
         dims = device === "npu" ? MODELS[model]!.npu : undefined;
       labels.set(file.sha256, { label: MODELS[model]!.label, total: file.bytes });
-      const { head, tensors } = await ask(
-        {
-          op: "run",
-          node: key,
-          device,
-          model: { url: file.url, bytes: file.bytes, sha256: file.sha256 },
-          ...(dims ? { dims } : {}),
-          ...(options.carry ? { carry: options.carry } : {}),
-          ...(options.reset ? { reset: true } : {}),
-        },
-        feeds,
-      );
+      const request = (target: Device) =>
+        ask(
+          {
+            op: "run",
+            node: key,
+            device: target,
+            model: { url: file.url, bytes: file.bytes, sha256: file.sha256 },
+            ...(dims && target === "npu" ? { dims } : {}),
+            ...(options.carry ? { carry: options.carry } : {}),
+            ...(options.reset ? { reset: true } : {}),
+          },
+          feeds,
+        );
+      const { head, tensors } = await request(device).catch((error: unknown) => {
+        // A recurrent model cannot change processors halfway through a stream.
+        if (device !== "npu" || (options.carry && !options.reset)) throw error;
+        onCpu.set(key, (onCpu.get(key) ?? new Set<string>()).add(model));
+        place(key, "ה־NPU לא הצליח להפעיל את המודל. רץ על CPU.", ["cpu"]);
+        return request("cpu");
+      });
       if (head.partial)
         place(key, `חלק מהמודל לא נכנס ל‑${device.toUpperCase()} ורץ על ה‑CPU.`, [device, "cpu"]);
       return tensors;
@@ -210,6 +223,7 @@ export async function connect(
       return tensors;
     },
     close(key) {
+      onCpu.delete(key);
       placed.delete(key);
       void ask({ op: "forget", node: key }).catch(() => undefined);
     },

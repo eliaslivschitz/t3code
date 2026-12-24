@@ -315,6 +315,7 @@ export function ComposerDictationButton(props: {
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
+  readonly onQuietStart?: (() => void) | undefined;
   readonly onStop: () => void;
   readonly onCancel: () => void;
 }) {
@@ -392,7 +393,9 @@ export function ComposerDictationButton(props: {
   return (
     <>
       {button}
-      {choosing ? <DictationWaysSheet onClose={() => setChoosing(false)} /> : null}
+      {choosing ? (
+        <DictationWaysSheet onQuietStart={props.onQuietStart} onClose={() => setChoosing(false)} />
+      ) : null}
     </>
   );
 }

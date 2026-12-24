@@ -7,6 +7,7 @@ import {
   concat,
   hasTextSteps,
   MAX_KEPT,
+  requiresVoice,
   shapeWithout,
   usesEngine,
   type StepsReply,
@@ -84,6 +85,7 @@ export function makeStepsRuntime(baseUrl: string) {
     const key = `d${nextId++}`;
     rewriters.set(key, rewriter);
     const began = shapeWithout(graph, left);
+    const verified = requiresVoice(graph);
     let latest: StepsReply = {
       heard: new Float32Array(0),
       add: "",
@@ -111,6 +113,19 @@ export function makeStepsRuntime(baseUrl: string) {
     let dead = false;
     /** The thread is gone with what it held: the recognition hears that again without any step. */
     const direct = (text: Text, message?: string): StepsReply => {
+      if (verified)
+        return {
+          ...latest,
+          add: "",
+          tentative: "",
+          held: "",
+          heard: new Float32Array(0),
+          open: false,
+          usesEngine: false,
+          textSteps: false,
+          keepFrom: head,
+          problems: message === undefined ? [] : [{ id: "", type: "voiceprint", message }],
+        };
       const all = concat(kept);
       const rest = all.slice(Math.max(0, needed - keptFrom));
       keptFrom += all.length;
@@ -171,7 +186,7 @@ export function makeStepsRuntime(baseUrl: string) {
       usesEngine: latest.usesEngine,
       sound: async (x: Float32Array, last: boolean, limitMs?: number) => {
         if (x.length) {
-          kept.push(x);
+          if (!verified) kept.push(x);
           head += x.length;
           forget();
         }
