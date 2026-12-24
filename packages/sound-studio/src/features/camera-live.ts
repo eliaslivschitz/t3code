@@ -1,6 +1,7 @@
 import {
   addNode,
   builtInPipeline,
+  CAMERA_AI_DEFAULTS,
   compilePipelines,
   joinsItself,
   maskEffectsFor,
@@ -9,7 +10,6 @@ import {
   wireStream,
   type CameraAiEffect,
   type CameraAiPipeline,
-  type CameraAiSettings,
   type ComputeBackend,
   type PipelineNode,
   type PipelineNodeType,
@@ -77,8 +77,8 @@ const STREAMS: Readonly<Record<StreamKind, string>> = {
 const pairs = <K extends string>(names: Readonly<Record<K, string>>, keys: readonly K[]): Options =>
   keys.map((key) => [key, names[key]] as const);
 
-const GENERAL = "לפי ההגדרה הכללית של המצלמה",
-  usual = { unset: GENERAL } as const,
+const USUAL = "הערך הרגיל",
+  usual = { unset: USUAL } as const,
   amount = (id: string, label: string, value: number): Field => ({
     id,
     type: "range",
@@ -103,7 +103,14 @@ const GENERAL = "לפי ההגדרה הכללית של המצלמה",
     ...usual,
   }),
   answer = (hint: string): readonly Field[] => [
-    { id: "prompt", type: "area", label: "מה לבקש", hint, placeholder: GENERAL, value: "" },
+    {
+      id: "prompt",
+      type: "area",
+      label: "מה לבקש",
+      hint,
+      placeholder: "תיאור של מה שרואים",
+      value: "",
+    },
     {
       id: "language",
       type: "select",
@@ -391,7 +398,7 @@ const BINDS: readonly Bind[] = [
     ...(NODE_SPECS[type].backends.length > 1 ? [bind(type, "backend", "backend")] : []),
   ]),
   bind("mic_audio", "seconds", "voiceSeconds"),
-  // What a missing filter, model or effect means is fixed in the camera, and is no general setting.
+  // What a missing filter, model or effect means is fixed in the camera, and is never empty here.
   bind("shader_effect", "effect", "shaderEffect", (saved) => saved ?? "night"),
   bind(
     "shader_effect",
@@ -560,14 +567,12 @@ export function settleLive(graph: Graph, node: BoardNode, key: string) {
   }
 }
 
-export type General = CameraAiSettings | null;
 /** What the phone would run if this pipeline were started alone. */
 export const planOf = (
   pipeline: CameraAiPipeline,
-  general: General,
   models: readonly StudioPhoneModel[] | undefined,
 ) =>
-  compilePipelines([pipeline], [pipeline.id], general ?? ({} as CameraAiSettings), (id) =>
+  compilePipelines([pipeline], [pipeline.id], (id) =>
     models?.some((m) => m.id === id && !m.ready) ? "no-model" : null,
   );
 
@@ -577,7 +582,7 @@ const SKIPPED: Readonly<Record<SkipReason, string>> = {
   "no-effect": "לא נבחר מה לשנות בתמונה",
   waiting: "מוסר מילים רק ל־Gemma, והיא לא פועלת כאן",
   "picture-taken": "הפילטר כבר משנה את התמונה, והיא מקבלת רק שינוי אחד",
-  "no-model": "עוד לא בטלפון. מורידים אותו ב־AI Lab של המצלמה",
+  "no-model": "עוד לא בטלפון. מפעילים את הפייפליין במצלמה, והיא מורידה אותו",
   busy: "",
   failed: "",
 };
@@ -622,9 +627,9 @@ export function liveNotes(
 }
 
 /** What a live card says in the middle: the one or two settings that matter. */
-export function saysLive({ type, params }: BoardNode, plan: PipelinePlan, general: General) {
+export function saysLive({ type, params }: BoardNode, plan: PipelinePlan) {
   const { effect } = plan,
-    seconds = (own: unknown, usually: number | undefined) => (own === null ? usually : Number(own)),
+    seconds = (own: unknown, usually: number) => (own === null ? usually : Number(own)),
     model = MODELS[params.model as VisionModelId];
   switch (type as PipelineNodeType) {
     case "camera_video":
@@ -638,17 +643,15 @@ export function saysLive({ type, params }: BoardNode, plan: PipelinePlan, genera
       return params.model === "face"
         ? "סופר פנים"
         : `${model} · ${EFFECTS[params.effect as CameraAiEffect]}`;
-    case "fastvlm": {
-      const every = seconds(params.every, general ? general.scoutIntervalMs / 1000 : undefined);
-      return every === undefined ? "אומר מה רואים" : `אומר מה רואים, כל ${every} שניות`;
-    }
+    case "fastvlm":
+      return `אומר מה רואים, כל ${seconds(params.every, CAMERA_AI_DEFAULTS.scoutIntervalMs / 1000)} שניות`;
     case "gemma4":
       return String(params.prompt || "עונה כששואלים");
     case "preview_out":
       return effect === "none" ? "כמו שהמצלמה רואה" : EFFECTS[effect];
     case "bubble_out": {
-      const hold = seconds(params.seconds, general?.bubbleHoldSec);
-      return hold === 0 ? "נשארת על המסך" : hold === undefined ? "" : `נעלמת אחרי ${hold} שניות`;
+      const hold = seconds(params.seconds, CAMERA_AI_DEFAULTS.bubbleHoldSec);
+      return hold === 0 ? "נשארת על המסך" : `נעלמת אחרי ${hold} שניות`;
     }
     case "tts_out":
       return "תשובות לשאלות";

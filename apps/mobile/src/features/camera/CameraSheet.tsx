@@ -1,12 +1,6 @@
 import { useGT } from "gt-react-native";
-import { useEffectEvent, useState, type ReactNode, type Ref } from "react";
-import {
-  Pressable,
-  ScrollView,
-  View,
-  useWindowDimensions,
-  type ScrollViewInstance,
-} from "react-native";
+import { useEffectEvent, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
@@ -38,7 +32,7 @@ const HALF = 0.46;
 const EXPANDED = 0.78;
 /** The picture keeps at least this much height, whatever the keyboard takes. */
 const MIN_PICTURE = 140;
-/** Its title and tabs. */
+/** Its title and a row. */
 const MIN_PANEL = 120;
 
 /** Where a panel sits. The viewfinder takes the rest of the window, so nothing covers the picture. */
@@ -78,14 +72,11 @@ export function CameraSheet(props: {
   readonly onClose: () => void;
   /** A button beside the title. */
   readonly action?: ReactNode;
-  /** Stays above the scrolling content. */
-  readonly tabs?: ReactNode;
-  readonly contentRef?: Ref<ScrollViewInstance>;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { dock, contentRef } = props;
+  const { dock } = props;
   const docked = dock.side === "bottom";
   useHardwareBack(true, () => {
     props.onClose();
@@ -152,9 +143,7 @@ export function CameraSheet(props: {
       }}
     >
       {docked ? <GestureDetector gesture={drag}>{header}</GestureDetector> : header}
-      {props.tabs}
       <ScrollView
-        ref={contentRef}
         className="flex-1"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -168,64 +157,16 @@ export function CameraSheet(props: {
   );
 }
 
-/** One row of choices that scrolls sideways when it does not fit. */
-export function SheetTabs<T extends string>(props: {
-  readonly tabs: ReadonlyArray<{
-    readonly value: T;
-    readonly label: string;
-    readonly on?: boolean;
-    readonly alert?: boolean;
-  }>;
-  readonly value: T;
-  readonly onChange: (value: T) => void;
-}) {
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      style={{ flexGrow: 0, flexShrink: 0 }}
-      contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 4 }}
-    >
-      {props.tabs.map((tab) => {
-        const selected = tab.value === props.value;
-        return (
-          <Pressable
-            key={tab.value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            onPress={() => props.onChange(tab.value)}
-            className="h-9 flex-row items-center gap-1.5 rounded-full px-3.5 active:opacity-70"
-            style={{
-              backgroundColor: selected ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.1)",
-            }}
-          >
-            {tab.on || tab.alert ? (
-              <View
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: tab.alert ? CAMERA_COLORS.record : CAMERA_COLORS.ok }}
-              />
-            ) : null}
-            <AppText className={selected ? "font-semibold text-black" : "text-white"}>
-              {tab.label}
-            </AppText>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
-  );
-}
-
 /** A small pill for the panel's header and rows of actions. */
 export function SheetButton(props: {
   readonly label: string;
   readonly icon?: AppSymbolName;
-  readonly tone?: "plain" | "primary" | "danger" | "active";
+  readonly tone?: "plain" | "primary";
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   const tone = props.tone ?? "plain";
-  const color = tone === "danger" ? "#FF8A80" : tone === "plain" ? "white" : "black";
+  const color = tone === "plain" ? "white" : "black";
   return (
     <Pressable
       accessibilityRole="button"
@@ -247,8 +188,6 @@ export function SheetButton(props: {
 const BUTTON_FILL = {
   plain: "rgba(255,255,255,0.14)",
   primary: "rgba(255,255,255,0.95)",
-  danger: "rgba(255,59,48,0.2)",
-  active: CAMERA_COLORS.active,
 } as const;
 
 /** A named setting above its control. */

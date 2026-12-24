@@ -1,13 +1,10 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
-  choiceWithoutModel,
   compilePipelines,
-  engineForChoice,
   liveModels,
-  maskModelFor,
+  modelsOf,
+  pipelineTitle,
   requiredModel,
-  type CameraAiChoice,
-  type CameraAiEngine,
   type CameraAiLiveMode,
 } from "@t3tools/client-runtime/camera/pipelines";
 import {
@@ -37,6 +34,7 @@ import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { openStudioAt } from "../studio/openStudio";
 import {
   formatBytes,
   formatEv,
@@ -48,10 +46,9 @@ import {
   newTakeId,
   preferredMode,
 } from "./cameraFormat";
-import { CameraAiLabSheet, type CameraAiTab } from "./CameraAiLabSheet";
-import { CameraAiShotView } from "./CameraAiShotView";
 import { CameraAiStatus } from "./CameraAiStatus";
 import { CameraErrorBoundary } from "./CameraErrorBoundary";
+import { CameraErrorLog, useCameraErrors } from "./CameraErrorLog";
 import {
   captureCameraError,
   loadCameraErrors,
@@ -59,11 +56,11 @@ import {
   setCameraErrorContext,
 } from "./cameraErrorCapture";
 import { cameraErrorsToSend, type CameraErrorSource } from "./cameraErrorCaptureLogic";
-import { useCameraErrors } from "./CameraErrorLog";
-import { CameraPipelineCanvasSheet } from "./CameraPipelineCanvasSheet";
 import { notifyCameraModelsChanged } from "./cameraModels";
 import { cameraPipelines } from "./cameraPipelines";
+import { CameraPipelinesSheet } from "./CameraPipelinesSheet";
 import {
+  effectOptions,
   enqueueCamera,
   holdCamera,
   lastLens,
@@ -71,7 +68,6 @@ import {
   runVisionModels,
   problemOfEffect,
 } from "./cameraSession";
-import { cameraAiSettings } from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
 import {
   AudioMeter,
@@ -83,7 +79,7 @@ import {
   ShutterButton,
 } from "./CameraControls";
 import { CameraSettingsSheet } from "./CameraSettingsSheet";
-import { useCameraDock } from "./CameraSheet";
+import { CameraSheet, useCameraDock } from "./CameraSheet";
 import { autoDownload, clipTapMode, deleteAfterUpload } from "./cameraToggles";
 import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./cameraUploads";
 import {
@@ -102,25 +98,21 @@ import {
 } from "./nativeCamera";
 import { useStoredValue } from "./storedValue";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
-import { AI_ZOOM, useCameraAiShot } from "./useCameraAiShot";
 
 // The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
+// The engine keeps the microphone too.
+let lastAudio = "auto";
 // A take goes on when the screen closes, and so do the pipelines it runs with.
 let lastPipelineIds: ReadonlyArray<string> = [];
 
-const AI_OFF: CameraAiChoice = { effect: "none", countFaces: false, liveMode: "off" };
-type VisionStats = Pick<CameraAiState, "visionModels" | "luma" | "faces">;
+type VisionStats = Pick<CameraAiState, "visionModels" | "faces">;
 
 const NOTICE_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const NOTICE_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 const TABULAR = { fontVariant: ["tabular-nums"] } as const;
 // A hold this short is an accidental press; its clip has next to no frames.
 const MIN_CLIP_MS = 250;
-
-function withoutModel(all: Record<string, CameraAiModelProgress>, modelId: string) {
-  return Object.fromEntries(Object.entries(all).filter(([id]) => id !== modelId));
-}
 
 async function requestPermissions(): Promise<boolean> {
   const wanted = [
@@ -144,14 +136,32 @@ const newest = (takes: ReadonlyArray<LocalCameraTake>) =>
 
 export function CameraScreen() {
   const navigation = useNavigation();
+  // The studio shows the camera's picture too, so this screen lets the camera go while it is open.
+  const [studio, setStudio] = useState<"no" | "open" | "left">("no");
+  useFocusEffect(useStableCallback(() => setStudio((now) => (now === "open" ? "left" : now))));
+  if (studio === "open") return <View className="flex-1 bg-black" />;
   return (
     <CameraErrorBoundary onExit={() => navigation.goBack()}>
-      <CameraScreenInner />
+      <CameraScreenInner
+        fromStudio={studio === "left"}
+        onOpenStudio={(pipelineId) => {
+          // A take keeps the camera, and the studio says so.
+          if (!nativeCamera?.isRecording()) setStudio("open");
+          openStudioAt({ feature: "camera", at: pipelineId });
+        }}
+      />
     </CameraErrorBoundary>
   );
 }
 
-function CameraScreenInner() {
+function CameraScreenInner({
+  fromStudio,
+  onOpenStudio,
+}: {
+  /** Back from the studio, so everything goes on as it was. */
+  readonly fromStudio: boolean;
+  readonly onOpenStudio: (pipelineId: string | undefined) => void;
+}) {
   useKeepAwake();
   const gt = useGT();
   const navigation = useNavigation();
@@ -166,17 +176,13 @@ function CameraScreenInner() {
   // A take outlives this screen, and the first status comes a moment after it opens again.
   const [recordingAtOpen] = useState(() => nativeCamera?.isRecording() ?? false);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"none" | "settings" | "ai" | "canvas">("none");
+  const [sheet, setSheet] = useState<"none" | "settings" | "ai">(fromStudio ? "ai" : "none");
   const dock = useCameraDock(wide);
-  const [labTab, setLabTab] = useState<CameraAiTab>("filters");
   const cameraErrors = useCameraErrors();
-  // The AI settings, choice and pipelines are the user's; `engine` below is what they add up to.
   const [aiReady, setAiReady] = useState(false);
-  const aiSettings = useStoredValue(cameraAiSettings);
-  const [aiChoice, setAiChoice] = useState(AI_OFF);
   const pipelines = useStoredValue(cameraPipelines);
   const [startedPipelineIds, setStartedPipelineIds] = useState<ReadonlyArray<string>>(() =>
-    nativeCamera?.isRecording() ? lastPipelineIds : [],
+    fromStudio || nativeCamera?.isRecording() ? lastPipelineIds : [],
   );
   // One that runs can be deleted from outside this screen.
   const activePipelineIds = startedPipelineIds.filter((id) =>
@@ -192,12 +198,7 @@ function CameraScreenInner() {
   } | null>(null);
   const [aiProgress, setAiProgress] = useState<Record<string, CameraAiModelProgress>>({});
   const downloadsRef = useRef(new Set<string>());
-  const [dark, setDark] = useState(false);
-  const [vision, setVision] = useState<VisionStats>({
-    visionModels: [],
-    luma: 0.5,
-    faces: 0,
-  });
+  const [vision, setVision] = useState<VisionStats>({ visionModels: [], faces: 0 });
   // Each request is its own object, so of two for the same models only the later one counts.
   const visionRequestRef = useRef<{ readonly key: string } | null>(null);
   const pushedLiveRef = useRef<{ key: string; settings: CameraAiLiveSettings } | null>(null);
@@ -212,7 +213,7 @@ function CameraScreenInner() {
     askTimerRef.current = null;
   });
   const [inputs, setInputs] = useState<ReadonlyArray<CameraAudioInput>>([]);
-  const [audioChoice, setAudioChoice] = useState("auto");
+  const [audioChoice, setAudioChoice] = useState(lastAudio);
   const [lastTake, setLastTake] = useState<LocalCameraTake | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -239,31 +240,43 @@ function CameraScreenInner() {
     setLastTake(newest(takes));
   });
 
+  const showModels = (models: ReadonlyArray<CameraAiModelInfo>) => {
+    setAiModels(models);
+    const coming = models.filter(
+      ({ id, ready, downloading }) => !ready && (downloading || downloadsRef.current.has(id)),
+    );
+    setAiProgress((all) =>
+      Object.fromEntries(
+        Object.entries(all).filter(([modelId]) => coming.some(({ id }) => id === modelId)),
+      ),
+    );
+  };
+  const refreshModels = useStableCallback(async () => {
+    const models = await nativeCamera?.getAiModels().catch(() => null);
+    if (models) showModels(models);
+  });
+
   const lens = lenses.find((candidate) => candidate.id === lensId) ?? lenses[0];
   const activeMode = lens ? preferredMode(lens, mode) : undefined;
   const recording = status?.recording ?? recordingAtOpen;
 
   const isModelMissing = (modelId: string) =>
     aiModels.some((model) => model.id === modelId && !model.ready);
-  const plan =
-    activePipelineIds.length > 0
-      ? compilePipelines(
-          pipelines,
-          activePipelineIds,
-          aiSettings,
-          (modelId) =>
-            isModelMissing(modelId) ? "no-model" : failedModels.includes(modelId) ? "failed" : null,
-          triedEffect?.problem ? triedEffect.code : null,
-        )
-      : null;
-  const filterOwner = plan?.running.find(({ type }) => type === "shader_effect")?.pipelineId;
-  const brokenFilter = plan?.skipped.find(
+  /** What the pipelines that are on add up to. */
+  const engine = compilePipelines(
+    pipelines,
+    activePipelineIds,
+    (modelId) =>
+      isModelMissing(modelId) ? "no-model" : failedModels.includes(modelId) ? "failed" : null,
+    triedEffect?.problem ? triedEffect.code : null,
+  );
+  const titleOf = (id: string | null | undefined) => {
+    const pipeline = pipelines.find((item) => item.id === id);
+    return pipeline ? pipelineTitle(pipeline) : "";
+  };
+  const brokenFilter = engine.skipped.find(
     ({ type, reason }) => type === "shader_effect" && reason === "failed",
   );
-  const chosen: CameraAiEngine = plan ?? engineForChoice(aiChoice, aiSettings, isModelMissing);
-  // The camera turns Night on by itself in the dark; following it here lets the user turn it off.
-  const autoNight = dark && chosen.effect === "none" && chosen.settings.autoNight;
-  const engine: CameraAiEngine = autoNight ? { ...chosen, effect: "night" } : chosen;
   const visionWanted = JSON.stringify([engine.visionModels, engine.maskModelId]);
   const visionNames =
     engine.visionModels.map(({ id, backend }) => `${id}@${backend}`).join("+") || null;
@@ -272,19 +285,9 @@ function CameraScreenInner() {
     captureCameraError(source, cause);
     setError(cause instanceof Error ? cause.message : String(cause));
   });
-  const shots = useCameraAiShot({
-    settings: engine.settings,
-    caption: aiNote?.text ?? null,
-    recording,
-    onError: (cause) => reportError("ai", cause),
-  });
-  const dropModels = useStableCallback((modelIds: ReadonlyArray<string>) => {
-    if (plan) setFailedModels((failed) => [...failed, ...modelIds]);
-    else
-      setAiChoice((choice) =>
-        modelIds.reduce((left, id) => choiceWithoutModel(left, id, aiSettings), choice),
-      );
-  });
+  const dropModels = useStableCallback((modelIds: ReadonlyArray<string>) =>
+    setFailedModels((failed) => [...failed, ...modelIds]),
+  );
   const errorContext = useStableCallback(() => ({
     recording,
     lens: lens?.id ?? null,
@@ -316,12 +319,9 @@ function CameraScreenInner() {
     const { source } = observation;
     if (source !== "fastvlm" && source !== "gemma4") {
       void nativeCamera?.getAiState().then(setVision, () => undefined);
-      if (observation.lowLight && chosen.effect === "none" && chosen.settings.autoNight) {
-        setDark(true);
-      }
       return;
     }
-    if (plan && !plan.bubbleSources.includes(observation.source)) return;
+    if (!engine.bubbleSources.includes(source)) return;
     setAiNote(observation);
     setBubbleHidden(false);
     if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
@@ -375,7 +375,7 @@ function CameraScreenInner() {
     const camera = nativeCamera;
     if (!camera) return;
     let cancelled = false;
-    // Before anything is read: the studio puts the picture back as it was.
+    // Before anything is asked of the camera: the studio lets it go first.
     const giveBack = holdCamera();
     const subscriptions = [
       camera.addListener("onCameraStatus", setStatus),
@@ -390,11 +390,9 @@ function CameraScreenInner() {
         void uploadPendingTakes();
       }),
       camera.addListener("onAiModelProgress", (progress) => {
-        setAiProgress((all) =>
-          progress.phase === "done"
-            ? withoutModel(all, progress.modelId)
-            : { ...all, [progress.modelId]: progress },
-        );
+        // The screen that started it may be gone, so this one looks for itself.
+        if (progress.phase === "done") void refreshModels();
+        else setAiProgress((all) => ({ ...all, [progress.modelId]: progress }));
       }),
       camera.addListener("onAiLiveState", onLiveState),
       camera.addListener("onAiObservation", onObservation),
@@ -402,31 +400,20 @@ function CameraScreenInner() {
     setCameraErrorContext(errorContext);
     void loadCameraErrors();
     void Promise.all([
-      cameraAiSettings.load(),
       cameraPipelines.load(),
       camera.getAiModels().catch((): CameraAiModelInfo[] => []),
-      // The camera this screen replaced may still be closing.
-      enqueueCamera(() => camera.getAiState()).catch(() => null),
-    ]).then(([, , models, state]) => {
+      // The camera this screen replaced may still be closing, and its effect must not show first.
+      enqueueCamera(async () =>
+        camera.isRecording() ? camera.getAiState() : camera.setAiEffect("none", 0, null),
+      ).catch(() => null),
+    ]).then(([, models, state]) => {
       if (cancelled) return;
       setAiModels(models);
       if (state) {
         liveFailedRef.current = state.liveState === "error";
         setVision(state);
-        // What the pipelines ran is theirs, not something chosen by hand.
-        if (lastPipelineIds.length === 0) {
-          const isOn = (modelId: string) =>
-            state.visionModels.some(({ id, wanted }) => id === modelId && wanted !== null);
-          const mask = maskModelFor(state.effect, cameraAiSettings.snapshot());
-          setAiChoice({
-            // A filter outlives closing the camera; a cutout does not, its model was let go.
-            effect: state.effect === "own" || (mask && !isOn(mask)) ? "none" : state.effect,
-            countFaces: isOn("face"),
-            liveMode: state.liveMode,
-          });
-        }
       }
-      if (!camera.isRecording()) lastPipelineIds = [];
+      if (!fromStudio && !camera.isRecording()) lastPipelineIds = [];
       setAiReady(true);
     });
     void clipTapMode.load();
@@ -458,9 +445,11 @@ function CameraScreenInner() {
     };
   }, [
     errorContext,
+    fromStudio,
     onLiveState,
     onObservation,
     permissionDenied,
+    refreshModels,
     refreshTakes,
     reportError,
     stopAsking,
@@ -499,28 +488,11 @@ function CameraScreenInner() {
     }
   }, [aiReady, recording, sidecarEnabled]);
 
-  const { nightDenoise, maskFeather, blurRadius, invertMask, visionIntervalMs } = engine.settings;
-  const nativeAutoNight = engine.settings.autoNight;
+  const pictureOptions = JSON.stringify(effectOptions(engine.settings));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the native picture the effect settings that apply now
   useEffect(() => {
-    if (!aiReady) return;
-    nativeCamera?.setAiEffectOptions({
-      nightDenoise,
-      maskFeather,
-      blurRadius,
-      invertMask,
-      autoNight: nativeAutoNight,
-      visionIntervalMs,
-    });
-  }, [
-    aiReady,
-    blurRadius,
-    invertMask,
-    maskFeather,
-    nativeAutoNight,
-    nightDenoise,
-    visionIntervalMs,
-  ]);
+    if (aiReady) nativeCamera?.setAiEffectOptions(JSON.parse(pictureOptions));
+  }, [aiReady, pictureOptions]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the native live models the settings that apply now
   useEffect(() => {
@@ -581,14 +553,6 @@ function CameraScreenInner() {
     if (aiReady) nativeCamera?.setAiLiveMode(engine.liveMode);
   }, [aiReady, engine.liveMode]);
 
-  const aiming = sheet === "ai" && labTab === "enhance" && !shots.shot;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frames on the native picture what the AI zoom would take
-  useEffect(() => {
-    if (!aiming) return;
-    nativeCamera?.setAiZoomFrame(AI_ZOOM);
-    return () => nativeCamera?.setAiZoomFrame(0);
-  }, [aiming]);
-
   // Coming back from the gallery may have deleted the take the gallery button shows, or a clip.
   useFocusEffect(
     useStableCallback(() => {
@@ -642,8 +606,6 @@ function CameraScreenInner() {
   };
   // A take is a video in the phone library. It is not filed under a project.
   const startRecording = async (groupId: string | null, clipIndex: number | null) => {
-    // A take starts with the live picture in view.
-    if (shots.shot) shots.close();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     // Notes only gather from a take's start, so a pipeline started during it needs them gathering.
     camera.setAiSidecarEnabled(true);
@@ -779,14 +741,13 @@ function CameraScreenInner() {
         : brokenFilter && triedEffect?.problem
           ? {
               tone: "warning",
-              text: gt`${{ name: pipelines.find(({ id }) => id === brokenFilter.pipelineId)?.name ?? "" }} cannot run: ${{ problem: triedEffect.problem }}`,
+              text: gt`${{ name: titleOf(brokenFilter.pipelineId) }} cannot run: ${{ problem: triedEffect.problem }}`,
             }
           : null;
 
   const runPipelines = (ids: ReadonlyArray<string>) => {
     lastPipelineIds = ids;
     setStartedPipelineIds(ids);
-    setDark(false);
   };
   /** A choice that the phone could not store jumps back on the screen, which needs a word. */
   const keepChoice = (saving: Promise<boolean>) =>
@@ -794,20 +755,10 @@ function CameraScreenInner() {
       if (!kept)
         ToastAndroid.show(gt`The phone could not save this. Try again.`, ToastAndroid.SHORT);
     });
-  const chooseAi = (patch: Partial<CameraAiChoice>) => {
-    setAiChoice({ ...(plan ? AI_OFF : aiChoice), ...patch });
-    // Also when all that ran were deleted elsewhere: a take that goes on would remember those.
-    if (startedPipelineIds.length > 0) {
-      runPipelines([]);
-      setFailedModels([]);
-    } else if (patch.effect) setDark(false);
-    // Off while the dark room has Night on: without this it would come straight back.
-    if (autoNight && patch.effect === "none")
-      keepChoice(cameraAiSettings.save({ autoNight: false }));
-  };
   const togglePipeline = (id: string) => {
-    setAiChoice(AI_OFF);
-    const own = pipelines.find((pipeline) => pipeline.id === id)?.nodes.map(requiredModel) ?? [];
+    const pipeline = pipelines.find((item) => item.id === id);
+    if (!pipeline) return;
+    const own = pipeline.nodes.map(requiredModel);
     setFailedModels((failed) => failed.filter((modelId) => !own.includes(modelId)));
     if (brokenFilter?.pipelineId === id) setTriedEffect(null);
     const others = activePipelineIds.filter((active) => active !== id);
@@ -815,8 +766,13 @@ function CameraScreenInner() {
       runPipelines(others);
       return;
     }
+    if (modelsOf(pipeline).some(isModelMissing)) {
+      // The others go on until the download ends. Then the first one gets what both want.
+      runPipelines([id, ...others]);
+      return;
+    }
     // The one that is chosen now takes the place of those that it cannot run beside.
-    const inTheWay = compilePipelines(pipelines, [id, ...others], aiSettings).skipped.flatMap(
+    const inTheWay = compilePipelines(pipelines, [id, ...others]).skipped.flatMap(
       ({ pipelineId, holderId }) => (holderId === id ? [pipelineId] : []),
     );
     runPipelines([...others.filter((other) => !inTheWay.includes(other)), id]);
@@ -825,19 +781,22 @@ function CameraScreenInner() {
     // Until the first progress arrives, a second tap would fail and look like a failed download.
     if (downloadsRef.current.has(modelId)) return;
     downloadsRef.current.add(modelId);
+    setAiProgress((all) => ({
+      ...all,
+      [modelId]: { modelId, bytesDone: 0, bytesTotal: 0, phase: "download" },
+    }));
     void camera
       .downloadAiModel(modelId)
       .finally(() => downloadsRef.current.delete(modelId))
       .finally(beginForegroundHandoff())
       .then((models) => {
-        setAiModels(models);
+        showModels(models);
         notifyCameraModelsChanged();
         ToastAndroid.show(gt`Model ready on device.`, ToastAndroid.SHORT);
       })
       .catch((cause: unknown) => {
-        setAiProgress((all) => withoutModel(all, modelId));
-        setAiChoice((choice) => choiceWithoutModel(choice, modelId, aiSettings));
         reportError("model-download", cause);
+        return refreshModels();
       });
   };
   const deleteAiModel = (modelId: string) => {
@@ -846,26 +805,20 @@ function CameraScreenInner() {
       .then((models) => {
         setAiModels(models);
         notifyCameraModelsChanged();
-        setAiChoice((choice) => choiceWithoutModel(choice, modelId, aiSettings));
       })
       .catch((cause: unknown) => reportError("ai", cause));
   };
-  const openSheet = (next: "settings" | "ai" | "canvas") => {
+  const openSheet = (next: "settings" | "ai") => {
     if (sheet === "none") dock.setExpanded(false);
     setSheet(next);
-    if (next === "settings") return;
-    if (next === "ai") shots.refreshPainter();
-    void camera
-      .getAiModels()
-      .then(setAiModels)
-      .catch(() => undefined);
+    void refreshModels();
   };
   const closeSheet = () => setSheet("none");
-  const docked = sheet === "settings" ? lens !== undefined : sheet !== "none";
+  const docked = sheet !== "none";
   const dockedBelow = docked && dock.side === "bottom";
   const dockedLeft = docked ? dock.left : 0;
-  const aiActive = engine.effect !== "none" || engine.liveMode !== "off";
   const canAsk = engine.liveMode !== "off";
+  const roomToAsk = !(dockedBelow && dock.expanded);
   const ask = (audioSeconds: number) => {
     // The answer shows on the picture, which a tall panel would leave no room for.
     dock.setExpanded(false);
@@ -883,36 +836,34 @@ function CameraScreenInner() {
   const listening = aiLiveState?.state === "listening";
   // Only Gemma hears, and native ignores the sound during a take, which owns the microphone.
   const canHear =
-    liveModels(engine.liveMode, engine.settings).includes("gemma4") &&
-    !recording &&
-    (plan?.voice ?? true);
+    liveModels(engine.liveMode, engine.settings).includes("gemma4") && !recording && engine.voice;
   const toggleVoice = () => {
     if (listening) camera.stopAiLiveListening();
     else ask(engine.settings.voiceSeconds);
   };
+  const runningCount = new Set(engine.running.map(({ pipelineId }) => pipelineId)).size;
   const aiPill = (
     <CameraPill
-      label={plan ? gt`AI. Pipelines running: ${{ count: activePipelineIds.length }}` : gt`AI Lab`}
-      onPress={() => openSheet(plan ? "canvas" : "ai")}
+      label={
+        runningCount > 0 ? gt`AI. Pipelines running: ${{ count: runningCount }}` : gt`AI pipelines`
+      }
+      onPress={() => openSheet("ai")}
     >
       <AppSymbol
-        name={plan ? "point.3.connected.trianglepath.dotted" : "wand.and.stars"}
+        name="wand.and.stars"
         size={15}
-        tintColor={aiActive || plan ? "#7CE8FF" : "white"}
+        tintColor={runningCount > 0 ? CAMERA_COLORS.active : "white"}
       />
       <AppText className="font-semibold text-white" numberOfLines={1}>
-        {plan ? gt`AI ${{ count: activePipelineIds.length }}` : gt`AI`}
+        {runningCount > 0 ? gt`AI ${{ count: runningCount }}` : gt`AI`}
       </AppText>
-      {cameraErrorsToSend(cameraErrors.records).length > 0 ? (
-        <View className="h-2 w-2 rounded-full" style={{ backgroundColor: CAMERA_COLORS.record }} />
-      ) : null}
     </CameraPill>
   );
   const bubble =
     aiNote !== null &&
     !bubbleHidden &&
-    (plan?.bubbleSources.includes(aiNote.source) ?? true) &&
-    !(dockedBelow && dock.expanded) &&
+    engine.bubbleSources.includes(aiNote.source) &&
+    roomToAsk &&
     engine.liveMode !== "off" &&
     engine.settings.outputMode !== "tts"
       ? aiNote
@@ -1001,12 +952,21 @@ function CameraScreenInner() {
     accessibilityElementsHidden: recording,
   } as const;
   const settingsButton = (
-    <RoundButton
-      icon="gearshape"
-      label={gt`Camera settings`}
-      size={40}
-      onPress={() => openSheet("settings")}
-    />
+    <View>
+      <RoundButton
+        icon="gearshape"
+        label={gt`Camera settings`}
+        size={40}
+        onPress={() => openSheet("settings")}
+      />
+      {cameraErrorsToSend(cameraErrors.records).length > 0 ? (
+        <View
+          pointerEvents="none"
+          className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full"
+          style={{ backgroundColor: CAMERA_COLORS.record }}
+        />
+      ) : null}
+    </View>
   );
   // A panel below the picture takes the shutter's place, so the shutter moves up beside the timer.
   const topAction = dockedBelow ? shutter : settingsButton;
@@ -1065,18 +1025,6 @@ function CameraScreenInner() {
           marginBottom: picture.bottom,
         }}
       />
-      {shots.shot ? (
-        <CameraAiShotView
-          shots={shots}
-          picture={picture}
-          buttons={{
-            left: Math.max(insets.left, dockedLeft),
-            right: wide ? rail : insets.right,
-            bottom: aboveShutter,
-          }}
-        />
-      ) : null}
-
       {hasClips || liveClip ? (
         <View
           pointerEvents="none"
@@ -1179,24 +1127,21 @@ function CameraScreenInner() {
             ) : null}
           </View>
         )}
-        {shots.shot?.still || shots.shot?.result ? null : (
-          <CameraAiStatus
-            engine={engine}
-            own={
-              engine.effect === "own"
-                ? {
-                    name: pipelines.find(({ id }) => id === filterOwner)?.name ?? "",
-                    ready: triedEffect?.code === engine.effectCode,
-                  }
-                : null
-            }
-            vision={vision}
-            liveState={aiLiveState}
-            models={aiModels}
-            downloads={aiProgress}
-            details={aiSettings.showDebugStats}
-          />
-        )}
+        <CameraAiStatus
+          engine={engine}
+          picture={
+            engine.effect === "none"
+              ? null
+              : {
+                  name: titleOf(engine.pictureId),
+                  ready: engine.effect !== "own" || triedEffect?.code === engine.effectCode,
+                }
+          }
+          vision={vision}
+          liveState={aiLiveState}
+          models={aiModels}
+          downloads={aiProgress}
+        />
         {notice ? (
           <Animated.View entering={NOTICE_ENTERING} exiting={NOTICE_EXITING}>
             <Pressable
@@ -1255,7 +1200,7 @@ function CameraScreenInner() {
         </View>
       )}
 
-      {!shots.shot && (bubble || (canAsk && !docked)) ? (
+      {bubble || (canAsk && roomToAsk) ? (
         <View
           pointerEvents="box-none"
           className="absolute items-center gap-2 px-5"
@@ -1299,7 +1244,7 @@ function CameraScreenInner() {
               </AppText>
             </View>
           ) : null}
-          {docked ? null : (
+          {canAsk && roomToAsk ? (
             <View className="flex-row gap-2">
               <CameraPill label={gt`Describe view`} onPress={() => ask(0)}>
                 <AppSymbol name="eye" size={15} tintColor="white" />
@@ -1317,10 +1262,20 @@ function CameraScreenInner() {
                 </CameraPill>
               ) : null}
             </View>
-          )}
+          ) : null}
         </View>
       ) : null}
 
+      {sheet === "settings" && !lens ? (
+        <CameraSheet
+          title={gt`Camera settings`}
+          closeLabel={gt`Close settings`}
+          dock={dock}
+          onClose={closeSheet}
+        >
+          <CameraErrorLog />
+        </CameraSheet>
+      ) : null}
       {sheet === "settings" && lens ? (
         <CameraErrorBoundary dock={dock} onExit={closeSheet}>
           <CameraSettingsSheet
@@ -1334,6 +1289,7 @@ function CameraScreenInner() {
             onMode={setMode}
             onControls={(update) => camera.setControls(update)}
             onAudio={(uid) => {
+              lastAudio = uid;
               setAudioChoice(uid);
               camera.setAudioInput(uid);
             }}
@@ -1344,6 +1300,11 @@ function CameraScreenInner() {
             onDeleteAfterUpload={(next) => keepChoice(deleteAfterUpload.save(next))}
             autoDownload={downloadEdits}
             onAutoDownload={(next) => keepChoice(autoDownload.save(next))}
+            models={aiModels}
+            modelsInUse={pipelines.flatMap((pipeline) =>
+              activePipelineIds.includes(pipeline.id) ? modelsOf(pipeline) : [],
+            )}
+            onDeleteModel={deleteAiModel}
             onClose={closeSheet}
           />
         </CameraErrorBoundary>
@@ -1351,58 +1312,18 @@ function CameraScreenInner() {
 
       {sheet === "ai" ? (
         <CameraErrorBoundary dock={dock} onExit={closeSheet}>
-          <CameraAiLabSheet
-            tab={labTab}
-            onTab={setLabTab}
-            engine={engine}
-            choice={aiChoice}
-            pipelineNames={pipelines
-              .filter((pipeline) => activePipelineIds.includes(pipeline.id))
-              .map((pipeline) => pipeline.name)}
-            visionModels={vision.visionModels}
-            luma={vision.luma}
-            settings={aiSettings}
-            models={aiModels}
-            progress={aiProgress}
-            liveState={aiLiveState}
-            onVoice={canHear ? toggleVoice : null}
-            shots={shots}
-            dock={dock}
-            onUpdateSettings={(patch) => keepChoice(cameraAiSettings.save(patch))}
-            onChoose={chooseAi}
-            onStopPipelines={() => chooseAi({})}
-            onResetConversation={() => camera.resetAiLiveConversation()}
-            onDownloadModel={downloadAiModel}
-            onDeleteModel={deleteAiModel}
-            onDescribe={() => ask(0)}
-            onOpenCanvas={() => openSheet("canvas")}
-            onClose={closeSheet}
-          />
-        </CameraErrorBoundary>
-      ) : null}
-
-      {sheet === "canvas" ? (
-        <CameraErrorBoundary dock={dock} onExit={closeSheet}>
-          <CameraPipelineCanvasSheet
+          <CameraPipelinesSheet
             pipelines={pipelines}
             activeIds={activePipelineIds}
-            plan={plan}
-            settings={aiSettings}
+            plan={engine}
             models={aiModels}
             progress={aiProgress}
-            isModelMissing={isModelMissing}
-            effectProblem={triedEffect?.problem ?? null}
             visionModels={vision.visionModels}
+            effectProblem={triedEffect?.problem ?? null}
             dock={dock}
-            onSave={(pipeline) => keepChoice(cameraPipelines.save(pipeline))}
-            onDelete={(id) => keepChoice(cameraPipelines.remove(id))}
             onToggle={togglePipeline}
-            canAsk={canAsk}
-            listening={listening}
-            onDescribe={() => ask(0)}
-            onVoice={canHear ? toggleVoice : null}
             onDownloadModel={downloadAiModel}
-            onOpenLab={() => openSheet("ai")}
+            onOpenStudio={onOpenStudio}
             onClose={closeSheet}
           />
         </CameraErrorBoundary>

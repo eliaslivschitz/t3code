@@ -12,7 +12,6 @@ import { StudioError } from "@t3tools/client-runtime/studio/host";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { PermissionsAndroid } from "react-native";
 
-import { cameraAiSettings } from "./cameraAiSettings";
 import { preferredMode } from "./cameraFormat";
 import {
   enqueueCamera,
@@ -20,9 +19,10 @@ import {
   lastLens,
   onCameraHeld,
   runVisionModels,
+  effectOptions,
   problemOfEffect,
 } from "./cameraSession";
-import { nativeCamera, type CameraAiState } from "./nativeCamera";
+import { nativeCamera } from "./nativeCamera";
 
 /** Previews are small, and a 4K picture costs heat that nobody sees. */
 const LIVE_MODE = { width: 1920, height: 1080, fps: 30 };
@@ -30,8 +30,8 @@ const LIVE_MODE = { width: 1920, height: 1080, fps: 30 };
 type Show = (live: StudioLiveCamera) => void;
 /** The one who sees the camera now. A newer one takes it over without closing it. */
 let current: Show | undefined;
-/** The picture as the camera screen left it, for as long as the studio has the camera. */
-let before: Pick<CameraAiState, "effect" | "strength"> | undefined;
+/** The studio has the camera, or is about to. */
+let taken = false;
 
 // Android's question hides the app, which stops this and starts it again: asking twice never ends.
 let asked = false;
@@ -60,11 +60,7 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
     if (isCurrent()) show({ state: "denied" });
     return;
   }
-  const [models, lenses] = await Promise.all([
-    camera.getAiModels(),
-    camera.getCapabilities(),
-    cameraAiSettings.load(),
-  ]);
+  const [models, lenses] = await Promise.all([camera.getAiModels(), camera.getCapabilities()]);
   const lens = lenses.find(({ id }) => id === lastLens()) ?? lenses[0];
   const mode = lens && preferredMode(lens, LIVE_MODE);
   if (!mode) throw new Error("The phone has no camera for this.");
@@ -73,7 +69,6 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
     compilePipelines(
       pipeline ? [pipeline] : [],
       pipeline ? [pipeline.id] : [],
-      cameraAiSettings.snapshot(),
       (modelId) => (models.some(({ id, ready }) => id === modelId && !ready) ? "no-model" : null),
       brokenCode,
     );
@@ -84,8 +79,8 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
   const plan = effectProblem === null ? wanted : planWithout(wanted.effectCode);
   const size = await enqueueCamera(async () => {
     if (!isCurrent()) return undefined;
-    before ??= await camera.getAiState();
-    camera.setAiEffectOptions({ ...plan.settings, autoNight: false });
+    taken = true;
+    camera.setAiEffectOptions(effectOptions(plan.settings));
     camera.setAiEffect(plan.effect, plan.settings.strength, plan.effectCode);
     return camera.openLive(lens.id, mode.width, mode.height, mode.fps);
   });
@@ -106,10 +101,8 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
 /** Closes the camera, unless somebody already wants it again. */
 const closeWhenFree = (camera: Camera) =>
   enqueueCamera(async () => {
-    if (current || !before) return;
-    // The camera screen takes the effect it finds for the user's own choice, which code never is.
-    camera.setAiEffect(before.effect === "own" ? "none" : before.effect, before.strength, null);
-    before = undefined;
+    if (current || !taken) return;
+    taken = false;
     await camera.close();
   });
 
@@ -156,7 +149,7 @@ async function frames(
   views: ReadonlyArray<StudioLiveView>,
 ): Promise<ReadonlyArray<StudioLiveFrame | null>> {
   const jpegs =
-    current && before
+    current && taken
       ? await camera.liveFrames(views.map(({ effect, width }) => ({ effect, width })))
       : null;
   return views.map(({ id }, index) => {

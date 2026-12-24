@@ -4,7 +4,9 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { CameraErrorLog } from "./CameraErrorLog";
 import {
+  formatBytes,
   formatEv,
   formatOptions,
   formatSampleRate,
@@ -14,6 +16,7 @@ import {
 import {
   CameraSheet,
   Segmented,
+  SheetButton,
   SheetChoice,
   SheetSection,
   SheetToggle,
@@ -21,6 +24,7 @@ import {
 } from "./CameraSheet";
 import { ExposureSlider } from "./ExposureSlider";
 import type {
+  CameraAiModelInfo,
   CameraAudioInput,
   CameraControlUpdate,
   CameraLens,
@@ -44,7 +48,7 @@ function audioKindLabel(kind: CameraAudioInput["kind"], gt: ReturnType<typeof us
   }
 }
 
-/** Everything that is not needed mid-shot: brightness, format, microphone, stabilization. */
+/** Everything that is not needed mid-shot, from brightness and format to the camera's errors. */
 export function CameraSettingsSheet(props: {
   readonly lens: CameraLens;
   readonly status: CameraStatus | null;
@@ -63,12 +67,17 @@ export function CameraSettingsSheet(props: {
   readonly onDeleteAfterUpload: (next: boolean) => void;
   readonly autoDownload: boolean;
   readonly onAutoDownload: (next: boolean) => void;
+  readonly models: ReadonlyArray<CameraAiModelInfo>;
+  /** Those of the pipelines that are on. They cannot be deleted under a picture that uses them. */
+  readonly modelsInUse: ReadonlyArray<string>;
+  readonly onDeleteModel: (id: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const recording = props.status?.recording ?? false;
   const ev = props.status?.ev ?? 0;
   const options = formatOptions(props.lens);
+  const models = props.models.filter((model) => model.ready);
   const shortSide = props.mode ? Math.min(props.mode.width, props.mode.height) : undefined;
   const rates = options.find((option) => option.shortSide === shortSide)?.fps ?? [];
   const evText = ev === 0 ? gt`Auto` : `${formatEv(ev, props.lens.evStep)} EV`;
@@ -262,6 +271,31 @@ export function CameraSettingsSheet(props: {
           </View>
         </Pressable>
       </SheetSection>
+
+      {models.length > 0 ? (
+        <SheetSection
+          title={gt`AI models on this phone`}
+          detail={formatBytes(models.reduce((sum, model) => sum + model.localBytes, 0))}
+        >
+          {models.map((model) => (
+            <View key={model.id} className="min-h-12 flex-row items-center gap-3 px-3">
+              <View className="flex-1">
+                <AppText className="text-white" numberOfLines={1}>
+                  {model.name}
+                </AppText>
+                <AppText className="text-sm text-white/55">{formatBytes(model.localBytes)}</AppText>
+              </View>
+              {props.modelsInUse.includes(model.id) ? (
+                <AppText className="text-sm text-white/55">{gt`In use`}</AppText>
+              ) : (
+                <SheetButton label={gt`Delete`} onPress={() => props.onDeleteModel(model.id)} />
+              )}
+            </View>
+          ))}
+        </SheetSection>
+      ) : null}
+
+      <CameraErrorLog />
     </CameraSheet>
   );
 }

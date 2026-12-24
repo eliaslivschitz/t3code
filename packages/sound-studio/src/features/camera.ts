@@ -2,6 +2,7 @@ import {
   BUILT_IN_PIPELINES,
   builtInPipeline,
   createPipeline,
+  pipelineTitle,
   type CameraAiPipeline,
 } from "@t3tools/client-runtime/camera/pipelines";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
@@ -22,7 +23,6 @@ import {
   saysLive,
   settleLive,
   WAY,
-  type General,
 } from "./camera-live.ts";
 import { openCamera, TAKES } from "./camera-runs.ts";
 import { picturesOf, saysView, VIEW, withViews } from "./camera-look.ts";
@@ -46,29 +46,18 @@ import {
 const PIPELINES = "camera.pipelines",
   PHONE_PATHS = [
     PIPELINES,
-    // Read only here: what a step without a value of its own follows, and who gets the next video.
-    "camera.general",
+    // Read only here: who gets the next video.
     "camera.receiver",
     "camera.clipTap",
     "camera.deleteAfterUpload",
     "camera.autoDownload",
   ];
-/** The phone keeps its own names for the pipelines that it comes with. */
-const NAMES: Readonly<Record<string, string>> = {
-  "builtin-portrait": "רקע מטושטש",
-  "builtin-depth": "עומק כמו בקולנוע",
-  "builtin-night": "צילום בלילה",
-  "builtin-creator": "פילם וספירת פנים",
-  "builtin-scout": "מתאר מה רואים",
-  "builtin-director": "במאי עם קול",
-};
 
 /** An older computer keeps no pipelines. From there the canvas starts at the upload. */
 const hasPipelines = (values: Values) => PIPELINES in values,
   onPhone = (values: Values) => "camera.clipTap" in values,
   pipelinesIn = (values: Values) =>
-    (values[PIPELINES] ?? []) as unknown as readonly CameraAiPipeline[],
-  nameOf = (p: CameraAiPipeline) => NAMES[p.id] ?? p.name;
+    (values[PIPELINES] ?? []) as unknown as readonly CameraAiPipeline[];
 /** The saved pipeline, or the beginning of a new one. */
 function pipelineOf(values: Values, doc: string): CameraAiPipeline {
   const all = pipelinesIn(values),
@@ -80,14 +69,14 @@ function pipelineOf(values: Values, doc: string): CameraAiPipeline {
 }
 /** A pipeline that the camera comes with, as a new one of the owner. */
 function copyOf(values: Values, original: CameraAiPipeline): CameraAiPipeline {
-  const name = `${nameOf(original)}, שלי`,
+  const name = `${pipelineTitle(original)}, שלי`,
     taken = (own: string) => pipelinesIn(values).some((p) => p.name === own);
   let number = 1;
   while (taken(number > 1 ? `${name} ${number}` : name)) number++;
   return { ...original, id: "", name: number > 1 ? `${name} ${number}` : name };
 }
 const planFor = (values: Values, see: See, doc: string) =>
-  planOf(pipelineOf(values, doc), values["camera.general"] as General, see.get("phone.models"));
+  planOf(pipelineOf(values, doc), see.get("phone.models"));
 
 function draw(values: Values, live: CameraAiPipeline | undefined): Graph {
   const { nodes, wires } = live ? drawLive(live) : { nodes: [], wires: [] },
@@ -118,7 +107,7 @@ const DOCS: Docs = {
           const original = builtInPipeline(p.id);
           return {
             id: p.id,
-            title: nameOf(p),
+            title: pipelineTitle(p),
             note: `${briefly(p)}${original && !samePipeline(p, original) ? " · שונה" : ""}`,
           };
         })
@@ -140,12 +129,12 @@ const DOCS: Docs = {
       graph: (_see, values) => draw(values, pipelineOf(values, "")),
     },
     ...BUILT_IN_PIPELINES.map((original) => ({
-      title: `עותק של "${nameOf(original)}"`,
+      title: `עותק של "${pipelineTitle(original)}"`,
       note: briefly(original),
       graph: (_see: See, values: Values, extras: boolean) => {
         const graph = draw(values, copyOf(values, original));
         // A pipeline that leaves the picture as it is has no before and after.
-        return extras && effectName(planOf(original, null, undefined)) ? withViews(graph) : graph;
+        return extras && effectName(planOf(original, undefined)) ? withViews(graph) : graph;
       },
     })),
   ],
@@ -226,8 +215,8 @@ export const camera: Pipe = {
       return node.type === START.type ? "החלק הזה נערך בטלפון עצמו" : saysStep(node, see);
     const plan = planFor(values, see, desk.doc);
     if (node.type === VIEW.type) return saysView(desk.board.graph, node.id, plan);
-    if (isLive(node.type)) return saysLive(node, plan, values["camera.general"] as General);
-    if (node.type === START.type) return nameOf(pipelineOf(values, desk.doc));
+    if (isLive(node.type)) return saysLive(node, plan);
+    if (node.type === START.type) return pipelineTitle(pipelineOf(values, desk.doc));
     if (node.type === "upload") {
       // Where the videos go, when there is more than one computer that they could go to.
       const to = see.nameOf(values["camera.receiver"] as string | null | undefined);
@@ -255,7 +244,7 @@ export const camera: Pipe = {
         ? [
             {
               title: "הצורה המקורית",
-              note: `מחזיר את "${nameOf(original)}" למה שהיה. מה שקורה במחשב נשאר`,
+              note: `מחזיר את "${pipelineTitle(original)}" למה שהיה. מה שקורה במחשב נשאר`,
               graph: () => {
                 const next = drawLive(original),
                   { graph } = desk.board,

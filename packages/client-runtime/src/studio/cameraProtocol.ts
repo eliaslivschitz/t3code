@@ -46,8 +46,8 @@ export interface StudioCameraOps {
 }
 /**
  * What only the phone in hand knows. Paths of `phone`: `camera.pipelines`, `camera.clipTap`,
- * `camera.deleteAfterUpload`, `camera.autoDownload`, and to read only `camera.general` (what unset
- * fields of a pipeline follow) and `camera.receiver` (the computer that gets the next take, or null).
+ * `camera.deleteAfterUpload`, `camera.autoDownload`, and to read only `camera.receiver` (the computer
+ * that gets the next take, or null).
  */
 export interface StudioCameraTopics {
   /** Newest first. The server keeps no push for these, so they are read again every few seconds. */

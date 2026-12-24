@@ -27,13 +27,10 @@ export type CameraAiOutputMode = "bubble" | "tts" | "both";
 export interface CameraAiSettings {
   readonly strength: number;
   readonly nightDenoise: number;
-  readonly autoNight: boolean;
-  readonly depthModelId: "depth_v2" | "depth_v3";
   readonly maskFeather: number;
   readonly blurRadius: number;
   readonly invertMask: boolean;
   readonly visionIntervalMs: number;
-  readonly visionBackend: "npu" | "gpu" | "cpu";
   readonly outputMode: CameraAiOutputMode;
   readonly bubbleHoldSec: number;
   readonly voiceSeconds: number;
@@ -44,13 +41,29 @@ export interface CameraAiSettings {
   readonly keepMemory: boolean;
   readonly fastVlmBackend: "npu" | "gpu" | "cpu";
   readonly gemmaBackend: "gpu" | "cpu";
-  readonly sdSteps: number;
-  readonly sdCustomPrompt: string;
-  readonly sdNegativePrompt: string;
-  readonly sdPromptSource: "live" | "custom";
   readonly sidecarEnabled: boolean;
-  readonly showDebugStats: boolean;
 }
+
+/** What counts where a step has no value of its own. */
+export const CAMERA_AI_DEFAULTS: CameraAiSettings = {
+  strength: 0.8,
+  nightDenoise: 0.5,
+  maskFeather: 0.5,
+  blurRadius: 0.65,
+  invertMask: false,
+  visionIntervalMs: 100,
+  outputMode: "bubble",
+  bubbleHoldSec: 8,
+  voiceSeconds: 4,
+  scoutIntervalMs: 3500,
+  language: "auto",
+  customPrompt: "",
+  maxOutputTokens: 160,
+  keepMemory: false,
+  fastVlmBackend: "npu",
+  gemmaBackend: "gpu",
+  sidecarEnabled: false,
+};
 
 export type ComputeBackend = "npu" | "gpu" | "cpu";
 export type StreamKind = "video" | "filter" | "audio" | "mask" | "text" | "meta";
@@ -70,7 +83,7 @@ export type PipelineNodeType =
   | "tts_out"
   | "sidecar_out";
 
-/** Unset fields follow the AI Lab settings. */
+/** Unset fields follow `CAMERA_AI_DEFAULTS`. */
 export interface PipelineNodeConfig {
   readonly shaderEffect?: ShaderEffect;
   /** What `own` does to the picture: `vec3 effect(vec2 uv)` in GLSL ES 3.00. */
@@ -174,43 +187,13 @@ export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
 
 export const NODE_TYPES = Object.keys(NODE_SPECS) as ReadonlyArray<PipelineNodeType>;
 
-const SELFIE_MASKS = ["subjectBlur", "subjectPop", "subjectStudio"] as const;
-const DEPTH_MASKS = ["depthBokeh", "depthSpotlight", "depthMap"] as const;
-
 export interface VisionRun {
   readonly id: VisionModelId;
   readonly backend: ComputeBackend;
 }
 
-/** What the camera engine is told to run, whether it was chosen by hand or by the pipelines. */
-export interface CameraAiEngine {
-  readonly settings: CameraAiSettings;
-  readonly effect: CameraAiEffect;
-  /** The code of the effect `own`; null for every other one. */
-  readonly effectCode: string | null;
-  readonly visionModels: ReadonlyArray<VisionRun>;
-  /** The vision model whose mask the effect uses. */
-  readonly maskModelId: VisionModelId | null;
-  readonly liveMode: CameraAiLiveMode;
-}
-
-/** What the user turned on in the AI Lab. */
-export interface CameraAiChoice {
-  readonly effect: Exclude<CameraAiEffect, "own">;
-  readonly countFaces: boolean;
-  readonly liveMode: CameraAiLiveMode;
-}
-
-export function maskModelFor(
-  effect: CameraAiEffect,
-  settings: CameraAiSettings,
-): VisionModelId | null {
-  if (SELFIE_MASKS.some((mask) => mask === effect)) return "selfie";
-  return DEPTH_MASKS.some((mask) => mask === effect) ? settings.depthModelId : null;
-}
-
 /** FastVLM comes as one file for the NPU and another for the GPU and the CPU. */
-export function fastVlmModel(backend: ComputeBackend): string {
+function fastVlmModel(backend: ComputeBackend): string {
   return backend === "npu" ? "fastvlm" : "fastvlm_gpu";
 }
 
@@ -224,47 +207,12 @@ export function liveModels(
   ];
 }
 
-/** The choice that is left once a model is deleted, or could not be downloaded or started. */
-export function choiceWithoutModel(
-  choice: CameraAiChoice,
-  modelId: string,
-  settings: CameraAiSettings,
-): CameraAiChoice {
-  return {
-    effect: maskModelFor(choice.effect, settings) === modelId ? "none" : choice.effect,
-    countFaces: choice.countFaces && modelId !== "face",
-    liveMode: liveModels(choice.liveMode, settings).includes(modelId) ? "off" : choice.liveMode,
-  };
-}
-
-/** An effect whose model is still downloading waits for it and then turns on. */
-export function engineForChoice(
-  choice: CameraAiChoice,
-  settings: CameraAiSettings,
-  isModelMissing: (modelId: string) => boolean,
-): CameraAiEngine {
-  const mask = maskModelFor(choice.effect, settings);
-  const waiting = mask !== null && isModelMissing(mask);
-  const wanted: ReadonlyArray<VisionModelId> = [
-    ...(mask ? [mask] : []),
-    ...(choice.countFaces ? (["face"] as const) : []),
-  ];
-  return {
-    settings,
-    effect: waiting ? "none" : choice.effect,
-    effectCode: null,
-    visionModels: wanted
-      .filter((id) => !isModelMissing(id))
-      .map((id) => ({ id, backend: settings.visionBackend })),
-    maskModelId: waiting ? null : mask,
-    liveMode: choice.liveMode,
-  };
-}
-
 /** A person mask cannot drive a depth effect, or the other way round. */
 export function maskEffectsFor(modelId: VisionModelId): ReadonlyArray<MaskEffect> {
   if (modelId === "face") return [];
-  return modelId === "selfie" ? SELFIE_MASKS : DEPTH_MASKS;
+  return modelId === "selfie"
+    ? ["subjectBlur", "subjectPop", "subjectStudio"]
+    : ["depthBokeh", "depthSpotlight", "depthMap"];
 }
 
 const DEFAULT_CONFIG: Partial<Record<PipelineNodeType, PipelineNodeConfig>> = {
@@ -397,6 +345,18 @@ export function builtInPipeline(id: string): CameraAiPipeline | undefined {
   return BUILT_IN_BY_ID.get(id);
 }
 
+/** What the studio calls the built-in ones, whatever name was saved with them. */
+const BUILT_IN_TITLES: Readonly<Record<string, string>> = {
+  "builtin-portrait": "רקע מטושטש",
+  "builtin-depth": "עומק כמו בקולנוע",
+  "builtin-night": "צילום בלילה",
+  "builtin-creator": "פילם וספירת פנים",
+  "builtin-scout": "מתאר מה רואים",
+  "builtin-director": "במאי עם קול",
+};
+export const pipelineTitle = (pipeline: CameraAiPipeline): string =>
+  BUILT_IN_TITLES[pipeline.id] ?? pipeline.name;
+
 export function wireStream(from: PipelineNodeType, to: PipelineNodeType): StreamKind | null {
   const inputs = NODE_SPECS[to].inputs;
   return NODE_SPECS[from].outputs.find((stream) => inputs.includes(stream)) ?? null;
@@ -506,7 +466,18 @@ export interface SkippedNode extends PipelineNodeRef {
   readonly holderId?: string;
 }
 
-export interface PipelinePlan extends CameraAiEngine {
+/** What the camera engine is told to run, and what it leaves out. */
+export interface PipelinePlan {
+  readonly settings: CameraAiSettings;
+  readonly effect: CameraAiEffect;
+  /** The code of the effect `own`; null for every other one. */
+  readonly effectCode: string | null;
+  readonly visionModels: ReadonlyArray<VisionRun>;
+  /** The vision model whose mask the effect uses. */
+  readonly maskModelId: VisionModelId | null;
+  readonly liveMode: CameraAiLiveMode;
+  /** The pipeline that changes the picture. */
+  readonly pictureId: string | null;
   /** Which models the bubble shows, as observations name them. */
   readonly bubbleSources: ReadonlyArray<string>;
   /** The microphone is wired into Gemma, so it can be asked by voice. */
@@ -533,7 +504,6 @@ const RUN_ORDER = [
 export function compilePipelines(
   pipelines: ReadonlyArray<CameraAiPipeline>,
   activeIds: ReadonlyArray<string>,
-  base: CameraAiSettings,
   problemOf: (modelId: string) => ModelProblem | null = () => null,
   /** The code of an effect that this phone could not run. */
   brokenCode: string | null = null,
@@ -652,15 +622,15 @@ export function compilePipelines(
       if (type === "vision_model") {
         const id = config.visionModelId ?? "selfie";
         visionModels.push({ id, backend: item.backend });
-        visionIntervals.push(visionIntervalMs ?? base.visionIntervalMs);
+        visionIntervals.push(visionIntervalMs ?? CAMERA_AI_DEFAULTS.visionIntervalMs);
         if (mask) effect = mask;
         if (mask || toCode) maskModelId = id;
       }
       if (type === "fastvlm" || type === "gemma4") {
         answers[type] = {
-          customPrompt: prompt || base.customPrompt,
-          language: config.language ?? base.language,
-          maxOutputTokens: config.maxOutputTokens ?? base.maxOutputTokens,
+          customPrompt: prompt || CAMERA_AI_DEFAULTS.customPrompt,
+          language: config.language ?? CAMERA_AI_DEFAULTS.language,
+          maxOutputTokens: config.maxOutputTokens ?? CAMERA_AI_DEFAULTS.maxOutputTokens,
         };
         overrides.push(
           type === "fastvlm"
@@ -689,9 +659,9 @@ export function compilePipelines(
     settings: {
       ...[...overrides, answers[answering] ?? {}].reduce<CameraAiSettings>(
         (all, own) => Object.assign(all, own),
-        { ...base },
+        { ...CAMERA_AI_DEFAULTS },
       ),
-      ...(running.length > 0 ? { sidecarEnabled, autoNight: false } : {}),
+      sidecarEnabled,
       // One tap on the picture feeds every vision model, as often as the fastest of them asks.
       ...(visionIntervals.length > 0 ? { visionIntervalMs: Math.min(...visionIntervals) } : {}),
       ...(fast || gemma
@@ -708,12 +678,21 @@ export function compilePipelines(
     effectCode,
     visionModels,
     maskModelId,
+    pictureId: taken.get("picture") ?? null,
     liveMode: fast && gemma ? "combo" : fast ? "fastvlm" : gemma ? "gemma4" : "off",
     bubbleSources,
     voice,
     running,
     skipped,
   };
+}
+
+/** The models that a pipeline runs while it has the phone to itself. */
+export function modelsOf(pipeline: CameraAiPipeline): ReadonlyArray<string> {
+  const { running } = compilePipelines([pipeline], [pipeline.id]);
+  return pipeline.nodes.flatMap((item) =>
+    running.some(({ type }) => type === item.type) ? (requiredModel(item) ?? []) : [],
+  );
 }
 
 /** Never the id of a deleted one: a camera that still runs that one would start the new one. */
@@ -732,10 +711,6 @@ export function createPipeline(pipelines: ReadonlyArray<CameraAiPipeline>): Came
   };
 }
 
-export function duplicatePipeline(source: CameraAiPipeline): CameraAiPipeline {
-  return { ...source, id: newId(), name: `${source.name} copy` };
-}
-
 /** Adds the node already wired to everything it fits, so it works before any wire is drawn. */
 export function addNode(pipeline: CameraAiPipeline, type: PipelineNodeType): CameraAiPipeline {
   if (pipeline.nodes.some((item) => item.type === type)) return pipeline;
@@ -747,33 +722,5 @@ export function addNode(pipeline: CameraAiPipeline, type: PipelineNodeType): Cam
     ...pipeline,
     nodes: [...pipeline.nodes, node(type)],
     wires: [...pipeline.wires, ...added],
-  };
-}
-
-export function removeNode(pipeline: CameraAiPipeline, type: PipelineNodeType): CameraAiPipeline {
-  return {
-    ...pipeline,
-    nodes: pipeline.nodes.filter((item) => item.type !== type),
-    wires: pipeline.wires.filter((wire) => wire.from !== type && wire.to !== type),
-  };
-}
-
-/** Connects or disconnects two nodes in whichever direction fits; null when they cannot connect. */
-export function toggleWire(
-  pipeline: CameraAiPipeline,
-  first: PipelineNodeType,
-  second: PipelineNodeType,
-): CameraAiPipeline | null {
-  if (first === second) return null;
-  const wire = wireStream(first, second)
-    ? { from: first, to: second }
-    : wireStream(second, first)
-      ? { from: second, to: first }
-      : null;
-  if (!wire) return null;
-  const others = pipeline.wires.filter((item) => item.from !== wire.from || item.to !== wire.to);
-  return {
-    ...pipeline,
-    wires: others.length < pipeline.wires.length ? others : [...others, wire],
   };
 }

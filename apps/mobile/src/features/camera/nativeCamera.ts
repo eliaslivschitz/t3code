@@ -166,9 +166,7 @@ export interface CameraAiObservation {
   readonly text: string;
   readonly streaming?: boolean;
   readonly latencyMs?: number;
-  readonly luma?: number;
   readonly faces?: number;
-  readonly lowLight?: boolean;
   readonly timestampMs: number;
 }
 
@@ -191,10 +189,8 @@ export interface CameraAiState {
   readonly maskFeather?: number;
   readonly blurRadius?: number;
   readonly invertMask?: boolean;
-  readonly autoNight?: boolean;
   readonly visionIntervalMs?: number;
   readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
-  readonly luma: number;
   readonly faces: number;
   readonly liveMode: CameraAiLiveMode;
   readonly liveState: string;
@@ -204,12 +200,6 @@ export interface CameraAiState {
   readonly keepMemory?: boolean;
   readonly sidecarEnabled: boolean;
   readonly latestText: string;
-}
-
-interface CameraAiStill {
-  readonly uri: string;
-  readonly width: number;
-  readonly height: number;
 }
 
 interface T3CameraModule {
@@ -284,22 +274,10 @@ interface T3CameraModule {
     maskModelId: string | null,
   ): Promise<CameraAiState>;
   setAiLiveMode(mode: CameraAiLiveMode): void;
-  setAiSpeakReplies(enabled: boolean): void;
   setAiLiveSettings(options: CameraAiLiveSettings): CameraAiState;
-  resetAiLiveConversation(): void;
   stopAiLiveListening(): void;
   setAiSidecarEnabled(enabled: boolean): void;
   askAiLive(prompt: string | null, audioSeconds: number): void;
-  /** Frames on the viewfinder what `captureAiStill` takes with this zoom; 0 for no frame. */
-  setAiZoomFrame(zoom: number): void;
-  /** The picture as it is now, effect included; a `zoom` above 1 takes only the middle of it. */
-  captureAiStill(zoom: number): Promise<CameraAiStill>;
-  /** Redraws a still four times larger, and tells how far it is through `onAiStillProgress`. */
-  upscaleAiStill(
-    uri: string,
-    processor: "npu" | "gpu" | "cpu",
-  ): Promise<CameraAiStill & { backend: "npu" | "gpu" | "cpu" | null; tookMs: number }>;
-  stopAiUpscale(): void;
   getTakeAiSidecar(takeId: string): Promise<string | null>;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
@@ -325,10 +303,6 @@ interface T3CameraModule {
   addListener(
     event: "onAiObservation",
     listener: (observation: CameraAiObservation) => void,
-  ): EventSubscription;
-  addListener(
-    event: "onAiStillProgress",
-    listener: (progress: { readonly done: number; readonly total: number }) => void,
   ): EventSubscription;
 }
 

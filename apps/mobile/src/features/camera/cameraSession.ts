@@ -1,6 +1,6 @@
-import type { CameraAiEngine } from "@t3tools/client-runtime/camera/pipelines";
+import type { CameraAiSettings, PipelinePlan } from "@t3tools/client-runtime/camera/pipelines";
 
-import type { nativeCamera } from "./nativeCamera";
+import type { CameraAiEffectOptions, nativeCamera } from "./nativeCamera";
 
 type Camera = NonNullable<typeof nativeCamera>;
 
@@ -38,6 +38,16 @@ export function onCameraHeld(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** How the picture's effect looks. Night in the dark is off: only a pipeline changes the picture. */
+export const effectOptions = (settings: CameraAiSettings): CameraAiEffectOptions => ({
+  nightDenoise: settings.nightDenoise,
+  maskFeather: settings.maskFeather,
+  blurRadius: settings.blurRadius,
+  invertMask: settings.invertMask,
+  visionIntervalMs: settings.visionIntervalMs,
+  autoNight: false,
+});
+
 /** Why this phone cannot run the code of an effect, or null when it can. May take seconds. */
 export const problemOfEffect = (camera: Camera, code: string): Promise<string | null> =>
   camera
@@ -47,7 +57,7 @@ export const problemOfEffect = (camera: Camera, code: string): Promise<string | 
 /** Makes exactly these vision models run. Answers what runs now, and which did not start. */
 export async function runVisionModels(
   camera: Camera,
-  { visionModels, maskModelId }: Pick<CameraAiEngine, "visionModels" | "maskModelId">,
+  { visionModels, maskModelId }: Pick<PipelinePlan, "visionModels" | "maskModelId">,
 ) {
   const state = await camera.setAiVisionModels(
     Object.fromEntries(visionModels.map(({ id, backend }) => [id, backend])),

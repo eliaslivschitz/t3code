@@ -5,7 +5,6 @@ import type { Json } from "@t3tools/client-runtime/studio/protocol";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
-import { cameraAiSettings } from "./cameraAiSettings";
 import { cameraLive } from "./cameraLive";
 import { onCameraModelsChanged } from "./cameraModels";
 import { cameraPipelines } from "./cameraPipelines";
@@ -43,7 +42,6 @@ const receiver: Store = {
 };
 const STORES = new Map<string, Store>([
   ["camera.pipelines", cameraPipelines],
-  ["camera.general", cameraAiSettings],
   ["camera.receiver", receiver],
   ...TOGGLES,
 ]);

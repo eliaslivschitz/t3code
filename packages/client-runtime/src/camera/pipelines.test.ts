@@ -6,26 +6,33 @@ import {
   addNode,
   BUILT_IN_PIPELINES,
   builtInPipeline,
+  CAMERA_AI_DEFAULTS,
   compilePipelines,
   createPipeline,
-  engineForChoice,
+  modelsOf,
   pipelinesFromOutside,
   pipelinesToSave,
-  removeNode,
   restorePipelines,
-  toggleWire,
-  type CameraAiSettings,
+  type CameraAiPipeline,
   type ComputeBackend,
   type PipelineNodeConfig,
+  type PipelineNodeType,
 } from "./pipelines.ts";
 
-const BASE = {
-  customPrompt: "mine",
-  blurRadius: 0.65,
-  outputMode: "bubble",
-  sidecarEnabled: true,
-} as CameraAiSettings;
-const compile = (...ids: ReadonlyArray<string>) => compilePipelines(BUILT_IN_PIPELINES, ids, BASE);
+const compile = (...ids: ReadonlyArray<string>) => compilePipelines(BUILT_IN_PIPELINES, ids);
+const removeNode = (pipeline: CameraAiPipeline, type: PipelineNodeType): CameraAiPipeline => ({
+  ...pipeline,
+  nodes: pipeline.nodes.filter((item) => item.type !== type),
+  wires: pipeline.wires.filter((wire) => wire.from !== type && wire.to !== type),
+});
+const removeWire = (pipeline: CameraAiPipeline, from: PipelineNodeType, to: PipelineNodeType) => ({
+  ...pipeline,
+  wires: pipeline.wires.filter((wire) => wire.from !== from || wire.to !== to),
+});
+const addWire = (pipeline: CameraAiPipeline, from: PipelineNodeType, to: PipelineNodeType) => ({
+  ...pipeline,
+  wires: [...pipeline.wires, { from, to }],
+});
 
 describe("compilePipelines", () => {
   it("runs every node of every preset on its own", () => {
@@ -53,7 +60,7 @@ describe("compilePipelines", () => {
     const plan = compile("builtin-portrait", "builtin-depth");
     expect(plan).toMatchObject({ effect: "subjectBlur", maskModelId: "selfie" });
     expect(plan.visionModels).toHaveLength(1);
-    expect(plan.settings.blurRadius).toBe(BASE.blurRadius);
+    expect(plan.settings.blurRadius).toBe(CAMERA_AI_DEFAULTS.blurRadius);
     expect(plan.skipped).toEqual([
       {
         pipelineId: "builtin-depth",
@@ -79,7 +86,7 @@ describe("compilePipelines", () => {
       on("builtin-creator", "cpu", { visionIntervalMs: 60, blurRadius: 0.1 }),
       "shader_effect",
     );
-    const plan = compilePipelines([depth, faces], [depth.id, faces.id], BASE);
+    const plan = compilePipelines([depth, faces], [depth.id, faces.id]);
     expect(plan).toMatchObject({
       effect: "depthBokeh",
       visionModels: [
@@ -91,7 +98,7 @@ describe("compilePipelines", () => {
       settings: { visionIntervalMs: 60, blurRadius: 0.75 },
     });
 
-    const twice = compilePipelines([faces, { ...faces, id: "again" }], [faces.id, "again"], BASE);
+    const twice = compilePipelines([faces, { ...faces, id: "again" }], [faces.id, "again"]);
     expect(twice).toMatchObject({
       visionModels: [{ id: "face" }],
       skipped: [{ pipelineId: "again", reason: "busy", holderId: faces.id }],
@@ -107,8 +114,8 @@ describe("compilePipelines", () => {
       ),
     };
     const missing = (modelId: string) => (modelId === "fastvlm_gpu" ? "no-model" : null);
-    expect(compilePipelines([scout], [scout.id], BASE, missing).skipped).toEqual([]);
-    expect(compilePipelines([onGpu], [onGpu.id], BASE, missing)).toMatchObject({
+    expect(compilePipelines([scout], [scout.id], missing).skipped).toEqual([]);
+    expect(compilePipelines([onGpu], [onGpu.id], missing)).toMatchObject({
       liveMode: "off",
       skipped: [{ type: "fastvlm", reason: "no-model", modelId: "fastvlm_gpu" }],
     });
@@ -116,23 +123,23 @@ describe("compilePipelines", () => {
 
   it("follows the wires", () => {
     const scout = builtInPipeline("builtin-scout")!;
-    const run = (pipeline: typeof scout) => compilePipelines([pipeline], [pipeline.id], BASE);
+    const run = (pipeline: typeof scout) => compilePipelines([pipeline], [pipeline.id]);
 
-    const silent = run(toggleWire(scout, "fastvlm", "bubble_out")!);
+    const silent = run(removeWire(scout, "fastvlm", "bubble_out"));
     expect(silent).toMatchObject({ liveMode: "fastvlm", bubbleSources: [] });
 
-    const blind = run(toggleWire(scout, "camera_video", "fastvlm")!);
+    const blind = run(removeWire(scout, "camera_video", "fastvlm"));
     expect(blind).toMatchObject({ liveMode: "off", skipped: [{ reason: "no-camera" }] });
 
     const deadEnd = run(removeNode(removeNode(scout, "bubble_out"), "sidecar_out"));
     expect(deadEnd).toMatchObject({ liveMode: "off", skipped: [{ reason: "no-output" }] });
 
     const creator = builtInPipeline("builtin-creator")!;
-    const unfiltered = run(toggleWire(creator, "shader_effect", "preview_out")!);
+    const unfiltered = run(removeWire(creator, "shader_effect", "preview_out"));
     expect(unfiltered).toMatchObject({ effect: "none", visionModels: [{ id: "face" }] });
 
     const facesOnPicture = run(
-      toggleWire(removeNode(creator, "sidecar_out"), "vision_model", "preview_out")!,
+      addWire(removeNode(creator, "sidecar_out"), "vision_model", "preview_out"),
     );
     expect(facesOnPicture).toMatchObject({
       visionModels: [],
@@ -153,7 +160,7 @@ describe("compilePipelines", () => {
       ),
     });
     const run = (pipeline: typeof filter, broken?: string) =>
-      compilePipelines([pipeline], [pipeline.id], BASE, undefined, broken);
+      compilePipelines([pipeline], [pipeline.id], undefined, broken);
 
     // Nobody asked for the mask yet, so the portrait keeps its own effect waiting for the picture.
     expect(run(own({ effectCode: written }))).toMatchObject({
@@ -163,7 +170,7 @@ describe("compilePipelines", () => {
       skipped: [{ type: "vision_model", reason: "picture-taken" }],
     });
 
-    const masked = toggleWire(own({ effectCode: written }), "vision_model", "shader_effect")!;
+    const masked = addWire(own({ effectCode: written }), "vision_model", "shader_effect");
     expect(run(masked)).toMatchObject({
       effect: "own",
       visionModels: [{ id: "selfie" }],
@@ -185,7 +192,7 @@ describe("compilePipelines", () => {
   });
 
   it("runs only the models that are ready, and FastVLM not for a Gemma that is missing", () => {
-    const plan = compilePipelines(BUILT_IN_PIPELINES, ["builtin-director"], BASE, (modelId) =>
+    const plan = compilePipelines(BUILT_IN_PIPELINES, ["builtin-director"], (modelId) =>
       modelId === "gemma4" ? "no-model" : null,
     );
     expect(plan).toMatchObject({
@@ -197,6 +204,11 @@ describe("compilePipelines", () => {
     });
   });
 
+  it("names every model of a pipeline, also the one that waits for another", () => {
+    expect(modelsOf(builtInPipeline("builtin-director")!)).toEqual(["fastvlm", "gemma4"]);
+    expect(modelsOf(builtInPipeline("builtin-night")!)).toEqual([]);
+  });
+
   it("asks Gemma only what is set on Gemma", () => {
     const scout = builtInPipeline("builtin-scout")!;
     const reader = {
@@ -205,45 +217,20 @@ describe("compilePipelines", () => {
         node.type === "fastvlm" ? { ...node, config: { prompt: "Read the signs." } } : node,
       ),
     };
-    const alone = compilePipelines([reader], [reader.id], BASE);
+    const alone = compilePipelines([reader], [reader.id]);
     expect(alone.settings).toMatchObject({ customPrompt: "Read the signs.", outputMode: "both" });
 
     const quiet = addNode(addNode(createPipeline([]), "gemma4"), "bubble_out");
-    const beside = compilePipelines([reader, quiet], [reader.id, quiet.id], BASE);
+    const beside = compilePipelines([reader, quiet], [reader.id, quiet.id]);
     expect(beside.liveMode).toBe("combo");
-    expect(beside.settings).toMatchObject({ customPrompt: "mine", outputMode: "bubble" });
-  });
-
-  it("gives the AI Lab settings back once nothing runs", () => {
-    expect(compile("builtin-director").settings.customPrompt).not.toBe("mine");
-    expect(compile().settings).toEqual(BASE);
-  });
-});
-
-describe("engineForChoice", () => {
-  it("counts faces beside a cutout, and holds back only what is not downloaded", () => {
-    const settings = { ...BASE, visionBackend: "gpu", depthModelId: "depth_v2" } as const;
-    const choice = { effect: "depthBokeh", countFaces: true, liveMode: "off" } as const;
-    expect(engineForChoice(choice, settings, () => false)).toMatchObject({
-      effect: "depthBokeh",
-      visionModels: [
-        { id: "depth_v2", backend: "gpu" },
-        { id: "face", backend: "gpu" },
-      ],
-      maskModelId: "depth_v2",
-    });
-    expect(engineForChoice(choice, settings, (id) => id === "depth_v2")).toMatchObject({
-      effect: "none",
-      visionModels: [{ id: "face", backend: "gpu" }],
-      maskModelId: null,
-    });
+    expect(beside.settings).toMatchObject({ customPrompt: "", outputMode: "bubble" });
   });
 });
 
 describe("editing", () => {
   it("adds a node that works at once", () => {
     const pipeline = addNode(addNode(createPipeline([]), "fastvlm"), "bubble_out");
-    expect(compilePipelines([pipeline], [pipeline.id], BASE)).toMatchObject({
+    expect(compilePipelines([pipeline], [pipeline.id])).toMatchObject({
       liveMode: "fastvlm",
       bubbleSources: ["fastvlm"],
       skipped: [],
