@@ -3,6 +3,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import {
   type CameraTakeRecord,
   CameraTakeEditError,
+  type ChatImageAttachment,
   cameraThreadId,
   CommandId,
   DEFAULT_CAMERA_TAKES_SETTINGS,
@@ -1137,7 +1138,18 @@ it.live("uploads the post of a video only after a person approved exactly that t
         yield* (yield* CameraThreads.make).resume;
         const posts = yield* CameraPosts.CameraPosts;
         const refusal = posts.upload(threadId).pipe(Effect.flip);
-        const answer = (text: string, createdBy: "user" | "agent") =>
+        const drawing: ChatImageAttachment = {
+          type: "image",
+          id: "drawing",
+          name: "drawing.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+        };
+        const answer = (
+          text: string,
+          createdBy: "user" | "agent",
+          attachments?: ReadonlyArray<ChatImageAttachment>,
+        ) =>
           Effect.gen(function* () {
             const { runtimeRequests } = yield* threads.getThreadProjection(threadId);
             const open = runtimeRequests.filter((request) => request.status === "pending");
@@ -1148,10 +1160,26 @@ it.live("uploads the post of a video only after a person approved exactly that t
               threadId,
               requestId: open[0]!.id,
               answers: { publish: text },
+              ...(attachments && { attachmentsByQuestionId: { publish: attachments } }),
               createdBy,
               creationSource: createdBy === "user" ? "mobile" : "mcp",
             });
           });
+
+        /** The turn that asked ends, and the answer that waited behind it reaches the agent. */
+        const deliver = Effect.gen(function* () {
+          const { runs } = yield* threads.getThreadProjection(threadId);
+          const active = ThreadManagement.latestActiveRun({ runs })!;
+          yield* threads.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(`end:${active.id}`),
+            threadId,
+            runId: active.id,
+          });
+          const { id: runId } = runs.at(-1)!;
+          const commandId = CommandId.make(`start:${runId}`);
+          yield* threads.dispatch({ type: "queued-run.start", commandId, threadId, runId });
+        });
 
         assert.include((yield* refusal).message, "draft first");
         yield* posts.draft(threadId, { text: "First text" });
@@ -1161,11 +1189,16 @@ it.live("uploads the post of a video only after a person approved exactly that t
         yield* posts.draft(threadId, { text: "Second text" });
         yield* answer("כן, אבל בלי האשטגים", "user");
         assert.include((yield* refusal).message, "בלי האשטגים");
+        yield* posts.draft(threadId, { text: "Text with a drawing" });
+        yield* answer("לפרסם", "user", [drawing]);
+        assert.include((yield* refusal).message, "with its files");
         yield* posts.draft(threadId, { text: "Third text" });
         yield* posts.draft(threadId, { text: "Fourth text" });
         assert.deepEqual(yield* posts.status(threadId), { status: "asked" });
         yield* answer("כן, תפרסם", "user");
         assert.deepEqual(yield* posts.status(threadId), { status: "approved" });
+        assert.include((yield* refusal).message, "still in the queue");
+        yield* deliver;
 
         const saved = `${video}.t3post.json`;
         const approved = yield* fs.readFileString(saved);
@@ -1179,10 +1212,22 @@ it.live("uploads the post of a video only after a person approved exactly that t
 
         yield* posts.draft(threadId, { text: "Another text" });
         yield* answer("לפרסם", "user");
+        yield* deliver;
         yield* fs.writeFileString(video, "another video");
         assert.include((yield* refusal).message, "changed after");
+        yield* posts.draft(threadId, { text: "An approval that is taken back" });
+        yield* answer("לפרסם", "user");
+        const { runs } = yield* threads.getThreadProjection(threadId);
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("take-back"),
+          threadId,
+          runId: runs.at(-1)!.id,
+        });
+        assert.include((yield* refusal).message, "took the answer back");
         yield* posts.draft(threadId, { text: "Fifth text" });
         yield* answer("לפרסם", "user");
+        yield* deliver;
         assert.deepInclude(yield* posts.upload(threadId), {
           file: video,
           text: "Fifth text",

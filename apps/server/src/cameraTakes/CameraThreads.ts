@@ -281,7 +281,7 @@ export const make = Effect.gen(function* () {
             .pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Could not read the post of a video", cause).pipe(
-                  Effect.as(null),
+                  Effect.as({ status: "failed" as const, error: cause.message }),
                 ),
               ),
             );

@@ -20,6 +20,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { cancelledBeforeStart } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CameraTakes from "./CameraTakes.ts";
@@ -201,23 +202,31 @@ const make = Effect.gen(function* () {
   /** What the owner said about the post that is saved now. */
   const answerTo = Effect.fnUntraced(function* (threadId: ThreadId, post: SavedPost) {
     const messageId = MessageId.make(`async-answer:${post.requestId}`);
-    const records = yield* threads.getThreadRecords(threadId, ["runtimeRequests", "messages"], {
-      messageIds: [messageId],
-    });
+    const records = yield* threads.getThreadRecords(
+      threadId,
+      ["runtimeRequests", "messages", "runs"],
+      { messageIds: [messageId], runForMessageId: messageId },
+    );
     const request = records.runtimeRequests.find((candidate) => candidate.id === post.requestId);
     // The draft is saved a moment before its question is there.
-    if (!request) return { type: "unasked", text: undefined } as const;
-    if (request.status === "pending") return { type: "pending", text: undefined } as const;
-    const text = writtenAnswer(request.answers);
-    if (!text) return { type: "none", text } as const;
-    // A person answers from a client. What another agent answers arrives as sent by the server.
+    if (!request) return { type: "unasked" } as const;
+    if (request.status === "pending") return { type: "pending" } as const;
     const message = records.messages.find((candidate) => candidate.id === messageId);
-    if (message === undefined || message.creationSource === "server")
-      return { type: "stranger", text } as const;
+    const run = records.runs.find((candidate) => candidate.id === message?.runId);
+    // The owner can still take back an answer that waits in the queue.
+    if (!message || (run && cancelledBeforeStart(run))) return { type: "none" } as const;
+    // A person answers from a client. What another agent answers arrives as sent by the server.
+    if (message.creationSource === "server") return { type: "stranger" } as const;
     // The answer carries the question that was on the screen, so the saved post has to match it.
-    if (!message.text.startsWith(questionOf(post).question))
-      return { type: "unasked", text } as const;
-    return { type: verdictOf(text, post.share), text } as const;
+    const { question } = questionOf(post);
+    if (!message.text.startsWith(question)) return { type: "unasked" } as const;
+    const text = message.text.slice(question.length).trim();
+    const untouched = text === writtenAnswer(request.answers) && message.attachments.length === 0;
+    return {
+      type: untouched ? verdictOf(text, post.share) : "changes",
+      text,
+      queued: run?.status === "queued",
+    } as const;
   });
 
   const draft: CameraPosts["Service"]["draft"] = Effect.fn("CameraPosts.draft")(
@@ -272,20 +281,27 @@ const make = Effect.gen(function* () {
           : { uploadStartedAt: before.uploadStartedAt }),
         ...(earlier === undefined ? {} : { earlier }),
       };
-      yield* writePost(take, post);
       yield* Effect.forEach(
         records.runtimeRequests.filter(
           ({ id, status }) => status === "pending" && id.startsWith(REQUEST_PREFIX),
         ),
         ({ id }) =>
-          threads.dispatch({
-            type: "thread.user-input.dismiss",
-            commandId: CommandId.make(`${id}:replaced`),
-            threadId,
-            requestId: id,
-          }),
+          threads
+            .dispatch({
+              type: "thread.user-input.dismiss",
+              commandId: CommandId.make(`${id}:replaced`),
+              threadId,
+              requestId: id,
+            })
+            .pipe(
+              // The owner can answer it at this moment. That answer is about the older text.
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not close the older question of a post", cause),
+              ),
+            ),
         { discard: true },
       );
+      yield* writePost(take, post);
       yield* threads.dispatch({
         type: "user_input_request.record",
         commandId: CommandId.make(`${requestId}:ask`),
@@ -310,16 +326,24 @@ const make = Effect.gen(function* () {
         return yield* refuse(
           `This post is published already${post.url ? `: ${post.url}` : ""}. Another one needs a new draft and a new approval.`,
         );
+      if (post.status === "ready")
+        return yield* refuse(
+          "This post waits in the app for the owner to share it. Call done once they shared it, or failed if it is not there any more.",
+        );
       const answer = yield* answerTo(threadId, post);
+      if (answer.type === "approved" && answer.queued)
+        return yield* refuse(
+          "The answer of the owner is still in the queue. End your turn: it arrives as a message.",
+        );
       if (answer.type !== "approved")
         return yield* refuse(
           {
             unasked: "The owner was not asked about this text. Call draft again.",
             pending:
               "The owner has not answered yet. End your turn: the answer arrives as a message.",
-            none: "The owner closed the question without an answer. Do not upload. Draft again only if they ask.",
+            none: "The owner closed the question or took the answer back. Do not upload. Draft again only if they ask.",
             declined: "The owner decided not to publish it. Do not upload.",
-            changes: `The owner did not approve this text. They answered: ${answer.text ?? ""}`,
+            changes: `The owner did not approve this post as it is. Read their whole message, with its files, and draft again. They answered: ${answer.text ?? ""}`,
             stranger:
               "Only the owner can approve a post, and somebody else answered. Draft it again.",
           }[answer.type],
@@ -353,7 +377,7 @@ const make = Effect.gen(function* () {
       const status: SavedPost["status"] =
         outcome.error !== undefined
           ? "failed"
-          : post.share || outcome.url !== undefined
+          : post.share || post.status === "ready" || outcome.url !== undefined
             ? "published"
             : "ready";
       yield* writePost(take, {
