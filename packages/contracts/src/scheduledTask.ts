@@ -45,7 +45,14 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
       description: "Default: every day.",
     }),
   ),
+  graceMinutes: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 720 })),
+  ).annotate({
+    description: "How late a missed run may still start. Default 10. Omitted: keep stored.",
+  }),
 });
+
+export const DEFAULT_FIXED_TIME_GRACE_MINUTES = 10;
 
 const ISO_WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -127,9 +134,23 @@ const ScheduledTaskWebhookDedupe = Schema.Struct({
   coalesceWindowSeconds: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })),
   ),
+  replayDays: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 }))),
 }).annotate({
-  description: "Key templates such as {{body.id}}. Window in seconds, default 120.",
+  description:
+    "Key templates such as {{body.id}}. Window in seconds, default 120. replayDays: how long a replay key is remembered, default 7.",
 });
+
+/** The relay in front of the task takes no more either. */
+export const MAX_WEBHOOK_RUNS_PER_MINUTE = 60;
+export const DEFAULT_WEBHOOK_MAX_WAITING = 20;
+const WebhookLimits = {
+  maxPerMinute: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_RUNS_PER_MINUTE })),
+  ).annotate({ description: "Runs a minute. Default 60. Omitted: keep stored." }),
+  maxWaiting: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
+  ).annotate({ description: "Requests that wait for a run. Default 20. Omitted: keep stored." }),
+};
 
 export const MAX_WEBHOOK_FILTERS = 16;
 
@@ -190,6 +211,7 @@ const ScheduledTaskWebhookSchedule = Schema.Struct({
   maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskWebhookFilters),
+  ...WebhookLimits,
 }).annotate({
   description: "Run on each webhook request.",
 });
@@ -214,6 +236,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
   maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
   filters: Schema.optional(ScheduledTaskUpsertWebhookFilters),
+  ...WebhookLimits,
 }).annotate({
   description:
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
@@ -248,6 +271,28 @@ export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
 export const ScheduledTaskSendMode = Schema.Literals(["queue", "auto"]);
 export type ScheduledTaskSendMode = typeof ScheduledTaskSendMode.Type;
+
+/** What follows a run that ended. A person's own message in the chat cancels what is done to the chat. */
+export const ScheduledTaskAfterRun = Schema.Struct({
+  succeeded: Schema.Literals(["nothing", "settle", "snooze"]).annotate({
+    description: "What happens to the run's thread.",
+  }),
+  snoozeHours: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 720 })).annotate({
+    description: "For `snooze`.",
+  }),
+  failed: Schema.Literals(["nothing", "pause"]).annotate({
+    description: "`pause` turns the task off.",
+  }),
+});
+export type ScheduledTaskAfterRun = typeof ScheduledTaskAfterRun.Type;
+export const DEFAULT_SCHEDULED_TASK_AFTER_RUN: ScheduledTaskAfterRun = {
+  succeeded: "nothing",
+  snoozeHours: 12,
+  failed: "nothing",
+};
+
+export const DEFAULT_GATE_TIMEOUT_SECONDS = 60;
+const GateTimeoutSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 }));
 
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   path: TrimmedNonEmptyString,
@@ -311,6 +356,10 @@ export const ScheduledTask = Schema.Struct({
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
+  /** Absent is `DEFAULT_GATE_TIMEOUT_SECONDS`. */
+  gateTimeoutSeconds: Schema.optional(GateTimeoutSeconds),
+  /** Absent is nothing. */
+  afterRun: Schema.optional(ScheduledTaskAfterRun),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -364,6 +413,10 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Omitted: keep the stored one. */
+  gateTimeoutSeconds: Schema.optional(GateTimeoutSeconds),
+  /** Omitted: keep the stored one. */
+  afterRun: Schema.optional(ScheduledTaskAfterRun),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   /** Kept from the save that creates the task; later saves do not change it. */

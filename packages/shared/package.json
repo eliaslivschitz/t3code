@@ -757,6 +757,10 @@
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"
     },
+    "./studioCanvases": {
+      "types": "./src/studioCanvases.ts",
+      "import": "./src/studioCanvases.ts"
+    },
     "./atomicWrite": {
       "types": "./src/atomicWrite.ts",
       "import": "./src/atomicWrite.ts"
@@ -849,9 +853,17 @@
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
     },
+    "./userSettings": {
+      "types": "./src/userSettings.ts",
+      "import": "./src/userSettings.ts"
+    },
     "./magicComposer": {
       "types": "./src/magicComposer.ts",
       "import": "./src/magicComposer.ts"
+    },
+    "./magicComposerFlow": {
+      "types": "./src/magicComposerFlow.ts",
+      "import": "./src/magicComposerFlow.ts"
     },
     "./hostRequest": {
       "types": "./src/hostRequest.ts",

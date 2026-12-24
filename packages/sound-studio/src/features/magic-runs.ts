@@ -1,4 +1,5 @@
 import { nestPaths } from "@t3tools/client-runtime/studio/changes";
+import { magicComposerRules } from "@t3tools/client-runtime/studio/magic-flow";
 import type { StudioOps, StudioTopics } from "@t3tools/client-runtime/studio/protocol";
 import { button, complain, fill, h, toast } from "../dom.ts";
 import { select } from "../fields.ts";
@@ -7,11 +8,21 @@ import type { PipeDesk, Run } from "../pipe.ts";
 import { threadField } from "../pickers.ts";
 import type { See } from "../see.ts";
 import { Refusal } from "../server.ts";
-import { DESTINATIONS, PREFIX, stagesOf, type Destination, type Stage } from "./magic-stages.ts";
+import { briefly, whatItDid } from "./magic-questions.ts";
+import {
+  DESTINATIONS,
+  ENDS,
+  isStage,
+  PREFIX,
+  type Destination,
+  type Stage,
+} from "./magic-stages.ts";
+import { wayOn } from "./magic-steps.ts";
 
 type Live = StudioTopics["magic.runs"]["data"];
 type Result = StudioOps["magic.try"]["output"];
-type Entry = StudioOps["magic.history"]["output"][number];
+/** A decision of the past, and the computer that made it. */
+type Entry = StudioOps["magic.history"]["output"][number] & { readonly env: string };
 type Trace = Live["stages"][number]["decisions"][number];
 type Choice = NonNullable<Trace["choices"]>[number];
 
@@ -28,6 +39,14 @@ const REASONS: Readonly<Record<string, string>> = {
   rule_violation: "נבחר יעד שאסרת",
   disabled: "כבוי",
   short_text: "נשלחת כרגיל, בלי בדיקה",
+  dead_end: "הדרך נקטעת באמצע",
+};
+/** These end a run before its first step. */
+const EARLY: ReadonlySet<string | undefined> = new Set(["disabled", "no_project", "short_text"]);
+/** How a way can end by itself, without a decision and without a failure. */
+const ENDED: Readonly<Record<string, string>> = {
+  straight: "נשלחת כרגיל",
+  kept: "נשארת בתיבה",
 };
 const percent = (v: number) => `${Math.round(v * 100)}%`,
   seconds = (ms: number) => `${(ms / 1000).toFixed(1)} שנ'`;
@@ -65,6 +84,7 @@ const nameOf = (c: Choice, option = c.selected) => c.optionNames?.[c.options.ind
     if (to) return WHERE[to](name);
     return name || ({ Local: "בתיקייה של הפרויקט", Worktree: "בעותק נפרד" }[option] ?? option);
   };
+/** An older computer splits inside the engine, with a question for every gap between two words. */
 const splits = (t: Trace) =>
   (t.choices ?? []).filter((c) => about(c, "Boundary") && c.selected !== "same");
 
@@ -93,12 +113,78 @@ function chosenIn(stages: Live["stages"]): readonly Landing[] {
       return to ? [{ to, name: nameOf(c), model: model ? nameOf(model) : "", waits: false }] : [];
     });
 }
-/** What each stage did, from the choices that a finished run left. */
-function stagesFrom(
-  pipeline: readonly Stage[],
-  decisions: readonly Trace[],
-  reason = "",
-): Live["stages"] {
+/** A step that decides, by its card. */
+interface Decider extends Omit<Live["stages"][number], "step"> {
+  readonly id: string;
+}
+interface Seen {
+  readonly targetKind: Live["targetKind"];
+  readonly deciders: readonly Decider[];
+  /** The cards that it went through, in order. An older server does not tell them. */
+  readonly way?: readonly string[] | undefined;
+  readonly questions?: Live["questions"];
+  readonly gathered?: Live["gathered"];
+  readonly result?: Live["result"];
+  readonly landings: readonly Landing[];
+}
+
+/**
+ * Finds the card of a step. The settings pages keep no names of cards, so a way that they can hold
+ * has the names that the server gives it.
+ */
+function cardsOn(desk: PipeDesk) {
+  const names = magicComposerRules(wayOn(desk.board.graph, desk.base ?? {}))?.names ?? [],
+    cards = new Map([...names].map(([id, name]) => [name, id]));
+  return (step: string) => cards.get(step) ?? step;
+}
+const wayOf = (path: readonly string[] | undefined, card: (step: string) => string) =>
+  path && { way: path.map(card) };
+const seenLive = (desk: PipeDesk, run: Live): Seen => {
+  const card = cardsOn(desk);
+  return {
+    ...run,
+    ...wayOf(run.path, card),
+    deciders: run.stages.map((s, i) => ({ ...s, id: card(s.step ?? `stage-${i}`) })),
+    landings: chosenIn(run.stages),
+  };
+};
+/** What each step that decides did, from what a finished run left. */
+function decidersFrom(
+  desk: PipeDesk,
+  {
+    path,
+    pipeline = [],
+    decisions = [],
+    reason = "",
+  }: Pick<Entry, "path" | "pipeline" | "decisions" | "reason">,
+): readonly Decider[] {
+  const card = cardsOn(desk),
+    { graph, node } = desk.board,
+    did = (kind: Stage, id: string, mine: readonly Trace[], state: Decider["state"]): Decider => ({
+      id,
+      kind,
+      state,
+      ...(mine.length ? { latencyMs: mine.reduce((a, t) => a + t.latencyMs, 0) } : {}),
+      decisions: mine,
+    });
+  if (path) {
+    const way = path.map(card),
+      met = way.filter((id) => isStage(node(id) ?? { type: "" }));
+    return met.map((id) => {
+      const mine = decisions.filter((t) => t.step !== undefined && card(t.step) === id),
+        after = way[way.indexOf(id) + 1],
+        outs = graph.wires.filter((w) => w.from === id && w.to === after).map((w) => w.out),
+        gaveUp = outs.length ? !outs.includes("out") : reason in FAILURES && id === met.at(-1);
+      return did(
+        node(id)!.type as Stage,
+        id,
+        mine,
+        gaveUp || (outs.includes("failed") && !mine.length) ? "failed" : "done",
+      );
+    });
+  }
+  if (EARLY.has(reason))
+    return pipeline.map((kind, i) => did(kind, card(`stage-${i}`), [], "notReached"));
   const last = decisions.reduce((a, t) => Math.max(a, t.stageIndex ?? -1), -1),
     ended = decisions.filter((t) => t.stageIndex === last),
     // An engine that only split the message stopped before it chose where to.
@@ -109,25 +195,16 @@ function stagesFrom(
           ? last
           : Math.min(last + 1, pipeline.length - 1),
     failed = reason in FAILURES ? broke : pipeline.length;
-  return pipeline.map((kind, i) => {
-    const mine = decisions.filter((t) => t.stageIndex === i);
-    return {
+  return pipeline.map((kind, i) =>
+    did(
       kind,
-      state: i < failed ? "done" : i === failed ? "failed" : "notReached",
-      ...(mine.length ? { latencyMs: mine.reduce((a, t) => a + t.latencyMs, 0) } : {}),
-      decisions: mine,
-    };
-  });
+      card(`stage-${i}`),
+      decisions.filter((t) => t.stageIndex === i),
+      i < failed ? "done" : i === failed ? "failed" : "notReached",
+    ),
+  );
 }
 
-interface Seen {
-  readonly targetKind: Live["targetKind"];
-  readonly pipeline: readonly Stage[] | undefined;
-  readonly stages: Live["stages"];
-  readonly gathered?: Live["gathered"];
-  readonly result?: Live["result"];
-  readonly landings: readonly Landing[];
-}
 /** What happened, or would happen, in a few words. `breaks`: without a decision, a real one fails. */
 function verdict(
   { result, landings }: Pick<Seen, "result" | "landings">,
@@ -140,6 +217,7 @@ function verdict(
     to = [...new Set(landings.map((l) => WHERE[l.to](l.name)))],
     where = to.length > 2 ? `${landings.length} מקומות` : to.join(" ו");
   if (outcome === undefined) return "נעצר לפני שהייתה תשובה";
+  if (reason in ENDED) return ENDED[reason]!;
   if (reason in REASONS) {
     const then = held
       ? "ההודעה נשארת בתיבה"
@@ -159,7 +237,7 @@ function verdict(
 }
 
 /** Everything one stage was asked and what it chose. */
-function explain(stage: Live["stages"][number]) {
+function explain(stage: Decider) {
   const options = (c: Choice) => {
     const rest = c.options.filter((o) => o !== c.selected).map((o) => said(c, o));
     return rest.length
@@ -200,100 +278,151 @@ function explain(stage: Live["stages"][number]) {
 
 /** Lights the way that a message took on the canvas. */
 function paint(desk: PipeDesk, seen: Seen, title: string): Run {
-  const path = new Set<string>(["skip", "context", "guide", "projects", "models"]),
-    says = new Map<string, Run["says"] extends ReadonlyMap<string, infer S> ? S : never>(),
-    { result, gathered, landings, stages } = seen,
-    { graph } = desk.board,
-    cards = stagesOf(graph).steps,
-    fits =
-      seen.pipeline !== undefined &&
-      seen.pipeline.length === cards.length &&
-      seen.pipeline.every((kind, i) => kind === cards[i]!.type),
-    failed = stages.find((s) => s.state === "failed");
-  path.add(seen.targetKind === "new" ? "from-draft" : "from-thread");
-  if (gathered) {
-    says.set("context", [`${gathered.threadCount} שיחות, ${gathered.modelCount} מודלים`, ""]);
-    if (gathered.memory === "used") path.add("memory");
-    says.set("memory", [
-      { used: "נמצא מידע", empty: "אין מידע שקשור", late: "לא הספיק לענות", off: "כבוי" }[
-        gathered.memory
-      ],
-      gathered.memory === "late" ? "slow" : "",
-    ]);
+  const says = new Map<string, Run["says"] extends ReadonlyMap<string, infer S> ? S : never>(),
+    { result, gathered, landings, way, questions = [] } = seen,
+    { board } = desk,
+    { wires, nodes } = board.graph,
+    card = cardsOn(desk),
+    typeOf = (id: string) => board.node(id)?.type,
+    // The canvas can have changed since, and then a name stands for something else.
+    deciders = seen.deciders.filter((d) => typeOf(d.id) === d.kind),
+    failed = deciders.some((d) => d.state === "failed"),
+    over = result && !failed,
+    path = new Set([
+      seen.targetKind === "new" ? "from-draft" : "from-thread",
+      ...(way ??
+        (EARLY.has(result?.reason)
+          ? []
+          : [
+              ...[
+                "context",
+                ...questions.map((q) => q.id),
+                ...(over ? ["linked", "gate"] : []),
+              ].map(card),
+              ...deciders
+                .filter((d) => d.state !== "waiting" && d.state !== "notReached")
+                .map((d) => d.id),
+              ...(over && result.disposition !== "hold" && landings.length ? ["send"] : []),
+            ])),
+    ]),
+    sent = path.has("send") && result?.disposition !== "hold",
+    asks = result?.disposition === "review";
+  for (const { id, type } of nodes) {
+    if (!["memory", "guide", "projects", "models"].includes(type)) continue;
+    const { memory } = gathered ?? {};
+    if (
+      wires.some((w) => w.from === id && path.has(w.to)) &&
+      (type !== "memory" || memory === "used")
+    )
+      path.add(id);
+    if (type === "memory" && memory)
+      says.set(id, [
+        { used: "נמצא מידע", empty: "אין מידע שקשור", late: "לא הספיק לענות", off: "כבוי" }[memory],
+        memory === "late" ? "slow" : "",
+      ]);
   }
-  if (fits)
-    stages.forEach((s, i) => {
-      const { id } = cards[i]!,
-        cuts = s.decisions.flatMap(splits).length,
-        to = s.decisions
-          .flatMap((t) => t.choices ?? [])
-          .filter((c) => about(c, "Destination"))
-          .map((c) => said(c)),
-        did = [
-          to.length > 1 ? `${to.length} משימות` : to[0],
-          to.length ? "" : cuts ? `חילק ל־${cuts + 1} משימות` : "אין בין מה לבחור",
-          s.latencyMs === undefined ? "" : seconds(s.latencyMs),
-        ];
-      if (s.state !== "waiting" && s.state !== "notReached") path.add(id);
-      if (s.state === "running") says.set(id, ["עובד", ""]);
-      else if (s.state === "failed")
-        says.set(id, [REASONS[result?.reason ?? ""] ?? "לא החליט", "failed"]);
-      else if (s.state === "notReached") says.set(id, ["לא הגיע לכאן", "off"]);
-      else if (s.state === "done") says.set(id, [did.filter(Boolean).join(" · "), ""]);
-    });
+  const last = (type: string) => (way ?? [...path]).findLast((id) => typeOf(id) === type),
+    after = (id: string) => {
+      const next = way?.[way.indexOf(id) + 1];
+      return next === undefined
+        ? undefined
+        : wires.find((w) => w.from === id && w.to === next)?.out;
+    },
+    context = last("context"),
+    linked = last("linked"),
+    gate = last("gate");
+  if (gathered && context !== undefined)
+    says.set(context, [`${gathered.threadCount} שיחות, ${gathered.modelCount} מודלים`, ""]);
+  for (const asked of questions) says.set(asked.id, briefly(asked));
+  for (const { id, state, latencyMs, decisions } of deciders) {
+    const cuts = decisions.flatMap(splits).length,
+      to = decisions
+        .flatMap((t) => t.choices ?? [])
+        .filter((c) => about(c, "Destination"))
+        .map((c) => said(c)),
+      did = [
+        to.length > 1 ? `${to.length} משימות` : to[0],
+        to.length ? "" : cuts ? `חילק ל־${cuts + 1} משימות` : "אין בין מה לבחור",
+        latencyMs === undefined ? "" : seconds(latencyMs),
+      ];
+    if (state === "running") says.set(id, ["עובד", ""]);
+    else if (state === "failed")
+      says.set(id, [FAILURES[result?.reason ?? ""] ?? "לא החליט", "failed"]);
+    else if (state === "notReached") says.set(id, ["לא הגיע לכאן", "off"]);
+    else if (state === "done") says.set(id, [did.filter(Boolean).join(" · "), ""]);
+  }
+  for (const id of path) {
+    const out = after(id);
+    if (typeOf(id) === "check" && out) says.set(id, [out === "yes" ? "כן" : "לא", ""]);
+    if (typeOf(id) === "gate" && out === "unsure") says.set(id, ["לא מספיק בטוח", "slow"]);
+  }
   if (result) {
-    const { confidence, disposition } = result;
-    if (failed) {
-      path.add("stuck");
-      says.set("stuck", [REASONS[result.reason ?? ""] ?? "לא הייתה החלטה", "slow"]);
-    } else {
-      for (const id of ["stuck", "linked", "gate"]) path.add(id);
-      const waits = landings.filter((l) => l.waits).length;
-      if (waits) says.set("linked", [waits === 1 ? "משימה אחת מחכה" : `${waits} משימות מחכות`, ""]);
-      if (confidence !== undefined)
-        says.set("gate", [
-          `${percent(confidence)}, ${disposition === "send" || disposition === undefined ? "מספיק" : "לא מספיק כדי לשלוח לבד"}`,
-          disposition === "send" || disposition === undefined ? "" : "slow",
-        ]);
-      if (disposition !== "hold" && landings.length) path.add("undo");
-      for (const [kind, id] of DESTINATIONS) {
-        const here = landings.filter((l) => l.to === kind);
-        if (!here.length || disposition === "hold") continue;
-        path.add(id);
-        const [one] = here;
-        says.set(id, [
-          here.length > 1
-            ? `${here.length} משימות`
-            : [one!.name, one!.model].filter(Boolean).join(" · ") || "משימה אחת",
-          "",
-        ]);
-      }
+    const { confidence } = result,
+      waits = landings.filter((l) => l.waits).length,
+      stop = way?.at(-1);
+    if (linked !== undefined && waits)
+      says.set(linked, [waits === 1 ? "משימה אחת מחכה" : `${waits} משימות מחכות`, ""]);
+    if (gate !== undefined && confidence !== undefined && !says.has(gate))
+      says.set(gate, [
+        `${percent(confidence)}, ${asks ? "לא מספיק כדי לשלוח לבד" : "מספיק"}`,
+        asks ? "slow" : "",
+      ]);
+    if (stop !== undefined && !(ENDS as readonly string[]).includes(stop) && !says.has(stop))
+      says.set(stop, ["הדרך נקטעה כאן", "slow"]);
+    for (const [kind, id] of DESTINATIONS) {
+      const here = landings.filter((l) => l.to === kind),
+        [one] = here;
+      if (!one || !sent) continue;
+      path.add(id);
+      says.set(id, [
+        here.length > 1
+          ? `${here.length} משימות`
+          : [one.name, one.model].filter(Boolean).join(" · ") || "משימה אחת",
+        "",
+      ]);
     }
   }
+  const pairs = way && new Set(way.map((id, i) => `${id} ${way[i + 1] ?? ""}`));
   return {
     title,
     path,
+    took: ({ from, to, in: into }) =>
+      !pairs || into === "know" || into !== "in" || pairs.has(`${from} ${to}`),
     says,
     above: (id) => {
-      const i = cards.findIndex((n) => n.id === id),
-        stage = fits ? stages[i] : undefined;
-      return stage?.decisions.length ? h("div", { class: "story" }, explain(stage)) : undefined;
+      const asked = questions.find((q) => q.id === id),
+        decider = deciders.find((d) => d.id === id);
+      if (asked)
+        return h(
+          "div",
+          { class: "story" },
+          h(
+            "p",
+            {},
+            h("strong", { dir: "auto" }, briefly(asked)[0]),
+            h("small", {}, `${whatItDid(asked)} · ${seconds(asked.latencyMs)}`),
+          ),
+        );
+      return decider?.decisions.length ? h("div", { class: "story" }, explain(decider)) : undefined;
     },
   };
 }
-const seenLive = (run: Live): Seen => ({ ...run, landings: chosenIn(run.stages) });
 
 /** Shows messages on the canvas while they are decided, wherever they are written. */
 function follow(desk: PipeDesk) {
   let shown: Live | undefined;
-  const stop = desk.server.watch(
+  const stop = desk.server.watchEach(
       "magic.runs",
       null,
-      (run) => {
+      (all) => {
+        // A message can be written to any computer, and the newest one is what counts.
+        const [run] = all
+          .map((a) => a.data)
+          .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt));
         // Two can overlap, such as a message that is sent while another one is still written.
-        if (shown && run.startedAt < shown.startedAt) return;
+        if (!run || (shown && run.startedAt < shown.startedAt)) return;
         shown = run;
-        const seen = seenLive(run);
+        const seen = seenLive(desk, run);
         desk.look({ ...paint(desk, seen, verdict(seen)), stop });
       },
       (no) => {
@@ -327,7 +456,18 @@ export const TRY: Tab = {
       out = h("div", { class: "story", role: "status" }),
       go = button("לנסות", "play", () => void run(), { class: "b main" }) as HTMLButtonElement;
     let threadId = "",
-      projectId = "";
+      projectId = "",
+      looking = false;
+    /** A draft always stands in a project: the last one that was worked in, until another is chosen. */
+    const choosePlace = async () => {
+      if (looking) return;
+      looking = true;
+      const [last] = await see.chats({ limit: 1 }).catch(() => []),
+        all = see.projectsOfAll(last?.projectId);
+      looking = false;
+      projectId ||= (all.find(([id]) => id === last?.projectId) ?? all[0])?.[0] ?? "";
+      if (projectId && !threadId) drawPlace();
+    };
     const drawPlace = () =>
       fill(
         place,
@@ -338,6 +478,7 @@ export const TRY: Tab = {
             label: "איפה היא נכתבת",
             none: "טיוטה של שיחה חדשה",
             value: "",
+            anywhere: true,
           },
           {
             value: threadId,
@@ -358,7 +499,7 @@ export const TRY: Tab = {
               h("label", { for: "try-project" }, "פרויקט"),
               select(
                 "try-project",
-                [["", "לפי ההודעה"], ...see.projects()],
+                see.projectsOfAll(projectId),
                 projectId,
                 (v) => (projectId = v),
               ),
@@ -374,26 +515,34 @@ export const TRY: Tab = {
             desk.changes.filter((c) => c.path.startsWith(PREFIX)).map((c) => [c.path, c.next]),
           ),
         ) as { magicComposer?: StudioOps["magic.try"]["input"]["settings"] },
-        pipeline = stagesOf(desk.board.graph).steps.map((n) => n.type as Stage),
         targetKind = threadId ? "existing" : "new";
       let mine: Live | undefined, old: string | undefined;
+      // It is tried on the computer that has the chat or the project.
+      const at = threadId ? see.threads.get(threadId)?.projectId : projectId,
+        env = see.computerOf(at ?? "") ?? server.env;
       go.disabled = true;
       fill(out, h("p", { class: "dim" }, "בודק. זה יכול לקחת עד דקה."));
-      desk.look(paint(desk, { targetKind, pipeline, stages: [], landings: [] }, "בודק את ההודעה"));
+      desk.look(paint(desk, { targetKind, deciders: [], landings: [] }, "בודק את ההודעה"));
       void desk.shell.close();
-      const stop = server.watch("magic.runs", null, (live) => {
-        // The first one to arrive may be an older message, which has nothing to do with this one.
-        if (mine === undefined && old === undefined && live.result) old = live.runId;
-        if (
-          live.runId === old ||
-          live.requestedBy !== "preview" ||
-          live.targetKind !== targetKind ||
-          (mine && live.runId !== mine.runId)
-        )
-          return;
-        mine = live;
-        if (!live.result) desk.look(paint(desk, seenLive(live), "בודק את ההודעה"));
-      });
+      const stop = server.watch(
+        "magic.runs",
+        null,
+        (live) => {
+          // The first one to arrive may be an older message, which has nothing to do with this one.
+          if (mine === undefined && old === undefined && live.result) old = live.runId;
+          if (
+            live.runId === old ||
+            live.requestedBy !== "preview" ||
+            live.targetKind !== targetKind ||
+            (mine && live.runId !== mine.runId)
+          )
+            return;
+          mine = live;
+          if (!live.result) desk.look(paint(desk, seenLive(desk, live), "בודק את ההודעה"));
+        },
+        undefined,
+        env,
+      );
       try {
         const got = await server.ask(
             "magic.try",
@@ -402,19 +551,24 @@ export const TRY: Tab = {
               ...(threadId ? { threadId } : projectId ? { projectId } : {}),
               ...(settings ? { settings } : {}),
             },
-            300,
+            { seconds: 300, env },
           ),
+          { graph } = desk.board,
           seen: Seen = {
             targetKind,
-            pipeline,
-            stages: mine?.result
-              ? mine.stages
-              : stagesFrom(pipeline, got.decisions ?? [], got.reason),
+            ...wayOf(got.path, cardsOn(desk)),
+            deciders: mine?.result
+              ? seenLive(desk, mine).deciders
+              : decidersFrom(desk, {
+                  ...got,
+                  pipeline: graph.nodes.filter(isStage).map((n) => n.type as Stage),
+                }),
+            ...(got.questions ? { questions: got.questions } : {}),
             ...(mine?.gathered ? { gathered: mine.gathered } : {}),
             result: { ...got, latencyMs: Math.round(got.latencyMs) },
             landings: landingsOf(got.tasks ?? [], see),
           },
-          title = verdict(seen, { breaks: !desk.reading.values[`${PREFIX}onNoDecision`] });
+          title = verdict(seen, { breaks: !graph.wires.some((w) => w.out === "failed") });
         desk.look(paint(desk, seen, title));
         fill(
           out,
@@ -452,7 +606,7 @@ export const TRY: Tab = {
             "p",
             { class: "said bad" },
             old
-              ? "המחשב הזה לא יודע לנסות שינויים שעוד לא נשמרו. אפשר לשמור ואז לנסות, או לעדכן אותו"
+              ? "הגרסה של T3 Code שם לא יודעת לנסות שינויים שעוד לא נשמרו. אפשר לשמור ואז לנסות, או לעדכן אותה"
               : said,
           ),
         );
@@ -462,7 +616,11 @@ export const TRY: Tab = {
       }
     };
     drawPlace();
+    void choosePlace();
     return {
+      update: () => {
+        if (!projectId && see.projectsOfAll().length) void choosePlace();
+      },
       el: h(
         "div",
         {},
@@ -494,13 +652,21 @@ export const HISTORY: Tab = {
       list = h("div"),
       show = (e: Entry) => {
         const seen: Seen = {
-          targetKind: e.targetKind,
-          pipeline: e.pipeline,
-          stages: stagesFrom(e.pipeline ?? [], e.decisions ?? [], e.reason),
-          result: e,
-          landings: landingsOf(e.tasks, see),
-        };
-        desk.look(paint(desk, seen, `${WHEN.format(new Date(e.recordedAt))}: ${verdict(seen)}`));
+            targetKind: e.targetKind,
+            ...wayOf(e.path, cardsOn(desk)),
+            deciders: decidersFrom(desk, e),
+            ...(e.questions ? { questions: e.questions } : {}),
+            result: e,
+            landings: landingsOf(e.tasks, see),
+          },
+          changed = seen.way?.some((id) => !desk.board.node(id));
+        desk.look(
+          paint(
+            desk,
+            seen,
+            `${WHEN.format(new Date(e.recordedAt))}: ${verdict(seen)}${changed ? ". הדרך השתנתה מאז" : ""}`,
+          ),
+        );
         void desk.shell.close();
       },
       row = (e: Entry) =>
@@ -518,6 +684,7 @@ export const HISTORY: Tab = {
                 WHEN.format(new Date(e.recordedAt)),
                 e.source === "agent" ? "סוכן שלח" : "",
                 seconds(e.latencyMs),
+                see.nameOf(e.env),
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -525,14 +692,19 @@ export const HISTORY: Tab = {
           ),
         ),
       load = () =>
-        server.ask("magic.history", { limit: 50 }).then(
-          (entries) =>
+        server.askEach("magic.history", { limit: 50 }).then(
+          (all) => {
+            const entries = all
+              .flatMap(({ env, data }) => data.map((entry) => ({ ...entry, env })))
+              .toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+              .slice(0, 50);
             fill(
               list,
               entries.length
                 ? entries.map(row)
                 : h("p", { class: "empty" }, "עוד לא נבדקה כאן אף הודעה"),
-            ),
+            );
+          },
           (e: unknown) =>
             fill(list, h("p", { class: "empty" }, e instanceof Error ? e.message : "לא נטען")),
         );

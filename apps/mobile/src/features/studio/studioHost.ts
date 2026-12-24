@@ -10,7 +10,12 @@ import type { StudioHost } from "@t3tools/client-runtime/studio/host";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { isAndroidControlAvailable } from "../../lib/native/android-control";
+import {
+  canAttachStudioPage,
+  isAndroidControlAvailable,
+  openAndroidControlScreen,
+} from "../../lib/native/android-control";
+import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { magicComposerSync } from "../../state/magicComposerSync";
@@ -18,13 +23,14 @@ import { connectedEnvironmentIdsAtom, environmentPresentations } from "../../sta
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
-import { environmentThreadShells } from "../../state/threads";
+import { studioCanvasEnvironment } from "../../state/studioCanvases";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { cameraTakeEnvironment } from "../camera/cameraUploads";
 import { nativeCamera } from "../camera/nativeCamera";
 import { studioPhone } from "../camera/studioPhone";
+import { studioReadAloud } from "../read-aloud/studioReadAloud";
 import { isSettingsRoute } from "../settings/settings-navigation";
 import { studioVoice } from "../voice-input/studioVoice";
-import { openSoundWindow } from "./openStudio";
 
 export function createStudioHost(app: {
   readonly navigation: {
@@ -46,16 +52,21 @@ export function createStudioHost(app: {
     magicComposer: magicComposerEnvironment,
     magicComposerSync,
     cameraTakes: cameraTakeEnvironment,
+    canvases: studioCanvasEnvironment,
     projects: environmentProjects,
-    threads: environmentThreadShells,
+    threads: {
+      threadShellsAtom: environmentThreadShells.threadShellsAtom,
+      start: { source: "mobile", newId: uuidv4, turn: threadEnvironment.startTurn },
+    },
     phone: studioPhone,
     voice: studioVoice,
-    sound: isAndroidControlAvailable() ? "window" : "none",
+    readAloud: studioReadAloud,
+    sound: canAttachStudioPage() ? "here" : isAndroidControlAvailable() ? "window" : "none",
     preferredEnvironment: () =>
       app.chosenEnvironment() ?? appAtomRegistry.get(connectedEnvironmentIdsAtom)[0] ?? null,
     // Everything opens on top of the studio, so Back returns to it.
     open: (target, environmentId) => {
-      if (target.to === "sound") openSoundWindow();
+      if (target.to === "sound") openAndroidControlScreen("sound-studio");
       else if (target.to === "camera") {
         // Two camera screens would share one camera, so an open one is used again.
         if (nativeCamera)

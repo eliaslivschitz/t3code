@@ -4,6 +4,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   ModelSelection,
+  McpServerName,
   ProjectId,
   ProjectScript,
   ProviderDriverKind,
@@ -18,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -205,6 +207,69 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(saved.magicComposer.enabled);
       assert.deepEqual(saved.magicComposerChangedAt, { enabled: "1970-01-01T00:01:00.000Z" });
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("times a user setting whoever changes it, and saves a sync only once", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const read = fs
+        .readFileString(config.settingsPath)
+        .pipe(Effect.flatMap(decodeServerSettingsJson));
+      const project = ProjectId.make("app");
+      const server = McpServerName.make("github");
+      const transport = { type: "http" as const, url: "https://mcp.example", headers: [] };
+      const time = Effect.map(DateTime.now, DateTime.formatIso);
+      const atStart = yield* time;
+      yield* service.updateSettings({
+        keepAwakeWhileAgentsWork: false,
+        mcpServers: { [server]: { enabled: true, transport } },
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* service.updateProjectMcpServer(project, server, { enabled: false });
+      const switched = `project.${project}.mcpServers.${server}`;
+      assert.deepEqual((yield* read).userSettingsChangedAt, {
+        keepAwakeWhileAgentsWork: atStart,
+        [switched]: yield* time,
+      });
+
+      const changedAt = "1970-01-02T00:00:00.000Z";
+      const patch = {
+        syncUserSettings: [
+          { key: "beads.judgeEnabled", changedAt, value: false },
+          { key: `mcpServers.${server}`, changedAt, value: "on-demand" },
+          { key: "workflowsEnabled", changedAt, value: true },
+        ],
+      };
+      yield* service.updateSettings(patch);
+      const synced = yield* read;
+      assert.isFalse(synced.beads.judgeEnabled);
+      assert.deepEqual(synced.mcpServers[server], { enabled: false, onDemand: true, transport });
+      assert.strictEqual(synced.userSettingsChangedAt?.["beads.judgeEnabled"], changedAt);
+      // The policy locks this one, and the rest of the sync still arrives.
+      assert.isFalse(synced.workflowsEnabled);
+      assert.isUndefined(synced.userSettingsChangedAt?.workflowsEnabled);
+
+      // Any save rewrites the file without this extra line.
+      const before = `${yield* fs.readFileString(config.settingsPath)}\n`;
+      yield* fs.writeFileString(config.settingsPath, before);
+      yield* service.updateSettings({ syncUserSettings: patch.syncUserSettings.slice(0, 2) });
+      assert.strictEqual(yield* fs.readFileString(config.settingsPath), before);
+
+      yield* service.updateSettings({ projectSettingsOverrides: { [project]: null } }, undefined, {
+        deletesProjects: true,
+      });
+      assert.isUndefined((yield* read).userSettingsChangedAt?.[switched]);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings({
+          schemaVersion: 1,
+          organization: "Example",
+          settings: { workflowsEnabled: { value: false, locked: true } },
+        }),
+      ),
+    ),
   );
 
   it.effect("removing a custom provider instance drops the preferences that name it", () =>

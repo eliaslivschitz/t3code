@@ -46,6 +46,13 @@ export const ReadAloudSettings = Schema.Struct({
   speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })),
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   skipCodeBlocks: Schema.Boolean,
+  // Optional, so settings that a device saved before these keep passing as they are.
+  /** Leaves out bare web addresses. A link's own words are always read. */
+  skipAddresses: Schema.optionalKey(Schema.Boolean),
+  /** Reads only the start of a long list or table. */
+  shortenLists: Schema.optionalKey(Schema.Boolean),
+  /** `open` reads a reply that finishes while its thread is open. Absent means `never`. */
+  auto: Schema.optionalKey(Schema.Literals(["never", "open"])),
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;

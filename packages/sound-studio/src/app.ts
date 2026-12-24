@@ -20,7 +20,7 @@ import {
 } from "./registry.ts";
 import { Results } from "./results.ts";
 import { STORED_BLOCK, type Recording, type Store, type Track } from "./store.ts";
-import { SR, type Device, type EventItem } from "./types.ts";
+import { SR, type Device, type EventItem, type Params } from "./types.ts";
 import WORKER from "studio:worker";
 
 export interface Voice {
@@ -30,14 +30,11 @@ export interface Voice {
   readonly word?: boolean;
   readonly x: Float32Array;
 }
-export interface Canvas {
-  readonly id: string;
-  readonly name: string;
-  readonly graph: Graph;
-}
 export type Tab = "words" | "time" | "test" | "takes";
 
 export const DEMO_ID = "demo";
+/** What a canvas that hears nothing runs on: no recording, only the text that is written in it. */
+const TYPED: Recording = { id: "typed", name: "טקסט כתוב", created: 0, samples: 0 };
 const nameAt = (ms: number) => {
   const d = new Date(ms);
   return `הקלטה ${d.toLocaleDateString("he", { day: "numeric", month: "numeric" })} ${d.toLocaleTimeString("he", { hour: "2-digit", minute: "2-digit" })}`;
@@ -51,7 +48,6 @@ export class App extends Board<GraphNode, NodeDef> {
   tab: Tab = "words";
   takes: Recording[] = [];
   voices: Voice[] = [];
-  canvases: Canvas[] = [];
   /** The recording shown in the panel. It is the running one while something runs. */
   take: Recording | undefined;
   results: Results | undefined;
@@ -83,7 +79,7 @@ export class App extends Board<GraphNode, NodeDef> {
       native,
       voice: (id, kind) => this.voice(id, kind)?.x ?? new Float32Array(0),
       onChange: () => this.followed(),
-      onEvent: (e) => this.signal(e),
+      onEvent: (e, params) => this.signal(e, params),
     });
     this.player = new Player(() => {
       if (!this.player.playing) {
@@ -102,7 +98,6 @@ export class App extends Board<GraphNode, NodeDef> {
   private async restore() {
     const s = this.store;
     this.voices = (await s.get<Voice[]>("voices")) ?? [];
-    this.canvases = (await s.get<Canvas[]>("canvases")) ?? [];
     this.said = (await s.get<string>("said")) ?? "";
     const saved = await s.get<Graph>("graph");
     this.fresh = !saved?.nodes.length;
@@ -205,17 +200,6 @@ export class App extends Board<GraphNode, NodeDef> {
       if (n) n.device = device;
     });
   }
-  async saveCanvas(name: string) {
-    this.canvases = [
-      { id: Date.now().toString(36), name, graph: structuredClone(this.graph) },
-      ...this.canvases,
-    ];
-    await this.store.set("canvases", this.canvases);
-  }
-  async dropCanvas(id: string) {
-    this.canvases = this.canvases.filter((c) => c.id !== id);
-    await this.store.set("canvases", this.canvases);
-  }
 
   voicesOf(kind: VoiceKind) {
     return this.voices.filter((v) => (v.word ? "word" : "person") === kind);
@@ -240,6 +224,21 @@ export class App extends Board<GraphNode, NodeDef> {
   get hasMic() {
     return this.graph.nodes.some((n) => n.type === "mic");
   }
+  /** Something on the canvas brings sound in. Without it, the canvas only reads what is written. */
+  get hears() {
+    return this.graph.nodes.some((n) => {
+      const def = DEFS.get(n.type)!;
+      return def.role === "source" && def.outputs[0]!.kind === "audio";
+    });
+  }
+  /** Samples of the shown run. One that only reads aloud is as long as what it said. */
+  get length() {
+    let most = this.take?.samples ?? 0;
+    if (!most)
+      for (const l of this.results?.lanes.values() ?? [])
+        if (l.kind === "audio") most = Math.max(most, l.samples);
+    return most;
+  }
   async demoTrack() {
     if (!this.demo) {
       const bytes = Uint8Array.from(atob(DEMO), (c) => c.charCodeAt(0)),
@@ -252,6 +251,7 @@ export class App extends Board<GraphNode, NodeDef> {
   }
   async trackOf(id: string) {
     if (id === DEMO_ID) return this.demoTrack();
+    if (id === TYPED.id) return this.store.track(id);
     const r = this.takes.find((t) => t.id === id);
     return r && this.store.track(r.id, r.samples);
   }
@@ -267,7 +267,9 @@ export class App extends Board<GraphNode, NodeDef> {
   /** What stops the canvas from running, in words, or nothing. */
   blocked(): string | undefined {
     const sources = this.graph.nodes.filter((n) => DEFS.get(n.type)!.role === "source");
-    if (!sources.length) return "הקנבס צריך מקור: מיקרופון או קובץ.";
+    if (!sources.length) return "הקנבס צריך מקור: מיקרופון, קובץ או טקסט כתוב.";
+    if (!this.hears && !sources.some((n) => String(n.params.text).trim()))
+      return "עוד לא נכתב מה להקריא. לוחצים על הטקסט הכתוב וכותבים.";
     for (const n of this.graph.nodes) {
       const def = DEFS.get(n.type)!,
         { voice, title } = def;
@@ -297,17 +299,32 @@ export class App extends Board<GraphNode, NodeDef> {
     if (await this.recording()) return;
     const clip = this.graph.nodes.find((n) => n.type === "clip"),
       wanted = id ?? this.take?.id ?? (clip ? String(clip.params.clip) : DEMO_ID),
-      take: Recording = this.takes.find((t) => t.id === wanted) ?? {
-        id: DEMO_ID,
-        name: "דוגמה בעברית",
-        created: 0,
-        samples: (await this.demoTrack()).samples,
-      },
+      take: Recording = !this.hears
+        ? TYPED
+        : (this.takes.find((t) => t.id === wanted) ?? {
+            id: DEMO_ID,
+            name: "דוגמה בעברית",
+            created: 0,
+            samples: (await this.demoTrack()).samples,
+          }),
       track = (await this.trackOf(take.id))!;
     this.player.stop();
     await this.engine.file(this.graph, take, track, await this.clips(this.graph));
     this.names = {};
     this.followed();
+    const aloud = take === TYPED && this.engine.recording === TYPED && this.aloud();
+    if (aloud) await this.play(aloud, this.engine.kept(aloud), 0);
+  }
+  /** What a canvas that only reads says in the end: the last sound of a chain, first of all one that goes to listening. */
+  private aloud() {
+    const { nodes, wires } = this.graph,
+      defOf = (id: string) => DEFS.get(nodes.find((n) => n.id === id)!.type)!,
+      port = (id: string) => defOf(id).outputs.find((p) => p.kind === "audio"),
+      after = (id: string) =>
+        wires.filter((w) => w.from === id && w.out === port(id)!.id).map((w) => w.to),
+      ends = nodes.filter((n) => port(n.id) && !after(n.id).some(port)),
+      end = ends.find((n) => after(n.id).some((id) => defOf(id).type === "listen")) ?? ends[0];
+    return end && `${end.id}.${port(end.id)!.id}`;
   }
   async show(id: string) {
     const r = this.takes.find((t) => t.id === id) ?? {
@@ -400,13 +417,13 @@ export class App extends Board<GraphNode, NodeDef> {
     );
   }
   private readonly signalled = new Map<string, number>();
-  private signal(e: EventItem) {
+  private signal(e: EventItem, { sound, buzz }: Params) {
     // A sound that goes on for a while is reported every second, but rings once.
     const before = this.signalled.get(e.label);
     this.signalled.set(e.label, e.t1);
     if (before !== undefined && e.t0 >= before - 5 && e.t0 <= before + 2) return;
-    chime();
-    vibrate([60, 50, 120]);
+    if (sound !== false) chime();
+    if (buzz !== false) vibrate([60, 50, 120]);
     toast(e.label);
   }
 
@@ -421,7 +438,10 @@ export class App extends Board<GraphNode, NodeDef> {
       node = this.results!.graph.nodes.find((n) => n.id === id);
     if (node?.type === "mic") return this.trackOf(this.take.id);
     if (node?.type === "clip") return this.trackOf(String(node.params.clip));
-    return this.store.track(`${this.take.id}/${key}`, lane.samples);
+    return this.store[DEFS.get(node?.type ?? "")?.speaks ? "speech" : "track"](
+      `${this.take.id}/${key}`,
+      lane.samples,
+    );
   }
   /** Switching between outputs keeps the place, so two versions of the same moment can be compared. */
   async hear(key: string, from?: number) {
@@ -435,10 +455,17 @@ export class App extends Board<GraphNode, NodeDef> {
       return;
     }
     const end = track.samples / SR;
-    let start = from ?? (this.player.playing ? this.player.position : this.at);
-    if (start >= end - 0.2) start = 0;
+    const start = from ?? (this.player.playing ? this.player.position : this.at);
+    await this.play(key, track, start >= end - 0.2 ? 0 : start);
+  }
+  private async play(key: string, track: Track, from: number) {
+    const { engine } = this;
     this.hearing = undefined;
-    const playing = this.player.play(track, start);
+    const playing = this.player.play(
+      track,
+      from,
+      () => engine.running && engine.phase !== "live" && engine.track(key) === track,
+    );
     this.hearing = key;
     this.tell("status");
     await playing;

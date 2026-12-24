@@ -1,7 +1,6 @@
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import type { Json, StudioValues } from "@t3tools/client-runtime/studio/protocol";
-import type { BoardNode, Graph, Params } from "./board.ts";
-import type { Note } from "./pipe.ts";
+import type { Graph, Params, Wire } from "./board.ts";
 
 /** One field of one card that stands for one saved setting. */
 export interface Bind {
@@ -49,26 +48,18 @@ export function readFrom(binds: readonly Bind[], graph: Graph, base: StudioValue
   return next;
 }
 
-/** The steps between two fixed cards, in the order they run, and what is wrong with the way. */
-export function chainOf(
-  graph: Graph,
-  { from, to, port }: { readonly from: string; readonly to: string; readonly port: string },
-  isStep: (node: BoardNode) => boolean,
-) {
-  const steps: BoardNode[] = [],
-    problems: Note[] = [];
-  for (let at = from; at !== to;) {
-    const wire = graph.wires.find((w) => w.from === at && w.out === port),
-      next = graph.nodes.find((n) => n.id === wire?.to);
-    if (!next || (next.id !== to && !isStep(next))) {
-      problems.push({ text: "המסלול נקטע כאן. צריך לחבר לשלב הבא", node: at });
-      break;
-    }
-    if (next.id !== to) steps.push(next);
-    at = next.id;
-  }
-  for (const n of graph.nodes)
-    if (isStep(n) && !steps.includes(n))
-      problems.push({ text: "השלב הזה לא מחובר למסלול", node: n.id });
-  return { steps, problems };
+interface Said {
+  readonly nodes: readonly {
+    readonly id: string;
+    readonly type: string;
+    readonly params: unknown;
+  }[];
+  readonly wires: readonly Wire[];
 }
+const said = ({ nodes, wires }: Said) =>
+  ({
+    nodes: Object.fromEntries(nodes.map(({ id, type, params }) => [id, [type, params]])),
+    wires: Object.fromEntries(wires.map((w) => [[w.from, w.out, w.to, w.in].join(" "), true])),
+  }) as unknown as Json;
+/** Whether two canvases say the same, wherever their cards lie. */
+export const sameCanvas = (a: Said, b: Said) => equalJson(said(a), said(b));

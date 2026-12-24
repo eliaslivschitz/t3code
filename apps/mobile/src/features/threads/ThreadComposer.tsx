@@ -11,7 +11,10 @@ import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   MAGIC_ROUTE_UNDO_MS,
   magicComposerFinalSendContextKey,
+  magicComposerReason,
+  magicRewriteNote,
 } from "@t3tools/client-runtime/state/magic-composer";
+import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import { serverEnvironment } from "../../state/server";
 import {
   createMagicComposerSession,
@@ -691,9 +694,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       environmentId: props.environmentId,
       target,
       settingsKey,
-      enabled: props.isDraft
-        ? magicComposerSettings.newThreadEnabled
-        : magicComposerSettings.enabled,
+      enabled: isMagicComposerOn(magicComposerSettings, props.isDraft ? "new" : "existing"),
       ...(draftWandOverride !== undefined ? { wandOverride: draftWandOverride } : {}),
       canAssess: canMagicAssess,
       hasAttachments: draft.attachments.length > 0,
@@ -1344,7 +1345,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const effectiveMagicEnabled =
     (props.isDraft ? props.magicComposerChoices?.wandOverride : wandOverride) ??
-    (props.isDraft ? magicComposerSettings.newThreadEnabled : magicComposerSettings.enabled);
+    isMagicComposerOn(magicComposerSettings, props.isDraft ? "new" : "existing");
   const suppressMagicPressRef = useRef(false);
   const openMagicDetails = () => setMagicDetailsOverride(true);
   const showMagicDetails = () => {
@@ -1707,6 +1708,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
                 status={magicSnapshot.status}
                 reason={magicDisplay.reason}
+                rewrite={magicRewriteNote(review?.assessment, messages)}
                 busy={magicSnapshot.status === "sending" || magicSnapshot.status === "assessing"}
                 hasRemainder={
                   magicSnapshot.remainingText.length > 0 ||
@@ -1797,7 +1799,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   />
                 ) : null}
                 <Text className="mb-2 text-xs text-foreground-muted">
-                  {gt`Current status: ${magicDisplay.status}`}
+                  {gt`Current status: ${{ status: messages(magicDisplay.label) }}`}
                   {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
                     ? ` · ${gt`Undo available for ${{ seconds: undoSeconds }} seconds`}`
                     : ""}
@@ -1831,7 +1833,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     ) : null}
                     {idleMagicPreviewResult.reason ? (
                       <Text className="text-xs text-foreground-muted">
-                        {gt`Reason: ${{ reason: idleMagicPreviewResult.reason }}`}
+                        {gt`Reason: ${{ reason: magicComposerReason(idleMagicPreviewResult.reason, messages) }}`}
                       </Text>
                     ) : null}
                     {idleMagicPreviewResult.confidence !== undefined ? (

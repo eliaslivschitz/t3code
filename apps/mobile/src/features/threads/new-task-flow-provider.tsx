@@ -49,6 +49,7 @@ import {
   type MagicLiveFillController,
   type MagicLiveFillExplicitChoices,
 } from "@t3tools/client-runtime/state/magic-composer";
+import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import type { MagicComposerModelRecommendation } from "@t3tools/contracts";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -575,8 +576,9 @@ export function NewTaskFlowProvider(
     readonly text: string;
     readonly recommendations: ReadonlyArray<MagicComposerModelRecommendation>;
   } | null>(null);
+  // Compared, because the React Compiler takes the refs below as unstable after a plain call.
   const defaultMagicEnabled =
-    selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled === true;
+    isMagicComposerOn(selectedEnvironmentServerConfig?.settings.magicComposer, "new") === true;
   const currentWandOverride = selectedProjectDraftKey
     ? magicWandOverrides.get(selectedProjectDraftKey)
     : undefined;

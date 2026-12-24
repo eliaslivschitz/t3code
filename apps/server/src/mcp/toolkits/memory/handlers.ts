@@ -45,6 +45,7 @@ export const layer = McpToolAccess.toLayer(ContinuityMemoryToolkit, {
       const service = yield* ContinuityMemoryService.ContinuityMemoryService;
       const saved = yield* service
         .remember({
+          byAgent: true,
           text,
           kind,
           sourceRef,
@@ -68,7 +69,9 @@ export const layer = McpToolAccess.toLayer(ContinuityMemoryToolkit, {
       yield* assertNotLinked(caller, "forget owner continuity memory");
       yield* assertOwnerAccess(caller.caller);
       const service = yield* ContinuityMemoryService.ContinuityMemoryService;
-      return yield* service.forget({ idOrSourceRef }).pipe(Effect.mapError(mapMemoryError));
+      return yield* service
+        .forget({ byAgent: true, idOrSourceRef })
+        .pipe(Effect.mapError(mapMemoryError));
     }),
   ),
   memory_status: McpToolAccess.readsAsCaller(() =>

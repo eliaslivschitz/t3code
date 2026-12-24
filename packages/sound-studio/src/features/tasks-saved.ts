@@ -24,6 +24,11 @@ type Folder =
       readonly startFromOrigin?: boolean;
       readonly repositories?: readonly { readonly path: string }[];
     };
+interface AfterRun {
+  readonly succeeded: string;
+  readonly snoozeHours: number;
+  readonly failed: string;
+}
 /** One task, field by field. All of them are empty in one that nobody saved yet. */
 export interface Saved {
   readonly title: string | null;
@@ -31,6 +36,8 @@ export interface Saved {
   readonly enabled: boolean | null;
   readonly schedule: Schedule | null;
   readonly gateScript: string | null;
+  readonly gateTimeoutSeconds: number | null;
+  readonly afterRun: AfterRun | null;
   readonly projectId: string | null;
   readonly threadId: string | null;
   readonly threadMode: string | null;
@@ -48,6 +55,8 @@ const FIELDS = [
   "enabled",
   "schedule",
   "gateScript",
+  "gateTimeoutSeconds",
+  "afterRun",
   "projectId",
   "threadId",
   "threadMode",
@@ -75,6 +84,11 @@ export const without = (values: Values, id: string) =>
 const same = (a: unknown, b: unknown) => equalJson(a as Json, b as Json),
   words = (value: Value) => String(value ?? "").trim();
 
+type Webhook = Extract<Schedule, { readonly type: "webhook" }>;
+const limitsCard = ({ maxPerMinute = 60, maxWaiting = 20 }: Partial<Webhook>) => ({
+  minute: maxPerMinute,
+  waiting: maxWaiting,
+});
 type Card = readonly [type: string, params: Record<string, Value>];
 function triggerCard({ schedule, enabled, zone }: Saved): Card | undefined {
   const on = enabled === true;
@@ -91,13 +105,14 @@ function triggerCard({ schedule, enabled, zone }: Saved): Card | undefined {
           on,
           time: schedule.timeOfDay.padStart(5, "0"),
           days: chosen.size ? ALL_DAYS.filter((d) => chosen.has(d)) : ALL_DAYS,
+          late: schedule.graceMinutes ?? 10,
         },
       ];
     }
     case "once":
       return ["once", { on, wall: wallOf(schedule.runAt, zone) }];
     case "webhook":
-      return ["request", { on }];
+      return ["request", { on, ...limitsCard(schedule) }];
     default:
       return undefined;
   }
@@ -112,13 +127,15 @@ const conditionCard = ({ path, op, value = "" }: Condition) => {
       value: typeof value === "string" ? value : value.join(", "),
     };
   },
-  sameCard = (dedupe: Extract<Schedule, { readonly type: "webhook" }>["dedupe"]) => ({
+  sameCard = (dedupe: Webhook["dedupe"]) => ({
     replay: dedupe?.replayKey ?? "",
+    days: dedupe?.replayDays ?? 7,
     merge: dedupe?.coalesceKey ?? "",
     window: dedupe?.coalesceWindowSeconds ?? 120,
   });
-function checkCards({ schedule, gateScript }: Saved): readonly Card[] {
-  if (schedule?.type !== "webhook") return gateScript ? [["gate", { script: gateScript }]] : [];
+function checkCards({ schedule, gateScript, gateTimeoutSeconds }: Saved): readonly Card[] {
+  if (schedule?.type !== "webhook")
+    return gateScript ? [["gate", { script: gateScript, seconds: gateTimeoutSeconds ?? 60 }]] : [];
   const { maxDeliveryAgeMinutes = null, filters = [], dedupe } = schedule;
   return [
     ["signed", { age: maxDeliveryAgeMinutes }],
@@ -138,6 +155,11 @@ const chatCard = (s: Saved) => ({
     path: f?.type === "existing_worktree" ? f.worktreePath : "",
     branch: f?.type === "worktree" ? f.baseRef : "main",
     fresh: f?.type === "worktree" ? f.startFromOrigin === true : true,
+  }),
+  doneCard = ({ afterRun }: Saved) => ({
+    good: afterRun?.succeeded ?? "nothing",
+    hours: afterRun?.snoozeHours ?? 12,
+    bad: afterRun?.failed ?? "nothing",
   }),
   agentCard = (s: Saved) => ({
     model: s.modelSelection as unknown as Value,
@@ -193,6 +215,31 @@ function chainOf({ nodes, wires }: Graph) {
     });
 }
 export const conditions = (graph: Graph) => chainOf(graph).filter((n) => n.type === "if");
+const rank = (n: BoardNode) => (CHECKS as readonly string[]).indexOf(n.type);
+/** A few letters that stand for a longer text. */
+const short = (text: string) =>
+  [...text].reduce((sum, c) => (Math.imul(sum, 31) + c.codePointAt(0)!) >>> 0, 7).toString(36);
+/**
+ * The ids of saved checks. A condition goes by what it says, because another one takes its place
+ * when it is deleted, and would get the cards that hang on it.
+ */
+function idsOf(checks: readonly { readonly type: string; readonly params: Params }[]) {
+  const seen = new Map<string, number>();
+  return checks.map(({ type, params }) => {
+    if (type !== "if") return type;
+    const { path, op, value = "" } = conditionOf(params),
+      id = `if-${short(JSON.stringify([path, op, value]))}`,
+      again = seen.get(id) ?? 0;
+    seen.set(id, again + 1);
+    return again ? `${id}-${again}` : id;
+  });
+}
+/** The ids that `draw` gives to the checks once they are saved. A new one has another id. */
+export function savedIds(graph: Graph): ReadonlyMap<string, string> {
+  const checks = chainOf(graph).toSorted((a, b) => rank(a) - rank(b)),
+    ids = idsOf(checks);
+  return new Map(checks.map((n, i) => [n.id, ids[i]!]));
+}
 
 /**
  * The canvas is one line, so its wires follow from its cards: what starts the task, the checks in
@@ -209,8 +256,7 @@ export function arrange(graph: Graph) {
     if (request && !one("signed"))
       graph.nodes.push({ id: "signed", type: "signed", x: trigger.x, y: 0, params: { age: null } });
   }
-  const rank = (n: BoardNode) => (CHECKS as readonly string[]).indexOf(n.type),
-    [what, chat, agent, done] = [one("what")!, one("chat")!, one("agent")!, one("done")!],
+  const [what, chat, agent, done] = [one("what")!, one("chat")!, one("agent")!, one("done")!],
     way = [
       ...(trigger ? [trigger] : []),
       ...chainOf(graph).toSorted((a, b) => rank(a) - rank(b)),
@@ -240,17 +286,16 @@ export function arrange(graph: Graph) {
 export function draw(saved: Saved): Graph {
   const card = ([type, params]: Card, id = type): BoardNode => ({ id, type, x: 0, y: 0, params }),
     trigger = triggerCard(saved),
-    way = [
-      ...(trigger ? [card(trigger)] : []),
-      ...checkCards(saved).map((c, i) => card(c, c[0] === "if" ? `if-${i}` : c[0])),
-    ],
+    checks = checkCards(saved),
+    ids = idsOf(checks.map(([type, params]) => ({ type, params }))),
+    way = [...(trigger ? [card(trigger)] : []), ...checks.map((c, i) => card(c, ids[i]))],
     graph: Graph = {
       nodes: [
         ...way,
         card(["what", { title: saved.title ?? "", prompt: saved.prompt ?? "" }]),
         card(["chat", chatCard(saved)]),
         card(["agent", agentCard(saved)]),
-        card(["done", {}]),
+        card(["done", doneCard(saved)]),
       ],
       wires: way.slice(1).map((n, i) => wire(way[i]!, n, GO)),
     };
@@ -285,6 +330,14 @@ const PATH = /^(body|headers|query)(\.\s*[^.\s][^.]*)*$/,
     );
   };
 
+/** A number that says nothing for as long as it is the usual one, which any server already does. */
+const unusual = (
+  key: string,
+  now: Value | undefined,
+  usual: number,
+  was: object | null | undefined,
+) => (Number(now) === usual && !(was && key in was) ? {} : { [key]: Number(now) });
+
 /** When it runs, as the cards say now, with what still has to be fixed there. */
 function readSchedule(graph: Graph, trigger: BoardNode, base: Saved, wrong: Note[]) {
   const { id, type, params: p } = trigger,
@@ -306,6 +359,7 @@ function readSchedule(graph: Graph, trigger: BoardNode, base: Saved, wrong: Note
         type: "fixed_time" as const,
         timeOfDay: words(p.time),
         ...(days.length === DAYS.length ? {} : { weekdays: days.map(Number) }),
+        ...unusual("graceMinutes", p.late, 10, base.schedule),
       };
     }
     case "once": {
@@ -318,10 +372,10 @@ function readSchedule(graph: Graph, trigger: BoardNode, base: Saved, wrong: Note
       return now;
     }
     default:
-      return readRequest(graph, base, wrong);
+      return readRequest(graph, p, base, wrong);
   }
 }
-function readRequest(graph: Graph, base: Saved, wrong: Note[]): Schedule {
+function readRequest(graph: Graph, limits: Params, base: Saved, wrong: Note[]): Schedule {
   const was = base.schedule?.type === "webhook" ? base.schedule : undefined,
     card = (type: string) => graph.nodes.find((n) => n.type === type)?.params,
     cards = conditions(graph),
@@ -348,7 +402,7 @@ function readRequest(graph: Graph, base: Saved, wrong: Note[]): Schedule {
     for (const key of [replayKey, coalesceKey])
       if (key && !isKey(key)) fix("שדה מהבקשה כותבים כך: {{body.id}}", "same");
     dedupe = {
-      ...(replayKey ? { replayKey } : {}),
+      ...(replayKey ? { replayKey, ...unusual("replayDays", once.days, 7, was?.dedupe) } : {}),
       ...(coalesceKey ? { coalesceKey, coalesceWindowSeconds: Number(once.window) } : {}),
     };
   } else if (!once && (dedupe?.replayKey || dedupe?.coalesceKey)) dedupe = undefined;
@@ -358,6 +412,8 @@ function readRequest(graph: Graph, base: Saved, wrong: Note[]): Schedule {
     ...(age === null && was?.maxDeliveryAgeMinutes === undefined
       ? {}
       : { maxDeliveryAgeMinutes: age }),
+    ...unusual("maxPerMinute", limits.minute, 60, was),
+    ...unusual("maxWaiting", limits.waiting, 20, was),
     ...(dedupe ? { dedupe } : {}),
     ...(old && !was?.filters ? {} : { filters }),
   };
@@ -371,7 +427,7 @@ export function read(graph: Graph, base: Saved): { now: Saved; problems: readonl
     trigger = graph.nodes.find(isTrigger),
     fresh = base.title === null,
     text = (value: Value, was: string | null) => (value === was ? was : words(value)),
-    [what, chat, agent] = [card("what"), card("chat"), card("agent")],
+    [what, chat, agent, done] = [card("what"), card("chat"), card("agent"), card("done")],
     gate = graph.nodes.find((n) => n.type === "gate"),
     bound = isBound(chat),
     schedule = trigger ? readSchedule(graph, trigger, base, problems) : base.schedule,
@@ -400,6 +456,18 @@ export function read(graph: Graph, base: Saved): { now: Saved; problems: readonl
           : gate
             ? text(gate.params.script, base.gateScript)
             : null,
+      ...(gate && gate.params.seconds !== (base.gateTimeoutSeconds ?? 60)
+        ? { gateTimeoutSeconds: Number(gate.params.seconds) }
+        : {}),
+      ...(says(done, doneCard(base))
+        ? {}
+        : {
+            afterRun: {
+              succeeded: String(done.good),
+              snoozeHours: Number(done.hours),
+              failed: String(done.bad),
+            },
+          }),
       ...(to
         ? {}
         : {

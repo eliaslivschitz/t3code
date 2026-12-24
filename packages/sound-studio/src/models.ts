@@ -47,6 +47,7 @@ const TURBO = [
   "ivrit-ai/whisper-large-v3-turbo-onnx",
   "edb17b6b65f60a299d4b620d043e15b60321e5ff",
 ] as const;
+const BLUE = ["notmax123/BlueV3-onnx", "e9fbcd90b01e0f265c176ce00533bb14fc329944"] as const;
 const VOX = ["arbazsiddiqui/voxlock", "1df3074af3359070ec1c08d9627f3a28d711b9b9"] as const;
 
 export const MODELS: Record<string, Model> = {
@@ -304,6 +305,55 @@ export const MODELS: Record<string, Model> = {
     },
     devices: ["cpu"],
   },
+  "say-he": {
+    label: "איך הוגים עברית",
+    cpu: {
+      url: hf(
+        "notmax123/RenikudPlus",
+        "679c56ca449d41873fb8ff7711ddf7563d28198f",
+        "model_int8.onnx",
+      ),
+      bytes: 311605741,
+      sha256: "0337468fad56eadf5ecc7becfdf21648a4d668de41de5bc27e860141b5afcadd",
+    },
+    devices: ["cpu"],
+  },
+  "speak-text": {
+    label: "קול מדבר, חלק א",
+    cpu: {
+      url: hf(...BLUE, "onnx/text_encoder.onnx"),
+      bytes: 27951369,
+      sha256: "9dd84651a48048dce980d9d54c11fd3c04170602fb4f9e66957c08eeee2e55ba",
+    },
+    devices: ["cpu"],
+  },
+  "speak-time": {
+    label: "קול מדבר, חלק ב",
+    cpu: {
+      url: hf(...BLUE, "onnx/duration_predictor_style.onnx"),
+      bytes: 1524267,
+      sha256: "46197a2c10f06e151adc6dd109082889e6aaf903c46ce25d798eebaa7b07e313",
+    },
+    devices: ["cpu"],
+  },
+  "speak-draw": {
+    label: "קול מדבר, חלק ג",
+    cpu: {
+      url: hf(...BLUE, "onnx/vector_estimator.int8.onnx"),
+      bytes: 66080072,
+      sha256: "0f9ac63e1e501a1b4996d508b2c3b1aeb5d4ff4b4e91aa5e46fdbe9dc967f61e",
+    },
+    devices: ["cpu"],
+  },
+  "speak-wave": {
+    label: "קול מדבר, חלק ד",
+    cpu: {
+      url: hf(...BLUE, "onnx/vocoder.onnx"),
+      bytes: 101428551,
+      sha256: "054a700e9ef17d43de203212dca335fa2cd000cd9ca7701df49fcc544b49ccbe",
+    },
+    devices: ["cpu"],
+  },
 };
 export const FILES: Record<string, Pinned> = {
   "asr-tokens": {
@@ -326,4 +376,42 @@ export const FILES: Record<string, Pinned> = {
     bytes: 2072892,
     sha256: "abe93c914993f4dd8c10a7ff9cd97e813fcd1dd28dafb539504b509d8ad6183f",
   },
+  "say-rules": {
+    url: "https://cdn.jsdelivr.net/npm/heb-tts-normalizer@0.2.0/pkg/web/heb_tts_normalizer_wasm_bg.wasm",
+    bytes: 1262324,
+    sha256: "42d6777ef45c309eb805cc65207dda223a3444bebe587ddc177d843302eacd65",
+  },
+  "say-english": {
+    url: "https://cdn.jsdelivr.net/gh/cmusphinx/cmudict@74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict",
+    bytes: 3618488,
+    sha256: "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
+  },
+  "speak-symbols": {
+    url: hf(...BLUE, "onnx/vocab.json"),
+    bytes: 3382,
+    sha256: "9cf96e595f62ea8a36d3be6724b06fb821614c2938d0724852d1a25feff5bad5",
+  },
+  ...Object.fromEntries(
+    // prettier-ignore
+    ([
+      ["maya", 288319, "e0e1ab7de876c6097b2c3e378ed4add4aef2744d98a7755c38e684f2d3760c41"],
+      ["noa", 287992, "34fea6e7746dc16399640604c8de87564bd759659ee91c536c1d30a3e9bab49d"],
+      ["lily", 288400, "8e3d320955ff8faf9ee5363111f9883ad476dd60d9919137d2851dd8c1ecefc1"],
+      ["tamar", 288221, "2ee2bcce78444da3f29417812695ae54d075b95fafaaa05eab40bb1e7ed19766"],
+      ["shira", 288188, "b42d26f1cb8d6ae58b0df074eba753442b56291aaf8d6e5ad2ac45ab66efcd53"],
+      ["yael", 288284, "d8019210bc57798ae03448ecf71e58538d23a69c0c120f7989fa851fc99d1d5a"],
+      ["emma", 288500, "e547c10547a306d3b81448c56e49a6ab03fababce23f15dc121eee19f4a1e9c4"],
+      ["sara", 288412, "373ff9b480cc74961c0df98f9c7cfad9feff000b5ab08237d0e22844546c97a4"],
+      ["adam", 288306, "6b296fe8cb515aca19c5e6accdfc755fe9450867cdd2c4a223414b8e7a734d03"],
+      ["daniel", 288934, "4114b4183caa2f6336f575d380b877ea23015adc92f8d5184c9fef1b031c143a"],
+      ["david", 288731, "07a2f81ac84142602c1c90dcea254af5c8497c4f116f71b2aaa403764c795945"],
+      ["jonathan", 288527, "90f38ae4f18f585419c2705ed5ce0099a4e591258f75d5e872536318ff16bcd9"],
+      ["ethan", 288722, "441e9ed43f163784d435353fe8baca5fb90a978450542eb993d6e656ceef3ab0"],
+      ["michael", 288321, "6ddf319b702b438cc500bee7b85be47cc42d1259282b91428679636e37b2cd91"],
+      ["ariel", 288782, "ac793ec51a7c4cf9fe4980fe254cbdb04f42ac2fbf37007b6e714a9348b9d6f2"],
+    ] as const).map(([name, bytes, sha256]) => [
+      `voice-${name}`,
+      { url: hf(...BLUE, `voices/${name}.json`), bytes, sha256 },
+    ]),
+  ),
 };

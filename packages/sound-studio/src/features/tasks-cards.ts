@@ -1,6 +1,6 @@
 import type { NodeDef, Port, Value } from "../board.ts";
 import type { See } from "../see.ts";
-import { ALL_DAYS, DAYS, UNITS } from "./tasks-when.ts";
+import { ALL_DAYS, DAYS, taskOf, UNITS } from "./tasks-when.ts";
 
 export const GO = "go",
   MESSAGE = "message",
@@ -36,6 +36,11 @@ export const PLACES = [
     ["auto", "שואל רק על דברים חריגים"],
     ["auto-accept-edits", "עורך קבצים לבד, ושואל על השאר"],
     ["approval-required", "שואל לפני כל פעולה"],
+  ] as const,
+  AFTER = [
+    ["nothing", "נשארת פתוחה"],
+    ["settle", "נסגרת"],
+    ["snooze", "נרדמת, וחוזרת אחר כך"],
   ] as const,
   FOLDERS = [
     ["worktree", "בעותק נפרד של הקוד"],
@@ -78,11 +83,21 @@ export const nodes = (see: See): readonly NodeDef[] => {
     trigger({
       type: "at",
       title: "בשעה קבועה",
-      hint: "רצה בשעה הזאת בכל אחד מהימים שנבחרו. אם המחשב היה כבוי ועברו יותר מעשר דקות, מחכים לפעם הבאה.",
+      hint: "רצה בשעה הזאת בכל אחד מהימים שנבחרו.",
       icon: "turn",
       fields: [
         { id: "time", type: "text", input: "time", label: "השעה", value: "08:00", placeholder: "" },
         { id: "days", type: "many", label: "באילו ימים", options: DAYS, value: ALL_DAYS },
+        {
+          id: "late",
+          type: "number",
+          label: "כמה מותר לאחר",
+          hint: "אם המחשב היה כבוי בשעה הזאת ונדלק אחרי יותר זמן, מחכים לפעם הבאה.",
+          min: 1,
+          max: 720,
+          unit: "דקות",
+          value: 10,
+        },
       ],
     }),
     trigger({
@@ -114,14 +129,33 @@ export const nodes = (see: See): readonly NodeDef[] => {
     trigger({
       type: "request",
       title: "בקשה מבחוץ",
-      hint: "רצה בכל פעם שמשהו אחר שולח בקשה לכתובת של המשימה, כמו GitHub או טופס באתר. עד 60 בקשות בדקה.",
+      hint: "רצה בכל פעם שמשהו אחר שולח בקשה לכתובת של המשימה, כמו GitHub או טופס באתר.",
       icon: "globe",
-      fields: [],
+      fields: [
+        {
+          id: "minute",
+          type: "number",
+          label: "כמה פעמים בדקה, לכל היותר",
+          hint: "בקשה מעבר לזה נדחית. 60 זה הכי הרבה שאפשר.",
+          min: 1,
+          max: 60,
+          value: 60,
+        },
+        {
+          id: "waiting",
+          type: "number",
+          label: "כמה בקשות יכולות לחכות לתורן",
+          hint: "כשהתור מלא, בקשה חדשה נדחית.",
+          min: 1,
+          max: 100,
+          value: 20,
+        },
+      ],
     }),
     check({
       type: "gate",
       title: "לבדוק לפני",
-      hint: "פקודה שהמחשב מריץ לפני כל הפעלה, בתיקייה של הפרויקט או של השיחה שממשיכים. אם היא לא מצליחה תוך דקה, מדלגים על ההפעלה הזאת.",
+      hint: "פקודה שהמחשב מריץ לפני כל הפעלה, בתיקייה של הפרויקט או של השיחה שממשיכים. אם היא לא מצליחה, מדלגים על ההפעלה הזאת.",
       icon: "shield",
       single: true,
       fields: [
@@ -131,6 +165,15 @@ export const nodes = (see: See): readonly NodeDef[] => {
           label: "הפקודה",
           value: "",
           placeholder: "git diff --quiet HEAD~1 -- docs",
+        },
+        {
+          id: "seconds",
+          type: "number",
+          label: "כמה זמן מחכים לה",
+          min: 1,
+          max: 600,
+          unit: "שניות",
+          value: 60,
         },
       ],
     }),
@@ -193,9 +236,18 @@ export const nodes = (see: See): readonly NodeDef[] => {
           id: "replay",
           type: "text",
           label: "לוותר על בקשה שכבר טופלה, לפי",
-          hint: "זוכרים כל בקשה שבוע.",
           value: "",
           placeholder: "{{body.id}}",
+        },
+        {
+          id: "days",
+          type: "number",
+          label: "כמה זמן לזכור בקשה שטופלה",
+          min: 1,
+          max: 90,
+          unit: "ימים",
+          value: 7,
+          when: (p) => String(p.replay ?? "").trim() !== "",
         },
         {
           id: "merge",
@@ -243,7 +295,14 @@ export const nodes = (see: See): readonly NodeDef[] => {
       inputs: [into(MESSAGE, "ההודעה")],
       outputs: [out(WORK, "העבודה")],
       fields: [
-        { id: "project", type: "select", label: "הפרויקט", options: see.projects, value: "" },
+        {
+          id: "project",
+          type: "select",
+          label: "הפרויקט",
+          // A task that is saved stays on its computer. A new one runs where its project is.
+          options: (p) => (taskOf(see, see.doc) ? see.projects() : see.projectsOfAll(p.project)),
+          value: "",
+        },
         { id: "mode", type: "select", label: "איזו שיחה", options: MODES, value: "new_thread" },
         {
           id: "thread",
@@ -345,11 +404,41 @@ export const nodes = (see: See): readonly NodeDef[] => {
     step({
       type: "done",
       title: "מה יוצא",
-      hint: "הסוכן עונה בשיחה, ואפשר להמשיך אותה כרגיל.",
+      hint: "הסוכן עונה בשיחה, ואפשר להמשיך אותה כרגיל. אם מישהו כתב בה בינתיים, היא נשארת פתוחה.",
       icon: "check",
       inputs: [into(WORK, "העבודה")],
       outputs: [],
-      fields: [],
+      fields: [
+        {
+          id: "good",
+          type: "select",
+          label: "אחרי הפעלה שהצליחה, השיחה",
+          hint: "סגירה של השיחה מזיזה גם את המשימות שלה ב־Beads, לפי מה שנבחר שם.",
+          options: AFTER,
+          value: "nothing",
+        },
+        {
+          id: "hours",
+          type: "number",
+          label: "לכמה זמן",
+          min: 1,
+          max: 720,
+          unit: "שעות",
+          value: 12,
+          when: (p) => p.good === "snooze",
+        },
+        {
+          id: "bad",
+          type: "select",
+          label: "אחרי הפעלה שנכשלה, המשימה",
+          hint: "הפעלה שנעצרה ביד לא נחשבת כישלון.",
+          options: [
+            ["nothing", "ממשיכה לרוץ כרגיל"],
+            ["pause", "נכבית, עד שמדליקים אותה"],
+          ],
+          value: "nothing",
+        },
+      ],
     }),
   ];
 };

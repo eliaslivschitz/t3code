@@ -2,6 +2,7 @@
 import {
   CLOUD_SPEECH_LABELS,
   EnvironmentDraftCorrectionRequest,
+  EnvironmentSpeechStepsTryRequest,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -13,8 +14,11 @@ import {
   getEnvironmentHexStatus,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  trySpeechSteps,
 } from "../voice-input/environment.ts";
-import { first, pick } from "./coreHandlers.ts";
+import { applyChanges } from "./changes.ts";
+import { Changes, first, Paths, pick } from "./coreHandlers.ts";
+import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type {
   StudioDictationOps,
   StudioDictationTopics,
@@ -32,8 +36,62 @@ import {
 
 type Choice = Awaited<ReturnType<StudioVoice["read"]>>;
 const hasVoice = (host: StudioHost) => host.voice !== undefined;
+const decodeTry = Schema.decodeUnknownPromise(EnvironmentSpeechStepsTryRequest);
 const connectionOf = ({ host, environmentId }: StudioCall) =>
   host.session.preparedConnectionValueAtom(environmentId);
+
+const CHOICES = { "voice.correction": "correction", "voice.cleanup": "cleanup" } as const;
+const isChoice = (path: string): path is keyof typeof CHOICES => path in CHOICES;
+const choicesOf = (choice: Choice, paths: readonly string[]): StudioValues =>
+  Object.fromEntries(
+    paths.map((path) => {
+      if (!isChoice(path)) throw new StudioError("unsupported", `The studio has no ${path}`);
+      return [path, choice[CHOICES[path]]];
+    }),
+  );
+
+async function saveChoices(voice: StudioVoice, changes: readonly StudioChange[]) {
+  const paths = changes.map(({ path }) => path),
+    current = choicesOf(await voice.read(), paths),
+    merged = applyChanges(current, changes);
+  if (merged.conflicts)
+    throw new StudioError("conflict", "Someone changed this meanwhile", current);
+  const next: { correction?: boolean; cleanup?: boolean } = {};
+  for (const path of paths.filter(isChoice)) {
+    const value = merged.values[path];
+    if (current[path] === null || typeof value !== "boolean")
+      throw new StudioError("unsupported", "This app does not do that");
+    next[CHOICES[path]] = value;
+  }
+  await voice.save!(next);
+  return choicesOf(await voice.read(), paths);
+}
+
+/** Tells what this device chose, now and after every change of it. */
+function followChoice(
+  voice: StudioVoice,
+  on: (choice: Choice) => void,
+  lose: (e: unknown) => void,
+) {
+  let latest = 0;
+  const again = () => {
+      const mine = (latest += 1);
+      void voice.read().then(
+        (choice) => {
+          if (mine === latest) on(choice);
+        },
+        (error: unknown) => {
+          if (mine === latest) lose(error);
+        },
+      );
+    },
+    stop = voice.onChanged(again);
+  again();
+  return () => {
+    latest = -1;
+    stop();
+  };
+}
 
 function deviceOf(host: StudioHost, { destination, terms: _, ...rest }: Choice): StudioVoiceDevice {
   const route = (part: Pick<StudioVoiceDevice, "route"> & Partial<StudioVoiceDevice>) => ({
@@ -82,12 +140,13 @@ const BEHIND_STATUS = [
   "hexLanguage",
   "speechModelId",
   "speechAcceleration",
+  "speechSteps",
 ];
 const AGAIN_MS = 2_000;
 
 async function statusOf(call: StudioCall, voice: StudioVoice): Promise<StudioVoiceStatus> {
   const prepared = Option.getOrNull(call.host.registry.get(connectionOf(call)));
-  if (prepared === null) return { hex: null, builtin: null };
+  if (prepared === null) return { hex: null, builtin: null, steps: null, failures: [] };
   // An older computer knows only some of these, and an answer that is missing is no failure here.
   const asked = <A>(answer: Promise<A>) => answer.catch(() => null),
     engine = call.host.registry.get(
@@ -117,11 +176,14 @@ async function statusOf(call: StudioCall, voice: StudioVoice): Promise<StudioVoi
             : Math.min(100, Math.floor((100 * downloaded) / size)),
       })),
     },
+    steps: status?.steps ?? null,
+    failures: status?.stepFailures ?? [],
   };
 }
 /** Whether something there will be different in a moment, with nobody touching a setting. */
-const isMoving = ({ hex, builtin }: StudioVoiceStatus) =>
+const isMoving = ({ hex, builtin, failures }: StudioVoiceStatus) =>
   (hex !== null && ["starting", "downloading", "loading"].includes(hex.phase)) ||
+  failures.some((f) => f.downloading) ||
   builtin?.models.some((m) => m.state === "downloading" || m.state === "verifying") === true;
 
 export const dictationOps: OpHandlers<StudioDictationOps> = {
@@ -154,40 +216,66 @@ export const dictationOps: OpHandlers<StudioDictationOps> = {
       };
     },
   },
+  "voice.hear": {
+    offered: hasVoice,
+    input: Schema.toEncoded(EnvironmentSpeechStepsTryRequest),
+    run: async (call, input) => {
+      const voice = call.host.voice!,
+        { destination } = await voice.read(),
+        chosen =
+          destination !== null &&
+          destination !== "off" &&
+          destination.kind !== "device" &&
+          destination.environmentId === call.environmentId;
+      if (!chosen) throw new StudioError("forbidden", "This device does not send its sound there");
+      const payload = await decodeTry(input),
+        prepared = await first(call, connectionOf(call), Option.getOrNull);
+      return voice.run(
+        trySpeechSteps(prepared, payload, () => !call.signal.aborted),
+        call.signal,
+      );
+    },
+  },
+  "voice.save": {
+    local: true,
+    offered: (host) => host.voice?.save !== undefined,
+    input: Changes,
+    run: ({ host }, { changes }) => saveChoices(host.voice!, changes),
+  },
 };
 
 export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
+  voice: {
+    local: true,
+    offered: (host) => host.voice?.save !== undefined,
+    input: Paths,
+    watch: ({ host }, { paths }, emit) => {
+      if (!paths.every(isChoice))
+        throw new StudioError("unsupported", "The studio has no such choice");
+      return followChoice(host.voice!, (choice) => emit(choicesOf(choice, paths)), emit.lose);
+    },
+  },
   "voice.device": {
     local: true,
     offered: hasVoice,
     input: Schema.Null,
     watch: ({ host }, _input, emit) => {
-      const voice = host.voice!;
-      let choice: Choice | undefined,
-        latest = 0;
+      let choice: Choice | undefined;
       const tell = () => {
           if (choice) emit(deviceOf(host, choice));
         },
-        again = () => {
-          const mine = (latest += 1);
-          void voice.read().then(
+        stops = [
+          followChoice(
+            host.voice!,
             (next) => {
-              if (mine !== latest) return;
               choice = next;
               tell();
             },
-            (error) => {
-              if (mine === latest) emit.lose(error);
-            },
-          );
-        },
-        stops = [
-          voice.onChanged(again),
+            emit.lose,
+          ),
           host.registry.subscribe(host.presentations.presentationsAtom, tell),
         ];
-      again();
       return () => {
-        latest = -1;
         for (const stop of stops) stop();
       };
     },

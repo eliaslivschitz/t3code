@@ -8,6 +8,7 @@ import { magicComposerEnvironment } from "../../state/magicComposer.ts";
 import { magicComposerSync } from "../../state/magicComposerSync.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { studioCanvasEnvironment } from "../../state/studioCanvases.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { chooseSettingsTarget, settingsTargetAtom } from "../settings/EnvironmentPicker.tsx";
 import { studioVoice } from "../voice/studioVoice.ts";
@@ -21,6 +22,7 @@ export const createStudioHost = (leave: () => void): StudioHost => ({
   magicComposer: magicComposerEnvironment,
   magicComposerSync,
   cameraTakes: cameraTakeEnvironment,
+  canvases: studioCanvasEnvironment,
   projects: environmentProjects,
   threads: environmentThreadShells,
   voice: studioVoice,

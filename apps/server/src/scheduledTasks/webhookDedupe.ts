@@ -34,12 +34,13 @@ const claimReplayKey = Effect.fn(function* (
   replayKey: string,
   deliveryId: string,
   now: number,
+  days = 7,
 ) {
   if (replayKey === "") return;
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM scheduled_task_webhook_replay_keys WHERE expires_at <= ${now}`;
   yield* sql`INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
-    VALUES (${taskId}, ${replayKey}, ${deliveryId}, ${now + 7 * 24 * 60 * 60 * 1000})`;
+    VALUES (${taskId}, ${replayKey}, ${deliveryId}, ${now + days * 24 * 60 * 60 * 1000})`;
 });
 
 export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhookDedupe")(function* (
@@ -69,7 +70,13 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
     yield* reserve;
   }
   // Coalesced requests retain their validation slot, bounding writes without dropping accepted payloads.
-  yield* claimReplayKey(task.id, replayKey, pending[0]?.delivery_id ?? deliveryId, now);
+  yield* claimReplayKey(
+    task.id,
+    replayKey,
+    pending[0]?.delivery_id ?? deliveryId,
+    now,
+    dedupe.replayDays,
+  );
   const requestJson = yield* encodePendingRequest({
     method: request.method,
     path: request.path,
@@ -106,7 +113,13 @@ export const acceptImmediateWebhookDedupe = Effect.fn(
   );
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
   yield* reserve;
-  yield* claimReplayKey(task.id, replayKey, deliveryId, now);
+  yield* claimReplayKey(
+    task.id,
+    replayKey,
+    deliveryId,
+    now,
+    task.schedule.type === "webhook" ? task.schedule.dedupe?.replayDays : undefined,
+  );
   return "run" as const;
 });
 

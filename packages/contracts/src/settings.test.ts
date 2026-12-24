@@ -565,6 +565,18 @@ describe("Magic Composer server settings", () => {
     ]);
   });
 
+  it("asks for a synced setting the authority that the same change needs by hand", () => {
+    const scopes = (key: string, value: unknown) =>
+      requiredScopesForServerSettingsPatch({ syncUserSettings: [{ key, value }] });
+    const runsCommands = [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
+    const action = { id: "test", name: "Test", command: "npm test" };
+    expect(scopes("defaultProjectScripts.test", action)).toEqual(runsCommands);
+    expect(scopes("project.app.projectScripts.test", action)).toEqual(runsCommands);
+    expect(scopes("project.app.projectScripts", ["test"])).toEqual(runsCommands);
+    expect(scopes("mcpServers.github", "off")).toEqual([AuthProvidersManageScope]);
+    expect(scopes("workflowsEnabled", true)).toEqual([AuthSettingsWriteScope]);
+  });
+
   it("round-trips a model rotation with notes through a sparse settings.json write", () => {
     const rotation = [
       { instanceId: "codex", model: "gpt-6.2-sol", note: "Go-to coding model.", effort: "low" },
@@ -625,6 +637,27 @@ describe("Magic Composer server settings", () => {
         magicComposer: { allowedDestinations: ["here", "futureDestination", "new"] },
       }).magicComposer.allowedDestinations,
     ).toEqual(["here", "new"]);
+    // The same goes for a question that it cannot read, and an answer that does something new to it.
+    const split = { _tag: "split", id: "s", before: 0, rule: "", sure: 0.75, unsure: "confirm" };
+    const choice = (id: string, effect: object) => ({
+      _tag: "choice",
+      id,
+      before: null,
+      ask: "Is it a bug?",
+      sure: 0.8,
+      unsure: "continue",
+      answers: [
+        { text: "yes", effect },
+        { text: "no", effect: { _tag: "nothing" } },
+      ],
+    });
+    const asks = choice("a", { _tag: "destinations", kinds: ["new"] });
+    const questions = [split, { ...split, _tag: "grade" }, choice("b", { _tag: "newer" }), asks];
+    const known = decodeServerSettings({ magicComposer: { questions } }).magicComposer;
+    expect(known.questions).toEqual([split, asks]);
+    expect(encodeUnknownServerSettings({ magicComposer: known })).toMatchObject({
+      magicComposer: { questions: [split, asks] },
+    });
 
     const saved = decodeServerSettings({
       magicComposer: {

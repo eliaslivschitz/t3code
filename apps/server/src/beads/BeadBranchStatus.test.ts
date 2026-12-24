@@ -14,7 +14,10 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BeadBranches from "../persistence/BeadBranches.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BeadBranchStatus from "./BeadBranchStatus.ts";
+import * as BeadsBranchMerge from "./BeadsBranchMerge.ts";
+import * as BeadsService from "./BeadsService.ts";
 
 const projectId = ProjectId.make("project:bead-branches");
 const threadId = ThreadId.make("thread:bead-branches");
@@ -146,7 +149,7 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
     const origin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-origin-" });
     yield* git("init", "-q", "--bare", origin);
     yield* git("remote", "add", "origin", origin);
-    for (const branch of ["merged", "fresh", "deleted", "dropped", "pushed"]) {
+    for (const branch of ["merged", "tidied", "fresh", "deleted", "dropped", "pushed"]) {
       yield* git("branch", branch);
       yield* link(`app-${branch}`, branch);
     }
@@ -157,7 +160,10 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
     yield* commitOn("merged", "merged.txt");
     yield* git("merge", "-q", "--no-ff", "-m", "merge", "merged");
     yield* git("merge", "-q", "--no-ff", "-m", "merge late", "late");
-    yield* git("branch", "-D", "deleted");
+    // Merged and deleted before anyone looked.
+    yield* commitOn("tidied", "tidied.txt");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge tidied", "tidied");
+    yield* git("branch", "-D", "deleted", "tidied");
     yield* commitOn("pushed", "pushed.txt");
     yield* git("push", "-q", "origin", "main", "pushed");
     yield* git("branch", "-D", "pushed");
@@ -183,6 +189,7 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
     // lives on only at the remote, unmerged.
     assert.deepStrictEqual(yield* states, {
       merged: "merged",
+      tidied: "merged",
       fresh: "open",
       deleted: "gone",
       dropped: "abandoned",
@@ -200,6 +207,51 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
     assert.strictEqual((yield* states).dropped, "open");
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("a merge closes a bead once, only for work of its own and only once chosen", () => {
+  const closed: Array<string> = [];
+  const beads = {
+    canServe: () => Effect.succeed(true),
+    request: (_project: ProjectId, request: BeadsService.BeadsHttpRequest) => {
+      if (request.method === "POST") closed.push(request.path);
+      const id = /id="([^"]+)"/.exec(String(request.query?.q))?.[1] ?? "";
+      return Effect.succeed({ items: [{ id, title: id, status: "open", priority: 2 }] });
+    },
+  } as unknown as BeadsService.BeadsService["Service"];
+  return Effect.gen(function* () {
+    const { git, commitOn, link, states } = yield* repository;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const { sweep } = yield* BeadsBranchMerge.BeadsBranchMerge;
+    const merge = (branch: string) =>
+      Effect.gen(function* () {
+        yield* commitOn(branch, `${branch}.txt`);
+        yield* git("merge", "-q", "--no-ff", "-m", `merge ${branch}`, branch);
+      });
+    const claim = (branch: string) =>
+      git("branch", branch).pipe(Effect.andThen(link(`app-${branch}`, branch)));
+    yield* claim("before");
+    yield* TestClock.adjust("1 minute");
+    yield* settings.updateSettings({ beads: { onBranchMerged: "close" } });
+    yield* merge("before");
+    yield* claim("after");
+    yield* claim("moved");
+    yield* merge("after");
+    // No commit of its own: it was only brought up to date, so its work has not begun.
+    yield* git("branch", "-f", "moved", "main");
+    yield* sweep();
+    yield* sweep();
+    assert.deepStrictEqual(yield* states, { before: "merged", after: "merged", moved: "merged" });
+    assert.deepStrictEqual(closed, ["/issues/app-after:close"]);
+  }).pipe(
+    Effect.provide(
+      BeadsBranchMerge.layer.pipe(
+        Layer.provide(Layer.succeed(BeadsService.BeadsService, beads)),
+        Layer.provideMerge(ServerSettings.layerTest({ beads: { enabled: true } })),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  );
+});
 
 it.effect("counts a merged pull request only for the commit it merged, since the link", () =>
   Effect.gen(function* () {

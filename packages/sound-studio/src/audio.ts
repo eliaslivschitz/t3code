@@ -1,7 +1,7 @@
 import { resample } from "./dsp.ts";
 import { onPhone } from "./host.ts";
 import type { Gap, Track } from "./store.ts";
-import { SR } from "./types.ts";
+import { FULL, SR, type AudioItem } from "./types.ts";
 
 export interface MicOptions {
   readonly echo: boolean;
@@ -165,38 +165,55 @@ export class Player {
     if (!this.track || !this.context) return this.from;
     return Math.min(this.until, this.from + Math.max(0, this.context.currentTime - this.began));
   }
-  async play(track: Track, from = 0, to = track.samples / SR, keep?: (second: number) => boolean) {
+  /** `grows` says that more of the track is still being made. It plays on, and waits when it has to. */
+  async play(track: Track, from = 0, grows: () => boolean = () => false) {
     this.stop();
     const turn = ++this.turn,
+      sound = track.full ?? track,
+      { rate } = sound,
       c = (this.context ??= new AudioContext()),
       STEP = 2;
     void c.resume();
     this.track = track;
     this.from = Math.max(0, from);
-    this.until = Math.min(track.samples / SR, to);
+    this.until = this.from;
     this.began = c.currentTime + 0.06;
     this.onChange();
-    for (let at = this.from; at < this.until && turn === this.turn; at += STEP) {
-      const x = await track.read(
-        Math.round(at * SR),
-        Math.round(Math.min(this.until, at + STEP) * SR),
+    for (let at = this.from; turn === this.turn;) {
+      const more = grows();
+      this.until = Math.max(this.from, sound.samples / rate);
+      const x = await sound.read(
+        Math.round(at * rate),
+        Math.round(Math.min(this.until, at + STEP) * rate),
       );
       if (turn !== this.turn) return;
-      if (!x.length) break;
-      if (keep) for (let i = 0; i < x.length; i++) if (!keep(at + i / SR)) x[i] = 0;
-      const b = c.createBuffer(1, x.length, SR),
-        s = c.createBufferSource();
+      if (!x.length) {
+        if (!more) break;
+        await new Promise((r) => setTimeout(r, 100));
+        continue;
+      }
+      const b = c.createBuffer(1, x.length, rate),
+        s = c.createBufferSource(),
+        late = c.currentTime + 0.06 - (this.began + at - this.from);
+      // What was not ready in time moves everything after it.
+      if (late > 0.06) this.began += late;
       b.copyToChannel(x, 0);
       s.buffer = b;
       s.connect(c.destination);
       s.start(this.began + at - this.from);
       this.live.push(s);
-      const ahead = this.began + at - this.from - c.currentTime - 3;
+      s.addEventListener("ended", () => (this.live = this.live.filter((v) => v !== s)));
+      at += x.length / rate;
+      const ahead = this.began + at - this.from - c.currentTime - 5;
       if (ahead > 0) await new Promise((r) => setTimeout(r, ahead * 1000));
     }
-    const left = this.began + this.until - this.from - c.currentTime;
-    if (turn === this.turn)
-      setTimeout(() => turn === this.turn && this.stop(), Math.max(0, left * 1000) + 60);
+    // A busy device plays slower than its clock, so the end is where the sound says it is.
+    for (;;) {
+      const left = this.began + this.until - this.from - c.currentTime;
+      if (turn !== this.turn || left <= 0) break;
+      await new Promise((r) => setTimeout(r, left * 1000 + 60));
+    }
+    if (turn === this.turn) this.stop();
   }
   stop() {
     const was = this.track !== undefined;
@@ -224,12 +241,14 @@ export class Monitor {
     this.volume = volume;
     void this.context.resume();
   }
-  push(x: Float32Array) {
+  push({ x: heard, full }: AudioItem) {
     const c = this.context,
+      x = full ?? heard,
+      rate = full ? FULL : SR,
       now = c.currentTime;
     if (this.next < now) this.next = now + 0.12;
     if (this.next > now + 1.5) return;
-    const b = c.createBuffer(1, x.length, SR),
+    const b = c.createBuffer(1, x.length, rate),
       s = c.createBufferSource(),
       g = c.createGain();
     b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
@@ -237,7 +256,7 @@ export class Monitor {
     s.buffer = b;
     s.connect(g).connect(c.destination);
     s.start(this.next);
-    this.next += x.length / SR;
+    this.next += x.length / rate;
   }
   close() {
     void this.context.close();

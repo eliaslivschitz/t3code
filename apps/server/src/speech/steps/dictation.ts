@@ -1,0 +1,504 @@
+import type { SpeechStepCard } from "@t3tools/contracts";
+import {
+  Chain,
+  HOSTED,
+  plan,
+  without,
+  type AudioItem,
+  type ChainEnd,
+  type ChainGraph,
+  type ChainProblem,
+  type EventItem,
+  type GateItem,
+  type Item,
+  type Kind,
+  type RunOptions,
+  type SpeakerItem,
+  type Tensors,
+  type TextItem,
+} from "@t3tools/sound-studio/chain";
+
+export const SR = 16_000;
+/** Raw sound kept to hear again after a step fails; beyond this a broken graph may lose the oldest. */
+export const MAX_KEPT = 120 * SR;
+const REPLAY_CHUNK = SR / 2;
+const LEVEL = 512;
+
+const ENDS: Readonly<Record<string, ChainEnd>> = {
+  mic: { inputs: [], outputs: [{ id: "out", kind: "audio" }] },
+  engine: { inputs: [{ id: "in", kind: "audio" }], outputs: [{ id: "out", kind: "text" }] },
+  draft: { inputs: [{ id: "in", kind: "text" }], outputs: [] },
+};
+const words = (parts: readonly string[]) => parts.filter(Boolean).join(" ");
+const isStep = (n: { readonly type: string }) => !Object.hasOwn(ENDS, n.type);
+
+/**
+ * Plans the steps and closes the way where it would lose words: a draft that nothing writes takes
+ * the recognition's text, and a recognition whose text is used hears the microphone if nothing else.
+ */
+export function shape(given: ChainGraph) {
+  const nodes = [
+    ...Object.keys(ENDS).map((id) => ({ id, type: id, params: {} })),
+    ...given.nodes.filter((n) => isStep(n) && !Object.hasOwn(ENDS, n.id)),
+  ];
+  const first = plan({ nodes, wires: given.wires }, ENDS, "engine");
+  let wires = [...first.graph.wires];
+  if (!wires.some((w) => w.to === "draft"))
+    wires.push({ from: "engine", out: "out", to: "draft", in: "in" });
+  // Nobody reads its text, so it is not asked at all.
+  if (!wires.some((w) => w.from === "engine")) wires = wires.filter((w) => w.to !== "engine");
+  else if (!wires.some((w) => w.to === "engine"))
+    wires.push({ from: "mic", out: "out", to: "engine", in: "in" });
+  const second = plan({ nodes: first.graph.nodes, wires }, ENDS, "engine");
+  return { graph: second.graph, problems: [...first.problems, ...second.problems] };
+}
+export const hasSteps = (graph: ChainGraph) => graph.nodes.some(isStep);
+export const shapeWithout = (graph: ChainGraph, left: Iterable<string>) =>
+  shape(without(graph, left, ENDS, "engine")).graph;
+/** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
+export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
+/** Steps stand between the recognition and the draft, so its open text is not shown. */
+export const hasTextSteps = (graph: ChainGraph) =>
+  graph.wires.some((w) => w.from === "engine" && w.to !== "draft");
+
+export type StepsHost = {
+  readonly run: (
+    key: string,
+    model: string,
+    feeds: Tensors,
+    options: RunOptions,
+  ) => Promise<Tensors>;
+  readonly bytes: (file: string) => Promise<Uint8Array>;
+  /** A model's own words for what this step was given. */
+  readonly rewrite: (node: string, text: string) => Promise<string>;
+  /** Forgets what `carry` kept for every key that starts with this. */
+  readonly drop: (prefix: string) => void;
+};
+
+/** What one call gave: sound for the recognition, and text for the draft. */
+export type StepsReply = {
+  readonly heard: Float32Array<ArrayBuffer>;
+  readonly add: string;
+  readonly tentative: string;
+  /** Something was said that is not in `add` yet, or steps are still working. */
+  readonly open: boolean;
+  readonly usesEngine: boolean;
+  readonly textSteps: boolean;
+  /** Words that text steps still have. If the thread dies with them, they go on as they are. */
+  readonly held: string;
+  /** The first sample whose words are neither with the recognition nor in `add` or `held`. */
+  readonly keepFrom: number;
+  readonly problems: ReadonlyArray<ChainProblem>;
+  /** What each step did so far, when a way is only tried. */
+  readonly cards?: ReadonlyArray<SpeechStepCard>;
+};
+
+/** What the nodes of a tried way gave, in short. */
+class Trace {
+  private readonly texts = new Map<string, Map<string, string>>();
+  private readonly gates = new Map<string, { on: number; until: number }>();
+  private readonly labels = new Map<string, Set<string>>();
+  private readonly speakers = new Map<string, Map<string, number>>();
+
+  add(node: string, kind: Kind, item: Item) {
+    if (kind === "text") {
+      const { id, text, final } = item as TextItem;
+      if (final) this.texts.set(node, (this.texts.get(node) ?? new Map()).set(id, text.trim()));
+    } else if (kind === "gate") {
+      const { t, n, on } = item as GateItem,
+        gate = this.gates.get(node) ?? { on: 0, until: 0 },
+        // After a step failed, a gate can judge the same moments again.
+        fresh = Math.max(0, t + n - Math.max(t, gate.until));
+      this.gates.set(node, { on: gate.on + (on ? fresh : 0), until: gate.until + fresh });
+    } else if (kind === "events")
+      this.labels.set(node, (this.labels.get(node) ?? new Set()).add((item as EventItem).label));
+    else if (kind === "speakers") {
+      const { id, speaker, drop } = item as SpeakerItem,
+        said = this.speakers.get(node) ?? new Map<string, number>();
+      if (drop) said.delete(id);
+      else said.set(id, speaker);
+      this.speakers.set(node, said);
+    }
+  }
+  card(id: string): SpeechStepCard {
+    const text = this.texts.get(id),
+      gate = this.gates.get(id),
+      speakers = this.speakers.get(id),
+      labels =
+        this.labels.get(id) ??
+        (speakers && new Set([...speakers.values()].sort((a, b) => a - b).map((n) => `${n + 1}`)));
+    return {
+      id,
+      ...(text && { text: words([...text.values()]) }),
+      ...(gate && { share: gate.until ? gate.on / gate.until : 0 }),
+      ...(labels && { labels: [...labels] }),
+    };
+  }
+}
+
+export function concat(parts: readonly Float32Array[]) {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+const joined = (items: readonly TextItem[], instead: TextItem) => ({
+  t0: (items[0] ?? instead).t0,
+  t1: (items.at(-1) ?? instead).t1,
+});
+/** A step can make sound louder than a recognition takes, and one such sample is refused as no audio. */
+const inRange = (v: number) => Math.max(-1, Math.min(1, v));
+const loudness = (x: Float32Array) => Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length);
+
+/** Writes who speaks into the text itself, once for every time that it is somebody else. */
+class Script {
+  private last: number | undefined;
+  named(item: TextItem): TextItem {
+    const { speaker } = item,
+      text = item.text.trim();
+    if (!text || speaker === undefined || speaker === this.last) return item;
+    this.last = speaker;
+    const who = /[א-ת]/.test(text) ? "דובר" : "Speaker";
+    return { ...item, text: `${who} ${speaker + 1}: ${text}` };
+  }
+}
+
+/** A step that rewrites everything it was given at once, because a sentence alone has no context. */
+type Rewrite = {
+  finals: TextItem[];
+  readonly script: Script;
+  readonly open: Map<string, TextItem>;
+  shown: string;
+  answer?: Promise<string | undefined>;
+};
+
+/**
+ * One dictation through the user's steps. A step that fails is left out and the chain is built
+ * again; what it held is heard again from the raw sound. Closed-gate sound stays as silence of the
+ * same length: Hex ends a phrase after 0.8 s of quiet, so cutting it would join two sentences.
+ */
+export class StepsDictation {
+  private readonly base: ChainGraph;
+  private readonly key: string;
+  private readonly host: StepsHost;
+  private readonly left: Set<string>;
+  private graph: ChainGraph;
+  private chain: Chain;
+  private turn = 0;
+  private broken: ChainProblem | undefined;
+  private problems: ChainProblem[] = [];
+  private head = 0;
+  private keptFrom = 0;
+  private kept: Float32Array[] = [];
+  private micEnded = false;
+  private engineEnded = false;
+  /** Where the sound that the recognition got ends. */
+  private heard = 0;
+  private forEngine: Float32Array[] = [];
+  /** How loud the recognition's sound was since its last text: that is where its words were. */
+  private levels: { t: number; v: number }[] = [];
+  private finals: TextItem[] = [];
+  private saidUntil = 0;
+  private drafted = 0;
+  private adds: string[] = [];
+  private openTexts = new Map<string, TextItem>();
+  private engineTentative = "";
+  private readonly script = new Script();
+  private readonly rewrites = new Map<string, Rewrite>();
+  private asked: Promise<void>[] = [];
+  private readonly trace: Trace | undefined;
+
+  constructor(
+    graph: ChainGraph,
+    key: string,
+    host: StepsHost,
+    left: Iterable<string> = [],
+    tried = false,
+  ) {
+    this.trace = tried ? new Trace() : undefined;
+    this.base = graph;
+    this.key = key;
+    this.host = host;
+    this.left = new Set(left);
+    this.graph = shapeWithout(graph, this.left);
+    this.chain = this.build();
+  }
+
+  /** The microphone's next samples. One call at a time: each waits for the steps to finish. */
+  async sound(x: Float32Array, last: boolean) {
+    if (x.length) {
+      const t = this.head;
+      this.head += x.length;
+      this.kept.push(x);
+      const from = Math.max(this.head - MAX_KEPT, this.keepFrom());
+      while (this.kept.length && this.keptFrom + this.kept[0]!.length <= from)
+        this.keptFrom += this.kept.shift()!.length;
+      this.chain.push("mic", "out", "audio", { t, x });
+    }
+    if (last && !this.micEnded) {
+      this.micEnded = true;
+      this.chain.end("mic");
+    }
+    await this.settle();
+    return this.reply();
+  }
+
+  /** What the recognition answered: text it locked, and text still open. `last` ends it. */
+  async said(add: string, tentative: string, last: boolean) {
+    if (add.trim()) this.finals.push(this.timed(add.trim()));
+    if (add.trim()) this.chain.push("engine", "out", "text", this.finals.at(-1)!);
+    this.engineTentative = hasTextSteps(this.graph) ? "" : tentative.trim();
+    const at = this.saidUntil,
+      open: TextItem = { id: "engine", t0: at, t1: at, text: tentative.trim(), final: false };
+    for (const w of this.graph.wires)
+      if (w.from === "engine" && this.rewrites.has(w.to)) this.hold(w.to, open);
+    if (last && !this.engineEnded) {
+      this.engineEnded = true;
+      this.chain.end("engine");
+    }
+    await this.settle();
+    return this.reply();
+  }
+
+  private reply(): StepsReply {
+    const add = this.adds.join(" "),
+      heard = concat(this.forEngine),
+      { problems } = this,
+      open = [...this.openTexts.values()].toSorted((a, b) => a.t0 - b.t0).map((i) => i.text);
+    this.adds = [];
+    this.forEngine = [];
+    this.problems = [];
+    if (this.engineTentative) open.push(this.engineTentative);
+    return {
+      heard,
+      add,
+      tentative: open.join(" ").trim(),
+      open: this.openTexts.size > 0,
+      usesEngine: usesEngine(this.graph),
+      textSteps: hasTextSteps(this.graph),
+      held: this.held(),
+      keepFrom: usesEngine(this.graph) ? this.heard : this.keepFrom(),
+      problems,
+      ...(this.trace && { cards: this.cards(this.trace) }),
+    };
+  }
+
+  private cards(trace: Trace) {
+    return this.graph.nodes.flatMap((n) =>
+      isStep(n) || (n.id === "engine" && usesEngine(this.graph)) ? [trace.card(n.id)] : [],
+    );
+  }
+
+  async close() {
+    this.chain.close();
+    await this.chain.idle();
+    this.host.drop(`${this.key}/`);
+  }
+
+  /** Where hearing again starts: what the recognition has not heard, or the draft not written. */
+  private keepFrom() {
+    const written = Math.floor(this.written() * SR);
+    if (!usesEngine(this.graph)) return written;
+    return hasTextSteps(this.graph) ? Math.min(this.heard, written) : this.heard;
+  }
+
+  /** The first rewriting step on the way of the draft's words: what it holds is as good as written. */
+  private keeper() {
+    let found: string | undefined;
+    for (let at: string | undefined = "draft"; at !== undefined;) {
+      at = this.graph.wires.find((w) => w.to === at && w.in === "in")?.from;
+      if (at !== undefined && this.rewrites.has(at)) found = at;
+    }
+    return found === undefined ? undefined : this.rewrites.get(found);
+  }
+  private written() {
+    return Math.max(this.drafted, this.keeper()?.finals.at(-1)?.t1 ?? 0);
+  }
+  private held() {
+    const keeper = this.keeper(),
+      written = this.written(),
+      waiting = this.engineEnded ? [] : this.finals.filter((i) => i.t0 >= written),
+      kept = keeper && !keeper.answer ? keeper.finals : [];
+    return words([...kept, ...waiting].map((i) => i.text));
+  }
+
+  /** Shows what a rewriting step was given so far; its answer replaces that at the end. */
+  private hold(node: string, item: TextItem) {
+    const rewrite = this.rewrites.get(node)!;
+    if (rewrite.answer) return;
+    rewrite.open.delete(item.id);
+    if (item.text.trim()) {
+      if (item.final) rewrite.finals.push(rewrite.script.named(item));
+      else rewrite.open.set(item.id, item);
+    }
+    const all = [...rewrite.finals, ...rewrite.open.values()],
+      text = words(all.map((i) => i.text.trim()));
+    if (text === rewrite.shown) return;
+    rewrite.shown = text;
+    const { t0, t1 } = joined(all, item);
+    this.chain.push(node, "out", "text", { id: node, t0, t1, text, final: false });
+  }
+
+  /** Everything is in, so the model is asked, once. Without its answer the words go on as they were. */
+  private rewrite(node: string) {
+    const rewrite = this.rewrites.get(node);
+    if (!rewrite) return;
+    const { finals } = rewrite,
+      { chain } = this,
+      text = words(finals.map((i) => i.text));
+    if (!text) return chain.end(node);
+    rewrite.answer ??= this.host.rewrite(node, text).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.problems.push({ id: node, type: "rewrite", message });
+      return undefined;
+    });
+    const { t0, t1 } = joined(finals, finals[0]!);
+    const said = finals.flatMap((i) => i.words ?? [{ text: i.text, t0: i.t0, t1: i.t1 }]);
+    this.asked.push(
+      rewrite.answer.then((answer) => {
+        if (chain !== this.chain) return;
+        // After a later step failed, the draft can already have it.
+        if (t0 >= this.drafted)
+          chain.push(node, "out", "text", {
+            id: node,
+            t0,
+            t1,
+            final: true,
+            ...(answer ? { text: answer } : { text, words: said }),
+          });
+        chain.end(node);
+      }),
+    );
+  }
+
+  /** The recognition gives no times, so its letters are spread over the loud moments it heard. */
+  private timed(text: string): TextItem {
+    const top = this.levels.reduce((most, l) => Math.max(most, l.v), 0),
+      loud = this.levels.filter((l) => l.v >= top * 0.15),
+      list = text.split(/\s+/),
+      letters = list.reduce((n, w) => n + w.length + 1, 0),
+      when = (letter: number) =>
+        loud[Math.min(loud.length - 1, Math.floor((letter / letters) * loud.length))]?.t ??
+        this.saidUntil;
+    let at = 0;
+    // A moment inside each word, not its length: one that reached over a pause would count as quiet.
+    const words = list.map((w) => {
+      const t0 = Math.max(this.saidUntil, when(at + w.length / 2));
+      at += w.length + 1;
+      return { text: w, t0, t1: t0 + 0.05 };
+    });
+    const item: TextItem = {
+      id: `e${this.finals.length}`,
+      t0: words[0]!.t0,
+      t1: words.at(-1)!.t1,
+      text,
+      final: true,
+      words,
+    };
+    this.saidUntil = item.t1;
+    this.levels = [];
+    return item;
+  }
+
+  private build() {
+    const turn = ++this.turn,
+      prefix = `${this.key}/${turn}/`,
+      keeper = this.keeper();
+    for (const { id, type } of this.graph.nodes) {
+      if (!Object.hasOwn(HOSTED, type)) continue;
+      const before = this.rewrites.get(id);
+      if (before?.answer) continue;
+      // What the first one holds is not heard again; the others get theirs a second time.
+      const { finals, script } =
+        before && before === keeper ? before : { finals: [], script: new Script() };
+      this.rewrites.set(id, { finals, script, open: new Map(), shown: "" });
+    }
+    return new Chain(this.graph, ENDS, {
+      run: (node, model, feeds, options) => this.host.run(prefix + node, model, feeds, options),
+      bytes: (file) => this.host.bytes(file),
+      take: (node, _port, kind, item) => {
+        if (turn === this.turn) this.received(node, kind, item);
+      },
+      ...(this.trace && {
+        gave: (node, kind, item) => this.trace?.add(node, kind, item),
+      }),
+      ended: (node) => {
+        if (turn === this.turn) this.rewrite(node);
+      },
+      fail: (node, message) => {
+        if (turn !== this.turn) return;
+        const type = this.graph.nodes.find((n) => n.id === node)?.type ?? "";
+        this.broken ??= { id: node, type, message };
+      },
+    });
+  }
+
+  private received(node: string, kind: Kind, item: Item) {
+    if (node === "engine" && kind === "audio") {
+      const { t, x } = item as AudioItem,
+        // After a step failed, sound it already had comes by a second time.
+        fresh = x.subarray(Math.max(0, this.heard - t));
+      if (!fresh.length) return;
+      this.forEngine.push(fresh.map(inRange));
+      const from = t + x.length - fresh.length;
+      for (let i = 0; i < fresh.length; i += LEVEL)
+        this.levels.push({ t: (from + i) / SR, v: loudness(fresh.subarray(i, i + LEVEL)) });
+      this.heard = t + x.length;
+    } else if (node === "draft" && kind === "text") {
+      const text = item as TextItem;
+      this.openTexts.delete(text.id);
+      if (!text.final) {
+        if (text.text.trim()) this.openTexts.set(text.id, text);
+        return;
+      }
+      if (text.text.trim()) this.adds.push(this.script.named(text).text.trim());
+      this.drafted = Math.max(this.drafted, text.t1);
+    } else if (kind === "text" && this.rewrites.has(node)) this.hold(node, item as TextItem);
+  }
+
+  private async settle() {
+    for (;;) {
+      await this.chain.idle();
+      if (this.asked.length) {
+        await Promise.all(this.asked.splice(0));
+        continue;
+      }
+      const problem = this.broken;
+      if (!problem) return;
+      this.broken = undefined;
+      this.problems.push(problem);
+      this.rebuild(problem.id);
+    }
+  }
+
+  private rebuild(failed: string) {
+    const from = Math.max(this.keptFrom, this.keepFrom()),
+      written = this.written();
+    this.chain.close();
+    this.host.drop(`${this.key}/${this.turn}/`);
+    this.left.add(failed);
+    this.graph = shapeWithout(this.base, this.left);
+    this.chain = this.build();
+    this.openTexts.clear();
+    this.saidUntil = Math.max(this.saidUntil, written);
+    let at = this.keptFrom;
+    for (const part of this.kept) {
+      const rest = part.subarray(Math.max(0, from - at)),
+        start = at + part.length - rest.length;
+      for (let i = 0; i < rest.length; i += REPLAY_CHUNK)
+        this.chain.push("mic", "out", "audio", {
+          t: start + i,
+          x: rest.subarray(i, i + REPLAY_CHUNK),
+        });
+      at += part.length;
+    }
+    if (this.micEnded) this.chain.end("mic");
+    // One that begins after the last written text has not come through yet.
+    for (const item of this.finals)
+      if (item.t0 >= written) this.chain.push("engine", "out", "text", item);
+    if (this.engineEnded) this.chain.end("engine");
+  }
+}

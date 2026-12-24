@@ -1,4 +1,10 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import {
+  UserSettingEntries,
+  UserSettingsChangedAt,
+  userSettingEntriesAuthority,
+} from "./userSettings.ts";
+import { SpeechSteps } from "./speechSteps.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -38,6 +44,11 @@ import {
   DecisionEngineSettingsPatch,
 } from "./decisionEngine.ts";
 import { BeadsSettings, BeadsSettingsPatch, DEFAULT_BEADS_SETTINGS } from "./beads.ts";
+import {
+  ContinuityMemorySettings,
+  ContinuityMemorySettingsPatch,
+  DEFAULT_CONTINUITY_MEMORY_SETTINGS,
+} from "./continuityMemory.ts";
 import { CameraTakesSettings, CameraTakesSettingsPatch } from "./cameraTakes.ts";
 import {
   DEFAULT_LIFECYCLE_HOOK_SETTINGS,
@@ -1559,6 +1570,19 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+const AGENT_INSTRUCTIONS_MAX_LENGTH = 8_000;
+const OwnAgentInstructions = Schema.String.check(Schema.isMaxLength(AGENT_INSTRUCTIONS_MAX_LENGTH));
+export const AgentInstructionsSettings = Schema.Struct({
+  /** The owner's standing request to every agent, whatever its provider and project. */
+  own: OwnAgentInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Off leaves out T3 Code's request to link and follow pull requests. */
+  linkPullRequests: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export const AgentInstructionsSettingsPatch = Schema.Struct({
+  own: Schema.optionalKey(OwnAgentInstructions),
+  linkPullRequests: Schema.optionalKey(Schema.Boolean),
+});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1585,6 +1609,10 @@ export const ServerSettings = Schema.Struct({
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
     ),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** What every agent is told beside T3 Code's own text. */
+  agentInstructions: AgentInstructionsSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ own: "", linkPullRequests: true })),
+  ),
   /** This host's telemetry choice. Set it through `server.setTelemetryTier`, which checks locks. */
   telemetryTier: SavedTelemetryTier,
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
@@ -1606,6 +1634,9 @@ export const ServerSettings = Schema.Struct({
   enableContinuityMemory: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   continuityMemoryExtractionModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  continuityMemory: ContinuityMemorySettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CONTINUITY_MEMORY_SETTINGS)),
   ),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -1651,6 +1682,12 @@ export const ServerSettings = Schema.Struct({
   /** How likely a mistake has to be before the draft correction model runs. 0 runs it without asking. */
   speechCorrectionThreshold: SpeechCorrectionThreshold.pipe(
     Schema.withDecodingDefault(Effect.succeed(SPEECH_CORRECTION_THRESHOLDS.doubtful)),
+  ),
+  /** The user's own steps between the microphone and the draft; null recognizes as always. */
+  speechSteps: Schema.NullOr(SpeechSteps).pipe(
+    // Steps a later version saved in a shape this one cannot read are left out, not the settings.
+    Schema.catchDecoding(() => Effect.succeedSome(null)),
+    Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -1893,6 +1930,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Set by the server on each edit, so the user's apps can keep all their machines the same. */
   magicComposerChangedAt: MagicComposerCopy.fields.magicComposerChangedAt,
+  /** Set by the server on each change of a user setting, so the user's apps keep all their machines the same. */
+  userSettingsChangedAt: Schema.optionalKey(UserSettingsChangedAt),
   /** What this machine does with a video from the phone's camera; a take keeps the steps it arrived with. */
   cameraTakes: CameraTakesSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Server-owned Top Git checkout. Clients can change `personalView`, and cannot send `path`. */
@@ -2461,6 +2500,7 @@ export const ServerSettingsPatch = Schema.Struct({
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
+  agentInstructions: Schema.optionalKey(AgentInstructionsSettingsPatch),
   telemetryTier: Schema.optionalKey(TelemetryTier),
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
@@ -2500,6 +2540,8 @@ export const ServerSettingsPatch = Schema.Struct({
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   speechCorrectionThreshold: Schema.optionalKey(SpeechCorrectionThreshold),
+  /** Replaces the steps as a whole. */
+  speechSteps: Schema.optionalKey(Schema.NullOr(SpeechSteps)),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
@@ -2591,6 +2633,7 @@ export const ServerSettingsPatch = Schema.Struct({
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   enableContinuityMemory: Schema.optionalKey(Schema.Boolean),
   continuityMemoryExtractionModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  continuityMemory: Schema.optionalKey(ContinuityMemorySettingsPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
@@ -2658,6 +2701,8 @@ export const ServerSettingsPatch = Schema.Struct({
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
   /** The rules as another of the user's machines has them. Takes only what changed later there. */
   syncMagicComposer: Schema.optionalKey(MagicComposerCopy),
+  /** User settings as another of the user's machines has them. Takes only what changed later there. */
+  syncUserSettings: Schema.optionalKey(UserSettingEntries),
   cameraTakes: Schema.optionalKey(CameraTakesSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({
@@ -2704,7 +2749,8 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 }
 
 function carriesHookActions(patch: ServerSettingsPatch): boolean {
-  return (patch.lifecycleHooks?.rules ?? []).some(lifecycleHookRuleStartsWork);
+  const { rules = [], flows = [] } = patch.lifecycleHooks ?? {};
+  return [...rules, ...flows].some(lifecycleHookRuleStartsWork);
 }
 
 /** The host sends this prompt to an agent for every video that arrives. */
@@ -2718,9 +2764,13 @@ export function requiredScopesForServerSettingsPatch(
   let changesProviders = patch.removeProjectMcpServer !== undefined;
   let changesSettings = false;
   let changesAccess = false;
+  const synced = userSettingEntriesAuthority(patch.syncUserSettings ?? []);
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (key === "syncUserSettings") {
+      changesSettings ||= synced.settings;
+      changesProviders ||= synced.providers;
+    } else if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
       changesAccess = true;
     } else if (
       key === "providers" ||
@@ -2760,7 +2810,10 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) || carriesHookActions(patch) || carriesCameraAgent(patch)
+    ...(carriesProjectScripts(patch) ||
+    carriesHookActions(patch) ||
+    carriesCameraAgent(patch) ||
+    synced.operate
       ? [AuthOrchestrationOperateScope]
       : []),
   ];

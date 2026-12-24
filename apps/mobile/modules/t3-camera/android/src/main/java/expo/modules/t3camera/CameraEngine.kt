@@ -13,6 +13,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Environment
@@ -21,10 +22,13 @@ import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Range
+import android.view.Display
 import android.view.OrientationEventListener
 import android.view.Surface
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.util.concurrent.Executor
@@ -513,7 +517,7 @@ object CameraEngine {
   fun previewContentRect(): FloatArray = renderer?.previewContentRect() ?: floatArrayOf(0f, 0f, 1f, 1f)
 
   @SuppressLint("MissingPermission")
-  suspend fun open(lensId: String, width: Int, height: Int, fps: Int) {
+  suspend fun open(lensId: String, width: Int, height: Int, fps: Int, withAudio: Boolean = true) {
     val target = capabilities().firstOrNull { it.id == lensId } ?: error("Unknown camera $lensId")
     val requestedMode = target.modes.firstOrNull { it.width == width && it.height == height && it.fps == fps }
       ?: target.modes.first()
@@ -579,7 +583,54 @@ object CameraEngine {
     applyRequest()
     startOrientationListener()
     startStatusLoop()
-    startAudio()
+    if (withAudio) startAudio()
+  }
+
+  /** Opens the camera for [liveFrames] alone, without the microphone. Answers the size of the picture. */
+  suspend fun openLive(lensId: String, width: Int, height: Int, fps: Int): Map<String, Any?> {
+    check(recording == null) { "A take is being recorded." }
+    audio?.stop()
+    audio = null
+    open(lensId, width, height, fps, withAudio = false)
+    val gl = ensureRenderer()
+    followDisplay(gl)
+    val (uprightWidth, uprightHeight) = gl.uprightSize()
+    return mapOf("width" to uprightWidth, "height" to uprightHeight)
+  }
+
+  /** The next picture of each view as a JPEG in base64, or null when the camera gives none in time. */
+  suspend fun liveFrames(views: List<LiveView>): List<String>? {
+    val gl = renderer ?: return null
+    followDisplay(gl)
+    val wanted = views.distinct()
+    val frames = withTimeoutOrNull(LIVE_FRAME_LIMIT_MS) { gl.liveFrames(wanted) } ?: return null
+    val pictures = wanted.zip(frames.map { liveJpeg(it) }).toMap()
+    return views.map { pictures.getValue(it) }
+  }
+
+  /** The viewfinder tells how it is turned; without one the display does. */
+  private fun followDisplay(gl: GlRenderer) {
+    if (previewTarget != null) return
+    val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+    gl.displayRotationDegrees = when (display?.rotation) {
+      Surface.ROTATION_90 -> 90
+      Surface.ROTATION_180 -> 180
+      Surface.ROTATION_270 -> 270
+      else -> 0
+    }
+  }
+
+  private fun liveJpeg(frame: LiveFrame): String {
+    val bitmap = android.graphics.Bitmap.createBitmap(
+      frame.width,
+      frame.height,
+      android.graphics.Bitmap.Config.ARGB_8888,
+    )
+    bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(frame.rgba))
+    val jpeg = java.io.ByteArrayOutputStream()
+    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, jpeg)
+    bitmap.recycle()
+    return Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
   }
 
   private fun onCameraLost(reason: String) {
@@ -989,6 +1040,7 @@ object CameraEngine {
     releaseRenderer()
   }
 
+  private const val LIVE_FRAME_LIMIT_MS = 2_000L
   private const val MIN_FREE_BYTES = 1_000_000_000L
   private const val STOP_FREE_BYTES = 250_000_000L
 }

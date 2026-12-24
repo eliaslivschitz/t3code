@@ -1,9 +1,13 @@
 import {
   CommandId,
+  DEFAULT_GATE_TIMEOUT_SECONDS,
+  DEFAULT_WEBHOOK_MAX_WAITING,
+  MAX_WEBHOOK_RUNS_PER_MINUTE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ScheduledTask,
+  ScheduledTaskAfterRun,
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
@@ -114,7 +118,6 @@ const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
-const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -129,9 +132,6 @@ const loggedWebhookPrompt = (prompt: string) =>
       ? WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT - 1
       : WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT,
   );
-const WEBHOOK_MAX_QUEUED_PER_TASK = 20;
-// Enforce the relay's per-task/minute limit here too; tunnel hostnames are public.
-const WEBHOOK_RATE_LIMIT_PER_MINUTE = 60;
 const LEGACY_DELIVERY_OUTCOMES: ReadonlySet<string> = new Set([
   "accepted",
   "dispatch_failed",
@@ -232,6 +232,7 @@ const decodeCreatedFromJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeAfterRunJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ScheduledTaskAfterRun));
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -279,6 +280,8 @@ interface ScheduledTaskRow {
   readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
+  readonly gate_timeout_seconds: number | null;
+  readonly after_run_json: string | null;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
 }
@@ -507,6 +510,12 @@ const decodeRow = Effect.fnUntraced(
       ...(row.pending_outcome_message_id === null ? {} : { lastRunInProgress: true }),
       runCount: row.run_count,
       ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
+      ...(row.gate_timeout_seconds === null
+        ? {}
+        : { gateTimeoutSeconds: row.gate_timeout_seconds }),
+      ...(row.after_run_json === null
+        ? {}
+        : { afterRun: yield* decodeAfterRunJson(row.after_run_json) }),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -658,6 +667,8 @@ export const layer = Layer.effect(
         pending_outcome_message_id,
         run_count,
         gate_script,
+        gate_timeout_seconds,
+        after_run_json,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -705,6 +716,8 @@ export const layer = Layer.effect(
         pending_outcome_message_id,
         run_count,
         gate_script,
+        gate_timeout_seconds,
+        after_run_json,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -813,6 +826,8 @@ export const layer = Layer.effect(
           last_run_error,
           run_count,
           gate_script,
+          gate_timeout_seconds,
+          after_run_json,
           webhook_token,
           webhook_secret
         )
@@ -841,6 +856,8 @@ export const layer = Layer.effect(
           ${task.lastRunError},
           ${task.runCount},
           ${task.gateScript ?? null},
+          ${task.gateTimeoutSeconds ?? null},
+          ${task.afterRun === undefined ? null : JSON.stringify(task.afterRun)},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -866,6 +883,8 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           gate_script = excluded.gate_script,
+          gate_timeout_seconds = excluded.gate_timeout_seconds,
+          after_run_json = excluded.after_run_json,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -1008,12 +1027,21 @@ export const layer = Layer.effect(
         if (Result.isSuccess(reread) && reread.success === null) return;
         const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
+        const pauses = source.afterRun?.failed === "pause";
+        const next = pauses
+          ? null
+          : nextRunAfterRun(
+              { ...source, lastRunAt: startedAtIso },
+              now,
+              keepCadence ? source.nextRunAt : null,
+            );
         yield* sql`
           UPDATE scheduled_tasks
-          SET last_run_status = 'failed',
+          SET ${pauses ? sql`enabled = 0,` : sql``}
+              last_run_status = 'failed',
               last_run_error = ${message},
               thread_id = ${recoveredThread(runCommandIds)},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
+              next_run_at = ${next},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -1296,10 +1324,15 @@ export const layer = Layer.effect(
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
+        // Stopping a run by hand is a choice about that run, not a failure of the task.
+        const pauses =
+          (yield* findTask(taskId))?.afterRun?.failed === "pause" &&
+          (run.status === "failed" || run.status === "completed");
         // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
         const updated = yield* sql`
           UPDATE scheduled_tasks
-          SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0
+          SET ${pauses ? sql`enabled = 0, next_run_at = NULL, updated_at = ${iso(yield* DateTime.now)},` : sql``}
+              last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
@@ -1311,13 +1344,78 @@ export const layer = Layer.effect(
       }
     });
 
+    /**
+     * Closes or snoozes the thread of a run that succeeded, unless somebody else wrote in it. Apart
+     * from the outcome watch, because the next run of the task ends that one.
+     */
+    const leaveThread = Effect.fn("ScheduledTaskService.leaveThread")(function* (
+      taskId: ScheduledTaskId,
+      threadId: ThreadId,
+      messageId: MessageId,
+    ) {
+      const before = (yield* findTask(taskId))?.afterRun;
+      const shell = yield* threadManagement.getThreadShell(threadId);
+      if (before === undefined || before.succeeded === "nothing" || shell === null) return;
+      const thread = { projectId: shell.projectId, threadId };
+      const sentTo = threadManagement
+        .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })
+        .pipe(Effect.map(({ messages }) => messages[0]?.runId ?? null));
+      while (true) {
+        const runId = yield* sentTo;
+        if (runId === null) return;
+        const { run } = yield* threadManagement.waitForThread({
+          ...thread,
+          runId,
+          timeoutMs: RUN_OUTCOME_WAIT_MS,
+        });
+        // A message can move to another run while it waits, and a run can wait for days.
+        if (
+          run === null ||
+          !ThreadManagementService.isTerminalRunStatus(run.status) ||
+          (yield* sentTo) !== runId
+        ) {
+          continue;
+        }
+        if (run.status !== "completed") return;
+        // A one-time task is gone once it succeeded.
+        const task = yield* findTask(taskId);
+        const afterRun = task === null ? before : task.afterRun;
+        if (afterRun === undefined || afterRun.succeeded === "nothing") return;
+        const { runs, messages } = yield* threadManagement.getProjectThreadRecords(
+          thread,
+          ["runs", "messages"],
+          { messageRunIds: [...new Set([runId, run.id])], messageRoles: ["user"] },
+        );
+        const others = messages.filter(
+          (message) =>
+            message.id !== messageId &&
+            message.notification === undefined &&
+            message.delegatedCompletion === undefined,
+        );
+        if (others.length > 0) return;
+        if (afterRun.succeeded === "settle") {
+          return yield* threadManagement.settleAfterRun({ ...thread, runId: run.id });
+        }
+        if (runs.some((later) => later.ordinal > run.ordinal)) return;
+        return yield* threadManagement.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`${messageId}:snooze`),
+          threadId,
+          snoozedUntil: iso(DateTime.add(yield* DateTime.now, { hours: afterRun.snoozeHours })),
+        });
+      }
+    });
+
     const watchRunOutcome = (
       taskId: ScheduledTaskId,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
     ) =>
-      recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+      leaveThread(taskId, threadId, messageId).pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+        Effect.andThen(recordRunOutcome(taskId, startedAtIso, threadId, messageId)),
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
         ),
@@ -1358,13 +1456,14 @@ export const layer = Layer.effect(
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
+      const seconds = task.gateTimeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS;
       const runIn = (folder: string) =>
         processRunner.value.run({
           command: shell,
           args: [script],
           shell: true,
           cwd: folder,
-          timeout: GATE_TIMEOUT,
+          timeout: `${seconds} seconds`,
           timeoutBehavior: "timedOutResult",
           maxOutputBytes: 4096,
           outputMode: "truncate",
@@ -1380,7 +1479,7 @@ export const layer = Layer.effect(
         Effect.result,
       );
       if (Result.isFailure(result)) return `Gate script could not run: ${result.failure.message}`;
-      if (result.success.timedOut) return `Gate script timed out after ${GATE_TIMEOUT}.`;
+      if (result.success.timedOut) return `Gate script timed out after ${seconds} seconds.`;
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
@@ -1703,12 +1802,13 @@ export const layer = Layer.effect(
             trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
+          const stops = movedOff || (!runSucceeded && scheduleSource.afterRun?.failed === "pause");
           const completed: ScheduledTask = {
             ...scheduleSource,
-            enabled: scheduleSource.enabled && !movedOff,
+            enabled: scheduleSource.enabled && !stops,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: movedOff
+            nextRunAt: stops
               ? null
               : nextRunAfterRun(
                   { ...scheduleSource, lastRunAt: startedAtIso },
@@ -1733,7 +1833,7 @@ export const layer = Layer.effect(
             error: lastRunError,
             queued: lastRunQueued,
             startedAtIso,
-            disable: movedOff,
+            disable: stops,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;
@@ -2206,6 +2306,8 @@ export const layer = Layer.effect(
       // Keep the existing next_run_at when the schedule itself is untouched:
       // editing a title or prompt must not postpone (or resurrect) a due
       // run — only schedule/enabled changes restart the clock.
+      const storedSchedule = existingTask?.schedule;
+      const storedWebhook = storedSchedule?.type === "webhook" ? storedSchedule : undefined;
       const schedule: ScheduledTask["schedule"] =
         input.schedule.type === "webhook"
           ? {
@@ -2220,23 +2322,39 @@ export const layer = Layer.effect(
                     },
               maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
               ...(input.schedule.dedupe === undefined
-                ? existingTask?.schedule.type === "webhook" &&
-                  existingTask.schedule.dedupe !== undefined
-                  ? { dedupe: existingTask.schedule.dedupe }
-                  : {}
-                : { dedupe: input.schedule.dedupe }),
+                ? storedWebhook?.dedupe === undefined
+                  ? {}
+                  : { dedupe: storedWebhook.dedupe }
+                : {
+                    dedupe:
+                      input.schedule.dedupe.replayKey === undefined
+                        ? input.schedule.dedupe
+                        : {
+                            ...input.schedule.dedupe,
+                            replayDays:
+                              input.schedule.dedupe.replayDays ?? storedWebhook?.dedupe?.replayDays,
+                          },
+                  }),
+              maxPerMinute: input.schedule.maxPerMinute ?? storedWebhook?.maxPerMinute,
+              maxWaiting: input.schedule.maxWaiting ?? storedWebhook?.maxWaiting,
               ...webhookFilters(
                 // Omitted keeps the stored filters, so a client that predates
                 // them can re-save a task without clearing them.
-                input.schedule.filters ??
-                  (existingTask?.schedule.type === "webhook"
-                    ? existingTask.schedule.filters
-                    : undefined),
+                input.schedule.filters ?? storedWebhook?.filters,
               ),
             }
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
-            : input.schedule;
+            : input.schedule.type === "fixed_time"
+              ? {
+                  ...input.schedule,
+                  graceMinutes:
+                    input.schedule.graceMinutes ??
+                    (storedSchedule?.type === "fixed_time"
+                      ? storedSchedule.graceMinutes
+                      : undefined),
+                }
+              : input.schedule;
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === enabled &&
@@ -2277,6 +2395,8 @@ export const layer = Layer.effect(
       }
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      const gateTimeoutSeconds = input.gateTimeoutSeconds ?? existingTask?.gateTimeoutSeconds;
+      const afterRun = input.afterRun ?? existingTask?.afterRun;
       const { createdFrom } = existingTask ?? initial ?? input;
       const task: ScheduledTask = {
         id,
@@ -2308,6 +2428,8 @@ export const layer = Layer.effect(
         ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
         runCount: existingTask?.runCount ?? 0,
         ...(gateScript == null ? {} : { gateScript }),
+        ...(gateTimeoutSeconds === undefined ? {} : { gateTimeoutSeconds }),
+        ...(afterRun === undefined ? {} : { afterRun }),
       };
       yield* saveTask(
         task,
@@ -2716,6 +2838,7 @@ export const layer = Layer.effect(
     const takeRateSlot = (
       id: ScheduledTaskId,
       nowMs: number,
+      limit = MAX_WEBHOOK_RUNS_PER_MINUTE,
       rateWindows = webhookRateWindows,
       reservation = { at: nowMs },
     ) =>
@@ -2729,7 +2852,7 @@ export const layer = Layer.effect(
         ] => {
           const current = windows.get(id);
           const recent = (current?.accepted ?? []).filter((entry) => nowMs - entry.at < 60_000);
-          if (recent.length >= WEBHOOK_RATE_LIMIT_PER_MINUTE) {
+          if (recent.length >= limit) {
             const first = current?.rejectedLogged !== true;
             return [
               first ? "first_rejected" : "rejected",
@@ -3021,6 +3144,7 @@ export const layer = Layer.effect(
           const rejectionSlot = yield* takeRateSlot(
             task.id,
             DateTime.toEpochMillis(now),
+            MAX_WEBHOOK_RUNS_PER_MINUTE,
             webhookRejectedRateWindows,
             rejectionReservation,
           );
@@ -3087,18 +3211,22 @@ export const layer = Layer.effect(
             });
           }
 
+          const perMinute = schedule.maxPerMinute ?? MAX_WEBHOOK_RUNS_PER_MINUTE;
           const runWindow = (yield* Ref.get(webhookRateWindows)).get(task.id);
           if (
             schedule.dedupe === undefined &&
             (runWindow?.accepted.filter((entry) => DateTime.toEpochMillis(now) - entry.at < 60_000)
-              .length ?? 0) >= WEBHOOK_RATE_LIMIT_PER_MINUTE
+              .length ?? 0) >= perMinute
           ) {
-            if ((yield* takeRateSlot(task.id, DateTime.toEpochMillis(now))) === "first_rejected")
+            if (
+              (yield* takeRateSlot(task.id, DateTime.toEpochMillis(now), perMinute)) ===
+              "first_rejected"
+            )
               yield* log("rate_limited");
             yield* observe("rate_limited");
             return yield* releaseClaim({ _tag: "rate_limited", outcome: "rate_limited" } as const);
           }
-          const reserve = takeRateSlot(task.id, DateTime.toEpochMillis(now)).pipe(
+          const reserve = takeRateSlot(task.id, DateTime.toEpochMillis(now), perMinute).pipe(
             Effect.flatMap((slot) => (slot === "allowed" ? Effect.void : Effect.fail(slot))),
           );
           const queueKey = `${task.id}\u0000${task.createdAt}`;
@@ -3109,7 +3237,7 @@ export const layer = Layer.effect(
               WHERE task_id = ${task.id} AND state IN ('pending', 'dispatching', 'running')`;
             if (
               (row?.count ?? 0) + ((yield* Ref.get(webhookQueued)).get(queueKey) ?? 0) >=
-              WEBHOOK_MAX_QUEUED_PER_TASK
+              (schedule.maxWaiting ?? DEFAULT_WEBHOOK_MAX_WAITING)
             )
               return yield* Effect.fail("queue_full" as const);
           }).pipe(

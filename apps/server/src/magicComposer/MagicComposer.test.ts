@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DecisionEngineError,
   EnvironmentId,
+  type MagicComposerAnswerEffect,
+  type MagicComposerFlow,
   type MagicComposerAssessInput,
+  type MagicComposerQuestion,
   type ServerProvider,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
@@ -10,12 +13,14 @@ import {
   type ManagedPolicyDocument,
   ProjectId,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -28,11 +33,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ServerConfig from "../config.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
 import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
@@ -50,6 +56,7 @@ import {
 
 const CLINIC = ProjectId.make("proj-clinic");
 const T3 = ProjectId.make("proj-t3");
+const SITE = ProjectId.make("proj-site");
 const CLINIC_THREAD = ThreadId.make("thread-clinic-booking");
 const T3_THREAD = ThreadId.make("thread-t3-composer");
 const ENV = EnvironmentId.make("env-local");
@@ -101,6 +108,18 @@ const shell = (input: {
   updatedAt: DateTime.makeUnsafe(0),
 });
 
+const project = (id: ProjectId, title: string, repository: string) => ({
+  id,
+  title,
+  workspaceRoot: `/repos/${id}`,
+  repositoryIdentity: { canonicalKey: repository, rootPath: `/repos/${id}` },
+});
+const PROJECTS = [
+  project(CLINIC, "allaclinic", "github.com/acme/clinic"),
+  project(T3, "T3 Code", "github.com/pingdotgg/t3code"),
+  project(SITE, "Website", "github.com/acme/site"),
+];
+
 const SHELLS = [
   shell({ id: CLINIC_THREAD, projectId: CLINIC, title: "Booking calendar", preview: "Add slots" }),
   shell({ id: ThreadId.make("sub"), projectId: CLINIC, title: "Subagent work", subagent: true }),
@@ -140,6 +159,8 @@ function makeTestLayer(options: {
   readonly modelRotation?: ReadonlyArray<MagicComposerRotationEntry>;
   readonly magicComposer?: Record<string, unknown>;
   readonly agent?: MagicComposerAgent["Service"];
+  /** What a model writes for a prompt, or nothing when it fails. */
+  readonly write?: (prompt: string) => string | undefined;
   readonly recalls?: { count: number };
   readonly capture?: { dispatched: string[]; beads: Array<Record<string, unknown>> };
   readonly historyFiles?: Map<string, string>;
@@ -180,13 +201,13 @@ function makeTestLayer(options: {
       }),
     ),
     Layer.succeed(ProjectStore.ProjectStoreV2, {
-      listShells: () =>
-        Effect.succeed([
-          { id: CLINIC, title: "allaclinic", workspaceRoot: "/repos/clinic" },
-          { id: T3, title: "T3 Code", workspaceRoot: "/repos/t3code" },
-        ]),
       getShell: () => Effect.succeedSome({} as never),
     } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+    Layer.succeed(ProjectService.ProjectService, {
+      listShells: () => Effect.succeed(PROJECTS),
+      getShell: (id: ProjectId) =>
+        Effect.succeed(Option.fromUndefinedOr(PROJECTS.find((shell) => shell.id === id))),
+    } as unknown as ProjectService.ProjectService["Service"]),
     Layer.succeed(ThreadManagementService.ThreadManagementService, {
       getThreadShell: (threadId: ThreadId) =>
         Effect.succeed(SHELLS.find((candidate) => candidate.id === threadId) ?? null),
@@ -338,17 +359,6 @@ function makeTestLayer(options: {
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: () => Effect.succeed(null),
       }),
-      Layer.succeed(ProjectEnrichmentService.ProjectEnrichmentService, {
-        getAvailable: (workspaceRoot: string) =>
-          Effect.succeed({
-            repositoryIdentity:
-              workspaceRoot === "/repos/t3code"
-                ? { canonicalKey: "github.com/pingdotgg/t3code", rootPath: workspaceRoot }
-                : null,
-            faviconPath: null,
-            repositoryIdentityResolved: true,
-          }),
-      } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
       Layer.succeed(GitVcsDriver.GitVcsDriver, {} as GitVcsDriver.GitVcsDriver["Service"]),
     ),
   );
@@ -356,11 +366,31 @@ function makeTestLayer(options: {
     options.agent === undefined
       ? baseLayers
       : Layer.mergeAll(baseLayers, Layer.succeed(MagicComposerAgent, options.agent));
-  const withMemory =
-    options.recalls === undefined
+  const { write } = options;
+  const withWriter =
+    write === undefined
       ? withAgent
       : Layer.mergeAll(
           withAgent,
+          Layer.succeed(TextGeneration.TextGeneration, {
+            generateTranscriptionPostProcessing: ({ prompt }: { readonly prompt: string }) => {
+              const transcription = write(prompt);
+              return transcription === undefined
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateTranscriptionPostProcessing",
+                      detail: "It is down.",
+                    }),
+                  )
+                : Effect.succeed({ transcription });
+            },
+          } as unknown as TextGeneration.TextGeneration["Service"]),
+        );
+  const withMemory =
+    options.recalls === undefined
+      ? withWriter
+      : Layer.mergeAll(
+          withWriter,
           Layer.succeed(ContinuityMemoryService, {
             recallForRouting: () => {
               options.recalls!.count += 1;
@@ -395,6 +425,25 @@ const choose = (choices: Record<string, string>, confidence: number) =>
       ]),
     ),
   })) as unknown as (request: DecisionEngineDecideInput) => DecisionEngineDecideResult;
+
+/**
+ * What an engine answers about a message whose later tasks start at these words. Nothing for a
+ * question that is not about the split.
+ */
+const splitChoice = (
+  request: DecisionEngineDecideInput,
+  key: string,
+  later: ReadonlyArray<number>,
+  relations: Readonly<Record<number, string>> = {},
+): string | undefined => {
+  const question = request.questions[key];
+  if (question?.type === "choice" && question.criteria["10"] === "Ten or more") {
+    return String(later.length + 1);
+  }
+  const [kind, task] = key.split("_");
+  if (kind === "start") return task === "1" ? "1" : String(later[Number(task) - 2]);
+  return kind === "relation" ? (relations[Number(task)] ?? "independent") : undefined;
+};
 
 const existing = (text: string) => ({
   text,
@@ -716,7 +765,7 @@ describe("MagicComposer route choice limits", () => {
   });
 });
 describe("MagicComposer.assess", () => {
-  it.effect("uses one boundary decision and one route decision for a versioned user draft", () => {
+  it.effect("counts and places the tasks of a versioned user draft before it routes them", () => {
     const requests: DecisionEngineDecideInput[] = [];
     const text = "תמשיך בתורים, תתקן את ההקלטה ב־T3 ותייצא את התורים לאקסל";
     const input: MagicComposerAssessInput = {
@@ -739,7 +788,7 @@ describe("MagicComposer.assess", () => {
     return Effect.gen(function* () {
       const composer = yield* MagicComposer.MagicComposer;
       const result = yield* composer.assess(input, caller);
-      assert.strictEqual(requests.length, 2);
+      assert.strictEqual(requests.length, 3);
       assert.strictEqual(result.outcome, "propose");
       assert.strictEqual(result.autoApply, true);
       assert.deepStrictEqual(
@@ -748,7 +797,7 @@ describe("MagicComposer.assess", () => {
       );
       assert.deepStrictEqual(
         result.decisions?.map((decision) => decision.stage),
-        ["boundaries", "route"],
+        ["questions", "route"],
       );
       assert.strictEqual(result.actionId, "action-1");
       assert.strictEqual(result.revision, 2);
@@ -769,10 +818,10 @@ describe("MagicComposer.assess", () => {
       );
       const repeated = yield* composer.assess(input, caller);
       assert.strictEqual(repeated.prepared?.preparedId, result.prepared.preparedId);
-      assert.strictEqual(requests.length, 2);
+      assert.strictEqual(requests.length, 3);
       const changed = yield* Effect.exit(composer.assess({ ...input, text: `${text} ` }, caller));
       assert.strictEqual(changed._tag, "Failure");
-      assert.strictEqual(requests.length, 2);
+      assert.strictEqual(requests.length, 3);
       const foreign = yield* composer.deliver(
         { operation: "status", reference: result.prepared },
         { ...caller, sessionId: "another-session" },
@@ -792,10 +841,9 @@ describe("MagicComposer.assess", () => {
                 confidence: number;
               }
             > = {};
-            if (request.questions.gap_0 !== undefined) {
+            if (request.questions.destination_0 === undefined) {
               for (const key of Object.keys(request.questions)) {
-                if (!key.startsWith("gap_")) continue;
-                const choice = key === "gap_1" || key === "gap_5" ? "independent" : "same";
+                const choice = splitChoice(request, key, [3, 7])!;
                 answers[key] = {
                   type: "choice",
                   choice,
@@ -900,10 +948,9 @@ describe("MagicComposer.assess", () => {
                 confidence: number;
               }
             > = {};
-            if (request.questions.gap_0 !== undefined) {
+            if (request.questions.destination_0 === undefined) {
               for (const key of Object.keys(request.questions)) {
-                if (!key.startsWith("gap_")) continue;
-                const choice = key === "gap_2" || key === "gap_4" ? "independent" : "same";
+                const choice = splitChoice(request, key, [4, 6])!;
                 answers[key] = {
                   type: "choice",
                   choice,
@@ -988,13 +1035,9 @@ describe("MagicComposer.assess", () => {
               }
             > = {};
             for (const key of Object.keys(request.questions)) {
-              const choice = key.startsWith("gap_")
-                ? "same"
-                : key.startsWith("destination_")
-                  ? `new:${T3}`
-                  : key.startsWith("model_")
-                    ? "m0"
-                    : "same";
+              const choice =
+                splitChoice(request, key, []) ??
+                (key.startsWith("destination_") ? `new:${T3}` : "m0");
               answers[key] = {
                 type: "choice",
                 choice,
@@ -1063,13 +1106,9 @@ describe("MagicComposer.assess", () => {
               }
             > = {};
             for (const key of Object.keys(request.questions)) {
-              const choice = key.startsWith("gap_")
-                ? "same"
-                : key.startsWith("destination_")
-                  ? `new:${T3}`
-                  : key.startsWith("model_")
-                    ? "m0"
-                    : "same";
+              const choice =
+                splitChoice(request, key, []) ??
+                (key.startsWith("destination_") ? `new:${T3}` : "m0");
               answers[key] = {
                 type: "choice",
                 choice,
@@ -1149,11 +1188,9 @@ describe("MagicComposer.assess", () => {
                 confidence: number;
               }
             > = {};
-            if (request.questions.gap_0 !== undefined) {
+            if (request.questions.destination_0 === undefined) {
               for (const key of Object.keys(request.questions)) {
-                if (!key.startsWith("gap_")) continue;
-                const choice =
-                  key === "gap_3" ? groupedRelation : key === "gap_5" ? "independent" : "same";
+                const choice = splitChoice(request, key, [5, 7], { 2: groupedRelation })!;
                 answers[key] = {
                   type: "choice",
                   choice,
@@ -1406,12 +1443,13 @@ describe("MagicComposer.assess", () => {
                 confidence: number;
               }
             > = {};
-            if (request.questions.gap_0 !== undefined) {
+            if (request.questions.destination_0 === undefined) {
               for (const key of Object.keys(request.questions)) {
+                const choice = splitChoice(request, key, [])!;
                 answers[key] = {
                   type: "choice",
-                  choice: "same",
-                  probabilities: { same: 0.95 },
+                  choice,
+                  probabilities: { [choice]: 0.95 },
                   confidence: 0.95,
                 };
               }
@@ -1480,11 +1518,9 @@ describe("MagicComposer.assess", () => {
                 }
               > = {};
               for (const key of Object.keys(request.questions)) {
-                const choice = key.startsWith("gap_")
-                  ? "same"
-                  : key.startsWith("model_")
-                    ? "m0"
-                    : `new:${CLINIC}`;
+                const choice =
+                  splitChoice(request, key, []) ??
+                  (key.startsWith("model_") ? "m0" : `new:${CLINIC}`);
                 answers[key] = {
                   type: "choice",
                   choice,
@@ -1511,13 +1547,9 @@ const callerFor = (sessionId: string) => ({
 const answerEvery = (destination: string) => (request: DecisionEngineDecideInput) => {
   const answers = Object.fromEntries(
     Object.keys(request.questions).map((key) => {
-      const choice = key.startsWith("gap_")
-        ? "same"
-        : key.startsWith("model_")
-          ? "m0"
-          : key.startsWith("workspace_")
-            ? "local"
-            : destination;
+      const choice =
+        splitChoice(request, key, []) ??
+        (key.startsWith("model_") ? "m0" : key.startsWith("workspace_") ? "local" : destination);
       return [
         key,
         { type: "choice" as const, choice, probabilities: { [choice]: 0.95 }, confidence: 0.95 },
@@ -1912,17 +1944,10 @@ it.effect("keeps dependent camera tasks, five tasks, and dependency policy", () 
           const answers = Object.fromEntries(
             Object.keys(request.questions).map((key) => {
               const choice =
-                mode === "many" && key.startsWith("gap_")
-                  ? "independent"
-                  : key === "gap_2" || key === "gap_6"
-                    ? "sequence"
-                    : key.startsWith("gap_")
-                      ? "same"
-                      : key.startsWith("model_")
-                        ? "m0"
-                        : key === "destination_0"
-                          ? "here"
-                          : `new:${T3}`;
+                (mode === "many"
+                  ? splitChoice(request, key, [2, 3, 4, 5, 6])
+                  : splitChoice(request, key, [4, 8], { 2: "sequence", 3: "sequence" })) ??
+                (key.startsWith("model_") ? "m0" : key === "destination_0" ? "here" : `new:${T3}`);
               return [
                 key,
                 {
@@ -2022,6 +2047,596 @@ it.effect("refuses to try a setting that the organization's policy locks", () =>
   );
 });
 
+describe("the owner's questions", () => {
+  const question = (effect: MagicComposerAnswerEffect, more: object = {}) =>
+    ({
+      _tag: "choice",
+      id: "bug",
+      before: 0,
+      ask: "Is this a bug?",
+      sure: 0.8,
+      unsure: "continue",
+      answers: [
+        { text: "yes", effect },
+        { text: "no", effect: { _tag: "nothing" } },
+      ],
+      ...more,
+    }) as MagicComposerQuestion;
+  /** Says yes, keeps the message whole, and routes to the first thing on offer. */
+  const sayYes = (requests: DecisionEngineDecideInput[], certainty: { value: number }) =>
+    makeTestLayer({
+      requests,
+      magicComposer: { systemProjectIds: [] },
+      answer: (request) => ({
+        engine: "gemini",
+        model: "test",
+        ms: 5,
+        answers: Object.fromEntries(
+          Object.entries(request.questions).map(([key, asked]) => {
+            const own = asked.instructions === "Is this a bug?";
+            const choice =
+              splitChoice(request, key, []) ??
+              (asked.type === "choice" ? Object.keys(asked.criteria)[0]! : "");
+            const confidence = own ? certainty.value : 0.95;
+            return [
+              key,
+              { type: "choice", choice, probabilities: { [choice]: confidence }, confidence },
+            ];
+          }),
+        ),
+      }),
+    });
+  const offered = (request: DecisionEngineDecideInput | undefined, key: string) => {
+    const asked = request?.questions[key];
+    return asked?.type === "choice" ? Object.keys(asked.criteria) : [];
+  };
+
+  it.effect("leave the next stage only what a sure answer says", () => {
+    const requests: DecisionEngineDecideInput[] = [];
+    return Effect.gen(function* () {
+      const composer = yield* MagicComposer.MagicComposer;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const route = Effect.fnUntraced(function* (...questions: MagicComposerQuestion[]) {
+        yield* settings.updateSettings({ magicComposer: { questions } });
+        requests.length = 0;
+        const result = yield* composer.assess({ ...existing(BUG_PROMPT), dryRun: true });
+        return { result, last: requests.at(-1) };
+      });
+
+      const plain = yield* route(question({ _tag: "nothing" }));
+      // With no other project chosen, T3 Code is there by itself.
+      assert.include(offered(plain.last, "destination_0"), `new:${T3}`);
+      assert.notInclude(offered(plain.last, "destination_0"), `new:${SITE}`);
+      assert.strictEqual(plain.result.disposition, "send");
+
+      const kinds = yield* route(question({ _tag: "destinations", kinds: ["fork", "new"] }));
+      assert.deepStrictEqual(offered(kinds.last, "destination_0"), [
+        "fork",
+        `new:${CLINIC}`,
+        `new:${T3}`,
+      ]);
+
+      const only = yield* route(question({ _tag: "project", project: T3 }));
+      assert.deepStrictEqual(offered(only.last, "destination_0"), [
+        `new:${T3}`,
+        `thread:${T3_THREAD}`,
+      ]);
+      // The other machines of the owner know the project by its repository, not by this id.
+      const shared = yield* route(
+        question({ _tag: "project", project: "repository:github.com/acme/site" }),
+      );
+      assert.deepStrictEqual(shared.result.tasks?.[0]?.destination, {
+        _tag: "new",
+        projectId: SITE,
+      });
+
+      const model = yield* route(
+        question({
+          _tag: "model",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-5-5",
+          },
+        }),
+      );
+      assert.strictEqual(offered(plain.last, "model_0").length, 4);
+      assert.strictEqual(offered(model.last, "model_0").length, 2);
+
+      const told = yield* route(question({ _tag: "tell", text: "Bugs never stay here." }));
+      assert.include(told.last?.state ?? "", "Bugs never stay here.");
+
+      const asks = yield* route(
+        question({ _tag: "confirm" }),
+        question({ _tag: "nothing" }, { id: "b" }),
+      );
+      assert.strictEqual(asks.result.disposition, "review");
+      // Two questions next to each other, and then the route.
+      assert.strictEqual(requests.length, 2);
+      assert.deepStrictEqual(
+        asks.result.questions?.map(({ id, answer, outcome }) => [id, answer, outcome]),
+        [
+          ["bug", "yes", "used"],
+          ["b", "yes", "used"],
+        ],
+      );
+    }).pipe(Effect.provide(sayYes(requests, { value: 0.9 })));
+  });
+
+  it.effect("go on or wait for the owner when an answer is unsure or cannot be followed", () => {
+    const requests: DecisionEngineDecideInput[] = [];
+    const certainty = { value: 0.5 };
+    return Effect.gen(function* () {
+      const composer = yield* MagicComposer.MagicComposer;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const route = Effect.fnUntraced(function* (asked: MagicComposerQuestion) {
+        yield* settings.updateSettings({ magicComposer: { questions: [asked] } });
+        const result = yield* composer.assess({ ...existing(BUG_PROMPT), dryRun: true });
+        return {
+          disposition: result.disposition,
+          outcome: result.questions?.[0]?.outcome,
+          kinds: offered(requests.at(-1), "destination_0"),
+        };
+      });
+      const onlyNew = { _tag: "destinations", kinds: ["fork", "new"] } as const;
+
+      const on = yield* route(question(onlyNew));
+      assert.deepStrictEqual([on.disposition, on.outcome], ["send", "skipped"]);
+      assert.include(on.kinds, "here");
+      const waits = yield* route(question(onlyNew, { unsure: "confirm" }));
+      assert.deepStrictEqual([waits.disposition, waits.outcome], ["review", "confirm"]);
+      assert.notInclude(waits.kinds, "here");
+
+      certainty.value = 0.9;
+      const gone = { _tag: "project", project: "github.com/acme/elsewhere" } as const;
+      const without = yield* route(question(gone));
+      assert.deepStrictEqual([without.disposition, without.outcome], ["send", "skipped"]);
+      const asks = yield* route(question(gone, { unsure: "confirm" }));
+      assert.deepStrictEqual([asks.disposition, asks.outcome], ["review", "confirm"]);
+      // After the last stage there is nothing left to limit.
+      const late = yield* route(question(onlyNew, { before: null, unsure: "confirm" }));
+      assert.deepStrictEqual([late.disposition, late.outcome], ["send", "skipped"]);
+    }).pipe(Effect.provide(sayYes(requests, certainty)));
+  });
+});
+
+describe("a way that its owner drew", () => {
+  const HAIKU = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-haiku-5-5",
+  };
+  type Step = MagicComposerFlow["nodes"][number];
+  /** `steps` by id with their params, and wires like `check.yes > send`. */
+  const drawn = (
+    steps: Record<string, readonly [type: string, params?: object]>,
+    ...wires: ReadonlyArray<string>
+  ): MagicComposerFlow => ({
+    nodes: [
+      ...["from-thread", "from-draft", "send", "straight", "stay"].map((id): Step => ({
+        id,
+        type: id,
+        params: {},
+      })),
+      ...Object.entries(steps).map(([id, [type, params = {}]]): Step => ({
+        id,
+        type,
+        params: params as Step["params"],
+      })),
+    ],
+    wires: wires.map((wire) => {
+      const [left = "", to = ""] = wire.split(" > ");
+      const [from = "", out = "out"] = left.split(".");
+      return { from, out, to, in: out === "know" ? "know" : "in" };
+    }),
+  });
+  const known = {
+    context: ["context"],
+    projects: ["projects"],
+    models: ["models", { list: ROTATION, efforts: ["low", "high"] }],
+  } as const;
+  const knows = ["from-thread > context", "projects.know > context", "models.know > context"];
+
+  /** Every question gets its first answer, this sure. */
+  const world = (flow: MagicComposerFlow, sure: number | null = 0.95) => {
+    const requests: DecisionEngineDecideInput[] = [];
+    const agents: string[] = [];
+    const agent: MagicComposerAgent["Service"] = {
+      runStage: (input) => {
+        agents.push(input.selection.model);
+        return Effect.succeed({
+          tasks: input.tasks.map((task) => ({
+            ...task,
+            destination: input.destinations[0]!.destination,
+            confidence: 0.99,
+          })),
+          confidence: 0.99,
+          model: "mock/fast",
+          latencyMs: 1,
+          questionCount: 1,
+          optionCount: 1,
+          choices: [],
+        });
+      },
+    };
+    const layer = makeTestLayer({
+      requests,
+      agent,
+      magicComposer: { flow },
+      answer:
+        sure === null
+          ? null
+          : (request) =>
+              choose(
+                Object.fromEntries(
+                  Object.entries(request.questions).map(([key, asked]) => [
+                    key,
+                    asked.type === "choice" ? Object.keys(asked.criteria)[0]! : "",
+                  ]),
+                ),
+                sure,
+              )(request),
+    });
+    return { requests, agents, layer };
+  };
+  const assess = (input: MagicComposerAssessInput) =>
+    Effect.flatMap(MagicComposer.MagicComposer, (composer) =>
+      composer.assess({ dryRun: true, ...input }),
+    );
+
+  it.effect("sends a short message straight, and asks nothing for it", () => {
+    const { requests, layer } = world(
+      drawn(
+        { short: ["check", { what: "short", words: 4 }], ...known, engine: ["engine"] },
+        "from-thread > short",
+        "short.yes > straight",
+        "short.no > context",
+        ...knows.slice(1),
+        "context > engine",
+        "engine > send",
+      ),
+    );
+    return Effect.gen(function* () {
+      const short = yield* assess(existing("Yes, please do."));
+      assert.deepStrictEqual([short.disposition, short.reason], ["send", "straight"]);
+      assert.deepStrictEqual(short.path, ["from-thread", "short", "straight"]);
+      assert.strictEqual(requests.length, 0);
+      const long = yield* assess(existing(BUG_PROMPT));
+      assert.strictEqual(long.reason, "stays_here");
+      assert.strictEqual(requests.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("asks a model only when the engine is not sure", () => {
+    const flow = drawn(
+      {
+        ...known,
+        engine: ["engine"],
+        gate: ["gate", { sure: 0.8 }],
+        agent: ["agent", { model: HAIKU }],
+      },
+      ...knows,
+      "context > engine",
+      "engine > gate",
+      "gate > send",
+      "gate.unsure > agent",
+      "agent > send",
+    );
+    return Effect.gen(function* () {
+      for (const { sure, asked } of [
+        { sure: 0.95, asked: [] },
+        { sure: 0.5, asked: [HAIKU.model] },
+      ] satisfies ReadonlyArray<{ sure: number; asked: string[] }>) {
+        const { agents, layer } = world(flow, sure);
+        const result = yield* assess(existing(BUG_PROMPT)).pipe(Effect.provide(layer));
+        assert.deepStrictEqual(agents, asked);
+        assert.strictEqual(result.disposition, "send");
+        assert.strictEqual(result.confidence, asked.length === 0 ? sure : 0.99);
+      }
+    });
+  });
+
+  it.effect("follows the wire of an answer, and needs no step that decides", () => {
+    const answers = [
+      { text: "yes", effect: { _tag: "nothing" } },
+      { text: "no", effect: { _tag: "nothing" } },
+    ];
+    const { requests, layer } = world(
+      drawn(
+        {
+          ...known,
+          bug: ["question", { ask: "Is this a bug?", answers }],
+          site: [
+            "set",
+            { effect: { _tag: "project", project: "repository:github.com/acme/site" } },
+          ],
+          haiku: ["set", { effect: { _tag: "model", modelSelection: HAIKU } }],
+        },
+        ...knows,
+        "from-draft > context",
+        "context > bug",
+        "bug > stay",
+        "bug.a1 > site",
+        "site > haiku",
+        "haiku > send",
+      ),
+    );
+    return Effect.gen(function* () {
+      const result = yield* assess({
+        text: BUG_PROMPT,
+        target: { kind: "new", projectId: CLINIC },
+      });
+      assert.strictEqual(requests.length, 1);
+      assert.strictEqual(result.disposition, "send");
+      const [task] = result.tasks ?? [];
+      assert.deepStrictEqual(task?.destination, { _tag: "new", projectId: SITE });
+      assert.strictEqual(task?.modelSelection?.model, HAIKU.model);
+      assert.strictEqual(task?.confidence, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("follows a limit only as far as this computer has a place for it", () => {
+    const set = (effect: object) => ["set", { effect }] as const;
+    const { layer } = world(
+      drawn(
+        {
+          ...known,
+          elsewhere: set({ _tag: "project", project: "repository:github.com/acme/elsewhere" }),
+          haiku: set({ _tag: "model", modelSelection: HAIKU }),
+          threads: set({ _tag: "destinations", kinds: ["thread"] }),
+          engine: ["engine"],
+        },
+        "from-draft > elsewhere",
+        "elsewhere > haiku",
+        "haiku > send",
+        "from-thread > threads",
+        "threads > context",
+        ...knows.slice(1),
+        "context > engine",
+        "engine > send",
+      ),
+    );
+    return Effect.gen(function* () {
+      const draft = yield* assess({ text: BUG_PROMPT, target: { kind: "new", projectId: CLINIC } });
+      assert.deepStrictEqual(draft.tasks?.[0]?.destination, { _tag: "new", projectId: CLINIC });
+      // No conversation is known yet where this limit stands.
+      const moved = yield* assess(existing(BUG_PROMPT));
+      assert.strictEqual(moved.tasks?.[0]?.destination?._tag, "thread");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("asks before every message when the rule for it was turned on beside the way", () => {
+    const flow = (always: boolean) =>
+      drawn(
+        { ...known, engine: ["engine"], gate: ["gate", { always }], short: ["check"] },
+        ...knows,
+        "context > engine",
+        "engine > short",
+        "short.no > send",
+        "short.yes > gate",
+        "gate > send",
+      );
+    return Effect.gen(function* () {
+      for (const { always, disposition } of [
+        { always: false, disposition: "review" },
+        // A way that says itself when to ask is followed as it was drawn.
+        { always: true, disposition: "send" },
+      ] as const) {
+        const layer = makeTestLayer({
+          magicComposer: { flow: flow(always), requireConfirmation: true },
+          answer: choose({ destination_0: "here" }, 0.95),
+        });
+        const result = yield* assess(existing(BUG_PROMPT)).pipe(Effect.provide(layer));
+        assert.strictEqual(result.disposition, disposition);
+      }
+    });
+  });
+
+  it.effect("goes on to a second step after one that failed", () => {
+    const { agents, layer } = world(
+      drawn(
+        { ...known, engine: ["engine"], agent: ["agent", { model: HAIKU }] },
+        ...knows,
+        "context > engine",
+        "engine > send",
+        "engine.failed > agent",
+        "agent > send",
+      ),
+      null,
+    );
+    return Effect.gen(function* () {
+      const result = yield* assess(existing(BUG_PROMPT));
+      assert.strictEqual(agents.length, 1);
+      assert.deepStrictEqual([result.disposition, result.reason], ["send", "stays_here"]);
+      assert.deepStrictEqual(result.path, ["from-thread", "context", "engine", "agent", "send"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps a message in the composer when its way leads nowhere", () => {
+    const flows = [
+      drawn({ ...known, engine: ["engine"] }, ...knows, "context > engine"),
+      drawn(
+        { ...known, engine: ["engine"], check: ["check", { what: "short", words: 1 }] },
+        ...knows,
+        "context > engine",
+        "engine > check",
+        "check.no > context",
+      ),
+    ];
+    return Effect.gen(function* () {
+      for (const flow of flows) {
+        const { requests, layer } = world(flow);
+        const result = yield* assess(existing(BUG_PROMPT)).pipe(Effect.provide(layer));
+        assert.deepStrictEqual([result.disposition, result.reason], ["hold", "dead_end"]);
+        assert.strictEqual(requests.length, 1);
+      }
+    });
+  });
+
+  it.effect("passes over a step that it does not know or cannot read", () => {
+    const { layer } = world(
+      drawn(
+        { ...known, later: ["from-the-future"], broken: ["gate", { sure: "very" }], e: ["engine"] },
+        ...knows,
+        "context > later",
+        "later > broken",
+        "broken > e",
+        "e > send",
+      ),
+    );
+    return Effect.gen(function* () {
+      const result = yield* assess(existing(BUG_PROMPT));
+      assert.strictEqual(result.disposition, "send");
+      assert.deepStrictEqual(result.path, ["from-thread", "context", "e", "send"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("sends the new words of a message, and nothing when no model wrote them", () => {
+    const own = "fix teh login page";
+    const caller = callerFor("session-rewrite");
+    const input = (actionId: string): MagicComposerAssessInput => ({
+      ...existing(own),
+      intent: { actionId, revision: 1, environmentId: ENV, source: "user" },
+    });
+    const flow = drawn(
+      { anew: ["rewrite", { ask: "Correct the spelling.", model: HAIKU }] },
+      "from-thread > anew",
+      "anew > straight",
+    );
+    return Effect.gen(function* () {
+      for (const { written, texts } of [
+        { written: "Fix the login page.", texts: ["Fix the login page."] },
+        { written: undefined, texts: [] },
+        { written: "/clear", texts: [] },
+      ]) {
+        const prompts: string[] = [];
+        const capture = { dispatched: [] as string[], beads: [] as Array<Record<string, unknown>> };
+        const layer = makeTestLayer({
+          answer: null,
+          capture,
+          magicComposer: { flow, undoAction: "sendHere" },
+          write: (prompt) => {
+            prompts.push(prompt);
+            return written;
+          },
+        });
+        yield* Effect.gen(function* () {
+          const composer = yield* MagicComposer.MagicComposer;
+          // A client that would show and send the old words gets the old words.
+          const older = yield* composer.assess(input("older"), caller);
+          assert.deepStrictEqual([older.reason, older.text], ["straight", undefined]);
+          assert.strictEqual(prompts.length, 0);
+
+          const result = yield* composer.assess({ ...input("anew"), rewrites: true }, caller);
+          assert.strictEqual(prompts.length, 1);
+          assert.include(prompts[0], own);
+          if (texts.length === 0) {
+            assert.deepStrictEqual([result.disposition, result.reason], ["hold", "not_rewritten"]);
+            assert.isUndefined(result.prepared);
+            return;
+          }
+          assert.strictEqual(result.text, written);
+          assert.strictEqual(result.undoAction, "keepDraft");
+          assert.ok(result.prepared);
+          const taskIds = result.tasks!.map(({ id }) => id);
+          for (const operation of ["validate", "commit"] as const) {
+            yield* composer.deliver({ operation, reference: result.prepared, taskIds }, caller);
+          }
+          assert.deepStrictEqual(capture.beads, []);
+        }).pipe(Effect.provide(layer));
+        assert.deepStrictEqual(capture.dispatched, texts);
+      }
+    });
+  });
+
+  it.effect("sends new words that all stay in the chat as one message", () => {
+    const written = "Fix the login page. Then write the release notes.";
+    const caller = callerFor("session-whole");
+    const capture = { dispatched: [] as string[], beads: [] as Array<Record<string, unknown>> };
+    const layer = makeTestLayer({
+      answer: null,
+      capture,
+      magicComposer: {
+        flow: drawn(
+          {
+            anew: ["rewrite", { ask: "Correct the spelling.", model: HAIKU }],
+            idle: ["rewrite", { ask: "Make it shorter.", model: null }],
+            reader: ["agent", { model: HAIKU }],
+          },
+          "from-thread > anew",
+          "anew > idle",
+          "idle > reader",
+          "reader > send",
+        ),
+      },
+      write: () => written,
+      agent: {
+        runStage: ({ tasks: [task] }) =>
+          Effect.succeed({
+            tasks: [
+              [0, 20],
+              [20, written.length],
+            ].map(([start, end], index) => ({
+              ...task!,
+              id: `task-${index + 1}`,
+              text: written.slice(start, end),
+              start: start!,
+              end: end!,
+              destination: { _tag: "here" as const },
+              confidence: 0.99,
+            })),
+            confidence: 0.99,
+            model: "mock/fast",
+            latencyMs: 1,
+            questionCount: 2,
+            optionCount: 1,
+            choices: [],
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const composer = yield* MagicComposer.MagicComposer;
+      const result = yield* composer.assess(
+        {
+          ...existing("fix teh login page, then write teh release notes"),
+          intent: { actionId: "whole", revision: 1, environmentId: ENV, source: "user" },
+          rewrites: true,
+        },
+        caller,
+      );
+      assert.deepStrictEqual([result.disposition, result.reason], ["send", "stays_here"]);
+      assert.ok(result.prepared);
+      const taskIds = result.tasks!.map(({ id }) => id);
+      for (const operation of ["validate", "commit"] as const) {
+        yield* composer.deliver({ operation, reference: result.prepared, taskIds }, caller);
+      }
+      assert.deepStrictEqual(capture.dispatched, [written]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("tells the steps only what is wired into the context before them", () => {
+    const { requests, layer } = world(
+      drawn(
+        { ...known, context: ["context", { threads: 0, previews: false }], engine: ["engine"] },
+        "from-thread > context",
+        "models.know > context",
+        "context > engine",
+        "engine > send",
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* assess(existing(BUG_PROMPT));
+      const [request] = requests;
+      const asked = request?.questions.destination_0;
+      assert.deepStrictEqual(asked?.type === "choice" ? Object.keys(asked.criteria) : [], [
+        "here",
+        "fork",
+        "sideChat",
+        `new:${CLINIC}`,
+      ]);
+      assert.notInclude(request?.state ?? "", "Add slots");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("history persistence", () => {
   it.effect("persists redacted history entries across service restarts", () => {
     const historyFiles = new Map<string, string>();
@@ -2088,8 +2703,9 @@ describe("backtest", () => {
         const t3 = result.samples.find((sample) => sample.threadId === T3_THREAD);
         assert.strictEqual(t3?.match, true);
         assert.deepStrictEqual(t3?.routedProjectIds, [T3]);
-        const replayOfT3 = requests.find((request) => request.state?.includes(BUG_PROMPT));
-        assert.notOk(replayOfT3?.state?.includes("Composer drafts"));
+        const replaysOfT3 = requests.filter((request) => request.state?.includes(BUG_PROMPT));
+        assert.isAbove(replaysOfT3.length, 1);
+        assert.notOk(replaysOfT3.some((request) => request.state?.includes("Composer drafts")));
       }).pipe(
         Effect.provide(
           makeTestLayer({

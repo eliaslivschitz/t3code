@@ -289,6 +289,17 @@ p {
   border: 0;
   border-radius: 16px;
 }
+#none {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(300px, 100% - 48px);
+  height: fit-content;
+  direction: rtl;
+  text-align: center;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
 #hint {
   position: absolute;
   top: 10px;
@@ -480,7 +491,8 @@ p {
 }
 .port {
   pointer-events: auto;
-  width: 50px;
+  flex: 0 1 50px;
+  min-width: 0;
   height: 44px;
   position: relative;
   cursor: crosshair;
@@ -488,7 +500,7 @@ p {
 }
 .port b {
   position: absolute;
-  left: 17.5px;
+  left: calc(50% - 7.5px);
   top: 1.5px;
   width: 15px;
   height: 15px;
@@ -509,6 +521,9 @@ p {
   font-size: 11px;
   color: var(--muted-foreground);
   white-space: nowrap;
+  max-width: calc(204px / var(--n));
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
   padding: 0 4px;
   border-radius: 4px;
@@ -802,6 +817,67 @@ textarea {
 }
 input[type="number"] {
   width: 112px;
+}
+/* Android opens a list of its own at the corner of the screen, left to right. This one opens at the field. */
+@media (pointer: coarse) {
+  @supports (appearance: base-select) {
+    select,
+    ::picker(select) {
+      appearance: base-select;
+    }
+    select {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    select::picker-icon {
+      margin-inline-start: auto;
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+    ::picker(select) {
+      width: anchor-size(width);
+      max-height: 46vh;
+      margin: 4px 0;
+      padding: 4px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--card);
+      color: var(--foreground);
+      box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+      overscroll-behavior: contain;
+    }
+    option {
+      min-height: 46px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      white-space: normal;
+    }
+    optgroup {
+      padding: 6px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+    }
+    optgroup option {
+      font-size: 15px;
+      font-weight: 400;
+      color: var(--foreground);
+    }
+    option::checkmark {
+      order: 1;
+      margin-inline-start: auto;
+    }
+    option:checked {
+      background: var(--accent);
+      color: var(--accent-foreground);
+      font-weight: 600;
+    }
+  }
+}
+/* An empty field has no letters that tell its direction, and what stands there is Hebrew. */
+[dir="auto"]:placeholder-shown {
+  direction: rtl;
 }
 input[type="range"] {
   width: 100%;
@@ -1182,4 +1258,107 @@ input[type="range"] {
 .b.main:hover,
 #tools .add:hover {
   background: var(--primary);
+}
+
+/* The live picture of the camera, on a card and on the whole window. */
+.card .live:has(.camview) {
+  flex-direction: column;
+  align-items: stretch;
+}
+/* The same size for every shape of picture, so a card does not grow over the one under it. */
+.camview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.35;
+  touch-action: manipulation;
+}
+.camview.full {
+  background: #000;
+}
+.camview.none {
+  aspect-ratio: 5 / 2;
+}
+#world.far .camview {
+  visibility: visible;
+}
+.camview canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.camview:not(.full) canvas,
+.camlarge:not(.full) canvas {
+  visibility: hidden;
+}
+.camview .say {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 8px 12px;
+  text-align: center;
+}
+.camview.full .say {
+  inset: auto 0 0;
+  padding: 4px 8px;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+.camview .say:empty,
+.camlarge .say:empty {
+  display: none;
+}
+.camlarge {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+  color: #fff;
+}
+.camlarge::backdrop {
+  background: #000;
+}
+.camlarge canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.camlarge header {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(8px + max(env(safe-area-inset-top), var(--t3-safe-top, 0px))) 16px 8px;
+  text-shadow: 0 0 4px #000;
+}
+.camlarge .ib {
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+}
+.camlarge .say {
+  position: absolute;
+  inset: auto 0 calc(24px + var(--under));
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin-inline: auto;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.65);
+  text-align: center;
 }

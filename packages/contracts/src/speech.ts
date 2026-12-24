@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SpeechStepFailure } from "./speechSteps.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -371,6 +372,13 @@ export const EnvironmentSpeechModelLinkRequest = Schema.Struct({
 export const EnvironmentSpeechState = Schema.Literals(["missing-model", "ready", "transcribing"]);
 export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
 
+const speechStepsStatus = {
+  /** The node types of the sound studio that this server can run on the way of a dictation. */
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Steps of `speechSteps` that dictation goes on without, and why. */
+  stepFailures: Schema.optionalKey(Schema.Array(SpeechStepFailure)),
+};
+
 const SupportedSpeechStatus = Schema.Struct({
   supported: Schema.Literal(true),
   state: EnvironmentSpeechState,
@@ -397,6 +405,7 @@ const SupportedSpeechStatus = Schema.Struct({
   modelUnloadTimeout: SpeechModelUnloadTimeout,
   modelLoadState: Schema.optionalKey(Schema.Literals(["unloaded", "loaded", "busy"])),
   gpuDevices: Schema.Array(SpeechGpuDevice),
+  ...speechStepsStatus,
 });
 const SupportedSpeechStatusWire = SupportedSpeechStatus.mapFields((fields) => ({
   ...fields,
@@ -407,6 +416,7 @@ export const EnvironmentSpeechStatus = Schema.Union([
   Schema.Struct({
     supported: Schema.Literal(false),
     reason: Schema.String,
+    ...speechStepsStatus,
   }),
   SupportedSpeechStatusWire.pipe(
     Schema.decodeTo(

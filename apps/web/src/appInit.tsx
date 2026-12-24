@@ -44,7 +44,9 @@ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { magicComposerSync } from "./state/magicComposerSync";
+import { userSettingsSync } from "./state/userSettingsSync";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
+import { startCanvasSync } from "./state/studioCanvases";
 import {
   getClientSettings,
   isClientSettingsHydrated,
@@ -314,6 +316,8 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   magicComposerSync.start(appAtomRegistry);
+  userSettingsSync.start(appAtomRegistry);
+  startCanvasSync();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

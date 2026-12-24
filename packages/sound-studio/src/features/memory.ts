@@ -1,16 +1,41 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import type { MagicComposerFlow } from "@t3tools/contracts";
 import { bind, optional, readFrom, shownOn } from "../bind.ts";
-import { COLUMN, kitOf, type BoardNode, type Graph, type NodeDef, type Port } from "../board.ts";
+import {
+  COLUMN,
+  kitOf,
+  type BoardNode,
+  type Field,
+  type Graph,
+  type NodeDef,
+  type Params,
+  type Port,
+} from "../board.ts";
 import { button, complain, h } from "../dom.ts";
-import type { Note, Pipe, PipeDesk, Values } from "../pipe.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
+import type { Note, Pipe, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
-import { HISTORY, isUsed, mayManage, modePath, SERVICES, some } from "./memory-runs.ts";
+import { HISTORY, isUsed, mayManage, memoryOf, modePath, SERVICES, some } from "./memory-runs.ts";
 
 const POWER = "enableContinuityMemory",
   MODEL = "continuityMemoryExtractionModelSelection",
   /** Magic Composer runs when one of these is on. Read only here. */
-  COMPOSER = ["magicComposer.enabled", "magicComposer.newThreadEnabled"];
+  COMPOSER = ["magicComposer.enabled", "magicComposer.newThreadEnabled"],
+  /** The way that the owner drew for it, if there is one. Read only here too. */
+  DRAWN = "magicComposer.flow";
+const usesMemory = ({ nodes, wires }: MagicComposerFlow) =>
+  nodes.some(({ id, type }) => type === "memory" && wires.some(({ from }) => from === id));
 
+const KINDS = [
+    ["preference", "העדפות"],
+    ["decision", "החלטות"],
+    ["note", "דברים שכדאי לדעת"],
+  ] as const,
+  WHEN = [
+    ["every", "בכל הודעה"],
+    ["first", "רק בהודעה הראשונה של שיחה"],
+    ["never", "אף פעם"],
+  ] as const;
 const SAID = "said",
   FACT = "fact",
   ASK = "ask",
@@ -30,7 +55,12 @@ const step = (def: Omit<NodeDef, "fixed" | "single">): NodeDef => ({
     single: true,
   }),
   /** One setting stands behind both starts, so both show it and move together. */
-  start = (def: Pick<NodeDef, "type" | "group" | "title" | "hint" | "icon" | "outputs" | "main">) =>
+  start = ({
+    more = [],
+    ...def
+  }: Pick<NodeDef, "type" | "group" | "title" | "hint" | "icon" | "outputs" | "main"> & {
+    readonly more?: readonly Field[];
+  }) =>
     step({
       ...def,
       inputs: [],
@@ -43,6 +73,7 @@ const step = (def: Omit<NodeDef, "fixed" | "single">): NodeDef => ({
           hint: "מתג אחד לכל הזיכרון. כשהוא כבוי לא נשמר כלום ולא חוזר כלום. מה שכבר שמור נשאר.",
           value: false,
         },
+        ...more,
       ],
     }),
   service = (def: Pick<NodeDef, "type" | "title" | "hint" | "main">) =>
@@ -84,11 +115,35 @@ const NODES: readonly NodeDef[] = [
     main: true,
     group: "remember",
     title: "מה שווה לזכור",
-    hint: "מודל מוציא מההודעה העדפות, החלטות ודברים שכדאי לדעת, וגם מתקן או מבטל מה שכבר שמור. הוא מקבל את כל ההודעה ועד 40 מהדברים האחרונים ששמורים.",
+    hint: "מודל מוציא מההודעה מה שכדאי לזכור, וגם מתקן או מבטל מה שכבר שמור. הוא מקבל את כל ההודעה ועד 40 מהדברים האחרונים ששמורים.",
     icon: "robot",
     inputs: [into("text", SAID, "ההודעה")],
     outputs: [out("fact", FACT, "מה לזכור")],
+    power: "on",
     fields: [
+      {
+        id: "on",
+        type: "toggle",
+        label: "לבחור לבד מכל הודעה",
+        hint: "כשזה כבוי ההודעות לא נשלחות למודל שבוחר, ונשמר רק מה שסוכנים שומרים.",
+        value: true,
+      },
+      {
+        id: "kinds",
+        type: "many",
+        label: "מה לשמור",
+        hint: "תיקון או ביטול של דבר שכבר שמור עובד תמיד.",
+        options: KINDS,
+        value: KINDS.map(([kind]) => kind),
+      },
+      {
+        id: "never",
+        type: "area",
+        label: "מה לא לשמור אף פעם",
+        hint: "נמסר למודל שבוחר, במילים האלה. סוכנים ששומרים בעצמם לא רואים את זה.",
+        value: "",
+        placeholder: "שום דבר על כסף או על בריאות",
+      },
       {
         id: "model",
         type: "model",
@@ -105,11 +160,19 @@ const NODES: readonly NodeDef[] = [
     main: true,
     group: "keep",
     title: "נשמר כאן במחשב",
-    hint: "הגרסה הזאת קובעת. מה שנאמר אחר כך מחליף את מה שנאמר קודם, ומה שביקשו לשכוח כבר לא חוזר. גם סוכנים יכולים לשמור כאן ולבטל.",
+    hint: "הגרסה הזאת קובעת. מה שנאמר אחר כך מחליף את מה שנאמר קודם, ומה שביקשו לשכוח כבר לא חוזר.",
     icon: "computer",
     inputs: [into("find", ASK, "לחפש"), into("fact", FACT, "לשמור")],
     outputs: [out("found", FOUND, "מה שנמצא"), out("copy", FACT, "עותק")],
-    fields: [],
+    fields: [
+      {
+        id: "agents",
+        type: "toggle",
+        label: "גם סוכנים יכולים לשמור ולבטל",
+        hint: "כשזה כבוי, סוכן שמנסה לשמור מקבל סירוב ומספר מה רצה לשמור.",
+        value: true,
+      },
+    ],
   }),
   service({
     type: "honcho",
@@ -126,41 +189,73 @@ const NODES: readonly NodeDef[] = [
     type: "ask",
     group: "back",
     title: "לפני כל תשובה",
-    hint: "בכל הודעה שנשלחת למודל, גם של סוכן או של משימה מתוזמנת. לא בשיחה שיש בה אורח.",
+    hint: "גם בהודעה של סוכן או של משימה מתוזמנת. לא בשיחה שיש בה אורח.",
     icon: "quote",
     outputs: [out("text", SAID, "ההודעה")],
+    more: [
+      {
+        id: "when",
+        type: "select",
+        label: "מתי מחפשים",
+        hint: "אם מחפשים רק בתחילת השיחה, מה שנשמר אחר כך לא מגיע אליה, ובשיחה ארוכה מאוד גם מה שנמצא יכול להישכח.",
+        options: WHEN,
+        value: "every",
+      },
+    ],
   }),
   step({
     type: "search",
     group: "back",
     title: "מה מחפשים",
-    hint: "תחילת ההודעה נשלחת גם להונצ'ו וללובו, כשהם פועלים. פקודה מחפשת לפי שם השיחה. אם משהו מהודעה קודמת עוד נשמר, מחכים לו עד שתי שניות.",
+    hint: "תחילת ההודעה נשלחת גם להונצ'ו וללובו, כשהם פועלים. פקודה מחפשת לפי שם השיחה.",
     icon: "search",
     inputs: [into("text", SAID, "ההודעה")],
     outputs: [out("find", ASK, "לחפש")],
-    fields: [],
+    fields: [
+      {
+        id: "services",
+        type: "range",
+        label: "כמה זמן לחכות להונצ'ו וללובו",
+        hint: "ההודעה יוצאת אחרי שהם עונים, או אחרי הזמן הזה. מה שנשמר כאן במחשב נמצא מיד.",
+        min: 0.5,
+        max: 15,
+        step: 0.5,
+        unit: "שניות",
+        value: 4.5,
+      },
+      {
+        id: "saving",
+        type: "range",
+        label: "כמה זמן לחכות למה שעוד נשמר",
+        hint: "כשנשלחת הודעה מיד אחרי הודעה אחרת, והמודל שבוחר עוד לא סיים איתה.",
+        min: 0.5,
+        max: 15,
+        step: 0.5,
+        unit: "שניות",
+        value: 2,
+      },
+    ],
   }),
   step({
     type: "join",
     main: true,
     group: "back",
-    title: "איחוד התשובות",
-    hint: "מכל המקומות יחד. נכנס רק מעט, כדי לא להעמיס על השיחה.",
+    title: "נכנס לשיחה",
+    hint: "מה שנמצא בכל המקומות מתאחד בלי כפילויות, ונשלח יחד עם ההודעה למודל של השיחה. העדפות נכנסות ראשונות, והכול יחד הוא לא יותר מכמה שורות.",
     icon: "merge",
     inputs: [into("found", FOUND, "מה שנמצא", { many: true })],
     outputs: [out("found", FOUND, "מה שנמצא")],
-    fields: [],
-  }),
-  step({
-    type: "into",
-    main: true,
-    group: "back",
-    title: "נכנס לשיחה",
-    hint: "נשלח יחד עם ההודעה למודל של השיחה, כך שלא צריך להסביר הכול מחדש.",
-    icon: "send",
-    inputs: [into("found", FOUND, "מה שנמצא")],
-    outputs: [],
-    fields: [],
+    fields: [
+      {
+        id: "most",
+        type: "number",
+        label: "כמה דברים, לכל היותר",
+        unset: "כמה שנכנס",
+        min: 1,
+        max: 20,
+        value: 5,
+      },
+    ],
   }),
   step({
     type: "composer",
@@ -171,16 +266,49 @@ const NODES: readonly NodeDef[] = [
     inputs: [into("found", FOUND, "מה שנמצא")],
     outputs: [],
     power: "on",
-    fields: [{ id: "on", type: "toggle", label: "להשתמש בזיכרון", value: true }],
+    fields: [
+      {
+        id: "on",
+        type: "toggle",
+        label: "להשתמש בזיכרון",
+        value: true,
+        when: ({ way }) => way === null,
+      },
+    ],
   }),
 ];
 const STARTS = ["message", "ask"];
 
+const KIND_IDS = KINDS.map(([kind]) => kind),
+  CHOICES: readonly (readonly [node: string, field: string, name: string, usual: Json])[] = [
+    ["pick", "on", "fromMessages", true],
+    ["pick", "kinds", "kinds", KIND_IDS],
+    ["pick", "never", "never", ""],
+    ["kept", "agents", "agentsMayWrite", true],
+    ["ask", "when", "recall", "every"],
+    ["search", "services", "waitForServicesSeconds", 4.5],
+    ["search", "saving", "waitForSavingSeconds", 2],
+    ["join", "most", "maxItems", null],
+  ],
+  FROM_MESSAGES = "continuityMemory.fromMessages",
+  RECALL = "continuityMemory.recall";
+
 const BINDS = [
   ...STARTS.map((id) => bind(id, "on", POWER, (saved) => saved === true)),
   bind("pick", "model", MODEL),
+  ...CHOICES.map(([node, field, name, usual]) =>
+    bind(node, field, `continuityMemory.${name}`, (saved) => saved ?? usual),
+  ),
   ...SERVICES.map(([id]) => bind(id, "use", modePath(id))),
   optional("composer", "on", "magicComposer.useMemory", true),
+  // A way that the owner drew has a card of its own for the memory, and this switch has no say in it.
+  bind(
+    "composer",
+    "way",
+    DRAWN,
+    (saved) => (saved === null ? null : usesMemory(saved as unknown as MagicComposerFlow)),
+    (_, saved) => saved,
+  ),
 ];
 
 /** Where a card stands before the first tidying: it only decides who is left of whom. */
@@ -207,17 +335,16 @@ const wire = (from: string, port: string, to: string, input: string) => ({
       wire("search", "find", id, "find"),
       wire(id, "found", "join", "found"),
     ]),
-    wire("join", "found", "into", "found"),
     wire("join", "found", "composer", "found"),
   ];
 
 /** Where the words go that a service gets: a word for its card, and the whole of it. */
 const PLACES = {
-  inside: ["במחשב הזה", "לפי הכתובת שלו, השירות רץ במחשב הזה."],
-  outside: ["מחוץ למחשב", "השירות לא רץ במחשב הזה, ומה שנשלח אליו יוצא מהמחשב."],
-  program: [
-    "תוכנה במחשב הזה",
-    "השירות הוא תוכנה שרצה במחשב הזה. מכאן אי אפשר לדעת אם היא שולחת הלאה.",
+  inside: (at: string) => [at, `לפי הכתובת שלו, השירות רץ ${at}.`],
+  outside: () => ["מחוץ למחשב", "השירות רץ במקום אחר, ומה שנשלח אליו יוצא מהמחשב."],
+  program: (at: string) => [
+    `תוכנה ${at}`,
+    `השירות הוא תוכנה שרצה ${at}. מכאן אי אפשר לדעת אם היא שולחת הלאה.`,
   ],
 } as const;
 type ServiceId = (typeof SERVICES)[number][0];
@@ -227,13 +354,13 @@ const isService = (type: string): type is ServiceId => SERVICES.some(([id]) => i
 function modelTrouble(values: Values, see: See) {
   const chosen = (values[MODEL] ?? null) as unknown as Chosen | null,
     providers = see.get("models"),
-    last = see.get("memory.state")?.events.find((e) => e.kind === "extract");
+    last = memoryOf(see)?.events.find((e) => e.kind === "extract");
   if (last?.status === "error") return "בפעם האחרונה הבחירה נכשלה, ולא נשמר כלום";
   const provider = providers?.find((p) => p.id === chosen?.instanceId);
   // One that is reached by its own address is not in the list of providers, and may work well.
   if (!providers || (chosen && !provider)) return undefined;
   if (!providers.some((p) => p.ready && p.models.some((m) => m.answers)))
-    return "לא נמצא במחשב הזה מודל שיכול לענות, אז לא יהיה מי שיבחר";
+    return `לא נמצא ${see.at} מודל שיכול לענות, אז לא יהיה מי שיבחר`;
   return provider &&
     !(provider.ready && provider.models.find((m) => m.slug === chosen?.model)?.answers !== false)
     ? "המודל שנבחר לא זמין עכשיו, אז ההודעה נשלחת למודל אחר"
@@ -241,16 +368,18 @@ function modelTrouble(values: Values, see: See) {
 }
 function warningsOf(values: Values, see: See): readonly Note[] {
   const out: Note[] = [],
-    state = see.get("memory.state"),
+    state = memoryOf(see),
     asked = state?.events.find((e) => e.kind === "recall");
   if (values[POWER] !== true)
     out.push({ node: "message", text: "הזיכרון כבוי. לא נשמר כלום ולא חוזר כלום" });
   else {
-    const trouble = modelTrouble(values, see);
+    const trouble = values[FROM_MESSAGES] === false ? undefined : modelTrouble(values, see);
     if (trouble) out.push({ node: "pick", text: trouble });
+    if (values[FROM_MESSAGES] === false && values["continuityMemory.agentsMayWrite"] === false)
+      out.push({ node: "kept", text: "אין מי שישמור, אז לא ייכנס לכאן שום דבר חדש" });
     for (const [node, name] of SERVICES) {
       if (values[modePath(node)] === null)
-        out.push({ node, text: `${name} לא מוגדר במחשב הזה. מוסיפים אותו בעמוד של שרתי MCP` });
+        out.push({ node, text: `${name} לא מוגדר ${see.at}. מוסיפים אותו בעמוד של שרתי MCP` });
       if (!isUsed(values, node)) continue;
       if (asked?.failedBackends.includes(node))
         out.push({ node, text: `${name} לא ענה בחיפוש האחרון` });
@@ -258,7 +387,7 @@ function warningsOf(values: Values, see: See): readonly Note[] {
       if (failed)
         out.push({
           node,
-          text: `${some(failed, "עדכון אחד לא הגיע", " עדכונים לא הגיעו")} ל${name}. במחשב הזה הכול שמור`,
+          text: `${some(failed, "עדכון אחד לא הגיע", " עדכונים לא הגיעו")} ל${name}. הזיכרון עצמו שמור`,
         });
     }
   }
@@ -268,16 +397,60 @@ function warningsOf(values: Values, see: See): readonly Note[] {
   return out;
 }
 
-const PRESETS: readonly (readonly [
-  title: string,
-  note: string,
-  on: boolean,
-  copies: boolean | undefined,
-])[] = [
-  ["הכול פועל", "נשמר במחשב, עם עותק בשני השירותים", true, true],
-  ["בלי הונצ'ו ובלי לובו", "נשמר רק כאן. גם סוכנים לא יקבלו את שני השירותים", true, false],
-  ["הפסקה", "לא נשמר כלום ולא חוזר כלום. מה שכבר שמור נשאר", false, undefined],
-];
+interface Way {
+  readonly title: string;
+  readonly note: string;
+  readonly on: boolean;
+  /** Whether both services keep a copy. Without it, they stay as they are. */
+  readonly copies?: boolean;
+  readonly cards: Readonly<Record<string, Params>>;
+}
+const USUAL: Way["cards"] = {
+    pick: { on: true, kinds: KIND_IDS },
+    kept: { agents: true },
+    ask: { when: "every" },
+    search: { services: 4.5, saving: 2 },
+    join: { most: null },
+  },
+  WAYS: readonly Way[] = [
+    {
+      title: "הכול פועל",
+      note: "נשמר מכל הודעה, עם עותק בשני השירותים, וחוזר בכל הודעה",
+      on: true,
+      copies: true,
+      cards: USUAL,
+    },
+    {
+      title: "בלי הונצ'ו ובלי לובו",
+      note: "נשמר רק כאן. גם סוכנים לא יקבלו את שני השירותים",
+      on: true,
+      copies: false,
+      cards: USUAL,
+    },
+    {
+      title: "רק כשמבקשים",
+      note: "ההודעות לא נשלחות למודל שבוחר. נשמר רק מה שסוכן שומר",
+      on: true,
+      cards: { ...USUAL, pick: { on: false, kinds: KIND_IDS } },
+    },
+    {
+      title: "קל ומהיר",
+      note: "חוזר רק בתחילת שיחה, עד חמישה דברים, כמעט בלי לחכות",
+      on: true,
+      cards: {
+        ...USUAL,
+        ask: { when: "first" },
+        search: { services: 1, saving: 0.5 },
+        join: { most: 5 },
+      },
+    },
+    {
+      title: "הפסקה",
+      note: "לא נשמר כלום ולא חוזר כלום. מה שכבר שמור נשאר",
+      on: false,
+      cards: {},
+    },
+  ];
 
 export const memory: Pipe = {
   id: "memory",
@@ -285,13 +458,25 @@ export const memory: Pipe = {
   note: "מה נזכר מהודעות, ומתי זה חוזר",
   icon: "memory",
   about:
-    "T3 Code שומר דברים שכדאי לזכור מהודעות שלך, ומחזיר אותם לשיחות הבאות. לאן המילים נשלחות: כל הודעה שלך נשלחת גם למודל שבוחר מה לזכור. מה שנשמר, ותחילת כל הודעה, נשלחים להונצ'ו וללובו כשהם פועלים. מה שנמצא נשלח למודל של השיחה.",
+    "T3 Code שומר דברים שכדאי לזכור מהודעות שלך, ומחזיר אותם לשיחות הבאות. לאן המילים נשלחות: כל הודעה שלך נשלחת גם למודל שבוחר מה לזכור, אלא אם הוא כבוי. מה שנשמר, ותחילת כל הודעה, נשלחים להונצ'ו וללובו כשהם פועלים. מה שנמצא נשלח למודל של השיחה.",
   settings: "memory",
+  code: "apps/server/src/continuityMemory",
   sources: () => [
-    { from: "settings", paths: [POWER, MODEL, "magicComposer.useMemory", ...COMPOSER] },
+    {
+      from: "settings",
+      paths: [
+        POWER,
+        MODEL,
+        "magicComposer.useMemory",
+        DRAWN,
+        ...CHOICES.map(([, , name]) => `continuityMemory.${name}`),
+        ...COMPOSER,
+      ],
+    },
     { from: "memory", paths: SERVICES.map(([id]) => modePath(id)) },
   ],
-  topics: ["envs", "models", "memory.places", "memory.state"],
+  topics: ["models", "memory.places"],
+  each: ["memory.state"],
   kit: () =>
     kitOf({
       groups: [
@@ -322,7 +507,14 @@ export const memory: Pipe = {
     // A canvas that was kept on another computer may switch a service that this one does not have.
     for (const [id] of SERVICES)
       if ((base[modePath(id)] ?? null) === null) values[modePath(id)] = null;
-    return { values, problems: [], warnings: warningsOf(values, see) };
+    return {
+      values,
+      problems:
+        String(values["continuityMemory.never"] ?? "").length > 500
+          ? [{ node: "pick", text: "מה שלא לשמור ארוך מדי. עד 500 תווים" }]
+          : [],
+      warnings: warningsOf(values, see),
+    };
   },
   settle(graph, node, key) {
     if (key !== "on" || !STARTS.includes(node.type)) return;
@@ -332,17 +524,19 @@ export const memory: Pipe = {
   idle(node, desk) {
     const { values } = desk.reading;
     if (isService(node.type) && !isUsed(values, node.type))
-      return values[modePath(node.type)] === null ? "לא מוגדר במחשב הזה" : "כבוי";
+      return values[modePath(node.type)] === null ? `לא מוגדר ${desk.see.at}` : "כבוי";
     // Agents may still use a service while the memory does not.
     if (values[POWER] !== true) return isService(node.type) ? "הזיכרון כבוי" : "כבוי";
-    if (node.type === "composer")
-      return COMPOSER.some((p) => values[p] === true) ? undefined : "כבוי בקנבס שלו";
+    const composer = COMPOSER.some((p) => values[p] === true);
+    if (node.type === "composer") return composer ? undefined : "כבוי בקנבס שלו";
+    if (["search", "join"].includes(node.type) && values[RECALL] === "never" && !composer)
+      return "לא מחפשים";
     return undefined;
   },
   says(node, see, desk) {
     const { params, type } = node,
       { values } = desk.reading,
-      state = see.get("memory.state");
+      state = memoryOf(see);
     switch (type) {
       case "message":
         return "נקראת ברקע, אחרי השליחה";
@@ -355,15 +549,19 @@ export const memory: Pipe = {
       case "kept":
         return state ? some(state.facts, "דבר אחד שמור", " דברים שמורים") : "החדש מחליף את הישן";
       case "ask":
-        return "בודקים מה כבר ידוע";
+        return params.when === "never"
+          ? "לא מחפשים לפני תשובה"
+          : `מחפשים ${WHEN.find(([when]) => when === params.when)?.[1]}`;
       case "search":
-        return "לפי המילים שבהודעה";
+        return `לפי המילים שבהודעה, עד ${params.services === 1 ? "שנייה אחת" : `${params.services} שניות`}`;
       case "join":
-        return "מה שהכי קשור, בלי כפילויות";
-      case "into":
-        return "המודל קורא את זה לפני שהוא עונה";
+        return params.most === null
+          ? "מה שהכי קשור, בלי כפילויות"
+          : params.most === 1
+            ? "רק הדבר שהכי קשור"
+            : `עד ${params.most} דברים, מה שהכי קשור`;
       case "composer":
-        return params.on === true ? "עוזר לבחור לאן לשלוח" : "בוחר בלי הזיכרון";
+        return (params.way ?? params.on) === true ? "עוזר לבחור לאן לשלוח" : "בוחר בלי הזיכרון";
       case "honcho":
       case "lobu": {
         const mode = values[modePath(type)],
@@ -371,7 +569,7 @@ export const memory: Pipe = {
           { arrived, waiting } = state?.copies[type] ?? {};
         if (mode === null) return "אין כאן עותק";
         return [
-          place ? PLACES[place][0] : "",
+          place ? PLACES[place](see.at)[0]! : "",
           waiting
             ? some(waiting, "עדכון אחד מחכה", " עדכונים מחכים")
             : arrived
@@ -391,8 +589,8 @@ export const memory: Pipe = {
     }
   },
   headline: (values) => (values[POWER] === true ? "פועל" : "כבוי"),
-  presets: (desk: PipeDesk) =>
-    PRESETS.map(([title, note, on, copies]) => ({
+  presets: (desk: PipeEdit) =>
+    WAYS.map(({ title, note, on, copies, cards }) => ({
       title,
       note,
       graph: () => {
@@ -401,6 +599,7 @@ export const memory: Pipe = {
             n.params = { ...n.params, [key]: value };
           };
         for (const n of graph.nodes) {
+          n.params = { ...n.params, ...cards[n.type] };
           if (STARTS.includes(n.type)) change(n, "on", on);
           const { use } = n.params;
           if (copies === undefined || use === undefined || use === null) continue;
@@ -410,9 +609,26 @@ export const memory: Pipe = {
       },
     })),
   below(node, desk) {
+    if (node.type === "composer" && node.params.way !== null)
+      return h(
+        "div",
+        {},
+        h(
+          "p",
+          { class: "dim small" },
+          "הדרך של Magic Composer מצויירת, ושם מוסיפים או מוחקים את הזיכרון.",
+        ),
+        h(
+          "div",
+          { class: "actions" },
+          button("לקנבס של Magic Composer", "wand", () => void desk.shell.open("magic", "memory"), {
+            class: "b",
+          }),
+        ),
+      );
     if (!isService(node.type)) return undefined;
     const place = desk.see.get("memory.places")?.[node.type];
-    if (place) return h("p", { class: "dim small" }, PLACES[place][1]);
+    if (place) return h("p", { class: "dim small" }, PLACES[place](desk.see.at)[1]!);
     return desk.reading.values[modePath(node.type)] === null && desk.server.has("app.open")
       ? h(
           "div",

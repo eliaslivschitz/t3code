@@ -3,6 +3,7 @@ import {
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
+  MagicComposerSettingsPatch,
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -13,6 +14,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -96,7 +98,10 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
-    magicComposer: ServerSettingsPatch.fields.magicComposer,
+    // Its questions would double this definition for every agent. They are edited on the canvas.
+    magicComposer: Schema.optionalKey(
+      MagicComposerSettingsPatch.mapFields(Struct.omit(["questions"])),
+    ),
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);

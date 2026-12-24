@@ -1,5 +1,14 @@
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
-import type { Board, Field, Graph, Near, NodeDef } from "./board.ts";
+import {
+  isFixed,
+  meets,
+  onwardPort,
+  type Board,
+  type Field,
+  type Graph,
+  type Near,
+  type NodeDef,
+} from "./board.ts";
 import { CanvasView, type CanvasActions, type Face } from "./canvas.ts";
 import { $, button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import { fieldOr, fieldView, type FieldEdit } from "./fields.ts";
@@ -50,7 +59,8 @@ export interface Desk {
   readonly panel: Panel;
   readonly presets: readonly Preset[];
   readonly saved: readonly SavedCanvas[];
-  saveAs(name: string): Promise<void>;
+  /** Answers what a person has to know about it, if anything. */
+  saveAs(name: string): Promise<string | undefined>;
   drop(id: string): Promise<void>;
   /** Puts a ready-made or saved canvas in place of the current one. */
   load(graph: Graph): void;
@@ -64,6 +74,8 @@ export interface Desk {
   readonly top?: readonly HTMLElement[];
   /** What the settings of a card are called, when it is not the name of its kind. */
   title?(id: string): string;
+  /** What a card explains about itself, when that of its kind does not fit. */
+  hint?(id: string): string | undefined;
   /** A control for a field that only this feature knows. */
   field?(id: string, f: Field, edit: FieldEdit): HTMLElement | undefined;
   /** What stands above and below the fields of a node. */
@@ -85,6 +97,8 @@ export interface Desk {
   visible?(): void;
   /** This feature is on screen now. */
   shown?(): void;
+  /** Another feature takes its place on the screen. */
+  left?(): void;
   /** A canvas that may be too long to show whole starts at its beginning. */
   readonly begins?: boolean;
   /** Brings one place into view, such as a card that a link names. */
@@ -205,7 +219,10 @@ export class Shell {
     const desk = await opening;
     if (this.wanted !== feature.id) return;
     void this.close();
-    if (this.feature) this.desk.panel.hidden?.();
+    if (this.feature) {
+      this.desk.panel.hidden?.();
+      this.desk.left?.();
+    }
     this.feature = feature;
     this.desk = desk;
     this.chosen(feature.id);
@@ -215,6 +232,7 @@ export class Shell {
     else {
       this.canvas = new CanvasView(desk.board, desk.face, {
         pick: this.pick,
+        offers: (near) => this.suiting(near).length > 0,
         inspect: (node) => this.openInspect(node),
       });
       this.canvas.render();
@@ -368,7 +386,8 @@ export class Shell {
                 onclick: () => this.choose(),
               },
               icon(feature.icon),
-              h("span", {}, feature.title),
+              // A Latin name that is too long loses its end this way, and not its beginning.
+              h("span", { dir: "auto" }, feature.title),
               icon("down"),
             ),
           )
@@ -434,35 +453,37 @@ export class Shell {
     );
   }
 
-  private kindOf(near: Near, side: "from" | "to") {
+  /** The nodes that can go in this place. */
+  private suiting(near: Near): readonly NodeDef[] {
     const { board } = this.desk,
-      end = near[side],
-      { wire } = near;
-    if (wire) return board.def(wire.from).outputs.find((p) => p.id === wire.out)!.kind;
-    if (!end) return undefined;
-    return board.def(end.id)[side === "from" ? "outputs" : "inputs"].find((p) => p.id === end.port)!
-      .kind;
+      { wire } = near,
+      from = wire ? { id: wire.from, port: wire.out } : near.from,
+      to = wire ? { id: wire.to, port: wire.in } : near.to,
+      out = from && board.def(from.id).outputs.find((p) => p.id === from.port),
+      into = to && board.def(to.id).inputs.find((p) => p.id === to.port),
+      fixed = wire ? isFixed(board.kit, board.graph, wire) : from && into?.fixed;
+    return board.kit.nodes.filter(
+      (d) =>
+        !d.fixed &&
+        !(d.single && board.graph.nodes.some((n) => n.type === d.type)) &&
+        (!out || d.inputs.some((p) => meets(out, p))) &&
+        (!into || d.outputs.some((p) => meets(p, into))) &&
+        this.desk.offers(d) &&
+        // On a way that is always the same, only at its own place, or when the settings do not know it.
+        (!fixed || d.extra || (wire !== undefined && board.stays(d, wire))),
+    );
   }
   private shelf(near: Parameters<CanvasActions["pick"]>[0], chosen: () => void) {
     const { board } = this.desk,
-      from = this.kindOf(near, "from"),
-      to = this.kindOf(near, "to"),
       list = h("div"),
       search = h("input", { type: "search", placeholder: "חיפוש", "aria-label": "חיפוש צומת" }),
-      suits = (d: NodeDef) =>
-        !d.fixed &&
-        !(d.single && board.graph.nodes.some((n) => n.type === d.type)) &&
-        (!from || d.inputs.some((p) => p.kind === from)) &&
-        (!to || d.outputs.some((p) => p.kind === to)) &&
-        this.desk.offers(d),
       draw = () => {
-        const q = search.value.trim();
+        const q = search.value.trim(),
+          all = this.suiting(near).filter((d) => !q || `${d.title} ${d.hint}`.includes(q));
         fill(
           list,
           board.kit.groups.map(([group, label]) => {
-            const found = board.kit.nodes.filter(
-              (d) => d.group === group && suits(d) && (!q || `${d.title} ${d.hint}`.includes(q)),
-            );
+            const found = all.filter((d) => d.group === group);
             return found.length
               ? [
                   h("h3", {}, label),
@@ -483,12 +504,17 @@ export class Shell {
                                 });
                           const free = Object.keys(near).length ? near : this.followSelected(d),
                             made = board.add(d, spot, free);
+                          board.lead(made.id, true);
+                          const { wires } = board.graph,
+                            between =
+                              wires.some((w) => w.to === made.id) &&
+                              wires.some((w) => w.from === made.id);
                           chosen();
-                          if (near.wire) {
+                          if (between) {
                             board.tidy(this.canvas.height, false);
                             if (!this.desk.begins) this.canvas.fit();
                           }
-                          if (!near.wire || this.desk.begins) this.canvas.reveal(made.id);
+                          if (!between || this.desk.begins) this.canvas.reveal(made.id);
                         },
                       },
                       icon(d.icon),
@@ -504,24 +530,36 @@ export class Shell {
               : undefined;
           }),
         );
-        if (!list.childElementCount) fill(list, h("p", { class: "empty" }, "אין צומת כזה"));
+        if (!all.length)
+          fill(list, h("p", { class: "empty" }, q ? "אין צומת כזה" : "אין עכשיו מה להוסיף"));
       };
     search.addEventListener("input", draw);
     draw();
     return [search, list];
   }
-  /** With a node selected, a new one continues it whenever the kinds match. */
+  /**
+   * With a node selected, a new one continues it whenever the kinds match. One that only shows
+   * something, and is not told of what, shows the last thing on the way.
+   */
   private followSelected(def: NodeDef): Near {
     const { board } = this.desk,
-      id = board.selected,
-      out =
-        id !== undefined &&
-        board.def(id).outputs.find((p) => def.inputs.some((i) => i.kind === p.kind));
-    return id !== undefined && out ? { from: { id, port: out.id } } : {};
+      last =
+        def.extra && !def.outputs.length
+          ? board.graph.nodes.toSorted((a, b) => b.y - a.y).map((n) => n.id)
+          : [];
+    for (const id of [board.selected, ...last]) {
+      if (id === undefined) continue;
+      const out = def.inputs
+        .map((into) => onwardPort(board.ports(id, "outputs"), into))
+        .find((p) => p !== undefined);
+      if (out) return { from: { id, port: out.id } };
+    }
+    return {};
   }
-  private readonly pick: CanvasActions["pick"] = (near) =>
+  private readonly pick: CanvasActions["pick"] = (near) => {
+    if (!this.suiting(near).length) return toast("אין צומת שמתאים לכאן");
     this.sheet(
-      near.wire
+      near.wire || (near.from && near.to)
         ? "מה להוסיף באמצע?"
         : near.from
           ? "מה יקרה עם זה?"
@@ -531,6 +569,7 @@ export class Shell {
       this.shelf(near, () => void this.close()),
       true,
     );
+  };
   private drawShelf() {
     this.listed = this.addable();
     $("app").classList.toggle("closed", this.closed);
@@ -548,7 +587,7 @@ export class Shell {
       def = board.def(id),
       n = board.node(id)!;
     return [
-      h("p", { class: "dim small" }, def.hint),
+      h("p", { class: "dim small" }, desk.hint?.(id) ?? def.hint),
       desk.above?.(id),
       def.fields.map((f) => {
         if (f.when && !f.when(n.params)) return undefined;
@@ -710,9 +749,9 @@ export class Shell {
             undefined,
             () => {
               const n = name.value.trim() || `קנבס ${desk.saved.length + 1}`;
-              void desk.saveAs(n).then(() => {
+              void desk.saveAs(n).then((note) => {
                 void this.close();
-                toast(`"${n}" נשמר`);
+                toast(`"${n}" נשמר${note ? `. ${note}` : ""}`);
               });
             },
             { class: "b" },

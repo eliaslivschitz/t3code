@@ -466,11 +466,15 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     magicComposer: magicComposerPatch,
     syncMagicComposer,
+    // Only the server takes these in, before it applies the rest of a patch.
+    syncUserSettings: _syncUserSettings,
     // A step replaces as a whole; deepMerge would mix the old model's options into the new model.
     cameraTakes: cameraTakesPatch,
     topGit: topGitPatch,
     // Rules replace as a whole; deepMerge would merge arrays by index.
     lifecycleHooks: lifecycleHooksPatch,
+    // Steps replace as a whole; deepMerge would merge their node lists by index.
+    speechSteps: speechStepsPatch,
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
@@ -646,6 +650,9 @@ export function applyServerSettingsPatch(
             ...(lifecycleHooksPatch.rules === undefined
               ? {}
               : { rules: lifecycleHooksPatch.rules }),
+            ...(lifecycleHooksPatch.flows === undefined
+              ? {}
+              : { flows: lifecycleHooksPatch.flows }),
             ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
               ? {}
               : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
@@ -655,6 +662,7 @@ export function applyServerSettingsPatch(
     ...(magicComposerPatch &&
       editMagicComposerRules(syncedMagicComposer ?? current, magicComposerPatch, now)),
     cameraTakes: { ...current.cameraTakes, ...cameraTakesPatch },
+    speechSteps: speechStepsPatch === undefined ? current.speechSteps : speechStepsPatch,
     topGit:
       topGitPatch === undefined
         ? current.topGit
@@ -917,6 +925,8 @@ export function modelFavoriteChanges(
 
 const CLEARABLE_MAGIC_COMPOSER_RULES: ReadonlySet<string> = new Set([
   "pipeline",
+  "flow",
+  "questions",
   "requireConfirmation",
   "undoMs",
   "useMemory",

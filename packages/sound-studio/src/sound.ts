@@ -17,6 +17,9 @@ export const dpdfnet: CreateProcessor = (c) => {
     out = new AudioOut(c, HOP + AHEAD),
     re = new Float64Array(N),
     im = new Float64Array(N),
+    mix = num(c, "strength", 1),
+    /** The frames that came in while the model still looked ahead. */
+    late: Float32Array[] = [],
     state = new Float32Array(45_424);
   for (let i = 0; i < 32; i++) state[i] = -60 - (30 * i) / 31;
   for (let i = 0; i < 96; i++) state[32 + i] = 1e-3 - (9e-4 * i) / 95;
@@ -41,11 +44,13 @@ export const dpdfnet: CreateProcessor = (c) => {
       { carry: { state_out: "state_in" }, reset: first },
     );
     first = false;
-    const e = r.spec_e!.data as Float32Array;
+    late.push(spec);
+    const e = r.spec_e!.data as Float32Array,
+      was = late.length > AHEAD / HOP ? late.shift() : undefined;
     for (let k = 0; k < N; k++) {
       const m = k <= 160 ? k : N - k;
-      re[k] = e[2 * m]!;
-      im[k] = e[2 * m + 1]! * (k <= 160 ? 1 : -1);
+      re[k] = e[2 * m]! * mix + (was?.[2 * m] ?? 0) * (1 - mix);
+      im[k] = (e[2 * m + 1]! * mix + (was?.[2 * m + 1] ?? 0) * (1 - mix)) * (k <= 160 ? 1 : -1);
     }
     fft.run(re, im, true);
     out.push(ola.push(re.map((v, i) => (v / N) * win[i]!)));
@@ -74,7 +79,8 @@ export const zipenhancer: CreateProcessor = (c) => {
     frames = new Framer(SPAN, SPAN - 2 * EDGE, EDGE),
     out = new AudioOut(c),
     re = new Float64Array(N),
-    im = new Float64Array(N);
+    im = new Float64Array(N),
+    mix = num(c, "strength", 1);
   const step = async (x: Float32Array) => {
     const level = rms(x);
     if (level < 1e-5) return out.push(new Float32Array(SPAN - 2 * EDGE));
@@ -120,7 +126,8 @@ export const zipenhancer: CreateProcessor = (c) => {
     out.push(
       Float32Array.from(
         { length: SPAN - 2 * EDGE },
-        (_, i) => (sum[EDGE + half + i]! / norm[EDGE + half + i]!) * level,
+        (_, i) =>
+          (sum[EDGE + half + i]! / norm[EDGE + half + i]!) * level * mix + x[EDGE + i]! * (1 - mix),
       ),
     );
   };

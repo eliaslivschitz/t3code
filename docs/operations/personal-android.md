@@ -14,7 +14,7 @@ Use OTA only when the installed package and variant, runtime fingerprint, and up
 
 ## Try a studio page without a release
 
-To try another version of the sound studio, build it with `node packages/sound-studio/build.mjs <file>` and push it to `app:/pages/sound-studio/index.html`. It opens only while its build time is later than that of the page that came with the APK or with the running update, and a page without a build time never opens, so a copy that stays behind cannot hide a later release. `listPages` shows in `built` which of the two opens. To go back to an older page, build it again from its source.
+To try another version of the sound studio, build it with `node packages/sound-studio/build.mjs <file>` and push it to `app:/pages/sound-studio/index.html`. Close the studio on the phone and open it again: it shows the copy in the same screen as always. A copy opens only while its build time is later than that of the page that came with the APK or with the running update, and a page without a build time never opens, so a copy that stays behind cannot hide a later release. `listPages` shows in `built` which of the two opens. To go back to an older page, build it again from its source.
 
 ## Build source
 

@@ -13,7 +13,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { toolOps, toolTopics } from "./contextHandlers.ts";
-import { coreOps, coreTopics } from "./coreHandlers.ts";
+import { coreTopics } from "./coreHandlers.ts";
 import type { StudioChange } from "./coreProtocol.ts";
 import type { StudioHost } from "./host.ts";
 
@@ -44,7 +44,7 @@ const entry = {
   mcpServers: { search: { enabled: true }, mine },
 };
 
-function setup(projects: readonly unknown[] = [], systemProjectIds: readonly string[] = []) {
+function setup(projects: readonly unknown[] = [], machines: readonly unknown[] = []) {
   const environmentId = EnvironmentId.make("computer"),
     registry = AtomRegistry.make(),
     patches: ServerSettingsPatch[] = [],
@@ -52,14 +52,21 @@ function setup(projects: readonly unknown[] = [], systemProjectIds: readonly str
       decodeSettings({
         mcpServers: { search: general },
         projectSettingsOverrides: { app: entry },
-        magicComposer: { systemProjectIds },
       }),
     ).pipe(Atom.keepAlive),
     host = {
       registry,
       presentations: { presentationsAtom: Atom.make(new Map()) },
-      projects: { projectsAtom: Atom.make([{ environmentId, id: "app" }, ...projects]) },
-      magicComposerSync: { machinesAtom: Atom.make([]), saveTargets: () => [environmentId] },
+      projects: {
+        projectsAtom: Atom.make([
+          { environmentId, id: "app", title: "App", workspaceRoot: "/app" },
+          ...projects,
+        ]),
+      },
+      magicComposerSync: {
+        machinesAtom: Atom.make(machines),
+        saveTargets: () => [environmentId],
+      },
       session: {
         sessionStateAtom: () =>
           Atom.make(
@@ -97,6 +104,32 @@ function setup(projects: readonly unknown[] = [], systemProjectIds: readonly str
 }
 
 describe("tools of the studio", () => {
+  it("offers to keep out only a server that an agent would really start without", () => {
+    const { call } = setup(),
+      from = (driver: string, disabled = false) => ({ agent: driver, driver, file: "~", disabled }),
+      servers = [
+        { name: "claude's", sources: [from("cursor"), from("claudeAgent")] },
+        { name: "cursor's", sources: [from("cursor")] },
+        { name: "already off", sources: [from("codex", true)] },
+        // T3 Code gives this one too, so the switch would do nothing.
+        { name: "search", sources: [from("codex")] },
+      ],
+      host = {
+        ...call.host,
+        server: {
+          ...call.host.server,
+          agentMcpServers: () => Atom.make(AsyncResult.success({ servers })),
+        },
+      } as unknown as StudioHost,
+      told: unknown[] = [];
+    toolTopics["tools.agents"].watch(
+      { ...call, host },
+      null,
+      Object.assign((data: unknown) => void told.push(data), { lose: () => undefined }),
+    );
+    expect(told).toEqual([["claude's"]]);
+  });
+
   it("tells the page how each server is used, and nothing of its definition", () => {
     const { call } = setup(),
       told: unknown[] = [],
@@ -166,29 +199,33 @@ describe("tools of the studio", () => {
   });
 });
 
-describe("Magic Composer in the studio", () => {
-  it("shows the system projects of its computer, and saves them without losing the others", async () => {
-    const path = "magicComposer.systemProjectIds",
-      project = (environmentId: string, name: string) => ({
+describe("projects in the studio", () => {
+  it("are one thing on all computers, and an id on a computer that knows no names", () => {
+    const project = (environmentId: string) => ({
         environmentId,
-        id: `${name}-${environmentId}`,
-        workspaceRoot: `/${environmentId}/${name}`,
-        repositoryIdentity: { canonicalKey: name, rootPath: `/${environmentId}/${name}` },
+        id: `notes-${environmentId}`,
+        title: "Notes",
+        workspaceRoot: `/${environmentId}/notes`,
+        repositoryIdentity: { canonicalKey: "acme/notes", rootPath: `/${environmentId}/notes` },
       }),
-      { call, patches } = setup(
-        ["computer", "other"].flatMap((id) => [project(id, "t3"), project(id, "notes")]),
-        ["t3-computer", "t3-other", "repository:only-there"],
+      { call } = setup(
+        [project("new"), project("old")],
+        [
+          { environmentId: "new", synced: true },
+          { environmentId: "old", synced: false },
+        ],
       ),
-      told: unknown[] = [],
-      emit = Object.assign((data: unknown) => void told.push(data), { lose: () => undefined });
-    coreTopics.settings.watch(call, { paths: [path] }, emit);
-    const answer = await coreOps["settings.save"].run(call, {
-      changes: [{ path, base: ["t3-computer"], next: ["notes-computer"] }],
+      told: { readonly name: string }[][] = [];
+    coreTopics["projects.all"].watch(
+      call,
+      null,
+      Object.assign((data: unknown) => void told.push(data as (typeof told)[number]), {
+        lose: () => undefined,
+      }),
+    );
+    expect(told[0]?.find(({ name }) => name === "repository:acme/notes")).toMatchObject({
+      ids: ["repository:acme/notes", "notes-new", "notes-old"],
+      chosen: ["repository:acme/notes", "notes-old"],
     });
-    expect(patches).toEqual([
-      { magicComposer: { systemProjectIds: ["repository:only-there", "repository:notes"] } },
-    ]);
-    expect(answer).toEqual({ [path]: ["notes-computer"] });
-    expect(told).toEqual([{ [path]: ["t3-computer"] }, answer]);
   });
 });

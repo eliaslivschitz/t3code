@@ -8,7 +8,11 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 
 import { isAuthorizationFailure, isUnknownMethodFailure } from "../rpc/client.ts";
+import { actionOps, actionTopics } from "./actionsHandlers.ts";
+import { aloudOps, aloudTopics } from "./aloudHandlers.ts";
+import { beadsOps, beadsTopics } from "./beadsHandlers.ts";
 import { cameraOps, cameraTopics } from "./cameraHandlers.ts";
+import { canvasOps, canvasTopics } from "./canvasesHandlers.ts";
 import { toolOps, toolTopics } from "./contextHandlers.ts";
 import { coreOps, coreTopics } from "./coreHandlers.ts";
 import { ensureConnected } from "./environments.ts";
@@ -36,20 +40,28 @@ const allOps: OpHandlers<StudioOps> = {
   ...magicOps,
   ...hookOps,
   ...cameraOps,
+  ...canvasOps,
   ...taskOps,
   ...memoryOps,
   ...dictationOps,
   ...toolOps,
+  ...actionOps,
+  ...beadsOps,
+  ...aloudOps,
 };
 const allTopics: TopicHandlers<StudioTopics> = {
   ...coreTopics,
   ...magicTopics,
   ...hookTopics,
   ...cameraTopics,
+  ...canvasTopics,
   ...taskTopics,
   ...memoryTopics,
   ...dictationTopics,
   ...toolTopics,
+  ...actionTopics,
+  ...beadsTopics,
+  ...aloudTopics,
 };
 /** A request is typed by its name, which TypeScript cannot follow through a lookup by string. */
 const byName = <Handler extends { readonly input: Schema.Codec<unknown, unknown> }>(all: object) =>

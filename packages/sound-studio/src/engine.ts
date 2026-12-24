@@ -11,7 +11,7 @@ import {
   type VoiceKind,
 } from "./registry.ts";
 import { Results } from "./results.ts";
-import type { Gap, Recording, Store, Track } from "./store.ts";
+import { STORED_BLOCK, type Gap, type Recording, type Store, type Track } from "./store.ts";
 import {
   SR,
   type AudioItem,
@@ -55,6 +55,8 @@ export interface NodeState {
   readonly sent: Entry[];
   /** Samples of audio waiting for this node or being worked on. */
   pending: number;
+  /** What a node that reads aloud has ready and did not say yet. */
+  readonly speech: AudioItem[];
   readonly next: Map<string, number>;
   readonly ended: Set<string>;
   flushing: boolean;
@@ -69,12 +71,14 @@ export const lagOf = (s: NodeState) => s.pending / SR;
 class Lane {
   readonly worker: Worker;
   readonly gpu: boolean;
+  readonly speaks: boolean;
   readonly keys = new Set<string>();
   readonly models = new Set<string>();
   cost = 0;
-  constructor(url: string, gpu: boolean) {
+  constructor(url: string, gpu: boolean, speaks: boolean) {
     this.worker = new Worker(url);
     this.gpu = gpu;
+    this.speaks = speaks;
   }
   post(m: ToWorker, transfer: Transferable[] = []) {
     this.worker.postMessage(m, transfer);
@@ -105,7 +109,7 @@ export interface EngineOptions {
   readonly voice: (id: string, kind: VoiceKind) => Float32Array;
   /** Something other than readings changed: a status, a phase, a message. */
   readonly onChange: () => void;
-  readonly onEvent: (item: EventItem) => void;
+  readonly onEvent: (item: EventItem, params: GraphNode["params"]) => void;
 }
 export type Phase = "idle" | "starting" | "live" | "file" | "finishing";
 /** A recording that the phone went on with while no page was open. */
@@ -172,6 +176,17 @@ export class Engine {
   }
   track(key: string) {
     return this.tracks.get(key);
+  }
+  /** Where the sound of an output is kept, also before there is any. */
+  kept(key: string) {
+    let track = this.tracks.get(key);
+    if (!track) {
+      const { store } = this.o,
+        id = `${this.recording!.id}/${key}`;
+      track = this.states.get(key.split(".")[0]!)?.def.speaks ? store.speech(id) : store.track(id);
+      this.tracks.set(key, track);
+    }
+    return track;
   }
 
   /** Records until stop(). Models may still be loading: the sound is on disk from the first moment. */
@@ -289,6 +304,7 @@ export class Engine {
   }
   private begin(graph: Graph, recording: Recording, clips: ReadonlyMap<string, Track>) {
     this.graph = structuredClone(graph);
+    this.free();
     this.recording = recording;
     this.results = new Results(this.graph);
     this.states.clear();
@@ -466,6 +482,45 @@ export class Engine {
       }
       if (m.type === "clip") void this.clipPart(m.id, t, x.length);
     }
+    for (const s of this.states.values())
+      if (s.def.speaks && (s.status === "run" || s.status === "load")) this.say(s, this.head);
+  }
+  /**
+   * Speech is ready long before its turn. Live it keeps the pace of the microphone, with silence in
+   * between, so whatever follows hears one unbroken sound. Otherwise it follows its words.
+   */
+  private say(s: NodeState, to = Infinity) {
+    const track = this.kept(`${s.id}.out`);
+    for (;;) {
+      const t = track.samples,
+        [next] = s.speech,
+        quiet = Math.min(next ? next.t : to, to) - t;
+      if (quiet === Infinity) return;
+      if (quiet > 0)
+        this.sound(s, "out", { t, x: new Float32Array(Math.min(quiet, STORED_BLOCK)) });
+      else if (!next || t >= to) return;
+      else {
+        const x = next.x.subarray(0, to - t),
+          full = next.full!,
+          // Both are cut at the same moment, and both end with the last part.
+          cut = Math.round((x.length * full.length) / next.x.length);
+        this.sound(s, "out", { t, x, full: full.subarray(0, cut) });
+        if (x.length < next.x.length)
+          s.speech[0] = { t, x: next.x.subarray(x.length), full: full.subarray(cut) };
+        else s.speech.shift();
+      }
+    }
+  }
+  /** Written text goes out once, as soon as something is connected to it, and again when it changes. */
+  private write() {
+    for (const n of this.graph.nodes) {
+      if (n.type !== "typed" || !this.graph.wires.some((w) => w.from === n.id)) continue;
+      const text = String(n.params.text).trim(),
+        said = this.results!.text(`${n.id}.out`),
+        t = this.head / SR;
+      if (text && said.at(-1)?.text !== text)
+        this.out(n.id, "out", "text", { id: `${said.length}`, t0: t, t1: t, text, final: true });
+    }
   }
   private readonly order = new Map<string, Promise<void>>();
   private clipPart(id: string, t: number, n: number) {
@@ -563,10 +618,10 @@ export class Engine {
     this.pump(s);
   }
   private play(s: NodeState, item: Item) {
-    if (s.def.type === "signal") return this.o.onEvent(item as EventItem);
+    if (s.def.type === "signal") return this.o.onEvent(item as EventItem, s.node.params);
     let m = this.monitors.get(s.id);
     if (!m) this.monitors.set(s.id, (m = new Monitor(Number(s.node.params.volume))));
-    m.push((item as AudioItem).x);
+    m.push(item as AudioItem);
   }
   private push(
     s: NodeState,
@@ -670,6 +725,7 @@ export class Engine {
       if (!old) this.open(n, def, []);
       else if (old.sign !== this.sign(n)) this.restart(old, true, n);
     }
+    this.write();
   }
   private sign(n: GraphNode) {
     return JSON.stringify([n.params, n.device, inputsOf(this.graph, n.id)]);
@@ -717,6 +773,7 @@ export class Engine {
         waiting: left,
         sent: [],
         pending: left.reduce((a, e) => a + e.n, 0),
+        speech: [],
         next: new Map(),
         ended: new Set(),
         flushing: false,
@@ -732,6 +789,8 @@ export class Engine {
         if (after?.ended.has(w.in)) this.restart(after, true);
       }
     if (missing.length || def.role === "sink") return;
+    // Nothing can be said in the past, so one that joins later starts from here.
+    if (def.speaks) this.kept(`${node.id}.out`).skipTo(this.head);
     const voice = def.voice
         ? this.o.voice(String(node.params.who ?? ""), def.voice)
         : new Float32Array(0),
@@ -752,14 +811,17 @@ export class Engine {
     const cost = s.def.cost ?? 0.02,
       wanted = modelsOf(s.node),
       most = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2)),
-      same = this.lanes.filter((l) => l.gpu === s.gpu),
+      speaks = s.def.speaks === true,
+      // Reading aloud takes more than a gigabyte, and seconds without a break. So all voices share
+      // one worker, and nothing that listens shares it with them.
+      same = this.lanes.filter((l) => l.gpu === s.gpu && l.speaks === speaks),
+      has = (l: Lane) => wanted.length > 0 && wanted.every((m) => l.models.has(m)),
       // A model that is already loaded saves memory and a wait, as long as its worker has room.
-      score = (l: Lane) =>
-        l.cost - (wanted.length && wanted.every((m) => l.models.has(m)) ? 0.25 : 0),
-      best = same.toSorted((a, b) => score(a) - score(b))[0];
-    if (best && (s.gpu || best.cost + cost <= 0.7 || this.lanes.length >= most || !cost))
-      return best;
-    const lane = new Lane(this.o.worker, s.gpu);
+      score = (l: Lane) => l.cost - (has(l) ? 0.25 : 0),
+      best = same.toSorted((a, b) => score(a) - score(b))[0],
+      room = () => !best!.cost || best!.cost + cost <= 0.7 || this.lanes.length >= most || !cost;
+    if (best && (speaks || s.gpu || room())) return best;
+    const lane = new Lane(this.o.worker, s.gpu, speaks);
     if (this.o.native?.devices.size)
       lane.post({ op: "native", devices: [...this.o.native.devices] });
     lane.worker.addEventListener("message", (e: MessageEvent<FromWorker>) =>
@@ -780,6 +842,7 @@ export class Engine {
     s.status = s.status === "missing" ? "missing" : status;
     s.waiting.length = 0;
     s.sent.length = 0;
+    s.speech.length = 0;
     s.pending = 0;
     s.lane = undefined;
     if (!lane) return;
@@ -800,7 +863,11 @@ export class Engine {
   }
   /** Frees the memory of models that the current canvas no longer uses. */
   trim() {
-    if (this.running) return;
+    if (!this.running) this.free();
+  }
+  private free() {
+    // A download that still goes on reports itself again.
+    this.loads.clear();
     const used = new Set(this.graph.nodes.flatMap(modelsOf));
     this.o.native?.keep([...used]);
     this.lanes = this.lanes.filter((l) => {
@@ -824,8 +891,10 @@ export class Engine {
     if (m.op === "ready") return;
     if (m.op === "remote" || m.op === "tool") {
       const native = this.o.native,
-        ran =
-          m.op === "remote"
+        // One that was closed meanwhile would only leave its state behind on the phone.
+        ran = !this.stateOf(m.node)?.lane
+          ? Promise.reject(new Error("closed"))
+          : m.op === "remote"
             ? native!.run(m.node, m.model, m.device, m.feeds, m.options)
             : native?.tools.has(m.tool)
               ? native.tool(m.node, m.tool, m.device, m.x, m.options)
@@ -841,7 +910,7 @@ export class Engine {
       return;
     }
     const s = this.stateOf(m.node);
-    if (!s) return;
+    if (!s?.lane) return;
     if (m.op === "opened") {
       s.status = "run";
       this.o.onChange();
@@ -857,6 +926,7 @@ export class Engine {
       this.pump(s);
       void this.feed();
     } else if (m.op === "flushed") {
+      if (s.def.speaks) this.say(s);
       this.close(s, "done");
       this.ends(s.id);
       this.o.onChange();
@@ -878,16 +948,16 @@ export class Engine {
       );
       return;
     }
-    const key = `${s.id}.${port}`,
-      { t, x } = item as AudioItem;
-    let track = this.tracks.get(key);
-    if (!track) {
-      track = this.o.store.track(`${this.recording!.id}/${key}`);
-      this.tracks.set(key, track);
-    }
+    if (!s.def.speaks) return this.sound(s, port, item as AudioItem);
+    s.speech.push(item as AudioItem);
+    if (this.phase !== "live") this.say(s);
+  }
+  private sound(s: NodeState, port: string, item: AudioItem) {
+    const { t, x, full } = item,
+      track = this.kept(`${s.id}.${port}`);
     if (t + x.length <= track.samples) return;
     track.skipTo(t);
-    track.append(t < track.samples ? x.subarray(track.samples - t) : x);
-    this.out(s.id, port, kind, item, track);
+    track.append(t < track.samples ? x.subarray(track.samples - t) : x, full);
+    this.out(s.id, port, "audio", item, track);
   }
 }

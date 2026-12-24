@@ -667,6 +667,17 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      const withOwnerInstructions = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(policy)
+          : serverSettings.value.getSettings.pipe(
+              Effect.map(({ agentInstructions: { own, linkPullRequests } }) =>
+                own.trim() === "" && linkPullRequests
+                  ? policy
+                  : { ...policy, ownerInstructions: { text: own, linkPullRequests } },
+              ),
+              Effect.orElseSucceed(() => policy),
+            );
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
         id: thread.projectId,
         servers: new Set(
@@ -3380,8 +3391,10 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
-                Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => {
+                Effect.andThen(
+                  Effect.all([agentFeedbackMode, withOwnerInstructions(input.runtimePolicy)]),
+                ),
+                Effect.flatMap(([agentFeedback, runtimePolicy]) => {
                   const decorated =
                     (runtime.driver === "cursor" ||
                       runtime.driver === "opencode" ||
@@ -3397,7 +3410,7 @@ export const layerWithOptions = (
                           },
                         }
                       : input;
-                  return runtime.startTurn({ ...decorated, agentFeedback });
+                  return runtime.startTurn({ ...decorated, agentFeedback, runtimePolicy });
                 }),
                 turnMetrics("send", input.modelSelection.model),
               ),
@@ -4166,6 +4179,7 @@ export const layerWithOptions = (
                   Effect.forkIn(sessionScope),
                 );
               }
+              const openPolicy = yield* withOwnerInstructions(input.runtimePolicy);
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -4173,7 +4187,7 @@ export const layerWithOptions = (
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
+                    runtimePolicy: openPolicy,
                     initialTurnAllowsPromptSuggestions:
                       input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,

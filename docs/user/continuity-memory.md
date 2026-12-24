@@ -8,6 +8,12 @@ While it is on, T3 Code reads the messages you type in your own threads and keep
 
 Memory skips guest-shared threads and subagent threads. It learns only from messages you type on web, desktop, or mobile, not from scheduled tasks, other threads or agents, slash commands, or messages over 8 KB.
 
+## Choosing what it does
+
+The memory canvas of the [studio](./studio.md) sets which kinds of facts are kept, what is never kept, whether agents may save and forget, whether memory comes back in every message or only the first of a thread, how many facts come back, and how long a message waits for them.
+
+What you ask never to keep is given to the extraction model in your words, so treat it as a request and not as a guarantee. It does not reach agents that save with their own tools.
+
 ## What leaves your machine
 
 - **Extraction:** Each message it learns from, plus your current memories, goes to the extraction model. Pick it under **Settings → Memory → Extraction model**; it defaults to your [text generation](./text-generation.md) model.

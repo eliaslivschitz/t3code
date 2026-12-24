@@ -6,8 +6,8 @@ import type {
   MagicComposerDestination,
   MagicComposerRouteTask,
   MagicComposerSettings,
+  MagicComposerStepRules,
 } from "@t3tools/contracts";
-import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 
 const DEPENDENT_RELATIONS = new Set(["sequence", "result", "condition"]);
@@ -24,13 +24,6 @@ export function computeMagicComposerRulesRevision(settings: MagicComposerSetting
     .slice(0, 32);
 }
 
-export function resolveActivePipeline(
-  settings: MagicComposerSettings,
-): ReadonlyArray<"agent" | "engine"> {
-  const pipeline = settings.pipeline;
-  return pipeline !== undefined && pipeline.length > 0 ? pipeline : ["engine"];
-}
-
 export function isDestinationAllowed(
   settings: MagicComposerSettings,
   tag: MagicComposerDestination["_tag"],
@@ -42,11 +35,14 @@ export function isDestinationAllowed(
 
 export interface NoDecisionInput {
   readonly settings: MagicComposerSettings;
+  /** `continue` sends it where it was written. Without either, the run fails. */
+  readonly onNoDecision?: MagicComposerSettings["onNoDecision"];
   readonly dryRun: boolean;
   readonly reason: string;
   readonly startedAt: number;
   readonly nowMs: number;
-  readonly decisions: MagicComposerAssessResult["decisions"];
+  /** What was asked, chosen and written on the way. */
+  readonly seen: Pick<MagicComposerAssessResult, "decisions" | "questions" | "path" | "text">;
   readonly identity: Pick<MagicComposerAssessResult, "actionId" | "revision" | "environmentId">;
 }
 
@@ -83,17 +79,14 @@ const shell = (
   latencyMs: latencyOf(input.startedAt, input.nowMs),
   reason: input.reason,
   ...ruleFields(input.settings, fields.allowSendHere === true),
-  ...(input.decisions !== undefined ? { decisions: input.decisions } : {}),
+  ...input.seen,
   ...input.identity,
 });
 
-/** Stage errors, timeouts, and invalid output. Does not throw. */
+/** What becomes of a message that ends its way without a decision. Does not throw. */
 export function enforceNoDecisionPolicy(input: NoDecisionInput): PolicyOutcome {
   const allowSendHere = isDestinationAllowed(input.settings, "here");
-  if (
-    input.settings.onNoDecision === "hold" ||
-    (input.settings.onNoDecision === "continue" && !allowSendHere)
-  ) {
+  if (input.onNoDecision === "hold" || (input.onNoDecision === "continue" && !allowSendHere)) {
     return {
       _tag: "result",
       result: shell(input, {
@@ -101,23 +94,11 @@ export function enforceNoDecisionPolicy(input: NoDecisionInput): PolicyOutcome {
         disposition: "hold",
         needsConfirmation: true,
         autoApply: false,
-        allowSendHere: input.settings.onNoDecision === "continue" ? false : allowSendHere,
+        allowSendHere,
       }),
     };
   }
-  if (input.settings.onNoDecision === "continue") {
-    if (input.settings.requireConfirmation === true) {
-      return {
-        _tag: "result",
-        result: shell(input, {
-          outcome: "propose",
-          disposition: "hold",
-          needsConfirmation: true,
-          autoApply: false,
-          allowSendHere: true,
-        }),
-      };
-    }
+  if (input.onNoDecision === "continue") {
     return {
       _tag: "result",
       result: shell(input, {
@@ -205,16 +186,15 @@ const alignTogether = (
 
 export interface EnforcementInput {
   readonly settings: MagicComposerSettings;
-  readonly dryRun: boolean;
-  readonly originalText: string;
   readonly target: MagicComposerAssessTarget;
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly segments: MagicComposerAssessResult["segments"];
   readonly confidence: number;
   readonly needsConfirmation: boolean;
+  readonly onDependency: MagicComposerStepRules["linked"]["onDependency"];
   readonly startedAt: number;
   readonly nowMs: number;
-  readonly decisions: MagicComposerAssessResult["decisions"];
+  readonly seen: NoDecisionInput["seen"];
   readonly identity: Pick<MagicComposerAssessResult, "actionId" | "revision" | "environmentId">;
   readonly reason: string;
   readonly engine?: MagicComposerAssessResult["engine"];
@@ -242,24 +222,13 @@ const stamped = (
   ...(input.modelRanking !== undefined ? { modelRanking: input.modelRanking } : {}),
   ...(input.fill !== undefined ? { fill: input.fill } : {}),
   ...(input.routeSummary !== undefined ? { routeSummary: input.routeSummary } : {}),
-  ...(input.decisions !== undefined ? { decisions: input.decisions } : {}),
+  ...input.seen,
   ...input.identity,
   ...ruleFields(settings, isDestinationAllowed(settings, "here")),
 });
 
-/** Authoritative gate after every pipeline. Active rules win over the engine and the agent. */
+/** Authoritative gate at the end of every way. Active rules win over the engine and the agent. */
 export function enforceAssessmentRules(input: EnforcementInput): PolicyOutcome {
-  if (materializeMagicComposerTasks(input.originalText, input.tasks) === undefined) {
-    return enforceNoDecisionPolicy({
-      settings: input.settings,
-      dryRun: input.dryRun,
-      reason: "invalid_answer",
-      startedAt: input.startedAt,
-      nowMs: input.nowMs,
-      decisions: input.decisions,
-      identity: input.identity,
-    });
-  }
   const allowSendHere = isDestinationAllowed(input.settings, "here");
   if (input.tasks.some((task) => !isDestinationAllowed(input.settings, task.destination._tag))) {
     return {
@@ -282,7 +251,7 @@ export function enforceAssessmentRules(input: EnforcementInput): PolicyOutcome {
     input.needsConfirmation || tasks.some((task) => task.relation === "uncertain");
   const hasDependency = tasks.some(isDependent);
   if (hasDependency) {
-    if (input.settings.onDependency === "hold") {
+    if (input.onDependency === "hold") {
       return {
         _tag: "result",
         result: stamped(input.settings, input, tasks, {
@@ -293,7 +262,7 @@ export function enforceAssessmentRules(input: EnforcementInput): PolicyOutcome {
         }),
       };
     }
-    if (input.settings.onDependency === "together") {
+    if (input.onDependency === "together") {
       tasks = alignTogether(tasks);
       if (tasks.some((task) => !isDestinationAllowed(input.settings, task.destination._tag))) {
         return {
@@ -310,7 +279,7 @@ export function enforceAssessmentRules(input: EnforcementInput): PolicyOutcome {
           },
         };
       }
-    } else if (input.settings.onDependency === "review") {
+    } else if (input.onDependency === "review") {
       needsConfirmation = true;
     } else {
       needsConfirmation =
@@ -325,18 +294,7 @@ export function enforceAssessmentRules(input: EnforcementInput): PolicyOutcome {
     }
   }
 
-  if (input.settings.requireConfirmation === true) {
-    return {
-      _tag: "result",
-      result: stamped(input.settings, input, tasks, {
-        outcome: "propose",
-        disposition: "review",
-        needsConfirmation: true,
-        autoApply: false,
-      }),
-    };
-  }
-  if (needsConfirmation || input.confidence < input.settings.autoConfidence) {
+  if (needsConfirmation) {
     return {
       _tag: "result",
       result: stamped(input.settings, input, tasks, {

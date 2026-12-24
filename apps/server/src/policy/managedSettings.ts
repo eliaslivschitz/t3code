@@ -7,6 +7,7 @@ import {
   ServerSettings,
   withIdleCompaction,
 } from "@t3tools/contracts";
+import type { MagicComposerWayRules } from "@t3tools/shared/magicComposerFlow";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -34,6 +35,7 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "telemetryTier",
   "telemetryTierUpdatedAt",
   "magicComposerChangedAt",
+  "userSettingsChangedAt",
 ]);
 
 /**
@@ -56,6 +58,25 @@ const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
 const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = [
   ["storageCleanup.worktree", "worktreeCleanup"],
 ];
+
+/** A drawn way stands in place of these rules, so none applies while a policy locks one of them. */
+const MAGIC_COMPOSER_WAY_RULES = [
+  "instructions",
+  "projectInstructions",
+  "modelInstructions",
+  "systemProjectIds",
+  "modelRotation",
+  "allowedEfforts",
+  "useMemory",
+  "pipeline",
+  "questions",
+  "agentModelSelection",
+  "onNoDecision",
+  "onDependency",
+  "autoConfidence",
+  "requireConfirmation",
+] as const satisfies ReadonlyArray<keyof MagicComposerWayRules>;
+const MAGIC_COMPOSER_FLOW = ["magicComposer", "flow"];
 
 type Segments = ReadonlyArray<string>;
 
@@ -448,6 +469,13 @@ export function makeManagedSettings(
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
+  const flowBarredBy = lockedPaths.includes("magicComposer.flow")
+    ? undefined
+    : lockedPaths.find((path) =>
+        MAGIC_COMPOSER_WAY_RULES.some(
+          (rule) => path === `magicComposer.${rule}` || path.startsWith(`magicComposer.${rule}.`),
+        ),
+      );
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
@@ -466,7 +494,9 @@ export function makeManagedSettings(
                   (next, target) => setPath(next, target, entry.value),
                   tree,
                 ),
-              encodeSettings(current),
+              flowBarredBy === undefined
+                ? encodeSettings(current)
+                : setPath(encodeSettings(current), MAGIC_COMPOSER_FLOW, undefined),
             ),
           );
     const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
@@ -499,6 +529,14 @@ export function makeManagedSettings(
         }),
     );
     if (changed !== undefined) return { _tag: "Locked", path: changed.path };
+    const drawn = getPath(after, MAGIC_COMPOSER_FLOW);
+    if (
+      flowBarredBy !== undefined &&
+      drawn !== undefined &&
+      !jsonEqual(drawn, getPath(before, MAGIC_COMPOSER_FLOW))
+    ) {
+      return { _tag: "Locked", path: flowBarredBy };
+    }
     const kept = locks.reduce<unknown>(
       (tree, entry) =>
         lockTargets(tree, entry).reduce<unknown>((result, target) => {

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
@@ -5,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { userSettingsSync } from "../../state/userSettingsSync.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -46,6 +48,14 @@ export function SettingsPage(props: {
       {props.children}
     </ScrollPage>
   );
+}
+
+/** For a page of the user's own settings, which reach every environment whichever one is chosen. */
+export function SharedSettingsNote() {
+  const m = useMessages();
+  return useAtomValue(userSettingsSync.sharedAtom) ? (
+    <Note>{m(msg("These are your settings, the same on every environment."))}</Note>
+  ) : null;
 }
 
 export function Note(props: { readonly children: string; readonly tone?: "danger" }) {

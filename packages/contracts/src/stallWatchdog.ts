@@ -31,6 +31,14 @@ const StallWatchdogNudgeCooldownMinutes = intBetween(5, 240);
 const StallWatchdogNudgeWindowHours = intBetween(1, 24);
 const StallWatchdogHistoryKept = intBetween(50, 5000);
 
+const STALL_WATCHDOG_MAX_NUDGE_LENGTH = 2_000;
+const StallWatchdogNudgeText = Schema.String.check(
+  Schema.isMaxLength(STALL_WATCHDOG_MAX_NUDGE_LENGTH),
+);
+/** What a stuck thread gets: a nudge and then a bead, only nudges, or a bead at once. */
+export const StallWatchdogResponse = Schema.Literals(["nudge_then_owner", "nudge", "owner"]);
+export type StallWatchdogResponse = typeof StallWatchdogResponse.Type;
+
 const enabledByDefault = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
 
 export const StallWatchdogTriggerSettings = Schema.Struct({
@@ -83,6 +91,11 @@ export const StallWatchdogSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
   historyKept: StallWatchdogHistoryKept.pipe(Schema.withDecodingDefault(Effect.succeed(500))),
+  response: StallWatchdogResponse.pipe(
+    Schema.withDecodingDefault(Effect.succeed("nudge_then_owner" as const)),
+  ),
+  /** What the nudge asks for, between its own warnings. Empty means the watchdog's own words. */
+  nudgeText: StallWatchdogNudgeText.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   triggers: StallWatchdogTriggerSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_STALL_WATCHDOG_TRIGGERS)),
   ),
@@ -102,6 +115,8 @@ export const DEFAULT_STALL_WATCHDOG_SETTINGS: StallWatchdogSettings = {
   nudgeCooldownMinutes: 30,
   nudgeWindowHours: 3,
   historyKept: 500,
+  response: "nudge_then_owner",
+  nudgeText: "",
   triggers: DEFAULT_STALL_WATCHDOG_TRIGGERS,
 };
 
@@ -118,6 +133,8 @@ export const StallWatchdogSettingsPatch = Schema.Struct({
   nudgeCooldownMinutes: Schema.optionalKey(StallWatchdogNudgeCooldownMinutes),
   nudgeWindowHours: Schema.optionalKey(StallWatchdogNudgeWindowHours),
   historyKept: Schema.optionalKey(StallWatchdogHistoryKept),
+  response: Schema.optionalKey(StallWatchdogResponse),
+  nudgeText: Schema.optionalKey(StallWatchdogNudgeText),
   triggers: Schema.optionalKey(
     Schema.Struct({
       cut_by_restart: Schema.optionalKey(Schema.Boolean),

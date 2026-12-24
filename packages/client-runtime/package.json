@@ -56,6 +56,10 @@
       "types": "./src/zip/zipTree.ts",
       "default": "./src/zip/zipTree.ts"
     },
+    "./project-script-keybindings": {
+      "types": "./src/projectScriptKeybindings.ts",
+      "default": "./src/projectScriptKeybindings.ts"
+    },
     "./project-entry-path": {
       "types": "./src/projectEntryPath.ts",
       "default": "./src/projectEntryPath.ts"
@@ -400,6 +404,10 @@
       "types": "./src/camera/pipelines.ts",
       "default": "./src/camera/pipelines.ts"
     },
+    "./state/studio-canvases": {
+      "types": "./src/state/studioCanvases.ts",
+      "default": "./src/state/studioCanvases.ts"
+    },
     "./state/camera-takes": {
       "types": "./src/state/cameraTakes.ts",
       "default": "./src/state/cameraTakes.ts"
@@ -571,6 +579,18 @@
     "./studio/protocol": {
       "types": "./src/studio/protocol.ts",
       "default": "./src/studio/protocol.ts"
+    },
+    "./studio/camera-canvases": {
+      "types": "./src/studio/cameraCanvases.ts",
+      "default": "./src/studio/cameraCanvases.ts"
+    },
+    "./studio/canvas-sync": {
+      "types": "./src/studio/canvasSync.ts",
+      "default": "./src/studio/canvasSync.ts"
+    },
+    "./studio/magic-flow": {
+      "types": "./src/studio/magicFlow.ts",
+      "default": "./src/studio/magicFlow.ts"
     },
     "./studio/changes": {
       "types": "./src/studio/changes.ts",
@@ -1023,6 +1043,10 @@
     "./state/magic-composer-sync": {
       "types": "./src/state/magicComposerSync.ts",
       "default": "./src/state/magicComposerSync.ts"
+    },
+    "./state/user-settings-sync": {
+      "types": "./src/state/userSettingsSync.ts",
+      "default": "./src/state/userSettingsSync.ts"
     },
     "./state/top-git": {
       "types": "./src/state/topGit.ts",

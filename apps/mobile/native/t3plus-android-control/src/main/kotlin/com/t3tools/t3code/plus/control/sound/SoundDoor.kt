@@ -11,8 +11,10 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.facebook.react.bridge.ReactContext
 import com.t3tools.t3code.plus.control.BbLog
 import com.t3tools.t3code.plus.control.EntryPages
+import com.t3tools.t3code.plus.control.StudioPage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -117,15 +119,19 @@ internal class SoundDoor private constructor(private val web: WebView) : WebView
 
     private fun answer(head: JSONObject) = JSONObject().put("id", head.opt("id"))
 
-    /** Returns to this very window from the notification. */
+    /** Returns to where the recording was started, from the notification. */
     private fun back(): Intent {
-        val activity = web.context as Activity
-        return Intent(activity.intent).setClass(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val window = web.context as? Activity ?: return StudioPage.soundIntent(web.context)
+        return Intent(window.intent).setClass(window, window.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun start(line: Line, head: JSONObject) {
         val reply = answer(head)
-        val activity = web.context as Activity
+        val activity = web.context as? Activity ?: (web.context as? ReactContext)?.currentActivity
+        if (activity == null) {
+            line.send(SoundFrames.write(reply.put("error", "The app is not on screen")))
+            return
+        }
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 0)
             line.send(SoundFrames.write(reply.put("error", "permission")))
@@ -204,7 +210,7 @@ internal class SoundDoor private constructor(private val web: WebView) : WebView
         private val doors = WeakHashMap<WebView, SoundDoor>()
 
         fun attach(web: WebView) {
-            if (doors.containsKey(web) || web.context !is Activity) return
+            if (doors.containsKey(web)) return
             // The same window opens every other local page, and those must open whatever happens here.
             runCatching {
                 if (!supported()) return

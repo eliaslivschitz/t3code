@@ -1,4 +1,5 @@
 import type {
+  MagicComposerAnsweredQuestion,
   MagicComposerAssessResult,
   MagicComposerNamedChoice,
   MagicComposerNamedTrace,
@@ -29,11 +30,19 @@ const NO_DECISION_REASONS = new Set([
 
 /** Reports one assessment as it goes. */
 export interface RunRecorder {
-  readonly begin: (pipeline: MagicComposerRun["pipeline"]) => Effect.Effect<void>;
+  /** With the deciding steps that the message can come to. */
+  readonly begin: (
+    stages: ReadonlyArray<Pick<MagicComposerRunStage, "kind" | "step">>,
+  ) => Effect.Effect<void>;
   readonly gathered: (gathered: NonNullable<MagicComposerRun["gathered"]>) => Effect.Effect<void>;
-  /** Also marks the stage before it as done. */
-  readonly enterStage: (index: number) => Effect.Effect<void>;
+  /** For a step that takes time. A stage also marks the stage before it as done. */
+  readonly walk: (path: ReadonlyArray<string>, stage?: number) => Effect.Effect<void>;
+  /** The stage that the message is in gave no decision, and the message goes on. */
+  readonly failed: Effect.Effect<void>;
   readonly trace: (trace: MagicComposerNamedTrace) => Effect.Effect<void>;
+  readonly answered: (
+    questions: ReadonlyArray<MagicComposerAnsweredQuestion>,
+  ) => Effect.Effect<void>;
   /** Counts a model call, cut off or not, towards the time of the stage it runs in. */
   readonly timed: <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   /** The first call wins, so a run that already ended keeps its result. */
@@ -44,8 +53,10 @@ export interface RunRecorder {
 export const unwatchedRun: RunRecorder = {
   begin: () => Effect.void,
   gathered: () => Effect.void,
-  enterStage: () => Effect.void,
+  walk: () => Effect.void,
+  failed: Effect.void,
   trace: () => Effect.void,
+  answered: () => Effect.void,
   timed: (call) => call,
   end: () => Effect.void,
 };
@@ -66,10 +77,7 @@ const shortenTrace = (trace: MagicComposerNamedTrace): MagicComposerNamedTrace =
     ? trace
     : {
         ...trace,
-        choices: trace.choices
-          .filter(({ selected }) => trace.stage !== "boundaries" || selected !== "same")
-          .slice(0, WIRE_CHOICES)
-          .map(shortenChoice),
+        choices: trace.choices.slice(0, WIRE_CHOICES).map(shortenChoice),
       };
 
 const shortenRun = (run: MagicComposerRun): MagicComposerRun => ({
@@ -116,7 +124,7 @@ export const makeRuns = Effect.fn("MagicComposerRuns.make")(function* () {
       index === stageIndex ? { ...stage, state, latencyMs: Math.max(0, stageMs) } : stage;
 
     return {
-      begin: (pipeline) =>
+      begin: (stages) =>
         Effect.suspend(() => {
           sequence += 1;
           run = {
@@ -124,27 +132,35 @@ export const makeRuns = Effect.fn("MagicComposerRuns.make")(function* () {
             startedAt: DateTime.formatIso(DateTime.makeUnsafe(input.startedAt)),
             requestedBy: input.requestedBy,
             targetKind: input.targetKind,
-            pipeline,
-            stages: pipeline.map((kind) => ({ kind, state: "waiting", decisions: [] })),
+            pipeline: stages.length > 0 ? stages.map(({ kind }) => kind) : ["engine"],
+            stages: stages.map((stage) => ({ ...stage, state: "waiting", decisions: [] })),
           };
           return change(() => ({}));
         }),
       gathered: (gathered) => change(() => ({ gathered })),
-      enterStage: (next) =>
+      walk: (path, next) =>
         change((current) => {
+          if (next === undefined) return { path };
           const entered = stagesWith(current, (stage, index) =>
             index === next ? { ...stage, state: "running" } : leaveStage(stage, index, "done"),
           );
           stageIndex = next;
           stageMs = 0;
-          return entered;
+          return { ...entered, path };
         }),
+      failed: change((current) => {
+        const left = stagesWith(current, (stage, index) => leaveStage(stage, index, "failed"));
+        stageIndex = -1;
+        return left;
+      }),
       trace: (trace) =>
         change((current) =>
           stagesWith(current, (stage, index) =>
             index === stageIndex ? { ...stage, decisions: [...stage.decisions, trace] } : stage,
           ),
         ),
+      answered: (questions) =>
+        change((current) => ({ questions: [...(current.questions ?? []), ...questions] })),
       timed: (call) =>
         Effect.flatMap(Clock.currentTimeMillis, (from) =>
           Effect.ensuring(
@@ -167,6 +183,7 @@ export const makeRuns = Effect.fn("MagicComposerRuns.make")(function* () {
                   ? { ...stage, state: "notReached" }
                   : leaveStage(stage, index, state),
               ),
+              ...(result?.path === undefined ? {} : { path: result.path }),
               result: {
                 ...(result?.outcome !== undefined ? { outcome: result.outcome } : {}),
                 ...(result?.disposition !== undefined ? { disposition: result.disposition } : {}),

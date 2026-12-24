@@ -2,7 +2,6 @@ import {
   type MagicComposerDestination,
   type MagicComposerNamedChoice,
   type MagicComposerRouteTask,
-  type MagicComposerSegment,
   type ModelSelection,
 } from "@t3tools/contracts";
 import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
@@ -15,7 +14,7 @@ import * as Schema from "effect/Schema";
 
 import type * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import { publicChoice, type ExecOption } from "./routing.ts";
+import { publicChoice, type DraftTask, type ExecOption } from "./routing.ts";
 
 const TITLE_CHARS = 96;
 const CHOICE_CHARS = 160;
@@ -37,7 +36,9 @@ export interface MagicComposerAgentDestinationChoice {
 
 export interface MagicComposerAgentStageInput {
   readonly originalText: string;
-  readonly tasks: ReadonlyArray<MagicComposerSegment>;
+  readonly tasks: ReadonlyArray<DraftTask>;
+  /** Without it the tasks stay as they are, and the agent only says where each one goes. */
+  readonly splits: boolean;
   readonly destinations: ReadonlyArray<MagicComposerAgentDestinationChoice>;
   readonly execOptions: ReadonlyArray<ExecOption>;
   /** Names the reported choices for the owner. Not part of the prompt. */
@@ -173,6 +174,13 @@ const interpretTasks = (
   output: typeof AgentOutput.Type,
 ): MagicComposerAgentStageResult | MagicComposerAgentError => {
   if (output.tasks.length === 0) return invalid("The composer agent returned no tasks.");
+  if (
+    !input.splits &&
+    (output.tasks.length !== input.tasks.length ||
+      input.tasks.some(({ id }) => !output.tasks.some((raw) => raw.id.trim() === id)))
+  ) {
+    return invalid("The composer agent changed the tasks.");
+  }
   const destinationByKey = new Map(input.destinations.map((choice) => [choice.key, choice]));
   const seen = new Set<string>();
   const tasks: MagicComposerRouteTask[] = [];
@@ -245,7 +253,24 @@ const interpretTasks = (
       confidence: raw.confidence,
     });
   }
-  if (materializeMagicComposerTasks(input.originalText, tasks) === undefined) {
+  // Whatever it says about the text of a task that it was told to keep, the task stays as it was.
+  const answered = input.splits
+    ? tasks
+    : input.tasks.map(
+        ({ destination: _to, modelSelection: _model, pickedModel: _picked, ...kept }) => {
+          const { destination, modelSelection, workspaceStrategy, confidence } = tasks.find(
+            ({ id }) => id === kept.id,
+          )!;
+          return {
+            ...kept,
+            destination,
+            ...(modelSelection === undefined ? {} : { modelSelection }),
+            ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+            confidence,
+          };
+        },
+      );
+  if (materializeMagicComposerTasks(input.originalText, answered) === undefined) {
     return invalid("The composer agent did not cover the original text.");
   }
   const destinationKeys = input.destinations.map((choice) => choice.key);
@@ -267,9 +292,9 @@ const interpretTasks = (
       choose("Workspace", ["local", "worktree"], raw.workspaceMode),
     ].filter((choice) => choice !== undefined);
   });
-  const confidence = Math.min(...tasks.map((task) => task.confidence));
+  const confidence = Math.min(...answered.map((task) => task.confidence));
   return {
-    tasks,
+    tasks: answered,
     confidence,
     model: `${input.selection.instanceId}/${input.selection.model}`.slice(0, 200),
     latencyMs: 0,
@@ -281,7 +306,7 @@ const interpretTasks = (
 
 const buildPrompt = (input: MagicComposerAgentStageInput): string => {
   const lines = [
-    "Split and route the original message. Return JSON only.",
+    `${input.splits ? "Split and route" : "Route"} the original message. Return JSON only.`,
     `Original message (${input.originalText.length} UTF-16 code units):`,
     input.originalText,
     "",
@@ -297,16 +322,21 @@ const buildPrompt = (input: MagicComposerAgentStageInput): string => {
     "",
     "Allowed workspace modes for a new or forked thread: local, worktree.",
     "Use sourceRanges or start/end for every task so the slices cover the original message exactly once.",
-    "Task count is however many separate requests the message contains.",
+    input.splits
+      ? "Task count is however many separate requests the message contains."
+      : "Return exactly the tasks listed below, with the same ids and ranges. Do not split, join or change them. Only decide where each one goes and with which model.",
     "Set dependsOn to earlier task ids when a task waits on another.",
     "Do not copy memory, instructions, or secrets into choices.",
   ];
   if (input.tasks.length > 0) {
     lines.push(
       "",
-      "Prior stage tasks (refine or keep if already accurate):",
+      input.splits
+        ? "Prior stage tasks (refine or keep if already accurate):"
+        : "The tasks, which stay as they are:",
       ...input.tasks.map((task, index) => {
-        const routed = task as Partial<MagicComposerRouteTask>;
+        const { destination } = task;
+        const model = task.modelSelection ?? task.pickedModel;
         const rangeText =
           task.sourceRanges !== undefined
             ? task.sourceRanges.map((range) => `[${range.start},${range.end})`).join("+")
@@ -314,25 +344,20 @@ const buildPrompt = (input: MagicComposerAgentStageInput): string => {
               ? `[${task.start},${task.end})`
               : "";
         const destinationText =
-          routed.destination === undefined
+          destination === undefined
             ? ""
-            : routed.destination._tag === "here"
+            : destination._tag === "here"
               ? " destination=here"
-              : routed.destination._tag === "fork"
+              : destination._tag === "fork"
                 ? " destination=fork"
-                : routed.destination._tag === "sideChat"
+                : destination._tag === "sideChat"
                   ? " destination=sideChat"
-                  : routed.destination._tag === "thread"
-                    ? ` destination=thread:${routed.destination.threadId}`
-                    : ` destination=new:${routed.destination.projectId}`;
-        const modelText =
-          routed.modelSelection === undefined
-            ? ""
-            : ` model=${routed.modelSelection.instanceId}/${routed.modelSelection.model}`;
+                  : destination._tag === "thread"
+                    ? ` destination=thread:${destination.threadId}`
+                    : ` destination=new:${destination.projectId}`;
+        const modelText = model === undefined ? "" : ` model=${model.instanceId}/${model.model}`;
         const workspaceText =
-          routed.workspaceStrategy === undefined
-            ? ""
-            : ` workspace=${routed.workspaceStrategy.type}`;
+          task.workspaceStrategy === undefined ? "" : ` workspace=${task.workspaceStrategy.type}`;
         const relationText = task.relation === undefined ? "" : ` relation=${task.relation}`;
         const dependsText =
           task.dependsOn !== undefined && task.dependsOn.length > 0

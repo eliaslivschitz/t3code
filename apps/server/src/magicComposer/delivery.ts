@@ -49,9 +49,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { isExecSelectionAvailable } from "./routing.ts";
+import { allowedEffortsOf } from "./way.ts";
 import { computeMagicComposerRulesRevision, isDestinationAllowed } from "./rules.ts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
+import { isAlwaysConfirmed, isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 
 const PLAN_TTL_MS = 5 * 60_000;
 const PLAN_STATUS_GRACE_MS = 60_000;
@@ -408,11 +410,10 @@ export const makeDelivery = Effect.gen(function* () {
     }
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null) return "target_unavailable";
-    const sourceEnabled =
-      input.sourceKind === "existing"
-        ? settings.magicComposer.enabled
-        : settings.magicComposer.newThreadEnabled;
-    if (sourceEnabled === false && !(input.caller._tag === "user" && input.wandOverride)) {
+    if (
+      !isMagicComposerOn(settings.magicComposer, input.sourceKind) &&
+      !(input.caller._tag === "user" && input.wandOverride)
+    ) {
       return "permission_denied";
     }
     const destination = input.task.destination;
@@ -476,7 +477,7 @@ export const makeDelivery = Effect.gen(function* () {
         providerList,
         selection,
         now,
-        input.explicitEffort ? undefined : settings.magicComposer.allowedEfforts,
+        input.explicitEffort ? undefined : allowedEffortsOf(settings.magicComposer),
       )
     ) {
       return "model_unavailable";
@@ -777,7 +778,10 @@ export const makeDelivery = Effect.gen(function* () {
       ) {
         return yield* operationError("Agent proposals must target their active thread.");
       }
-      const materialized = materializeMagicComposerTasks(input.text, assessment.tasks);
+      const materialized = materializeMagicComposerTasks(
+        assessment.text ?? input.text,
+        assessment.tasks,
+      );
       if (materialized === undefined) {
         return yield* operationError("This task plan cannot be delivered safely.");
       }
@@ -862,6 +866,8 @@ export const makeDelivery = Effect.gen(function* () {
           ? caller.interactionMode
           : (sourceShell?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE));
       const explicitEffort =
+        // A message that goes straight keeps the model of its composer, with any effort.
+        assessment.reason === "straight" ||
         intent.effort !== undefined ||
         (input.target.kind === "new" && input.target.explicitEffort === true);
       const fallbackWorkspace = intent.workspaceStrategy ?? { type: "root" as const };
@@ -1214,7 +1220,7 @@ export const makeDelivery = Effect.gen(function* () {
               }
               if (
                 (plan.assessment.needsConfirmation === true ||
-                  settings?.magicComposer.requireConfirmation === true) &&
+                  (settings !== null && isAlwaysConfirmed(settings.magicComposer))) &&
                 input.confirmed !== true
               ) {
                 return invalid(plan, input.operation, selected, "permission_denied");

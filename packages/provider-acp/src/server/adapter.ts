@@ -12537,6 +12537,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             runtimePolicy: turnInput.runtimePolicy,
             pullRequestLinking:
               sessionSetup === null ||
+              // The session opened while the owner had this off, so its prompt is without it.
+              input.runtimePolicy.ownerInstructions?.linkPullRequests === false ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.

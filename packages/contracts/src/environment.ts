@@ -126,6 +126,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   stallWatchdog: Schema.optionalKey(Schema.Boolean),
   /** A dry run of `magicComposer.assess` tries unsaved settings; older servers use the saved ones. */
   magicComposerDraftSettings: Schema.optionalKey(Schema.Boolean),
+  /** Asks `magicComposer.questions`; older servers drop them. */
+  magicComposerQuestions: Schema.optionalKey(Schema.Boolean),
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
@@ -250,6 +252,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   triage: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
+  /** Server keeps a copy of the studio's own canvases, such as the camera's pipelines. */
+  studioCanvases: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
@@ -282,6 +286,15 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   telemetryTiers: Schema.optionalKey(Schema.Boolean),
   /** Times each Magic Composer edit and takes `syncMagicComposer`; older servers keep their own rules. */
   magicComposerSync: Schema.optionalKey(Schema.Boolean),
+  /** The types of step that the server runs on the way of a message; older ones have no such way. */
+  magicComposerSteps: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Times each change of a user setting and takes `syncUserSettings`; older servers keep their own. */
+  userSettingsSync: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The groups of the studio's choices that this server reads, such as `hooks`. An older one drops
+   * them without a word, so the studio refuses to save a choice whose group is not named.
+   */
+  studioSettings: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** `review.getDiffPreview` answers a group of `files`; older servers ignore the list. */

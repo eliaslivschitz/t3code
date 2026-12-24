@@ -1,11 +1,12 @@
-import type {
-  CommandId,
-  ContinuityMemoryDiagnosticEvent,
-  ContinuityMemoryDiagnostics,
-  MessageId,
-  OrchestrationV2AppThread,
-  ProjectId,
-  ThreadId,
+import {
+  type CommandId,
+  type ContinuityMemoryDiagnosticEvent,
+  type ContinuityMemoryDiagnostics,
+  DEFAULT_CONTINUITY_MEMORY_SETTINGS,
+  type MessageId,
+  type OrchestrationV2AppThread,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { ProviderAdapterAppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
@@ -44,8 +45,6 @@ import {
 } from "./ownerMessage.ts";
 
 const CONTINUITY_APP_CONTEXT_KEY = "t3_memory";
-const EXTRACTION_WAIT_TIMEOUT_MS = 2_000;
-const BACKEND_RECALL_TIMEOUT_MS = 4_500;
 const BACKEND_RECALL_COOLDOWN_MS = 60_000;
 const RECALL_CACHE_TTL_MS = 30_000;
 const MAX_RECALL_CACHE_ENTRIES = 32;
@@ -63,7 +62,7 @@ export type MemoryTurnStatus = "injected" | "no_match" | "partial_failure" | "di
 
 export interface MemoryTurnContext {
   readonly status: MemoryTurnStatus;
-  readonly reason?: "flag_off" | "guest" | "subagent" | undefined;
+  readonly reason?: "flag_off" | "guest" | "subagent" | "not_asked" | undefined;
   readonly failedBackends: ReadonlyArray<MemoryBackendId>;
   readonly injectedIds: ReadonlyArray<string>;
   readonly bytes: number;
@@ -82,7 +81,7 @@ export interface ContinuityMemoryStatus {
   readonly activeCount: number;
   readonly lastTurn: {
     readonly status: MemoryTurnStatus;
-    readonly reason?: "flag_off" | "guest" | "subagent" | undefined;
+    readonly reason?: "flag_off" | "guest" | "subagent" | "not_asked" | undefined;
     readonly failedBackends: ReadonlyArray<MemoryBackendId>;
     readonly injectedIds: ReadonlyArray<string>;
     readonly bytes: number;
@@ -116,6 +115,8 @@ export interface ContinuityMemoryServiceShape {
     readonly text: string;
     readonly waitForExtraction: boolean;
     readonly hasGuestContext?: boolean | undefined;
+    /** Whether this message opens its thread. Unset: it does not. */
+    readonly first?: boolean | undefined;
   }) => Effect.Effect<MemoryTurnContext>;
   readonly remember: (input: {
     readonly text: string;
@@ -123,6 +124,7 @@ export interface ContinuityMemoryServiceShape {
     readonly originRef: string;
     readonly projectId: ProjectId | null;
     readonly sourceRef?: string | undefined;
+    readonly byAgent?: true;
   }) => Effect.Effect<LocalMemoryItem, ContinuityMemoryError>;
   /** Memory relevant to where a prompt belongs, for Magic Composer routing. Empty when off or no match. */
   readonly recallForRouting: (input: {
@@ -131,6 +133,7 @@ export interface ContinuityMemoryServiceShape {
   }) => Effect.Effect<string>;
   readonly forget: (input: {
     readonly idOrSourceRef: string;
+    readonly byAgent?: true;
   }) => Effect.Effect<
     { readonly forgotten: boolean; readonly sourceRef: string | null },
     ContinuityMemoryError
@@ -216,8 +219,6 @@ export const makeLayer = (
       const extractorOpt = yield* Effect.serviceOption(MemoryExtractor.MemoryExtractor);
       const serviceScope = yield* Effect.scope;
 
-      const extractionWaitMs = options.extractionWaitTimeoutMs ?? EXTRACTION_WAIT_TIMEOUT_MS;
-      const recallTimeoutMs = options.backendRecallTimeoutMs ?? BACKEND_RECALL_TIMEOUT_MS;
       const recallCooldownMs = options.backendRecallCooldownMs ?? BACKEND_RECALL_COOLDOWN_MS;
       const recallCacheTtlMs = options.recallCacheTtlMs ?? RECALL_CACHE_TTL_MS;
 
@@ -254,6 +255,20 @@ export const makeLayer = (
       });
 
       const isEnabled = Effect.map(readSettings, (s) => s?.enableContinuityMemory === true);
+
+      const choicesOf = (settings: Effect.Success<typeof readSettings>) =>
+        settings?.continuityMemory ?? DEFAULT_CONTINUITY_MEMORY_SETTINGS;
+      const extractionWaitMsOf = (settings: Effect.Success<typeof readSettings>) =>
+        options.extractionWaitTimeoutMs ?? choicesOf(settings).waitForSavingSeconds * 1000;
+
+      const requireAgentsMayWrite = Effect.gen(function* () {
+        if (choicesOf(yield* readSettings).agentsMayWrite) return;
+        return yield* new ContinuityMemoryError({
+          code: "disabled",
+          message:
+            "The owner does not let agents change the memory. Nothing was changed; tell the owner what you would save or forget.",
+        });
+      });
 
       const isBackendEnabledInSettings = (
         settings: Effect.Success<typeof readSettings>,
@@ -588,6 +603,7 @@ export const makeLayer = (
             message: "Continuity memory is disabled in Settings.",
           });
         }
+        if (input.byAgent) yield* requireAgentsMayWrite;
         const cleaned = input.text.trim();
         if (cleaned.length === 0 || cleaned.length > 2_000) {
           return yield* new ContinuityMemoryError({
@@ -692,6 +708,7 @@ export const makeLayer = (
       const forget: ContinuityMemoryServiceShape["forget"] = Effect.fn(
         "ContinuityMemoryService.forget",
       )(function* (input) {
+        if (input.byAgent) yield* requireAgentsMayWrite;
         const key = input.idOrSourceRef.trim();
         if (key.length === 0) {
           return yield* new ContinuityMemoryError({
@@ -817,6 +834,7 @@ export const makeLayer = (
         function* (
           excludeCommandId: CommandId | undefined,
           excludeMessageId: MessageId | undefined,
+          waitMs: number,
         ) {
           const pending = yield* hasPendingOwnerExtraction(excludeCommandId, excludeMessageId);
           if (!pending) return true;
@@ -826,9 +844,7 @@ export const makeLayer = (
             Stream.take(1),
             Stream.runDrain,
           );
-          const outcome = yield* waiter.pipe(
-            Effect.timeoutOption(Duration.millis(extractionWaitMs)),
-          );
+          const outcome = yield* waiter.pipe(Effect.timeoutOption(Duration.millis(waitMs)));
           return Option.isSome(outcome);
         },
       );
@@ -858,6 +874,9 @@ export const makeLayer = (
         const failureReasons: string[] = [];
         const candidates: RecallCandidate[] = [];
 
+        const recallTimeoutMs =
+          options.backendRecallTimeoutMs ??
+          choicesOf(input.currentSettings).waitForServicesSeconds * 1000;
         if (remoteAdapters.length === 0 || input.queryText.length === 0) {
           return { candidates, failedBackends, failureReasons };
         }
@@ -977,9 +996,19 @@ export const makeLayer = (
           return yield* disabledTurn(input.threadId, "subagent");
         }
 
+        const choices = choicesOf(currentSettings);
+        if (choices.recall === "never" || (choices.recall === "first" && !input.first)) {
+          return yield* disabledTurn(input.threadId, "not_asked");
+        }
+
+        const extractionWaitMs = extractionWaitMsOf(currentSettings);
         let timedOutExtraction = false;
         if (input.waitForExtraction) {
-          const settled = yield* waitForInflightExtraction(input.commandId, input.messageId);
+          const settled = yield* waitForInflightExtraction(
+            input.commandId,
+            input.messageId,
+            extractionWaitMs,
+          );
           if (!settled) timedOutExtraction = true;
         }
 
@@ -1019,7 +1048,7 @@ export const makeLayer = (
           currentProjectId,
         });
 
-        const formatted = formatMemoryContextBlock(fused);
+        const formatted = formatMemoryContextBlock(fused.slice(0, choices.maxItems ?? undefined));
         const injectedIds = formatted.included.map((i) => i.id ?? i.sourceRef ?? i.key);
         const status: MemoryTurnStatus =
           failedBackends.length > 0 || timedOutExtraction
@@ -1106,7 +1135,8 @@ export const makeLayer = (
           localItems: allLocal,
           currentProjectId: input.projectId,
         });
-        return formatMemoryContextBlock(fused).text;
+        const { maxItems } = choicesOf(currentSettings);
+        return formatMemoryContextBlock(fused.slice(0, maxItems ?? undefined)).text;
       });
 
       const extract: ContinuityMemoryServiceShape["extract"] = Effect.fn(
@@ -1114,8 +1144,9 @@ export const makeLayer = (
       )(function* (input) {
         const settle = SubscriptionRef.update(extractionsSettled, (n) => n + 1);
         yield* Effect.gen(function* () {
-          const enabled = yield* isEnabled;
-          if (!enabled) return;
+          const settings = yield* readSettings;
+          const { fromMessages, kinds, never } = choicesOf(settings);
+          if (settings?.enableContinuityMemory !== true || !fromMessages) return;
           if (Option.isNone(projectionStore) || Option.isNone(extractorOpt)) return;
 
           const thread = yield* projectionStore.value
@@ -1143,6 +1174,8 @@ export const makeLayer = (
             .extract({
               messageText: cleaned,
               activeItems,
+              kinds,
+              never,
               cwd: process.cwd(),
             })
             .pipe(Effect.result);
@@ -1189,14 +1222,14 @@ export const makeLayer = (
             const text = op.text.trim();
             if (text.length === 0) continue;
             const target = op.targetId ? activeById.get(op.targetId) : undefined;
+            const revises = op.op === "revise" && target !== undefined;
+            if (!revises && !kinds.includes(op.kind)) continue;
             yield* remember({
               text,
               kind: op.kind,
               originRef,
               projectId: latestThread?.projectId ?? null,
-              ...(op.op === "revise" && target !== undefined
-                ? { sourceRef: target.sourceRef }
-                : {}),
+              ...(revises ? { sourceRef: target.sourceRef } : {}),
             }).pipe(Effect.ignore);
             appliedCount += 1;
             appliedSummaries.push(`${op.op} ${op.kind}`);

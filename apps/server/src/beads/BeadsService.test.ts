@@ -369,6 +369,7 @@ const layerFor = (
   beads: {
     readonly enabled: boolean;
     readonly binaryPath?: string;
+    readonly agentsMayClose?: boolean;
     readonly magicComposerEnabled?: boolean;
   },
 ) =>
@@ -377,7 +378,11 @@ const layerFor = (
       Layer.mergeAll(
         Layer.succeed(HostProcess.Platform, "win32"),
         ServerSettings.layerTest({
-          beads: { binaryPath: beads.binaryPath ?? "", enabled: beads.enabled },
+          beads: {
+            binaryPath: beads.binaryPath ?? "",
+            enabled: beads.enabled,
+            agentsMayClose: beads.agentsMayClose ?? true,
+          },
           magicComposer: {
             enabled: beads.magicComposerEnabled ?? false,
             newThreadEnabled: beads.magicComposerEnabled ?? false,
@@ -1149,6 +1154,31 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
       patch: { remove_labels: ["Waiting-Owner"] },
     });
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("keeps agents from closing when the owner chose so, and nobody else", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    labels: { "app-fix": ["bug"] },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const close = (byAgent: boolean) =>
+      beads.request(alpha, { method: "POST", path: "/issues/app-fix:close", body: {}, byAgent });
+    const refused = yield* close(true).pipe(Effect.asVoid, Effect.flip);
+    expect(refused.message).toContain("does not let agents close");
+    const patched = yield* beads
+      .request(alpha, {
+        method: "PATCH",
+        path: "/issues/app-fix",
+        body: { patch: { status: "closed" } },
+        byAgent: true,
+      })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(patched.message).toContain("does not let agents close");
+    expect(fake.requests().filter((request) => request.method !== "GET")).toEqual([]);
+    yield* close(false);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, agentsMayClose: false })));
 });
 
 it("marks a thread's owner-closes beads", () => {

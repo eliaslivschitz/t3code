@@ -155,6 +155,12 @@ object LocalPages {
         return null
     }
 
+    /** A copy of the studio that was pushed to be tried, while it may stand in for the page of the app. */
+    fun pushedStudio(context: Context): String? {
+        val page = "${EntryPages.SOUND_STUDIO}/index.html"
+        return resolveReadFile(privateRoot(context), page)?.takeIf { mayReplace(context, page, it) }?.readText()
+    }
+
     private fun openOwn(context: Context, bundledName: String): InputStream =
         UpdateArchiveImporter.openPage(context, bundledName) ?: context.assets.open(bundledName)
 

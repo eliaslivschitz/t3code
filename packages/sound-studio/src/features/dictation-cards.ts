@@ -1,0 +1,361 @@
+import type { SPEECH_CORRECTION_THRESHOLDS } from "@t3tools/contracts";
+import type { Field, NodeDef, Options, Params, Port } from "../board.ts";
+import { DEFS, NODES, type VoiceKind } from "../registry.ts";
+import type { See } from "../see.ts";
+import { voicesOf } from "./dictation-voices.ts";
+import { builtinSays, hexModels, hexName, LANGUAGES, listedHexModels } from "./dictation-way.ts";
+
+type Thresholds = typeof SPEECH_CORRECTION_THRESHOLDS;
+/** Only the types can come from the contracts, so a number that changes there is an error here. */
+export const ALWAYS: Thresholds["always"] = 0,
+  DOUBTFUL: Thresholds["doubtful"] = 0.45;
+/** What runs from the draft to the cards after it. The page draws those wires by itself. */
+export const DRAFT = "draft";
+
+const AUDIO = { id: "audio", label: "שמע" },
+  TEXT = { id: "text", label: "טקסט" },
+  port = (id: string, { id: kind, label }: typeof AUDIO): Port => ({ id, kind, label }),
+  /** Sound and words go on through whatever a person puts after them. */
+  through = (p: Port): Port =>
+    p.kind === AUDIO.id || p.kind === TEXT.id ? { ...p, through: true } : p,
+  drafts: Port = { id: DRAFT, kind: DRAFT, label: "הטיוטה", fixed: true };
+
+const isHex = (p: Params) => p.speechEngine === "hex",
+  isBuiltin = (p: Params) => p.speechEngine === "builtin";
+
+/** Steps that are no node of the sound canvas. The last three only exist in the owner's words. */
+const OWN: readonly NodeDef[] = [
+  {
+    type: "rewrite",
+    group: "text",
+    title: "ניסוח מחדש",
+    hint: "מודל כותב מחדש את מה שנאמר, לפי מה שביקשת. קורה כשמסיימים לדבר, על הטקסט כולו. עד אז רואים את המילים כמו שנאמרו. כל עוד הכרטיס כאן, המילים נשלחות למודל מכל מכשיר שמכתיבים בו, גם אם התיקונים כבויים בו.",
+    icon: "edit",
+    inputs: [port("in", TEXT)],
+    outputs: [port("out", TEXT)],
+    fields: [
+      {
+        id: "ask",
+        type: "area",
+        label: "מה לעשות עם הטקסט",
+        value: "",
+        placeholder: "למשל: לקצר, לסדר בנקודות, או לתקן פיסוק",
+      },
+      {
+        id: "model",
+        type: "model",
+        label: "המודל",
+        none: "כמו בתיקון",
+        answers: true,
+        value: null,
+      },
+    ],
+  },
+  ...(
+    [
+      ["own-sound", "clean", "צעד משלך על הקול", AUDIO, AUDIO, "למשל: להוריד את הקול של הטלוויזיה"],
+      [
+        "own-detect",
+        "detect",
+        "זיהוי משלך",
+        AUDIO,
+        { id: "gate", label: "תנאי" },
+        "למשל: להידלק כשמדברים בלחש",
+      ],
+      ["own-words", "text", "צעד משלך על הטקסט", TEXT, TEXT, "למשל: לכתוב מספרים בספרות"],
+    ] as const
+  ).map(([type, group, title, takes, gives, placeholder]): NodeDef => ({
+    type,
+    group,
+    title,
+    hint: "כותבים במילים מה צריך לקרות כאן, גם אם המערכת עוד לא יודעת לעשות את זה.",
+    icon: "edit",
+    inputs: [port("in", takes)],
+    outputs: [port("out", gives)],
+    fields: [{ id: "ask", type: "area", label: "מה צריך לקרות", value: "", placeholder }],
+  })),
+];
+export const isOwn = (type: string) => type.startsWith("own-");
+
+/** Everything that can stand between the microphone and the draft, next to the usual recognition. */
+export const MIDDLE: ReadonlyMap<string, NodeDef> = new Map(
+  [...NODES.filter((d) => d.role !== "source"), ...OWN].map((d) => [d.type, d] as const),
+);
+/** Whose voice, or which word, this kind of card listens for. */
+export const voiceKind = (type: string): VoiceKind | undefined => DEFS.get(type)?.voice;
+/** Telling speakers apart works without a known voice. */
+export const needsVoice = (type: string) => voiceKind(type) !== undefined && type !== "diarize";
+
+/** A step with one way in and one way out, of one kind, can trade places with the one next to it. */
+function link({ inputs, outputs }: NodeDef) {
+  const [one, more] = inputs,
+    kind = one?.kind;
+  return more === undefined && kind !== undefined && outputs[0]?.kind === kind && !outputs[1]
+    ? { step: kind }
+    : {};
+}
+const middleOn = (see: See): readonly NodeDef[] =>
+  [...MIDDLE.values()].map((def) => ({
+    ...def,
+    ...link(def),
+    outputs: def.outputs.map(through),
+    fields: def.fields.map((f): Field => {
+      if (f.type !== "voice") return f;
+      const kind = voiceKind(def.type)!;
+      return {
+        id: f.id,
+        label: f.label,
+        hint: "נשמר גם בהגדרות שלך, כי המחשב שמתמלל צריך לשמוע אותו.",
+        type: "select",
+        value: "",
+        options: () => [
+          ["", !needsVoice(def.type) ? "בלי קול מוכר" : "עוד לא נבחר"],
+          ...voicesOf(see, kind),
+        ],
+      };
+    }),
+  }));
+
+const END = { single: true, main: true } as const;
+const endsOn = (see: See): readonly NodeDef[] => {
+  const builtin = () => see.get("voice.status")?.builtin,
+    /** While a list cannot be read, what is saved is offered too, because nothing says it is gone. */
+    orSaved = (list: Options, readable: boolean, saved: unknown, name: string): Options =>
+      readable || !saved || list.some(([id]) => id === saved)
+        ? list
+        : [...list, [String(saved), name]],
+    hexChoices = (path: string) => (p: Params) =>
+      orSaved(
+        hexModels(see).map((m) => [m.id, hexName(m.id)] as const),
+        listedHexModels(see).length > 0,
+        p[path],
+        hexName(p[path]),
+      );
+  return [
+    {
+      ...END,
+      type: "mic",
+      group: "ends",
+      title: "המיקרופון",
+      hint: "ההכתבה מתחילה בלחיצה על המיקרופון שבתיבת ההודעה. מי שומע את הקול ואיזה מיקרופון מקליט בוחרים בעמוד ההגדרות, בכל מכשיר לעצמו.",
+      icon: "mic",
+      fixed: true,
+      inputs: [],
+      outputs: [port("out", AUDIO)],
+      fields: [],
+    },
+    {
+      ...END,
+      type: "engine",
+      group: "ends",
+      title: "התמלול הרגיל",
+      hint: "כאן הקול הופך למילים. אפשר גם להוציא את הכרטיס, ולשים במקומו כרטיס תמלול אחר.",
+      icon: "wave",
+      inputs: [port("in", AUDIO)],
+      outputs: [port("out", TEXT)],
+      fields: [
+        {
+          id: "speechEngine",
+          type: "select",
+          label: "מי מתמלל",
+          hint: "Hex יודע לכתוב תוך כדי דיבור ולעבור בין עברית לשפות אחרות. המנוע המובנה מתמלל הקלטה שלמה. מה שנבחר לכל אחד מהם נשאר שמור כשעוברים לשני.",
+          options: [
+            ["hex", "Hex"],
+            ["builtin", "המנוע המובנה"],
+          ],
+          value: "builtin",
+        },
+        {
+          id: "hexLive",
+          type: "toggle",
+          label: "המילים נכנסות תוך כדי דיבור",
+          hint: "כשזה כבוי הטקסט נכנס בבת אחת כשמסיימים, ואז אין בדיקה ואין תיקון.",
+          value: true,
+          when: isHex,
+        },
+        {
+          id: "hexLanguage",
+          type: "select",
+          label: "באיזו שפה מדברים",
+          options: LANGUAGES,
+          value: "auto",
+          when: isHex,
+        },
+        {
+          id: "hexModel",
+          type: "select",
+          label: "המודל הראשי",
+          options: hexChoices("hexModel"),
+          value: "ivrit_whisper_large_v3_turbo",
+          when: isHex,
+        },
+        {
+          id: "hexOtherModelEnabled",
+          type: "toggle",
+          label: "מודל שני, לשפות אחרות",
+          hint: "למה שהמודל הראשי לא יודע. כך אפשר לעבור בין עברית לאנגלית באותה הכתבה.",
+          value: true,
+          when: isHex,
+        },
+        {
+          id: "hexOtherModel",
+          type: "select",
+          label: "המודל השני",
+          options: hexChoices("hexOtherModel"),
+          value: "whisper_large_v3_turbo",
+          when: (p) => isHex(p) && p.hexOtherModelEnabled === true,
+        },
+        {
+          id: "speechModelId",
+          type: "select",
+          label: "המודל",
+          hint: "מודלים אחרים מורידים בעמוד ההגדרות.",
+          options: (p) =>
+            orSaved(
+              (builtin()?.models ?? [])
+                .filter((m) => m.state === "installed" || m.id === p.speechModelId)
+                .map((m) => [m.id, m.state === "installed" ? m.name : builtinSays(m.id, see)]),
+              builtin() != null,
+              p.speechModelId,
+              String(p.speechModelId),
+            ),
+          value: "",
+          when: isBuiltin,
+        },
+        {
+          id: "speechAcceleration",
+          type: "select",
+          label: "על מה הוא רץ",
+          options: (p) =>
+            orSaved(
+              [
+                ["auto", "בחירה אוטומטית"],
+                ["cpu", "המעבד הרגיל"],
+                ...(builtin()?.gpus ?? []).map((g) => [`gpu:${g.id}`, g.name] as const),
+              ],
+              builtin()?.supported === true,
+              p.speechAcceleration,
+              "כרטיס המסך שנבחר",
+            ),
+          value: "auto",
+          when: isBuiltin,
+        },
+        {
+          id: "speechModelUnloadTimeout",
+          type: "select",
+          label: "מתי לפנות את הזיכרון",
+          hint: "אחרי זמן כזה בלי הכתבה המודל יוצא מהזיכרון, וההכתבה הבאה מתחילה לאט יותר.",
+          options: [
+            ["immediately", "מיד"],
+            ["min_2", "אחרי 2 דקות"],
+            ["min_5", "אחרי 5 דקות"],
+            ["min_10", "אחרי 10 דקות"],
+            ["min_15", "אחרי 15 דקות"],
+            ["hour_1", "אחרי שעה"],
+            ["never", "אף פעם"],
+          ],
+          value: "min_15",
+          when: isBuiltin,
+        },
+        {
+          id: "words",
+          type: "area",
+          label: "מילים שכדאי להכיר",
+          hint: "מילה בכל שורה. אחרי נקודתיים אפשר לכתוב איך היא יוצאת בטעות, והיא תוחלף.",
+          value: "",
+          placeholder: "קובנטיס: קוונטיס, קבנטיס",
+          when: isBuiltin,
+        },
+      ],
+    },
+    {
+      ...END,
+      type: "draft",
+      group: "ends",
+      title: "הטקסט נכנס לטיוטה",
+      hint: "המילים נכנסות לתיבת ההודעה, במקום שבו עומד הסמן.",
+      icon: "text",
+      fixed: true,
+      inputs: [port("in", TEXT)],
+      outputs: [drafts],
+      fields: [
+        {
+          id: "clean",
+          type: "toggle",
+          label: "מודל מסדר את הטקסט לפני שהוא נכנס",
+          hint: "פיסוק, מספרים ומילות גמגום. קורה רק כשהטקסט נכנס בבת אחת, ונבחר בכל מכשיר לעצמו.",
+          value: false,
+          when: (p) => typeof p.clean === "boolean",
+        },
+        {
+          id: "model",
+          type: "model",
+          label: "המודל שמסדר",
+          hint: "אותו מודל עושה גם את התיקון.",
+          none: "המודל הכללי לטקסטים קצרים",
+          answers: true,
+          value: null,
+          when: (p) => p.clean === true,
+        },
+      ],
+    },
+    {
+      ...END,
+      type: "check",
+      group: "fix",
+      title: "צריך תיקון?",
+      hint: "אחרי כל קטע, מנוע ההחלטות מעריך אם יש בו טעות. קטע נקי נשאר כמו שהוא ולא הולך למודל. כשאין תשובה תוך שתי שניות וחצי, הקטע נשלח לתיקון. בלי הכרטיס הזה כל קטע נשלח.",
+      icon: "shield",
+      inputs: [drafts],
+      outputs: [drafts],
+      fields: [
+        {
+          id: "strict",
+          type: "range",
+          label: "לתקן כשהסיכוי לטעות הוא לפחות",
+          hint: "גבוה יותר: פחות קטעים הולכים למודל, ויותר טעויות נשארות.",
+          min: 5,
+          max: 95,
+          step: 5,
+          unit: "%",
+          value: DOUBTFUL * 100,
+        },
+      ],
+    },
+    {
+      ...END,
+      type: "correct",
+      group: "fix",
+      title: "התיקון",
+      hint: "מודל מחליף מילים שהתמלול שמע לא נכון, עד שלוש פעמים בכל קטע. הוא מקבל גם את הטקסט שמסביב. קוד וכתובות נשארים כמו שהם. אם הטיוטה השתנתה בינתיים, התיקון לא נכנס.",
+      icon: "wand",
+      fixed: true,
+      power: "on",
+      inputs: [drafts],
+      outputs: [],
+      fields: [
+        {
+          id: "on",
+          type: "toggle",
+          label: "לתקן טעויות של התמלול",
+          hint: "המילים והטקסט שסביבן נשלחים למודל. נבחר בכל מכשיר לעצמו.",
+          value: false,
+          when: (p) => typeof p.on === "boolean",
+        },
+        {
+          id: "model",
+          type: "model",
+          label: "המודל שמתקן",
+          hint: "אותו מודל גם מסדר טקסט שנכנס בבת אחת.",
+          none: "בחירה אוטומטית, קודם Haiku",
+          answers: true,
+          value: null,
+        },
+      ],
+    },
+  ];
+};
+export const cardsOn = (see: See): readonly NodeDef[] => [
+  ...endsOn(see).map((def) => ({ ...def, outputs: def.outputs.map(through) })),
+  ...middleOn(see),
+];

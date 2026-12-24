@@ -14,6 +14,7 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
 import type {
   EnvironmentId,
@@ -667,7 +668,8 @@ function ThreadSettingsSessionProvider(
     providerUsage,
     shownMagicModels,
     holdMagicModels,
-    magicComposerEnabled: props.magicComposerEnabled ?? settings?.magicComposer.enabled === true,
+    magicComposerEnabled:
+      props.magicComposerEnabled ?? isMagicComposerOn(settings?.magicComposer, "existing"),
     ...(props.magicComposerAvailability
       ? { magicComposerAvailability: props.magicComposerAvailability }
       : {}),
@@ -1492,7 +1494,8 @@ function ExistingThreadSettingsPicker(
   const { magicRankingInput, ...pickerProps } = props;
   const ranking = useExistingThreadMagicRanking(magicRankingInput);
   const magicComposerEnabled =
-    magicRankingInput.wandOverride ?? magicRankingInput.settings?.magicComposer.enabled === true;
+    magicRankingInput.wandOverride ??
+    isMagicComposerOn(magicRankingInput.settings?.magicComposer, "existing");
   const magicComposerAvailability = magicRankingInput.hasAttachments
     ? "attachments"
     : ranking.canAssess

@@ -177,6 +177,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as StudioCanvases from "./studio/StudioCanvases.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -2356,20 +2357,6 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
-      const withMcpFailures = (
-        providers: ReadonlyArray<ServerProvider>,
-        failures: Effect.Success<typeof mcpSessions.startupFailures>,
-      ) =>
-        failures.length === 0
-          ? providers
-          : providers.map((provider) => {
-              const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
-                instanceId === provider.instanceId ? [failure] : [],
-              );
-              return mcpStartupFailures.length === 0
-                ? provider
-                : { ...provider, mcpStartupFailures };
-            });
 
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
@@ -2397,7 +2384,7 @@ export const layerServerConfigWsRpc = (options: {
               ? Effect.zipWith(
                   providerRegistry.getProviders,
                   mcpSessions.startupFailures,
-                  withMcpFailures,
+                  McpProviderSessions.withStartupFailures,
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
@@ -2775,7 +2762,7 @@ export const layerServerConfigWsRpc = (options: {
                     ? Stream.zipLatestWith(
                         updates,
                         mcpSessions.startupFailureChanges,
-                        withMcpFailures,
+                        McpProviderSessions.withStartupFailures,
                       )
                     : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
@@ -3583,6 +3570,7 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const studioCanvases = yield* StudioCanvases.StudioCanvases;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4211,6 +4199,8 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
             ),
+          [WS_METHODS.studioCanvasesSubscribe]: (_input) => studioCanvases.changes,
+          [WS_METHODS.studioCanvasesPut]: (input) => studioCanvases.put(input.canvases),
           [WS_METHODS.scheduledTasksDelete]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.delete(input)),

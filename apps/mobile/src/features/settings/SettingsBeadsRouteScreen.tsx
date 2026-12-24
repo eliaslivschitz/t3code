@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  beadsFollowThreadsPatch,
   beadsIsSetUp,
+  beadsThreadEnds,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -37,6 +39,7 @@ function EnvironmentBeadsSection(props: {
   const stateLabel = useBeadsStateLabel();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const settings = (config?.settings ?? DEFAULT_SERVER_SETTINGS).beads;
+  const followsThreads = Object.values(beadsThreadEnds(settings)).some((end) => end !== "nothing");
   const serverSettings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
   const decision = serverSettings.decisionEngine;
   const primaryKey = decision.engine === "gemini" ? decision.geminiKey : decision.jevKey;
@@ -110,18 +113,28 @@ function EnvironmentBeadsSection(props: {
       <SettingsSection title={gt`Task lifecycle`}>
         <SettingsSwitchRow
           label={gt`Sync tasks with threads`}
-          subtitle={gt`Settling closes thread tasks; reopening brings them back. Archiving or deleting leaves open tasks waiting for you.`}
-          value={settings.syncWithThreads}
+          subtitle={gt`What settling, archiving or deleting a thread does to its open tasks. Turning this on again brings back the usual: settling closes them, archiving or deleting leaves them waiting for you.`}
+          value={followsThreads}
           disabled={!canWrite || busy !== null}
-          onValueChange={(syncWithThreads) =>
+          onValueChange={(on) =>
             void run("settings", () =>
-              update({ environmentId, input: { patch: { beads: { syncWithThreads } } } }),
+              update({ environmentId, input: { patch: { beads: beadsFollowThreadsPatch(on) } } }),
+            )
+          }
+        />
+        <SettingsSwitchRow
+          label={gt`Automatic completion (Turn Judge)`}
+          subtitle={gt`After turns that do work, Decision Engine checks and closes finished tasks, skipping owner-closes tasks.`}
+          value={settings.judgeEnabled}
+          disabled={!canWrite || busy !== null}
+          onValueChange={(judgeEnabled) =>
+            void run("settings", () =>
+              update({ environmentId, input: { patch: { beads: { judgeEnabled } } } }),
             )
           }
         />
         <ListActionRow
-          label={gt`Automatic completion (Turn Judge)`}
-          description={gt`After turns that do work, Decision Engine checks and closes finished tasks, skipping owner-closes tasks.`}
+          label={gt`Decision Engine`}
           detail={
             decisionReady
               ? decision.engine === "gemini"

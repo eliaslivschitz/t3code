@@ -18,6 +18,7 @@ import {
   runMigrations,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { forkMigrationsPending } from "./forkMigrationLedger.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -107,7 +108,9 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (latest < BUILD_MIGRATION_HEAD) {
+      // The fork's own migrations have a ledger of their own, which `latest` does not see.
+      const pending = latest < BUILD_MIGRATION_HEAD || (yield* forkMigrationsPending());
+      if (pending) {
         // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
         yield* sql`PRAGMA temp_store = FILE;`;
         yield* migrate;
@@ -121,7 +124,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
         yield* sql`ANALYZE sqlite_schema;`;
       }
       lastSetup.durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
-      lastSetup.migrated = latest < BUILD_MIGRATION_HEAD;
+      lastSetup.migrated = pending;
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 

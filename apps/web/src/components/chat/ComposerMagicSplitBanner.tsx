@@ -1,4 +1,10 @@
+import {
+  magicComposerReason,
+  magicComposerSentText,
+  magicRewriteNote,
+} from "@t3tools/client-runtime/state/magic-composer";
 import type {
+  MagicComposerAssessResult,
   MagicComposerDecisionTrace,
   MagicComposerRouteSummary,
   MagicComposerRouteTask,
@@ -330,6 +336,7 @@ export function magicComposerRouteBannerItem(
     readonly prepared: boolean;
     readonly undoCountdownSeconds?: number | null | undefined;
     readonly remainingText: ReadonlyArray<string>;
+    readonly assessment?: MagicComposerAssessResult | undefined;
     readonly detailsOpen?: boolean;
     readonly allowSendHere?: boolean | undefined;
     readonly undoAction?: "keepDraft" | "sendHere" | undefined;
@@ -343,6 +350,7 @@ export function magicComposerRouteBannerItem(
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const preventBlur = (event: { preventDefault: () => void }) => event.preventDefault();
+  const rewrite = magicRewriteNote(input.assessment, resolve);
   return {
     id: MAGIC_COMPOSER_ROUTE_BANNER_ID,
     variant: "info",
@@ -428,11 +436,20 @@ export function magicComposerRouteBannerItem(
         )}
       </div>
     ),
-    ...(input.tasks.length > 0 || input.remainingText.length > 0
+    ...(input.tasks.length > 0 || input.remainingText.length > 0 || rewrite
       ? {
           children: (
             <div className="space-y-1 text-xs">
               {input.tasks.length > 0 ? <RouteTaskList tasks={input.tasks} /> : null}
+              {rewrite ? <p className="text-muted-foreground">{rewrite.label}</p> : null}
+              {rewrite?.text ? (
+                <p
+                  dir="auto"
+                  className="max-h-32 overflow-y-auto break-words whitespace-pre-wrap text-foreground"
+                >
+                  {rewrite.text}
+                </p>
+              ) : null}
               {input.remainingText.length > 0 ? (
                 <p className="text-muted-foreground">
                   {resolve(msg("The dependent work stays in your draft."))}
@@ -529,7 +546,7 @@ export function magicComposerStatusBannerItem(
                 : "Magic Composer is off · tap the wand for this draft",
             ),
           )
-      : resolve(msg(display.label));
+      : resolve(display.label);
   const events = snapshot.events.map((event) => (
     <li
       key={`${event.stage}-${event.receivedAt}-${event.completedAt ?? ""}-${event.operation ?? ""}-${event.state}`}
@@ -561,7 +578,11 @@ export function magicComposerStatusBannerItem(
     icon: <Icon className="size-3.5 text-primary" aria-hidden="true" />,
     title,
     ...(display.reason && snapshot.status !== "idle"
-      ? { description: <span className="break-words">{display.reason}</span> }
+      ? {
+          description: (
+            <span className="break-words">{magicComposerReason(display.reason, resolve)}</span>
+          ),
+        }
       : {}),
     children: detailsOpen ? (
       <ComposerBanner.Scroll className="max-h-[min(22rem,42dvh)]">
@@ -623,10 +644,12 @@ export function magicComposerStatusBannerItem(
                 <div className="space-y-1">
                   <p>
                     {resolve(msg("This result is not ready to send."))}
-                    {review.assessment?.reason ? ` ${review.assessment.reason}` : ""}
+                    {review.assessment?.reason
+                      ? ` ${magicComposerReason(review.assessment.reason, resolve)}`
+                      : ""}
                   </p>
                   <p className="max-h-32 overflow-auto break-words whitespace-pre-wrap">
-                    {review.text}
+                    {magicComposerSentText(review)}
                   </p>
                 </div>
               ) : null}
@@ -662,7 +685,7 @@ export function magicComposerStatusBannerItem(
                   ) : null}
                   {display.reason ? (
                     <p>
-                      {resolve(msg("Reason"))}: {display.reason}
+                      {resolve(msg("Reason"))}: {magicComposerReason(display.reason, resolve)}
                     </p>
                   ) : null}
                 </div>
@@ -691,7 +714,7 @@ export function magicComposerStatusBannerItem(
                 ) : null}
                 {previewResult.reason ? (
                   <p>
-                    {resolve(msg("Reason"))}: {previewResult.reason}
+                    {resolve(msg("Reason"))}: {magicComposerReason(previewResult.reason, resolve)}
                   </p>
                 ) : null}
                 {previewResult.confidence !== undefined ? (

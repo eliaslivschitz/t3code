@@ -86,6 +86,18 @@ class T3CameraModule : Module() {
       engine().close()
     }
 
+    AsyncFunction("openLive").Coroutine { lensId: String, width: Int, height: Int, fps: Int ->
+      engine().openLive(lensId, width, height, fps)
+    }
+
+    AsyncFunction("liveFrames").Coroutine { views: List<Map<String, Any?>> ->
+      withContext(Dispatchers.Default) {
+        engine().liveFrames(
+          views.map { LiveView(it["effect"] == true, (it["width"] as Number).toInt()) },
+        )
+      }
+    }
+
     Function("isRecording") { CameraEngine.isRecording }
 
     Function("setControls") { update: Map<String, Any?> ->

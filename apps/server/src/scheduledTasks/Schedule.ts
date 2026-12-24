@@ -1,4 +1,8 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import {
+  DEFAULT_FIXED_TIME_GRACE_MINUTES,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  type ScheduledTaskSchedule,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -85,7 +89,10 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   );
 }
 
-const MISSED_FIXED_TIME_GRACE_MS = 10 * MINUTE_MS;
+const graceMs = ({
+  graceMinutes,
+}: Extract<ScheduledTaskSchedule, { readonly type: "fixed_time" }>) =>
+  (graceMinutes ?? DEFAULT_FIXED_TIME_GRACE_MINUTES) * MINUTE_MS;
 
 export function isMissedFixedTimeRun(
   schedule: ScheduledTaskSchedule,
@@ -93,7 +100,7 @@ export function isMissedFixedTimeRun(
   now: DateTime.DateTime,
 ): boolean {
   if (schedule.type !== "fixed_time") return false;
-  return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
+  return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > graceMs(schedule);
 }
 
 /**
@@ -108,7 +115,7 @@ export function currentFixedTimeSlot(
   // The search starts after `from`, so start just before the earliest slot still on time.
   const slot = nextScheduledRunAt(
     schedule,
-    DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
+    DateTime.subtract(now, { milliseconds: graceMs(schedule) + 1 }),
   );
   return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
 }

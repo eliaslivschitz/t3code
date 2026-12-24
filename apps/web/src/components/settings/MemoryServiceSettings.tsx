@@ -614,7 +614,7 @@ export function EnvironmentMemorySettings({
           serverScoped
           settingKeys={["enableContinuityMemory"]}
           title={gt`Automatic continuity memory`}
-          description={gt`Adds your saved preferences, decisions and notes to new turns in any thread, project or provider, and saves new ones from the messages you send.`}
+          description={gt`Keeps your preferences, decisions and notes, and brings them back in any thread, project or provider. The studio has the choices of what is saved and when it comes back.`}
           control={
             <Switch
               aria-label={gt`Automatic continuity memory`}

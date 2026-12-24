@@ -4,7 +4,9 @@ import type { Tab } from "../pipe-panel.ts";
 import type { PipeDesk, Run, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
 
-type Happened = StudioTopics["memory.state"]["data"]["events"][number];
+type Happened = StudioTopics["memory.state"]["data"]["events"][number] & {
+  readonly env: string;
+};
 
 export const SERVICES = [
   ["honcho", "הונצ'ו"],
@@ -16,8 +18,31 @@ export const isUsed = (values: Values, service: string) =>
   ["always", "on-demand"].includes(String(values[modePath(service)]));
 /** Whether this device may switch the services and see how they do. Unknown while it is away. */
 export function mayManage(see: See) {
-  const here = see.get("envs")?.find((e) => e.id === see.env);
+  const { here } = see;
   return here?.state === "on" ? here.can.providers : undefined;
+}
+/** What all computers told about their memory, put together. The newest event comes first. */
+export function memoryOf(see: See) {
+  const all = see.each("memory.state");
+  if (!all?.length) return undefined;
+  const sum = (count: (state: StudioTopics["memory.state"]["data"]) => number) =>
+    all.reduce((n, { data }) => n + count(data), 0);
+  return {
+    facts: sum((s) => s.facts),
+    copies: Object.fromEntries(
+      SERVICES.map(([id]) => [
+        id,
+        {
+          waiting: sum((s) => s.copies[id].waiting),
+          arrived: sum((s) => s.copies[id].arrived),
+          failed: sum((s) => s.copies[id].failed),
+        },
+      ]),
+    ) as StudioTopics["memory.state"]["data"]["copies"],
+    events: all
+      .flatMap(({ env, data }) => data.events.map((event) => ({ ...event, env })))
+      .toSorted((a, b) => b.at.localeCompare(a.at)),
+  };
 }
 
 export const some = (n: number, one: string, more: string) => (n === 1 ? one : count(n) + more);
@@ -81,7 +106,6 @@ function paint(desk: PipeDesk, e: Happened): Run {
     if (e.status === "partial_failure" && !e.failedBackends.length)
       says.set("search", ["לא חיכה עד שמה שנאמר קודם יישמר", "slow"]);
     says.set("join", [`${e.itemCount ? things(e.itemCount) : "לא נמצא כלום"} · ${time}`, ""]);
-    if (e.itemCount) path.add("into");
   }
   return {
     title: `${WHEN.format(new Date(e.at))}: ${verdict(e)}`,
@@ -111,7 +135,7 @@ export const HISTORY: Tab = {
     let asked = -Infinity;
     const refresh = () => {
         asked = performance.now();
-        return server.ask("memory.refresh", null);
+        return server.askEach("memory.refresh", null);
       },
       row = (e: Happened) =>
         h(
@@ -132,7 +156,12 @@ export const HISTORY: Tab = {
             h(
               "small",
               {},
-              [WHEN.format(new Date(e.at)), lasted(e.durationMs), modelOf(e, see)]
+              [
+                WHEN.format(new Date(e.at)),
+                lasted(e.durationMs),
+                modelOf(e, see),
+                see.nameOf(e.env),
+              ]
                 .filter(Boolean)
                 .join(" · "),
             ),
@@ -145,7 +174,7 @@ export const HISTORY: Tab = {
         h(
           "p",
           { class: "dim small" },
-          "מה קרה בזיכרון לאחרונה, מאז ש־T3 Code הופעל במחשב. לחיצה מראה את הדרך על הקנבס.",
+          "מה קרה בזיכרון לאחרונה, מאז ש־T3 Code הופעל. לחיצה מראה את הדרך על הקנבס.",
         ),
         list,
         h(
@@ -155,7 +184,7 @@ export const HISTORY: Tab = {
         ),
       ),
       update: () => {
-        const events = see.get("memory.state")?.events;
+        const events = memoryOf(see)?.events;
         fill(
           list,
           events?.length
@@ -167,7 +196,7 @@ export const HISTORY: Tab = {
                   ? "עוד לא קרה כאן כלום"
                   : mayManage(see) === false
                     ? "לחיבור הזה אין הרשאה לראות מה קרה"
-                    : (see.lost ?? "עוד לא הגיע מידע מהמחשב הזה"),
+                    : (see.lost ?? "עוד לא הגיע מידע"),
               ),
         );
       },

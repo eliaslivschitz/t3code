@@ -641,6 +641,13 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  StudioCanvasesError,
+  StudioCanvasesEvent,
+  StudioCanvasesPutInput,
+  StudioCanvasesPutResult,
+  StudioCanvasesSubscribeInput,
+} from "./studioCanvases.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -901,6 +908,8 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  studioCanvasesSubscribe: "studioCanvases.subscribe",
+  studioCanvasesPut: "studioCanvases.put",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -3420,6 +3429,19 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsStudioCanvasesSubscribeRpc = Rpc.make(WS_METHODS.studioCanvasesSubscribe, {
+  payload: StudioCanvasesSubscribeInput,
+  success: StudioCanvasesEvent,
+  error: Schema.Union([StudioCanvasesError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsStudioCanvasesPutRpc = Rpc.make(WS_METHODS.studioCanvasesPut, {
+  payload: StudioCanvasesPutInput,
+  success: StudioCanvasesPutResult,
+  error: Schema.Union([StudioCanvasesError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -3667,6 +3689,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsStudioCanvasesSubscribeRpc,
+  WsStudioCanvasesPutRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

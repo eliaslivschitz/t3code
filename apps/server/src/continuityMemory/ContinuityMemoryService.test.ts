@@ -1,5 +1,12 @@
 import { it } from "@effect/vitest";
-import { CommandId, MessageId, ProjectId, ServerSettings, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ContinuityMemorySettingsPatch,
+  MessageId,
+  ProjectId,
+  ServerSettings,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,10 +26,14 @@ import * as MemoryExtractor from "./MemoryExtractor.ts";
 
 const decodeServerSettings = Schema.decodeSync(ServerSettings);
 
-const makeSettingsLayer = (enableContinuityMemory: boolean) => {
+const makeSettingsLayer = (
+  enableContinuityMemory: boolean,
+  continuityMemory: typeof ContinuityMemorySettingsPatch.Type = {},
+) => {
   const server = { enabled: true, transport: { type: "stdio" as const, command: "node" } };
   const settings = decodeServerSettings({
     enableContinuityMemory,
+    continuityMemory,
     mcpServers: { honcho: server, lobu: server },
   });
   return Layer.succeed(ServerSettingsService.ServerSettingsService, {
@@ -36,6 +47,7 @@ const makeSettingsLayer = (enableContinuityMemory: boolean) => {
 
 const makeHarness = (options: {
   readonly enabled?: boolean;
+  readonly choices?: typeof ContinuityMemorySettingsPatch.Type;
   readonly adapters?: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter>;
   readonly extractor?: MemoryExtractor.MemoryExtractorShape;
   readonly extractionWaitTimeoutMs?: number;
@@ -45,7 +57,7 @@ const makeHarness = (options: {
 }) => {
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const deps = Layer.mergeAll(
-    makeSettingsLayer(options.enabled ?? true),
+    makeSettingsLayer(options.enabled ?? true, options.choices),
     Layer.succeed(
       MemoryBackendAdapter.MemoryBackendAdapters,
       MemoryBackendAdapter.makeAdaptersFromList(options.adapters ?? []),
@@ -87,6 +99,30 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
       expect(off.reason).toBe("flag_off");
       expect(off.entry).toBeUndefined();
     }).pipe(Effect.provide(makeHarness({ enabled: false }))),
+  );
+
+  it.effect("keeps agents from changing the memory when the owner chose so", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const fact = {
+        text: "תמיד בעברית",
+        kind: "preference",
+        originRef: "t3:message:one",
+        projectId: null,
+      } as const;
+      const saved = yield* mem.remember(fact);
+      const refused = yield* mem
+        .remember({ ...fact, text: "אחר", byAgent: true })
+        .pipe(Effect.flip);
+      expect(refused.code).toBe("disabled");
+      yield* mem.forget({ idOrSourceRef: saved.id, byAgent: true }).pipe(Effect.flip);
+      expect((yield* mem.listActive()).map((item) => item.id)).toEqual([saved.id]);
+
+      const turn = { threadId: ThreadId.make("thr_1"), text: "שלום", waitForExtraction: false };
+      expect((yield* mem.contextForTurn(turn)).status).toBe("disabled");
+      expect((yield* mem.contextForTurn({ ...turn, first: true })).injectedIds).toEqual([saved.id]);
+    }).pipe(Effect.provide(makeHarness({ choices: { agentsMayWrite: false, recall: "first" } }))),
   );
 
   it.effect("isolates guest-shared threads and guest-attributed messages from owner memory", () =>

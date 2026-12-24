@@ -26,6 +26,7 @@ import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import { MAGIC_COMPOSER_STEP_TYPES } from "../magicComposer/way.ts";
 import { findGortexExecutable } from "../mcp/gortex.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import { findMyChromeExecutable } from "../preview/SharedChrome.ts";
@@ -256,6 +257,8 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       stallWatchdog: true,
       magicComposerDraftSettings: true,
+      magicComposerQuestions: true,
+      magicComposerSteps: MAGIC_COMPOSER_STEP_TYPES,
       otlpEndpointCheck: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
@@ -306,6 +309,7 @@ export const make = Effect.gen(function* () {
       windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
+      studioCanvases: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,
@@ -347,6 +351,8 @@ export const make = Effect.gen(function* () {
       cloudMintKeyManifests: true,
       telemetryTiers: true,
       magicComposerSync: true,
+      userSettingsSync: true,
+      studioSettings: ["beads", "hooks", "instructions", "memory", "tasks", "watchdog"],
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

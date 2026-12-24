@@ -1,24 +1,33 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { type AuthSessionState, EnvironmentId, type ReadAloudSettings } from "@t3tools/contracts";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
-import type { AtomRegistry } from "effect/reactivity";
+import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { createCameraTakeEnvironmentAtoms } from "../state/cameraTakes.ts";
 import type { createEnvironmentCatalogAtoms } from "../state/connections.ts";
 import type { createMagicComposerEnvironmentAtoms } from "../state/magicComposer.ts";
 import type { createMagicComposerSync } from "../state/magicComposerSync.ts";
-import type { createEnvironmentPresentationAtoms } from "../state/presentation.ts";
+import type { EnvironmentThreadShell } from "../state/models.ts";
 import type { createEnvironmentProjectAtoms } from "../state/projectEntities.ts";
+import type { AtomCommand } from "../state/runtime.ts";
 import type { createServerEnvironmentAtoms } from "../state/server.ts";
 import type { createEnvironmentSessionAtoms } from "../state/session.ts";
-import type { createEnvironmentThreadShellAtoms } from "../state/threadShell.ts";
+import type { createThreadEnvironmentAtoms } from "../state/threadCommands.ts";
+import type { createStudioCanvasEnvironmentAtoms } from "../state/studioCanvases.ts";
+import type { createReadAloudController } from "../readAloud.ts";
 import type { AudioDestination } from "../voice-input/destination.ts";
-import type { StudioPhoneModel } from "./cameraProtocol.ts";
+import type {
+  StudioLiveCamera,
+  StudioLiveFrame,
+  StudioLiveView,
+  StudioPhoneModel,
+} from "./cameraProtocol.ts";
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { StudioVoiceDevice } from "./dictationProtocol.ts";
-import type { StudioErrorCode, StudioOps, ToStudio } from "./protocol.ts";
+import type { Json, StudioErrorCode, StudioOps, ToStudio } from "./protocol.ts";
 
 /**
  * What only the phone in hand can answer. `read` gives the paths listed in `cameraProtocol.ts`,
@@ -31,9 +40,22 @@ export interface StudioPhone {
   readonly models: () => Promise<readonly StudioPhoneModel[]>;
   /** Hears every change of anything above, also one made on another screen. */
   readonly onChanged: (listener: () => void) => () => void;
+  /** Left out where the app cannot give pictures of the camera to the studio. */
+  readonly camera?:
+    | {
+        /** Runs the camera until the answer to this call is called. */
+        readonly follow: (
+          pipeline: Json | null,
+          show: (live: StudioLiveCamera) => void,
+        ) => () => void;
+        readonly frames: (
+          views: readonly StudioLiveView[],
+        ) => Promise<readonly (StudioLiveFrame | null)[]>;
+      }
+    | undefined;
 }
 
-/** The dictation choices of this device, which the studio shows and never changes. */
+/** The dictation choices of this device. */
 export interface StudioVoice {
   readonly read: () => Promise<
     Pick<StudioVoiceDevice, "live" | "corrects" | "correction" | "cleanup" | "attach"> & {
@@ -46,6 +68,11 @@ export interface StudioVoice {
       readonly terms?: readonly string[];
     }
   >;
+  /** What the switches of the voice page do. Left out where nobody is there to agree to it. */
+  readonly save?: (choice: {
+    readonly correction?: boolean;
+    readonly cleanup?: boolean;
+  }) => Promise<void>;
   readonly onChanged: (listener: () => void) => () => void;
   /** Sends a speech request the way the app's own dictation does. */
   readonly run: <A, E>(
@@ -54,33 +81,132 @@ export interface StudioVoice {
   ) => Promise<A>;
 }
 
-/** The app around the studio page: where its data lives and what only the app can do. */
+/** How this device reads replies aloud, which every device chooses for itself. */
+export interface StudioReadAloud {
+  readonly read: () => Promise<ReadAloudSettings>;
+  readonly save: (settings: ReadAloudSettings) => Promise<void>;
+  readonly onChanged: (listener: () => void) => () => void;
+  /** The voices of the device itself. */
+  readonly voices: () => Promise<readonly (readonly [id: string, name: string])[]>;
+  /** Whether it can go on while another app is on screen. */
+  readonly background: boolean;
+  readonly controller: Pick<
+    ReturnType<typeof createReadAloudController>,
+    "getSnapshot" | "start" | "stop" | "subscribe"
+  >;
+}
+
+/** A command or a query as far as the studio knows it: each app may fail in its own ways. */
+type Used<T> =
+  T extends AtomCommand<infer Target, infer A, unknown>
+    ? AtomCommand<Target, A, unknown>
+    : T extends (target: infer Target) => Atom.Atom<AsyncResult.AsyncResult<infer A, unknown>>
+      ? (target: Target) => Atom.Atom<AsyncResult.AsyncResult<A, unknown>>
+      : T;
+type Uses<T, K extends keyof T> = { readonly [P in K]: Used<T[P]> };
+
+/** What the studio reads of one computer. */
+interface StudioComputer {
+  readonly entry: { readonly target: { readonly label: string } };
+  readonly connection: Pick<EnvironmentPresentation["connection"], "phase">;
+  readonly serverConfig:
+    | (Pick<
+        NonNullable<EnvironmentPresentation["serverConfig"]>,
+        "environment" | "managedPolicy" | "settings"
+      > &
+        Partial<Pick<NonNullable<EnvironmentPresentation["serverConfig"]>, "keybindings">>)
+    | null;
+}
+
+/**
+ * The app around the studio page: where its data lives and what only the app can do. The server
+ * makes one too, for its agents, so nothing stands here that the studio does not use.
+ */
 export interface StudioHost {
   readonly registry: AtomRegistry.AtomRegistry;
-  readonly catalog: Pick<
+  readonly catalog: Uses<
     ReturnType<typeof createEnvironmentCatalogAtoms<never, unknown>>,
     "retryNow"
   >;
-  readonly presentations: Pick<
-    ReturnType<typeof createEnvironmentPresentationAtoms<unknown>>,
-    "presentationsAtom"
-  >;
+  readonly presentations: {
+    readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, StudioComputer>>;
+  };
   readonly session: Pick<
     ReturnType<typeof createEnvironmentSessionAtoms<never, unknown>>,
-    "sessionStateAtom" | "preparedConnectionValueAtom"
+    "preparedConnectionValueAtom"
+  > & {
+    readonly sessionStateAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<
+      AsyncResult.AsyncResult<Pick<AuthSessionState, "authenticated" | "permissions">, unknown>
+    >;
+  };
+  readonly server: Uses<
+    ReturnType<typeof createServerEnvironmentAtoms<never, unknown>>,
+    | "deleteScheduledTask"
+    | "lifecycleHookRuns"
+    | "lifecycleHooksCancelRun"
+    | "mcpOAuthStatus"
+    | "memoryDiagnostics"
+    | "providersValueAtom"
+    | "runScheduledTaskNow"
+    | "scheduledTaskWebhookDeliveries"
+    | "scheduledTasksLive"
+    | "setScheduledTaskEnabled"
+    | "settingsValueAtom"
+    | "skillList"
+    | "stallWatchdogStatus"
+    | "updateSettings"
+    | "upsertScheduledTask"
+    | "workflowsLive"
+  > &
+    // The server's own host, for its agents, can do without these.
+    Partial<
+      Uses<
+        ReturnType<typeof createServerEnvironmentAtoms<never, unknown>>,
+        | "agentMcpServers"
+        | "beadsProjectStatus"
+        | "beadsStatus"
+        | "removeKeybinding"
+        | "upsertKeybinding"
+      >
+    >;
+  readonly magicComposer: Uses<
+    ReturnType<typeof createMagicComposerEnvironmentAtoms<never, unknown>>,
+    "assess" | "backtest" | "history" | "runs"
   >;
-  readonly server: ReturnType<typeof createServerEnvironmentAtoms<never, unknown>>;
-  readonly magicComposer: ReturnType<typeof createMagicComposerEnvironmentAtoms<never, unknown>>;
   readonly magicComposerSync: Pick<
     ReturnType<typeof createMagicComposerSync>,
     "machinesAtom" | "saveTargets"
   >;
-  readonly cameraTakes: Pick<
+  readonly cameraTakes: Uses<
     ReturnType<typeof createCameraTakeEnvironmentAtoms<never, unknown>>,
     "takes"
   >;
+  /** The canvases that a computer keeps for all devices of their owner. */
+  readonly canvases?: Uses<
+    ReturnType<typeof createStudioCanvasEnvironmentAtoms<never, unknown>>,
+    "canvases" | "put"
+  >;
   readonly projects: Pick<ReturnType<typeof createEnvironmentProjectAtoms>, "projectsAtom">;
-  readonly threads: Pick<ReturnType<typeof createEnvironmentThreadShellAtoms>, "threadShellsAtom">;
+  readonly threads: {
+    readonly threadShellsAtom: Atom.Atom<
+      ReadonlyArray<
+        Pick<
+          EnvironmentThreadShell,
+          "archivedAt" | "environmentId" | "id" | "projectId" | "title" | "updatedAt"
+        >
+      >
+    >;
+    /** Starts a chat. Left out for an agent, which has a tool of its own for that. */
+    readonly start?: {
+      readonly source: "web" | "mobile";
+      readonly newId: () => string;
+      readonly turn: Used<
+        ReturnType<typeof createThreadEnvironmentAtoms<never, unknown>>["startTurn"]
+      >;
+    };
+  };
   /** The computer to show when the page has no choice of its own yet. */
   readonly preferredEnvironment: () => EnvironmentId | null;
   readonly open: (
@@ -89,6 +215,7 @@ export interface StudioHost {
   ) => void;
   readonly phone?: StudioPhone;
   readonly voice?: StudioVoice;
+  readonly readAloud?: StudioReadAloud;
   /** With `window`, `open` takes the person to it. */
   readonly sound: Extract<ToStudio, { readonly t: "ready" }>["sound"];
   /** Given where the page fills the screen, so it has to show the way out itself. */

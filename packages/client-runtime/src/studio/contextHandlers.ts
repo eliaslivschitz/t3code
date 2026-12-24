@@ -12,7 +12,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
@@ -36,6 +36,8 @@ const isUses = Schema.is(Schema.Array(Use));
 const isNames = Schema.is(Schema.Array(Schema.String));
 
 const GENERAL = ["servers", "skills.on", "skills.off", "agents.off", "gortex"] as const;
+/** The agents that start without the servers of `agents.off`. */
+const OBEYS_OFF = ["claudeAgent", "codex"];
 const OF_PROJECT = ["servers", "skills.on", "skills.off"] as const;
 type Target =
   | { readonly project: null; readonly part: (typeof GENERAL)[number] }
@@ -323,6 +325,29 @@ export const toolTopics: TopicHandlers<StudioToolTopics> = {
       follow(host, host.server.mcpOAuthStatus({ environmentId, input: {} }), emit, (result) =>
         valueOf(result)?.servers.flatMap(({ name, needsReauth }) => (needsReauth ? [name] : [])),
       ),
+  },
+  "tools.agents": {
+    input: Schema.Null,
+    offered: ({ server }) => server.agentMcpServers !== undefined,
+    watch: (call, _input, emit) => {
+      const { host, environmentId } = call,
+        savedNow = savedAtom(call),
+        list = host.server.agentMcpServers!({ environmentId, input: {} });
+      return follow(
+        host,
+        Atom.make((get) => ({ saved: get(savedNow), found: valueOf(get(list)) })),
+        emit,
+        // A server that T3 Code gives too is loaded either way, so it is not one to keep out.
+        ({ saved, found }) =>
+          saved &&
+          found?.servers.flatMap(({ name, sources }) =>
+            !isT3McpServer(saved.settings, name) &&
+            sources.some((s) => !s.disabled && OBEYS_OFF.some((driver) => driver === s.driver))
+              ? [name]
+              : [],
+          ),
+      );
+    },
   },
   "tools.skills": {
     input: Schema.Null,

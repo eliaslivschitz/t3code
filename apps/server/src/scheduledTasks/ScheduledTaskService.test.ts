@@ -1103,6 +1103,97 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "a task closes the thread of a good run, and turns off after a bad one, once chosen",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:test");
+      const layer = makeScheduledTaskServiceLayer({ sql });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const finish = Effect.fn(function* (
+          name: string,
+          status: "completed" | "failed" | "interrupted",
+          personWrote = false,
+        ) {
+          const threadId = ThreadId.make(`thread:${name}`);
+          yield* seedThread(threadId, projectId);
+          const { task } = yield* service.upsert({
+            id: ScheduledTaskId.make(`task:${name}`),
+            title: name,
+            prompt: "Look at the inbox",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 24 * 60 * 60 * 1_000 },
+            projectId,
+            threadId,
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            afterRun: { succeeded: "settle", snoozeHours: 12, failed: "pause" },
+          });
+          yield* service.runNow({ id: task.id });
+          const { runs, messages } = yield* threadManagement.getThreadRecords(threadId, [
+            "runs",
+            "messages",
+          ]);
+          const run = runs[0]!;
+          const at = yield* DateTime.now;
+          const event = { threadId, occurredAt: at };
+          yield* eventSink.write({
+            events: [
+              ...(personWrote
+                ? [
+                    {
+                      ...event,
+                      id: EventId.make(`seed:${name}:person`),
+                      type: "message.updated" as const,
+                      payload: { ...messages[0]!, id: MessageId.make(`message:${name}:person`) },
+                    },
+                  ]
+                : []),
+              {
+                ...event,
+                id: EventId.make(`seed:${name}:ended`),
+                type: "run.updated" as const,
+                payload: { ...run, status, completedAt: at },
+              },
+            ],
+          });
+          return Option.getOrThrow(
+            yield* service.subscribeList().pipe(
+              Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+              Stream.filter((current) => current?.lastRunInProgress !== true),
+              Stream.runHead,
+            ),
+          );
+        });
+        const settled = (name: string) =>
+          threadManagement.streamStoredEventsFrom({
+            threadId: ThreadId.make(`thread:${name}`),
+            afterSequence: 0,
+            eventType: "thread.settled",
+          });
+
+        assert.isTrue((yield* finish("person", "completed", true))?.enabled);
+        assert.isTrue((yield* finish("alone", "completed"))?.enabled);
+        // Both are left the same way and "person" ended first, so it would be closed by now.
+        yield* settled("alone").pipe(Stream.runHead);
+        const person = yield* threadManagement.getThreadShell(ThreadId.make("thread:person"));
+        assert.isNull(person?.settledAt ?? null);
+
+        const failed = yield* finish("failed", "failed");
+        assert.isFalse(failed?.enabled);
+        assert.isNull(failed?.nextRunAt);
+        assert.isTrue((yield* finish("stopped", "interrupted"))?.enabled);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

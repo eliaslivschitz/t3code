@@ -77,10 +77,17 @@ export const otherSays = (values: Values, see: See) => {
 };
 
 const NOT_HERE = "לא קיים באפליקציה הזו";
+/** What this device chose, which its own switches on the canvas can change. */
+export const CORRECTION = "voice.correction",
+  CLEANUP = "voice.cleanup";
+
 /** The way that the sound of the device in hand takes, next to the computer on the canvas. */
 export function wayOf(values: Values, see: See) {
   const device = see.get("voice.device"),
-    name = see.get("envs")?.find((e) => e.id === device?.computer)?.label ?? "מחשב אחר",
+    // What the canvas says goes before what is saved. An agent has neither.
+    correction = values[CORRECTION] ?? device?.correction,
+    cleanup = values[CLEANUP] ?? device?.cleanup,
+    name = see.computer(device?.computer)?.label ?? "מחשב אחר",
     away = device?.route === "computer" && device.computer !== see.env ? device : undefined,
     /** Why the speech recognition of this computer does nothing for this device. */
     elsewhere = away
@@ -90,6 +97,8 @@ export function wayOf(values: Values, see: See) {
         : device?.route === "device"
           ? "המכשיר הזה מתמלל לבד"
           : undefined,
+    /** The same about the steps around it, which a service in the cloud does not replace. */
+    stepsElsewhere = device?.route === "cloud" ? undefined : elsewhere,
     /** Whether words come while they are spoken. Only those are checked and corrected. */
     live = away
       ? away.computerLive && away.live
@@ -102,43 +111,40 @@ export function wayOf(values: Values, see: See) {
     name,
     away,
     elsewhere,
+    stepsElsewhere,
     live,
     /** Why this computer does not correct what is dictated on this device. */
     unfixed:
-      device?.correction === null
+      correction === null
         ? NOT_HERE
-        : device?.correction === false
+        : correction === false
           ? "כבוי במכשיר הזה"
           : device?.corrects === "sound" && away
             ? `קורה ב־${name}`
             : live
               ? undefined
               : "רק כשהמילים נכנסות תוך כדי דיבור",
-    uncleaned:
-      device?.cleanup === null
-        ? NOT_HERE
-        : live
-          ? "רק כשהטקסט נכנס בבת אחת"
-          : device?.cleanup === false
-            ? "כבוי במכשיר הזה"
-            : undefined,
+    /** Whether a model arranges the text before it enters. */
+    cleaned: !live && cleanup === true,
   };
 }
 
-export function routeSays(values: Values, see: See, known: boolean) {
+/** Who hears the sound of this device. */
+export function routeSays(values: Values, see: See) {
   const { device, name, away } = wayOf(values, see);
-  if (!device) return known ? "בודק" : "נבחר בהגדרות של כל מכשיר";
-  switch (device.route) {
+  switch (device?.route) {
     case "computer":
-      return away ? `אל ${name}, לא למחשב הזה` : "אל המחשב הזה";
+      return away ? `הקול הולך אל ${name}` : "הקול הולך למחשב שלך";
     case "cloud":
-      return `אל ${[device.service, device.model].filter(Boolean).join(", ")}, דרך ${name}`;
+      return `הקול הולך אל ${[device.service, device.model].filter(Boolean).join(", ")}`;
     case "device":
-      return "נשאר במכשיר הזה";
+      return "הקול נשאר במכשיר הזה";
     case "off":
       return "ההכתבה כבויה במכשיר הזה";
     case "unset":
-      return "ייבחר בלחיצה הראשונה על המיקרופון";
+      return "בלחיצה הראשונה בוחרים מי שומע";
+    case undefined:
+      return "בתיבת ההודעה";
   }
 }
 
@@ -190,10 +196,11 @@ function engineTrouble(values: Values, see: See) {
     ? "המודל עוד לא מותקן. מורידים אותו בעמוד ההגדרות"
     : undefined;
 }
-export function warningsOf(values: Values, see: See): readonly Note[] {
+/** What is wrong around the steps: with the recognition, when it is on the way, and the correction. */
+export function warningsOf(values: Values, see: See, recognizes: boolean): readonly Note[] {
   const out: Note[] = [],
-    { elsewhere, unfixed, uncleaned } = wayOf(values, see),
-    trouble = elsewhere === undefined ? engineTrouble(values, see) : undefined;
+    { elsewhere, unfixed, cleaned } = wayOf(values, see),
+    trouble = recognizes && elsewhere === undefined ? engineTrouble(values, see) : undefined;
   if (trouble) out.push({ node: "engine", text: trouble });
   if (unfixed === undefined && values[THRESHOLD] !== 0 && see.get("magic.engine")?.ready === false)
     out.push({
@@ -207,12 +214,11 @@ export function warningsOf(values: Values, see: See): readonly Note[] {
     provider &&
     !(provider.ready && provider.models.find((m) => m.slug === chosen?.model)?.answers !== false)
   )
-    for (const [node, still] of [
-      ["clean", uncleaned],
-      ["correct", unfixed],
+    for (const [node, works] of [
+      ["draft", cleaned],
+      ["correct", unfixed === undefined],
     ] as const)
-      if (still === undefined)
-        out.push({ node, text: "המודל שנבחר לא זמין עכשיו, אז מודל אחר עושה את זה" });
+      if (works) out.push({ node, text: "המודל שנבחר לא זמין עכשיו, אז מודל אחר עושה את זה" });
   return out;
 }
 

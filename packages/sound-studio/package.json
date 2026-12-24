@@ -2,6 +2,16 @@
   "name": "@t3tools/sound-studio",
   "private": true,
   "type": "module",
+  "exports": {
+    "./agent": {
+      "types": "./agent.d.ts",
+      "default": "./src/agent.ts"
+    },
+    "./chain": {
+      "types": "./chain.d.ts",
+      "default": "./src/chain.ts"
+    }
+  },
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "effect-tsgo tsrs --noEmit"

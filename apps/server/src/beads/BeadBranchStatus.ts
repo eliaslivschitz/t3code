@@ -26,6 +26,20 @@ export class BeadBranchStatus extends Context.Service<
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<BeadsBranchLink>, BeadsError>;
     /**
+     * The beads whose every branch is done and whose merge nobody handled yet, with the merged
+     * branches linked since then. A branch counts only with work of its own: a merge of it, or a
+     * commit made on it. One that was only moved onto a newer default branch reads `merged` above
+     * as well.
+     */
+    readonly landed: (
+      projectId: ProjectId,
+      since: string,
+    ) => Effect.Effect<ReadonlyArray<LandedBead>, BeadsError>;
+    readonly markMergeHandled: (
+      projectId: ProjectId,
+      bead: LandedBead,
+    ) => Effect.Effect<void, BeadsError>;
+    /**
      * Links a claimed bead to the branch it was claimed from; `cwd` is where that branch lives.
      * Links nothing for the default branch or a temporary worktree branch, and fails when the
      * branch has no history in common with the default branch.
@@ -41,6 +55,13 @@ export class BeadBranchStatus extends Context.Service<
     readonly branchAction: (input: BeadsBranchActionInput) => Effect.Effect<void, BeadsError>;
   }
 >()("t3/beads/BeadBranchStatus") {}
+
+export interface LandedBead {
+  readonly beadId: string;
+  readonly branches: ReadonlyArray<string>;
+  /** The threads that claimed it from those branches. */
+  readonly threadIds: ReadonlyArray<ThreadId>;
+}
 
 interface Tip {
   readonly ref: string;
@@ -58,6 +79,8 @@ const branchState = (
     readonly inDefault: (tip: Tip) => boolean;
     /** Pull requests from this branch merged into the default branch since the link. */
     readonly mergedPullRequests: number;
+    /** The default branch here remembers merging it by name since the link. */
+    readonly mergedHere: boolean;
     /** Whether the tip is the head of one of those pull requests, or behind it. */
     readonly inMergedHead: (tip: Tip) => boolean;
   },
@@ -65,7 +88,7 @@ const branchState = (
   if (link.abandonedAt !== null) return "abandoned";
   if (!facts.defaultBranchKnown || !facts.remotesKnown) return "open";
   const pullRequestMerged = facts.mergedPullRequests > 0;
-  if (facts.tips.length === 0) return pullRequestMerged ? "merged" : "gone";
+  if (facts.tips.length === 0) return pullRequestMerged || facts.mergedHere ? "merged" : "gone";
   // Every tip must be merged, since each copy of the branch can hold commits the others lack, and
   // there must be work: a merged pull request, or a tip past the fork point. A pull request vouches
   // only for the commits it merged. Known limit: a branch with no work of its own, reset or
@@ -178,17 +201,34 @@ const make = Effect.gen(function* () {
       forEachRef([`--merged=${commit}`, "--format=%(refname)"], refs, true).pipe(
         Effect.map((lines): ReadonlySet<string> => new Set(lines)),
       );
+    /** A branch that was merged and then deleted here lives on only in the default branch's reflog. */
+    const mergesHere = git
+      .execute({
+        operation: "BeadBranchStatus.listMerges",
+        cwd,
+        args: ["reflog", "show", "--date=unix", "--format=%gd %gs", `refs/heads/${defaultBranch}`],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map(({ exitCode, stdout }) =>
+          (exitCode === 0 ? outputLines(stdout) : []).flatMap((line) => {
+            const [, seconds, ref] = /@\{(\d+)\} merge (\S+): /.exec(line) ?? [];
+            return ref === undefined ? [] : [{ ref, at: Number(seconds) * 1000 }];
+          }),
+        ),
+      );
     return {
       tips,
-      remotesKnown: remotes !== null,
+      remotes,
       defaultBranch,
       defaultRefs,
       tipsOf,
       reachedFrom,
+      mergesHere,
     };
   });
 
-  const forProject = Effect.fn("BeadBranchStatus.forProject")(function* (projectId: ProjectId) {
+  const readLinks = Effect.fn("BeadBranchStatus.readLinks")(function* (projectId: ProjectId) {
     const links = yield* repository
       .list(projectId)
       .pipe(Effect.mapError(toBeadsError("Could not read the beads' branches")));
@@ -217,6 +257,19 @@ const make = Effect.gen(function* () {
             Date.parse(pullRequest.mergedAt) >= Date.parse(link.linkedAt),
         )
         .map(({ headSha }) => (headSha !== null && isCommitSha(headSha) ? headSha : null));
+    const merges =
+      refs.defaultBranch === null || ![...tipsByBranch.values()].some((tips) => tips.length === 0)
+        ? []
+        : yield* refs.mergesHere.pipe(
+            Effect.mapError(toBeadsError("Could not read the project's branches")),
+          );
+    const isMergedHere = (link: BeadBranches.BeadBranchRow) =>
+      merges.some(
+        ({ ref, at }) =>
+          [link.branch, ...(refs.remotes ?? []).map((name) => `${name}/${link.branch}`)].includes(
+            ref,
+          ) && at >= Date.parse(link.linkedAt),
+      );
     const isHead = (tip: Tip, heads: ReadonlyArray<string | null>) =>
       heads.some((head) => head !== null && tip.sha.startsWith(head.toLowerCase()));
     const { inDefault, behindHead } = yield* Effect.gen(function* () {
@@ -242,22 +295,93 @@ const make = Effect.gen(function* () {
       }
       return { inDefault, behindHead };
     }).pipe(Effect.mapError(toBeadsError("Could not read the project's branches")));
-    return links.map((link): BeadsBranchLink => ({
-      issueId: link.beadId,
-      branch: link.branch,
+    return links.map((link) => ({
+      link,
+      root,
+      mergeSeen: headsOf(link).length > 0 || isMergedHere(link),
       state: branchState(link, {
         defaultBranchKnown: refs.defaultBranch !== null,
         tips: tipsByBranch.get(link.branch) ?? [],
         inDefault: (tip) => inDefault.has(tip.ref),
         mergedPullRequests: headsOf(link).length,
+        mergedHere: isMergedHere(link),
         inMergedHead: (tip) =>
           isHead(tip, headsOf(link)) || (behindHead.get(link)?.has(tip.ref) ?? false),
-        remotesKnown: refs.remotesKnown,
+        remotesKnown: refs.remotes !== null,
       }),
-      abandonReason: link.abandonReason,
-      linkedAt: link.linkedAt,
-      linkedByThreadId: link.linkedByThreadId,
     }));
+  });
+
+  const forProject: BeadBranchStatus["Service"]["forProject"] = (projectId) =>
+    readLinks(projectId).pipe(
+      Effect.map((links) =>
+        links.map(({ link, state }): BeadsBranchLink => ({
+          issueId: link.beadId,
+          branch: link.branch,
+          state,
+          abandonReason: link.abandonReason,
+          linkedAt: link.linkedAt,
+          linkedByThreadId: link.linkedByThreadId,
+        })),
+      ),
+    );
+
+  /** The reflog's newest commit made on the branch lies past the point where the bead was linked. */
+  const hasOwnCommit = Effect.fn("BeadBranchStatus.hasOwnCommit")(function* (
+    cwd: string,
+    link: BeadBranches.BeadBranchRow,
+  ) {
+    const run = (args: ReadonlyArray<string>) =>
+      git.execute({ operation: "BeadBranchStatus.ownCommit", cwd, args, allowNonZeroExit: true });
+    const moves = yield* run(["reflog", "show", "--format=%H %gs", `refs/heads/${link.branch}`]);
+    const made =
+      moves.exitCode === 0
+        ? outputLines(moves.stdout).find((line) => /^\S+ (?:commit|cherry-pick)\b/.test(line))
+        : undefined;
+    if (made === undefined) return false;
+    const [sha = ""] = made.split(" ");
+    return (yield* run(["merge-base", "--is-ancestor", sha, link.forkPoint])).exitCode === 1;
+  });
+
+  const landed = Effect.fn("BeadBranchStatus.landed")(function* (
+    projectId: ProjectId,
+    since: string,
+  ) {
+    const byBead = Map.groupBy(yield* readLinks(projectId), ({ link }) => link.beadId);
+    const found: Array<LandedBead> = [];
+    for (const [beadId, links] of byBead) {
+      if (links.some(({ state }) => state === "open")) continue;
+      const merged: Array<BeadBranches.BeadBranchRow> = [];
+      for (const { link, state, root, mergeSeen } of links) {
+        if (state !== "merged" || link.mergeHandledAt !== null || link.linkedAt < since) continue;
+        const worked =
+          mergeSeen ||
+          (yield* hasOwnCommit(root, link).pipe(
+            Effect.mapError(toBeadsError("Could not read the project's branches")),
+          ));
+        if (worked) merged.push(link);
+      }
+      if (merged.length === 0) continue;
+      found.push({
+        beadId,
+        branches: merged.map((link) => link.branch),
+        threadIds: merged.flatMap(({ linkedByThreadId }) =>
+          linkedByThreadId === null ? [] : [linkedByThreadId],
+        ),
+      });
+    }
+    return found;
+  });
+
+  const markMergeHandled: BeadBranchStatus["Service"]["markMergeHandled"] = Effect.fn(
+    "BeadBranchStatus.markMergeHandled",
+  )(function* (projectId, { beadId, branches }) {
+    const at = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.forEach(
+      branches,
+      (branch) => repository.markMergeHandled({ projectId, beadId, branch, at }),
+      { discard: true },
+    ).pipe(Effect.mapError(toBeadsError("Could not record the merge")));
   });
 
   const link: BeadBranchStatus["Service"]["link"] = Effect.fn("BeadBranchStatus.link")(
@@ -325,7 +449,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  return BeadBranchStatus.of({ forProject, link, branchAction });
+  return BeadBranchStatus.of({ forProject, landed, markMergeHandled, link, branchAction });
 });
 
 export const layer = Layer.effect(BeadBranchStatus, make);

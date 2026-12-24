@@ -6,6 +6,7 @@ import {
   type LifecycleHookRun,
   type LifecycleHookRunOutcome,
 } from "@t3tools/contracts";
+import { magicComposerProjectKey, namesMagicComposerProject } from "@t3tools/shared/magicComposer";
 
 /** Recent hook runs are polled and listed, so every client asks for the same small page. */
 export const HOOK_RUNS_PAGE_SIZE = 20;
@@ -130,4 +131,17 @@ export function countHookRulesOn(rules: ReadonlyArray<LifecycleHookRule>): numbe
 
 export function countActiveHookRuns(runs: ReadonlyArray<Pick<LifecycleHookRun, "status">>): number {
   return runs.filter((run) => hookRunIsActive(run.status)).length;
+}
+
+/**
+ * The project of one environment that the rule is for. A rule from another of the user's computers
+ * names it by its repository.
+ */
+export function hookRuleProject<Project extends Parameters<typeof magicComposerProjectKey>[0]>(
+  { scope }: Pick<LifecycleHookRule, "scope">,
+  projects: ReadonlyArray<Project>,
+): Project | undefined {
+  return scope.type === "project"
+    ? projects.find((project) => namesMagicComposerProject([scope.projectId], project))
+    : undefined;
 }

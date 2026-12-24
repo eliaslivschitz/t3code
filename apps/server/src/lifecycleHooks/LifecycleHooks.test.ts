@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  type LifecycleHookFlow,
+  lifecycleHookFlowsPatch,
   type LifecycleHookRule,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -16,21 +18,25 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -39,6 +45,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LifecycleHooks from "./LifecycleHooks.ts";
 
@@ -101,14 +108,37 @@ const exitWith = (code: number): ProcessRunner.ProcessRunOutput => ({
 
 const layerDatabase = SqlitePersistence.layerMemory;
 
+const layerRepositories = ProjectEnrichmentService.layer.pipe(
+  Layer.provide(
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: (rootPath) =>
+        Effect.succeed({
+          canonicalKey: "github.com/me/app",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/me/app.git",
+          },
+          rootPath,
+        }),
+    }),
+  ),
+  Layer.provide(
+    Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+      resolvePath: () => Effect.succeed(null),
+      invalidate: () => Effect.void,
+    }),
+  ),
+);
+
 function makeLayers(options: {
-  readonly rules: ReadonlyArray<LifecycleHookRule>;
+  readonly rules: ReadonlyArray<LifecycleHookFlow>;
   readonly scriptCode?: number;
-  /** Settings the hooks service reads from its second read on, such as a rule switched off. */
-  readonly rulesAfterFirstRead?: ReadonlyArray<LifecycleHookRule>;
+  /** How sure the judge is of a yes. */
+  readonly judgeYes?: number;
 }) {
   const settingsPatch = {
-    lifecycleHooks: { rules: [...options.rules], maxActiveRunsPerThread: 3 },
+    lifecycleHooks: { ...lifecycleHookFlowsPatch(options.rules), maxActiveRunsPerThread: 3 },
   };
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "lifecycle-hooks" },
@@ -116,33 +146,6 @@ function makeLayers(options: {
     { databaseLayer: layerDatabase, runEffectWorker: false, settings: settingsPatch },
   );
   const layerBaseSettings = ServerSettings.layerTest(settingsPatch);
-  const layerHookSettings =
-    options.rulesAfterFirstRead === undefined
-      ? layerBaseSettings
-      : Layer.effect(
-          ServerSettings.ServerSettingsService,
-          Effect.gen(function* () {
-            const base = yield* ServerSettings.ServerSettingsService;
-            const reads = yield* Ref.make(0);
-            return {
-              ...base,
-              getSettings: Effect.zipWith(
-                Ref.updateAndGet(reads, (count) => count + 1),
-                base.getSettings,
-                (count, settings) =>
-                  count === 1
-                    ? settings
-                    : {
-                        ...settings,
-                        lifecycleHooks: {
-                          ...settings.lifecycleHooks,
-                          rules: options.rulesAfterFirstRead ?? [],
-                        },
-                      },
-              ),
-            };
-          }),
-        ).pipe(Layer.provide(layerBaseSettings));
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerThreads = ThreadManagement.layer.pipe(
     Layer.provide(layerRuntime),
@@ -209,9 +212,21 @@ function makeLayers(options: {
     layerProjects,
     layerRuntime,
     IdAllocator.layer,
-    layerHookSettings,
+    layerBaseSettings,
     layerProcess,
     ProviderRegistryMock.layer(),
+    layerRepositories,
+    Layer.succeed(DecisionEngine.DecisionEngine, {
+      decide: () =>
+        Effect.succeed({
+          engine: "jev" as const,
+          model: "judge",
+          answers: {
+            answer: { type: "noul" as const, noul: options.judgeYes ?? 0, confidence: 1 },
+          },
+          ms: 1,
+        }),
+    }),
     layerDatabase,
   ).pipe(Layer.provideMerge(NodeCrypto.layer));
   return {
@@ -317,6 +332,7 @@ const startThread = Effect.fn("LifecycleHooksTest.startThread")(function* (
 /** Resolves on the first hook notice that matches; the notice is the milestone to wait for. */
 const awaitNotice = Effect.fn("LifecycleHooksTest.awaitNotice")(function* (
   matches: (notice: {
+    readonly ruleId: string;
     readonly status: string;
     readonly reason?: string | undefined;
     readonly reviewerThreadIds?: ReadonlyArray<ThreadId> | undefined;
@@ -341,7 +357,15 @@ const awaitNotice = Effect.fn("LifecycleHooksTest.awaitNotice")(function* (
 });
 
 it.effect("runs a rule's script once when the same settled run is dispatched twice", () => {
-  const { layer, scriptCalls } = makeLayers({ rules: [scriptRule] });
+  // From another of the user's computers a rule names its project by the repository.
+  const forRepository = (id: string, name: string): LifecycleHookRule => ({
+    ...scriptRule,
+    id,
+    scope: { type: "project", projectId: ProjectId.make(`repository:github.com/me/${name}`) },
+  });
+  const { layer, scriptCalls } = makeLayers({
+    rules: [forRepository(scriptRule.id, "app"), forRepository("rule-elsewhere", "other")],
+  });
   return Effect.gen(function* () {
     const hooks = yield* LifecycleHooks.LifecycleHooks;
     const threadId = ThreadId.make("thread:hooks-duplicate");
@@ -380,21 +404,135 @@ it.effect("records a failing script with its exit code", () => {
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("skips a rule that was disabled after dispatch read it", () => {
+const failingChain: LifecycleHookFlow = {
+  ...scriptRule,
+  judge: { question: "Did it touch the payments code?", confidence: 0.7 },
+  next: [
+    { after: "completed", action: "script", script: { scriptId: "missing" } },
+    { after: "any", action: "off" },
+  ],
+  delivery: "wake",
+  wakeMessage: "Fix what the check found.",
+  wakeOn: "completed",
+};
+
+it.effect("runs the steps of a rule one after another and wakes with the last result", () => {
   const { layer, scriptCalls } = makeLayers({
-    rules: [scriptRule],
-    rulesAfterFirstRead: [{ ...scriptRule, enabled: false }],
+    rules: [
+      {
+        ...failingChain,
+        next: [{ after: "completed", action: "script", script: { scriptId: "lint" } }],
+      },
+    ],
+    judgeYes: 0.9,
   });
   return Effect.gen(function* () {
     const hooks = yield* LifecycleHooks.LifecycleHooks;
-    const threadId = ThreadId.make("thread:hooks-disabled");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:hooks-steps");
     const { run, settle } = yield* startThread(threadId, "completed");
     yield* settle;
     yield* hooks.dispatch(threadId, run.id);
-    const { notice } = yield* awaitNotice((candidate) => candidate.status === "skipped");
-    assert.include(notice.reason ?? "", "disabled");
-    assert.strictEqual(scriptCalls.length, 0);
+    yield* orchestrator.streamDomainEventsFrom(0).pipe(
+      Stream.filter(
+        (event) =>
+          event.type === "message.updated" && event.payload.notification?.source.kind === "hook",
+      ),
+      Stream.runHead,
+    );
+    const rows = yield* rowsOf;
+    assert.deepStrictEqual(
+      rows.map(({ hook_run_id, status }) => ({ id: hook_run_id, status })),
+      [
+        { id: `hook:rule-script:${run.id}`, status: "completed" },
+        { id: `hook:rule-script:${run.id}:next:1`, status: "completed" },
+      ],
+    );
+    const second = decodeJson(scriptCalls[1]?.stdin ?? "null") as {
+      readonly previousStep: { readonly output: string };
+    };
+    assert.strictEqual(second.previousStep.output, "ok");
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+    const woken = messages.filter((message) => message.notification?.source.kind === "hook");
+    assert.strictEqual(woken.length, 1);
+    assert.isTrue(woken[0]?.text.startsWith("Fix what the check found.\n\n"));
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("a judge that says no leaves the thread alone", () => {
+  const { layer, scriptCalls } = makeLayers({ rules: [failingChain], judgeYes: 0.6 });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:hooks-judge-no");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    yield* hooks.dispatch(threadId, run.id);
+    const [row] = yield* rowsOf.pipe(
+      Effect.repeat({ until: ([first]) => first?.status === "skipped" }),
+    );
+    assert.include(row?.reason ?? "", "60% yes, 70% needed");
+    assert.strictEqual(scriptCalls.length, 0);
+    const notices = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${threadId} AND type = 'system_notice'
+    `;
+    assert.strictEqual(notices.length, 0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a rule fires at its own moment only", () => {
+  const { layer, scriptCalls } = makeLayers({
+    rules: [
+      { ...scriptRule, id: "opened", on: "thread_opened" },
+      { ...scriptRule, id: "settled", on: "thread_settled" },
+    ],
+  });
+  return Effect.gen(function* () {
+    const hooks = yield* LifecycleHooks.LifecycleHooks;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:hooks-moments");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* awaitNotice((candidate) => candidate.status === "completed");
+    yield* settle;
+    yield* hooks.dispatch(threadId, run.id);
+    assert.deepStrictEqual(
+      (yield* rowsOf).map(({ hook_run_id }) => hook_run_id),
+      [`hook:opened:${run.id}:opened`],
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle:moments"),
+      threadId,
+    });
+    yield* awaitNotice(({ ruleId, status }) => ruleId === "settled" && status === "completed");
+    const { runs } = yield* hooks.listRuns({ threadId });
+    assert.deepStrictEqual(runs.map((entry) => entry.moment).toSorted(), [
+      "thread_opened",
+      "thread_settled",
+    ]);
+    assert.strictEqual(scriptCalls.length, 2);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a moment from before the server took over still fires", () => {
+  const { layerWithoutHooks: layer, scriptCalls } = makeLayers({
+    rules: [{ ...scriptRule, on: "thread_opened" }],
+  });
+  return Effect.gen(function* () {
+    const activation = yield* Deferred.make<void>();
+    yield* Layer.build(
+      LifecycleHooks.layer.pipe(
+        Layer.provide(Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation))),
+      ),
+    );
+    yield* startThread(ThreadId.make("thread:hooks-parked"), "completed");
+    assert.strictEqual(scriptCalls.length, 0);
+    yield* Deferred.succeed(activation, undefined);
+    yield* awaitNotice((notice) => notice.status === "completed");
+    assert.strictEqual(scriptCalls.length, 1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
 it.effect("collects a reviewer thread's result without the reviewer firing rules", () => {
@@ -580,6 +718,28 @@ it.effect("skips a rule while its previous run on the same thread is still activ
     assert.include(notice.reason ?? "", "still active");
     assert.strictEqual(scriptCalls.length, 0);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("skips a queued run whose rule was disabled meanwhile", () => {
+  const { layerWithoutHooks: layer, scriptCalls } = makeLayers({
+    rules: [{ ...scriptRule, enabled: false }],
+  });
+  return Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:hooks-disabled");
+    const { run, settle } = yield* startThread(threadId, "completed");
+    yield* settle;
+    yield* insertRow({
+      hookRunId: "hook:rule-script:disabled",
+      rule: scriptRule,
+      threadId,
+      runId: run.id,
+      status: "queued",
+    });
+    yield* Layer.build(LifecycleHooks.layer);
+    const { notice } = yield* awaitNotice((candidate) => candidate.status === "skipped");
+    assert.include(notice.reason ?? "", "disabled");
+    assert.strictEqual(scriptCalls.length, 0);
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
 it.effect("starts a hook run a stopped server left queued", () => {

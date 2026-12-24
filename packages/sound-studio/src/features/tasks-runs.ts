@@ -17,7 +17,7 @@ const ERRORS: Readonly<Record<string, string>> = {
     "The run was rolled back.": "השיחה הוחזרה לאחור",
     "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.":
       "ההפעלה הקודמת עוד תקועה בתור של השיחה",
-    "Gate scripts cannot run on this server.": "המחשב הזה לא יכול להריץ את הבדיקה שלפני",
+    "Gate scripts cannot run on this server.": "שם אי אפשר להריץ את הבדיקה שלפני",
     "Could not find the thread for the gate script.": "השיחה של המשימה לא נמצאה",
     "Could not find the project folder for the gate script.": "התיקייה של הפרויקט לא נמצאה",
     "The filled-in prompt is too long.": "ההודעה יצאה ארוכה מדי",
@@ -247,7 +247,7 @@ export const NOW: NonNullable<Pipe["main"]> = {
         void shell.close();
         toast("שולח את ההודעה לסוכן");
         try {
-          await server.ask("tasks.run", { id: doc }, 120);
+          await server.ask("tasks.run", { id: doc }, { seconds: 120 });
           const id = taskOf(desk.see, doc)?.threadId;
           toast(
             "ההודעה נשלחה לסוכן",

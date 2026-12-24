@@ -2890,6 +2890,7 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
+  readonly ownerInstructions?: ProviderAdapter.ProviderAdapterRuntimePolicy["ownerInstructions"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -3076,7 +3077,11 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: {
+            cwd: input.cwd,
+            workspace: input.workspace,
+            ownerInstructions: input.ownerInstructions,
+          },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
@@ -4470,11 +4475,12 @@ export function claudeEffectiveQueryPolicyKey(
     /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
     readonly environmentKey?: string;
   },
-  // Folders are fixed when a query starts, so a changed list needs a new one.
-  workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
+  // Folders and the owner's text are fixed when a query starts, so a change needs a new one.
+  fixed?: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "workspace" | "ownerInstructions">,
 ): string {
   return JSON.stringify({
-    workspace,
+    workspace: fixed?.workspace,
+    ownerInstructions: fixed?.ownerInstructions,
     environment: mcpOverrides.environmentKey ?? "[]",
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
@@ -15933,7 +15939,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             { ...mcpOverrides, environmentKey },
-            turnInput.runtimePolicy.workspace,
+            turnInput.runtimePolicy,
           );
           const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...mcpOverrides,
@@ -15965,7 +15971,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list alone must not end background work, including a finished task
+          // A changed folder list or owner's text alone must not end background work, including a finished task
           // whose notification has not arrived yet; a later process picks the folders up.
           const queryPolicyKey =
             existing !== null &&
@@ -16211,6 +16217,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
+            ownerInstructions: turnInput.runtimePolicy.ownerInstructions,
             attachmentsDir,
             settings: adapterOptions.settings,
             promptSuggestions,

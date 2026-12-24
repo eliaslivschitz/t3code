@@ -22,7 +22,12 @@ export const magicOps: OpHandlers<StudioMagicOps> = {
     }),
     run: async (call, { text, threadId, projectId, settings }) => {
       // It would drop them, and answer by what is saved as if that was the question.
-      if (settings && !configOf(call)?.environment.capabilities.magicComposerDraftSettings)
+      const can = configOf(call)?.environment.capabilities;
+      if (
+        (settings && !can?.magicComposerDraftSettings) ||
+        (settings?.questions !== undefined && !can?.magicComposerQuestions) ||
+        (settings?.flow && !can?.magicComposerSteps)
+      )
         throw new StudioError("outdated", "That computer cannot try unsaved settings");
       return command(call, call.host.magicComposer.assess, {
         text,
@@ -59,9 +64,14 @@ export const magicTopics: TopicHandlers<StudioMagicTopics> = {
     watch: ({ host, environmentId }, _input, emit) =>
       follow(host, host.server.settingsValueAtom(environmentId), emit, (settings) => {
         if (!settings) return null;
-        const { engine, geminiKey, jevKey } = settings.decisionEngine;
-        // The chosen engine needs its own key: the server does not fall back to the other one.
-        return { engine, ready: isThere(engine === "jev" ? jevKey : geminiKey) };
+        const { engine, geminiKey, jevKey } = settings.decisionEngine,
+          steps = configOf({ host, environmentId })?.environment.capabilities.magicComposerSteps;
+        return {
+          engine,
+          // The chosen engine needs its own key: the server does not fall back to the other one.
+          ready: isThere(engine === "jev" ? jevKey : geminiKey),
+          ...(steps ? { steps } : {}),
+        };
       }),
   },
   "magic.runs": {

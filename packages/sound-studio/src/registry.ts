@@ -1,5 +1,6 @@
 import {
   clean as cleanGraph,
+  defaults,
   kitOf,
   type BoardNode,
   type Field as BoardField,
@@ -7,8 +8,9 @@ import {
   type NodeDef as BoardDef,
   type Port as BoardPort,
 } from "./board.ts";
+import { megabytes } from "./dom.ts";
 import { MODELS } from "./models.ts";
-import { SOUND_NAMES } from "./names.ts";
+import { READERS, SOUND_NAMES } from "./names.ts";
 import type { Device, Kind, Params, ParamValue, Tool } from "./types.ts";
 
 export interface Port extends BoardPort {
@@ -16,12 +18,14 @@ export interface Port extends BoardPort {
 }
 export type Field = Extract<
   BoardField,
-  { readonly type: "range" | "select" | "text" | "toggle" | "voice" }
+  { readonly type: "range" | "select" | "text" | "area" | "toggle" | "voice" }
 >;
 export type VoiceKind = "person" | "word";
+/** The place in the sound canvas where voices and words are recorded. */
+export const VOICES = "voices";
 export type Group = "source" | "clean" | "split" | "detect" | "text" | "join" | "out";
 export const GROUPS: readonly (readonly [Group, string])[] = [
-  ["source", "מאיפה מגיע הקול"],
+  ["source", "מאיפה מתחילים"],
   ["clean", "ניקוי וצליל"],
   ["split", "הפרדת קולות"],
   ["detect", "זיהוי"],
@@ -48,6 +52,8 @@ export interface NodeDef extends BoardDef {
   readonly role?: "source" | "sink";
   /** Answers only once, when all the sound has come in. */
   readonly late?: true;
+  /** Its sound is as long as what it has to say, so the engine decides when each part is heard. */
+  readonly speaks?: true;
 }
 
 const AUDIO_IN: Port = { id: "in", kind: "audio", label: "שמע" },
@@ -90,6 +96,17 @@ const range = (
   ...(unit ? { unit } : {}),
   ...(hint ? { hint } : {}),
 });
+
+const STRENGTH = range(
+  "strength",
+  "כמה לנקות",
+  1,
+  0.1,
+  1,
+  0.1,
+  undefined,
+  "פחות מזה משאיר חלק מהרעש, והקול נשמע טבעי יותר.",
+);
 
 const LANGUAGE_FIELDS: readonly Field[] = [
   {
@@ -138,6 +155,25 @@ export const NODES: readonly NodeDef[] = [
     fields: [{ id: "clip", label: "מה לנגן", type: "text", value: "demo", placeholder: "" }],
     role: "source",
   },
+  {
+    type: "typed",
+    group: "source",
+    title: "טקסט כתוב",
+    hint: "כותבים או מדביקים טקסט, ומחברים אותו להקראה.",
+    icon: "edit",
+    inputs: [],
+    outputs: [TEXT_OUT],
+    fields: [
+      {
+        id: "text",
+        label: "מה להקריא",
+        type: "area",
+        value: "",
+        placeholder: "לדוגמה: שלום, מה שלומכם היום?",
+      },
+    ],
+    role: "source",
+  },
 
   {
     type: "gtcrn",
@@ -147,7 +183,7 @@ export const NODES: readonly NodeDef[] = [
     icon: "funnel",
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
-    fields: [],
+    fields: [STRENGTH],
     models: () => ["gtcrn"],
     cost: 0.2,
   },
@@ -159,7 +195,7 @@ export const NODES: readonly NodeDef[] = [
     icon: "funnel",
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
-    fields: [],
+    fields: [STRENGTH],
     models: () => ["dpdfnet"],
     cost: 0.5,
   },
@@ -171,7 +207,7 @@ export const NODES: readonly NodeDef[] = [
     icon: "funnel",
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
-    fields: [],
+    fields: [STRENGTH],
     models: () => ["zipenhancer"],
     cost: 3,
     wait: 2,
@@ -185,7 +221,7 @@ export const NODES: readonly NodeDef[] = [
     inputs: [AUDIO_IN],
     outputs: [AUDIO_OUT],
     fields: [
-      range("strength", "כמה לנקות", 1, 0.1, 1, 0.1),
+      STRENGTH,
       range(
         "piece",
         "אורך כל קטע",
@@ -493,7 +529,18 @@ export const NODES: readonly NodeDef[] = [
     icon: "text",
     inputs: [AUDIO_IN],
     outputs: [TEXT_OUT],
-    fields: [],
+    fields: [
+      range(
+        "pause",
+        "אחרי כמה שקט נגמר משפט",
+        1,
+        0.3,
+        3,
+        0.1,
+        "שנ׳",
+        "קצר יותר: המשפטים קצרים יותר, ומה שבא אחריהם, כמו תרגום, מגיע מהר יותר.",
+      ),
+    ],
     models: () => ["asr-enc", "asr-dec", "asr-join"],
     cost: 0.6,
     wait: 1.4,
@@ -538,6 +585,43 @@ export const NODES: readonly NodeDef[] = [
     models: () => ["he-en-enc", "he-en-dec"],
     cost: 0.8,
     wait: 2,
+  },
+  {
+    type: "speak",
+    group: "text",
+    title: "הקראה",
+    hint: "Blue. קורא טקסט בקול, בעברית ובאנגלית, בלי לשלוח אותו לשום מקום.",
+    icon: "volume",
+    inputs: [TEXT_IN],
+    outputs: [AUDIO_OUT],
+    fields: [
+      {
+        id: "voice",
+        label: "הקול",
+        type: "select",
+        value: "noa",
+        options: READERS.map(
+          ([file, name, woman]) => [file, `${name} · ${woman ? "אישה" : "גבר"}`] as const,
+        ),
+      },
+      range("speed", "מהירות", 1, 0.7, 1.5, 0.05),
+      {
+        id: "listener",
+        label: "אל מי מדברים",
+        type: "select",
+        value: "0",
+        options: [
+          ["0", "לא משנה"],
+          ["1", "אל גבר"],
+          ["2", "אל אישה"],
+        ],
+        hint: "קובע איך להגות מילים כמו שלך, אותך ולך.",
+      },
+    ],
+    models: () => ["say-he", "speak-text", "speak-time", "speak-draw", "speak-wave"],
+    cost: 1,
+    wait: 2,
+    speaks: true,
   },
   {
     type: "phrase",
@@ -599,7 +683,19 @@ export const NODES: readonly NodeDef[] = [
     icon: "gate",
     inputs: [TEXT_IN, GATE_IN],
     outputs: [TEXT_OUT],
-    fields: [],
+    fields: [
+      { id: "invert", label: "הפוך: להשאיר כשהתנאי כבוי", type: "toggle", value: false },
+      range(
+        "before",
+        "לקחת גם מעט לפני ואחרי",
+        0,
+        0,
+        2,
+        0.05,
+        "שנ׳",
+        "עוזר כשהמילה הראשונה או האחרונה נעלמת.",
+      ),
+    ],
   },
   {
     type: "logic",
@@ -668,7 +764,10 @@ export const NODES: readonly NodeDef[] = [
     icon: "bell",
     inputs: [{ id: "in", kind: "events", label: "אירוע" }],
     outputs: [],
-    fields: [],
+    fields: [
+      { id: "sound", label: "להשמיע צליל", type: "toggle", value: true },
+      { id: "buzz", label: "לרטוט בטלפון", type: "toggle", value: true },
+    ],
     role: "sink",
   },
 ];
@@ -695,6 +794,11 @@ export type Graph = BoardGraph<GraphNode>;
 
 export const modelsOf = (node: Pick<GraphNode, "type" | "params">) =>
   DEFS.get(node.type)?.models?.(node.params) ?? [];
+/** What choosing a node will download, when that is worth a word. */
+export function downloadOf(def: NodeDef) {
+  const size = (def.models?.(defaults(def)) ?? []).reduce((a, m) => a + MODELS[m]!.cpu.bytes, 0);
+  return size > 5e6 ? `הורדה של ${megabytes(size)}.` : undefined;
+}
 /** What this device can compute on, beyond the page's own CPU. */
 export interface Here {
   /** The page can use the graphics chip by itself. */

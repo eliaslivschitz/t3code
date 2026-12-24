@@ -12,6 +12,7 @@ interface Dedupe {
   readonly replayKey?: string;
   readonly coalesceKey?: string;
   readonly coalesceWindowSeconds?: number;
+  readonly replayDays?: number;
 }
 /** When a task runs, as the app saves it. A webhook tells only whether it checks a signature. */
 export type Schedule =
@@ -20,6 +21,7 @@ export type Schedule =
       readonly type: "fixed_time";
       readonly timeOfDay: string;
       readonly weekdays?: readonly number[];
+      readonly graceMinutes?: number;
     }
   | { readonly type: "once"; readonly runAt: string }
   | {
@@ -28,9 +30,14 @@ export type Schedule =
       readonly maxDeliveryAgeMinutes?: number | null;
       readonly dedupe?: Dedupe;
       readonly filters?: readonly Condition[];
+      readonly maxPerMinute?: number;
+      readonly maxWaiting?: number;
     };
 
-export const taskOf = (see: See, id: string) => see.get("tasks.list")?.find((t) => t.id === id);
+/** The tasks of all computers, each with the one that it runs on. */
+export const tasksOf = (see: See) =>
+  see.each("tasks.list")?.flatMap(({ env, data }) => data.map((task) => ({ ...task, env })));
+export const taskOf = (see: See, id: string) => tasksOf(see)?.find((t) => t.id === id);
 
 /** Hours are read in the zone of the computer that runs the task, where this device knows it. */
 function zoned(zone: string | null, options: Intl.DateTimeFormatOptions, language = "he") {

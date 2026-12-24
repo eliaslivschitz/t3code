@@ -101,6 +101,10 @@ const consultDetails = (assessment: MagicComposerAssessResult) => ({
   ...(assessment.decisions === undefined ? {} : { decisions: assessment.decisions }),
 });
 
+/** The way of the message leads to the thread it was written in, decided or without asking. */
+const isForHere = ({ reason }: MagicComposerAssessResult) =>
+  reason === "stays_here" || reason === "straight";
+
 const consultTasks = (
   targets: ReadonlyArray<ApprovalTargetType>,
   tasks: ReadonlyArray<MagicComposerRouteTask>,
@@ -448,7 +452,7 @@ const consult = Effect.fn("MagicComposer.consult")(function* (input: MagicCompos
   }
   if (assessment.outcome === "send") {
     return composeResult(
-      assessment.reason === "stays_here" ? "continue_here" : "consulted",
+      isForHere(assessment) ? "continue_here" : "consulted",
       [],
       assessment.rulesRevision,
       details,
@@ -514,7 +518,7 @@ const compose = Effect.fn("MagicComposer.compose")(function* (input: MagicCompos
   }
   if (assessment.outcome !== "propose") {
     return composeResult(
-      assessment.reason === "stays_here" ? "continue_here" : "not_sent",
+      isForHere(assessment) ? "continue_here" : "not_sent",
       [],
       assessment.rulesRevision,
     );

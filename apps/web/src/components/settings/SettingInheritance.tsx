@@ -9,6 +9,8 @@ import {
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { isUserSettingKey } from "@t3tools/shared/userSettings";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -16,6 +18,7 @@ import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
+import { userSettingsSync } from "../../state/userSettingsSync";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
@@ -281,8 +284,12 @@ export function SettingInheritance({
   const messages = useMessages();
   const gt = useGT();
   const scopeContext = useOptionalSettingsScope();
+  const sharesUserSettings = useAtomValue(userSettingsSync.sharedAtom);
   const key = keys[0];
   if (!key || targets.length === 0) return null;
+  const sharedValue =
+    sharesUserSettings &&
+    targets.every(({ projectId }) => isUserSettingKey(key, { ofProject: projectId !== null }));
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
   const overrideSummary =
     overridingProjects.length > 0
@@ -594,6 +601,11 @@ export function SettingInheritance({
               </section>
             );
           })}
+          {sharedValue ? (
+            <p className="p-3 text-xs text-muted-foreground">
+              <T>This setting is yours, the same on every environment.</T>
+            </p>
+          ) : null}
         </div>
       </PopoverPopup>
     </Popover>

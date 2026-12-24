@@ -104,7 +104,7 @@ function EnvironmentMemorySection({
     <>
       <SettingsSection
         title={gt`Continuity memory`}
-        footer={gt`Adds your saved preferences, decisions and notes to new turns in any thread, project or provider on ${{ environment: environmentLabel }}, and saves new ones from the messages you send.`}
+        footer={gt`Keeps your preferences, decisions and notes, and brings them back in any thread, project or provider on ${{ environment: environmentLabel }}. The studio has the choices of what is saved and when it comes back.`}
       >
         <SettingsSwitchRow
           label={gt`Automatic continuity memory`}

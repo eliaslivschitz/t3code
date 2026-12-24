@@ -3,7 +3,11 @@
  * runs in an iframe or in a WebView, so everything here is plain JSON. The page imports these types
  * only: runtime code in this file would end up in it.
  */
+import type { StudioActionOps, StudioActionTopics } from "./actionsProtocol.ts";
+import type { StudioAloudOps, StudioAloudTopics } from "./aloudProtocol.ts";
+import type { StudioBeadsOps, StudioBeadsTopics } from "./beadsProtocol.ts";
 import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";
+import type { StudioCanvasOps, StudioCanvasTopics } from "./canvasesProtocol.ts";
 import type { StudioToolOps, StudioToolTopics } from "./contextProtocol.ts";
 import type { StudioCoreOps, StudioCoreTopics } from "./coreProtocol.ts";
 import type { StudioDictationOps, StudioDictationTopics } from "./dictationProtocol.ts";
@@ -12,13 +16,19 @@ import type { StudioMagicOps, StudioMagicTopics } from "./magicProtocol.ts";
 import type { StudioMemoryOps, StudioMemoryTopics } from "./memoryProtocol.ts";
 import type { StudioTaskOps, StudioTaskTopics } from "./tasksProtocol.ts";
 
-export type { StudioPhoneModel } from "./cameraProtocol.ts";
+export type {
+  StudioLiveCamera,
+  StudioLiveFrame,
+  StudioLiveView,
+  StudioPhoneModel,
+} from "./cameraProtocol.ts";
 export type { StudioToolUse } from "./contextProtocol.ts";
 export type {
   StudioChange,
   StudioEnvironment,
   StudioModel,
   StudioProject,
+  StudioProjectGroup,
   StudioProvider,
   StudioThread,
   StudioValues,
@@ -39,10 +49,14 @@ export interface StudioOps
     StudioMagicOps,
     StudioHookOps,
     StudioCameraOps,
+    StudioCanvasOps,
     StudioTaskOps,
     StudioMemoryOps,
     StudioDictationOps,
-    StudioToolOps {}
+    StudioToolOps,
+    StudioActionOps,
+    StudioBeadsOps,
+    StudioAloudOps {}
 /** One thing the page can follow. It hears the current value at once and then every change. */
 export interface StudioTopics
   extends
@@ -50,10 +64,14 @@ export interface StudioTopics
     StudioMagicTopics,
     StudioHookTopics,
     StudioCameraTopics,
+    StudioCanvasTopics,
     StudioTaskTopics,
     StudioMemoryTopics,
     StudioDictationTopics,
-    StudioToolTopics {}
+    StudioToolTopics,
+    StudioActionTopics,
+    StudioBeadsTopics,
+    StudioAloudTopics {}
 export type StudioOp = keyof StudioOps;
 export type StudioTopic = keyof StudioTopics;
 

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
+import { Alert } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -26,6 +27,8 @@ const CONFIDENCE_PERCENT_OPTIONS = [
 const UNDO_MS_OPTIONS = [0, 3_000, 6_000, 10_000, 15_000, 30_000] as const;
 
 interface ChoiceRow {
+  /** A drawn way says this itself. */
+  readonly replaced?: true;
   readonly title: string;
   /** The saved value, which can be one that is not on the list. */
   readonly detail: string;
@@ -66,8 +69,20 @@ export function MagicComposerDecisionSections(props: {
   const seconds = (undoMs: number) =>
     undoMs === 0 ? gt`0s (no timer)` : `${Math.round(undoMs / 1000)}s`;
 
+  const isDrawn = mc.flow !== undefined;
+  const backToRules = () =>
+    Alert.alert(
+      gt`Go back to the usual way?`,
+      gt`The way you drew is deleted, and the settings you had before it apply again.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Go back`, style: "destructive", onPress: () => save({ flow: null }) },
+      ],
+    );
+
   const rows: readonly ChoiceRow[] = [
     {
+      replaced: true,
       title: gt`Fast agent model`,
       detail:
         agent === null
@@ -86,6 +101,7 @@ export function MagicComposerDecisionSections(props: {
       ],
     },
     {
+      replaced: true,
       title: gt`Run on its own above`,
       detail: `${autoPercent}%`,
       choices: [
@@ -102,6 +118,7 @@ export function MagicComposerDecisionSections(props: {
       ],
     },
     {
+      replaced: true,
       title: gt`Require confirmation`,
       detail:
         mc.requireConfirmation === undefined
@@ -162,6 +179,7 @@ export function MagicComposerDecisionSections(props: {
       ],
     },
     {
+      replaced: true,
       title: gt`On no decision`,
       detail:
         mc.onNoDecision === undefined
@@ -189,6 +207,7 @@ export function MagicComposerDecisionSections(props: {
       ],
     },
     {
+      replaced: true,
       title: gt`On dependent tasks`,
       detail:
         mc.onDependency === undefined
@@ -230,31 +249,42 @@ export function MagicComposerDecisionSections(props: {
 
   return (
     <>
-      <SettingsSection title={gt`How it decides`}>
+      <SettingsSection
+        title={gt`How it decides`}
+        footer={
+          isDrawn
+            ? gt`You drew the way of your messages in the studio. What it knows, which models it uses and when it asks you are all set there.`
+            : undefined
+        }
+      >
         <StudioSettingsRow feature="magic" environmentId={props.environmentId} />
-        {mc.pipeline === undefined ? null : (
+        {isDrawn ? (
+          <ListRow label={gt`Back to the usual way`} disabled={disabled} onPress={backToRules} />
+        ) : mc.pipeline === undefined && mc.questions === undefined ? null : (
           <ListRow
             label={gt`Reset pipeline to default`}
             disabled={disabled}
-            onPress={() => save({ pipeline: null })}
+            onPress={() => save({ pipeline: null, questions: null })}
           />
         )}
-        {rows.map((row) => (
-          <ListRow
-            key={row.title}
-            label={row.title}
-            description={row.warning}
-            detail={row.detail}
-            disabled={disabled}
-            onPress={() => setOpenTitle(row.title)}
-          />
-        ))}
+        {rows
+          .filter((row) => !(isDrawn && row.replaced))
+          .map((row) => (
+            <ListRow
+              key={row.title}
+              label={row.title}
+              description={row.warning}
+              detail={row.detail}
+              disabled={disabled}
+              onPress={() => setOpenTitle(row.title)}
+            />
+          ))}
       </SettingsSection>
 
       <SettingsSection
         title={gt`Allowed destinations`}
         footer={
-          mc.modelRotation.length === 0
+          !isDrawn && mc.modelRotation.length === 0
             ? gt`Add a model below to enable automatic new-thread routing`
             : undefined
         }

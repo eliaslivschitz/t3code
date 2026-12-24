@@ -1,5 +1,6 @@
 import { pcm16, wavHeader, type Track } from "./store.ts";
 import { SR } from "./types.ts";
+import { base64 } from "./voice-code.ts";
 
 interface Bridge {
   postMessage(message: string): void;
@@ -28,11 +29,6 @@ const call = (method: string, params: Record<string, unknown>) =>
     bridge!.postMessage(JSON.stringify({ id, method, params }));
   });
 
-const base64 = (b: Uint8Array) => {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-};
 const FOLDER = "/sdcard/Download/אולפן קול";
 const safe = (name: string) =>
   name
@@ -63,15 +59,17 @@ export async function saveText(name: string, text: string) {
 export async function saveWav(name: string, track: Track, onShare: (share: number) => void) {
   const file = `${safe(name)}.wav`,
     step = 30 * SR,
-    parts: BlobPart[] = [wavHeader(track.samples)];
+    { samples, rate } = track.full ?? track,
+    header = wavHeader(samples, rate),
+    parts: BlobPart[] = [header];
   if (bridge)
     await call("files", {
       action: "write",
       path: `${FOLDER}/${file}`,
-      base64: base64(wavHeader(track.samples)),
+      base64: base64(header),
     });
-  for (let at = 0; at < track.samples; at += step) {
-    const bytes = pcm16(await track.read(at, at + step));
+  for (let at = 0; at < samples; at += step) {
+    const bytes = pcm16(await (track.full ?? track).read(at, Math.min(samples, at + step)));
     if (bridge)
       await call("files", {
         action: "write",
@@ -80,7 +78,7 @@ export async function saveWav(name: string, track: Track, onShare: (share: numbe
         append: true,
       });
     else parts.push(bytes);
-    onShare(Math.min(1, (at + step) / track.samples));
+    onShare(Math.min(1, (at + step) / samples));
   }
   return bridge ? "נשמר בתיקייה הורדות, אולפן קול" : browserSave(file, parts, "audio/wav");
 }

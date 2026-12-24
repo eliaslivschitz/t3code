@@ -11,6 +11,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { magicComposerEnvironment } from "../../state/magicComposer";
@@ -39,8 +40,9 @@ export function useExistingThreadMagicRanking(input: {
     magicComposerEnvironment.assess.permissionAtom(input.environmentId),
   );
   const assess = useAtomCommand(magicComposerEnvironment.assess, { reportFailure: false });
-  const enabled = input.wandOverride ?? input.settings?.magicComposer.enabled === true;
-  const dryRun = input.wandOverride === true && input.settings?.magicComposer.enabled !== true;
+  const isOn = isMagicComposerOn(input.settings?.magicComposer, "existing");
+  const enabled = input.wandOverride ?? isOn;
+  const dryRun = input.wandOverride === true && !isOn;
   const active =
     enabled && !input.hasAttachments && canAssess && !shouldSkipMagicAssess(openedText, "existing");
   // A changed rotation ranks the same text differently.

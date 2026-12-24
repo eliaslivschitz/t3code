@@ -3,10 +3,11 @@ import { CameraTakeListInput, type CameraTakeRun } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";
-import { Changes, follow, Paths, valueOf } from "./coreHandlers.ts";
+import { Changes, follow, JsonValue, Paths, valueOf } from "./coreHandlers.ts";
 import type { Emit, OpHandlers, StudioCall, StudioHost, TopicHandlers } from "./host.ts";
 
 const hasPhone = (host: StudioHost) => host.phone !== undefined;
+const hasCamera = (host: StudioHost) => host.phone?.camera !== undefined;
 
 /** Reads again after every change on the phone, and drops an answer that a newer one overtook. */
 function followPhone<Data>(host: StudioHost, read: () => Promise<Data>, emit: Emit<Data>) {
@@ -71,6 +72,16 @@ export const cameraOps: OpHandlers<StudioCameraOps> = {
     input: Changes,
     run: ({ host }, { changes }) => host.phone!.save(changes),
   },
+  "camera.frames": {
+    local: true,
+    offered: hasCamera,
+    input: Schema.Struct({
+      views: Schema.Array(
+        Schema.Struct({ id: Schema.String, effect: Schema.Boolean, width: Schema.Int }),
+      ),
+    }),
+    run: ({ host }, { views }) => host.phone!.camera!.frames(views),
+  },
 };
 
 export const cameraTopics: TopicHandlers<StudioCameraTopics> = {
@@ -83,6 +94,12 @@ export const cameraTopics: TopicHandlers<StudioCameraTopics> = {
     offered: hasPhone,
     input: Paths,
     watch: ({ host }, { paths }, emit) => followPhone(host, () => host.phone!.read(paths), emit),
+  },
+  "camera.live": {
+    local: true,
+    offered: hasCamera,
+    input: Schema.Struct({ pipeline: JsonValue }),
+    watch: ({ host }, { pipeline }, emit) => host.phone!.camera!.follow(pipeline, emit),
   },
   "phone.models": {
     local: true,

@@ -408,7 +408,9 @@ function isPipeline(value: unknown): value is CameraAiPipeline {
 /** Saved pipelines may come from an app version with other nodes; what this one cannot run is dropped. */
 export function restorePipelines(saved: unknown): ReadonlyArray<CameraAiPipeline> {
   const known = (Array.isArray(saved) ? saved.filter(isPipeline) : []).map((pipeline) => {
-    const nodes = pipeline.nodes.filter((item) => Object.hasOwn(NODE_SPECS, item.type));
+    const nodes = pipeline.nodes.filter(
+      (item) => Object.hasOwn(NODE_SPECS, item.type) && Boolean(item.config),
+    );
     const types = new Set(nodes.map((item) => item.type));
     return {
       ...pipeline,

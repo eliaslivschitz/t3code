@@ -87,7 +87,7 @@ const send = (caller: BeadsCaller, request: BeadsService.BeadsHttpRequest) => {
     );
   }
   return Effect.flatMap(BeadsService.BeadsService, (beads) =>
-    beads.request(projectId, request),
+    beads.request(projectId, { ...request, byAgent: true }),
   ).pipe(Effect.mapError(toFailure));
 };
 
@@ -265,7 +265,13 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
         path: issuePath(id, ":claim"),
         body: { actor: caller.actor },
       });
-      yield* linkClaimedBranch(caller, claimed, id);
+      const settings = yield* Effect.flatMap(
+        ServerSettings.ServerSettingsService,
+        (service) => service.getSettings,
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (settings?.beads.linkClaimsToBranch !== false) {
+        yield* linkClaimedBranch(caller, claimed, id);
+      }
       return claimed;
     }),
   ),

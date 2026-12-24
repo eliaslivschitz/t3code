@@ -88,6 +88,8 @@ export interface BeadsHttpRequest {
   readonly body?: unknown;
   /** Internal hint for a bare beads_create; explicit requests keep their normal semantics. */
   readonly dedupeMessageCreate?: boolean;
+  /** An agent asked for this with its tools, so `agentsMayClose` applies to it. */
+  readonly byAgent?: boolean;
 }
 
 export interface BeadsMagicComposerTaskInput {
@@ -406,11 +408,15 @@ const closedAtOf = (record: Record<string, unknown>) => {
   return typeof at === "string" ? Date.parse(at) || 0 : 0;
 };
 
-const isOwnerClosesLabel = (label: unknown) =>
-  typeof label === "string" && label.trim().toLowerCase() === BEADS_OWNER_CLOSES_LABEL;
+/** `owner-closes` keeps its meaning beside the owner's word, so changing the word frees no bead. */
+export const isOwnerLabel = (ownerLabel: string) => (label: unknown) => {
+  if (typeof label !== "string") return false;
+  const name = label.trim().toLowerCase();
+  return name === BEADS_OWNER_CLOSES_LABEL || name === ownerLabel.toLowerCase();
+};
 
-const hasOwnerCloses = (record: Record<string, unknown> | null) =>
-  Array.isArray(record?.labels) && record.labels.some(isOwnerClosesLabel);
+const hasOwnerLabel = (record: Record<string, unknown> | null, ownerLabel: string) =>
+  Array.isArray(record?.labels) && record.labels.some(isOwnerLabel(ownerLabel));
 
 const hasWaitingOwner = (record: Record<string, unknown> | null) =>
   Array.isArray(record?.labels) &&
@@ -433,18 +439,30 @@ const WRITE_PATH =
   /^\/(?:issues|dependencies:(?:add|remove)|issues\/[A-Za-z0-9._%-]+(?::(?:claim|close|reopen)|\/comments)?)$/;
 const NON_CANONICAL_PATH = /%(?:2f|3a|5c|2e|3f|23)|(?:^|\/)\.{1,2}(?:\/|$)/i;
 
-/** The bead a request would close or strip of `owner-closes`, which the gate checks first. */
-export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
+/** The bead a request would close, or give a status that may count as done. */
+const closingTarget = (request: BeadsHttpRequest): string | null => {
   const match = ISSUE_PATH.exec(request.path);
   if (match?.[1] === undefined) return null;
   const id = decodeURIComponent(match[1]);
   if (match[2] === ":close") return request.method === "POST" ? id : null;
   if (request.method !== "PATCH") return null;
-  const patch = asRecord(asRecord(request.body)?.patch);
-  const status = typeof patch?.status === "string" ? patch.status.trim().toLowerCase() : null;
-  const removed = Array.isArray(patch?.remove_labels) ? patch.remove_labels : [];
-  return (status !== null && !WORKING_STATUSES.has(status)) || removed.some(isOwnerClosesLabel)
+  const status = asRecord(asRecord(request.body)?.patch)?.status;
+  return typeof status === "string" && !WORKING_STATUSES.has(status.trim().toLowerCase())
     ? id
+    : null;
+};
+
+/** The bead a request would close or strip of the owner's label, which the gate checks first. */
+export const ownerOnlyTarget = (
+  request: BeadsHttpRequest,
+  ownerLabel: string = BEADS_OWNER_CLOSES_LABEL,
+): string | null => {
+  const closing = closingTarget(request);
+  if (closing !== null || request.method !== "PATCH") return closing;
+  const id = ISSUE_PATH.exec(request.path)?.[1];
+  const removed = asRecord(asRecord(request.body)?.patch)?.remove_labels;
+  return id !== undefined && Array.isArray(removed) && removed.some(isOwnerLabel(ownerLabel))
+    ? decodeURIComponent(id)
     : null;
 };
 
@@ -454,7 +472,10 @@ const OWNER_ACTOR = "t3:owner";
  * A thread's beads in the order clients show them: in progress, open by priority, blocked,
  * deferred, then the newest few closed.
  */
-export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<BeadsThreadIssue> => {
+export const toThreadIssues = (
+  items: ReadonlyArray<unknown>,
+  ownerLabel: string = BEADS_OWNER_CLOSES_LABEL,
+): ReadonlyArray<BeadsThreadIssue> => {
   const live: Array<{ readonly issue: BeadsThreadIssue; readonly rank: number }> = [];
   const closed: Array<{ readonly issue: BeadsThreadIssue; readonly at: number }> = [];
   for (const item of items) {
@@ -464,7 +485,7 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
     const issue = {
       ...brief,
       sourceMessageId: sourceMessageOf(record),
-      ownerCloses: hasOwnerCloses(record),
+      ownerCloses: hasOwnerLabel(record, ownerLabel),
       waitingOwner: hasWaitingOwner(record),
     };
     if (brief.status === "closed") closed.push({ issue, at: closedAtOf(record) });
@@ -479,19 +500,23 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
   ];
 };
 
-const toTask = (item: unknown): BeadsTask | null => {
+const toTask = (item: unknown, ownerLabel: string): BeadsTask | null => {
   const brief = toBrief(item);
   const record = asRecord(item);
   return brief === null
     ? null
-    : { ...brief, ownerCloses: hasOwnerCloses(record), waitingOwner: hasWaitingOwner(record) };
+    : {
+        ...brief,
+        ownerCloses: hasOwnerLabel(record, ownerLabel),
+        waitingOwner: hasWaitingOwner(record),
+      };
 };
 
 /**
  * `issues:query` leaves closed beads out unless the expression names a status, so this one names
  * every status, then the ids.
  */
-const beadsByIdQuery = (ids: ReadonlyArray<string>) =>
+export const beadsByIdQuery = (ids: ReadonlyArray<string>) =>
   `(status=closed OR status!=closed) AND (${ids.map((id) => `id="${id}"`).join(" OR ")})`;
 
 const lookupQuery = (ids: ReadonlyArray<string>) => ({
@@ -986,9 +1011,14 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
               limit: THREAD_ISSUE_LIMIT,
             },
           });
-          return { ...base, state: "running", error: null, thread: toThreadIssues(itemsOf(page)) };
+          return {
+            ...base,
+            state: "running",
+            error: null,
+            thread: toThreadIssues(itemsOf(page), settings.ownerLabel),
+          };
         }
-        const [readyCount, readyPage, inProgressPage] = await Promise.all([
+        const [readyCount, readyPage, inProgressPage, stats] = await Promise.all([
           call(target, { method: "GET", path: "/ready:count" }),
           call(target, {
             method: "GET",
@@ -1000,8 +1030,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
             path: "/issues",
             query: { status: ["in_progress"], limit: IN_PROGRESS_COUNT_LIMIT, brief: true },
           }),
+          // An older bd has no totals, and the rest still counts.
+          call(target, { method: "GET", path: "/stats" }).catch(() => null),
         ]);
         const total = asRecord(readyCount)?.total;
+        const { open_issues: open, closed_issues: closed } =
+          asRecord(asRecord(stats)?.summary) ?? {};
         return {
           ...base,
           state: "running",
@@ -1009,6 +1043,8 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           counts: {
             ready: typeof total === "number" ? total : 0,
             inProgress: itemsOf(inProgressPage).length,
+            ...(typeof open === "number" ? { open } : {}),
+            ...(typeof closed === "number" ? { closed } : {}),
           },
           ready: itemsOf(readyPage).flatMap((item) => {
             const brief = toBrief(item);
@@ -1043,7 +1079,8 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
       const { state, error } = unknownProject(projectId);
       return { ...empty, state, error } satisfies BeadsProjectTasks;
     }
-    const resolved = resolve(yield* readSettings, found.value);
+    const settings = yield* readSettings;
+    const resolved = resolve(settings, found.value);
     if (resolved.kind === "blocked") {
       return { ...empty, state: resolved.state, error: resolved.error } satisfies BeadsProjectTasks;
     }
@@ -1089,7 +1126,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     const branches = Result.isSuccess(links) ? links.success : [];
     const listed = open.items
       .flatMap((item) => {
-        const task = toTask(item);
+        const task = toTask(item, settings.ownerLabel);
         return task === null ? [] : [task];
       })
       .sort(
@@ -1189,7 +1226,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
       ...[...closed.values()]
         .sort((a, b) => closedAtOf(b) - closedAtOf(a))
         .flatMap((record) => {
-          const task = toTask(record);
+          const task = toTask(record, settings.ownerLabel);
           return task === null ? [] : [task];
         }),
     ];
@@ -1270,7 +1307,11 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
   });
 
   /** Agents and the turn judge reach `bd serve` only through here. */
-  const guardedCall = async (target: Serve, httpRequest: BeadsHttpRequest) => {
+  const guardedCall = async (
+    target: Serve,
+    httpRequest: BeadsHttpRequest,
+    { agentsMayClose, ownerLabel }: BeadsSettings,
+  ) => {
     if (httpRequest.method !== "GET" && BATCH_PATH.test(httpRequest.path)) {
       throw new BeadsError({ message: "Batch changes to Beads issues are not available here." });
     }
@@ -1280,7 +1321,13 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     ) {
       throw new BeadsError({ message: "That Beads request path is not available here." });
     }
-    const issueId = ownerOnlyTarget(httpRequest);
+    if (httpRequest.byAgent === true && !agentsMayClose && closingTarget(httpRequest) !== null) {
+      throw new BeadsError({
+        message:
+          "The owner does not let agents close Beads issues, so it stays open. Do not close it any other way, including the bd CLI. Add a note saying what is done, and tell the owner it is ready to close.",
+      });
+    }
+    const issueId = ownerOnlyTarget(httpRequest, ownerLabel);
     if (issueId !== null) {
       const issue = asRecord(
         await call(target, { method: "GET", path: `/issues/${encodeURIComponent(issueId)}` }),
@@ -1289,9 +1336,10 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
       if (issue?.id !== issueId) {
         throw new BeadsError({ message: `Could not read ${issueId} to check who may close it.` });
       }
-      if (hasOwnerCloses(issue)) {
+      const label = Array.isArray(issue.labels) && issue.labels.find(isOwnerLabel(ownerLabel));
+      if (label) {
         throw new BeadsError({
-          message: `${issueId} is labeled ${BEADS_OWNER_CLOSES_LABEL}: only the owner closes it, from T3. Do not close it or remove the label any other way, including the bd CLI. Add a note saying what is done and what is still missing instead.`,
+          message: `${issueId} is labeled ${label}: only the owner closes it, from T3. Do not close it or remove the label any other way, including the bd CLI. Add a note saying what is done and what is still missing instead.`,
         });
       }
     }
@@ -1330,7 +1378,8 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     httpRequest: BeadsHttpRequest,
   ) {
     const target = yield* targetOf(projectId);
-    return yield* send(target, () => guardedCall(target, httpRequest));
+    const settings = yield* readSettings;
+    return yield* send(target, () => guardedCall(target, httpRequest, settings));
   });
 
   const messageReferenceOf = (httpRequest: BeadsHttpRequest) => {
@@ -1448,6 +1497,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     issueId: string,
     action: BeadsOwnerActionInput["action"],
   ) {
+    const { ownerLabel } = yield* readSettings;
     const target = yield* targetOf(projectId);
     const path = `/issues/${encodeURIComponent(issueId)}`;
     const dropWaiting = async () => {
@@ -1467,7 +1517,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
       if (action === "release") {
         // bd matches a label by its exact spelling, so remove it the way the issue spells it.
         const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
-        const spelled = Array.isArray(labels) ? labels.filter(isOwnerClosesLabel) : [];
+        const spelled = Array.isArray(labels) ? labels.filter(isOwnerLabel(ownerLabel)) : [];
         return call(target, {
           method: "PATCH",
           path,

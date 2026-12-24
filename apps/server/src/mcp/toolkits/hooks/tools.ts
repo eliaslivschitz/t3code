@@ -1,7 +1,10 @@
 import {
+  LIFECYCLE_HOOK_MAX_NEXT_STEPS,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   LifecycleHookActionType,
+  LifecycleHookFlow,
+  LifecycleHookContinueOn,
   LifecycleHookDelivery,
   LifecycleHookRunOutcome,
   LifecycleHookScriptAction,
@@ -15,6 +18,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";
@@ -29,13 +33,7 @@ export const HOOK_RUNS_DEFAULT_LIMIT = 20;
 
 // What MCP can write: a thread-scope rule, with the model shape the other orchestrator tools take.
 // The handler maps it onto the contract's rule.
-const HookRuleInput = Schema.Struct({
-  id: TrimmedNonEmptyString,
-  name: TrimmedNonEmptyString,
-  enabled: Schema.Boolean,
-  threadId: ThreadId,
-  outcomes: Schema.optionalKey(Schema.Array(LifecycleHookRunOutcome)),
-  includeChildThreads: Schema.optionalKey(Schema.Boolean),
+const HookActionInput = {
   action: LifecycleHookActionType,
   script: Schema.optionalKey(LifecycleHookScriptAction),
   agents: Schema.optionalKey(
@@ -49,13 +47,29 @@ const HookRuleInput = Schema.Struct({
     }),
   ),
   workflow: Schema.optionalKey(LifecycleHookWorkflowAction),
+};
+const HookRuleInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  threadId: ThreadId,
+  outcomes: Schema.optionalKey(Schema.Array(LifecycleHookRunOutcome)),
+  includeChildThreads: Schema.optionalKey(Schema.Boolean),
+  ...HookActionInput,
+  on: Schema.optionalKey(LifecycleHookFlow.fields.on),
+  ...Struct.pick(LifecycleHookFlow.fields, ["when", "judge", "wakeMessage", "wakeOn"]),
+  next: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ ...HookActionInput, after: LifecycleHookContinueOn })).check(
+      Schema.isMaxLength(LIFECYCLE_HOOK_MAX_NEXT_STEPS),
+    ),
+  ),
   delivery: Schema.optionalKey(LifecycleHookDelivery),
 });
 export type HookRuleInput = typeof HookRuleInput.Type;
 
 const HooksTool = Tool.make("t3_hooks", {
   description:
-    "Lifecycle hooks: rules that run an action when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
+    "Lifecycle hooks: rules that run an action at a moment in a thread's life, by default when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
   parameters: Schema.Struct({
     action: Schema.Literals([...HOOK_READ_ACTIONS, "upsert", "toggle", "delete", "cancel"]),
     threadId: Schema.optionalKey(ThreadId),

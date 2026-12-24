@@ -1,0 +1,151 @@
+import type { Tensors } from "@t3tools/sound-studio/chain";
+import { expect, it } from "vite-plus/test";
+
+import { concat, StepsDictation } from "./dictation.ts";
+
+const nobody = () => Promise.reject(new Error("no model was expected"));
+const node = (id: string, type = id, params = {}) => ({ id, type, params });
+const wire = (from: string, to: string) => {
+  const [a = "", out = "out"] = from.split(".");
+  const [b = "", into = "in"] = to.split(".");
+  return { from: a, out, to: b, in: into };
+};
+const FRAME = 3_200;
+const spoken = Float32Array.from({ length: 20 * FRAME }, (_, i) => (i % 997) / 1_000);
+
+/** Hears speech in every frame until the given call, and fails from then on. */
+const vadUntil = (calls: number) => {
+  let called = 0;
+  return async (): Promise<Tensors> => {
+    if (++called > calls) throw new Error("the model broke");
+    return { output: { type: "float32", data: Float32Array.of(1), dims: [1, 1] } };
+  };
+};
+
+it("hears again what a step held when it failed in the middle of a dictation", async () => {
+  // The gate holds a second back, so it dies with sound that nobody else has.
+  const dictation = new StepsDictation(
+    {
+      nodes: [node("vad"), node("gate", "gate-audio")],
+      wires: [
+        wire("mic", "vad"),
+        wire("mic", "gate"),
+        wire("vad", "gate.gate"),
+        wire("gate", "engine"),
+        wire("engine", "draft"),
+      ],
+    },
+    "d0",
+    {
+      run: vadUntil(70),
+      bytes: async () => new Uint8Array(),
+      drop: () => undefined,
+      rewrite: nobody,
+    },
+  );
+  const heard: Float32Array[] = [];
+  const problems: string[] = [];
+  for (let at = 0; at < spoken.length; at += FRAME) {
+    const last = at + FRAME === spoken.length;
+    const reply = await dictation.sound(spoken.slice(at, at + FRAME), last);
+    heard.push(reply.heard);
+    problems.push(...reply.problems.map(({ type }) => type));
+  }
+  expect(problems).toEqual(["vad"]);
+  const all = concat(heard);
+  expect(all.length).toBe(spoken.length);
+  // The gate opens with a short fade; from there on it is the very sound that was spoken.
+  expect(all.subarray(1_600)).toEqual(spoken.subarray(1_600));
+  expect((await dictation.said("שלום עולם", "", true)).add).toBe("שלום עולם");
+});
+
+it("keeps sound that a step made too loud within what a recognition takes", async () => {
+  const dictation = new StepsDictation(
+    {
+      nodes: [node("highpass")],
+      wires: [wire("mic", "highpass"), wire("highpass", "engine"), wire("engine", "draft")],
+    },
+    "d0",
+    { run: nobody, bytes: nobody, drop: () => undefined, rewrite: nobody },
+  );
+  // A filter that takes the level out of a full-scale square wave jumps to nearly twice as much.
+  const square = Float32Array.from({ length: FRAME }, (_, i) => (i % 800 < 400 ? 1 : -1));
+  const { heard } = await dictation.sound(square, true);
+  expect(Math.max(...heard.map(Math.abs))).toBe(1);
+});
+
+it("asks the recognition from the first unwritten word when a transcription fails", async () => {
+  const dictation = new StepsDictation(
+    {
+      nodes: [node("zipformer")],
+      wires: [wire("mic", "zipformer"), wire("zipformer", "draft")],
+    },
+    "d0",
+    {
+      run: () => Promise.reject(new Error("the model broke")),
+      bytes: async () => new TextEncoder().encode("a 0\nb 1\n"),
+      drop: () => undefined,
+      rewrite: nobody,
+    },
+  );
+  const heard: Float32Array[] = [];
+  for (let at = 0; at < spoken.length; at += FRAME)
+    heard.push(
+      (await dictation.sound(spoken.slice(at, at + FRAME), at + FRAME === spoken.length)).heard,
+    );
+  expect(concat(heard)).toEqual(spoken);
+  const reply = await dictation.said("שלום", "", true);
+  expect(reply).toMatchObject({ add: "שלום", usesEngine: true });
+});
+
+it("gives a rewriting step every word once, and lets the words go on when its model fails", async () => {
+  const asked: [string, string][] = [];
+  // The gate breaks in the middle, after the first words already wait for their rewriting.
+  const dictation = new StepsDictation(
+    {
+      nodes: [node("vad"), node("gate-text"), node("short", "rewrite"), node("list", "rewrite")],
+      wires: [
+        wire("mic", "engine"),
+        wire("mic", "vad"),
+        wire("vad", "gate-text.gate"),
+        wire("engine", "gate-text"),
+        wire("gate-text", "short"),
+        wire("short", "list"),
+        wire("list", "draft"),
+      ],
+    },
+    "d0",
+    {
+      run: vadUntil(70),
+      bytes: async () => new Uint8Array(),
+      drop: () => undefined,
+      rewrite: async (step, text) => {
+        asked.push([step, text]);
+        if (step === "list") throw new Error("the model is away");
+        return "קצר";
+      },
+    },
+  );
+  const said = ["אחת שתיים", "שלוש", "ארבע", "חמש"];
+  const shown: string[] = [];
+  for (const [i, text] of said.entries()) {
+    for (let at = i * 5; at < i * 5 + 5; at++)
+      await dictation.sound(spoken.slice(at * FRAME, (at + 1) * FRAME), at === 19);
+    const reply = await dictation.said(text, "", false);
+    expect(reply.add).toBe("");
+    shown.push(reply.tentative);
+  }
+  expect(shown.at(-1)).toBe("אחת שתיים שלוש ארבע חמש");
+  expect(shown[0]).toBe("אחת שתיים");
+  const end = await dictation.said("", "", true);
+  expect(asked).toEqual([
+    ["short", "אחת שתיים שלוש ארבע חמש"],
+    ["list", "קצר"],
+  ]);
+  expect(end).toMatchObject({
+    add: "קצר",
+    tentative: "",
+    held: "",
+    problems: [{ id: "list", type: "rewrite", message: "the model is away" }],
+  });
+});

@@ -2384,7 +2384,10 @@ function ScheduledTaskEditorForm({
                   />
                 </Field>
                 <p className="text-xs text-muted-foreground">
-                  <T>Requests with the same key run only once within 7 days.</T>
+                  <T>
+                    Requests with the same key run only once within 7 days, or within the days
+                    chosen in the studio.
+                  </T>
                 </p>
                 <Field
                   label={gt`Coalesce key`}

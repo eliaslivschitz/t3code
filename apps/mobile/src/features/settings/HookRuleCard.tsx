@@ -40,6 +40,7 @@ import {
   removeHookReviewer,
   setHookReviewer,
   toggleHookOutcome,
+  hookRuleProject,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { useHookLabels } from "../hooks/useHookLabels";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
@@ -159,11 +160,14 @@ export function HookRuleCard(props: {
   const gt = useGT();
   const messages = useMessages();
   const labels = useHookLabels();
-  const scopeProjectId = rule.scope.type === "project" ? rule.scope.projectId : null;
-  const projects = useProjects().filter(
-    (project) =>
-      project.environmentId === props.environmentId &&
-      (project.archivedAt == null || project.id === scopeProjectId),
+  const environmentProjects = useProjects().filter(
+    (project) => project.environmentId === props.environmentId,
+  );
+  const scopeProject = hookRuleProject(rule, environmentProjects);
+  const scopeProjectId =
+    scopeProject?.id ?? (rule.scope.type === "project" ? rule.scope.projectId : null);
+  const projects = environmentProjects.filter(
+    (project) => project.archivedAt == null || project === scopeProject,
   );
   const config = useEnvironmentServerConfig(props.environmentId);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
@@ -175,7 +179,6 @@ export function HookRuleCard(props: {
     | null
   >(null);
 
-  const scopeProject = projects.find((project) => project.id === scopeProjectId);
   const scopeLabel =
     rule.scope.type === "global"
       ? gt`All projects`

@@ -1,22 +1,14 @@
-import {
-  applyChanges,
-  changesBetween,
-  equalJson,
-  mergeEdit,
-} from "@t3tools/client-runtime/studio/changes";
+import { applyChanges, changesBetween, mergeEdit } from "@t3tools/client-runtime/studio/changes";
 import type {
-  Json,
   StudioChange,
   StudioTopic,
   StudioTopics,
   StudioValues,
 } from "@t3tools/client-runtime/studio/protocol";
+import type { Voice } from "./app.ts";
+import { sameCanvas } from "./bind.ts";
 import {
-  Board,
   clean,
-  defaults,
-  freshId,
-  mend,
   sameWire,
   type BoardNode,
   type Field,
@@ -25,14 +17,19 @@ import {
   type NodeDef,
   type Wire,
 } from "./board.ts";
+import { asker, builder } from "./builder.ts";
 import type { CardFace, Face } from "./canvas.ts";
-import { button, complain, h, icon, iconButton, toast } from "./dom.ts";
+import { differences } from "./differences.ts";
+import { OWN } from "./extras.ts";
+import { button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import type { FieldEdit } from "./fields.ts";
-import { modelField, modelsField, threadField } from "./pickers.ts";
-import { differences, line, PipePanel, type Tab } from "./pipe-panel.ts";
-import { See } from "./see.ts";
+import { modelField, modelsField, projectsField, threadField } from "./pickers.ts";
+import { NOTHING, OFF, PipeEdit, type Source } from "./pipe-edit.ts";
+import { line, PipePanel, type Tab } from "./pipe-panel.ts";
+import type { See } from "./see.ts";
 import { Refusal, type Server } from "./server.ts";
-import type { Bar, Desk, Feature, Preset, SavedCanvas, Shell } from "./shell.ts";
+import { Shelf } from "./shelf.ts";
+import type { Bar, Desk, Feature, Preset, Shell } from "./shell.ts";
 import type { Store } from "./store.ts";
 
 /** Settings by their path, such as `magicComposer.pipeline`. `null` is one that is not saved. */
@@ -57,18 +54,6 @@ export interface Reading {
   /** These can be saved, and are worth knowing. */
   readonly warnings: readonly Note[];
 }
-const SAVE = {
-  settings: "settings.save",
-  phone: "phone.save",
-  tasks: "tasks.save",
-  memory: "memory.save",
-  tools: "tools.save",
-} as const;
-/** A place where settings are kept, and the paths that one canvas takes from it. */
-export interface Source {
-  readonly from: keyof typeof SAVE;
-  readonly paths: readonly string[];
-}
 /** A run that the canvas shows: the way it took, and what each card did. */
 export interface Run {
   readonly title: string;
@@ -86,6 +71,8 @@ export interface Doc {
   readonly id: string;
   readonly title: string;
   readonly note: string;
+  /** The computer that has it, where they do not all have the same. */
+  readonly env?: string;
 }
 export interface Docs {
   /** Names the list, such as "המשימות". */
@@ -94,6 +81,8 @@ export interface Docs {
   list(see: See, base: Values | undefined): readonly Doc[] | undefined | null;
   /** What to open until one is chosen, or when that one is gone. Without it, nothing. */
   first?(values: Values): string | undefined;
+  /** What the empty canvas says while none is open. */
+  readonly none?: string;
   newId(): string;
   /** Whether this one is saved. A new one is only a draft on this page until then. */
   has(values: Values, id: string): boolean;
@@ -105,14 +94,26 @@ export interface Docs {
   readonly starts: readonly {
     readonly title: string;
     readonly note: string;
-    graph(see: See, values: Values): Graph;
+    /** `extras` says whether there is a place for cards that the settings do not know. */
+    graph(see: See, values: Values, extras: boolean): Graph;
   }[];
+}
+
+/** Live pictures on some of the cards, such as what the camera sees. */
+export interface Pictures {
+  /** After every change of the canvas, before its cards are drawn. */
+  draw(edit: PipeEdit): void;
+  /** The picture of a card that has one. */
+  of(id: string): HTMLElement | undefined;
+  /** Whether the canvas is on screen. What makes the pictures stops when it is not. */
+  look(on: boolean): void;
 }
 
 /**
  * One pipeline of the system on the canvas. `toGraph` and `fromGraph` are the whole meaning of it:
  * the first draws saved settings, and the second reads them back from what a person changed.
- * Drafts, saving, conflicts and permissions are the same for all of them and live in `PipeDesk`.
+ * Saving and permissions are the same for all of them and live in `PipeEdit`, drafts and
+ * conflicts in `PipeDesk`.
  */
 export interface Pipe {
   readonly id: string;
@@ -124,31 +125,53 @@ export interface Pipe {
   /** Made once. Its lists of choices ask `see`, which fills up as the app answers. */
   kit(see: See): Kit;
   /** The part of the list of steps that can be used here. Without it, all of it. */
-  offers?(def: NodeDef, desk: PipeDesk): boolean;
+  offers?(def: NodeDef, now: PipeEdit): boolean;
+  /** Said next to a step in that list, such as the size of its download. */
+  extra?(def: NodeDef): string | undefined;
+  /** Kinds of card that take each other's place, where one of them is always there. */
+  readonly trades?: readonly string[];
   /**
    * Where the settings of a canvas are. `doc` is empty in a feature with one canvas, and until one
    * is chosen in a feature with many. With no sources there is nothing to show yet.
    */
   sources(doc: string, server: Server): readonly Source[];
+  /**
+   * The computer that the canvas is about, where they are not alike, such as the one that has the
+   * project of a new task. Without it, the one that has the canvas, or else any of them.
+   */
+  on?(edit: PipeEdit): string | undefined;
+  /** What the canvas knows of its computer. */
   readonly topics?: readonly PlainTopic[];
+  /** What it knows of every computer, because each has its own part, such as the runs. */
+  readonly each?: readonly PlainTopic[];
   readonly docs?: Docs;
   toGraph(values: Values, see: See, doc: string): Graph;
   fromGraph(graph: Graph, base: Values, see: See, doc: string): Reading;
   /** Follows a change of one card with what goes along with it. `key` is empty for a new card. */
-  settle?(graph: Graph, node: BoardNode, key: string, base: Values | undefined): void;
+  settle?(graph: Graph, node: BoardNode, key: string, base: Values | undefined, see: See): void;
   /** Runs at the end of every edit. For wires that follow from which cards there are. */
   arrange?(graph: Graph): void;
+  /** The ids that cards have once they are saved, by the ids that they have now, where those differ. */
+  savedIds?(graph: Graph): ReadonlyMap<string, string>;
   /** The settings alone decide which cards there are and where they stand, so an edit moves them. */
   readonly derived?: true;
   /** A card's own name, when its kind is not enough. */
   name?(node: BoardNode, see: See): string | undefined;
+  /** What a card explains about itself, when that of its kind does not fit. */
+  hint?(node: BoardNode): string | undefined;
   /** The middle of a card. Without it the card lists its settings. */
-  says?(node: BoardNode, see: See, desk: PipeDesk): string | undefined;
+  says?(node: BoardNode, see: See, now: PipeEdit): string | undefined;
+  /** Made once for each open page. */
+  pictures?(server: Server): Pictures;
   /** Why a card does nothing now, when that is not its own switch, such as "כבוי". */
-  idle?(node: BoardNode, desk: PipeDesk): string | undefined;
+  idle?(node: BoardNode, now: PipeEdit): string | undefined;
+  /** What does not happen yet, for a card that T3 Code cannot run. An agent can be sent to build it. */
+  lacks?(node: BoardNode, see: See): string | undefined;
+  /** Where the code behind this pipeline is, for that agent. */
+  readonly code?: string;
   /** A word or two on how it stands, such as "פועל". */
   headline?(values: Values, see: See): string;
-  presets?(desk: PipeDesk): readonly Preset[];
+  presets?(now: PipeEdit): readonly Preset[];
   readonly tabs: readonly Tab[];
   /** The main button while there is nothing to save. */
   readonly main?: {
@@ -164,6 +187,8 @@ export interface Pipe {
   starts?(values: Values, changes: readonly StudioChange[]): boolean;
   /** The page of the app's settings on the same subject. */
   readonly settings?: string;
+  /** Some of its cards can use the voices that the sound canvas recorded. */
+  readonly voices?: true;
 }
 
 /**
@@ -182,77 +207,42 @@ function place(next: Graph, old: Graph) {
   return all;
 }
 
-class PipeBoard extends Board {
-  onEdit: () => void = () => undefined;
-  settle: (graph: Graph, node: BoardNode, key: string) => void = () => undefined;
-  arrange: (graph: Graph) => void = () => undefined;
-  protected edited() {
-    this.onEdit();
-  }
-  override change(edit: (graph: Graph) => void, step = true) {
-    super.change((graph) => {
-      edit(graph);
-      this.arrange(graph);
-    }, step);
-  }
-  protected build(def: NodeDef, at: { x: number; y: number }): BoardNode {
-    return { id: def.single ? def.type : freshId(), type: def.type, ...at, params: defaults(def) };
-  }
-  protected override adjust(node: BoardNode, graph: Graph, key: string) {
-    this.settle(graph, node, key);
-  }
-  /** Shows a canvas from somewhere else. What was undoable belonged to the last one. */
-  open(graph: Graph) {
-    this.graph = graph;
-    this.forget();
-    this.wire = undefined;
-    if (!this.node(this.selected)) this.selected = undefined;
-    this.tell("graph");
-  }
-}
+/** Whether this kit has every card and every wire of a canvas. */
+const fits = (kit: Kit, graph: Graph) => {
+  const known = clean(kit, graph);
+  return known.nodes.length === graph.nodes.length && known.wires.length === graph.wires.length;
+};
 
 interface Kept {
   readonly graph: Graph;
   /** The settings that a draft started from. Without one, the graph only says where cards stand. */
   readonly base?: Values;
+  /** The computer that has the canvas, where they do not all have the same. */
+  readonly env?: string;
 }
-type Draft = Required<Kept>;
-/** Everything that a canvas says, whatever the places of its cards. */
-const meaning = ({ nodes, wires }: Graph) =>
-  ({
-    nodes: Object.fromEntries(nodes.map(({ id, type, params }) => [id, [type, params]])),
-    wires: Object.fromEntries(wires.map((w) => [[w.from, w.out, w.to, w.in].join(" "), true])),
-  }) as unknown as Json;
-const NOTHING: Reading = { values: {}, problems: [], warnings: [] };
+type Draft = Required<Pick<Kept, "graph" | "base">>;
+type Start = (values: Values) => Graph;
 
 /** The canvas of one pipeline, between what the server has saved and what a person changes. */
-export class PipeDesk implements Desk {
-  readonly pipe: Pipe;
+export class PipeDesk extends PipeEdit implements Desk {
   readonly shell: Shell;
-  readonly server: Server;
-  readonly see = new See();
-  readonly board: PipeBoard;
   readonly face: PipeFace;
   readonly panel: PipePanel;
   readonly begins = true;
   readonly moving = false;
-  readonly top: readonly HTMLElement[];
-  /** Which canvas is open, in a feature that has many. */
-  doc = "";
-  /** The saved settings that the canvas started from. */
-  base: Values | undefined;
+  readonly pictures: Pictures | undefined;
   /** What is saved now, also where the draft could not take it in. */
   private latest: Values | undefined;
-  reading = NOTHING;
-  changes: readonly StudioChange[] = [];
   run: Run | undefined;
-  saved: readonly SavedCanvas[] = [];
+  private readonly shelf: Shelf;
   private readonly store: Store;
   private readonly stops: (() => void)[] = [];
   private trouble: Refusal | undefined;
   private saving = false;
   /** Counts the times that this desk started over, so a late answer cannot mix two canvases. */
   private turn = 0;
+  /** What the open canvas begins with. Unset until this device looked up what it keeps of it. */
+  private begin: { kept: Kept | undefined; start: Start | undefined } | undefined;
   /** The canvas was not on screen yet: its cards may need places, and the view a start. */
   private unseen: "place" | "look" | undefined;
   private wanted: string | undefined;
@@ -260,69 +250,58 @@ export class PipeDesk implements Desk {
   private any = true;
   /** New canvases that were not saved yet, by id. The list shows them too. */
   private drafts: readonly string[] = [];
-  private readonly computer = button("", "computer", () => this.computers(), {
-    class: "b quiet where",
-  });
 
-  private constructor(pipe: Pipe, shell: Shell, server: Server, store: Store) {
-    this.pipe = pipe;
+  private constructor(pipe: Pipe, shell: Shell, server: Server, store: Store, shelf: Shelf) {
+    super(pipe, server);
     this.shell = shell;
-    this.server = server;
     this.store = store;
-    this.board = new PipeBoard(pipe.kit(this.see));
-    this.board.onEdit = () => this.edited();
-    this.board.settle = (graph, node, key) => pipe.settle?.(graph, node, key, this.base);
-    this.board.arrange = (graph) => pipe.arrange?.(graph);
+    this.shelf = shelf;
     this.face = new PipeFace(this);
     this.panel = new PipePanel(this);
-    this.top = [this.computer];
-    this.nameComputer();
+    const pictures = (this.pictures = pipe.pictures?.(server));
+    // The first to hear of a change, so the page finds the pictures when it draws the cards.
+    if (pictures) this.board.onChange((part) => part === "graph" && pictures.draw(this));
     server.onEnv((moved) => {
-      if (moved || (this.trouble && server.here?.state === "on")) {
-        if (moved) {
-          this.see.forget();
-          this.any = true;
-          if (pipe.docs && !pipe.docs.first) this.doc = "";
-        }
-        void this.follow();
-      }
-      this.nameComputer();
-      this.refresh();
+      if (moved || (this.trouble && server.here?.state === "on")) this.listen();
+      this.heard();
     });
+    for (const topic of pipe.each ?? [])
+      server.watchEach(
+        topic,
+        null,
+        (all) => {
+          this.see.setEach(topic, all);
+          this.heard();
+        },
+        (no) => {
+          this.see.lost = no.message;
+          this.refresh();
+        },
+      );
   }
   static async open(pipe: Pipe, shell: Shell, server: Server, store: Store) {
-    const desk = new PipeDesk(pipe, shell, server, store);
-    desk.saved = (await store.get<SavedCanvas[]>(`canvases:${pipe.id}`)) ?? [];
+    const shelf = await Shelf.open(pipe.id, store, server),
+      desk = new PipeDesk(pipe, shell, server, store, shelf);
     if (pipe.docs) desk.doc = (await store.get<string>(`doc:${pipe.id}`)) ?? "";
     void desk.follow();
     return desk;
   }
 
-  get presets(): readonly Preset[] {
-    return this.pipe.presets?.(this) ?? [];
-  }
   get dirty() {
     return this.changes.length > 0 || this.reading.problems.length > 0;
   }
   private get key() {
-    return `draft:${this.pipe.id}:${this.server.env ?? ""}:${this.doc}`;
-  }
-
-  private toGraph(values: Values) {
-    return this.pipe.toGraph(values, this.see, this.doc);
-  }
-  private fromGraph(graph: Graph, base: Values) {
-    return this.pipe.fromGraph(graph, base, this.see, this.doc);
+    return `draft:${this.pipe.id}:${this.doc}`;
   }
 
   /**
    * Reads the settings behind the canvas, and hears about every change of them from now on.
    * `start` is what a new canvas begins with, before anything of it is saved.
    */
-  private async follow(start?: (values: Values) => Graph) {
+  private async follow(start?: Start) {
     const turn = ++this.turn;
-    this.see.env = this.server.env;
     for (const stop of this.stops.splice(0)) stop();
+    this.begin = undefined;
     this.base = undefined;
     this.latest = undefined;
     this.reading = NOTHING;
@@ -331,9 +310,46 @@ export class PipeDesk implements Desk {
     this.run?.stop?.();
     this.run = undefined;
     this.board.open({ nodes: [], wires: [] });
-    const kept = start ? undefined : await this.store.get<Kept>(this.key);
+    const kept = start ? undefined : this.usable(await this.store.get<Kept>(this.key));
     if (this.pipe.docs) this.drafts = (await this.store.get<string[]>(this.draftsKey)) ?? [];
     if (turn !== this.turn) return;
+    this.begin = { kept, start };
+    this.place ??= kept?.env;
+    this.settleOn();
+    this.listen();
+  }
+  /**
+   * A draft that another version of this page left may have cards or ports that are gone, and the
+   * rest of it says something else. Only a canvas that was never saved is worth keeping like that.
+   */
+  private usable(kept: Kept | undefined): Kept | undefined {
+    if (!kept?.base || fits(this.board.kit, kept.graph)) return kept;
+    const { docs } = this.pipe;
+    return docs && !docs.has(kept.base, this.doc) ? kept : undefined;
+  }
+  override load(graph: Graph) {
+    super.load(graph);
+    if (!fits(this.board.kit, graph))
+      toast("הקנבס הזה נשמר בגרסה אחרת, ומה שכבר לא קיים הושמט ממנו");
+  }
+  /** Something arrived about what is around the canvas. */
+  private heard() {
+    this.read();
+    if (this.wanted !== undefined) this.goTo(this.wanted);
+    else if (this.any && !this.sources.length && this.docs?.[0]) void this.openDoc(this.docs[0]);
+    else if (this.settleOn()) this.listen();
+    this.refresh();
+  }
+  /**
+   * Hears everything that the canvas shows, on the computer that it works on now. With a canvas
+   * that is open already, what comes is only news about it, also when it comes from another one.
+   */
+  private listen() {
+    if (!this.begin) return;
+    const { kept, start } = this.begin;
+    for (const stop of this.stops.splice(0)) stop();
+    this.trouble = undefined;
+    this.see.forget();
     for (const topic of this.pipe.topics ?? [])
       this.stops.push(
         this.server.watch(
@@ -341,11 +357,7 @@ export class PipeDesk implements Desk {
           null,
           (data) => {
             this.see.set(topic, data);
-            this.read();
-            if (this.wanted !== undefined) this.goTo(this.wanted);
-            else if (this.any && !this.sources.length && this.docs?.[0])
-              void this.openDoc(this.docs[0].id);
-            this.refresh();
+            this.heard();
           },
           (no) => {
             this.see.lost = no.message;
@@ -362,7 +374,7 @@ export class PipeDesk implements Desk {
           { paths: source.paths },
           (data) => {
             parts.set(source, data);
-            if (parts.size < sources.length) return;
+            if (sources.some((s) => !s.late && !parts.has(s))) return;
             const got: Values = Object.assign({}, ...parts.values());
             this.latest = got;
             if (this.base) this.arrive(got, { base: this.base, graph: this.board.graph });
@@ -370,6 +382,7 @@ export class PipeDesk implements Desk {
             else this.arrive(got, kept);
           },
           (no) => {
+            if (source.late) return;
             this.trouble = no;
             this.refresh();
           },
@@ -377,26 +390,14 @@ export class PipeDesk implements Desk {
       );
   }
 
-  /** A canvas from somewhere else, with every step that is always there. */
-  private whole(graph: Graph, values: Values) {
-    const { kit } = this.board,
-      now = this.toGraph(values),
-      // Another version of this page may not know all fields, and those say what is saved.
-      nodes = graph.nodes.map((n) => {
-        const like = now.nodes.find((o) => o.id === n.id && o.type === n.type);
-        return { ...n, params: { ...like?.params, ...n.params } };
-      }),
-      all = mend(kit, clean(kit, { ...graph, nodes }), now);
-    this.pipe.arrange?.(all);
-    return all;
-  }
   /** Brings what is saved now together with what the canvas has, so neither is lost. */
   private arrive(now: Values, { graph: old, base }: Partial<Kept> = {}) {
     const open = this.base !== undefined,
       kept: Draft | undefined = old && base && { graph: old, base },
       { docs } = this.pipe,
       first = docs?.has(now, this.doc) === false ? docs.first?.(now) : undefined;
-    if (first !== undefined && (!kept || !this.edits(kept))) return void this.openDoc(first);
+    if (first !== undefined && (!kept || !this.edits(kept)))
+      return void this.openDoc({ id: first });
     if (
       docs &&
       !docs.first &&
@@ -405,7 +406,7 @@ export class PipeDesk implements Desk {
     ) {
       if (!kept || !this.edits(kept)) {
         toast("מה שהיה פתוח כאן כבר לא קיים");
-        return void this.openDoc("");
+        return void this.openDoc();
       }
       toast("זה נמחק בינתיים. השינויים שלך נשארו כאן, ושמירה תיצור אותו מחדש");
       return this.put(open ? kept.graph : this.whole(kept.graph, now), now);
@@ -415,7 +416,15 @@ export class PipeDesk implements Desk {
       return this.put(next, now, old !== undefined && place(next, old));
     }
     const graph = open ? kept.graph : this.whole(kept.graph, now);
-    if (!changesBetween(kept.base, now).length) return open ? this.refresh() : this.put(graph, now);
+    // A new one that shares nothing with others has nothing to bring together.
+    if (docs && !docs.first && !docs.has(now, this.doc)) return this.put(graph, now);
+    if (!changesBetween(kept.base, now).length) {
+      if (!open) return this.put(graph, now);
+      // Nothing changed, but this may be the first time that a late part of it is there.
+      this.base = now;
+      this.read();
+      return this.refresh();
+    }
     const same = this.fromGraph(graph, now);
     if (!same.problems.length && !changesBetween(now, same.values).length) {
       if (!open) return this.put(graph, now);
@@ -447,6 +456,7 @@ export class PipeDesk implements Desk {
     this.keep();
     this.board.open(graph);
     this.settleView();
+    if (this.settleOn()) this.listen();
     this.refresh();
   }
   /** Gives the cards their places and the view its start, once they are on screen to be measured. */
@@ -459,9 +469,23 @@ export class PipeDesk implements Desk {
   }
   shown() {
     this.settleView();
+    this.pictures?.look(true);
+    if (this.pipe.voices) void this.hearVoices();
+  }
+  left() {
+    this.pictures?.look(false);
+  }
+  /** Looked up each time, because the sound canvas may have recorded another one meanwhile. */
+  private async hearVoices() {
+    this.see.recorded = (await this.store.get<readonly Voice[]>("voices")) ?? [];
+    this.check();
+  }
+  extra(def: NodeDef) {
+    const text = this.pipe.extra?.(def);
+    return text === undefined ? undefined : [" ", h("bdi", {}, text)];
   }
 
-  private edited() {
+  protected override edited() {
     if (!this.base) return;
     const before = JSON.stringify(this.reading);
     this.read();
@@ -477,35 +501,31 @@ export class PipeDesk implements Desk {
       this.board.tidy(this.shell.canvas.height, false);
       if (this.board.selected) this.shell.canvas.reveal(this.board.selected);
     }
+    if (this.settleOn()) this.listen();
     // On a wide screen it stands next to the canvas, and says what saving would change.
     this.panel.render();
-  }
-  private read() {
-    if (!this.base) return;
-    this.reading = this.fromGraph(this.board.graph, this.base);
-    this.changes = changesBetween(this.base, this.reading.values);
   }
   private keep() {
     const base = this.base!,
       { nodes, wires } = this.board.graph,
-      draft = !equalJson(meaning(this.board.graph), meaning(this.toGraph(base))),
+      draft = !sameCanvas(this.board.graph, this.toGraph(base)),
       kept: Kept = draft
         ? { base, graph: structuredClone(this.board.graph) }
-        : { graph: { nodes: nodes.map((n) => ({ ...n, params: {} })), wires } };
-    void this.store.set(this.key, kept);
+        : { graph: { nodes: nodes.map((n) => ({ ...n, params: {} })), wires } },
+      env = this.pipe.on?.(this) ?? this.place;
+    void this.store.set(this.key, env === undefined ? kept : { ...kept, env });
     if (this.pipe.docs && this.doc) this.keepDraft(!this.pipe.docs.has(this.base!, this.doc));
   }
   private get draftsKey() {
-    return `drafts:${this.pipe.id}:${this.server.env ?? ""}`;
+    return `drafts:${this.pipe.id}`;
   }
   private keepDraft(on: boolean) {
     if (this.drafts.includes(this.doc) === on) return;
     this.drafts = on ? [this.doc, ...this.drafts] : this.drafts.filter((id) => id !== this.doc);
     void this.store.set(this.draftsKey, this.drafts);
   }
-  /** Something a feature looked up by itself arrived, and what the canvas says may depend on it. */
-  check() {
-    this.read();
+  override check() {
+    super.check();
     this.refresh();
   }
   /** Draws again what depends on more than the canvas itself. */
@@ -518,30 +538,6 @@ export class PipeDesk implements Desk {
     this.panel.render();
   }
 
-  private get sources() {
-    return this.pipe.sources(this.doc, this.server);
-  }
-  /** Whether this device may save here. Settings of the phone in hand are always its own. */
-  private get allowed() {
-    const { can } = this.server.here ?? {},
-      starts = this.pipe.starts?.(this.reading.values, this.changes) === true;
-    return this.sources.every(
-      (s) =>
-        s.from === "phone" ||
-        !this.changes.some((c) => s.paths.includes(c.path)) ||
-        // A task starts work, and is no setting of that computer.
-        (s.from === "tasks"
-          ? can?.operate === true
-          : s.from === "memory"
-            ? can?.providers === true
-            : s.from === "tools"
-              ? !this.see.get("tools.about")?.locked.includes(this.doc) &&
-                this.changes.every((c) =>
-                  c.path === "servers" ? can?.providers === true : can?.settings === true,
-                )
-              : can?.settings === true && (!starts || can.operate)),
-    );
-  }
   async save() {
     const { problems } = this.reading;
     if (problems.length) {
@@ -560,30 +556,41 @@ export class PipeDesk implements Desk {
       this.latest = { ...this.latest, ...kept };
       this.base = { ...this.base, ...kept };
       this.read();
-      // An older computer drops what it does not know, and then the canvas shows what it kept.
+      // An older T3 Code drops what it does not know, and then the canvas shows what it kept.
       const other = this.changes.length > 0 && JSON.stringify(this.board.graph) === drawn;
       if (other) this.start(this.base);
       this.keep();
-      toast(other ? "המחשב לא שמר הכול כמו שביקשת. כאן מופיע מה ששמור" : "נשמר");
+      toast(other ? "לא הכול נשמר כמו שביקשת. כאן מופיע מה ששמור" : "נשמר");
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       if (e.code === "conflict" && turn === this.turn) this.conflict(e.data as Values);
-      else if (e.code === "unknown") toast("לא ברור אם זה נשמר. מה ששמור יופיע כאן כשהמחשב יענה");
+      else if (e.code === "unknown") toast("לא ברור אם זה נשמר. מה ששמור יופיע כאן כשהחיבור יחזור");
       else toast(e.message);
     } finally {
       this.saving = false;
       this.refresh();
     }
   }
-  /** Saves changes on that computer, where each of them belongs, and answers what is there now. */
-  private async send(changes: readonly StudioChange[], env: string | null, sources = this.sources) {
-    const saved: Values[] = [];
-    for (const { from, paths } of sources) {
-      const own = changes.filter((c) => paths.includes(c.path));
-      if (own.length)
-        saved.push(await this.server.ask(SAVE[from], { changes: own }, undefined, env));
-    }
-    return Object.assign({}, ...saved) as Values;
+  /**
+   * Saves only the cards that the settings do not know, by which nothing works differently. Answers
+   * whether they are saved now, for an agent that has to find one of them.
+   */
+  async saveExtras() {
+    const { base, turn } = this,
+      { docs } = this.pipe,
+      path = this.extras();
+    if (!base || path === undefined || !(path in base) || docs?.has(base, this.doc) === false)
+      return false;
+    const changes = this.changes.filter((c) => c.path === path);
+    if (!changes.length) return true;
+    const kept = await this.send(changes, this.server.env);
+    if (turn !== this.turn) return true;
+    this.latest = { ...this.latest, ...kept };
+    this.base = { ...this.base, ...kept };
+    this.read();
+    this.keep();
+    this.refresh();
+    return true;
   }
   /** Draws saved settings, with the cards where they are. */
   private start(values: Values) {
@@ -671,12 +678,15 @@ export class PipeDesk implements Desk {
   private discard() {
     const { docs } = this.pipe;
     if (docs && !docs.has(this.base!, this.doc)) {
-      const { doc } = this,
+      const { doc: id, place: env } = this,
         { graph } = this.board;
       void this.store.set(this.key, undefined);
       this.keepDraft(false);
-      void this.openDoc("");
-      toast("הטיוטה נמחקה", { label: "להחזיר", run: () => void this.openDoc(doc, () => graph) });
+      void this.openDoc();
+      toast("הטיוטה נמחקה", {
+        label: "להחזיר",
+        run: () => void this.openDoc({ id, env }, () => graph),
+      });
       return;
     }
     // Undo cannot go back to a draft from before something else was saved.
@@ -690,10 +700,11 @@ export class PipeDesk implements Desk {
 
   /** Brings a card into view and opens it. In a feature with many canvases, a canvas. */
   goTo(at: string) {
-    const list = this.docs;
+    const list = this.docs,
+      doc = list?.find((d) => d.id === at);
     this.wanted = undefined;
-    if (list?.some((d) => d.id === at)) {
-      if (at !== this.doc) void this.openDoc(at);
+    if (doc) {
+      if (at !== this.doc) void this.openDoc(doc);
     } else if (!this.base || list === undefined) this.wanted = at;
     else if (this.board.node(at)) this.shell.show(at);
   }
@@ -716,16 +727,21 @@ export class PipeDesk implements Desk {
     const { docs } = this.pipe;
     return docs ? docs.list(this.see, this.base) : null;
   }
-  async openDoc(id: string, start?: (values: Values) => Graph) {
+  /** The name of the open canvas, in a feature that has many. */
+  get docTitle() {
+    return this.docs?.find((d) => d.id === this.doc)?.title;
+  }
+  async openDoc({ id, env }: { id: string; env?: string | undefined } = { id: "" }, start?: Start) {
     this.doc = id;
+    this.place = env;
     this.any = false;
     void this.store.set(`doc:${this.pipe.id}`, id);
     await this.follow(start);
   }
   /** What is saved at some paths right now. */
-  private once({ from, paths }: Source) {
+  private once({ from, paths }: Source, env: string | null) {
     return new Promise<Values>((resolve, reject) => {
-      const stop = this.server.watch(from, { paths }, resolve, reject);
+      const stop = this.server.watch(from, { paths }, resolve, reject, env);
       setTimeout(() => {
         stop();
         reject(new Refusal("not_connected", ""));
@@ -755,22 +771,22 @@ export class PipeDesk implements Desk {
     ]);
   }
   /** Deletes one canvas from the settings themselves. */
-  private async deleteDoc({ id, title }: Doc) {
-    const sources = this.pipe.sources(id, this.server),
-      { doc } = this,
-      { env } = this.server,
+  private async deleteDoc({ id, title, env: has }: Doc) {
+    const sources = this.sourcesOf(id),
+      { doc, place } = this,
+      env = has ?? this.server.env,
       { final, first } = this.pipe.docs!;
     try {
       const was: Values = Object.assign(
           {},
-          ...(await Promise.all(sources.map((s) => this.once(s)))),
+          ...(await Promise.all(sources.map((s) => this.once(s, env)))),
         ),
-        without = this.pipe.docs!.without?.(was, id);
+        without = this.without(was, id);
       if (!without) return;
       // Closed first, so that its end does not look like someone else's doing.
-      if (id === doc && !first) await this.openDoc("");
+      if (id === doc && !first) await this.openDoc();
       await this.send(changesBetween(was, without), env, sources);
-      if (id === this.doc) await this.openDoc("");
+      if (id === this.doc) await this.openDoc();
       toast(
         `"${title}" נמחק`,
         final === undefined
@@ -782,29 +798,15 @@ export class PipeDesk implements Desk {
       );
     } catch (e) {
       complain(e);
-      if (id === doc && !this.doc) void this.openDoc(doc);
+      if (id === doc && !this.doc) void this.openDoc({ id, env: place });
     }
   }
 
-  title = (id: string) => this.face.title(id);
-  offers = (def: NodeDef) => this.sources.length > 0 && (this.pipe.offers?.(def, this) ?? true);
-  saveAs = (name: string) =>
-    this.keepSaved([
-      { id: freshId(), name, graph: structuredClone(this.board.graph) },
-      ...this.saved,
-    ]);
-  drop = (id: string) => this.keepSaved(this.saved.filter((c) => c.id !== id));
-  private async keepSaved(saved: readonly SavedCanvas[]) {
-    this.saved = saved;
-    await this.store.set(`canvases:${this.pipe.id}`, saved);
+  get saved() {
+    return this.shelf.canvases;
   }
-  load(graph: Graph) {
-    if (!this.base) return;
-    const all = this.whole(graph, this.base);
-    this.board.replace(
-      this.pipe.derived ? this.toGraph(this.fromGraph(all, this.base).values) : all,
-    );
-  }
+  saveAs = (name: string) => this.shelf.add(name, this.board.graph);
+  drop = (id: string) => this.shelf.drop(id);
   /** The canvases of this feature, above the ready-made ones in the same sheet. */
   more() {
     const { docs } = this.pipe,
@@ -820,7 +822,7 @@ export class PipeDesk implements Desk {
             class: `item${id === this.doc ? " on" : ""}`,
             onclick: () => {
               void this.shell.close();
-              void this.openDoc(id);
+              void this.openDoc({ id });
             },
           },
           h("span", { class: "grow" }, h("strong", {}, "טיוטה"), h("small", {}, "עוד לא נשמרה")),
@@ -839,7 +841,7 @@ export class PipeDesk implements Desk {
                   class: `item grow${d.id === this.doc ? " on" : ""}`,
                   onclick: () => {
                     void this.shell.close();
-                    void this.openDoc(d.id);
+                    void this.openDoc(d);
                   },
                 },
                 h("span", { class: "grow" }, h("strong", {}, d.title), h("small", {}, d.note)),
@@ -862,8 +864,12 @@ export class PipeDesk implements Desk {
             type: "button",
             class: "item",
             onclick: () => {
+              // Asked before the new canvas opens, because that place may be the last to answer.
+              const extras = this.offers(OWN);
               void this.shell.close();
-              void this.openDoc(docs.newId(), (values) => s.graph(this.see, values));
+              void this.openDoc({ id: docs.newId() }, (values) =>
+                s.graph(this.see, values, extras),
+              );
             },
           },
           icon("plus"),
@@ -876,68 +882,113 @@ export class PipeDesk implements Desk {
   field(_id: string, f: Field, edit: FieldEdit) {
     if (f.type === "model") return modelField(f, edit, this.see);
     if (f.type === "models") return modelsField(f, edit, this.see);
+    if (f.type === "projects") return projectsField(f, edit, this.see);
     if (f.type === "thread") return threadField(f, edit, this.see, this.server);
     return undefined;
   }
   above(id: string) {
-    const { problems, warnings } = this.reading;
+    const { problems, warnings } = this.reading,
+      still = this.still(id),
+      say = (tone: string, texts: readonly (string | undefined)[]) =>
+        texts.map((text) => text && h("p", { class: `said ${tone}` }, text)),
+      of = (notes: readonly Note[]) => notes.filter((n) => n.node === id).map((n) => n.text);
     return [
       this.run?.above?.(id),
-      ...problems.filter((p) => p.node === id).map((p) => h("p", { class: "said bad" }, p.text)),
-      ...warnings.filter((w) => w.node === id).map((w) => h("p", { class: "said warn" }, w.text)),
+      ...say("bad", of(problems)),
+      ...say("warn", of(warnings)),
+      // The canvas has no warnings about a card that takes no part, so the open card says all of it.
+      ...(still === undefined
+        ? []
+        : say("warn", [still === OFF ? undefined : still, this.lacks(this.board.node(id)!)])),
     ];
   }
   below(id: string) {
-    return this.pipe.below?.(this.board.node(id)!, this);
+    const node = this.board.node(id)!;
+    return [
+      this.lacks(node) === undefined ? undefined : builder(this, id),
+      this.about(node).below?.(node, this),
+    ];
   }
-  /** A link of a chain can trade places without pulling three wires by hand. */
+  hint(id: string) {
+    const node = this.board.node(id)!;
+    return this.about(node).hint?.(node);
+  }
+  /** Said on the empty canvas of a feature with many, once it is known what there is to open. */
+  get none() {
+    return this.docs && !this.sources.length ? this.pipe.docs?.none : undefined;
+  }
+  /** A link of a chain can trade places, and a loose card can join it, without pulling wires. */
   actions(id: string) {
-    const { board } = this;
-    return ([-1, 1] as const).map((by) =>
-      board.beside(id, by) === undefined
-        ? undefined
-        : button(
-            by < 0 ? "מוקדם יותר" : "מאוחר יותר",
-            by < 0 ? "up" : "down",
+    const { board, shell } = this,
+      put = board.canLead(id)
+        ? button(
+            "לחבר לדרך",
+            "merge",
             () => {
-              board.shift(id, by);
-              this.shell.again();
+              board.lead(id);
+              board.tidy(shell.canvas.height, false);
+              shell.canvas.reveal(id);
+              shell.again();
             },
-            { class: "b" },
-          ),
-    );
+            { class: "b main" },
+          )
+        : undefined;
+    return [
+      put,
+      ([-1, 1] as const).map((by) =>
+        board.beside(id, by) === undefined
+          ? undefined
+          : button(
+              by < 0 ? "מוקדם יותר" : "מאוחר יותר",
+              by < 0 ? "up" : "down",
+              () => {
+                board.shift(id, by);
+                shell.again();
+              },
+              { class: "b" },
+            ),
+      ),
+      // A card that cannot run has a button of its own for that.
+      this.lacks(board.node(id)!) === undefined ? asker(this, id) : undefined,
+    ];
   }
 
   private get main() {
     const { main } = this.pipe;
     return main?.offered?.(this) === false ? undefined : main;
   }
+  /** Said while the computer that this canvas needs is not there. */
+  private get away() {
+    const { here, envs } = this.server;
+    if (this.ofDevice || !here || here.state === "on") return undefined;
+    if (envs.length < 2) return "המחשב לא מחובר";
+    // As long as another one is there, a canvas works with that one, unless only this one has it.
+    return envs.some((e) => e.state === "on")
+      ? `${here.label} לא מחובר`
+      : "אין עכשיו חיבור לאף מחשב";
+  }
   bar(): Bar {
-    const { here, envs } = this.server,
-      { main } = this,
+    const { main, away } = this,
       { problems, warnings } = this.reading,
-      away = here !== undefined && here.state !== "on",
-      where = envs.length > 1 && here ? ` ב־${here.label}` : "",
       headline = this.base ? (this.pipe.headline?.(this.reading.values, this.see) ?? "") : "",
       idle = !this.sources.length;
     const state = (): readonly [string, Bar["tone"]] => {
       if (this.saving) return ["שומר", ""];
       if (idle) return ["", ""];
-      if (!this.base)
-        return [this.trouble?.message ?? (away ? "המחשב לא מחובר" : "טוען"), away ? "warn" : ""];
+      if (!this.base) return [this.trouble?.message ?? away ?? "טוען", away ? "warn" : ""];
       if (problems.length)
         return [
           problems.length > 1 ? `${problems.length} דברים לתקן לפני השמירה` : problems[0]!.text,
           "bad",
         ];
       if (this.changes.length) {
-        if (away) return ["המחשב לא מחובר. הטיוטה שמורה כאן", "warn"];
+        if (away) return [`${away}. הטיוטה שמורה כאן`, "warn"];
         if (!this.allowed) return ["לחיבור הזה אין הרשאה לשנות את זה", "warn"];
         if (this.clashes.length) return ["חלק מזה השתנה בינתיים גם במקום אחר", "warn"];
         return ["יש שינויים שעוד לא נשמרו", "warn"];
       }
       if (warnings.length) return [warnings[0]!.text, "warn"];
-      return [`הכול שמור${where}`, ""];
+      return [`הכול שמור${this.ofDevice ? " במכשיר הזה" : ""}`, ""];
     };
     const [text, tone] = state(),
       ready = !this.saving && (problems.length > 0 || (this.allowed && !away));
@@ -964,39 +1015,8 @@ export class PipeDesk implements Desk {
     if (this.dirty) this.discard();
   }
   peek() {
-    const open = this.docs?.find((d) => d.id === this.doc);
-    return { text: "", rest: open ? `${open.title} · ${this.panel.titles}` : this.panel.titles };
-  }
-
-  private nameComputer() {
-    const { here, envs } = this.server,
-      label = here?.label ?? "מחשב";
-    this.computer.hidden = envs.length < 2;
-    this.computer.querySelector("span")?.remove();
-    this.computer.append(h("span", {}, label));
-    this.computer.setAttribute("aria-label", `המחשב: ${label}`);
-  }
-  private computers() {
-    const STATES = { on: "מחובר", connecting: "מתחבר", off: "לא מחובר" };
-    this.shell.sheet(
-      "באיזה מחשב?",
-      this.server.envs.map((e) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: `item${e.id === this.server.env ? " on" : ""}`,
-            onclick: () => {
-              void this.shell.close();
-              this.server.choose(e.id);
-            },
-          },
-          icon("computer"),
-          h("span", { class: "grow" }, h("strong", {}, e.label), h("small", {}, STATES[e.state])),
-          e.id === this.server.env ? icon("check") : undefined,
-        ),
-      ),
-    );
+    const open = this.docTitle;
+    return { text: "", rest: open ? `${open} · ${this.panel.titles}` : this.panel.titles };
   }
 }
 
@@ -1007,13 +1027,12 @@ class PipeFace implements Face {
     this.desk = desk;
   }
   title(id: string) {
-    const { board, pipe, see } = this.desk;
-    return pipe.name?.(board.node(id)!, see) ?? board.def(id).title;
+    return this.desk.title(id);
   }
   card(id: string, live: HTMLElement): CardFace {
-    const { board, pipe, see } = this.desk,
+    const { board } = this.desk,
       def = board.def(id),
-      { power } = def,
+      power = this.desk.power(id),
       words = h("div", { class: "words" }),
       on = () => board.node(id)!.params[power!] === true,
       flip = power
@@ -1026,12 +1045,11 @@ class PipeFace implements Face {
             onclick: () => board.setParam(id, power, !on()),
           })
         : undefined;
-    live.append(words);
+    fill(live, words, this.desk.pictures?.of(id));
     return {
       ...(flip ? { button: flip } : {}),
       update: () => {
-        const node = board.node(id)!,
-          text = pipe.says?.(node, see, this.desk) ?? settingsOf(def, node, see);
+        const text = this.desk.says(id);
         if (words.textContent !== text) words.textContent = text;
         flip?.setAttribute("aria-checked", String(on()));
       },
@@ -1043,7 +1061,7 @@ class PipeFace implements Face {
     if (done) return done;
     const bad = reading.problems.find((p) => p.node === id);
     if (bad) return [bad.text, "failed"];
-    const still = this.still(id);
+    const still = this.desk.still(id);
     if (still !== undefined) return [still, "off"];
     const warning = reading.warnings.find((w) => w.node === id);
     return warning ? [warning.text, "slow"] : ["", ""];
@@ -1055,33 +1073,21 @@ class PipeFace implements Face {
     return this.desk.run?.took?.(wire) ?? true;
   }
   idle(id: string) {
-    return this.still(id) !== undefined;
-  }
-  private still(id: string) {
-    const { board, pipe } = this.desk,
-      node = board.node(id)!,
-      { power } = board.def(id);
-    return power !== undefined && node.params[power] !== true
-      ? "כבוי"
-      : pipe.idle?.(node, this.desk);
+    return this.desk.still(id) !== undefined;
   }
   get banner() {
     const { run } = this.desk;
     return run && { text: run.title, close: () => this.desk.look(undefined) };
   }
+  get none() {
+    return this.desk.none;
+  }
 }
-/** The settings of a card in one line. */
-const settingsOf = (def: NodeDef, node: BoardNode, see: See) =>
-  def.fields
-    .filter((f) => f.id !== def.power && (!f.when || f.when(node.params)))
-    .map((f) => see.say(f, node.params))
-    .filter(Boolean)
-    .join(" · ");
 
 export const pipeFeature = (pipe: Pipe, server: Server, store: Store): Feature => ({
   id: pipe.id,
   title: pipe.title,
   note: pipe.note,
   icon: pipe.icon,
-  open: (shell) => PipeDesk.open(pipe, shell, server, store),
+  open: (shell) => PipeDesk.open(pipe, shell, server.apart(), store),
 });

@@ -2,11 +2,21 @@
 
 T3 Code separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control). [Magic Composer](./composer.md#magic-composer) rules are the same on every environment, so that page has nothing to choose.
 
+Some server settings are your own choices rather than facts about a computer, and those are also the same on every environment:
+
+- hooks, the stall watchdog, skills, workflows, memory and Beads
+- which model does what, idle compaction, auto-settle and limited threads
+- your words for dictation, and what happens to a video from the phone's camera
+- whether agents always get an MCP server, only on demand, or not at all
+- actions, both the default ones and a project's own
+
+Change one anywhere and it reaches your other environments while an app is connected to them. An environment that was off gets the change when it is back, and if you changed the same setting on both, the later change wins. In a list, such as your words, hooks or actions, that holds for each entry, so what you added on both is kept. An action that already ran by itself on one environment before you updated arrives on the others with that switched off. What belongs to a project reaches the environments that have the same repository, and a model reaches only the environments that have it. What belongs to one computer stays there: the speech engine, paths, scheduled tasks, accounts, keys, and the address of an MCP server.
+
 ## Scope and inheritance
 
 Use the **"Applying settings for …"** selector at the top of Settings (web/desktop) or the header filter (mobile) to choose which **environment(s)** and **project** you are editing:
 
-- **All environments**: Bulk-edits every currently connected environment (offline environments keep their values). Controls show **Mixed** where environments disagree.
+- **All environments**: Bulk-edits every currently connected environment (offline environments keep their values, except for [your own choices](#settings-and-project-overrides), which arrive later). Controls show **Mixed** where environments disagree.
 - **Project scope**: Creates a project override for that setting without changing environment defaults. Settings that cannot be overridden appear read-only.
 - **Inheritance order**: `Project override` → `Environment setting` → `t3.json` in the repo → `Built-in default`. Leave a setting on **Inherit** to defer to the next tier.
 - Click the **layers icon** beside a server setting to inspect its inheritance chain, jump to overriding projects, or **Reset all** back to the environment default.
@@ -58,6 +68,7 @@ Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desk
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Delivery** applies when runs continue a conversation in one thread. **Queue** waits for the current turn to finish. This is the default. Choose **Steer or start** to reach an agent that stays in one long turn. It sends the prompt to the active turn if the agent can accept it without interrupting work. It queues the prompt during approvals, questions, compaction, or a queue pause. Both modes start a turn if the thread is idle. Web and desktop show **Queued** while the prompt waits.
 - **Quiet runs**: A successful run with no reply (for example, a check that found nothing) moves its thread to Settled without a completion alert, even if the thread was active. The thread stays if, for example, it is pinned, snoozed, has auto-settle turned off for that thread, watches a pull request, or waits on you or on work. If that changes later, the earlier check does not settle it. A reply, a failure, or a question works as usual.
+- **After a run**: On the task's canvas in the [studio](./studio.md), choose whether its thread settles or snoozes after a run that succeeded, and whether the task turns off after one that failed. A thread somebody else wrote in during or after the run stays open.
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
 
 ### Webhook automations

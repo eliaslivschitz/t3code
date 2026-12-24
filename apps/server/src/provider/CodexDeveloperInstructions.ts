@@ -1,6 +1,10 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  buildOwnerInstructions,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -37,6 +41,26 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
+  readonly pullRequestLinking?: boolean;
+}
+
+// Codex truncates entries over 4,000 bytes, and a character takes at most four.
+const OWNER_ENTRY_CHARS = 1_000;
+
+/** The owner's instructions as entries of their own, which reach Codex without T3's tools too. */
+export function buildCodexOwnerContext(
+  owner: ProviderAdapterRuntimePolicy["ownerInstructions"],
+): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  const text = Array.from(buildOwnerInstructions(owner));
+  return Object.fromEntries(
+    Array.from({ length: Math.ceil(text.length / OWNER_ENTRY_CHARS) }, (_, index) => [
+      `t3_code_user_${String(index + 1).padStart(2, "0")}`,
+      {
+        kind: "application" as const,
+        value: text.slice(index * OWNER_ENTRY_CHARS, (index + 1) * OWNER_ENTRY_CHARS).join(""),
+      },
+    ]),
+  );
 }
 
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */

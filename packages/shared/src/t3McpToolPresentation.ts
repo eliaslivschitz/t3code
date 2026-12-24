@@ -471,6 +471,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_hooks: tool(["Manage", "Managing", "Managed", "lifecycle hooks"], "environment-update"),
+  t3_studio: tool(["Work on", "Working on", "Worked on", "a Studio canvas"], "environment-update"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

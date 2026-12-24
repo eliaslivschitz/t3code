@@ -22,6 +22,8 @@ const BeadBranchRow = Schema.Struct({
   forkPoint: Schema.String,
   abandonedAt: Schema.NullOr(IsoDateTime),
   abandonReason: Schema.NullOr(Schema.String),
+  /** When its merge did what the owner chose for a merge. */
+  mergeHandledAt: Schema.NullOr(IsoDateTime),
 });
 export type BeadBranchRow = typeof BeadBranchRow.Type;
 
@@ -54,6 +56,13 @@ export class BeadBranchesRepository extends Context.Service<
     readonly list: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<BeadBranchRow>, BeadBranchesRepositoryError>;
+    /** Projects with a branch linked since then whose merge is still to come. */
+    readonly awaitingMerge: (
+      since: string,
+    ) => Effect.Effect<ReadonlyArray<ProjectId>, BeadBranchesRepositoryError>;
+    readonly markMergeHandled: (
+      input: BeadBranchKey & { readonly at: string },
+    ) => Effect.Effect<void, BeadBranchesRepositoryError>;
     /** False when there is no such link. */
     readonly abandon: (
       input: BeadBranchKey & { readonly reason: string; readonly at: string },
@@ -88,7 +97,7 @@ const make = Effect.gen(function* () {
       SELECT project_id AS "projectId", bead_id AS "beadId", branch AS "branch",
         linked_at AS "linkedAt", linked_by_thread_id AS "linkedByThreadId",
         fork_point AS "forkPoint", abandoned_at AS "abandonedAt",
-        abandon_reason AS "abandonReason"
+        abandon_reason AS "abandonReason", merge_handled_at AS "mergeHandledAt"
       FROM bead_branches
       WHERE project_id = ${projectId}
       ORDER BY linked_at, bead_id, branch
@@ -137,6 +146,29 @@ const make = Effect.gen(function* () {
     list: Effect.fn("BeadBranchesRepository.list")((projectId: ProjectId) =>
       listRows(projectId).pipe(
         Effect.mapError(toSqlOrDecodeError("listBeadBranches", "BeadBranchRow")),
+      ),
+    ),
+    awaitingMerge: Effect.fn("BeadBranchesRepository.awaitingMerge")(
+      function* (since) {
+        const rows = yield* sql<{ readonly project_id: ProjectId }>`
+          SELECT DISTINCT project_id FROM bead_branches
+          WHERE merge_handled_at IS NULL AND abandoned_at IS NULL AND linked_at >= ${since}
+        `;
+        return rows.map((row) => row.project_id);
+      },
+      Effect.mapError(
+        (cause) => new PersistenceSqlError({ operation: "listBeadBranchesAwaitingMerge", cause }),
+      ),
+    ),
+    markMergeHandled: Effect.fn("BeadBranchesRepository.markMergeHandled")(
+      function* (input) {
+        yield* sql`
+          UPDATE bead_branches SET merge_handled_at = ${input.at}
+          WHERE project_id = ${input.projectId} AND bead_id = ${input.beadId} AND branch = ${input.branch}
+        `;
+      },
+      Effect.mapError(
+        (cause) => new PersistenceSqlError({ operation: "markBeadBranchMergeHandled", cause }),
       ),
     ),
     abandon: Effect.fn("BeadBranchesRepository.abandon")(

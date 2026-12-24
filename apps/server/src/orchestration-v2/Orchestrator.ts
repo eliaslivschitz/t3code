@@ -45,6 +45,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   LIFECYCLE_HOOK_REVIEWER_ID_PREFIX,
+  lifecycleHookFlows,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -20216,7 +20217,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) {
     const settings = yield* serverSettings.getSettings;
-    const hasRule = settings.lifecycleHooks.rules.some(
+    const hasRule = lifecycleHookFlows(settings.lifecycleHooks).some(
       (rule) => rule.enabled && rule.action !== "off",
     );
     // A reviewer's settled run still reports back after its rule is gone. Its id says so with no read.

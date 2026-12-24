@@ -60,6 +60,8 @@ import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
 import { magicComposerSync } from "./state/magicComposerSync.ts";
+import { userSettingsSync } from "./state/userSettingsSync.ts";
+import { startCanvasSync } from "./state/studioCanvases.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
@@ -182,7 +184,11 @@ export function App() {
     const stopIdleThreadPages = installIdleThreadPages();
     const stopDoneThreadBadge = installDoneThreadAppBadge();
     const stopMagicComposerSync = magicComposerSync.start(appAtomRegistry);
+    const stopUserSettingsSync = userSettingsSync.start(appAtomRegistry);
+    const stopCanvasSync = startCanvasSync();
     return () => {
+      stopCanvasSync();
+      stopUserSettingsSync();
       stopMagicComposerSync();
       stopDoneThreadBadge();
       stopMovedThreadDrafts();

@@ -75,7 +75,11 @@ const environment = (options: { subagent?: boolean; hookOrigin?: boolean } = {})
         }),
         Layer.mock(LifecycleHooks.LifecycleHooks)({
           originOf: () =>
-            Effect.succeed({ threadIds: new Set([own]), guarded: options.hookOrigin === true }),
+            Effect.succeed({
+              threadIds: new Set([own]),
+              guarded: options.hookOrigin === true,
+              scheduled: false,
+            }),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedSome(project) }),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {

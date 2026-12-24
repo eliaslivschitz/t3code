@@ -1,308 +1,103 @@
+import type { MagicComposerAnswerEffect, MagicComposerFlow } from "@t3tools/contracts";
+import { equalJson } from "@t3tools/client-runtime/studio/changes";
+import { isMagicComposerStepType } from "@t3tools/client-runtime/studio/magic-flow";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import { bind, optional, readFrom, shownOn } from "../bind.ts";
-import { COLUMN, kitOf, type BoardNode, type Graph, type NodeDef, type Port } from "../board.ts";
-import type { Note, Pipe, PipeDesk, Values } from "../pipe.ts";
-import type { Chosen, ModelRow, See } from "../see.ts";
+import { bind, optional, readFrom, sameCanvas, shownOn } from "../bind.ts";
+import {
+  COLUMN,
+  defaults,
+  kindOfStop,
+  kitOf,
+  wiresOf,
+  type BoardNode,
+  type Graph,
+  type NodeDef,
+} from "../board.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
+import type { Note, Pipe, Values } from "../pipe.ts";
+import type { Chosen, See } from "../see.ts";
+import type { Preset } from "../shell.ts";
+import { effectWarning } from "./magic-questions.ts";
 import { HISTORY, TRY } from "./magic-runs.ts";
-import { DESTINATIONS, isStage, PREFIX, stagesOf, type Stage } from "./magic-stages.ts";
+import { DESTINATIONS, ENDS, isStage, PREFIX, reached, STARTS, TAIL } from "./magic-stages.ts";
+import {
+  cardOf,
+  changesFor,
+  into,
+  KNOW,
+  LATER,
+  on,
+  OWN,
+  savedWay,
+  stepDefs,
+  stepProblems,
+  stepSays,
+  WAY,
+  WAY_PATHS,
+  wayOn,
+} from "./magic-steps.ts";
 
 const at = (key: string) => PREFIX + key;
+const SEND = "send",
+  DONE = "done",
+  ALL = DESTINATIONS.map(([kind]) => kind as string);
 
-const TEXT = "text",
-  KNOW = "know",
-  PLAN = "plan",
-  SEND = "send",
-  DONE = "done";
-const port = (id: string, kind: string, label: string, more: Partial<Port> = {}): Port => ({
-    id,
-    kind,
-    label,
-    ...more,
-  }),
-  FIXED = { fixed: true } as const,
-  planIn = port("plan", PLAN, "התוכנית", FIXED),
-  planOut = port("plan", PLAN, "התוכנית");
-
-const EFFORTS = [
-  "none",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultra",
-  "ultracode",
-  "ultrathink",
-  "persistent",
-] as const;
-
-const nodes = (see: See): readonly NodeDef[] => {
-  const step = (def: Omit<NodeDef, "fixed" | "single">): NodeDef => ({
-    ...def,
-    fixed: true,
-    single: true,
-  });
+/** The cards that are always there: where a message comes from, and what becomes of it. */
+const edgeDefs = (): readonly NodeDef[] => {
+  const card = (def: Omit<NodeDef, "fixed" | "single">): NodeDef => ({
+      ...def,
+      fixed: true,
+      single: true,
+    }),
+    end = (type: string, title: string, hint: string, icon: string) =>
+      card({
+        type,
+        group: "end",
+        floor: true,
+        title,
+        hint,
+        icon,
+        inputs: [{ ...into, optional: true }],
+        outputs: [],
+        fields: [],
+      });
   return [
-    step({
+    card({
       type: "from-thread",
       group: "start",
       title: "הודעה בשיחה קיימת",
-      hint: "מה שכתבת או הכתבת בשיחה פתוחה.",
+      hint: "מה שכתבת או הכתבת בשיחה פתוחה. הודעה עם קובץ, או פקודה שמתחילה ב־/ או ב־!, תמיד נשלחת כרגיל בלי לעבור כאן.",
       icon: "chat",
       inputs: [],
-      outputs: [port("text", TEXT, "הטקסט")],
+      outputs: [on()],
       power: "on",
       fields: [{ id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false }],
     }),
-    step({
+    card({
       type: "from-draft",
       group: "start",
       title: "טיוטה של שיחה חדשה",
-      hint: "מה שכתבת לפני שהשיחה נפתחה. גם סוכן שמבקש עוזר של ספק אחר בלי לבחור מודל מקבל מכאן הצעה.",
+      hint: "מה שכתבת לפני שהשיחה נפתחה. גם סוכן שמבקש עוזר של ספק אחר בלי לבחור מודל מקבל מכאן הצעה. הודעה עם קובץ, או פקודה, תמיד נשלחת כרגיל.",
       icon: "edit",
       inputs: [],
-      outputs: [port("text", TEXT, "הטקסט")],
+      outputs: [on()],
       power: "on",
       fields: [{ id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false }],
     }),
-    step({
-      type: "skip",
-      main: true,
-      group: "start",
-      title: "מה עובר ישר",
-      hint: "הודעה עם קובץ, או פקודה שמתחילה ב־/ או ב־!, נשלחת כרגיל בלי בדיקה.",
-      icon: "funnel",
-      inputs: [port("text", TEXT, "הטקסט", { many: true, ...FIXED })],
-      outputs: [port("text", TEXT, "הטקסט")],
-      fields: [],
-    }),
-    step({
-      type: "memory",
-      group: "know",
-      title: "הזיכרון",
-      hint: "מה שהזיכרון יודע וקשור להודעה. מחכים לו קצת יותר משנייה.",
-      icon: "memory",
-      inputs: [],
-      outputs: [port("know", KNOW, "מידע")],
-      power: "on",
-      fields: [{ id: "on", type: "toggle", label: "להשתמש בזיכרון", value: true }],
-    }),
-    step({
-      type: "guide",
-      group: "know",
-      title: "ההנחיות שלך",
-      hint: "הכללים שלך במילים. קוראים אותם כשבוחרים יעד ומודל. רק כשהמנוע מחלק למשימות הוא עוד לא רואה אותם.",
-      icon: "text",
-      inputs: [],
-      outputs: [port("know", KNOW, "מידע")],
-      fields: [
-        {
-          id: "all",
-          type: "area",
-          label: "כללי",
-          value: "",
-          placeholder: "למשל: באגים שמצאתי תמיד הולכים לשיחה חדשה",
-        },
-        {
-          id: "projects",
-          type: "area",
-          label: "על פרויקטים",
-          value: "",
-          placeholder: "איך לבחור פרויקט",
-        },
-        {
-          id: "models",
-          type: "area",
-          label: "על מודלים",
-          value: "",
-          placeholder: "איך לבחור מודל",
-        },
-      ],
-    }),
-    step({
-      type: "projects",
-      group: "know",
-      title: "פרויקטים נוספים",
-      hint: "אפשר לשלוח אליהם מכל שיחה. אם לא בחרת, הפרויקט של T3 Code נוסף לבד, אם הוא במחשב הזה.",
-      icon: "folder",
-      inputs: [],
-      outputs: [port("know", KNOW, "מידע")],
-      fields: [{ id: "list", type: "many", label: "הפרויקטים", options: see.projects, value: [] }],
-    }),
-    step({
-      type: "models",
-      group: "know",
-      title: "המודלים לבחירה",
-      hint: "מהם בוחרים מודל לשיחה חדשה, לפיצול ולשיחת צד.",
-      icon: "tune",
-      inputs: [],
-      outputs: [port("know", KNOW, "מידע")],
-      fields: [
-        { id: "list", type: "models", label: "המודלים", value: [] },
-        {
-          id: "efforts",
-          type: "many",
-          label: "רמות מאמץ מותרות",
-          hint: "הבחירה היא בין הרמות שסומנו. בלי סימון, או כשאין למודל אף אחת מהן, הוא עובד ברמה הרגילה שלו.",
-          options: EFFORTS.map((e) => [e, e] as const),
-          value: [],
-        },
-      ],
-    }),
-    step({
-      type: "context",
-      main: true,
-      group: "know",
-      title: "אוסף את המצב",
-      hint: "השיחה הזאת, השיחות הפתוחות, הפרויקטים והמודלים הזמינים.",
-      icon: "search",
-      inputs: [
-        port("text", TEXT, "ההודעה", FIXED),
-        port("know", KNOW, "מה שידוע", { many: true, ...FIXED }),
-      ],
-      outputs: [port("plan", PLAN, "התוכנית", { one: true })],
-      fields: [],
-    }),
     {
-      type: "engine",
+      ...end(
+        "send",
+        "נשלחת ליעד שנבחר",
+        "לפני שליחה למקום אחר יש זמן לבטל. מה שנשאר בשיחה הזאת נשלח מיד, ורק הודעה שנוסחה מחדש מחכה גם כאן.",
+        "undo",
+      ),
       main: true,
-      group: "decide",
-      title: "מנוע ההחלטות",
-      hint: "מחלק למשימות אם עוד לא חילקו, ובוחר לאן לשלוח ועם איזה מודל. מהיר וזול.",
-      icon: "gate",
-      inputs: [port("plan", PLAN, "התוכנית")],
-      outputs: [port("plan", PLAN, "התוכנית", { one: true })],
-      step: PLAN,
-      fields: [],
-    },
-    {
-      type: "agent",
-      main: true,
-      group: "decide",
-      title: "סוכן",
-      hint: "מודל שקורא הכול, מחלק למשימות ובוחר לאן ועם איזה מודל. איטי ויסודי יותר.",
-      icon: "robot",
-      inputs: [port("plan", PLAN, "התוכנית")],
-      outputs: [port("plan", PLAN, "התוכנית", { one: true })],
-      step: PLAN,
-      fields: [
-        {
-          id: "model",
-          type: "model",
-          label: "המודל",
-          hint: "אותו מודל לכל שלבי הסוכן.",
-          none: "לא נבחר מודל",
-          answers: true,
-          value: null,
-        },
-      ],
-    },
-    step({
-      type: "stuck",
-      main: true,
-      group: "safety",
-      title: "אם אין החלטה",
-      hint: "כששלב נכשל או לא ענה בזמן, קופצים ישר לכאן.",
-      icon: "retry",
-      inputs: [port("plan", PLAN, "התוכנית")],
-      outputs: [planOut],
-      fields: [
-        {
-          id: "then",
-          type: "select",
-          label: "מה עושים",
-          value: "",
-          options: [
-            ["", "מראה שגיאה, והטיוטה נשארת"],
-            ["hold", "משאיר את ההודעה בתיבה"],
-            ["continue", "שולח כרגיל, לשיחה הזאת"],
-          ],
-        },
-      ],
-    }),
-    step({
-      type: "linked",
-      main: true,
-      group: "safety",
-      title: "משימות שתלויות זו בזו",
-      hint: "כשמשימה אחת צריכה לחכות לאחרת.",
-      icon: "branch",
-      inputs: [planIn],
-      outputs: [planOut],
-      fields: [
-        {
-          id: "then",
-          type: "select",
-          label: "מה עושים",
-          value: "",
-          options: [
-            ["", "שואל רק אם משימה צריכה תוצאה של אחרת"],
-            ["review", "שואל גם אם רק הסדר חשוב"],
-            ["hold", "משאיר בתיבה"],
-            ["together", "שולח יחד לאותו מקום"],
-          ],
-        },
-      ],
-    }),
-    step({
-      type: "gate",
-      main: true,
-      group: "safety",
-      title: "כמה בטוח צריך להיות",
-      hint: "מתחת לזה הוא שואל אותך לפני שהוא שולח.",
-      icon: "shield",
-      inputs: [planIn],
-      outputs: [planOut],
-      fields: [
-        { id: "always", type: "toggle", label: "תמיד לשאול", value: false },
-        {
-          id: "sure",
-          type: "range",
-          label: "לשלוח לבד מ־",
-          min: 0,
-          max: 100,
-          step: 1,
-          unit: "%",
-          value: 85,
-          when: (p) => p.always !== true,
-        },
-      ],
-    }),
-    step({
-      type: "view",
-      group: "after",
-      title: "הפרטים ליד ההודעה",
-      hint: "מה הוא מתכוון לעשות ולמה. כשהם נפתחים לבד, הבדיקה מתחילה עוד בזמן הכתיבה.",
-      icon: "text",
-      inputs: [planIn],
-      outputs: [],
-      fields: [
-        {
-          id: "details",
-          type: "select",
-          label: "מתי לראות אותם",
-          value: "compact",
-          options: [
-            ["compact", "נפתחים בלחיצה"],
-            ["expanded", "נפתחים לבד"],
-          ],
-        },
-      ],
-    }),
-    step({
-      type: "undo",
-      main: true,
-      group: "safety",
-      title: "זמן לביטול",
-      hint: "סופר לאחור לפני שליחה למקום אחר. מה שנשאר בשיחה הזאת נשלח מיד.",
-      icon: "undo",
-      inputs: [planIn],
-      outputs: [port("send", SEND, "משלוח")],
+      outputs: [{ id: "send", kind: SEND, label: "משלוח" }],
       fields: [
         {
           id: "seconds",
           type: "number",
-          label: "כמה זמן",
+          label: "כמה זמן אפשר לבטל",
           min: 0,
           max: 3600,
           unit: "שניות",
@@ -318,30 +113,43 @@ const nodes = (see: See): readonly NodeDef[] => {
             ["keepDraft", "חוזרת לתיבה"],
           ],
         },
+        {
+          id: "details",
+          type: "select",
+          label: "הפרטים ליד ההודעה",
+          hint: "מה עומד לקרות ולמה. כשהם נפתחים לבד, הבדיקה מתחילה עוד בזמן הכתיבה.",
+          value: "compact",
+          options: [
+            ["compact", "נפתחים בלחיצה"],
+            ["expanded", "נפתחים לבד"],
+          ],
+        },
       ],
-    }),
+    },
+    end("straight", "נשלחת כרגיל", "לאן שהיא נכתבה, בלי לבחור ובלי לשאול.", "send"),
+    end("stay", "נשארת בתיבה", "לא נשלחת. היא מחכה לך במקום שבו היא נכתבה.", "pause"),
     ...DESTINATIONS.map(([, type, icon, title, hint]) =>
-      step({
+      card({
         type,
         group: "where",
         title,
         hint: `${hint}.`,
         icon,
-        inputs: [port("send", SEND, "משלוח", FIXED)],
-        outputs: [port("done", DONE, "מה שנשלח")],
+        inputs: [{ id: "send", kind: SEND, label: "משלוח", fixed: true }],
+        outputs: [{ id: "done", kind: DONE, label: "מה שנשלח" }],
         power: "on",
         fields: [{ id: "on", type: "toggle", label: "מותר לשלוח לכאן", value: true }],
       }),
     ),
-    step({
+    card({
       type: "record",
       main: true,
       group: "after",
       title: "רישום משימות",
       hint: "פותח משימה ב־Beads אחרי שההודעה התקבלה.",
       icon: "check",
-      inputs: [port("done", DONE, "מה שנשלח", { many: true, ...FIXED })],
-      outputs: [port("done", DONE, "מה שנשלח")],
+      inputs: [{ id: "done", kind: DONE, label: "מה שנשלח", many: true, fixed: true }],
+      outputs: [{ id: "done", kind: DONE, label: "מה שנשלח" }],
       fields: [
         {
           id: "when",
@@ -356,14 +164,14 @@ const nodes = (see: See): readonly NodeDef[] => {
         },
       ],
     }),
-    step({
+    card({
       type: "open",
       main: true,
       group: "after",
       title: "לעבור ליעד",
       hint: "פותח את השיחה שקיבלה את ההודעה, אם יש רק אחת כזאת.",
       icon: "play",
-      inputs: [port("done", DONE, "מה שנשלח", FIXED)],
+      inputs: [{ id: "done", kind: DONE, label: "מה שנשלח", fixed: true }],
       outputs: [],
       power: "on",
       fields: [{ id: "on", type: "toggle", label: "לעבור לשיחה שנבחרה", value: false }],
@@ -371,57 +179,19 @@ const nodes = (see: See): readonly NodeDef[] => {
   ];
 };
 
-const rows = (value: Json) => (Array.isArray(value) ? value : []) as readonly Json[],
-  ALL = DESTINATIONS.map(([kind]) => kind as string),
-  // What the saved settings hold for one model, and the row that shows it.
-  toRow = (r: Json) => {
-    const { instanceId, model, note, effort } = r as Record<string, Json>;
-    return { model: { instanceId: instanceId!, model: model! }, note: note!, effort: effort! };
-  },
-  fromRow = (r: Json) => {
-    const { model, note, effort } = r as unknown as ModelRow & { readonly effort?: Json };
-    return {
-      instanceId: model?.instanceId ?? "",
-      model: model?.model ?? "",
-      note,
-      effort: effort ?? null,
-    };
-  };
+/** The settings that hold for every message, whichever way it takes. */
 const BINDS = [
   bind("from-thread", "on", at("enabled")),
   bind("from-draft", "on", at("newThreadEnabled")),
-  optional("memory", "on", at("useMemory"), true),
-  bind("guide", "all", at("instructions")),
-  bind("guide", "projects", at("projectInstructions")),
-  bind("guide", "models", at("modelInstructions")),
-  bind("projects", "list", at("systemProjectIds")),
   bind(
-    "models",
-    "list",
-    at("modelRotation"),
-    (saved) => rows(saved).map(toRow),
-    (shown) => rows(shown).map(fromRow),
-  ),
-  bind("models", "efforts", at("allowedEfforts")),
-  optional("stuck", "then", at("onNoDecision"), ""),
-  optional("linked", "then", at("onDependency"), ""),
-  bind(
-    "gate",
-    "sure",
-    at("autoConfidence"),
-    (saved) => Math.round(Number(saved) * 1000) / 10,
-    (shown) => Number(shown) / 100,
-  ),
-  optional("gate", "always", at("requireConfirmation"), false),
-  bind("view", "details", at("detailLevel")),
-  bind(
-    "undo",
+    "send",
     "seconds",
     at("undoMs"),
     (saved) => Number(saved ?? 6000) / 1000,
     (shown) => (shown === 6 ? null : Math.round(Number(shown) * 1000)),
   ),
-  optional("undo", "back", at("undoAction"), "sendHere"),
+  optional("send", "back", at("undoAction"), "sendHere"),
+  bind("send", "details", at("detailLevel")),
   bind(
     "record",
     "when",
@@ -432,9 +202,8 @@ const BINDS = [
   optional("open", "on", at("openDestination"), false),
 ];
 const PATHS = [
-  ...new Set(BINDS.map((b) => b.path)),
-  at("pipeline"),
-  at("agentModelSelection"),
+  ...BINDS.map((b) => b.path),
+  ...WAY_PATHS,
   at("allowedDestinations"),
   // Read only here: without it the memory card has nothing to give.
   "enableContinuityMemory",
@@ -446,106 +215,282 @@ const COLUMNS: Readonly<Record<string, number>> = {
   "from-thread": 1,
   guide: -2,
   memory: -1,
-  skip: 0,
   projects: 1,
   models: 2,
+  straight: -1,
+  stay: 1,
   "to-here": -2,
   "to-thread": -1,
   "to-side": 0,
   "to-fork": 1,
   "to-new": 2,
-  view: 1,
 };
 const wire = (from: string, out: string, to: string, into: string) => ({ from, out, to, in: into }),
-  WIRES = [
-    wire("from-thread", "text", "skip", "text"),
-    wire("from-draft", "text", "skip", "text"),
-    wire("skip", "text", "context", "text"),
-    ...["memory", "guide", "projects", "models"].map((id) => wire(id, "know", "context", "know")),
-    wire("stuck", "plan", "linked", "plan"),
-    wire("linked", "plan", "gate", "plan"),
-    wire("gate", "plan", "view", "plan"),
-    wire("gate", "plan", "undo", "plan"),
+  AFTER = [
     ...DESTINATIONS.flatMap(([, id]) => [
-      wire("undo", "send", id, "send"),
+      wire("send", "send", id, "send"),
       wire(id, "done", "record", "done"),
     ]),
     wire("record", "done", "open", "done"),
   ];
+const allowedIn = (values: Values) =>
+  ALL.filter((k) => ((values[at("allowedDestinations")] ?? ALL) as readonly string[]).includes(k));
 
-/** Puts other deciding stages in the same canvas. */
-function withStages(graph: Graph, stages: readonly Stage[], model: Json): Graph {
-  const rest = graph.nodes.filter((n) => !isStage(n)),
-    kept = new Set(rest.map((n) => n.id)),
-    added = stages.map((type, i): BoardNode => ({
-      id: `stage-${i}`,
+/** Draws a way between the cards that are always there. */
+function draw(flow: MagicComposerFlow, values: Values): Graph {
+  const may = allowedIn(values),
+    edges = edgeDefs().map(({ type }): BoardNode => ({
+      id: type,
       type,
       x: 0,
       y: 0,
-      params: type === "agent" ? { model } : {},
+      params: shownOn(BINDS, type, values),
     })),
-    way = ["context", ...added.map((n) => n.id), "stuck"];
+    nodes = [
+      ...edges,
+      ...flow.nodes
+        .filter((s) => !edges.some((n) => n.id === s.id))
+        .map((s) => cardOf(s, isMagicComposerStepType(s.type) || s.type === OWN)),
+    ];
+  for (const [kind, id] of DESTINATIONS)
+    nodes.find((n) => n.id === id)!.params = { on: may.includes(kind) };
+  for (const n of nodes) n.x = (COLUMNS[n.type] ?? 0) * COLUMN;
+  return { nodes, wires: [...flow.wires, ...AFTER] };
+}
+
+type Step = Readonly<Record<string, Json>>;
+interface Made {
+  readonly title: string;
+  readonly note: string;
+  /** What differs from the usual on each step. A number behind a type tells two of them apart. */
+  readonly steps: Readonly<Record<string, Step>>;
+  /** What follows what. Both starts are "start", and "a.b > c" leaves a through its output b. */
+  readonly way: readonly string[];
+}
+const FROM = "start > context > ",
+  END = " > linked > gate > send";
+const MADE: readonly Made[] = [
+  {
+    title: "הרגיל",
+    note: "מחלקים למשימות, והמנוע בוחר לאן ועם איזה מודל. שואלים אותך רק כשהוא לא בטוח",
+    steps: {},
+    way: [`${FROM}split > engine${END}`],
+  },
+  {
+    title: "הודעות קצרות עוברות ישר",
+    note: "הודעה כמו ״תמשיך״ נשלחת מיד לאן שהיא נכתבה. על השאר מחליטים כרגיל",
+    steps: {},
+    way: [`start > check.no > context > split > engine${END}`, "check.yes > straight"],
+  },
+  {
+    title: "מהיר וזול",
+    note: "רק המנוע, עם פחות מידע ובלי לחלק למשימות. הודעות קצרות עוברות ישר",
+    steps: { context: { threads: 10, previews: false } },
+    way: ["start > check.no > context > engine > gate > send", "check.yes > straight"],
+  },
+  {
+    title: "קודם זול, ומודל רק כשצריך",
+    note: "המנוע מחליט. כשהוא לא בטוח או לא ענה, מודל קורא את ההודעה ומחליט במקומו. בלי תשובה, היא מחכה לך",
+    steps: {},
+    way: [
+      `${FROM}split > engine${END}`,
+      "engine.failed > agent",
+      "gate.unsure > agent > gate-2 > send",
+      "agent.failed > stay",
+    ],
+  },
+  {
+    title: "שתי דעות",
+    note: "המנוע בוחר, ואז מודל קורא ומחליט אחרון. אם המודל לא ענה, נשארים עם מה שהמנוע בחר",
+    steps: {},
+    way: [`${FROM}split > engine > agent${END}`, "agent.failed > linked"],
+  },
+  {
+    title: "מודל שקורא ומחלק",
+    note: "מודל קורא הכול, מחלק למשימות ומחליט על כל אחת. איטי יותר, וטוב להודעות ארוכות",
+    steps: {},
+    way: [`${FROM}agent${END}`, "agent.failed > engine > linked"],
+  },
+  {
+    title: "לפי סוג ההודעה",
+    note: "קודם שואלים מה היא מבקשת, וכל תשובה מובילה לדרך אחרת",
+    steps: {
+      question: {
+        ask: "מה ההודעה הזאת מבקשת?",
+        answers: [
+          { text: "המשך של העבודה שבשיחה הזאת", effect: { _tag: "nothing" } },
+          {
+            text: "שאלה קצרה, בלי לשנות כלום",
+            effect: { _tag: "destinations", kinds: ["here", "sideChat"] },
+          },
+          {
+            text: "עבודה אחרת, שלא קשורה לשיחה הזאת",
+            effect: { _tag: "destinations", kinds: ["thread", "new"] },
+          },
+        ] satisfies readonly { text: string; effect: MagicComposerAnswerEffect }[],
+      },
+    },
+    way: [`${FROM}question > engine${END}`, "question.a1 > straight"],
+  },
+  {
+    title: "בוחרים רק לאן",
+    note: "המנוע בוחר רק את השיחה או הפרויקט. העבודה תמיד עם המודל הראשון ברשימה שלך",
+    steps: { engine: { picks: "where" } },
+    way: [`${FROM}split > engine${END}`],
+  },
+  {
+    title: "טיוטות בדרך אחרת",
+    note: "על הודעה בשיחה פתוחה מחליט המנוע. על טיוטה של שיחה חדשה מחליט מודל שקורא אותה",
+    steps: {},
+    way: [
+      `from-thread > context > split > engine${END}`,
+      "from-draft > context-2 > agent > linked",
+      "agent.failed > stay",
+    ],
+  },
+  {
+    title: "זהיר",
+    note: "שתי דעות, ושום דבר לא יוצא בלי אישור שלך. בלי החלטה, ההודעה נשארת בתיבה",
+    steps: { linked: { onDependency: "review" }, gate: { always: true } },
+    way: [`${FROM}split > engine > agent${END}`, "engine.failed > agent", "agent.failed > stay"],
+  },
+  {
+    title: "קודם מנסחים",
+    note: "מודל מתקן את מה שהוכתב, ואז מחליטים כרגיל",
+    steps: { rewrite: { ask: "לתקן שגיאות הכתבה ופיסוק. לא לשנות את המשמעות, ולא להוסיף כלום." } },
+    way: [`start > rewrite > context > split > engine${END}`],
+  },
+];
+/** The way of a ready-made canvas. What a person wrote and chose on the cards they have stays. */
+function made({ steps, way }: Made, desk: PipeEdit): MagicComposerFlow {
+  const base = desk.base ?? {},
+    now = [...wayOn(desk.board.graph, base).nodes, ...savedWay(base).nodes],
+    like = (type: string) => now.find((n) => n.type === type)?.params ?? {},
+    wires = wiresOf(
+      way.flatMap((line) =>
+        line.startsWith("start ") ? STARTS.map((start) => line.replace("start", start)) : [line],
+      ),
+    ),
+    ids = [...new Set([...STARTS, ...ENDS, ...wires.flatMap((w) => [w.from, w.to])])],
+    contexts = ids.filter((id) => id.startsWith("context")),
+    informing = ["memory", "guide", "projects", "models"].filter(
+      (type) => type !== "memory" || now.some((n) => n.type === type),
+    );
   return {
-    nodes: [...rest, ...added],
+    nodes: [
+      ...ids.map((id) => {
+        const type = kindOfStop(id);
+        return {
+          id,
+          type,
+          params: {
+            ...(type === "agent" || type === "rewrite"
+              ? { model: like(type).model ?? base[at("agentModelSelection")] ?? null }
+              : {}),
+            ...steps[id],
+          },
+        };
+      }),
+      ...informing.map((type) => ({ id: type, type, params: like(type) })),
+    ],
     wires: [
-      ...graph.wires.filter((w) => kept.has(w.from) && kept.has(w.to) && w.to !== "stuck"),
-      ...way.slice(1).map((to, i) => wire(way[i]!, "plan", to, "plan")),
+      ...wires,
+      ...contexts.flatMap((to) => informing.map((from) => wire(from, "know", to, "know"))),
     ],
   };
 }
 
-const PRESETS: readonly (readonly [title: string, note: string, stages: readonly Stage[]])[] = [
-  ["פשוט", "מנוע ההחלטות לבד. זו ברירת המחדל", ["engine"]],
-  ["מנוע ואז סוכן", "הסוכן מחליט אחרון, ורואה מה המנוע בחר", ["engine", "agent"]],
-  ["סוכן ואז מנוע", "הסוכן מחלק למשימות, והמנוע בוחר לאן", ["agent", "engine"]],
-  ["בדיקה נוספת", "המנוע בוחר שוב אחרי הסוכן", ["engine", "agent", "engine"]],
-];
-
-function warningsOf(values: Values, graph: Graph, see: See): readonly Note[] {
+function warningsOf(values: Values, graph: Graph, flow: MagicComposerFlow, see: See) {
   const out: Note[] = [],
     get = (key: string) => values[at(key)] ?? null,
-    may = (rows(get("allowedDestinations") ?? ALL) as readonly string[]).filter((k) =>
-      ALL.includes(k),
-    ),
-    goesOn = get("onNoDecision") === "continue",
-    asks = get("requireConfirmation") === true,
-    engine = see.get("magic.engine");
-  if (get("enabled") !== true && get("newThreadEnabled") !== true)
-    out.push({ text: "הודעות נשלחות כרגיל, בלי בדיקה", node: "from-thread" });
-  for (const n of stagesOf(graph).steps) {
-    const chosen = n.params.model as unknown as Chosen | null | undefined,
-      provider = see.get("models")?.find((p) => p.id === chosen?.instanceId);
-    if (n.type === "agent" && !chosen)
-      out.push({
-        node: n.id,
-        text:
-          goesOn && may.includes("here") && !asks
-            ? "לא נבחר מודל, אז כל הודעה תישלח לשיחה הזאת בלי בדיקה"
-            : "לא נבחר מודל, אז השלב הזה תמיד ייכשל",
-      });
-    else if (n.type === "agent" && see.get("models") && !provider?.ready)
-      out.push({ node: n.id, text: "הספק של המודל הזה לא זמין עכשיו במחשב הזה" });
-    else if (n.type === "engine" && engine?.ready === false)
-      out.push({ node: n.id, text: "אין מפתח למנוע ההחלטות, אז השלב הזה ייכשל" });
+    warn = (node: string, text: string) => out.push({ node, text }),
+    may = allowedIn(values),
+    engine = see.get("magic.engine"),
+    starts = STARTS.filter((_, i) => get(i ? "newThreadEnabled" : "enabled") === true),
+    here = reached(flow, STARTS),
+    next = (id: string, port = "out") => flow.wires.some((w) => w.from === id && w.out === port);
+  if (!starts.length) warn("from-thread", "הודעות נשלחות כרגיל, בלי בדיקה");
+  for (const id of starts) if (!next(id)) warn(id, "הדרך לא ממשיכה מכאן, אז ההודעות נשלחות כרגיל");
+  const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type])),
+    informed = reached(
+      flow,
+      [...here].filter((id) => typeOf.get(id) === "context"),
+    );
+  for (const n of graph.nodes) {
+    if (!here.has(n.id) || TAIL.has(n.type)) continue;
+    const { id, type, params: p } = n;
+    if (isStage(n) && !informed.has(id))
+      warn(id, "לפניו אין ״אוסף את המצב״, אז הוא מכיר רק את ההודעה ואת השיחה הזאת");
+    if (type === "agent" || type === "rewrite") {
+      const chosen = p.model as unknown as Chosen | null,
+        provider = see.get("models")?.find((o) => o.id === chosen?.instanceId);
+      if (!chosen)
+        warn(
+          id,
+          type === "agent"
+            ? "לא נבחר מודל, אז הוא לא יכול להחליט"
+            : "לא נבחר מודל, אז כלום לא משתנה",
+        );
+      else if (see.get("models") && !provider?.ready)
+        warn(id, `הספק של המודל הזה לא זמין עכשיו ${see.at}`);
+    } else if (["engine", "question", "split"].includes(type) && engine?.ready === false)
+      warn(id, "אין מפתח למנוע ההחלטות, אז אין מי שיענה");
+    if (type === "check") {
+      for (const [port, word] of [
+        ["yes", "כן"],
+        ["no", "לא"],
+      ] as const)
+        if (!next(id, port)) warn(id, `״${word}״ לא מוביל לשום מקום, אז ההודעה תישאר בתיבה`);
+      if (p.what === "to" && !(p.kinds as readonly string[]).length) warn(id, "לא נבחר לאן");
+      if (p.what === "project" && !p.project) warn(id, "לא נבחר פרויקט");
+      if (p.what === "has" && !String(p.text ?? "").trim()) warn(id, "לא נכתבו מילים לחפש");
+    } else if (isMagicComposerStepType(type) || type === OWN || type === LATER) {
+      if (!next(id)) warn(id, "הדרך לא ממשיכה מכאן, אז ההודעה תישאר בתיבה");
+    }
+    if (
+      type === "split" &&
+      ![...reached(flow, [id])].some((to) => isStage({ type: typeOf.get(to) ?? "" }))
+    )
+      warn(id, "אחרי השלב האחרון שמחליט כבר מאוחר לחלק. צריך להזיז אותה לפניו");
+    for (const effect of effectsOf(flow, id)) {
+      const text = effectWarning(effect, may, see);
+      if (text !== undefined) warn(id, text);
+    }
   }
-  if (!may.length) out.push({ node: "undo", text: "אין לאן לשלוח. כל הודעה תישאר בתיבה" });
+  if (here.has("send") && !may.length) warn("send", "אין לאן לשלוח. כל הודעה תישאר בתיבה");
   if (
-    !rows(get("modelRotation")).length &&
-    ["new", "fork", "sideChat"].some((k) => may.includes(k))
+    ["new", "fork", "sideChat"].some((k) => may.includes(k)) &&
+    !graph.nodes.some((n) => n.type === "models" && (n.params.list as readonly Json[]).length)
   )
-    out.push({ node: "models", text: "אין מודלים ברשימה, אז לא ייפתחו שיחות חדשות לבד" });
-  if (goesOn && (asks || !may.includes("here")))
-    out.push({
-      node: "stuck",
-      text: asks
-        ? "בחרת תמיד לשאול, אז ההודעה תישאר בתיבה"
-        : "אסור לשלוח לשיחה הזאת, אז ההודעה תישאר בתיבה",
-    });
+    warn(
+      graph.nodes.find((n) => n.type === "models" || n.type === "context")?.id ?? "send",
+      "אין מודלים ברשימה, אז לא ייפתחו שיחות חדשות לבד",
+    );
+  if (here.has("straight") && !may.includes("here"))
+    warn("straight", "אסור לשלוח לשיחה הזאת, אז היא תישאר בתיבה");
   if (get("undoAction") !== "keepDraft" && may.length && !may.includes("here"))
-    out.push({ node: "undo", text: "אסור לשלוח לשיחה הזאת, אז אחרי ביטול ההודעה חוזרת לתיבה" });
-  if (get("useMemory") !== false && values.enableContinuityMemory === false)
-    out.push({ node: "memory", text: "הזיכרון כבוי בהגדרות הכלליות, אז אין ממנו מידע" });
+    warn("send", "אסור לשלוח לשיחה הזאת, אז אחרי ביטול ההודעה חוזרת לתיבה");
+  if (values.enableContinuityMemory === false)
+    for (const n of graph.nodes)
+      if (n.type === "memory") warn(n.id, "הזיכרון כבוי בהגדרות הכלליות, אז אין ממנו מידע");
   return out;
+}
+/** What a step can do to the ones after it, by its answers or by itself. */
+function effectsOf({ nodes }: MagicComposerFlow, id: string): readonly MagicComposerAnswerEffect[] {
+  const step = nodes.find((n) => n.id === id);
+  if (step?.type === "set" && step.params.effect)
+    return [step.params.effect as MagicComposerAnswerEffect];
+  if (step?.type !== "question") return [];
+  return ((step.params.answers ?? []) as readonly { effect: MagicComposerAnswerEffect }[]).map(
+    (a) => a.effect,
+  );
+}
+/** Whether a card has anything to do with the way that messages take. */
+function joined(graph: Graph, { id, type }: BoardNode) {
+  const here = reached(graph, STARTS);
+  return ["memory", "guide", "projects", "models"].includes(type)
+    ? graph.wires.some((w) => w.from === id && here.has(w.to))
+    : here.has(id);
 }
 
 export const magic: Pipe = {
@@ -554,181 +499,132 @@ export const magic: Pipe = {
   note: "לאן הולכת כל הודעה, ומי מחליט",
   icon: "wand",
   about:
-    "כל הודעה ששולחים עוברת כאן קודם: מחלקים אותה למשימות, ובוחרים לכל משימה לאן היא הולכת ועם איזה מודל. אפשר להוסיף, להזיז ולהוריד שלבים של מנוע ושל סוכן.",
+    "כל הודעה ששולחים נכנסת מלמעלה, ולמטה היא יוצאת ליעד, נשלחת כרגיל או נשארת בתיבה. כל מה שביניהם פתוח: אפשר להוסיף, להוריד, לחבר ולשנות כל כרטיס, או להתחיל מדרך מוכנה.",
   settings: "magic-composer",
   sources: () => [{ from: "settings", paths: PATHS }],
-  topics: ["projects", "models", "magic.engine"],
+  topics: ["projects", "projects.all", "models", "magic.engine"],
   kit: (see) =>
     kitOf({
       groups: [
         ["start", "מאיפה זה מתחיל"],
-        ["know", "מה הוא יודע"],
+        ["know", "מה ידוע"],
         ["decide", "מי מחליט"],
+        ["path", "תנאים ושינויים"],
         ["safety", "מתי לעצור"],
+        ["end", "איך זה נגמר"],
         ["where", "לאן זה הולך"],
         ["after", "מה קורה אחרי"],
       ],
-      nodes: nodes(see),
+      nodes: [...edgeDefs(), ...stepDefs(see)],
       kinds: {
-        [TEXT]: { name: "טקסט", color: "--text" },
+        [WAY]: { name: "הודעה", color: "--audio" },
         [KNOW]: { name: "מידע", color: "--speakers" },
-        [PLAN]: { name: "תוכנית", color: "--audio" },
         [SEND]: { name: "משלוח", color: "--gate" },
         [DONE]: { name: "מה שנשלח", color: "--events" },
       },
     }),
-  toGraph(values, see) {
-    const may = (values[at("allowedDestinations")] ?? ALL) as readonly string[],
-      place = (type: string): BoardNode => ({
-        id: type,
-        type,
-        x: (COLUMNS[type] ?? 0) * COLUMN,
-        y: 0,
-        params: shownOn(BINDS, type, values),
-      });
-    const fixed: Graph = {
-      nodes: nodes(see)
-        .filter((d) => d.fixed)
-        .map((d) => place(d.type)),
-      wires: [...WIRES],
-    };
-    for (const [kind, id] of DESTINATIONS)
-      fixed.nodes.find((n) => n.id === id)!.params = { on: may.includes(kind) };
-    return withStages(
-      fixed,
-      (values[at("pipeline")] ?? ["engine"]) as readonly Stage[],
-      values[at("agentModelSelection")] ?? null,
-    );
-  },
+  offers: (def) => def.type !== LATER,
+  toGraph: (values) => draw(savedWay(values), values),
   fromGraph(graph, base, see) {
     const values = readFrom(BINDS, graph, base),
-      { steps, problems } = stagesOf(graph),
-      node = (id: string) => graph.nodes.find((n) => n.id === id)!,
-      wrong: Note[] = [...problems],
-      put = (key: string, now: Json, usual: Json) => {
-        const was = base[at(key)] ?? null,
-          text = JSON.stringify(now);
-        if (text === JSON.stringify(was ?? usual)) return;
-        values[at(key)] = text === JSON.stringify(usual) ? null : now;
-      };
-    if (!steps.length && !problems.length)
-      wrong.push({ text: "צריך לפחות שלב אחד שמחליט", node: "context" });
-    if (!wrong.length)
-      put(
-        "pipeline",
-        steps.map((n) => n.type),
-        ["engine"],
-      );
-    const agents = steps.filter((n) => n.type === "agent");
-    if (agents.length) {
-      const model = (agents[0]!.params.model ?? null) as Json;
-      if (JSON.stringify(model) !== JSON.stringify(base[at("agentModelSelection")] ?? null))
-        values[at("agentModelSelection")] = model;
-    }
-    const allowed = DESTINATIONS.filter(([, id]) => node(id).params.on === true).map(([k]) => k);
-    // Its order in the settings means nothing, so only another choice counts as a change.
-    if (
-      JSON.stringify(allowed) !==
-      JSON.stringify(
-        ALL.filter((k) => ((base[at("allowedDestinations")] ?? ALL) as string[]).includes(k)),
-      )
-    )
-      put("allowedDestinations", allowed, ALL);
-    for (const [key, field] of [
-      ["instructions", "all"],
-      ["projectInstructions", "projects"],
-      ["modelInstructions", "models"],
-    ] as const)
-      if (String(values[at(key)]).length > 4000)
-        wrong.push({
-          node: "guide",
-          text: `"${{ all: "כללי", projects: "על פרויקטים", models: "על מודלים" }[field]}" ארוך מדי. עד 4,000 תווים`,
-        });
-    const list = node("models").params.list as unknown as readonly ModelRow[];
-    if (list.some((r) => !r.model)) wrong.push({ node: "models", text: "יש שורה בלי מודל" });
-    if (list.some((r) => r.note.length > 600))
-      wrong.push({ node: "models", text: "ההסבר על מודל ארוך מדי. עד 600 תווים" });
-    if (list.length > 64) wrong.push({ node: "models", text: "אפשר עד 64 מודלים" });
-    if (rows(node("projects").params.list as Json).length > 8)
-      wrong.push({ node: "projects", text: "אפשר עד 8 פרויקטים" });
-    return { values, problems: wrong, warnings: warningsOf(values, graph, see) };
+      flow = wayOn(graph, base),
+      wrong: Note[] = flow.nodes.flatMap((step) =>
+        stepProblems(step).map((text) => ({ node: step.id, text })),
+      ),
+      allowed = DESTINATIONS.flatMap(([kind, id]) =>
+        graph.nodes.find((n) => n.id === id)?.params.on === true ? [kind as string] : [],
+      ),
+      engine = see.get("magic.engine");
+    if (!sameCanvas(flow, wayOn(draw(savedWay(base), base), base)))
+      Object.assign(values, changesFor(flow, base));
+    // The order in the settings means nothing, so only another choice counts as a change.
+    if (!equalJson(allowed, allowedIn(base)))
+      values[at("allowedDestinations")] = allowed.length === ALL.length ? null : allowed;
+    if (values[at("flow")] && engine && !engine.steps)
+      wrong.push({
+        text: `הדרך הזאת צריכה גרסה חדשה יותר של T3 Code ${see.at}, אז אי אפשר לשמור אותה עדיין`,
+      });
+    if (flow.nodes.length > 60) wrong.push({ text: "אפשר עד 60 כרטיסים" });
+    return { values, problems: wrong, warnings: warningsOf(values, graph, flow, see) };
   },
-  /** The server keeps one agent model, so every agent stage shows the same one. */
+  /** A new card begins with what is known already, instead of empty. */
   settle(graph, node, key, base) {
-    if (node.type !== "agent") return;
-    const others = graph.nodes.filter((n) => n.type === "agent" && n !== node);
-    if (key === "model")
-      for (const n of others) n.params = { ...n.params, model: node.params.model };
-    else if (key === "")
+    if (key !== "" || !base) return;
+    const like = graph.nodes.find((n) => n.type === node.type && n !== node);
+    if (node.type === "agent" || node.type === "rewrite")
       node.params = {
         ...node.params,
-        model: others[0]?.params.model ?? base?.[at("agentModelSelection")] ?? null,
+        model: like?.params.model ?? base[at("agentModelSelection")] ?? null,
       };
+    else if (["guide", "projects", "models"].includes(node.type) && !like) {
+      const saved = savedWay(base).nodes.find((n) => n.type === node.type);
+      if (saved) node.params = cardOf(saved, true).params;
+    }
   },
+  lacks({ type }, see) {
+    const engine = see.get("magic.engine"),
+      runs = isMagicComposerStepType(type)
+        ? !engine?.steps || engine.steps.includes(type)
+        : type !== OWN && type !== LATER;
+    return !engine || runs ? undefined : "עוד לא קורה באמת. ההודעה עוברת הלאה כאילו הכרטיס לא כאן";
+  },
+  code: "apps/server/src/magicComposer",
+  idle: (node, { board }) =>
+    TAIL.has(node.type) || (STARTS as readonly string[]).includes(node.type)
+      ? undefined
+      : joined(board.graph, node)
+        ? undefined
+        : (ENDS as readonly string[]).includes(node.type)
+          ? "שום דרך לא מגיעה לכאן"
+          : "לא מחובר לדרך, אז הוא לא עושה כלום",
   says(node, see, desk) {
-    const { params } = node;
-    switch (node.type) {
+    const { params, type } = node;
+    switch (type) {
       case "from-thread":
       case "from-draft":
-        return params.on === true ? "בודק לאן לשלוח" : "נשלחת כרגיל";
-      case "skip":
-        return "קובץ מצורף, או פקודה שמתחילה ב־/ או ב־!";
-      case "context":
-        return "שיחות פתוחות, פרויקטים ומודלים";
-      case "memory":
-        return "מה שקשור להודעה";
-      case "guide":
-        return (
-          [params.all, params.projects, params.models].find(Boolean)?.toString() ?? "עוד אין הנחיות"
-        );
+        return params.on === true ? "עוברת את הדרך הזאת" : "נשלחת כרגיל";
       case "projects":
         return (params.list as readonly string[]).length
           ? undefined
           : ["to-new", "to-thread"].some((id) => desk.board.node(id)?.params.on === true)
-            ? "T3 Code נוסף לבד, אם הוא כאן"
+            ? "T3 Code נוסף לבד, במחשבים שהוא נמצא בהם"
             : "לא נבחרו פרויקטים";
-      case "models": {
-        const { length } = params.list as readonly unknown[];
-        return length > 1 ? `${length} מודלים` : length ? "מודל אחד" : "עוד אין מודלים";
-      }
-      case "engine": {
-        const { engine } = see.get("magic.engine") ?? {};
-        return engine === undefined ? "" : engine === "jev" ? "Jev" : "Gemini";
-      }
-      case "agent": {
-        const chosen = params.model as unknown as Chosen | null,
-          effort = chosen?.options?.find((o) => typeof o.value === "string")?.value;
-        return chosen
-          ? `${see.model(chosen)}${effort === undefined ? "" : ` · ${effort}`}`
-          : "לא נבחר מודל";
-      }
-      case "gate":
-        return params.always === true ? "תמיד שואל אותך" : `שולח לבד מ־${params.sure}%`;
-      case "undo":
-        return params.seconds === 0 ? "בלי זמן לביטול" : `${params.seconds} שניות לפני שליחה`;
+      case "send":
+        return params.seconds === 0 ? "בלי זמן לביטול" : `${String(params.seconds)} שניות לביטול`;
+      case "straight":
+        return "לאן שהיא נכתבה";
+      case "stay":
+        return "מחכה לך, ולא נשלחת";
       case "open":
         return params.on === true ? "עובר לשיחה שנבחרה" : "נשאר במקום";
-      default: {
-        const to = DESTINATIONS.find(([, id]) => id === node.type);
-        return to?.[4];
-      }
+      default:
+        return stepSays(node, see) ?? DESTINATIONS.find(([, id]) => id === type)?.[4];
     }
   },
   headline: (values) => {
     const on = [values[at("enabled")], values[at("newThreadEnabled")]].filter((v) => v === true);
     return on.length === 2 ? "פועל" : on.length ? "פועל חלקית" : "כבוי";
   },
-  presets: (desk: PipeDesk) =>
-    PRESETS.map(([title, note, stages]) => ({
-      title,
-      note,
-      graph: () => {
-        const { graph } = desk.board,
-          agent = graph.nodes.find((n) => n.type === "agent"),
-          model = agent?.params.model ?? desk.base?.[at("agentModelSelection")] ?? null;
-        return withStages(structuredClone(graph), stages, model as Json);
-      },
-    })),
+  presets(desk) {
+    const { steps } = desk.see.get("magic.engine") ?? {},
+      { graph, kit } = desk.board;
+    return MADE.filter((m) => m.steps.rewrite === undefined || steps?.includes("rewrite")).map(
+      (kitMade): Preset => ({
+        title: kitMade.title,
+        note: kitMade.note,
+        graph() {
+          const next = draw(made(kitMade, desk), desk.base ?? {});
+          // The switches and what comes after the way are about every message, so they stay.
+          for (const n of next.nodes) {
+            const def = kit.defs.get(n.type)!,
+              now = def.fixed && graph.nodes.find((o) => o.id === n.id);
+            n.params = { ...defaults(def), ...(now ? now.params : n.params) };
+          }
+          return next;
+        },
+      }),
+    );
+  },
   tabs: [TRY, HISTORY],
   main: { label: "לנסות", icon: "play", run: (desk) => desk.openTab(TRY.id) },
 };

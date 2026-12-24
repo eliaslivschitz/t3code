@@ -93,7 +93,11 @@ const BeadsCreateTool = Tool.make("beads_create", {
 
 const BeadsClaimTool = Tool.make("beads_claim", {
   ...shared,
-  dependencies: [...shared.dependencies, BeadBranchStatus.BeadBranchStatus],
+  dependencies: [
+    ...shared.dependencies,
+    BeadBranchStatus.BeadBranchStatus,
+    ServerSettings.ServerSettingsService,
+  ],
   description:
     "Claim a Beads issue for this thread: assigns it and marks it in_progress. Claiming from a branch thread links the issue to that branch.",
   parameters: Schema.Struct({ id: Id }),

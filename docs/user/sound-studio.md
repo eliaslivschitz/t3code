@@ -21,6 +21,12 @@ Some nodes answer a question, such as **זה הקול?** (is it this voice?). To
 
 Each node can run on the CPU, GPU, or NPU where its model supports it. The NPU is available only in T3Code+ on a phone that has one.
 
+## Hear a text read aloud
+
+Choose **להקריא טקסט** (read a text) under **קנבסים**, write or paste the text, and press **הקראה**. Tap the reading node to choose one of fifteen voices, change the speed, or save what you heard as a sound file. It reads Hebrew and English, also in the same sentence. If a Hebrew word comes out wrong, add its vowel points.
+
+The reading node can also follow a transcription. Two ready-made canvases repeat every sentence you say, one in another voice and one in English. Use headphones with them, so the microphone doesn't hear the reading.
+
 ## What stays on the device
 
-Recordings, saved voices, and results stay in the browser or on the phone. A node downloads its model once, when you first use it. Recognizing a voice is an experiment for your own use. Don't rely on it as a lock: a recording of your voice can open it.
+Recordings, saved voices, text that is read aloud, and results stay in the browser or on the phone. A canvas that you save, with the text written in it, is also kept on the connected computer, so it is in the studio on your other devices too. One with more than about 60,000 characters of text stays only where you saved it. A node downloads its model once, when you first use it. For reading aloud that is about 500 MB. Recognizing a voice is an experiment for your own use. Don't rely on it as a lock: a recording of your voice can open it.

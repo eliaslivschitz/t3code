@@ -71,6 +71,7 @@ import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as HexService from "./speech/hex/HexService.ts";
 import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
+import * as BeadsBranchMerge from "./beads/BeadsBranchMerge.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import * as BeadsThreadSync from "./beads/BeadsThreadSync.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
@@ -81,6 +82,8 @@ import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as ThreadPageConcierge from "./htmlRender/ThreadPageConcierge.ts";
 import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
+import * as SpeechPostProcessing from "./speech/postProcessing.ts";
+import * as SpeechSteps from "./speech/steps/SpeechSteps.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
@@ -177,6 +180,7 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as StudioCanvases from "./studio/StudioCanvases.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -901,6 +905,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(BeadsThreadSync.layer), Layer.provide(BeadsService.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      yield* (yield* BeadsBranchMerge.BeadsBranchMerge).start();
+    }),
+  ).pipe(
+    Layer.provide(BeadsBranchMerge.layer),
+    Layer.provide(BeadsService.layer),
+    Layer.provide(BeadBranchStatus.layer),
+    Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       yield* (yield* StallWatchdog.StallWatchdog).start();
     }),
   ).pipe(
@@ -953,7 +967,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(SecretCheck.layer, DecisionEngine.layer, ApiKeys.layer)),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(EnvironmentTheme.layer, HomeWidgets.layer, StudioCanvases.layer),
+  ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -1220,6 +1236,10 @@ const layerMakeRoutes = Layer.mergeAll(
           SpeechService.layer.pipe(
             Layer.provide(layerServerSettings),
             Layer.provide(SpeechCleanupTagger.layer),
+          ),
+          SpeechSteps.layer.pipe(
+            Layer.provide(SpeechPostProcessing.layer),
+            Layer.provide(layerServerSettings),
           ),
           SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
           MathSpeech.layer,

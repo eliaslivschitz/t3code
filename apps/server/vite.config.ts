@@ -3,7 +3,7 @@ import "vite-plus/test/config";
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
-import { defineConfig, mergeConfig } from "vite-plus";
+import { build, defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -32,6 +32,7 @@ const serverAssets = Object.fromEntries(
 );
 
 const repoEnv = loadRepoEnv();
+const stepsWorkerPath = NodePath.join(sourceDir, "speech/steps/worker.ts");
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
@@ -112,6 +113,29 @@ export default mergeConfig(
               code: JSON.stringify({ ...packageJson, version: buildVersion }),
               moduleType: "json",
             };
+          },
+        },
+        {
+          // A worker thread cannot share the CLI's chunks, and an executable has no files beside it.
+          name: "t3code:speech-steps-worker",
+          async load(id) {
+            if (NodePath.resolve(id) !== NodePath.join(sourceDir, "speech/steps/workerSource.ts"))
+              return;
+            const built = await build({
+              configFile: false,
+              logLevel: "warn",
+              ssr: { noExternal: true },
+              build: {
+                ssr: stepsWorkerPath,
+                write: false,
+                minify: true,
+                target: "node22",
+                rolldownOptions: { output: { format: "cjs", codeSplitting: false } },
+              },
+            });
+            const [chunk] = "output" in built ? built.output : [];
+            if (chunk?.type !== "chunk") this.error("The speech steps worker did not build.");
+            return `export const workerSource = ${JSON.stringify(chunk.code)};`;
           },
         },
         {

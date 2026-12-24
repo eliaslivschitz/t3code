@@ -7,6 +7,8 @@ import {
   type DecisionEngineDecideResult,
   type MagicComposerBacktestInput,
   type MagicComposerBacktestResult,
+  type MagicComposerAnsweredQuestion,
+  type MagicComposerAnswerEffect,
   type MagicComposerCandidateInput,
   type MagicComposerCandidateResult,
   type MagicComposerAssessInput,
@@ -18,6 +20,7 @@ import {
   type MagicComposerHistoryResult,
   type MagicComposerNamedChoice,
   type MagicComposerNamedTrace,
+  type MagicComposerQuestion,
   MagicComposerOperationError,
   type MagicComposerPrepareNewInput,
   type MagicComposerPrepareNewResult,
@@ -26,6 +29,7 @@ import {
   type MagicComposerRun,
   type MagicComposerSegment,
   type MagicComposerSettings,
+  type MagicComposerStepRules,
   type ModelSelection,
   type MessageId,
   type OrchestrationV2ThreadShell,
@@ -37,18 +41,27 @@ import {
   type ThreadId,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { namesMagicComposerProject, shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import {
+  materializeMagicComposerTasks,
+  namesMagicComposerProject,
+  shouldSkipMagicAssess,
+} from "@t3tools/shared/magicComposer";
+import {
+  isAlwaysConfirmed,
+  isMagicComposerOn,
+  magicComposerFlow,
+} from "@t3tools/shared/magicComposerFlow";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { makeDefaultAgentRunner, MagicComposerAgent } from "./agent.ts";
+import { makeRewriter } from "./rewrite.ts";
 import {
   decisionChoosesForbiddenDestination,
   enforceAssessmentRules,
   enforceNoDecisionPolicy,
   computeMagicComposerRulesRevision,
   type PolicyOutcome,
-  resolveActivePipeline,
 } from "./rules.ts";
 import { makeRuns, type RunRecorder, unwatchedRun } from "./runs.ts";
 import * as Clock from "effect/Clock";
@@ -71,31 +84,52 @@ import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemorySer
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as ServerConfig from "../config.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { backtestCandidates, openingUserText, scoreSample, summarizeBacktest } from "./backtest.ts";
 import {
+  answeredQuestion,
+  type Asked,
+  askQuestions,
+  destinationsLeft,
+  steered,
+  type Steering,
+} from "./questions.ts";
+import {
   buildExecOptions,
   buildRoutePlan,
   describeRouteDestination,
+  type DraftTask,
+  execOptionsFor,
   execSelectionWithEffort,
   isExecSelectionAvailable,
   offeredCounts,
   previewOf,
   publicRouteChoices,
   rankExecModels,
+  readPickedAnswers,
   readRouteAnswers,
   type RouteContext,
   type RoutePlan,
   type RouteProject,
   type RouteThread,
+  settleTasks,
 } from "./routing.ts";
-import { buildBoundaryPlan, readBoundaryPlan } from "./segments.ts";
+import {
+  type AskingStep,
+  type DecidingStep,
+  effortsOf,
+  type Knowledge,
+  NOTHING_KNOWN,
+  pipelineOf,
+  projectIdHere,
+  readMagicComposerWay,
+  type WalkedStep,
+} from "./way.ts";
 import * as MagicComposerDelivery from "./delivery.ts";
 import * as MagicComposerCandidates from "./candidates.ts";
 
@@ -105,8 +139,6 @@ const isT3CodeRepository = (project: {
   readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
 }): boolean => project.repositoryIdentity?.canonicalKey.endsWith("/t3code") === true;
 
-/** Memory gets this long; the recall keeps running and fills its cache for the next send. */
-const MEMORY_WAIT_MS = 1_200;
 const BACKTEST_DEFAULT_SAMPLES = 10;
 const isDecisionEngineError = Schema.is(DecisionEngineError);
 
@@ -130,18 +162,19 @@ function sendResult(
   };
 }
 
-const engineTrace = (input: {
-  readonly stage: "boundaries" | "route";
+const routeTrace = (input: {
+  readonly step: string;
   readonly stageIndex: number;
   readonly questions: DecisionEngineDecideInput["questions"];
   readonly engine: DecisionEngineDecideResult["engine"];
   readonly latencyMs: number;
   readonly choices: ReadonlyArray<MagicComposerNamedChoice>;
 }): MagicComposerNamedTrace => ({
-  stage: input.stage,
+  stage: "route",
   participant: "engine",
   engine: input.engine,
   stageIndex: input.stageIndex,
+  step: input.step,
   latencyMs: Math.max(0, input.latencyMs),
   questionCount: Object.keys(input.questions).length,
   optionCount: Math.max(
@@ -161,9 +194,21 @@ function isRoutableThread(shell: OrchestrationV2ThreadShell): boolean {
   );
 }
 
-function toRouteThread(shell: OrchestrationV2ThreadShell): RouteThread {
-  return { id: shell.id, title: shell.title, preview: previewOf(shell.latestVisibleMessage?.text) };
-}
+const toRouteThread =
+  (previews: boolean) =>
+  (shell: OrchestrationV2ThreadShell): RouteThread => ({
+    id: shell.id,
+    title: shell.title,
+    preview: previews ? previewOf(shell.latestVisibleMessage?.text) : "",
+  });
+
+const asQuestion = (step: AskingStep): MagicComposerQuestion =>
+  step.type === "split"
+    ? { _tag: "split", id: step.id, before: null, ...step.params }
+    : { _tag: "choice", id: step.id, before: null, ...step.params };
+/** One without a text or a choice asks nothing. */
+const isAskable = (step: AskingStep): boolean =>
+  step.type === "split" || (step.params.ask.trim() !== "" && step.params.answers.length >= 2);
 
 /** A new-thread draft fills only what the user has not picked by hand. */
 function draftFillFor(
@@ -239,8 +284,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
-  const projectStore = yield* ProjectStore.ProjectStoreV2;
-  const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+  const projectService = yield* ProjectService.ProjectService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -297,6 +341,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     onNone: () => makeDefaultAgentRunner({ textGenerators, textGeneration }),
     onSome: (agent) => agent,
   });
+  const rewrite = makeRewriter({ textGenerators, textGeneration });
   const delivery = yield* MagicComposerDelivery.makeDelivery;
   const candidates = yield* MagicComposerCandidates.makeCandidates();
   const runs = yield* makeRuns();
@@ -332,8 +377,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           ...(result.confidence !== undefined ? { confidence: result.confidence } : {}),
           latencyMs: Math.max(0, Math.round(result.latencyMs)),
           ...(result.rulesRevision !== undefined ? { rulesRevision: result.rulesRevision } : {}),
-          ...(settings !== null ? { pipeline: resolveActivePipeline(settings.magicComposer) } : {}),
+          ...(settings !== null
+            ? { pipeline: pipelineOf(settings.magicComposer, input.target.kind) }
+            : {}),
+          ...(result.path !== undefined ? { path: result.path } : {}),
           taskCount: result.tasks?.length ?? result.segments.length,
+          ...(result.questions !== undefined ? { questions: result.questions } : {}),
           tasks: (result.tasks ?? []).map((task) => ({
             id: task.id,
             destination: task.destination,
@@ -394,11 +443,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   };
 
   /** The system projects on this machine: T3 Code, when it is a project here, if none is picked. */
-  const systemProjectsHere = Effect.fn("MagicComposer.systemProjectsHere")(function* ({
-    systemProjectIds,
-    allowedDestinations,
-  }: MagicComposerSettings) {
-    const picked = systemProjectIds.length > 0;
+  const systemProjectsHere = Effect.fn("MagicComposer.systemProjectsHere")(function* (
+    named: Knowledge["projects"],
+    allowedDestinations: MagicComposerSettings["allowedDestinations"],
+  ) {
+    if (named === undefined) return [];
+    const picked = named.length > 0;
     if (
       !picked &&
       allowedDestinations !== undefined &&
@@ -407,17 +457,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     ) {
       return [];
     }
-    const shells = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
     // Sending does not wait for Git: a repository that is not known yet counts from the next message.
-    const projects = yield* Effect.forEach(shells, (shell) =>
-      projectEnrichment
-        .getAvailable(shell.workspaceRoot)
-        .pipe(Effect.map(({ repositoryIdentity }) => ({ ...shell, repositoryIdentity }))),
-    );
+    const shells = yield* projectService.listShells().pipe(Effect.orElseSucceed(() => []));
     const system = picked
-      ? projects.filter((project) => namesMagicComposerProject(systemProjectIds, project))
-      : projects.filter(isT3CodeRepository).slice(0, 1);
+      ? shells.filter((project) => namesMagicComposerProject(named, project))
+      : shells.filter(isT3CodeRepository).slice(0, 1);
     return system.map((project) => project.id);
+  });
+
+  let lastPassedOver = "";
+  /** The way of the messages, with its projects as they are called on this machine. */
+  const wayHere = Effect.fn("MagicComposer.wayHere")(function* (settings: MagicComposerSettings) {
+    const flow = magicComposerFlow(settings);
+    const way = readMagicComposerWay(flow);
+    const passedOver = way.passedOver.join(", ");
+    if (passedOver !== lastPassedOver) {
+      lastPassedOver = passedOver;
+      if (passedOver !== "") {
+        yield* Effect.logWarning(
+          `MagicComposer: steps that this server passes over: ${passedOver}`,
+        );
+      }
+    }
+    if (way.projects.length === 0) return way;
+    const shells = yield* projectService.listShells().pipe(Effect.orElseSucceed(() => []));
+    return readMagicComposerWay(flow, projectIdHere(shells));
   });
 
   const decide = (request: DecisionEngineDecideInput) =>
@@ -438,25 +502,30 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     readonly text: string;
     readonly currentProjectId: ProjectId;
     readonly currentThreadId: ThreadId | null;
-    readonly settings: MagicComposerSettings;
+    readonly known: Knowledge;
+    readonly allowedDestinations: MagicComposerSettings["allowedDestinations"];
+    /** Offered where the way knows of no models. */
+    readonly ownModel: ModelSelection | undefined;
+    /** Projects that are offered only when an answer chooses them. */
+    readonly alsoProjectIds: ReadonlyArray<ProjectId>;
     /** The switch for memory as a whole. Off, a recall answers with nothing. */
     readonly memoryEnabled: boolean;
     readonly excludeThreadId: ThreadId | null;
   }) {
-    const systemProjectIds = yield* systemProjectsHere(input.settings);
+    const { known } = input;
+    const systemProjectIds = yield* systemProjectsHere(known.projects, input.allowedDestinations);
     const projectIds = [
-      input.currentProjectId,
-      ...systemProjectIds.filter((id) => id !== input.currentProjectId),
+      ...new Set([input.currentProjectId, ...systemProjectIds, ...input.alsoProjectIds]),
     ];
     const memoryFiber = yield* (
-      input.settings.useMemory === false || Option.isNone(memory)
+      known.memory === undefined || Option.isNone(memory)
         ? Effect.succeed("")
         : memory.value.recallForRouting({ text: input.text, projectId: input.currentProjectId })
     ).pipe(Effect.forkDetach);
     const [shells, threadsByProject, currentShell, providers] = yield* Effect.all(
       [
-        projectStore.listShells({ projectIds }).pipe(Effect.orElseSucceed(() => [])),
-        Effect.forEach(projectIds, (projectId) =>
+        projectService.listShells({ projectIds }).pipe(Effect.orElseSucceed(() => [])),
+        Effect.forEach(known.threads === 0 ? [] : projectIds, (projectId) =>
           threadManagement
             .getShellSnapshot({ location: "active", projectId, unsettledOnly: true })
             .pipe(
@@ -467,7 +536,8 @@ const make = Effect.fn("MagicComposer.make")(function* () {
                     (a, b) =>
                       DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
                   )
-                  .map(toRouteThread),
+                  .slice(0, known.threads)
+                  .map(toRouteThread(known.previews)),
               ),
               Effect.orElseSucceed(() => [] as ReadonlyArray<RouteThread>),
             ),
@@ -482,12 +552,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       { concurrency: "unbounded" },
     );
     const now = yield* Clock.currentTimeMillis;
+    // The recall keeps running and fills its cache for the next message.
     const recalled = yield* Fiber.join(memoryFiber).pipe(
-      Effect.timeoutOption(Duration.millis(MEMORY_WAIT_MS)),
+      Effect.timeoutOption(Duration.seconds(known.memory ?? 0)),
     );
     const memoryText = Option.getOrElse(recalled, () => "");
+    const allowedEfforts = effortsOf(known.models);
     const memoryState =
-      input.settings.useMemory === false || Option.isNone(memory) || !input.memoryEnabled
+      known.memory === undefined || Option.isNone(memory) || !input.memoryEnabled
         ? ("off" as const)
         : Option.isNone(recalled)
           ? ("late" as const)
@@ -508,7 +580,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           ];
     });
     const context: RouteContext = {
-      currentThread: currentShell === null ? null : toRouteThread(currentShell),
+      currentThread: currentShell === null ? null : toRouteThread(known.previews)(currentShell),
       allowSideChat:
         currentShell !== null &&
         !currentShell.lineage.sideChat &&
@@ -516,18 +588,34 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         currentShell.delegatedFrom === undefined,
       currentProjectId: input.currentProjectId,
       projects,
+      threadsKnown: known.threads > 0,
       memory: memoryText,
-      instructions: input.settings.instructions,
-      projectInstructions: input.settings.projectInstructions,
-      modelInstructions: input.settings.modelInstructions,
-      execOptions: buildExecOptions({
-        rotation: input.settings.modelRotation,
-        providers,
-        allowedEfforts: input.settings.allowedEfforts,
-        now,
-      }),
+      instructions: known.guide?.all ?? "",
+      projectInstructions: known.guide?.projects ?? "",
+      modelInstructions: known.guide?.models ?? "",
+      execOptions:
+        known.models !== undefined
+          ? buildExecOptions({ rotation: known.models.list, providers, allowedEfforts, now })
+          : input.ownModel === undefined
+            ? []
+            : execOptionsFor(input.ownModel, { providers, allowedEfforts, now }),
     };
-    return { ...context, providerSnapshots: providers, now, memoryState };
+    return { ...context, providerSnapshots: providers, now, memoryState, allowedEfforts };
+  });
+
+  /** Where a message is written, for the owner's own questions about it. */
+  const placeOf = Effect.fn("MagicComposer.placeOf")(function* (
+    thread: OrchestrationV2ThreadShell | null,
+    projectId: ProjectId,
+    previews: boolean,
+  ) {
+    const project = yield* projectService
+      .getShell(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const inside = Option.isSome(project) ? ` in the project "${project.value.title}"` : "";
+    if (thread === null) return `It opens a new conversation${inside}.`;
+    const latest = previews ? previewOf(thread.latestVisibleMessage?.text) : "";
+    return `It is written in the conversation "${thread.title}"${inside}.${latest === "" ? "" : ` The latest message there: ${latest}`}`;
   });
 
   const readSettings = settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -572,26 +660,42 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             environmentId: input.intent.environmentId,
           };
     const mc = settings?.magicComposer;
-    const enabled = target.kind === "existing" ? mc?.enabled : mc?.newThreadEnabled;
     const wandOverride =
       allowUserOverride && input.intent?.wandOverride === true && input.intent.source === "user";
     const decisions: MagicComposerNamedTrace[] = [];
+    const answered: MagicComposerAnsweredQuestion[] = [];
     const trace = (made: MagicComposerNamedTrace) => {
       decisions.push(made);
       return run.trace(made);
     };
-    if (mc === undefined || (input.dryRun !== true && enabled !== true && !wandOverride)) {
+    const path: string[] = [];
+    /** The message, in its new words once a step wrote it anew. */
+    let text = input.text;
+    const seen = () => ({
+      ...(text === input.text ? {} : { text }),
+      ...(versioned ? { decisions } : {}),
+      ...(answered.length > 0 ? { questions: answered } : {}),
+      ...(path.length > 0 ? { path } : {}),
+    });
+    const way = mc === undefined ? undefined : yield* wayHere(mc);
+    const start = way?.start(target.kind);
+    if (
+      mc === undefined ||
+      way === undefined ||
+      start === undefined ||
+      (input.dryRun !== true && !isMagicComposerOn(mc, target.kind) && !wandOverride)
+    ) {
       return {
         ...sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled"),
         ...identity,
-        ...(versioned ? { decisions } : {}),
+        ...seen(),
       };
     }
     if (shouldSkipMagicAssess(input.text, target.kind)) {
       return {
         ...sendResult(startedAt, yield* Clock.currentTimeMillis, "short_text"),
         ...identity,
-        ...(versioned ? { decisions } : {}),
+        ...seen(),
       };
     }
     /** Without a rule for it, a run that did not decide fails. History and watchers still see it. */
@@ -602,31 +706,36 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             Effect.andThen(run.end(policy.result)),
             Effect.andThen(Effect.fail(operationError(policy.message))),
           );
-    const stageStop = Effect.fn("MagicComposer.stageStop")(function* (reason: string) {
+    /** Ends the way of a message that nothing decided about. */
+    const undecided = Effect.fnUntraced(function* (
+      reason: string,
+      onNoDecision?: "hold" | "continue",
+    ) {
       const nowMs = yield* Clock.currentTimeMillis;
-      if (!versioned && mc.onNoDecision === undefined) {
-        return { ...sendResult(startedAt, nowMs, reason), ...identity };
+      if (!versioned && onNoDecision === undefined) {
+        return { ...sendResult(startedAt, nowMs, reason), ...identity, ...seen() };
       }
       return yield* settle(
         enforceNoDecisionPolicy({
           settings: mc,
+          ...(onNoDecision === undefined ? {} : { onNoDecision }),
           dryRun: input.dryRun === true,
           reason,
           startedAt,
           nowMs,
-          decisions: versioned ? decisions : undefined,
+          seen: seen(),
           identity,
         }),
       );
     });
 
-    const pipeline = resolveActivePipeline(mc);
-    yield* run.begin(pipeline);
+    const stages = way.decidingAfter(start.id);
+    yield* run.begin(stages.map(({ id, type }) => ({ kind: type, step: id })));
     const gone = Effect.fnUntraced(function* (message: string) {
       const result = {
         ...sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project"),
         ...identity,
-        ...(versioned ? { decisions } : {}),
+        ...seen(),
       };
       return versioned && !input.dryRun
         ? yield* settle({
@@ -636,7 +745,6 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           })
         : result;
     });
-    const projectGone = gone("The selected project is no longer available.");
     const noDestination = Effect.fnUntraced(function* (
       segments: ReadonlyArray<MagicComposerSegment>,
     ) {
@@ -654,7 +762,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
         ...identity,
         needsConfirmation: true,
-        decisions,
+        ...seen(),
       };
       return held;
     });
@@ -671,12 +779,38 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       return yield* gone("The selected thread is no longer available.");
     }
 
+    // What someone picked by hand wins over every stage and every answer.
+    const explicitProject = target.kind === "new" && target.explicitProject === true;
+    const explicitModel =
+      (target.kind === "new" && target.explicitModel === true) ||
+      (target.kind === "existing" && allowUserOverride)
+        ? input.intent?.modelSelection
+        : undefined;
+
+    const ownModel =
+      input.intent?.modelSelection ??
+      input.intent?.composerModel ??
+      settings?.defaultModelSelection ??
+      undefined;
+    // Only for someone who sees the new words before they are sent. Not while a draft is typed.
+    const rewrites = input.rewrites === true || input.settings !== undefined;
+
     type GatheredContext = Effect.Success<ReturnType<typeof gatherContext>>;
-    const prepareRouteContext = (context: GatheredContext) => {
+    const limitsOf = (steering: Steering) =>
+      destinationsLeft(mc.allowedDestinations, steering, currentProjectId);
+    const prepareRouteContext = (context: GatheredContext, steering: Steering) => {
+      const execOptions =
+        steering.modelSelection === undefined
+          ? context.execOptions
+          : execOptionsFor(steering.modelSelection, {
+              providers: context.providerSnapshots,
+              allowedEfforts: context.allowedEfforts,
+              now: context.now,
+            });
       const filteredExecOptions =
         modelFilter === undefined
-          ? context.execOptions
-          : context.execOptions.filter((option) => {
+          ? execOptions
+          : execOptions.filter((option) => {
               const provider = context.providerSnapshots.find(
                 (candidate) => candidate.instanceId === option.selection.instanceId,
               );
@@ -687,41 +821,39 @@ const make = Effect.fn("MagicComposer.make")(function* () {
                   provider?.driver === modelFilter.driverKind)
               );
             });
+      const allowedDestinations = limitsOf(steering);
       const routeBaseContext = {
-        ...(target.kind === "new" && target.explicitProject === true
+        ...context,
+        projects: context.projects.filter((project) =>
+          explicitProject
+            ? project.id === currentProjectId
+            : steering.projectId === undefined
+              ? project.isSystem || project.id === currentProjectId
+              : project.id === steering.projectId,
+        ),
+        ...(steering.told.length > 0
           ? {
-              ...context,
-              currentProjectId,
-              projects: context.projects.filter((project) => project.id === target.projectId),
+              instructions: [context.instructions, ...steering.told]
+                .filter((line) => line.trim() !== "")
+                .join("\n"),
             }
-          : context),
+          : {}),
         execOptions: filteredExecOptions,
         ...(agentCallerThreadId === undefined ? {} : { allowFork: false as const }),
-        ...(mc.allowedDestinations !== undefined
-          ? { allowedDestinations: mc.allowedDestinations }
-          : {}),
+        ...(allowedDestinations !== undefined ? { allowedDestinations } : {}),
         ...(input.intent?.requestKind !== undefined
           ? { requestKind: input.intent.requestKind }
           : {}),
         ...(input.intent?.hasAttachments === true ? { hasAttachments: true as const } : {}),
       };
-      if (
-        target.kind === "new" &&
-        target.explicitProject === true &&
-        routeBaseContext.projects.length === 0
-      ) {
+      if (explicitProject && routeBaseContext.projects.length === 0) {
         return { _tag: "no_project" as const };
       }
       let extraConfirmation = false;
-      const explicitModel =
-        (target.kind === "new" && target.explicitModel === true) ||
-        (target.kind === "existing" && allowUserOverride)
-          ? input.intent?.modelSelection
-          : undefined;
       const manualEffort = versioned ? input.intent?.effort : undefined;
       const explicitEffort =
         manualEffort !== undefined || (target.kind === "new" && target.explicitEffort === true);
-      const allowedEfforts = explicitEffort ? undefined : mc.allowedEfforts;
+      const allowedEfforts = explicitEffort ? undefined : context.allowedEfforts;
       const effortSelection =
         explicitModel !== undefined && input.intent?.effort !== undefined
           ? execSelectionWithEffort(context.providerSnapshots, explicitModel, input.intent.effort)
@@ -818,12 +950,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       readonly routeContext: RouteContext;
       readonly explicitSelection: ModelSelection | undefined;
       readonly availableNewProjectIds: ReadonlySet<ProjectId>;
-      readonly allowedEfforts: MagicComposerSettings["allowedEfforts"] | undefined;
+      readonly allowedEfforts: ReadonlyArray<string> | undefined;
       readonly destinationIds: ReadonlyArray<string>;
       readonly rawTasks: ReadonlyArray<MagicComposerRouteTask>;
-      readonly segments: ReadonlyArray<MagicComposerSegment>;
       readonly confidence: number;
       readonly needsConfirmation: boolean;
+      readonly onDependency: MagicComposerStepRules["linked"]["onDependency"];
       readonly nowMs: number;
       readonly lastEngine: DecisionEngineDecideResult["engine"] | undefined;
       readonly ranking: MagicComposerAssessResult["modelRanking"];
@@ -840,7 +972,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
                 : task,
             );
       let needsConfirmation = params.needsConfirmation;
-      if (versioned && params.segments.length > 1 && params.availableNewProjectIds.size === 0) {
+      if (versioned && params.rawTasks.length > 1 && params.availableNewProjectIds.size === 0) {
         needsConfirmation = true;
       }
       if (versioned) {
@@ -904,18 +1036,23 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           : undefined;
       return enforceAssessmentRules({
         settings: mc,
-        dryRun: input.dryRun === true,
-        originalText: input.text,
         target,
         tasks: routedTasks,
-        segments: params.segments,
+        segments: params.rawTasks,
         confidence: params.confidence,
+        onDependency: params.onDependency,
         needsConfirmation,
         startedAt,
         nowMs: params.nowMs,
-        decisions: versioned ? decisions : undefined,
+        seen: seen(),
         identity,
-        reason: staysHere ? "stays_here" : draftOnly ? "draft_fill" : "route",
+        reason: isUnwritten
+          ? "not_rewritten"
+          : staysHere
+            ? "stays_here"
+            : draftOnly
+              ? "draft_fill"
+              : "route",
         ...(params.lastEngine === undefined ? {} : { engine: params.lastEngine }),
         ...(params.ranking !== undefined && params.ranking.length > 0
           ? { modelRanking: params.ranking }
@@ -925,366 +1062,577 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       });
     };
 
-    if (!(pipeline.length === 1 && pipeline[0] === "engine")) {
-      const context = yield* gatherContext({
-        text: input.text,
+    /** What the way decided so far. */
+    let tasks: ReadonlyArray<DraftTask> = [
+      {
+        id: "task-1",
+        title: previewOf(text),
+        text,
+        start: 0,
+        end: text.length,
+      },
+    ];
+    /** Whether a step decided all of the tasks after the last limit. */
+    let isDecided = false;
+    let confidence = 1;
+    /** How sure an engine was of the model of each task, unless another step decides it as well. */
+    let sureOfModels: ReadonlyArray<number> = [];
+    let modelsDecided = 0;
+    /** The owner is asked before anything is sent. */
+    let confirm = false;
+    /** The same, for a question that was not sure. A gate can send such a message another way. */
+    let doubt = false;
+    /** A step should have written the message anew and could not, which is a doubt as well. */
+    let isUnwritten = false;
+    let onDependency: MagicComposerStepRules["linked"]["onDependency"] = null;
+    let undecidedReason: string | undefined;
+    let lastEngine: DecisionEngineDecideResult["engine"] | undefined;
+    let ranking: MagicComposerAssessResult["modelRanking"];
+    let lastDestinationIds: ReadonlyArray<string> = [];
+    // Only a message on its way out is split. A draft that fills itself in stays whole.
+    let decomposed = !versioned;
+
+    let steering: Steering = { told: [] };
+    let previews = NOTHING_KNOWN.previews;
+    const gather = (known: Knowledge) =>
+      gatherContext({
+        text,
         currentProjectId,
         currentThreadId: target.kind === "existing" ? target.threadId : null,
-        settings: mc,
+        known,
+        allowedDestinations: mc.allowedDestinations,
+        ownModel,
+        alsoProjectIds: way.projects,
         memoryEnabled: settings?.enableContinuityMemory === true,
         excludeThreadId,
-      });
-      const preparedContext = prepareRouteContext(context);
-      if (preparedContext._tag === "no_project") return yield* projectGone;
-      const {
-        routeContext: routingContext,
-        explicitSelection,
-        availableNewProjectIds,
-        allowedEfforts,
-        extraConfirmation,
-      } = preparedContext;
-      yield* run.gathered({ ...offeredCounts(routingContext), memory: context.memoryState });
-      let segments: ReadonlyArray<MagicComposerSegment> = [
-        {
-          id: "task-1",
-          title: previewOf(input.text),
-          text: input.text,
-          start: 0,
-          end: input.text.length,
-        },
-      ];
-      let needsConfirmation = extraConfirmation;
-      let confidence = 1;
-      let decomposed = false;
-      let lastEngine: DecisionEngineDecideResult["engine"] | undefined;
-      let ranking: MagicComposerAssessResult["modelRanking"];
-      let lastDestinationIds: ReadonlyArray<string> = [];
-      const wordCount = Array.from(input.text.matchAll(/\S+/gu)).length;
-      for (const [stageIndex, stage] of pipeline.entries()) {
-        yield* run.enterStage(stageIndex);
-        if (stage === "agent") {
-          const selection = mc.agentModelSelection;
-          if (selection == null) return yield* stageStop("not_configured");
-          const catalog = buildRoutePlan(input.text, segments, routingContext);
-          lastDestinationIds = [...catalog.destinations.keys()];
-          if (versioned && target.kind === "new" && catalog.destinations.size === 0) {
-            return yield* noDestination(segments);
-          }
-          const started = yield* Clock.currentTimeMillis;
-          const outcome = yield* run.timed(
-            agentRunner
-              .runStage({
-                originalText: input.text,
-                tasks: segments,
-                destinations: [...catalog.destinations].map(([key, destination]) => ({
-                  key,
-                  description: describeRouteDestination(routingContext, destination),
-                  destination,
-                })),
-                execOptions: routingContext.execOptions,
-                optionNames: catalog.optionNames,
-                instructions: mc.instructions,
-                projectInstructions: mc.projectInstructions,
-                modelInstructions: mc.modelInstructions,
-                memory: mc.useMemory === false ? "" : context.memory,
-                selection,
-                cwd: ".",
-              })
-              .pipe(Effect.result),
-          );
-          if (outcome._tag === "Failure") {
-            return yield* stageStop(outcome.failure.reason);
-          }
-          segments = outcome.success.tasks;
-          confidence = Math.min(confidence, outcome.success.confidence);
-          decomposed = true;
-          const finished = yield* Clock.currentTimeMillis;
-          yield* trace({
-            stage: "agent",
-            participant: "agent",
-            stageIndex,
-            model: outcome.success.model,
-            latencyMs: Math.max(0, finished - started),
-            questionCount: outcome.success.questionCount,
-            optionCount: outcome.success.optionCount,
-            ...(outcome.success.choices.length > 0 ? { choices: outcome.success.choices } : {}),
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+    let gathering: Effect.Success<ReturnType<typeof gather>> | undefined;
+    let context: GatheredContext | undefined;
+    /** Waits for what the message has to know here. Without a project there is nothing to decide. */
+    const prepare = Effect.fnUntraced(function* (limits: Steering) {
+      gathering ??= yield* gather(NOTHING_KNOWN);
+      const gathered = yield* Fiber.join(gathering);
+      if (context !== gathered) {
+        const offered = prepareRouteContext(gathered, steering);
+        if (offered._tag === "ok") {
+          context = gathered;
+          yield* run.gathered({
+            ...offeredCounts(offered.routeContext),
+            memory: gathered.memoryState,
           });
-          continue;
         }
-        if (versioned && !decomposed && wordCount > 1) {
-          const boundaryPlan = buildBoundaryPlan(input.text);
-          if (
-            boundaryPlan.oversize ||
-            (boundaryPlan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars
-          ) {
-            return yield* stageStop("timeout_or_error");
-          }
-          if (Object.keys(boundaryPlan.request.questions).length > 0) {
-            const boundaryOutcome = yield* run.timed(decide(boundaryPlan.request));
-            if (!boundaryOutcome.ok) return yield* stageStop(boundaryOutcome.reason);
-            const read = readBoundaryPlan(boundaryPlan, boundaryOutcome.decision);
-            const finished = yield* Clock.currentTimeMillis;
-            yield* trace(
-              engineTrace({
-                stage: "boundaries",
-                stageIndex,
-                questions: boundaryPlan.request.questions,
-                engine: boundaryOutcome.decision.engine,
-                latencyMs: finished - startedAt,
-                choices: read.choices,
-              }),
-            );
-            segments = read.tasks;
-            needsConfirmation ||= read.needsConfirmation;
-            confidence = Math.min(confidence, read.confidence);
-            lastEngine = boundaryOutcome.decision.engine;
-          }
+      }
+      return { ...prepareRouteContext(gathered, limits), context: gathered };
+    });
+    const projectGone = gone("The selected project is no longer available.");
+
+    /** Every task with its place and model, or nothing when the limits leave none. */
+    const settled = (context: RouteContext) => {
+      const decided = tasks.filter(
+        (task): task is MagicComposerRouteTask => task.destination !== undefined,
+      );
+      if (isDecided && decided.length === tasks.length) return { tasks: decided, isGuess: false };
+      const kinds = limitsOf(steering);
+      const onlyIn = explicitProject ? currentProjectId : steering.projectId;
+      return settleTasks(tasks, buildRoutePlan(text, tasks, context), context, {
+        away: ({ _tag, projectId }) =>
+          (kinds?.includes(_tag) ?? true) && (onlyIn === undefined || projectId === onlyIn),
+        model: steering.modelSelection === undefined && modelFilter === undefined,
+      });
+    };
+    // A second step that decides the model checks the first one. On its own, it has to be sure.
+    const sureness = (routed: ReadonlyArray<MagicComposerRouteTask>) =>
+      modelsDecided === 1
+        ? Math.min(
+            confidence,
+            ...sureOfModels.filter((_, index) => routed[index]?.modelSelection !== undefined),
+          )
+        : confidence;
+
+    const canDecideAfter = (id: string) =>
+      way.decidingAfter(id, new Set(path.slice(0, path.indexOf(id)))).length > 0;
+    /** By hand wins over every step. */
+    const isPicked = ({ _tag }: MagicComposerAnswerEffect) =>
+      (_tag === "project" && explicitProject) || (_tag === "model" && explicitModel !== undefined);
+
+    /** The limits with this effect, unless they would leave nothing to choose from. */
+    const limited = Effect.fnUntraced(function* (effect: MagicComposerAnswerEffect) {
+      const next = steered(steering, effect);
+      if (effect._tag === "tell") return next;
+      const left = yield* prepare(next);
+      if (left._tag !== "ok") return undefined;
+      const { execOptions, projects, threadsKnown } = left.routeContext;
+      if (effect._tag === "model" && execOptions.length === 0) return undefined;
+      // Before a step looked, any thread of these projects can still turn up.
+      const canBeThread =
+        !threadsKnown && projects.length > 0 && (limitsOf(next)?.includes("thread") ?? true);
+      return canBeThread || buildRoutePlan(text, tasks, left.routeContext).destinations.size > 0
+        ? next
+        : undefined;
+    });
+
+    /** Does what an answer says, or what its question says for one that does not count. */
+    const follow = Effect.fnUntraced(function* (replies: Asked) {
+      const made: MagicComposerAnsweredQuestion[] = [];
+      for (const reply of replies.replies) {
+        const { question, answer, split, certainty } = reply;
+        const effect = answer?.effect;
+        let apply: (() => void) | undefined;
+        let pointless = false;
+        if (question._tag === "split") {
+          if (decomposed) continue;
           decomposed = true;
+          if (
+            split !== undefined &&
+            materializeMagicComposerTasks(text, split.tasks) !== undefined
+          ) {
+            apply = () => {
+              tasks = split.tasks;
+              sureOfModels = [];
+              isDecided = false;
+            };
+          }
+        } else if (effect?._tag === "nothing") {
+          apply = () => undefined;
+        } else if (effect?._tag === "confirm") {
+          apply = () => (confirm = true);
+        } else if (effect !== undefined) {
+          pointless = isPicked(effect) || (isDecided && !canDecideAfter(question.id));
+          const next = yield* limited(effect);
+          if (next !== undefined) {
+            apply = () => {
+              steering = next;
+              if (effect._tag !== "tell") isDecided = false;
+            };
+          }
         }
-        const plan: RoutePlan = buildRoutePlan(input.text, segments, routingContext);
-        lastDestinationIds = [...plan.destinations.keys()];
-        if ((plan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars) {
-          return yield* stageStop("timeout_or_error");
+        const counts = certainty !== undefined && certainty >= question.sure;
+        const outcome = pointless
+          ? "skipped"
+          : counts && apply !== undefined
+            ? "used"
+            : question.unsure === "confirm"
+              ? "confirm"
+              : "skipped";
+        if (outcome !== "skipped") apply?.();
+        if (outcome === "confirm") doubt = true;
+        made.push(answeredQuestion(reply, outcome));
+      }
+      if (made.length === 0) return;
+      answered.push(...made);
+      if (replies.trace !== undefined) {
+        decisions.push({ ...replies.trace, step: made[0]!.id });
+        lastEngine = replies.trace.engine;
+      }
+      yield* run.answered(made);
+    });
+
+    /** Asks a question and those right after it, and says where the message goes then. */
+    const ask = Effect.fnUntraced(function* (first: AskingStep) {
+      const steps = [first];
+      const leads = (step: AskingStep) =>
+        step.type === "question" &&
+        step.params.answers.some((_, index) => way.isWired(step.id, `a${index + 1}`));
+      for (let last = first; !(isAskable(last) && leads(last));) {
+        const next = way.after(last.id);
+        if (next?.type !== "split" && next?.type !== "question") break;
+        if (path.includes(next.id)) break;
+        path.push(next.id);
+        steps.push(next);
+        last = next;
+      }
+      const last = steps.at(-1)!;
+      const questions = steps
+        .filter(
+          (step) =>
+            isAskable(step) && (step.type !== "split" || (!decomposed && canDecideAfter(step.id))),
+        )
+        .map(asQuestion);
+      if (questions.length === 0) return way.after(last.id);
+      yield* run.walk(path);
+      const asked = yield* askQuestions({
+        text,
+        place: questions.some(({ _tag }) => _tag === "choice")
+          ? yield* placeOf(currentShell, currentProjectId, previews)
+          : "",
+        questions,
+        decide: (request) =>
+          decide(request).pipe(Effect.map((made) => (made.ok ? made.decision : undefined))),
+      });
+      yield* follow(asked);
+      const { question, answer, certainty = 0 } = asked.replies.at(-1)!;
+      if (question.id === last.id && question._tag === "choice" && answer !== undefined) {
+        const out = `a${question.answers.indexOf(answer) + 1}`;
+        const counts = certainty >= question.sure || question.unsure === "confirm";
+        if (counts && way.isWired(last.id, out)) return way.after(last.id, out);
+      }
+      return way.after(last.id);
+    });
+
+    /** Writes every task anew by itself, so what is decided about each of them stays. */
+    const writeAnew = Effect.fnUntraced(function* (ask: string, selection: ModelSelection) {
+      const parts = materializeMagicComposerTasks(text, tasks);
+      if (parts === undefined) return false;
+      const written = yield* Effect.forEach(
+        parts,
+        (part) => rewrite({ text: part.text, ask, selection }),
+        { concurrency: 4 },
+      );
+      if (written.includes(undefined)) return false;
+      let message = "";
+      tasks = parts.map(({ task }, index) => {
+        const { sourceRanges: _source, sharedRanges: _shared, ...kept } = task;
+        const own = `${written[index]}${index === parts.length - 1 ? "" : "\n\n"}`;
+        const start = message.length;
+        message += own;
+        return {
+          ...kept,
+          title: task.title === previewOf(task.text) ? previewOf(own) : task.title,
+          text: own,
+          start,
+          end: message.length,
+        };
+      });
+      text = message;
+      return true;
+    });
+
+    const holds = (step: Extract<WalkedStep, { readonly type: "check" }>): boolean => {
+      const { what, words, text: phrases, kinds, project } = step.params;
+      switch (what) {
+        case "short":
+          return text.trim().split(/\s+/u).length <= words;
+        case "has": {
+          const message = text.toLowerCase();
+          return phrases
+            .split("\n")
+            .map((line) => line.trim().toLowerCase())
+            .some((line) => line !== "" && message.includes(line));
         }
-        if (versioned && target.kind === "new" && plan.destinations.size === 0) {
-          return yield* noDestination(segments);
+        case "tasks":
+          return tasks.length > 1;
+        case "to":
+          return tasks.every(
+            ({ destination }) => destination !== undefined && kinds.includes(destination._tag),
+          );
+        case "project":
+          return currentProjectId === project;
+        case "agent":
+          return input.intent?.source === "agent";
+      }
+    };
+
+    /** Ends the run with a result, or says that this step gave no decision. */
+    const decideWith = Effect.fnUntraced(function* (step: DecidingStep) {
+      const { tell } = step.params;
+      const prepared = yield* prepare(
+        tell.trim() === "" ? steering : steered(steering, { _tag: "tell", text: tell }),
+      );
+      if (prepared._tag === "no_project") return { result: yield* projectGone };
+      const { routeContext, context } = prepared;
+      const stageIndex = stages.findIndex(({ id }) => id === step.id);
+      yield* run.walk(path, stageIndex);
+      const started = yield* Clock.currentTimeMillis;
+      const picks = step.type === "engine" ? step.params.picks : "both";
+      const plan: RoutePlan = buildRoutePlan(text, tasks, routeContext, picks);
+      lastDestinationIds = [...plan.destinations.keys()];
+      const nowhere = versioned && target.kind === "new" && plan.destinations.size === 0;
+      if (step.type === "agent") {
+        const { model: selection, splits } = step.params;
+        if (selection === null) return { failed: "not_configured" as const };
+        if (nowhere) return { result: yield* noDestination(tasks) };
+        const outcome = yield* run.timed(
+          agentRunner
+            .runStage({
+              originalText: text,
+              tasks,
+              splits,
+              destinations: [...plan.destinations].map(([key, destination]) => ({
+                key,
+                description: describeRouteDestination(routeContext, destination),
+                destination,
+              })),
+              execOptions: routeContext.execOptions,
+              optionNames: plan.optionNames,
+              instructions: routeContext.instructions,
+              projectInstructions: routeContext.projectInstructions,
+              modelInstructions: routeContext.modelInstructions,
+              memory: context.memory,
+              selection,
+              cwd: ".",
+            })
+            .pipe(Effect.result),
+        );
+        if (outcome._tag === "Failure") return { failed: outcome.failure.reason };
+        const { success } = outcome;
+        const finished = yield* Clock.currentTimeMillis;
+        yield* trace({
+          stage: "agent",
+          participant: "agent",
+          step: step.id,
+          stageIndex,
+          model: success.model,
+          latencyMs: Math.max(0, finished - started),
+          questionCount: success.questionCount,
+          optionCount: success.optionCount,
+          ...(success.choices.length > 0 ? { choices: success.choices } : {}),
+        });
+        if (materializeMagicComposerTasks(text, success.tasks) === undefined) {
+          return { failed: "invalid_answer" as const };
         }
-        let routeDecision: DecisionEngineDecideResult | undefined;
-        if (Object.keys(plan.request.questions).length > 0) {
-          const outcome = yield* run.timed(decide(plan.request));
-          if (!outcome.ok) return yield* stageStop(outcome.reason);
-          routeDecision = outcome.decision;
-          lastEngine = routeDecision.engine;
-          const finished = yield* Clock.currentTimeMillis;
-          yield* trace(
-            engineTrace({
-              stage: "route",
-              stageIndex,
-              questions: plan.request.questions,
-              engine: routeDecision.engine,
-              latencyMs: finished - startedAt,
-              choices: publicRouteChoices(plan, routeDecision),
+        tasks = success.tasks;
+        confidence = Math.min(confidence, success.confidence);
+        sureOfModels = [];
+        modelsDecided += 1;
+        decomposed = true;
+        isDecided = true;
+        return {};
+      }
+      if ((plan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars) {
+        return { failed: "timeout_or_error" as const };
+      }
+      if (nowhere) return { result: yield* noDestination(tasks) };
+      const nothingToChoose = Object.keys(plan.request.questions).length === 0;
+      if (nothingToChoose && !versioned && stages.length === 1) {
+        const [only] = routeContext.execOptions;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const modelRanking =
+          only === undefined ? undefined : [{ modelSelection: only.selection, probability: 1 }];
+        return {
+          result: {
+            ...sendResult(startedAt, nowMs, "single_option", modelRanking && { modelRanking }),
+            ...identity,
+            ...seen(),
+          },
+        };
+      }
+      let decision: DecisionEngineDecideResult | undefined;
+      if (!nothingToChoose) {
+        const outcome = yield* run.timed(decide(plan.request));
+        if (!outcome.ok) return { failed: outcome.reason };
+        decision = outcome.decision;
+        lastEngine = decision.engine;
+        const finished = yield* Clock.currentTimeMillis;
+        yield* trace(
+          routeTrace({
+            step: step.id,
+            stageIndex,
+            questions: plan.request.questions,
+            engine: decision.engine,
+            latencyMs: finished - started,
+            choices: publicRouteChoices(plan, decision),
+          }),
+        );
+      }
+      if (decision !== undefined && decisionChoosesForbiddenDestination(mc, decision.answers)) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const result: MagicComposerAssessResult = {
+          outcome: "propose",
+          disposition: "hold",
+          segments: tasks,
+          needsConfirmation: true,
+          autoApply: false,
+          latencyMs: Math.max(0, nowMs - startedAt),
+          reason: "rule_violation",
+          rulesRevision: computeMagicComposerRulesRevision(mc),
+          allowSendHere:
+            mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
+          ...identity,
+          ...seen(),
+        };
+        return { result };
+      }
+      const routed =
+        picks === "both"
+          ? readRouteAnswers(plan, tasks, routeContext, decision)
+          : readPickedAnswers(picks, plan, tasks, routeContext, decision);
+      if (routed === null) return { failed: "invalid_answer" as const };
+      tasks = routed.tasks;
+      confidence = Math.min(confidence, routed.confidence);
+      isDecided = picks === "both";
+      if (picks === "where") return {};
+      modelsDecided += 1;
+      sureOfModels =
+        !versioned ||
+        explicitModel !== undefined ||
+        decision === undefined ||
+        routeContext.execOptions.length < 2
+          ? []
+          : tasks.map((_, index) => {
+              const answer = decision.answers[`model_${index}`];
+              return answer?.type === "choice" && Number.isFinite(answer.confidence)
+                ? answer.confidence
+                : 0;
+            });
+      const ranked = rankExecModels(tasks, routeContext.execOptions, decision);
+      if (ranked.length > 0) ranking = ranked;
+      return {};
+    });
+
+    path.push(start.id);
+    let step = start.first;
+    // A step that the message already went through leads nowhere, or it would go round for ever.
+    while (step !== undefined && !path.includes(step.id)) {
+      path.push(step.id);
+      switch (step.type) {
+        case "context":
+          previews = step.params.previews;
+          gathering = yield* gather(way.knownFrom(step));
+          yield* run.walk(path);
+          step = way.after(step.id);
+          break;
+        case "split":
+        case "question":
+          step = yield* ask(step);
+          break;
+        case "check":
+          step = way.after(step.id, holds(step) ? "yes" : "no");
+          break;
+        case "set": {
+          const { effect } = step.params;
+          if (effect._tag === "confirm") confirm = true;
+          else if (effect._tag !== "nothing" && !isPicked(effect)) {
+            const next = yield* limited(effect);
+            if (next !== undefined) {
+              if (effect._tag !== "tell") isDecided = false;
+              steering = next;
+            }
+          }
+          step = way.after(step.id);
+          break;
+        }
+        case "rewrite": {
+          const { ask, model } = step.params;
+          if (rewrites && ask.trim() !== "" && model !== null) {
+            yield* run.walk(path);
+            isUnwritten = !(yield* writeAnew(ask, model));
+            if (isUnwritten) doubt = true;
+          }
+          step = way.after(step.id);
+          break;
+        }
+        case "linked":
+          onDependency = step.params.onDependency;
+          step = way.after(step.id);
+          break;
+        case "gate": {
+          const { always, sure } = step.params;
+          if (always) confirm = true;
+          const prepared = yield* prepare(steering);
+          if (prepared._tag === "no_project") return yield* projectGone;
+          const made = settled(prepared.routeContext);
+          const isUnsure = doubt || made?.isGuess === true || sureness(made?.tasks ?? []) < sure;
+          if (isUnsure && way.isWired(step.id, "unsure")) {
+            confidence = 1;
+            sureOfModels = [];
+            doubt = false;
+            isUnwritten = false;
+            step = way.after(step.id, "unsure");
+          } else {
+            if (isUnsure) confirm = true;
+            step = way.after(step.id);
+          }
+          break;
+        }
+        case "engine":
+        case "agent": {
+          const { result, failed } = yield* decideWith(step);
+          if (result !== undefined) return result;
+          undecidedReason = failed;
+          if (failed !== undefined && !way.isWired(step.id, "failed")) {
+            return yield* undecided(failed);
+          }
+          if (failed !== undefined) yield* run.failed;
+          step = way.after(step.id, failed === undefined ? "out" : "failed");
+          break;
+        }
+        case "straight": {
+          if (isUnwritten) return yield* undecided("not_rewritten", "hold");
+          // Who has to confirm a message also confirms one that would go as it is.
+          if (confirm || isAlwaysConfirmed(mc)) {
+            return yield* undecided(undecidedReason ?? "kept", "hold");
+          }
+          const result = yield* undecided(undecidedReason ?? "straight", "continue");
+          if (text === input.text || result.disposition !== "send") return result;
+          // The composer still has the old words, so the server sends the new ones.
+          const task: MagicComposerRouteTask = {
+            id: "task-1",
+            title: previewOf(text),
+            text,
+            start: 0,
+            end: text.length,
+            confidence: 1,
+            ...(target.kind === "existing"
+              ? { destination: { _tag: "here" } }
+              : {
+                  destination: { _tag: "new", projectId: currentProjectId },
+                  ...(ownModel === undefined ? {} : { modelSelection: ownModel }),
+                  ...(input.intent?.envMode === "worktree"
+                    ? { workspaceStrategy: { type: "worktree", baseRef: "HEAD" } }
+                    : {}),
+                }),
+          };
+          const straight: MagicComposerAssessResult = {
+            ...result,
+            ...(target.kind === "new" ? { outcome: "propose", openDestination: true } : {}),
+            reason: "straight",
+            segments: [task],
+            tasks: [task],
+            confidence: 1,
+          };
+          return straight;
+        }
+        case "stay":
+          return yield* undecided(undecidedReason ?? "kept", "hold");
+        case "send": {
+          const prepared = yield* prepare(steering);
+          if (prepared._tag === "no_project") return yield* projectGone;
+          const made = settled(prepared.routeContext);
+          if (made === null) return yield* noDestination(tasks);
+          // New words that all stay here go out as one message, like those that the composer sends.
+          const whole =
+            text !== input.text &&
+            made.tasks.length > 1 &&
+            made.tasks.every(({ destination }) => destination._tag === "here");
+          return yield* settle(
+            finalizeTasks({
+              context: prepared.context,
+              routeContext: prepared.routeContext,
+              explicitSelection: prepared.explicitSelection,
+              availableNewProjectIds: prepared.availableNewProjectIds,
+              allowedEfforts: prepared.allowedEfforts,
+              destinationIds: lastDestinationIds,
+              rawTasks: whole
+                ? [
+                    {
+                      id: "task-1",
+                      title: previewOf(text),
+                      text,
+                      start: 0,
+                      end: text.length,
+                      destination: { _tag: "here" },
+                      confidence: Math.min(...made.tasks.map((task) => task.confidence)),
+                    },
+                  ]
+                : made.tasks,
+              confidence: sureness(made.tasks),
+              needsConfirmation:
+                confirm ||
+                doubt ||
+                made.isGuess ||
+                prepared.extraConfirmation ||
+                isAlwaysConfirmed(mc),
+              onDependency,
+              nowMs: yield* Clock.currentTimeMillis,
+              lastEngine,
+              ranking,
             }),
           );
         }
-        if (
-          routeDecision !== undefined &&
-          decisionChoosesForbiddenDestination(mc, routeDecision.answers)
-        ) {
-          const nowMs = yield* Clock.currentTimeMillis;
-          return {
-            outcome: "propose" as const,
-            disposition: "hold" as const,
-            segments,
-            needsConfirmation: true,
-            autoApply: false,
-            latencyMs: Math.max(0, nowMs - startedAt),
-            reason: "rule_violation",
-            rulesRevision: computeMagicComposerRulesRevision(mc),
-            allowSendHere:
-              mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
-            ...identity,
-            ...(versioned ? { decisions } : {}),
-          };
-        }
-        const routed = readRouteAnswers(plan, segments, routingContext, routeDecision);
-        if (routed === null) return yield* stageStop("invalid_answer");
-        segments = routed.tasks;
-        confidence = Math.min(confidence, routed.confidence);
-        const ranked = rankExecModels(segments, routingContext.execOptions, routeDecision);
-        if (ranked.length > 0) ranking = ranked;
-      }
-      const routedTasks = segments.filter(
-        (task): task is MagicComposerRouteTask =>
-          "destination" in task && task.destination !== undefined,
-      );
-      if (routedTasks.length !== segments.length) {
-        return yield* stageStop("invalid_answer");
-      }
-      const nowMs = yield* Clock.currentTimeMillis;
-      return yield* settle(
-        finalizeTasks({
-          context,
-          routeContext: routingContext,
-          explicitSelection,
-          availableNewProjectIds,
-          allowedEfforts,
-          destinationIds: lastDestinationIds,
-          rawTasks: routedTasks,
-          segments,
-          confidence,
-          needsConfirmation,
-          nowMs,
-          lastEngine,
-          ranking,
-        }),
-      );
-    }
-
-    let tasks: ReadonlyArray<MagicComposerSegment> = [
-      {
-        id: "task-1",
-        title: previewOf(input.text),
-        text: input.text,
-        start: 0,
-        end: input.text.length,
-      },
-    ];
-    let needsConfirmation = false;
-    let boundaryConfidence = 1;
-    let lastEngine: DecisionEngineDecideResult["engine"] | undefined;
-    yield* run.enterStage(0);
-    if (versioned) {
-      const boundaryPlan = buildBoundaryPlan(input.text);
-      if (
-        boundaryPlan.oversize ||
-        (boundaryPlan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars
-      ) {
-        return yield* stageStop("timeout_or_error");
-      }
-      if (Object.keys(boundaryPlan.request.questions).length > 0) {
-        const boundaryOutcome = yield* run.timed(decide(boundaryPlan.request));
-        if (!boundaryOutcome.ok) return yield* stageStop(boundaryOutcome.reason);
-        const boundaryNow = yield* Clock.currentTimeMillis;
-        lastEngine = boundaryOutcome.decision.engine;
-        const result = readBoundaryPlan(boundaryPlan, boundaryOutcome.decision);
-        yield* trace(
-          engineTrace({
-            stage: "boundaries",
-            stageIndex: 0,
-            questions: boundaryPlan.request.questions,
-            engine: boundaryOutcome.decision.engine,
-            latencyMs: boundaryNow - startedAt,
-            choices: result.choices,
-          }),
-        );
-        tasks = result.tasks;
-        needsConfirmation = result.needsConfirmation;
-        boundaryConfidence = result.confidence;
       }
     }
-    const context = yield* gatherContext({
-      text: input.text,
-      currentProjectId,
-      currentThreadId: target.kind === "existing" ? target.threadId : null,
-      settings: mc,
-      memoryEnabled: settings?.enableContinuityMemory === true,
-      excludeThreadId,
-    });
-    const preparedContext = prepareRouteContext(context);
-    if (preparedContext._tag === "no_project") return yield* projectGone;
-    const {
-      routeContext,
-      explicitSelection,
-      availableNewProjectIds,
-      allowedEfforts,
-      extraConfirmation,
-    } = preparedContext;
-    yield* run.gathered({ ...offeredCounts(routeContext), memory: context.memoryState });
-    needsConfirmation ||= extraConfirmation;
-    const plan = buildRoutePlan(input.text, tasks, routeContext);
-    if ((plan.request.state?.length ?? 0) > DECISION_ENGINE_LIMITS.stateChars) {
-      return yield* stageStop("timeout_or_error");
-    }
-    if (versioned && target.kind === "new" && plan.destinations.size === 0) {
-      return yield* noDestination(tasks);
-    }
-    if (Object.keys(plan.request.questions).length === 0 && !versioned) {
-      const [only] = routeContext.execOptions;
-      return {
-        ...sendResult(
-          startedAt,
-          yield* Clock.currentTimeMillis,
-          "single_option",
-          only === undefined
-            ? undefined
-            : { modelRanking: [{ modelSelection: only.selection, probability: 1 }] },
-        ),
-        ...identity,
-        ...(versioned ? { decisions, needsConfirmation } : {}),
-      };
-    }
-    let routeDecision: DecisionEngineDecideResult | undefined;
-    if (Object.keys(plan.request.questions).length > 0) {
-      const outcome = yield* run.timed(decide(plan.request));
-      if (!outcome.ok) return yield* stageStop(outcome.reason);
-      routeDecision = outcome.decision;
-      lastEngine = routeDecision.engine;
-    }
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (routeDecision !== undefined) {
-      yield* trace(
-        engineTrace({
-          stage: "route",
-          stageIndex: 0,
-          questions: plan.request.questions,
-          engine: routeDecision.engine,
-          latencyMs: nowMs - startedAt - (decisions[0]?.latencyMs ?? 0),
-          choices: publicRouteChoices(plan, routeDecision),
-        }),
-      );
-    }
-
-    const ranking = rankExecModels(tasks, routeContext.execOptions, routeDecision);
-    const routed = readRouteAnswers(plan, tasks, routeContext, routeDecision);
-    if (
-      routeDecision !== undefined &&
-      decisionChoosesForbiddenDestination(mc, routeDecision.answers)
-    ) {
-      return {
-        outcome: "propose" as const,
-        disposition: "hold" as const,
-        segments: tasks,
-        needsConfirmation: true,
-        autoApply: false,
-        latencyMs: Math.max(0, nowMs - startedAt),
-        reason: "rule_violation",
-        rulesRevision: computeMagicComposerRulesRevision(mc),
-        allowSendHere:
-          mc.allowedDestinations === undefined || mc.allowedDestinations.includes("here"),
-        ...identity,
-        ...(versioned ? { decisions } : {}),
-      };
-    }
-    if (routed === null) {
-      return yield* stageStop("invalid_answer");
-    }
-    let modelConfidence = 1;
-    if (versioned && explicitSelection === undefined && routeDecision !== undefined) {
-      for (const [index, task] of routed.tasks.entries()) {
-        if (
-          task.destination._tag !== "new" &&
-          task.destination._tag !== "fork" &&
-          task.destination._tag !== "sideChat"
-        )
-          continue;
-        if (routeContext.execOptions.length < 2) continue;
-        const answer = routeDecision.answers[`model_${index}`];
-        modelConfidence = Math.min(
-          modelConfidence,
-          answer?.type === "choice" && Number.isFinite(answer.confidence) ? answer.confidence : 0,
-        );
-      }
-    }
-    const confidence = Math.min(routed.confidence, boundaryConfidence, modelConfidence);
-    return yield* settle(
-      finalizeTasks({
-        context,
-        routeContext,
-        explicitSelection,
-        availableNewProjectIds,
-        allowedEfforts,
-        destinationIds: [...plan.destinations.keys()],
-        rawTasks: routed.tasks,
-        segments: tasks,
-        confidence,
-        needsConfirmation,
-        nowMs,
-        lastEngine,
-        ranking,
-      }),
-    );
-  });
+    return yield* undecided("dead_end", "hold");
+  }, Effect.scoped);
 
   return MagicComposer.of({
     assess: Effect.fn("MagicComposer.assess")(function* (input, caller) {
@@ -1332,30 +1680,40 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         targetKind: input.target.kind,
         startedAt,
       });
-      const result = yield* route(input, {
+      const routed = yield* route(input, {
         settings,
         run,
         startedAt,
         allowUserOverride: allowOverride,
         ...(caller?._tag === "agent" ? { agentCallerThreadId: caller.threadId } : {}),
       }).pipe(Effect.tap(run.end), Effect.ensuring(run.end()));
+      // Undo gives back the words that the person wrote, and never sends anything.
+      const result: MagicComposerAssessResult =
+        routed.text === undefined ? routed : { ...routed, undoAction: "keepDraft" };
       yield* recordHistory(input, result, settings);
       if (caller === undefined || intent === undefined || input.dryRun === true) return result;
       if (result.disposition === "hold" || result.reason === "no_viable_destination") return result;
       const hasDeliverableTasks =
         result.tasks !== undefined && result.tasks.some((task) => task.destination._tag !== "here");
+      const hasNewWords = result.text !== undefined && result.tasks !== undefined;
       if (
         finalCaller === undefined ||
-        !(result.outcome === "propose" || (result.disposition === "send" && hasDeliverableTasks))
+        !(
+          result.outcome === "propose" ||
+          (result.disposition === "send" && (hasDeliverableTasks || hasNewWords))
+        )
       ) {
         return result;
       }
+      // Without new words the composer would have sent it, and nothing would be recorded.
+      const isOwnSend =
+        result.reason === "straight" || (result.outcome === "send" && !hasDeliverableTasks);
       const prepared = yield* delivery.prepare(
         input,
         result,
         finalCaller,
         undefined,
-        onFirstAccepted(),
+        isOwnSend ? undefined : onFirstAccepted(),
       );
       return { ...prepared.assessment, prepared: prepared.reference };
     }),
@@ -1486,7 +1844,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       const settings = yield* readSettings;
       if (
         settings === null ||
-        settings.magicComposer.newThreadEnabled !== true ||
+        !isMagicComposerOn(settings.magicComposer, "new") ||
         shouldSkipMagicAssess(input.text, "new")
       ) {
         return undefined;
@@ -1522,11 +1880,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
       );
-      const systemProjectIds = yield* systemProjectsHere(settings.magicComposer);
-      const projectIds = [
-        input.projectId,
-        ...systemProjectIds.filter((id) => id !== input.projectId),
-      ];
+      const way = yield* wayHere(settings.magicComposer);
+      const systemProjectIds = yield* Effect.forEach(way.contexts, (context) =>
+        systemProjectsHere(
+          way.knownFrom(context).projects,
+          settings.magicComposer.allowedDestinations,
+        ),
+      );
+      const projectIds = [...new Set([input.projectId, ...systemProjectIds.flat()])];
       const shells = yield* Effect.forEach(projectIds, (projectId) =>
         threadManagement.getShellSnapshot({ location: "active", projectId }).pipe(
           Effect.map((snapshot) => snapshot.threads),

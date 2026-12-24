@@ -34,7 +34,12 @@ export interface StudioMagicTopics {
   /** Which decision engine is chosen, and whether it has what it needs to answer. */
   readonly "magic.engine": {
     readonly input: null;
-    readonly data: { readonly engine: "gemini" | "jev"; readonly ready: boolean };
+    readonly data: {
+      readonly engine: "gemini" | "jev";
+      readonly ready: boolean;
+      /** The types of step that run on a drawn way there. Absent where none can be drawn. */
+      readonly steps?: readonly string[];
+    };
   };
   /** The message that is being decided right now, whole after every step, or else the last one. */
   readonly "magic.runs": { readonly input: null; readonly data: MagicComposerRun };

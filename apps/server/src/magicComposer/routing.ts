@@ -20,9 +20,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import * as Equal from "effect/Equal";
 
 const MAX_CHOICE_OPTIONS = Math.min(100, DECISION_ENGINE_LIMITS.choiceOptions);
-const MAX_THREADS_PER_PROJECT = 40;
 const PREVIEW_CHARS = 200;
 const CRITERION_CHARS = DECISION_ENGINE_LIMITS.criterionChars;
 
@@ -56,12 +56,27 @@ export interface ExecOption {
   readonly selection: ModelSelection;
 }
 
+/** A task on its way, of which some steps may have decided only a part. */
+export type DraftTask = MagicComposerSegment &
+  Partial<
+    Pick<
+      MagicComposerRouteTask,
+      "destination" | "modelSelection" | "workspaceStrategy" | "confidence"
+    >
+  > & {
+    /** Of a step that picks only the model, before it is known whether the task starts a thread. */
+    readonly pickedModel?: ModelSelection;
+  };
+export type RoutePicks = "both" | "where" | "model";
+
 export interface RouteContext {
   /** Null when routing a new-thread draft, which has no "here" or "fork". */
   readonly currentThread: RouteThread | null;
   readonly currentProjectId: ProjectId;
   /** The current project first, then system projects. */
   readonly projects: ReadonlyArray<RouteProject>;
+  /** Whether `projects` have their open threads. */
+  readonly threadsKnown?: boolean;
   readonly memory: string;
   readonly instructions: string;
   readonly projectInstructions: string;
@@ -148,6 +163,27 @@ export function buildExecOptions(input: {
     }
   }
   return out.slice(0, MAX_CHOICE_OPTIONS);
+}
+
+/** One chosen model: the way it was chosen, or at every allowed effort when that was left open. */
+export function execOptionsFor(
+  selection: ModelSelection,
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly allowedEfforts: ReadonlyArray<string>;
+    readonly now: number;
+  },
+): ReadonlyArray<ExecOption> {
+  const { instanceId, model, options = [] } = selection;
+  if (options.length === 0) {
+    return buildExecOptions({
+      ...input,
+      rotation: [{ instanceId, model, note: "", effort: null }],
+    });
+  }
+  return isExecSelectionAvailable(input.providers, selection, input.now, input.allowedEfforts)
+    ? [{ label: [model, ...options.map(({ value }) => value)].join(" · "), note: "", selection }]
+    : [];
 }
 
 export function isExecSelectionAvailable(
@@ -251,9 +287,7 @@ function destinationOptions(ctx: RouteContext): Map<string, MagicComposerDestina
     options.set(`new:${project.id}`, { _tag: "new", projectId: project.id });
   }
   const threadsByProject = ctx.projects.map((project) =>
-    project.threads
-      .slice(0, MAX_THREADS_PER_PROJECT)
-      .filter((thread) => thread.id !== ctx.currentThread?.id),
+    project.threads.filter((thread) => thread.id !== ctx.currentThread?.id),
   );
   for (
     let index = 0;
@@ -317,23 +351,20 @@ export function describeRouteDestination(
   return describeDestination(ctx, destination, projectTitle);
 }
 
-function buildState(text: string, tasks: ReadonlyArray<MagicComposerSegment>, ctx: RouteContext) {
+function buildState(text: string, tasks: ReadonlyArray<DraftTask>, ctx: RouteContext) {
   const lines: string[] = [];
   const current = ctx.projects.find((project) => project.id === ctx.currentProjectId);
   lines.push("The user is sending this prompt to a coding agent:", text.trim(), "");
   const priorRouteLines = tasks.flatMap((task, index) => {
-    const routed = task as Partial<MagicComposerRouteTask>;
-    if (routed.destination === undefined && routed.modelSelection === undefined) return [];
+    const model = task.modelSelection ?? task.pickedModel;
+    if (task.destination === undefined && model === undefined) return [];
     const destinationText =
-      routed.destination === undefined
+      task.destination === undefined
         ? ""
-        : ` destination=${describeRouteDestination(ctx, routed.destination)}`;
-    const modelText =
-      routed.modelSelection === undefined
-        ? ""
-        : ` model=${routed.modelSelection.instanceId}/${routed.modelSelection.model}`;
+        : ` destination=${describeRouteDestination(ctx, task.destination)}`;
+    const modelText = model === undefined ? "" : ` model=${model.instanceId}/${model.model}`;
     const workspaceText =
-      routed.workspaceStrategy === undefined ? "" : ` workspace=${routed.workspaceStrategy.type}`;
+      task.workspaceStrategy === undefined ? "" : ` workspace=${task.workspaceStrategy.type}`;
     return [`${index + 1}. ${task.id}:${destinationText}${modelText}${workspaceText}`];
   });
   if (tasks.length > 1) {
@@ -355,14 +386,13 @@ function buildState(text: string, tasks: ReadonlyArray<MagicComposerSegment>, ct
   } else {
     lines.push(`It is a new thread draft in project ${current?.title ?? ""}.`, "");
   }
-  for (const project of ctx.projects) {
+  for (const project of ctx.threadsKnown === false ? [] : ctx.projects) {
     const role = project.id === ctx.currentProjectId ? "current project" : "system project";
     lines.push(`Open threads in ${project.title} (${role}):`);
-    const threads = project.threads.slice(0, MAX_THREADS_PER_PROJECT);
     lines.push(
-      ...(threads.length === 0
+      ...(project.threads.length === 0
         ? ["(none)"]
-        : threads.map(
+        : project.threads.map(
             (thread) => `- ${thread.title}${thread.preview ? `: ${thread.preview}` : ""}`,
           )),
       "",
@@ -384,8 +414,9 @@ function buildState(text: string, tasks: ReadonlyArray<MagicComposerSegment>, ct
 
 export function buildRoutePlan(
   text: string,
-  tasks: ReadonlyArray<MagicComposerSegment>,
+  tasks: ReadonlyArray<DraftTask>,
   ctx: RouteContext,
+  picks: RoutePicks = "both",
 ): RoutePlan {
   const destinations = destinationOptions(ctx);
   const projectTitle = (projectId: ProjectId) =>
@@ -407,14 +438,14 @@ export function buildRoutePlan(
   tasks.forEach((task, index) => {
     const about = tasks.length > 1 ? `task ${index + 1}` : "the prompt";
     // One destination leaves nothing to choose, and a choice needs at least two options.
-    if (destinations.size >= 2) {
+    if (picks !== "model" && destinations.size >= 2) {
       questions[`destination_${index}`] = {
         type: "choice",
         instructions: `Where should ${about} go?`,
         criteria: destinationCriteria,
       };
     }
-    if (ctx.execOptions.length >= 2) {
+    if (picks !== "where" && ctx.execOptions.length >= 2) {
       questions[`model_${index}`] = {
         type: "choice",
         instructions: `Which model and effort should run ${about} when it starts a new thread?`,
@@ -463,21 +494,20 @@ export interface RouteOutcome {
 
 export function readRouteAnswers(
   plan: RoutePlan,
-  tasks: ReadonlyArray<MagicComposerSegment>,
+  tasks: ReadonlyArray<DraftTask>,
   ctx: RouteContext,
   decision?: DecisionEngineDecideResult,
 ): RouteOutcome | null {
   const routed: MagicComposerRouteTask[] = [];
   let confidence = 1;
-  for (const [index, task] of tasks.entries()) {
+  for (const [index, { pickedModel: _picked, ...task }] of tasks.entries()) {
     const answer = decision?.answers[`destination_${index}`];
     const only = plan.destinations.size === 1 ? [...plan.destinations.values()][0] : undefined;
     const destination = answer?.type === "choice" ? plan.destinations.get(answer.choice) : only;
     if (destination === undefined) return null;
     const taskConfidence = answer?.type === "choice" ? answer.confidence : 1;
     confidence = Math.min(confidence, taskConfidence);
-    const startsThread =
-      destination._tag === "new" || destination._tag === "fork" || destination._tag === "sideChat";
+    const startsThread = startsNewThread(destination);
     const workspaceKey = `workspace_${index}`;
     const workspaceQuestion = plan.request.questions[workspaceKey];
     const workspaceAnswer = decision?.answers[workspaceKey];
@@ -518,6 +548,109 @@ export function readRouteAnswers(
     });
   }
   return { tasks: routed, confidence };
+}
+
+const startsNewThread = ({ _tag }: MagicComposerDestination): boolean =>
+  _tag === "new" || _tag === "fork" || _tag === "sideChat";
+
+/** The answers of a step that picks one of the two. The other one stays as it was. */
+export function readPickedAnswers(
+  picks: "where" | "model",
+  plan: RoutePlan,
+  tasks: ReadonlyArray<DraftTask>,
+  ctx: RouteContext,
+  decision?: DecisionEngineDecideResult,
+): { readonly tasks: ReadonlyArray<DraftTask>; readonly confidence: number } | null {
+  const picked: DraftTask[] = [];
+  let confidence = 1;
+  for (const [index, task] of tasks.entries()) {
+    if (picks === "where") {
+      const answer = decision?.answers[`destination_${index}`];
+      const [only] = plan.destinations.values();
+      const destination =
+        plan.destinations.size === 1
+          ? only
+          : answer?.type === "choice"
+            ? plan.destinations.get(answer.choice)
+            : undefined;
+      if (destination === undefined) return null;
+      const sure = answer?.type === "choice" ? answer.confidence : 1;
+      confidence = Math.min(confidence, sure);
+      const { workspaceStrategy: _before, ...rest } = task;
+      picked.push({ ...rest, destination, confidence: sure });
+      continue;
+    }
+    const answer = decision?.answers[`model_${index}`];
+    const exec =
+      ctx.execOptions.length === 1
+        ? ctx.execOptions[0]
+        : answer?.type === "choice"
+          ? execOptionFor(ctx.execOptions, answer.choice)
+          : undefined;
+    if (ctx.execOptions.length > 0 && exec === undefined) return null;
+    const { modelSelection: _before, ...rest } = task;
+    picked.push(exec === undefined ? task : { ...rest, pickedModel: exec.selection });
+  }
+  return { tasks: picked, confidence };
+}
+
+const destinationKey = (destination: MagicComposerDestination): string =>
+  destination._tag === "new"
+    ? `new:${destination.projectId}`
+    : destination._tag === "thread"
+      ? `thread:${destination.threadId}`
+      : destination._tag;
+
+/**
+ * Completes what no step decided, or decided before a later step ruled it out: the only destination
+ * that is left, or here, or a new thread, with the first model that is left. `isGuess` is a task
+ * that could as well go to another one, which is not for the server to say.
+ */
+export function settleTasks(
+  tasks: ReadonlyArray<DraftTask>,
+  plan: RoutePlan,
+  ctx: RouteContext,
+  /** An earlier step may have chosen what the steps after it were never offered. */
+  stands: {
+    readonly away: (destination: {
+      readonly _tag: "new" | "thread";
+      projectId: ProjectId;
+    }) => boolean;
+    readonly model: boolean;
+  },
+): { readonly tasks: ReadonlyArray<MagicComposerRouteTask>; readonly isGuess: boolean } | null {
+  const left = [...plan.destinations.values()];
+  const usual =
+    plan.destinations.get("here") ??
+    plan.destinations.get(`new:${ctx.currentProjectId}`) ??
+    left.find(({ _tag }) => _tag === "new");
+  const fallback = usual ?? left[0];
+  let isGuess = false;
+  const settled: MagicComposerRouteTask[] = [];
+  for (const { pickedModel, modelSelection, workspaceStrategy, ...task } of tasks) {
+    const { destination: decided } = task;
+    const kept =
+      decided !== undefined &&
+      (plan.destinations.has(destinationKey(decided)) ||
+        ((decided._tag === "new" || decided._tag === "thread") && stands.away(decided)));
+    const destination = kept ? decided : fallback;
+    if (destination === undefined) return null;
+    if (!kept && left.length > 1 && usual === undefined) isGuess = true;
+    const chosen = pickedModel ?? modelSelection;
+    const model =
+      chosen !== undefined &&
+      (stands.model || ctx.execOptions.some(({ selection }) => Equal.equals(selection, chosen)))
+        ? chosen
+        : ctx.execOptions[0]?.selection;
+    settled.push({
+      ...task,
+      destination,
+      confidence: kept ? (task.confidence ?? 1) : 1,
+      ...(startsNewThread(destination) && model !== undefined ? { modelSelection: model } : {}),
+      ...(kept && workspaceStrategy !== undefined ? { workspaceStrategy } : {}),
+    });
+  }
+  return { tasks: settled, isGuess };
 }
 
 function execOptionFor(

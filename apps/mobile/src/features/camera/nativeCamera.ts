@@ -219,6 +219,20 @@ interface T3CameraModule {
   getAudioInputs(): Promise<CameraAudioInput[]>;
   open(lensId: string, width: number, height: number, fps: number): Promise<void>;
   close(): Promise<void>;
+  /**
+   * Opens the camera for `liveFrames` alone, without the microphone, and answers the size of the
+   * upright picture. An app from before this has neither of the two.
+   */
+  openLive?(
+    lensId: string,
+    width: number,
+    height: number,
+    fps: number,
+  ): Promise<{ width: number; height: number }>;
+  /** The next picture of each view as a JPEG in base64; null when none came within two seconds. */
+  liveFrames?(
+    views: ReadonlyArray<{ readonly effect: boolean; readonly width: number }>,
+  ): Promise<ReadonlyArray<string> | null>;
   isRecording(): boolean;
   setControls(update: CameraControlUpdate): void;
   resetFocus(): void;

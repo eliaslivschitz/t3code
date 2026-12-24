@@ -63,6 +63,13 @@ import { useCameraErrors } from "./CameraErrorLog";
 import { CameraPipelineCanvasSheet } from "./CameraPipelineCanvasSheet";
 import { notifyCameraModelsChanged } from "./cameraModels";
 import { cameraPipelines } from "./cameraPipelines";
+import {
+  enqueueCamera,
+  holdCamera,
+  lastLens,
+  rememberLens,
+  runVisionModels,
+} from "./cameraSession";
 import { cameraAiSettings } from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
 import {
@@ -98,14 +105,6 @@ import { AI_ZOOM, useCameraAiShot } from "./useCameraAiShot";
 
 // The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
-// Opens and closes run in call order across screen instances; a late close must not land on a fresh open.
-let cameraQueue: Promise<unknown> = Promise.resolve();
-const enqueueCamera = <T,>(task: () => Promise<T>): Promise<T> => {
-  const next = cameraQueue.then(task);
-  cameraQueue = next.catch(() => undefined);
-  return next;
-};
-let lastLensId: string | undefined;
 // A take goes on when the screen closes, and so do the pipelines it runs with.
 let lastPipelineIds: ReadonlyArray<string> = [];
 
@@ -160,7 +159,7 @@ function CameraScreenInner() {
   // The Fold's inner screen and landscape get a side rail so the picture keeps the width.
   const wide = window.width >= 600 && window.width > window.height * 0.75;
   const [lenses, setLenses] = useState<ReadonlyArray<CameraLens>>([]);
-  const [lensId, setLensId] = useState<string | undefined>(lastLensId);
+  const [lensId, setLensId] = useState<string | undefined>(lastLens);
   const [mode, setMode] = useState<CameraMode | undefined>(lastMode);
   const [status, setStatus] = useState<CameraStatus | null>(null);
   // A take outlives this screen, and the first status comes a moment after it opens again.
@@ -318,7 +317,7 @@ function CameraScreenInner() {
     }
   });
   const loadVisionModels = useStableCallback((key: string) => {
-    const { visionModels, maskModelId } = engine;
+    const { visionModels } = engine;
     const request = { key };
     visionRequestRef.current = request;
     const wanted = Object.fromEntries(visionModels.map(({ id, backend }) => [id, backend]));
@@ -328,18 +327,18 @@ function CameraScreenInner() {
       visionModels: current.visionModels.filter(({ id }) => id in wanted),
       faces: "face" in wanted ? current.faces : 0,
     }));
-    void nativeCamera?.setAiVisionModels(wanted, maskModelId).then(
-      (state) => {
+    if (!nativeCamera) return;
+    void runVisionModels(nativeCamera, engine).then(
+      ({ state, failed }) => {
         if (visionRequestRef.current !== request) return;
         setVision(state);
         for (const { id, backend } of visionModels) {
           const model = state.visionModels.find((item) => item.id === id);
-          // Not there: its file was deleted while it was starting.
-          if (!model) continue;
-          if (model.wanted !== backend) {
+          const problem = failed.get(id);
+          if (problem !== undefined) {
             dropModels([id]);
-            reportError("ai", new Error(`The ${id} model did not start: ${model.problem ?? ""}`));
-          } else if (backend === "npu" && model.backend && model.backend !== "npu") {
+            reportError("ai", new Error(problem));
+          } else if (backend === "npu" && model?.backend && model.backend !== "npu") {
             // It works, and the panels say where. The GPU does not take every model; the NPU should.
             captureCameraError(
               "ai",
@@ -361,6 +360,8 @@ function CameraScreenInner() {
     const camera = nativeCamera;
     if (!camera) return;
     let cancelled = false;
+    // Before anything is read: the studio puts the picture back as it was.
+    const giveBack = holdCamera();
     const subscriptions = [
       camera.addListener("onCameraStatus", setStatus),
       camera.addListener("onCameraError", (event) => {
@@ -390,7 +391,7 @@ function CameraScreenInner() {
       cameraPipelines.load(),
       camera.getAiModels().catch((): CameraAiModelInfo[] => []),
       // The camera this screen replaced may still be closing.
-      cameraQueue.then(() => camera.getAiState()).catch(() => null),
+      enqueueCamera(() => camera.getAiState()).catch(() => null),
     ]).then(([, , models, state]) => {
       if (cancelled) return;
       setAiModels(models);
@@ -437,8 +438,8 @@ function CameraScreenInner() {
       if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
       stopAsking();
       for (const subscription of subscriptions) subscription.remove();
-      if (camera.isRecording()) return;
-      void enqueueCamera(() => camera.close());
+      if (!camera.isRecording()) void enqueueCamera(() => camera.close());
+      giveBack();
     };
   }, [
     errorContext,
@@ -568,7 +569,7 @@ function CameraScreenInner() {
   useEffect(() => {
     const camera = nativeCamera;
     if (!camera || !lens || !activeMode) return;
-    lastLensId = lens.id;
+    rememberLens(lens.id);
     lastMode = activeMode;
     const open = () =>
       enqueueCamera(() =>

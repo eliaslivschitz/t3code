@@ -78,6 +78,7 @@ const PATHS: Record<string, string> = {
     '<path d="M9 3h6M10 3v6L5.500 18a2 2 0 0 0 1.800 3h9.400a2 2 0 0 0 1.800-3L14 9V3M8 15h8"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   edit: '<path d="M5 19l1-4L16 5l3 3L9 18zM14 7l3 3"/>',
+  ask: '<circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.800a2.500 2.500 0 1 1 3.700 2.200c-.8.5-1.200 1-1.200 1.800M12 16.500h.01"/>',
   cut: '<path d="M9 9l10 10M9 15L19 5"/><circle cx="6.500" cy="7" r="2.500"/><circle cx="6.500" cy="17" r="2.500"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',

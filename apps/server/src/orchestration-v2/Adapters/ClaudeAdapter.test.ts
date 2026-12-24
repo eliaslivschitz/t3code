@@ -1003,14 +1003,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         folderPath === undefined
           ? undefined
           : {
-              folders: [{ name: "api", path: folderPath, isGitRepository: true }],
-              extraRoots: [folderPath],
+              workspace: {
+                folders: [{ name: "api", path: folderPath, isGitRepository: true }],
+                extraRoots: [folderPath],
+              },
             },
       );
     assert.equal(keyFor(), initialKey);
     assert.notEqual(keyFor("/repos/api"), initialKey);
     assert.notEqual(keyFor("/repos/api"), keyFor("/repos/api-moved"));
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
+    const ownerInstructions = { text: "Answer in Hebrew.", linkPullRequests: true };
+    assert.notEqual(
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, { ownerInstructions }),
+      initialKey,
+    );
   });
 
   it("adds user servers and skill switches next to t3-code, and reopens when they change", () => {

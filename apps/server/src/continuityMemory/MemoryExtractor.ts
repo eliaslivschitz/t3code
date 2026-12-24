@@ -49,6 +49,9 @@ export interface MemoryExtractorInput {
   readonly messageText: string;
   readonly activeItems: ReadonlyArray<Pick<LocalMemoryItem, "id" | "sourceRef" | "kind" | "text">>;
   readonly cwd: string;
+  /** The kinds worth adding, and what the owner never wants kept, in their words. */
+  readonly kinds: ReadonlyArray<MemoryKind>;
+  readonly never: string;
 }
 
 export interface MemoryExtractionResult {
@@ -271,10 +274,18 @@ export const rankExtractionModelCandidates = (input: {
   return candidates.map((entry) => entry.selection);
 };
 
-const buildMemoryExtractionPrompt = (input: {
-  readonly messageText: string;
-  readonly activeItems: ReadonlyArray<Pick<LocalMemoryItem, "id" | "sourceRef" | "kind" | "text">>;
-}): string => {
+const buildMemoryExtractionPrompt = (
+  input: Pick<MemoryExtractorInput, "messageText" | "activeItems" | "kinds" | "never">,
+): string => {
+  const never = input.never.trim();
+  const choices = [
+    ...(input.kinds.length === 3
+      ? []
+      : [
+          `Emit op='add' only for these kinds: ${input.kinds.join(", ") || "none"}. Ignore the other kinds; do not relabel them.`,
+        ]),
+    ...(never ? [`The owner never wants these saved, so emit nothing for them: ${never}`] : []),
+  ].map((rule, index) => `${index + 6}. ${rule}`);
   const existingLines =
     input.activeItems.length === 0
       ? "(none)"
@@ -292,6 +303,7 @@ const buildMemoryExtractionPrompt = (input: {
     "3. If the message corrects or updates an existing item below, emit op='revise' with targetId=<that item's id> and the updated concise text.",
     "4. If the message cancels or asks to forget an existing item, emit op='forget' with targetId=<that item's id> and text=''.",
     '5. Keep extracted text concise, faithful to the owner\'s language, and free of speculation. If nothing durable is stated, return {"ops": []}.',
+    ...choices,
     "",
     "Existing active memories:",
     existingLines,

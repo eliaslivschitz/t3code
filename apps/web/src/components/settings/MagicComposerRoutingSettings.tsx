@@ -25,6 +25,7 @@ import { useGT } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
+import { ensureLocalApi } from "../../localApi";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { magicComposerSync } from "../../state/magicComposerSync";
@@ -305,7 +306,10 @@ export function MagicComposerHowItDecidesSection({
     fork: gt`Fork`,
     new: gt`New thread`,
   };
+  const isDrawn = mc.flow !== undefined;
   const choiceRows: ReadonlyArray<{
+    /** A drawn way says this itself. */
+    readonly replaced?: true;
     readonly search: SettingsSearchItemId;
     readonly label: string;
     readonly description: string;
@@ -317,6 +321,7 @@ export function MagicComposerHowItDecidesSection({
     }>;
   }> = [
     {
+      replaced: true,
       search: "magic-composer-require-confirmation",
       label: gt`Require confirmation`,
       description: gt`Ask before a routing plan runs.`,
@@ -339,6 +344,7 @@ export function MagicComposerHowItDecidesSection({
       ],
     },
     {
+      replaced: true,
       search: "magic-composer-on-no-decision",
       label: gt`On no decision`,
       description: gt`When Magic Composer cannot decide where the prompt belongs. Default stops and asks rather than silently continuing.`,
@@ -350,6 +356,7 @@ export function MagicComposerHowItDecidesSection({
       ],
     },
     {
+      replaced: true,
       search: "magic-composer-on-dependency",
       label: gt`On dependent tasks`,
       description: gt`When tasks in one prompt depend on each other. Default runs plain sequences and asks when a task needs another's result or a condition.`,
@@ -363,100 +370,124 @@ export function MagicComposerHowItDecidesSection({
     },
   ];
 
+  const backToRules = async () => {
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      gt`Go back to the usual way? The way you drew is deleted, and the settings you had before it apply again.`,
+    );
+    if (confirmed) updateMc({ flow: null });
+  };
+
   return (
     <SettingsSection id="magic-composer-rules" title={gt`How it decides`}>
       <SettingsRow
         serverScoped
         settingKeys={["magicComposer"]}
         {...searchableSetting("magic-composer-pipeline")}
-        description={gt`The steps from your message to where it goes, on one canvas. Change them there, try a message without sending it, and follow past ones.`}
+        description={
+          isDrawn
+            ? gt`You drew the way of your messages in the studio. What it knows, which models it uses and when it asks you are all set there.`
+            : gt`The steps from your message to where it goes, on one canvas. Change them there, try a message without sending it, and follow past ones.`
+        }
         resetAction={
-          mc.pipeline === undefined ? null : (
+          isDrawn || (mc.pipeline === undefined && mc.questions === undefined) ? null : (
             <SettingResetButton
               ariaLabel={gt`Reset pipeline to default`}
-              onClick={() => updateMc({ pipeline: null })}
-            />
-          )
-        }
-        control={<OpenStudioButton feature="magic" environmentId={environmentId} />}
-      />
-      <SettingsRow
-        serverScoped
-        settingKeys={["magicComposer"]}
-        {...searchableSetting("magic-composer-agent-model")}
-        description={gt`Model that Agent stages run.`}
-        status={
-          agentModelMissing ? (
-            <span className="text-warning">{gt`Choose a fast agent model for Agent stages to run`}</span>
-          ) : null
-        }
-        resetAction={
-          agent ? (
-            <SettingResetButton
-              ariaLabel={gt`Clear fast agent model`}
-              onClick={() => updateMc({ agentModelSelection: null })}
-            />
-          ) : null
-        }
-        control={
-          <Select
-            value={agent ? rotationKey(agent) : UNSET}
-            onValueChange={(value) => {
-              const picked = models.find((candidate) => rotationKey(candidate) === value);
-              if (picked) updateMc({ agentModelSelection: picked });
-              else if (value === UNSET) updateMc({ agentModelSelection: null });
-            }}
-          >
-            <SelectTrigger aria-label={gt`Fast agent model`} className="w-56" size="sm">
-              <SelectValue>
-                {agent ? modelLabel(providers, agent) : gt`Pick agent model`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value={UNSET}>{gt`Unset / none`}</SelectItem>
-              {models.map((candidate) => (
-                <SelectItem key={rotationKey(candidate)} value={rotationKey(candidate)}>
-                  {modelLabel(providers, candidate)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-      <SettingsRow
-        serverScoped
-        settingKeys={["magicComposer"]}
-        {...searchableSetting("magic-composer-auto-confidence")}
-        description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you see a card and choose.`}
-        resetAction={
-          autoPercent === Math.round(DEFAULT_AUTO_CONFIDENCE * 100) ? null : (
-            <SettingResetButton
-              ariaLabel={gt`Reset automatic routing confidence to default`}
-              onClick={() => updateMc({ autoConfidence: DEFAULT_AUTO_CONFIDENCE })}
+              onClick={() => updateMc({ pipeline: null, questions: null })}
             />
           )
         }
         control={
-          <NumberField
-            min={0}
-            max={100}
-            step={1}
-            format={NO_GROUPING}
-            value={autoPercent}
-            onValueCommitted={(next) => {
-              if (typeof next !== "number" || !Number.isFinite(next)) return;
-              updateMc({ autoConfidence: Math.min(100, Math.max(0, Math.round(next))) / 100 });
-            }}
-          >
-            <NumberFieldGroup className="w-20">
-              <NumberFieldInput
-                aria-label={gt`Automatic routing confidence (%)`}
-                onKeyDown={commitNumberFieldOnEnter}
-              />
-            </NumberFieldGroup>
-          </NumberField>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isDrawn ? (
+              <Button size="xs" variant="ghost" onClick={() => void backToRules()}>
+                {gt`Back to the usual way`}
+              </Button>
+            ) : null}
+            <OpenStudioButton feature="magic" environmentId={environmentId} />
+          </div>
         }
       />
+      {isDrawn ? null : (
+        <>
+          <SettingsRow
+            serverScoped
+            settingKeys={["magicComposer"]}
+            {...searchableSetting("magic-composer-agent-model")}
+            description={gt`Model that Agent stages run.`}
+            status={
+              agentModelMissing ? (
+                <span className="text-warning">{gt`Choose a fast agent model for Agent stages to run`}</span>
+              ) : null
+            }
+            resetAction={
+              agent ? (
+                <SettingResetButton
+                  ariaLabel={gt`Clear fast agent model`}
+                  onClick={() => updateMc({ agentModelSelection: null })}
+                />
+              ) : null
+            }
+            control={
+              <Select
+                value={agent ? rotationKey(agent) : UNSET}
+                onValueChange={(value) => {
+                  const picked = models.find((candidate) => rotationKey(candidate) === value);
+                  if (picked) updateMc({ agentModelSelection: picked });
+                  else if (value === UNSET) updateMc({ agentModelSelection: null });
+                }}
+              >
+                <SelectTrigger aria-label={gt`Fast agent model`} className="w-56" size="sm">
+                  <SelectValue>
+                    {agent ? modelLabel(providers, agent) : gt`Pick agent model`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={UNSET}>{gt`Unset / none`}</SelectItem>
+                  {models.map((candidate) => (
+                    <SelectItem key={rotationKey(candidate)} value={rotationKey(candidate)}>
+                      {modelLabel(providers, candidate)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["magicComposer"]}
+            {...searchableSetting("magic-composer-auto-confidence")}
+            description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you see a card and choose.`}
+            resetAction={
+              autoPercent === Math.round(DEFAULT_AUTO_CONFIDENCE * 100) ? null : (
+                <SettingResetButton
+                  ariaLabel={gt`Reset automatic routing confidence to default`}
+                  onClick={() => updateMc({ autoConfidence: DEFAULT_AUTO_CONFIDENCE })}
+                />
+              )
+            }
+            control={
+              <NumberField
+                min={0}
+                max={100}
+                step={1}
+                format={NO_GROUPING}
+                value={autoPercent}
+                onValueCommitted={(next) => {
+                  if (typeof next !== "number" || !Number.isFinite(next)) return;
+                  updateMc({ autoConfidence: Math.min(100, Math.max(0, Math.round(next))) / 100 });
+                }}
+              >
+                <NumberFieldGroup className="w-20">
+                  <NumberFieldInput
+                    aria-label={gt`Automatic routing confidence (%)`}
+                    onKeyDown={commitNumberFieldOnEnter}
+                  />
+                </NumberFieldGroup>
+              </NumberField>
+            }
+          />
+        </>
+      )}
       <SettingsRow
         serverScoped
         settingKeys={["magicComposer"]}
@@ -492,37 +523,39 @@ export function MagicComposerHowItDecidesSection({
           </NumberField>
         }
       />
-      {choiceRows.map((row) => (
-        <SettingsRow
-          key={row.search}
-          serverScoped
-          settingKeys={["magicComposer"]}
-          {...searchableSetting(row.search)}
-          description={row.description}
-          control={
-            <Select
-              value={row.value}
-              onValueChange={(value) => {
-                const picked = row.choices.find((choice) => choice.value === value);
-                if (picked) updateMc(picked.patch);
-              }}
-            >
-              <SelectTrigger aria-label={row.label} className="w-52" size="sm">
-                <SelectValue>
-                  {row.choices.find((choice) => choice.value === row.value)?.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {row.choices.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-      ))}
+      {choiceRows
+        .filter((row) => !(isDrawn && row.replaced))
+        .map((row) => (
+          <SettingsRow
+            key={row.search}
+            serverScoped
+            settingKeys={["magicComposer"]}
+            {...searchableSetting(row.search)}
+            description={row.description}
+            control={
+              <Select
+                value={row.value}
+                onValueChange={(value) => {
+                  const picked = row.choices.find((choice) => choice.value === value);
+                  if (picked) updateMc(picked.patch);
+                }}
+              >
+                <SelectTrigger aria-label={row.label} className="w-52" size="sm">
+                  <SelectValue>
+                    {row.choices.find((choice) => choice.value === row.value)?.label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {row.choices.map((choice) => (
+                    <SelectItem key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ))}
       <SettingsRow
         serverScoped
         settingKeys={["magicComposer"]}
@@ -535,7 +568,7 @@ export function MagicComposerHowItDecidesSection({
               : gt`Only the checked destinations may receive routed work.`
         }
         status={
-          mc.modelRotation.length === 0
+          !isDrawn && mc.modelRotation.length === 0
             ? gt`Add a model below to enable automatic new-thread routing`
             : null
         }
@@ -633,35 +666,37 @@ export function MagicComposerAfterSendingSection({
           </Select>
         }
       />
-      {triStateRows.map((row) => (
-        <SettingsRow
-          key={row.key}
-          serverScoped
-          settingKeys={["magicComposer"]}
-          {...searchableSetting(row.search)}
-          title={row.title}
-          description={row.description}
-          control={
-            <Select
-              value={triStateValue(row.value)}
-              onValueChange={(value) => {
-                if (value === UNSET) updateMc({ [row.key]: null });
-                else if (value === "on") updateMc({ [row.key]: true });
-                else if (value === "off") updateMc({ [row.key]: false });
-              }}
-            >
-              <SelectTrigger aria-label={row.title} className="w-40" size="sm">
-                <SelectValue>{triStateLabel(row.value, row.fallback)}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value={UNSET}>{row.fallback}</SelectItem>
-                <SelectItem value="on">{gt`On`}</SelectItem>
-                <SelectItem value="off">{gt`Off`}</SelectItem>
-              </SelectPopup>
-            </Select>
-          }
-        />
-      ))}
+      {triStateRows
+        .filter((row) => !(mc.flow !== undefined && row.key === "useMemory"))
+        .map((row) => (
+          <SettingsRow
+            key={row.key}
+            serverScoped
+            settingKeys={["magicComposer"]}
+            {...searchableSetting(row.search)}
+            title={row.title}
+            description={row.description}
+            control={
+              <Select
+                value={triStateValue(row.value)}
+                onValueChange={(value) => {
+                  if (value === UNSET) updateMc({ [row.key]: null });
+                  else if (value === "on") updateMc({ [row.key]: true });
+                  else if (value === "off") updateMc({ [row.key]: false });
+                }}
+              >
+                <SelectTrigger aria-label={row.title} className="w-40" size="sm">
+                  <SelectValue>{triStateLabel(row.value, row.fallback)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={UNSET}>{row.fallback}</SelectItem>
+                  <SelectItem value="on">{gt`On`}</SelectItem>
+                  <SelectItem value="off">{gt`Off`}</SelectItem>
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ))}
     </SettingsSection>
   );
 }

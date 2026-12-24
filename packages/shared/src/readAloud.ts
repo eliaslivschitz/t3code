@@ -227,6 +227,14 @@ export interface ReadAloudWords {
   readonly appOrigins?: ReadonlyArray<string> | undefined;
 }
 
+/** What else to leave out, beside code blocks. */
+export interface ReadAloudCuts {
+  readonly skipAddresses?: boolean;
+  readonly shortenLists?: boolean;
+}
+/** So much of a list or a table is read when long ones are shortened. */
+const READ_ALOUD_SHORT_LIST = 5;
+
 const EMOJI =
   /\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*/gu;
 
@@ -430,8 +438,9 @@ export function readAloudSpeech(
   markdown: string,
   skipCodeBlocks: boolean,
   words: ReadAloudWords = {},
+  cuts: ReadAloudCuts = {},
 ): ReadAloudSpeech {
-  return speechOf(markdown, skipCodeBlocks, words, true);
+  return speechOf(markdown, skipCodeBlocks, words, true, cuts);
 }
 
 /** `prosePaths` says each bare path in prose as a file; without it they are read as written. */
@@ -440,6 +449,7 @@ function speechOf(
   skipCodeBlocks: boolean,
   words: ReadAloudWords,
   prosePaths: boolean,
+  cuts: ReadAloudCuts = {},
 ): ReadAloudSpeech {
   const { math: speakMath, appOrigins } = words;
   let text = "";
@@ -608,7 +618,7 @@ function speechOf(
       if (file) return sayFile(file, node);
       const bare =
         WEB_URL.test(url) && [label, `http://${label}`, `https://${label}`].includes(url);
-      if (bare) return padded(sayUrl(url, node));
+      if (bare) return cuts.skipAddresses ? added("") : padded(sayUrl(url, node));
     }
     if ("children" in node) {
       const label = linked || node.type === "link" || node.type === "linkReference";
@@ -621,6 +631,9 @@ function speechOf(
     if (node.type === "inlineCode") return sayText(located(markdown, node.value, node), true);
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
+  // A table's first row names its columns, so it does not count.
+  const read = <Item>(items: Item[], extra = 0) =>
+    cuts.shortenLists ? items.slice(0, READ_ALOUD_SHORT_LIST + extra) : items;
   const block = (node: Root | RootContent, visible = true) => {
     // A nested definition can be referenced even when its parent note is not.
     if (node.type === "footnoteDefinition") {
@@ -630,7 +643,7 @@ function speechOf(
       if ("children" in node) for (const child of node.children) block(child, false);
     } else if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
     else if (node.type === "table")
-      for (const row of node.children) {
+      for (const row of read(node.children, 1)) {
         const cells = row.children.slice(0, node.align?.length || undefined);
         const runs = cells.map((cell) => trim(inline(cell))).filter((cell) => cell.text);
         speak(concat(runs.flatMap((cell, index) => (index ? [added(", "), cell] : [cell]))), row);
@@ -641,7 +654,8 @@ function speechOf(
       // A diagram's source says nothing a listener can follow.
       if (!skipCodeBlocks && node.lang !== "mermaid")
         speak(located(markdown, node.value, node), node);
-    } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
+    } else if (node.type === "list") for (const item of read(node.children)) block(item);
+    else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;

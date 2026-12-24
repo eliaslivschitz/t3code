@@ -6,20 +6,35 @@ import {
   kitOf,
   type BoardNode,
   type Field,
+  type Graph,
   type NodeDef,
   type Options,
+  type Params,
   type Port,
 } from "../board.ts";
-import { h, icon } from "../dom.ts";
+import { button, h, icon } from "../dom.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
 import type { Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
+import {
+  MODEL,
+  MODEL_BINDS,
+  MODEL_FIELDS,
+  MODEL_HINT,
+  modelBelow,
+  modelSays,
+  modelWarnings,
+} from "./threads-model.ts";
 import {
   ACT,
   ANSWER,
   arrangeRules,
   DONE,
   drawRules,
+  emptyOn,
+  FLOWS,
   linksOf,
+  MOMENTS,
   READY,
   readRules,
   RULE,
@@ -29,6 +44,7 @@ import {
   ruleSays,
   rulesIn,
   ruleWarnings,
+  savedRuleIds,
   settleRules,
   withRule,
 } from "./threads-rules.ts";
@@ -46,7 +62,8 @@ const port = (id: string, kind: string, label: string, more: Partial<Port> = {})
   prev = port("prev", LIFE, "מה שקדם", FIXED),
   next = port("next", LIFE, "ההמשך"),
   does = port("does", AUTO, "מה קורה לבד"),
-  on = port("on", AUTO, "הרגע", FIXED);
+  on = port("on", AUTO, "הרגע", FIXED),
+  rules = port("rules", RULE, "כללים", { optional: true });
 
 const TRIGGERS: Options = [
   ["cut_by_restart", "נקטעה כשהשרת הופעל מחדש"],
@@ -54,10 +71,19 @@ const TRIGGERS: Options = [
   ["unanswered_message", "הודעה שלא קיבלה תשובה"],
   ["promised_next_step", "הסוכן כתב מה הצעד הבא ולא עשה אותו"],
   ["cut_mid_sentence", "ההודעה האחרונה נקטעה באמצע"],
-  ["silent_run", "ריצה שלא רשמה כלום הרבה זמן (רק מסומנת לך)"],
-  ["wait_cycle", "שתי שיחות שמחכות זו לזו (רק מסומנות לך)"],
+  ["silent_run", "ריצה שלא רשמה כלום הרבה זמן (רק נרשמת לך)"],
+  ["wait_cycle", "שתי שיחות שמחכות זו לזו (רק נרשמות לך)"],
 ];
-const judged = (p: Readonly<Record<string, unknown>>) => p.judge === true,
+/** The two that never get a message are nothing without the note to the owner. */
+const NOTED = ["silent_run", "wait_cycle"],
+  LIMITS: Options = [
+    ["wait", "השיחה מחכה לך"],
+    ["snooze", "השיחה חוזרת לרשימה"],
+    ["resume", "הסוכן ממשיך לבד"],
+    ["both", "השיחה חוזרת, והסוכן ממשיך לבד"],
+  ];
+const judged = (p: Params) => p.judge === true,
+  nudged = (p: Params) => p.response !== "owner",
   minutes = (id: string, label: string, min: number, max: number, value: number): Field => ({
     id,
     type: "number",
@@ -124,45 +150,103 @@ const nodes = (see: See): readonly NodeDef[] => {
     }),
     power = (label: string, value: boolean): Field => ({ id: "on", type: "toggle", label, value });
   return [
-    moment("sent", "הודעה נשלחה", "כל הודעה שנשלחת בשיחה, מהתיבה או מסוכן אחר.", "send", {
-      inputs: [],
-      outputs: [does, next],
-    }),
     moment(
-      "queue",
-      "מחכה בתור",
-      "כשהסוכן עוד עובד על משהו, ההודעה מחכה שהוא יסיים ואז נכנסת.",
-      "turn",
+      "sent",
+      "השיחה נפתחת",
+      "ההודעה הראשונה פותחת שיחה, והשיחה מקבלת לפיה שם. הודעה שנשלחת בזמן שהסוכן עובד מגיעה אליו מיד או מחכה שיסיים, לפי ההגדרה באפליקציה.",
+      "send",
+      {
+        inputs: [],
+        outputs: [does, next, rules],
+        fields: [
+          {
+            id: "model",
+            type: "model",
+            label: "המודל שנותן שם לשיחה",
+            hint: "אותו מודל כותב גם נושאים של פרויקט, וגם הודעות קומיט כשלא נבחר להן מודל אחר.",
+            none: "לא נבחר מודל",
+            answers: true,
+            value: null,
+          },
+          {
+            id: "how",
+            type: "area",
+            label: "איך לקרוא לשיחות",
+            value: "",
+            placeholder: "למשל: שם קצר בעברית, בלי המילה באג",
+          },
+        ],
+      },
     ),
     moment(
       "works",
       "הסוכן עובד",
       "הסוכן קורא, כותב ומריץ פקודות, עד שהוא מסיים או צריך משהו.",
       "robot",
-      { outputs: [does, next] },
+      {
+        outputs: [does, next],
+        fields: [
+          {
+            id: "awake",
+            type: "toggle",
+            label: "להשאיר את המחשב ער כל עוד סוכן עובד",
+            hint: "סגירה של המחשב הנייד עדיין מרדימה אותו.",
+            value: true,
+          },
+          {
+            id: "restart",
+            type: "toggle",
+            label: "להמשיך לבד ריצה שנקטעה בעדכון של השרת",
+            hint: "לפרויקט יכולה להיות הגדרה משלו.",
+            value: true,
+          },
+        ],
+      },
     ),
     moment(
       "asks",
       "מחכה לך",
-      "כשהסוכן צריך אישור או תשובה הוא עוצר, והשיחה מסומנת עד שעונים לו.",
+      "כשהסוכן צריך אישור או תשובה הוא עוצר, והשיחה מסומנת עד שעונים לו. אפשר לתלות כאן כלל, למשל סקריפט ששולח הודעה.",
       "bell",
+      { outputs: [next, rules] },
     ),
     moment(
       DONE,
       "הסוכן סיים",
-      "הריצה נגמרה: כרגיל, בכישלון, בעצירה או בביטול. על הרגע הזה תולים כללים.",
+      "הריצה נגמרה: כרגיל, בכישלון, בעצירה או בביטול. רוב הכללים נתלים כאן.",
       "check",
       {
-        outputs: [does, next, port("rules", RULE, "כללים")],
+        outputs: [does, next, rules],
         fields: [
           {
             id: "max",
             type: "number",
             label: "כמה פעולות של כללים בבת אחת",
-            hint: "בכל שיחה. כלל שמגיע כשאין מקום מדולג, הוא לא מחכה.",
+            hint: "בכל שיחה, בכל הרגעים יחד. כלל שמגיע כשאין מקום מדולג, הוא לא מחכה.",
             min: 1,
             max: 20,
             value: 3,
+          },
+        ],
+      },
+    ),
+    moment(
+      "merged",
+      "ה־PR מוזג",
+      "רק בשיחה שיש לה PR. מזהים את זה כשהמצב של ה־PR מתעדכן, אז זה יכול לקחת כמה דקות.",
+      "branch",
+      {
+        outputs: [next, rules],
+        fields: [
+          {
+            id: "close",
+            type: "select",
+            label: "מה עושים עם השיחה",
+            value: "close",
+            options: [
+              ["close", "סוגרים אותה"],
+              ["stay", "משאירים אותה פתוחה"],
+            ],
           },
         ],
       },
@@ -172,26 +256,31 @@ const nodes = (see: See): readonly NodeDef[] => {
       "השיחה נסגרה",
       "שיחה שנסגרה יורדת מהרשימה של השיחות הפעילות. אפשר לפתוח אותה שוב.",
       "lock",
-      { outputs: [does] },
+      {
+        outputs: [rules],
+        fields: [
+          { id: "idle", type: "toggle", label: "לסגור לבד שיחה שלא נגעו בה", value: true },
+          {
+            id: "days",
+            type: "number",
+            label: "אחרי כמה זמן",
+            min: 1,
+            max: 90,
+            unit: "ימים",
+            value: 7,
+            when: (p) => p.idle === true,
+          },
+          {
+            id: "keep",
+            type: "toggle",
+            label: "שיחה עם PR לא נסגרת בגלל הזמן",
+            value: false,
+            when: (p) => p.idle === true,
+          },
+        ],
+      },
     ),
-    side("title", "שם לשיחה", "שיחה חדשה מקבלת שם לפי ההודעה הראשונה שלה.", "edit", [
-      {
-        id: "model",
-        type: "model",
-        label: "המודל",
-        hint: "אותו מודל כותב גם נושאים של פרויקט, וגם הודעות קומיט כשלא נבחר להן מודל אחר.",
-        none: "לא נבחר מודל",
-        answers: true,
-        value: null,
-      },
-      {
-        id: "how",
-        type: "area",
-        label: "איך לקרוא לשיחות",
-        value: "",
-        placeholder: "למשל: שם קצר בעברית, בלי המילה באג",
-      },
-    ]),
+    side(MODEL, "המודל של שיחה חדשה", MODEL_HINT, "tune", MODEL_FIELDS),
     side(
       "memory",
       "זיכרון בין שיחות",
@@ -207,13 +296,6 @@ const nodes = (see: See): readonly NodeDef[] => {
           value: null,
         },
       ],
-    ),
-    side(
-      "awake",
-      "מחשב ער",
-      "כל עוד סוכן עובד המחשב לא נרדם. סגירת המכסה עדיין מרדימה אותו.",
-      "bolt",
-      [power("להשאיר את המחשב ער", true)],
     ),
     side(
       "compact",
@@ -236,35 +318,82 @@ const nodes = (see: See): readonly NodeDef[] => {
       ],
     ),
     side(
-      "restart",
-      "אחרי עדכון",
-      "ריצה שנקטעה כי השרת עודכן והופעל מחדש ממשיכה לבד. לפרויקט יכולה להיות הגדרה משלו.",
-      "retry",
-      [power("להמשיך אחרי עדכון של השרת", true)],
+      "limit",
+      "כשנגמרת המכסה",
+      "מה קורה לשיחה שנעצרה כי נגמרה מכסת השימוש אצל הספק.",
+      "pause",
+      [
+        {
+          id: "way",
+          type: "select",
+          label: "מה קורה כשהמכסה מתחדשת",
+          hint: "שיחה שחוזרת לרשימה מושהית עד אז, ולא מופיעה בה.",
+          value: "wait",
+          options: LIMITS,
+        },
+      ],
+      { outputs: [rules] },
     ),
-    side("limit", "כשנגמרת המכסה", "מה קורה לשיחה שנעצרה כי נגמרה מכסת השימוש אצל הספק.", "pause", [
-      { id: "snooze", type: "toggle", label: "להשהות את השיחה עד שהמכסה מתחדשת", value: false },
-      { id: "resume", type: "toggle", label: "להמשיך לבד כשהמכסה מתחדשת", value: false },
-    ]),
     side(
       "stall",
       "שיחות שנתקעו",
-      "בסוף כל ריצה, ואחר כך כל כמה דקות, נבדק אם השיחה נעצרה באמצע עבודה. אם כן, היא מקבלת הודעה להמשיך.",
+      "בסוף כל ריצה, ואחר כך כל כמה דקות, נבדק אם השיחה נעצרה באמצע עבודה. כאן בוחרים מה לעשות איתה.",
       "ear",
       [
-        power("לדחוף שיחות שנתקעו", true),
-        { id: "most", type: "number", label: "כמה פעמים לדחוף שיחה", min: 1, max: 5, value: 2 },
+        power("לחפש שיחות שנתקעו", true),
+        {
+          id: "response",
+          type: "select",
+          label: "מה עושים כשנמצאת כזאת",
+          hint: "לדחוף זה לשלוח לה הודעה. מה שנרשם לך מופיע ב־Beads.",
+          value: "nudge_then_owner",
+          options: [
+            ["nudge_then_owner", "דוחפים, ואם לא עזר רושמים לך"],
+            ["nudge", "רק דוחפים"],
+            ["owner", "רק רושמים לך"],
+          ],
+        },
+        {
+          id: "text",
+          type: "area",
+          label: "מה לכתוב לשיחה כשדוחפים אותה",
+          hint: "יחד עם זה תמיד נשלחים הסיבה שהשיחה נראית תקועה, ובקשה לבדוק לפני שחוזרים על פעולה ולא להפעיל מחדש את השרת. כשהשדה ריק המערכת מבקשת להמשיך את העבודה.",
+          value: "",
+          placeholder: "למשל: להמשיך מהמקום שבו נעצרת, ולכתוב מה נשאר",
+          when: nudged,
+        },
+        {
+          id: "most",
+          type: "number",
+          label: "כמה פעמים לדחוף שיחה",
+          min: 1,
+          max: 5,
+          value: 2,
+          when: nudged,
+        },
         {
           ...minutes("quiet", "אחרי כמה זמן של שקט", 2, 120, 10),
           hint: "זה לבדיקה שחוזרת כל כמה דקות. כשריצה מסתיימת בודקים מיד.",
         },
-        minutes("gap", "הפסקה בין דחיפה לדחיפה", 5, 240, 30),
-        { id: "signs", type: "many", label: "מה נחשב תקוע", options: TRIGGERS, value: [] },
+        { ...minutes("gap", "הפסקה בין דחיפה לדחיפה", 5, 240, 30), when: nudged },
+        {
+          id: "signs",
+          type: "many",
+          label: "מה נחשב תקוע",
+          options: (p) =>
+            TRIGGERS.filter(
+              ([sign]) =>
+                p.response !== "nudge" ||
+                !NOTED.includes(sign) ||
+                (p.signs as readonly string[]).includes(sign),
+            ),
+          value: [],
+        },
         {
           id: "judge",
           type: "toggle",
-          label: "מנוע ההחלטות בודק לפני שדוחפים",
-          hint: "בלי זה רק שיחה שנקטעה בהפעלה מחדש מקבלת דחיפה.",
+          label: "מנוע ההחלטות בודק אם השיחה באמת תקועה",
+          hint: "בלי זה מטפלים רק בשיחה שנקטעה בהפעלה מחדש.",
           value: true,
         },
         {
@@ -299,6 +428,7 @@ const nodes = (see: See): readonly NodeDef[] => {
           max: 24,
           unit: "שעות",
           value: 3,
+          when: nudged,
         },
         {
           id: "kept",
@@ -313,33 +443,6 @@ const nodes = (see: See): readonly NodeDef[] => {
     side("suggest", "הצעה להמשך", "אחרי שהסוכן מסיים מופיעה בתיבה הצעה למה לכתוב עכשיו.", "quote", [
       power("להציע את ההודעה הבאה", true),
     ]),
-    side(
-      "autoclose",
-      "סגירה אוטומטית",
-      "שיחות שנגמרו נסגרות לבד, כדי שהרשימה תישאר קצרה.",
-      "calendar",
-      [
-        { id: "idle", type: "toggle", label: "לסגור שיחה שלא נגעו בה", value: true },
-        {
-          id: "days",
-          type: "number",
-          label: "אחרי כמה זמן",
-          min: 1,
-          max: 90,
-          unit: "ימים",
-          value: 7,
-          when: (p) => p.idle === true,
-        },
-        {
-          id: "keep",
-          type: "toggle",
-          label: "שיחה עם PR לא נסגרת בגלל הזמן",
-          value: false,
-          when: (p) => p.idle === true,
-        },
-        { id: "merged", type: "toggle", label: "לסגור כשה־PR של השיחה מוזג", value: true },
-      ],
-    ),
     ...ruleNodes(see),
   ];
 };
@@ -359,10 +462,11 @@ const WATCH = "stallWatchdog.",
       (shown) => Number(shown) / 100,
     );
 const BINDS = [
+  ...MODEL_BINDS,
   usual(DONE, "max", "lifecycleHooks.maxActiveRunsPerThread", 3),
-  bind("title", "model", TITLE_MODEL),
+  bind("sent", "model", TITLE_MODEL),
   bind(
-    "title",
+    "sent",
     "how",
     "threadTitleInstructions",
     (saved) => saved ?? "",
@@ -370,13 +474,19 @@ const BINDS = [
   ),
   usual("memory", "on", "enableContinuityMemory", false),
   bind("memory", "model", "continuityMemoryExtractionModelSelection"),
-  usual("awake", "on", "keepAwakeWhileAgentsWork", true),
+  usual("works", "awake", "keepAwakeWhileAgentsWork", true),
   usual("compact", "when", "idleCompaction", "onReturn"),
   usual("compact", "beside", "backgroundCompactionEnabled", false),
-  usual("restart", "on", "continueThreadsAfterServerUpdate", true),
-  usual("limit", "snooze", "snoozeLimitedThreads", false),
-  usual("limit", "resume", "autoResumeLimitedThreads", false),
+  usual("works", "restart", "continueThreadsAfterServerUpdate", true),
   usual("stall", "on", "nudgeStalledThreads", true),
+  usual("stall", "response", `${WATCH}response`, "nudge_then_owner"),
+  bind(
+    "stall",
+    "text",
+    `${WATCH}nudgeText`,
+    (saved) => saved ?? "",
+    (shown) => String(shown).trim(),
+  ),
   usual("stall", "most", `${WATCH}maxNudges`, 2),
   usual("stall", "quiet", `${WATCH}quietMinutes`, 10),
   usual("stall", "gap", `${WATCH}nudgeCooldownMinutes`, 30),
@@ -402,10 +512,19 @@ const BINDS = [
   usual("stall", "window", `${WATCH}nudgeWindowHours`, 3),
   usual("stall", "kept", `${WATCH}historyKept`, 500),
   usual("suggest", "on", "promptSuggestionsEnabled", true),
-  usual("autoclose", "keep", "sidebarAutoSettleKeepPullRequests", false),
-  usual("autoclose", "merged", "sidebarAutoSettleOnMerge", true),
+  usual("closed", "keep", "sidebarAutoSettleKeepPullRequests", false),
+  bind(
+    "merged",
+    "close",
+    "sidebarAutoSettleOnMerge",
+    (saved) => (saved === false ? "stay" : "close"),
+    (shown) => shown === "close",
+  ),
 ];
-const EVERY = `${WATCH}judgeEveryTurn`,
+const SNOOZE = "snoozeLimitedThreads",
+  RESUME = "autoResumeLimitedThreads",
+  EVERY = `${WATCH}judgeEveryTurn`,
+  BOOK = "beads.enabled",
   SIGNS = `${WATCH}triggers`,
   /** The server checks every end only when both of these are on. The canvas has one switch. */
   checksEvery = (values: Values) =>
@@ -415,10 +534,25 @@ const PATHS = [
   ...new Set(BINDS.map((b) => b.path)),
   EVERY,
   DAYS,
+  SNOOZE,
+  RESUME,
   RULES,
+  FLOWS,
   // Read only here: a rule that starts a workflow fails while they are off.
   "workflowsEnabled",
+  // Read only here: a stalled chat is written down in Beads.
+  BOOK,
 ];
+
+/** Two switches of the server that together say one thing. */
+const limitOf = (values: Values) =>
+  values[SNOOZE] === true
+    ? values[RESUME] === true
+      ? "both"
+      : "snooze"
+    : values[RESUME] === true
+      ? "resume"
+      : "wait";
 
 /**
  * Where a fixed card stands before the first tidying: only who is left of whom. What the system
@@ -426,31 +560,27 @@ const PATHS = [
  */
 const PLACES: Readonly<Record<string, number>> = {
   sent: 0,
-  title: -2,
-  memory: -1,
-  queue: 0,
+  memory: -2,
+  [MODEL]: -1,
   works: 0,
-  awake: -4,
-  compact: -3,
-  restart: -2,
+  compact: -2,
   limit: -1,
   asks: 0,
   [DONE]: 0,
   stall: -2,
   suggest: -1,
+  merged: 0,
   closed: 0,
-  autoclose: 0,
 };
 const wire = (from: string, out: string, to: string, into: string) => ({ from, out, to, in: into }),
-  WAY = ["sent", "queue", "works", "asks", DONE, "closed"],
+  WAY = ["sent", "works", "asks", DONE, "merged", "closed"],
   WIRES = [
     ...WAY.slice(1).map((to, i) => wire(WAY[i]!, "next", to, "prev")),
     ...(
       [
-        ["sent", ["title", "memory"]],
-        ["works", ["awake", "compact", "restart", "limit"]],
+        ["sent", ["memory", MODEL]],
+        ["works", ["compact", "limit"]],
         [DONE, ["stall", "suggest"]],
-        ["closed", ["autoclose"]],
       ] as const
     ).flatMap(([moment, sides]) => sides.map((id) => wire(moment, "does", id, "on"))),
   ];
@@ -461,14 +591,18 @@ function sideWarnings(values: Values, see: See): readonly Note[] {
     watch = see.get("hooks.watchdog"),
     stall = (text: string) => out.push({ text, node: "stall" });
   if ((values.nudgeStalledThreads ?? true) !== true) return out;
+  if (String(values[`${WATCH}nudgeText`] ?? "").length > 2000)
+    stall("הטקסט לדחיפה ארוך מדי. עד 2,000 תווים");
+  if (values[BOOK] !== true && values[`${WATCH}response`] !== "nudge")
+    stall("Beads כבוי, אז שיחה תקועה לא נרשמת לך. מפעילים אותו בקנבס Beads");
   const judges = (values[`${WATCH}useJudge`] ?? true) === true;
   if (judges && see.get("magic.engine")?.ready === false)
-    stall("אין מפתח למנוע ההחלטות, אז רק שיחה שנקטעה בהפעלה מחדש מקבלת דחיפה");
+    stall("אין מפתח למנוע ההחלטות, אז מטפלים רק בשיחה שנקטעה בהפעלה מחדש");
   else if (watch?.health === "stale") stall("הבדיקה לא רצה בזמן האחרון");
   else if (watch?.health === "error") stall("הבדיקה האחרונה נכשלה");
   else if (judges && watch && watch.counts24h.errors > Math.max(2, watch.counts24h.judgeCalls))
     stall(
-      `הבדיקה נכשלה ${watch.counts24h.errors} פעמים ביממה האחרונה, אז שיחות תקועות כמעט לא מקבלות דחיפה`,
+      `הבדיקה נכשלה ${watch.counts24h.errors} פעמים ביממה האחרונה, אז שיחות תקועות כמעט לא מתגלות`,
     );
   return out;
 }
@@ -476,17 +610,23 @@ function sideWarnings(values: Values, see: See): readonly Note[] {
 const activeRules = (values: Values) =>
     rulesIn(values).filter((rule) => rule.enabled && rule.action !== "off").length,
   some = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
-function sideSays(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
+function sideSays(node: BoardNode, see: See, desk: PipeEdit): string | undefined {
   const p = node.params;
   switch (node.type) {
-    case "sent":
-      return "מהתיבה, מסוכן אחר או ממשימה מתוזמנת";
-    case "queue":
-      return "רק כשהסוכן עוד עסוק";
+    case MODEL:
+      return modelSays(desk.reading.values, see);
+    case "sent": {
+      const model = p.model as unknown as Chosen | null;
+      return model
+        ? `מקבלת שם מ־${see.model(model)}${p.how ? ", לפי ההנחיה שלך" : ""}`
+        : "לא נבחר מודל שנותן שם";
+    }
     case "works":
-      return "קורא, כותב ומריץ פקודות";
+      return `${p.awake === true ? "המחשב נשאר ער" : "המחשב יכול להירדם"} · אחרי עדכון של השרת ${p.restart === true ? "ממשיכים לבד" : "מחכים לך"}`;
     case "asks":
       return "רק כשהוא צריך אישור או תשובה";
+    case "merged":
+      return p.close === "close" ? "השיחה נסגרת" : "השיחה נשארת פתוחה";
     case DONE: {
       const cards = ruleCards(desk.board.graph),
         active = cards.filter((n) => n.params.on === true && linksOf(desk.board.graph, n).action);
@@ -495,40 +635,76 @@ function sideSays(node: BoardNode, see: See, desk: PipeDesk): string | undefined
         : "עוד אין כללים. אפשר להוסיף כלל שבודק כל תשובה";
     }
     case "closed":
-      return "יורדת מהרשימה, ואפשר לפתוח אותה שוב";
-    case "title": {
-      const model = p.model as unknown as Chosen | null;
-      return model ? `${see.model(model)}${p.how ? " · לפי ההנחיה שלך" : ""}` : "לא נבחר מודל";
-    }
+      return p.idle === true
+        ? `לבד אחרי ${some(Number(p.days), "יום אחד", "ימים")} בלי שינוי${p.keep === true ? ", חוץ משיחה עם PR" : ""}`
+        : "רק כשסוגרים אותה";
     case "memory": {
       const model = p.model as unknown as Chosen | null;
       return model ? `שולף: ${see.model(model)}` : "המודל ששולף נבחר לבד";
     }
-    case "awake":
-      return "כל עוד סוכן עובד";
-    case "restart":
-      return "ריצה שנקטעה ממשיכה לבד";
-    case "limit": {
-      const said = [p.snooze === true && "מושהית", p.resume === true && "ממשיכה לבד"].filter(
-        Boolean,
-      );
-      return said.length ? `השיחה ${said.join(" ו")}` : "השיחה נעצרת ומחכה לך";
+    case "stall": {
+      const most = some(Number(p.most), "דחיפה אחת", "דחיפות"),
+        what =
+          p.response === "owner"
+            ? "נרשמת לך ב־Beads בלי לדחוף אותה"
+            : p.response === "nudge"
+              ? `עד ${most}, ובלי לרשום לך`
+              : `עד ${most}, ואז נרשמת לך ב־Beads`;
+      return `${what}${p.judge === true ? "" : " · בלי מנוע ההחלטות"}`;
     }
-    case "stall":
-      return `עד ${some(Number(p.most), "דחיפה אחת", "דחיפות")}, בסוף ריצה או אחרי ${p.quiet} דקות של שקט${p.judge === true ? "" : " · בלי מנוע ההחלטות"}`;
+    case "limit":
+      return p.way === "wait"
+        ? "השיחה נעצרת ומחכה לך"
+        : `כשהיא מתחדשת, ${LIMITS.find(([way]) => way === p.way)?.[1] ?? ""}`;
     case "suggest":
       return "מופיעה בתיבה, ואפשר להתעלם ממנה";
-    case "autoclose": {
-      const said = [
-        p.idle === true && `אחרי ${some(Number(p.days), "יום אחד", "ימים")} בלי שינוי`,
-        p.merged === true && "כשה־PR מוזג",
-      ].filter(Boolean);
-      return said.length ? said.join(" · ") : "שיחות לא נסגרות לבד";
-    }
     default:
       return undefined;
   }
 }
+
+/** Ways for a chat to go, over the rules that the canvas has. */
+const WAYS: readonly {
+  readonly title: string;
+  readonly note: string;
+  readonly cards: Readonly<Record<string, Params>>;
+}[] = [
+  {
+    title: "כמו שהמערכת מגיעה",
+    note: "שיחה תקועה מקבלת עד שתי דחיפות ואז נרשמת לך, שיחה שנגמרה לה המכסה מחכה לך, ושיחות ישנות נסגרות אחרי שבוע. הכללים שלך נשארים",
+    cards: {
+      works: { awake: true, restart: true },
+      limit: { way: "wait" },
+      stall: { on: true, response: "nudge_then_owner", most: 2, judge: true, always: false },
+      merged: { close: "close" },
+      closed: { idle: true, days: 7, keep: false },
+    },
+  },
+  {
+    title: "הסוכנים ממשיכים לבד",
+    note: "כשהמכסה מתחדשת הסוכן ממשיך, כל סיום נבדק, ושיחה תקועה מקבלת עד ארבע דחיפות לפני שהיא נרשמת לך. הכללים שלך נשארים",
+    cards: {
+      works: { awake: true, restart: true },
+      limit: { way: "both" },
+      stall: { on: true, response: "nudge_then_owner", most: 4, judge: true, always: true },
+    },
+  },
+  {
+    title: "שום דבר לא ממשיך בלי לשאול",
+    note: "אף סוכן לא מקבל דחיפה ולא ממשיך אחרי עדכון או אחרי המכסה. מה שנתקע רק נרשם לך, ושיחות נסגרות רק ביד. הכללים שלך נשארים",
+    cards: {
+      works: { restart: false },
+      limit: { way: "wait" },
+      stall: { on: true, response: "owner" },
+      merged: { close: "stay" },
+      closed: { idle: false },
+    },
+  },
+];
+const goWay = (graph: Graph, cards: (typeof WAYS)[number]["cards"]): Graph => ({
+  ...graph,
+  nodes: graph.nodes.map((n) => ({ ...n, params: { ...n.params, ...cards[n.id] } })),
+});
 
 /** Adds one of the ready rules to the canvas as it is now, and opens its card. */
 function addRule(desk: PipeDesk, ready: (typeof READY)[number]) {
@@ -540,13 +716,14 @@ function addRule(desk: PipeDesk, ready: (typeof READY)[number]) {
 export const threads: Pipe = {
   id: "threads",
   title: "שיחות והוקים",
-  note: "מה קורה בשיחה לבד, ומה לעשות כשהסוכן מסיים",
+  note: "מה קורה בשיחה לבד, ומה לעשות בכל רגע שלה",
   icon: "hook",
   about:
-    "הדרך של שיחה מההודעה ועד הסגירה, ומה שהמערכת עושה לבד בכל רגע. על הרגע שבו הסוכן מסיים תולים כללים: סוכנים שבודקים את העבודה, סקריפט של הפרויקט או תהליך.",
+    "הדרך של שיחה מההודעה הראשונה ועד הסגירה, ומה שהמערכת עושה לבד בכל רגע. על כמעט כל רגע אפשר לתלות כללים: מתי, באיזה תנאי, ומה לעשות. למשל סוכנים שבודקים את העבודה, סקריפט של הפרויקט או תהליך.",
   settings: "hooks",
+  code: "apps/server/src/lifecycleHooks, apps/server/src/stallWatchdog, packages/contracts/src/lifecycleHooks.ts",
   sources: () => [{ from: "settings", paths: PATHS }],
-  topics: ["projects", "models", "workflows", "magic.engine", "hooks.watchdog"],
+  topics: ["projects.all", "projects", "models", "workflows", "magic.engine", "hooks.watchdog"],
   kit: (see) =>
     kitOf({
       groups: [
@@ -557,7 +734,7 @@ export const threads: Pipe = {
       ],
       nodes: nodes(see),
       kinds: {
-        [LIFE]: { name: "הדרך של השיחה", color: "--audio" },
+        [LIFE]: { name: "שלב של השיחה", color: "--audio" },
         [AUTO]: { name: "מה שקורה לבד", color: "--speakers" },
         [RULE]: { name: "כלל", color: "--gate" },
         [ACT]: { name: "פעולה", color: "--text" },
@@ -575,18 +752,20 @@ export const threads: Pipe = {
         params: shownOn(BINDS, type, values),
       }));
     // No number of days means that time alone never closes a chat.
-    Object.assign(fixed.find((n) => n.id === "autoclose")!.params, {
+    Object.assign(fixed.find((n) => n.id === "closed")!.params, {
       idle: days !== null,
       days: days ?? 7,
     });
+    fixed.find((n) => n.id === "limit")!.params.way = limitOf(values);
     fixed.find((n) => n.id === "stall")!.params.always = checksEvery(values);
     return { nodes: [...fixed, ...rules.nodes], wires: [...WIRES, ...rules.wires] };
   },
   fromGraph(graph, base, see) {
     const values = readFrom(BINDS, graph, base),
-      { rules, problems } = readRules(graph, base),
+      { rules, flows, problems } = readRules(graph, base),
       wrong: Note[] = [...problems],
-      close = graph.nodes.find((n) => n.id === "autoclose")?.params,
+      close = graph.nodes.find((n) => n.id === "closed")?.params,
+      way = graph.nodes.find((n) => n.id === "limit")?.params.way ?? limitOf(base),
       stall = graph.nodes.find((n) => n.id === "stall")?.params,
       every = stall ? stall.always === true : checksEvery(base);
     if (every !== checksEvery(base)) {
@@ -597,29 +776,60 @@ export const threads: Pipe = {
       const days = close.idle === true ? ((close.days ?? 7) as Json) : null;
       if (!equalJson(days, base[DAYS] ?? null)) values[DAYS] = days;
     }
+    if (way !== limitOf(base)) {
+      values[SNOOZE] = way === "snooze" || way === "both";
+      values[RESUME] = way === "resume" || way === "both";
+    }
     if (!equalJson(rules, base[RULES] ?? [])) values[RULES] = rules;
+    if (!equalJson(flows, base[FLOWS] ?? [])) values[FLOWS] = flows;
     if (values[TITLE_MODEL] === null && (base[TITLE_MODEL] ?? null) !== null)
-      wrong.push({ node: "title", text: "צריך לבחור מודל שנותן שמות לשיחות" });
+      wrong.push({ node: "sent", text: "צריך לבחור מודל שנותן שמות לשיחות" });
     return {
       values,
       problems: wrong,
-      warnings: [...ruleWarnings(graph, values, see), ...sideWarnings(values, see)],
+      warnings: [
+        ...modelWarnings(values, see),
+        ...ruleWarnings(graph, values, see),
+        ...sideWarnings(values, see),
+      ],
     };
   },
   settle: (graph, node, key, base) => settleRules(graph, node, key, base ?? {}),
   arrange: arrangeRules,
+  savedIds: savedRuleIds,
   name: (node) => (node.type === "rule" ? String(node.params.name || "כלל בלי שם") : undefined),
   says: (node, see, desk) => ruleSays(node, see, desk) ?? sideSays(node, see, desk),
+  below: (node, desk) => {
+    const on = MOMENTS.find(([, card]) => card === node.type)?.[0];
+    return on
+      ? h(
+          "div",
+          { class: "actions" },
+          button("כלל חדש לרגע הזה", "plus", () => addRule(desk, emptyOn(on)), { class: "b" }),
+        )
+      : modelBelow(node, desk);
+  },
   headline: (values) => {
     const n = activeRules(values);
     return n ? some(n, "כלל אחד", "כללים") : "אין כללים";
   },
-  presets: (desk: PipeDesk) =>
-    READY.map((ready) => ({
-      title: ready.title,
+  presets: (desk: PipeEdit) => [
+    {
+      title: "מה ששמור עכשיו",
+      note: "איך שזה עובד היום, בלי שינויים שעוד לא נשמרו",
+      graph: () => (desk.base ? desk.toGraph(desk.base) : structuredClone(desk.board.graph)),
+    },
+    ...WAYS.map(({ title, note, cards }) => ({
+      title,
+      note,
+      graph: () => goWay(structuredClone(desk.board.graph), cards),
+    })),
+    ...READY.map((ready) => ({
+      title: `עוד כלל: ${ready.title}`,
       note: ready.note,
       graph: () => withRule(structuredClone(desk.board.graph), ready, desk.see).graph,
     })),
+  ],
   tabs: [RUNS],
   main: {
     label: "כלל חדש",
@@ -639,6 +849,8 @@ export const threads: Pipe = {
   },
   // Only saving rules that hold an action asks for more than the permission to change settings.
   starts: (values, changes) =>
-    changes.some((c) => c.path === RULES) &&
-    rulesIn(values).some((rule) => rule.agents ?? rule.script ?? rule.workflow),
+    changes.some((c) => c.path === RULES || c.path === FLOWS) &&
+    rulesIn(values).some((rule) =>
+      [rule, ...(rule.next ?? [])].some((step) => step.agents ?? step.script ?? step.workflow),
+    ),
 };

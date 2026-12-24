@@ -4,12 +4,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { buildOwnerInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_LINK_PULL_REQUESTS_ENV,
+  T3_PI_OWNER_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -264,6 +268,7 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly ownerInstructions?: ProviderAdapterRuntimePolicy["ownerInstructions"];
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -303,11 +308,19 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[T3_PI_OWNER_INSTRUCTIONS_ENV];
+  delete environment[T3_PI_LINK_PULL_REQUESTS_ENV];
 
   return {
     args,
     env: {
       ...environment,
+      ...(hasT3Extension && input.ownerInstructions !== undefined
+        ? {
+            [T3_PI_OWNER_INSTRUCTIONS_ENV]: buildOwnerInstructions(input.ownerInstructions),
+            [T3_PI_LINK_PULL_REQUESTS_ENV]: input.ownerInstructions.linkPullRequests ? "1" : "0",
+          }
+        : {}),
       ...(hasT3Extension && input.extensionPath !== undefined
         ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),

@@ -63,6 +63,11 @@ import {
   isModelSelectionProviderEnabled,
   takeNewerMagicComposerRules,
 } from "@t3tools/shared/serverSettings";
+import {
+  isLockedUserSetting,
+  takeNewerUserSettings,
+  timeUserSettings,
+} from "@t3tools/shared/userSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -407,11 +412,37 @@ function applyProjectSettingsOverridesUpdate(
 const applySettingsPatchNow = (current: ServerSettings, patch: ServerSettingsPatch) =>
   Effect.map(Clock.currentTimeMillis, (now) => applyServerSettingsPatch(current, patch, now));
 
-/** Every open app sends the same newer Magic Composer rules. Only the first one has to be saved. */
-const guardRepeatedSync = ({ syncMagicComposer, ...rest }: ServerSettingsPatch) =>
-  syncMagicComposer && Object.keys(rest).length === 0
-    ? (current: ServerSettings) => takeNewerMagicComposerRules(current, syncMagicComposer) !== null
+/** Every open app sends the same newer rules and settings. Only the first one has to be saved. */
+const guardRepeatedSync = ({ syncMagicComposer, syncUserSettings, ...rest }: ServerSettingsPatch) =>
+  (syncMagicComposer || syncUserSettings) && Object.keys(rest).length === 0
+    ? (current: ServerSettings) =>
+        (syncMagicComposer !== undefined &&
+          takeNewerMagicComposerRules(current, syncMagicComposer) !== null) ||
+        (syncUserSettings !== undefined &&
+          takeNewerUserSettings(current, syncUserSettings) !== null)
     : undefined;
+
+/**
+ * Applies `update` on top of the newer user settings another machine sent, then times each user
+ * setting that it changed. What came with the sync keeps the time of its own change.
+ */
+const updateTimedSettings = Effect.fn("serverSettings.updateTimedSettings")(function* (
+  current: ServerSettings,
+  update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+  options: {
+    readonly synced?: ServerSettingsPatch["syncUserSettings"];
+    readonly lockedSettings?: ReadonlyArray<string>;
+    readonly deletesProjects?: boolean;
+  },
+) {
+  const { synced = [], lockedSettings = [], deletesProjects = false } = options;
+  // One locked path would have the whole save refused.
+  const open = synced.filter(({ key }) => !isLockedUserSetting({ lockedSettings }, key));
+  const base = open.length === 0 ? current : (takeNewerUserSettings(current, open) ?? current);
+  const next = yield* update(base).pipe(Effect.flatMap(normalizeServerSettings));
+  const now = yield* Clock.currentTimeMillis;
+  return timeUserSettings(base, next, now, { deletesProjects });
+});
 
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
@@ -428,6 +459,8 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
+      /** `deletesProjects`: the patch forgets deleted projects, which is no choice of the user's. */
+      options?: { readonly deletesProjects?: boolean },
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -489,13 +522,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     guard?: (current: ServerSettings) => boolean,
+    options: Parameters<typeof updateTimedSettings>[2] = {},
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* Ref.get(currentSettingsRef);
         if (guard && !guard(current)) return resolveTextGenerationProvider(current);
-        return yield* update(current).pipe(
-          Effect.flatMap(normalizeServerSettings),
+        return yield* updateTimedSettings(current, update, options).pipe(
           Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
           Effect.map(resolveTextGenerationProvider),
           Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
@@ -508,8 +541,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch, guard) =>
-      updateTestSettings((currentSettings) => applySettingsPatchNow(currentSettings, patch), guard),
+    updateSettings: (patch, guard, options) =>
+      updateTestSettings(
+        (currentSettings) => applySettingsPatchNow(currentSettings, patch),
+        guard ?? guardRepeatedSync(patch),
+        { ...options, synced: patch.syncUserSettings },
+      ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
@@ -908,7 +945,15 @@ function fallbackTextGenerationProvider(
       ),
     { defaultModelSelection: settings.defaultModelSelection },
   );
-  return fallback === null ? settings : { ...settings, textGenerationModelSelection: fallback };
+  if (fallback === null) return settings;
+  // Without its time the stand-in cannot pass for the user's choice on their other computers.
+  const { textGenerationModelSelection: _chosenAt, ...changedAt } =
+    settings.userSettingsChangedAt ?? {};
+  return {
+    ...settings,
+    textGenerationModelSelection: fallback,
+    ...(settings.userSettingsChangedAt && { userSettingsChangedAt: changedAt }),
+  };
 }
 
 const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
@@ -1609,6 +1654,7 @@ const make = Effect.gen(function* () {
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     guard?: (current: ServerSettings) => boolean,
+    options?: { readonly deletesProjects?: boolean },
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1627,15 +1673,19 @@ const make = Effect.gen(function* () {
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withoutRedirectedSecrets(
+        const updated = yield* updateTimedSettings(
           current,
-          withEchoedObservabilityUrls(
-            current,
-            withEchoedSecretReferences(current, yield* update(current)),
-          ),
+          (base) =>
+            Effect.map(update(base), (next) =>
+              withoutRedirectedSecrets(
+                current,
+                withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, next)),
+              ),
+            ),
+          { ...options, synced: patch.syncUserSettings, lockedSettings: managed.lockedPaths },
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+        const vetted = managed.vetWrite(current, updated, patch);
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1852,7 +1902,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch, guard) =>
+    updateSettings: (patch, guard, options) =>
       updateAndPersistSettings(
         patch,
         (current) =>
@@ -1860,6 +1910,7 @@ const make = Effect.gen(function* () {
             Effect.andThen(applySettingsPatchNow(current, patch)),
           ),
         guard ?? guardRepeatedSync(patch),
+        options,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>

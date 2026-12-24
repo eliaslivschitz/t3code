@@ -26,6 +26,13 @@ function audioConstraints(
   return { audio: hasProcessing ? track : true };
 }
 
+let opened: MediaStream[] = [];
+/** Whether something listens now, such as dictation. */
+export const microphoneInUse = () => {
+  opened = opened.filter((stream) => stream.active);
+  return opened.length > 0;
+};
+
 export async function requestMicrophone(
   microphoneId: string,
   signal?: AbortSignal,
@@ -47,6 +54,7 @@ export async function requestMicrophone(
       stream.getTracks().forEach((track) => track.stop());
       signal.throwIfAborted();
     }
+    opened.push(stream);
     return stream;
   };
   try {

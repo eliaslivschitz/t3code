@@ -28,8 +28,10 @@ const STYLES: Options = [
   ["highlight", "המילה שנאמרת מודגשת"],
 ];
 const PROMPT_LIMIT = 4000,
-  STARTER =
-    "לצפות בסרטון ולקרוא את התמלול. להוריד טעויות, חזרות והפסקות ארוכות, ולהכין גרסה קצרה עם כתוביות שמתאימה לפרסום.";
+  EDIT =
+    "לצפות בסרטון ולקרוא את התמלול. להוריד טעויות, חזרות והפסקות ארוכות, ולהכין גרסה קצרה עם כתוביות שמתאימה לפרסום.",
+  SUM_UP =
+    "לקרוא את התמלול ולכתוב סיכום קצר: על מה דיברו, מה הוחלט, ומה צריך לעשות עכשיו. לא לערוך את הסרטון.";
 
 /** What a step begins with. */
 const USUAL: Readonly<Record<Step, Values>> = {
@@ -154,7 +156,7 @@ export const CONTENT: readonly NodeDef[] = [
         id: "language",
         type: "select",
         label: "השפה",
-        hint: "כשאי אפשר לזהות לבד במחשב הזה, מתמללים כעברית.",
+        hint: "מחשב שלא יודע לזהות שפה לבד מתמלל כעברית.",
         options: [
           ["auto", "לזהות לבד"],
           ["he", "עברית"],
@@ -262,7 +264,7 @@ export const CONTENT: readonly NodeDef[] = [
         placeholder: "למשל: לבחור את הקטע הכי חזק ולהכין ממנו סרטון של חצי דקה",
         value: "",
       },
-      { id: "model", type: "model", label: "המודל", none: "המודל הרגיל של המחשב", value: null },
+      { id: "model", type: "model", label: "המודל", none: "המודל הרגיל", value: null },
     ],
   }),
   always({
@@ -311,25 +313,88 @@ export function readSteps(graph: Graph, base: Values) {
   }
   return values;
 }
-/** Turns exactly these steps on. Those that are on already keep their settings. */
-export function withSteps(graph: Graph, steps: readonly Step[]): Graph {
-  const kept = graph.nodes.filter((n) => !isStep(n.type) || steps.includes(n.type)),
-    fresh = steps
-      .filter((type) => !kept.some((n) => n.type === type))
-      .map((type) =>
-        card(
-          type,
-          shownOn(
-            BINDS,
+/** A ready way for every video: the steps that are on, and what it asks of each of them. */
+export interface Way {
+  readonly title: string;
+  readonly note: string;
+  readonly steps: Readonly<Partial<Record<Step, Values>>>;
+}
+export const WAYS: readonly Way[] = [
+  {
+    title: "רק תמלול",
+    note: "טקסט ושם לכל סרטון, בלי לגעת בסרטון עצמו. ככה זה בהתחלה",
+    steps: { transcribe: {} },
+  },
+  {
+    title: "רק קול נקי",
+    note: "הסרטון נשאר שלם, עם פחות רעש ועוצמה אחידה. בלי תמלול",
+    steps: { sound: { denoise: true, loudness: true } },
+  },
+  {
+    title: "מוכן לפרסום",
+    note: "בלי שקט בהתחלה ובסוף, קול נקי וכתוביות",
+    steps: { transcribe: {}, silence: { mode: "edges" }, sound: {}, captions: {} },
+  },
+  {
+    title: "סרטון קצבי",
+    note: "בלי הפסקות בכל הסרטון, קול נקי, וכתוביות שמדגישות כל מילה כשהיא נאמרת",
+    steps: {
+      transcribe: {},
+      silence: { mode: "all", minSeconds: 0.4, pad: 0.1 },
+      sound: {},
+      captions: { style: "highlight" },
+    },
+  },
+  {
+    title: "עריכה עם סוכן",
+    note: "מוכן לפרסום, ואז סוכן ממשיך לערוך כל סרטון שמגיע",
+    steps: {
+      transcribe: {},
+      silence: { mode: "edges" },
+      sound: {},
+      captions: {},
+      agent: {},
+    },
+  },
+  {
+    title: "סיכום של מה שנאמר",
+    note: "סוכן קורא את התמלול וכותב מה הוחלט ומה צריך לעשות. הסרטון לא משתנה, וההנחיה שכתובה לסוכן מתחלפת",
+    steps: { transcribe: {}, agent: { prompt: SUM_UP } },
+  },
+];
+/** Turns exactly these steps on. What a way does not ask for stays as it was. */
+export function withSteps(graph: Graph, { steps }: Way): Graph {
+  const kept = graph.nodes.filter((n) => !isStep(n.type) || steps[n.type]),
+    asked = STEPS.flatMap((type) => {
+      const wish = steps[type];
+      return wish ? [{ type, wish }] : [];
+    });
+  return {
+    nodes: [
+      ...kept.map((n) => {
+        // A name comes from the words, so there is none without them.
+        if (n.type === "chat")
+          return { ...n, params: { ...n.params, title: steps.transcribe !== undefined } };
+        const wish = isStep(n.type) ? steps[n.type] : undefined;
+        if (!wish) return n;
+        const asks = BINDS.filter((b) => b.node === n.type && b.path in wish),
+          // What a person wrote stays, and what another ready way wrote does not.
+          prompt = n.params.prompt === SUM_UP ? { prompt: EDIT } : {};
+        return { ...n, params: { ...n.params, ...prompt, ...shownOn(asks, n.type, wish) } };
+      }),
+      ...asked
+        .filter(({ type }) => !kept.some((n) => n.type === type))
+        .map(({ type, wish }) =>
+          card(
             type,
-            type === "agent" ? { ...USUAL.agent, prompt: STARTER } : USUAL[type],
+            shownOn(BINDS, type, {
+              ...USUAL[type],
+              ...(type === "agent" ? { prompt: EDIT } : {}),
+              ...wish,
+            }),
           ),
         ),
-      );
-  return {
-    nodes: [...kept, ...fresh].map((n) =>
-      n.type === "chat" ? { ...n, params: { ...n.params, title: true } } : n,
-    ),
+    ],
     wires: graph.wires,
   };
 }
@@ -339,7 +404,7 @@ export function arrange(graph: Graph) {
   const has = (type: string) => graph.nodes.some((n) => n.type === type),
     wire = (from: string, to: string, kind = WAY) => ({ from, out: kind, to, in: kind }),
     line = ["record", "upload", "chat", ...STEPS, "home"].filter(has);
-  line.unshift(has("record") && has("preview_out") ? "preview_out" : "phone");
+  line.unshift(has("preview_out") ? "preview_out" : "phone");
   graph.wires = [
     ...graph.wires.filter((w) => w.out !== WAY && w.out !== WORDS),
     ...(has("camera_video") ? [wire("phone", "camera_video")] : []),
@@ -364,12 +429,7 @@ export function stepNotes(values: Values, see: See): readonly Note[] {
     sound = values[at("sound")] as { readonly denoise: boolean; readonly loudness: boolean } | null,
     { modelSelection: model = null } = (values[at("agent")] ?? {}) as {
       readonly modelSelection?: Chosen | null;
-    },
-    receiver = values["camera.receiver"] ?? null;
-  if (receiver !== null && see.env !== null && receiver !== see.env) {
-    const label = see.get("envs")?.find((e) => e.id === receiver)?.label ?? "מחשב אחר";
-    out.push({ text: `סרטונים חדשים עולים עכשיו אל ${label}, לא למחשב הזה`, node: "upload" });
-  }
+    };
   if (!on("transcribe")) {
     if (on("captions"))
       out.push({ text: "בלי שלב של תמלול אין מילים, אז לא יהיו כתוביות", node: "captions" });
@@ -379,7 +439,7 @@ export function stepNotes(values: Values, see: See): readonly Note[] {
   if (sound && !sound.denoise && !sound.loudness)
     out.push({ text: "לא נבחר מה לתקן, אז השלב הזה לא עושה כלום", node: "sound" });
   if (model && see.providers.length && !see.providers.some((p) => p.id === model.instanceId))
-    out.push({ text: "המודל שנבחר לא זמין במחשב הזה", node: "agent" });
+    out.push({ text: `המודל שנבחר לא זמין ${see.at}`, node: "agent" });
   if (values["camera.autoDownload"] === true && !STEPS.slice(1).some(on))
     out.push({ text: "אף שלב לא מכין גרסה ערוכה, אז אין מה להוריד", node: "home" });
   return out;

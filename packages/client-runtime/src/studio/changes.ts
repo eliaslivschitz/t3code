@@ -20,8 +20,8 @@ export function equalJson(a: Json, b: Json): boolean {
   );
 }
 
-type Item = { readonly [key: string]: Json; readonly id: string };
-const isItems = (value: Json): value is readonly Item[] =>
+export type Item = { readonly [key: string]: Json; readonly id: string };
+export const isItems = (value: Json): value is readonly Item[] =>
   Array.isArray(value) && value.every((item) => isObject(item) && typeof item.id === "string");
 
 /**

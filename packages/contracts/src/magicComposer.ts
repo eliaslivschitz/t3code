@@ -15,6 +15,11 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { DECISION_ENGINE_LIMITS } from "./decisionEngine.ts";
+import {
+  AnsweredDecisionQuestion,
+  DECISION_QUESTION_MAX_CHARS,
+  DecisionQuestionFields,
+} from "./decisionQuestion.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
@@ -24,6 +29,13 @@ export const MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
 export const MAGIC_COMPOSER_NOTE_MAX_CHARS = 600;
 export const MAGIC_COMPOSER_MAX_ROTATION_ENTRIES = 64;
 export const MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS = 8;
+const MAGIC_COMPOSER_MAX_QUESTIONS = 12;
+/** The studio shows an answer in a place of its own, so more than this could not be edited there. */
+const MAGIC_COMPOSER_MAX_ANSWERS = 6;
+const MAGIC_COMPOSER_MAX_STEPS = 60;
+const MAGIC_COMPOSER_MAX_WIRES = 200;
+/** How many open threads of each project a step can be offered, unless its owner wants fewer. */
+const MAGIC_COMPOSER_MAX_THREADS = 40;
 /** Maximum `setTimeout` delay. `0` shows no timer. */
 const MAGIC_COMPOSER_MAX_UNDO_MS = 2_147_483_647;
 export const MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS = 128;
@@ -114,6 +126,197 @@ const SystemProjectIds = Schema.Array(TrimmedNonEmptyString).check(
 );
 const AllowedEfforts = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(16));
 
+const QuestionPlace = {
+  ...DecisionQuestionFields,
+  /**
+   * The place in `pipeline` of the stage it stands before, or `null` after all of them. A place
+   * past the end counts as `null`, so an app that only knows the pipeline cannot break the order.
+   */
+  before: Schema.NullOr(NonNegativeInt),
+};
+/** What an answer does to the stages after the question, for the whole message. */
+export const MagicComposerAnswerEffect = Schema.Union([
+  Schema.TaggedStruct("nothing", {}),
+  /** Only these kinds of destination are left. */
+  Schema.TaggedStruct("destinations", {
+    kinds: Schema.Array(MagicComposerDestinationKind).check(Schema.isMinLength(1), uniqueStrings),
+  }),
+  /** Its `magicComposerProjectKey`, or its id, which belongs to one of the user's machines. */
+  Schema.TaggedStruct("project", { project: TrimmedNonEmptyString }),
+  Schema.TaggedStruct("model", { modelSelection: ModelSelection }),
+  /** A line that the stages read like one of the owner's own instructions. */
+  Schema.TaggedStruct("tell", {
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(DECISION_QUESTION_MAX_CHARS)),
+  }),
+  Schema.TaggedStruct("confirm", {}),
+]);
+export type MagicComposerAnswerEffect = typeof MagicComposerAnswerEffect.Type;
+
+export const MagicComposerAnswer = Schema.Struct({
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  effect: MagicComposerAnswerEffect,
+});
+export type MagicComposerAnswer = typeof MagicComposerAnswer.Type;
+
+/** A question to the Decision Engine about the message, on its way through the pipeline. */
+export const MagicComposerQuestion = Schema.Union([
+  /** Where does each task start? Splits the message there, unless something split it before. */
+  Schema.TaggedStruct("split", {
+    ...QuestionPlace,
+    /** What counts as a task, in the owner's words. Empty for the usual meaning. */
+    rule: Schema.String.check(Schema.isMaxLength(DECISION_QUESTION_MAX_CHARS)),
+  }),
+  Schema.TaggedStruct("choice", {
+    ...QuestionPlace,
+    ask: TrimmedNonEmptyString.check(Schema.isMaxLength(DECISION_QUESTION_MAX_CHARS)),
+    answers: Schema.Array(MagicComposerAnswer).check(
+      Schema.isMinLength(2),
+      Schema.isMaxLength(MAGIC_COMPOSER_MAX_ANSWERS),
+    ),
+  }),
+]);
+export type MagicComposerQuestion = typeof MagicComposerQuestion.Type;
+const Questions = Schema.Array(MagicComposerQuestion).check(
+  Schema.isMaxLength(MAGIC_COMPOSER_MAX_QUESTIONS),
+  Schema.makeFilter((questions: ReadonlyArray<{ readonly id: string }>) =>
+    new Set(questions.map(({ id }) => id)).size === questions.length
+      ? true
+      : "questions must have ids of their own",
+  ),
+);
+/** A question that this version cannot read is left out, and neither blocks a message nor a client. */
+const SavedQuestions = ForwardCompatibleArray(MagicComposerQuestion);
+
+const StepName = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+const StepText = Schema.optionalKey(
+  Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)),
+);
+const StepModel = Schema.optionalKey(Schema.NullOr(ModelSelection));
+const QuestionRules = {
+  sure: Schema.optionalKey(Confidence),
+  unsure: Schema.optionalKey(DecisionQuestionFields.unsure),
+};
+/**
+ * What each type of step remembers; `MAGIC_COMPOSER_STEPS` fills in what is absent. A step goes on
+ * through `out`, unless it says otherwise here. What gives information does so through `know`.
+ */
+export const MagicComposerStepParams = {
+  /** From here on, the steps know what is wired into it, and nothing from an earlier one. */
+  context: Schema.Struct({
+    threads: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAGIC_COMPOSER_MAX_THREADS })),
+    ),
+    /** Whether the latest message of each thread is told too. */
+    previews: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** The message waits this many seconds for it, and goes on without it after that. */
+  memory: Schema.Struct({
+    wait: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 10 }))),
+  }),
+  guide: Schema.Struct({ all: StepText, projects: StepText, models: StepText }),
+  projects: Schema.Struct({ list: Schema.optionalKey(SystemProjectIds) }),
+  models: Schema.Struct({
+    list: Schema.optionalKey(ModelRotation),
+    /** `null` for the usual ones. */
+    efforts: Schema.optionalKey(Schema.NullOr(AllowedEfforts)),
+  }),
+  /** Both deciding steps go on through `failed` when they gave no decision. */
+  engine: Schema.Struct({
+    /** What it leaves alone stays as decided before it, or else here and the first of the models. */
+    picks: Schema.optionalKey(Schema.Literals(["both", "where", "model"])),
+    /** Read by this step alone. */
+    tell: StepText,
+  }),
+  agent: Schema.Struct({
+    model: StepModel,
+    tell: StepText,
+    splits: Schema.optionalKey(Schema.Boolean),
+  }),
+  split: Schema.Struct({ rule: StepText, ...QuestionRules }),
+  /** Goes on through `a1` to `a6` after that answer, when something is wired there. */
+  question: Schema.Struct({
+    ask: StepText,
+    answers: Schema.optionalKey(
+      Schema.Array(MagicComposerAnswer).check(Schema.isMaxLength(MAGIC_COMPOSER_MAX_ANSWERS)),
+    ),
+    ...QuestionRules,
+  }),
+  /** Goes on through `yes` or `no`. Asks nobody. */
+  check: Schema.Struct({
+    what: Schema.optionalKey(Schema.Literals(["short", "has", "tasks", "to", "project", "agent"])),
+    /** `short`: at most this many words. */
+    words: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 }))),
+    /** `has`: any of these, each on a line of its own. */
+    text: StepText,
+    /** `to`: every task goes to one of these by now. */
+    kinds: Schema.optionalKey(AllowedDestinations),
+    /** `project`: written in this one, by its name in the rules. */
+    project: Schema.optionalKey(Schema.String),
+  }),
+  /** Does what an answer would do, without asking. */
+  set: Schema.Struct({ effect: Schema.optionalKey(MagicComposerAnswerEffect) }),
+  /** A model writes the message anew by these words. */
+  rewrite: Schema.Struct({ ask: StepText, model: StepModel }),
+  linked: Schema.Struct({
+    onDependency: Schema.optionalKey(Schema.NullOr(MagicComposerOnDependency)),
+  }),
+  /**
+   * Not sure enough: goes on through `unsure` when something is wired there, and what comes next
+   * decides anew. Else it goes on through `out`, and the owner is asked before anything is sent.
+   */
+  gate: Schema.Struct({
+    always: Schema.optionalKey(Schema.Boolean),
+    sure: Schema.optionalKey(Confidence),
+  }),
+};
+export type MagicComposerStepType = keyof typeof MagicComposerStepParams;
+export type MagicComposerStepRules = {
+  readonly [Type in MagicComposerStepType]: Required<
+    (typeof MagicComposerStepParams)[Type]["Type"]
+  >;
+};
+
+/**
+ * The way of a message as its owner drew it. It begins at `from-thread` or `from-draft`, and ends
+ * at `send`, at `straight` (where it was written, unchecked) or at `stay` (in the composer), each a
+ * step of that id and type. A server passes over a type it does not know.
+ */
+export const MagicComposerFlow = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      id: StepName,
+      type: StepName,
+      x: Schema.optionalKey(Schema.Finite),
+      y: Schema.optionalKey(Schema.Finite),
+      params: Schema.Record(Schema.String, Schema.Json),
+    }),
+  ).check(
+    Schema.isMaxLength(MAGIC_COMPOSER_MAX_STEPS),
+    Schema.makeFilter((nodes: ReadonlyArray<{ readonly id: string }>) =>
+      new Set(nodes.map(({ id }) => id)).size === nodes.length
+        ? true
+        : "steps must have ids of their own",
+    ),
+  ),
+  wires: Schema.Array(
+    Schema.Struct({ from: StepName, out: StepName, to: StepName, in: StepName }),
+  ).check(Schema.isMaxLength(MAGIC_COMPOSER_MAX_WIRES)),
+});
+export type MagicComposerFlow = typeof MagicComposerFlow.Type;
+/** The steps that a message went through, in order, by their ids. */
+const TakenPath = Schema.Array(StepName);
+
+/** What a question of the owner did to one message. */
+export const MagicComposerAnsweredQuestion = Schema.Struct({
+  ...AnsweredDecisionQuestion.fields,
+  /** What the answer was meant to do, also when it did not count. */
+  effect: Schema.optionalKey(
+    Schema.Literals(["split", "nothing", "destinations", "project", "model", "tell", "confirm"]),
+  ),
+});
+export type MagicComposerAnsweredQuestion = typeof MagicComposerAnsweredQuestion.Type;
+const AnsweredQuestions = ForwardCompatibleArray(MagicComposerAnsweredQuestion);
+
 export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   enabled: false,
   newThreadEnabled: false,
@@ -147,6 +350,10 @@ const MagicComposerSettingsFields = Schema.Struct({
   ),
   /** Ordered stages. Repeats are allowed. Absence means no saved pipeline. */
   pipeline: Schema.optionalKey(MagicComposerPipeline),
+  /** Says more than the rules around it can, and then stands in place of them. */
+  flow: Schema.optionalKey(MagicComposerFlow),
+  /** In the order they are asked. Absence means the built-in split, and empty means no questions. */
+  questions: Schema.optionalKey(SavedQuestions),
   /** `null` clears a saved agent model. Absence means unset. */
   agentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConfirmation: Schema.optionalKey(Schema.Boolean),
@@ -174,6 +381,8 @@ const MagicComposerSettingsInput = Schema.Struct({
   modelRotation: Schema.optional(Schema.toEncoded(ModelRotation)),
   allowedEfforts: Schema.optional(Schema.Array(Schema.String)),
   pipeline: Schema.optionalKey(MagicComposerPipeline),
+  flow: Schema.optionalKey(MagicComposerFlow),
+  questions: Schema.optionalKey(Schema.toEncoded(SavedQuestions)),
   agentModelSelection: Schema.optionalKey(Schema.NullOr(Schema.toEncoded(ModelSelection))),
   requireConfirmation: Schema.optionalKey(Schema.Boolean),
   undoMs: Schema.optionalKey(UndoMs),
@@ -212,6 +421,8 @@ export const MagicComposerSettingsPatch = Schema.Struct({
   modelRotation: Schema.optionalKey(ModelRotation),
   allowedEfforts: Schema.optionalKey(AllowedEfforts),
   pipeline: Schema.optionalKey(Schema.NullOr(MagicComposerPipeline)),
+  flow: Schema.optionalKey(Schema.NullOr(MagicComposerFlow)),
+  questions: Schema.optionalKey(Schema.NullOr(Questions)),
   agentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConfirmation: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   undoMs: Schema.optionalKey(Schema.NullOr(UndoMs)),
@@ -304,6 +515,8 @@ export const MagicComposerAssessInput = Schema.Struct({
   dryRun: Schema.optionalKey(Schema.Boolean),
   /** Unsaved changes to try on top of the saved settings. Refused without `dryRun`. */
   settings: Schema.optionalKey(MagicComposerSettingsPatch),
+  /** This client follows `text` of the result. For any other one no step writes a message anew. */
+  rewrites: Schema.optionalKey(Schema.Boolean),
   /** Present only for versioned final routing; never treat its source as authority. */
   intent: Schema.optionalKey(
     Schema.Struct({
@@ -319,6 +532,8 @@ export const MagicComposerAssessInput = Schema.Struct({
       projectId: Schema.optionalKey(ProjectId),
       envMode: Schema.optionalKey(MagicComposerEnvMode),
       modelSelection: Schema.optionalKey(ModelSelection),
+      /** What the composer shows when nobody picked a model by hand. */
+      composerModel: Schema.optionalKey(ModelSelection),
       effort: Schema.optionalKey(TrimmedNonEmptyString),
       explicitEnvironment: Schema.optionalKey(Schema.Boolean),
       hasAttachments: Schema.optionalKey(Schema.Boolean),
@@ -428,6 +643,8 @@ export const MagicComposerStageTrace = Schema.Struct({
   ...MagicComposerDecisionTrace.fields,
   /** Position in the pipeline that ran. One engine stage can leave two traces. */
   stageIndex: Schema.optionalKey(NonNegativeInt),
+  /** The step that made it. */
+  step: Schema.optionalKey(StepName),
 });
 export type MagicComposerStageTrace = typeof MagicComposerStageTrace.Type;
 
@@ -441,6 +658,8 @@ export const MagicComposerAssessResult = Schema.Struct({
   outcome: Schema.Literals(["send", "propose"]),
   /** Explicit non-action alongside `outcome`. `hold` and `review` do not send. */
   disposition: Schema.optionalKey(MagicComposerDisposition),
+  /** The message as a step wrote it anew. Then the tasks are parts of this text. */
+  text: Schema.optionalKey(Schema.String),
   segments: Schema.Array(MagicComposerSegment),
   fill: Schema.optionalKey(MagicComposerDraftFill),
   /** The routing plan, one entry per task. Absent from servers before routing. */
@@ -466,19 +685,23 @@ export const MagicComposerAssessResult = Schema.Struct({
   routeSummary: Schema.optionalKey(Schema.Array(MagicComposerRouteSummary)),
   /** Redacted stage metadata; never prompt text or secrets. */
   decisions: Schema.optionalKey(Schema.Array(MagicComposerNamedTrace)),
+  /** The questions that were asked, in order. For the owner's own screens only. */
+  questions: Schema.optionalKey(AnsweredQuestions),
+  path: Schema.optionalKey(TakenPath),
   environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type MagicComposerAssessResult = typeof MagicComposerAssessResult.Type;
 
 export const MagicComposerRunStage = Schema.Struct({
   kind: MagicComposerParticipant,
+  step: Schema.optionalKey(StepName),
   /** `failed` gave no decision; the stages after it are `notReached`. */
   state: Schema.Literals(["waiting", "running", "done", "failed", "notReached"]),
   /** Spent in this stage's own model calls. Absent until the stage ends. */
   latencyMs: Schema.optionalKey(NonNegativeInt),
   /**
-   * Shortened to stay small on the wire: gaps that did not split the message are left out, and a
-   * long option list keeps the first options and the selected one. The counts stay complete.
+   * Shortened to stay small on the wire: a long option list keeps the first options and the
+   * selected one. The counts stay complete.
    */
   decisions: Schema.Array(MagicComposerNamedTrace),
 });
@@ -503,6 +726,10 @@ export const MagicComposerRun = Schema.Struct({
   ),
   /** In pipeline order. */
   stages: Schema.Array(MagicComposerRunStage),
+  /** The questions answered so far, in order. */
+  questions: Schema.optionalKey(AnsweredQuestions),
+  /** Up to the step it is in now. */
+  path: Schema.optionalKey(TakenPath),
   /** Present once the run is over. Without an `outcome` it was cut off before it had an answer. */
   result: Schema.optionalKey(
     Schema.Struct({
@@ -778,6 +1005,8 @@ export const MagicComposerHistoryEntry = Schema.Struct({
   taskCount: NonNegativeInt,
   tasks: Schema.Array(MagicComposerHistoryTask),
   decisions: Schema.optionalKey(Schema.Array(MagicComposerStageTrace)),
+  questions: Schema.optionalKey(AnsweredQuestions),
+  path: Schema.optionalKey(TakenPath),
 });
 export type MagicComposerHistoryEntry = typeof MagicComposerHistoryEntry.Type;
 

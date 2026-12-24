@@ -2,6 +2,8 @@ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkill
 import { readLiveTimelineRows } from "./liveTimelineText";
 import type { LiveThreadReader } from "@t3tools/client-runtime/voice-input";
 import { readAloudController } from "../../speech/readAloud";
+import { microphoneInUse } from "../../speech/requestMicrophone";
+import { createFinishedReplies } from "@t3tools/client-runtime/read-aloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
@@ -841,6 +843,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }),
     [rows, routeThreadKey, listRef],
   );
+  const [finishedReply] = useState(createFinishedReplies);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Starts the speech player when a run that was on screen finishes.
+  useEffect(() => {
+    const reply = finishedReply(latestRun, () =>
+      rows.flatMap((row) => (row.kind === "message" ? [row.message] : [])),
+    );
+    if (!reply || readAloudSettings.auto !== "open" || readAloudSettings.provider === "off") return;
+    const { status } = readAloudController.getSnapshot();
+    if ((status !== "idle" && status !== "error") || microphoneInUse()) return;
+    const id = `${routeThreadKey}:${reply.id}`;
+    void readAloudController
+      .start(id, reply.text, readAloudSettings, undefined, false, undefined, {
+        windowsDrivePaths,
+        appOrigins: threadLinkOrigins(activeThreadEnvironmentId),
+      })
+      .then(() => toastReadAloudError(id, gt`Could not read aloud`));
+  }, [
+    finishedReply,
+    latestRun,
+    rows,
+    readAloudSettings,
+    routeThreadKey,
+    windowsDrivePaths,
+    activeThreadEnvironmentId,
+    gt,
+  ]);
   // Read aloud reads only finished replies, as the reply's own button does.
   const readableText = (messageId: string) => {
     const row = rows.find(

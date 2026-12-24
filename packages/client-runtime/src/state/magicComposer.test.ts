@@ -388,6 +388,14 @@ describe("magicComposer client helpers", () => {
       preparedGroups: [],
     };
     assert.strictEqual(magicComposerRemainingDraft(delivery), "Shared. Second. Third.");
+    const writtenAnew = { outcome: "propose" as const, segments: [], latencyMs: 1, text };
+    assert.strictEqual(
+      magicComposerRemainingDraft({
+        ...delivery,
+        review: { ...review, text: "own words", assessment: writtenAnew },
+      }),
+      "Shared. Second. Third.",
+    );
     assert.strictEqual(
       magicComposerRemainingDraft({
         ...delivery,
@@ -1063,6 +1071,14 @@ describe("magicComposer client helpers", () => {
     assert.strictEqual(requests[1]?.intent?.effort, "high");
     await controller.submit({ ...base, revision: 3, source: "agent" });
     assert.isUndefined(requests[2]?.intent?.wandOverride);
+
+    assert.deepStrictEqual(requests[0]?.intent?.composerModel, modelSelection);
+    // A draft that has no model yet holds a blank one, and the server refuses the whole check for it.
+    const undecided = { ...base, modelSelection: { ...modelSelection, model: "" } };
+    await controller.submit({ ...undecided, revision: 4 });
+    assert.isUndefined(requests[3]?.intent?.composerModel);
+    await controller.submit({ ...undecided, revision: 5, composerModel: modelSelection });
+    assert.deepStrictEqual(requests[4]?.intent?.composerModel, modelSelection);
   });
 
   it("returns the authenticated assessment with sends and review", async () => {

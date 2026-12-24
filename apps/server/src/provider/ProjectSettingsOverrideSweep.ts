@@ -34,9 +34,11 @@ export const sweep = Effect.gen(function* () {
   );
   if (overrides.length === 0) return;
 
-  yield* serverSettings.updateSettings({
-    projectSettingsOverrides: Object.fromEntries(overrides),
-  });
+  yield* serverSettings.updateSettings(
+    { projectSettingsOverrides: Object.fromEntries(overrides) },
+    undefined,
+    { deletesProjects: true },
+  );
 }).pipe(
   Effect.asVoid,
   Effect.catchCause((cause) =>

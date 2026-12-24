@@ -1,4 +1,14 @@
-import { isFixed, type Board, type Graph, type Port, type Wire } from "./board.ts";
+import {
+  ANY,
+  drawn,
+  isFixed,
+  portName,
+  type Board,
+  type Graph,
+  type Near,
+  type Port,
+  type Wire,
+} from "./board.ts";
 import { $, button, fill, h, icon, iconButton } from "./dom.ts";
 
 interface Held {
@@ -26,19 +36,19 @@ export interface Face {
   idle?(id: string): boolean;
   /** Said above the canvas until it is closed, such as which run is shown. */
   readonly banner?: { readonly text: string; close(): void } | undefined;
+  /** Said in the middle of a canvas that has no cards yet. */
+  readonly none?: string | undefined;
 }
 interface CardParts {
   readonly el: HTMLElement;
   readonly foot: HTMLElement;
   readonly face: CardFace;
 }
-interface End {
-  readonly id: string;
-  readonly port: string;
-}
 export interface CanvasActions {
   /** Opens the list of nodes that can go in this place. */
-  pick(near: { from?: End; to?: End; wire?: Wire; at?: { x: number; y: number } }): void;
+  pick(near: Near & { readonly at?: { x: number; y: number } }): void;
+  /** Whether that list has anything in it. */
+  offers(near: Near): boolean;
   inspect(id: string): void;
 }
 interface Place {
@@ -47,7 +57,10 @@ interface Place {
   readonly zoom: number;
 }
 /** Where the space under the hint begins. */
-const BELOW_HINT = 74;
+const BELOW_HINT = 74,
+  /** How near a port a wire has to end to mean it: one that takes it, or one that something else could lead to. */
+  REACH = 46,
+  ON = 22;
 
 export class CanvasView {
   private board: Board;
@@ -99,12 +112,13 @@ export class CanvasView {
           live = h("div", { class: "live" }),
           foot = h("footer"),
           face = this.face.card(n.id, live),
-          ports = (side: "in" | "out", list: readonly Port[]) =>
+          ports = (side: "in" | "out", list = this.portsOf(n.id, side)) =>
             h(
               "div",
-              { class: `ports ${side}` },
-              list.map((p) =>
-                h(
+              { class: `ports ${side}`, style: `--n:${list.length}` },
+              list.map((p) => {
+                const name = portName(p, n.params);
+                return h(
                   "div",
                   {
                     class: `port${full.has(`${n.id}:${side}:${p.id}`) ? " full" : ""}`,
@@ -113,12 +127,12 @@ export class CanvasView {
                     "data-port": p.id,
                     "data-side": side,
                     role: "button",
-                    "aria-label": `${side === "in" ? "כניסה" : "יציאה"}: ${p.label}`,
+                    "aria-label": `${side === "in" ? "כניסה" : "יציאה"}: ${name}`,
                   },
                   h("b"),
-                  list.length > 1 ? h("small", {}, p.label) : undefined,
-                ),
-              ),
+                  list.length > 1 ? h("small", { dir: "auto" }, name) : undefined,
+                );
+              }),
             ),
           el = h(
             "div",
@@ -132,11 +146,11 @@ export class CanvasView {
                   this.act.inspect(n.id);
               },
             },
-            ports("in", def.inputs),
+            ports("in"),
             h("header", {}, icon(def.icon), h("h2", {}, this.face.title(n.id)), face.button),
             live,
             foot,
-            ports("out", def.outputs),
+            ports("out"),
           );
         this.parts.set(n.id, { el, foot, face });
         return el;
@@ -167,11 +181,13 @@ export class CanvasView {
     }
   }
 
+  private portsOf = (id: string, side: "in" | "out") =>
+    this.board.ports(id, side === "in" ? "inputs" : "outputs");
   private portAt(id: string, side: "in" | "out", port: string) {
     const n = this.board.node(id),
       el = this.parts.get(id)?.el;
     if (!n || !el) return undefined;
-    const list = this.board.def(id)[side === "in" ? "inputs" : "outputs"],
+    const list = this.portsOf(id, side),
       i = list.findIndex((p) => p.id === port),
       // Matches `justify-content: space-around` of the port row, without asking for a layout.
       x = n.x + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
@@ -217,22 +233,23 @@ export class CanvasView {
         parts.push(p);
         return p;
       };
-    this.board.graph.wires.forEach((w, i) => {
+    const { face } = this,
+      { kit, graph } = this.board,
+      // A run went the way that the settings know, so that is what it shows.
+      seen = face.path ? graph.wires : drawn(kit, graph);
+    graph.wires.forEach((w, i) => {
       const a = this.portAt(w.from, "out", w.out),
         b = this.portAt(w.to, "in", w.in);
-      if (!a || !b) return;
-      const { kind } = this.board.def(w.from).outputs.find((p) => p.id === w.out)!,
+      if (!a || !b || !seen.includes(w)) return;
+      const out = this.board.def(w.from).outputs.find((p) => p.id === w.out)!,
+        into = this.board.def(w.to).inputs.find((p) => p.id === w.in)!,
+        kind = out.kind === ANY ? into.kind : out.kind,
         on = this.board.wire === w,
         d = this.route(w, a, b),
-        { face } = this,
         faded = face.path
           ? !(face.path.has(w.from) && face.path.has(w.to) && (face.took?.(w) ?? true))
           : (face.idle?.(w.from) ?? false) || (face.idle?.(w.to) ?? false);
-      add(
-        d,
-        `line${on ? " on" : ""}${faded ? " faded" : ""}`,
-        `var(${this.board.kit.kinds[kind]!.color})`,
-      );
+      add(d, `line${on ? " on" : ""}${faded ? " faded" : ""}`, `var(${kit.kinds[kind]!.color})`);
       add(d, "grab").dataset.wire = String(i);
     });
     if (this.held && this.loose) {
@@ -249,30 +266,32 @@ export class CanvasView {
       { held } = this,
       { wire } = this.board;
     for (const p of this.cards.querySelectorAll<HTMLElement>(".port")) {
-      const ok = held && this.fits(held, p);
-      p.classList.toggle("yes", ok === true);
-      p.classList.toggle(
-        "held",
-        held?.id === p.dataset.node &&
+      const ok = held && this.fits(held, p),
+        itself =
+          held?.id === p.dataset.node &&
           held?.side === p.dataset.side &&
-          held?.port.id === p.dataset.port,
-      );
-      p.classList.toggle("no", held !== undefined && !ok && !p.classList.contains("held"));
+          held?.port.id === p.dataset.port;
+      p.classList.toggle("yes", ok === true);
+      p.classList.toggle("held", itself);
+      p.classList.toggle("no", held !== undefined && !ok && !itself && !this.bridge(held, p));
     }
-    const { banner } = this.face;
+    const { banner, none = "" } = this.face;
+    $("none").textContent = none;
     el.hidden = !held && !wire && !banner;
     if (held) {
-      const { name } = this.board.kit.kinds[held.port.kind]!;
       fill(
         el,
-        h("span", {}, held.side === "out" ? `לאן להעביר ${name}?` : `מאיפה להביא ${name}?`),
-        button("צומת חדש", "plus", () => this.pickFromHeld(), { class: "b" }),
+        h("span", {}, held.side === "out" ? "לאן זה ממשיך מכאן?" : "מאיפה זה מגיע לכאן?"),
+        this.act.offers(this.placeAt(held))
+          ? button("צומת חדש", "plus", () => this.pickFromHeld(), { class: "b" })
+          : undefined,
         iconButton("ביטול", "close", () => this.drop()),
       );
     } else if (wire && isFixed(this.board.kit, this.board.graph, wire))
       fill(
         el,
         h("span", {}, "החיבור הזה קבוע"),
+        this.between(wire),
         iconButton("סגירה", "close", () => {
           this.board.wire = undefined;
           this.select();
@@ -282,7 +301,7 @@ export class CanvasView {
       fill(
         el,
         button("ניתוק", "cut", () => this.board.disconnect(wire), { class: "b" }),
-        button("צומת באמצע", "plus", () => this.act.pick({ wire }), { class: "b" }),
+        this.between(wire),
         iconButton("סגירה", "close", () => {
           this.board.wire = undefined;
           this.select();
@@ -295,15 +314,27 @@ export class CanvasView {
         iconButton("סגירה", "close", () => banner.close()),
       );
   }
+  private between(wire: Wire) {
+    return this.act.offers({ wire })
+      ? button("צומת באמצע", "plus", () => this.act.pick({ wire }), { class: "b" })
+      : undefined;
+  }
+  private placeAt({ id, side, port }: Held): Near {
+    const end = { id, port: port.id };
+    return side === "out" ? { from: end } : { to: end };
+  }
   private pickFromHeld(at?: { x: number; y: number }) {
     const { held } = this;
     if (!held) return;
     this.drop();
-    const end = { id: held.id, port: held.port.id };
-    this.act.pick({
-      ...(held.side === "out" ? { from: end } : { to: end }),
-      ...(at ? { at } : {}),
-    });
+    this.act.pick({ ...this.placeAt(held), ...(at ? { at } : {}) });
+  }
+  /** What is held and a port that does not take it, when a card can stand between the two. */
+  private bridge(held: Held, el: HTMLElement): Near | undefined {
+    if (el.dataset.side === held.side || el.dataset.node === held.id) return undefined;
+    const { from, out, to, in: into } = this.wireTo(held, el),
+      near = { from: { id: from, port: out }, to: { id: to, port: into } };
+    return this.board.follows(from, to) || !this.act.offers(near) ? undefined : near;
   }
   private fits(held: Held, el: HTMLElement) {
     return el.dataset.side !== held.side && !this.board.problem(this.wireTo(held, el));
@@ -449,13 +480,14 @@ export class CanvasView {
       before = "",
       target: Element | undefined,
       wasHeld = false,
+      bridge: Near | undefined,
       span = 0;
-    const portUnder = (x: number, y: number) => {
+    const portUnder = (x: number, y: number, fits = this.fits.bind(this), reach = REACH) => {
       // A thumb covers the port, so the nearest fitting one within reach counts.
       let best: HTMLElement | undefined,
-        near = 46;
+        near = reach;
       for (const p of this.cards.querySelectorAll<HTMLElement>(".port")) {
-        if (!this.held || !this.fits(this.held, p)) continue;
+        if (!this.held || !fits(this.held, p)) continue;
         const r = p.firstElementChild!.getBoundingClientRect(),
           d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
         if (d < near) {
@@ -490,7 +522,8 @@ export class CanvasView {
       if (port) {
         mode = "wire";
         wasHeld = this.held !== undefined && this.fits(this.held, port);
-        if (!wasHeld) this.hold(port);
+        bridge = this.held && !wasHeld ? this.bridge(this.held, port) : undefined;
+        if (!wasHeld && !bridge) this.hold(port);
       } else if (card) {
         mode = "node";
         id = card.dataset.id!;
@@ -534,7 +567,8 @@ export class CanvasView {
         el.style.left = `${n.x}px`;
         el.style.top = `${n.y}px`;
         this.drawWires();
-      } else if (mode === "wire" && this.held && !wasHeld) {
+      } else if (mode === "wire" && this.held && !wasHeld && !bridge) {
+        const first = !this.loose;
         this.loose = this.toWorld(e.clientX, e.clientY);
         const near = portUnder(e.clientX, e.clientY);
         if (near) {
@@ -542,7 +576,7 @@ export class CanvasView {
           this.loose = this.toWorld(r.left + r.width / 2, r.top + r.height / 2);
         }
         this.drawWires();
-        this.drawHint();
+        if (first) this.drawHint();
       }
     });
     // What a tap does waits for the click that follows it. Opening a sheet sooner would put its
@@ -590,11 +624,26 @@ export class CanvasView {
         }
       } else if (was === "wire") {
         const port = target!.closest<HTMLElement>(".port")!;
+        const lead = (near: Near) =>
+          tap(() => {
+            this.drop();
+            this.act.pick(near);
+          });
         if (wasHeld && !moved) {
           this.connect(port);
-        } else if (moved && this.held) {
-          const to = portUnder(e.clientX, e.clientY);
+        } else if (bridge && !moved) lead(bridge);
+        else if (moved && this.held) {
+          const to = portUnder(e.clientX, e.clientY),
+            other = to
+              ? undefined
+              : portUnder(
+                  e.clientX,
+                  e.clientY,
+                  (held, p) => this.bridge(held, p) !== undefined,
+                  ON,
+                );
           if (to) this.connect(to);
+          else if (other) lead(this.bridge(this.held, other)!);
           else {
             const at = this.toWorld(e.clientX, e.clientY);
             tap(() => this.pickFromHeld(at));

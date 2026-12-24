@@ -1,6 +1,8 @@
 import {
   LIFECYCLE_HOOK_MAX_RULES,
-  LifecycleHookRule,
+  LifecycleHookFlow,
+  lifecycleHookFlows,
+  lifecycleHookFlowsPatch,
   type LifecycleHookRun,
   LifecycleHookSettingsPatch,
   OrchestratorMcpFailure,
@@ -48,11 +50,11 @@ const isRead = (action: string): action is (typeof HOOK_READ_ACTIONS)[number] =>
 const edits = Semaphore.makeUnsafe(1);
 
 const decodeRulesPatch = Schema.decodeUnknownEffect(LifecycleHookSettingsPatch);
-const decodeRule = Schema.decodeUnknownEffect(LifecycleHookRule);
+const decodeRule = Schema.decodeUnknownEffect(LifecycleHookFlow);
 
 // The input is thread-scope by construction. Decoding applies the contract's defaults and limits.
 const ruleOf = ({ threadId, ...fields }: HookRuleInput) =>
-  decodeRule({ ...fields, scope: { type: "thread", threadId }, on: "run_settled" }).pipe(
+  decodeRule({ on: "run_settled", ...fields, scope: { type: "thread", threadId } }).pipe(
     Effect.mapError((error) => invalid(`The rule is not valid: ${error.message}`)),
   );
 
@@ -126,8 +128,8 @@ const readHooks = Effect.fn("HooksToolkit.read")(function* (input: {
 }) {
   const { caller, hookCaller } = yield* callerOf();
   yield* refuse(hookCaller, { kind: "read" });
+  const hooks = yield* LifecycleHooks.LifecycleHooks;
   if (input.action === "runs") {
-    const hooks = yield* LifecycleHooks.LifecycleHooks;
     const { runs } = yield* hooks
       .listRuns({
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
@@ -137,9 +139,9 @@ const readHooks = Effect.fn("HooksToolkit.read")(function* (input: {
     return { runs: runs.map(compactRun) };
   }
   const settings = yield* ServerSettings.ServerSettingsService;
-  const { rules, maxActiveRunsPerThread } = (yield* settings.getSettings.pipe(
-    Effect.mapError(unavailable),
-  )).lifecycleHooks;
+  const { lifecycleHooks } = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+  const { maxActiveRunsPerThread } = lifecycleHooks;
+  const rules = lifecycleHookFlows(lifecycleHooks);
   if (input.threadId !== undefined) {
     const thread = yield* liveThread(caller, input.threadId);
     if (thread === null) {
@@ -148,35 +150,38 @@ const readHooks = Effect.fn("HooksToolkit.read")(function* (input: {
         message: "The thread was not found.",
       });
     }
-    return {
-      rules: rules.filter((rule) => LifecycleHooks.ruleMatchesThread(rule, thread)),
-      maxActiveRunsPerThread,
-    };
+    const covering = yield* hooks
+      .rulesCovering(rules, { projectId: thread.projectId, threadId: thread.id })
+      .pipe(Effect.mapError(hooksFailure));
+    return { rules: covering, maxActiveRunsPerThread };
   }
   if (input.projectId === undefined) return { rules, maxActiveRunsPerThread };
+  const covering = yield* hooks
+    .rulesCovering(rules, { projectId: input.projectId })
+    .pipe(Effect.mapError(hooksFailure));
   const inProject = yield* Effect.filter(rules, (rule) =>
     rule.scope.type === "thread"
       ? liveThread(caller, rule.scope.threadId).pipe(
           Effect.map((thread) => thread?.projectId === input.projectId),
         )
-      : Effect.succeed(rule.scope.type === "global" || rule.scope.projectId === input.projectId),
+      : Effect.succeed(covering.includes(rule)),
   );
   return { rules: inProject, maxActiveRunsPerThread };
 });
 
 /** A rule must carry the block its action runs, and a script must be declared in the thread's project. */
 const assertRuleRunnable = Effect.fn("HooksToolkit.assertRuleRunnable")(function* (
-  rule: LifecycleHookRule,
+  rule: LifecycleHookFlow,
   thread: OrchestrationV2ThreadShell,
 ) {
-  if (
-    (rule.action === "script" && rule.script === undefined) ||
-    (rule.action === "agents" && rule.agents === undefined) ||
-    (rule.action === "workflow" && rule.workflow === undefined)
-  ) {
-    return yield* invalid(`Action "${rule.action}" needs its \`${rule.action}\` settings.`);
+  const steps = [rule, ...(rule.next ?? [])];
+  for (const { action, script, agents, workflow } of steps) {
+    if (action !== "off" && { script, agents, workflow }[action] === undefined) {
+      return yield* invalid(`Action "${action}" needs its \`${action}\` settings.`);
+    }
   }
-  if (rule.script === undefined) return;
+  const scriptIds = steps.flatMap(({ script }) => (script === undefined ? [] : [script.scriptId]));
+  if (scriptIds.length === 0) return;
   const settings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const project = yield* projects.get(thread.projectId).pipe(Effect.mapError(unavailable));
@@ -186,17 +191,18 @@ const assertRuleRunnable = Effect.fn("HooksToolkit.assertRuleRunnable")(function
         id: project.value.projectId,
         scripts: project.value.scripts,
       });
-  if (!declared.some((script) => script.id === rule.script?.scriptId)) {
+  const undeclared = scriptIds.find((id) => !declared.some((script) => script.id === id));
+  if (undeclared !== undefined) {
     return yield* invalid(
-      `Script "${rule.script.scriptId}" is not declared in this thread's project. Hooks run only declared project scripts.`,
+      `Script "${undeclared}" is not declared in this thread's project. Hooks run only declared project scripts.`,
     );
   }
 });
 
 const saveRules = Effect.fn("HooksToolkit.saveRules")(function* (
-  rules: ReadonlyArray<LifecycleHookRule>,
+  rules: ReadonlyArray<LifecycleHookFlow>,
 ) {
-  const patch = yield* decodeRulesPatch({ rules }).pipe(
+  const patch = yield* decodeRulesPatch(lifecycleHookFlowsPatch(rules)).pipe(
     Effect.mapError(() =>
       invalid(`Hook rules are limited to ${LIFECYCLE_HOOK_MAX_RULES} and need unique ids.`),
     ),
@@ -207,10 +213,12 @@ const saveRules = Effect.fn("HooksToolkit.saveRules")(function* (
 
 const currentRules = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
-  return (yield* settings.getSettings.pipe(Effect.mapError(unavailable))).lifecycleHooks.rules;
+  return lifecycleHookFlows(
+    (yield* settings.getSettings.pipe(Effect.mapError(unavailable))).lifecycleHooks,
+  );
 });
 
-const findRule = (rules: ReadonlyArray<LifecycleHookRule>, ruleId: string) =>
+const findRule = (rules: ReadonlyArray<LifecycleHookFlow>, ruleId: string) =>
   Effect.fromNullishOr(rules.find((rule) => rule.id === ruleId)).pipe(
     Effect.mapError(() => invalid(`No hook rule has the id "${ruleId}".`)),
   );

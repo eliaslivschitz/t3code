@@ -1,278 +1,207 @@
 import {
-  DECISION_ENGINE_LIMITS,
+  type DecisionChoiceQuestion,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
-  type MagicComposerNamedChoice,
+  JEV_DECISION_LIMITS,
   type MagicComposerSegment,
 } from "@t3tools/contracts";
 
 const TITLE_CHARS = 96;
-const RELATIONS = ["independent", "sequence", "result", "condition", "uncertain"] as const;
-const CHOICES = ["same", ...RELATIONS] as const;
-const DEPENDENT = new Set<string>(["sequence", "result", "condition"]);
+/** More than this many tasks are only counted, not placed. */
+const MAX_TASKS = 9;
+const MAX_WORDS = 2_000;
+/** Jev takes the fewest options, and one of them says that the place is not among them. */
+const WORDS_PER_QUESTION = JEV_DECISION_LIMITS.choiceOptions - 1;
+const ELSEWHERE = "none";
+/** A cut this many words off still leaves every task whole. */
+const NEAR = 2;
 
-export interface BoundaryCandidate {
-  readonly id: string;
-  readonly start: number;
-  readonly left: string;
-  readonly right: string;
-}
+const RELATIONS = {
+  independent: 'No. Words such as "after that" that only go on to the next task do not count.',
+  sequence: "Yes, the message says to start it only when the task before it is done.",
+  result: "Yes, it uses what the task before it produces.",
+  condition: "Yes, it is done only if the task before it succeeds.",
+} as const;
+type Relation = keyof typeof RELATIONS;
 
-export interface BoundaryPlan {
-  readonly request: DecisionEngineDecideInput;
-  readonly candidates: ReadonlyArray<BoundaryCandidate>;
-  readonly text: string;
-  readonly overflow: boolean;
-  readonly oversize: boolean;
-  readonly sharedEligible: boolean;
-  readonly sharedEnd: number | undefined;
-}
+const COUNTS: Readonly<Record<string, string>> = Object.fromEntries(
+  ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten or more"].map(
+    (label, index) => [String(index + 1), label],
+  ),
+);
 
-export interface BoundaryOutcome {
+export interface Split {
   readonly tasks: ReadonlyArray<MagicComposerSegment>;
-  readonly needsConfirmation: boolean;
-  readonly confidence: number;
-  readonly choices: ReadonlyArray<MagicComposerNamedChoice>;
+  /** The number of the word where each task starts, from 1. */
+  readonly words: ReadonlyArray<number>;
+  readonly certainty: number;
 }
 
-function titleOf(text: string): string {
-  const compact = text.replace(/\s+/gu, " ").trim();
-  return compact.length <= TITLE_CHARS ? compact : `${compact.slice(0, TITLE_CHARS - 1)}…`;
-}
+const wordsOf = (text: string) => Array.from(text.matchAll(/\S+/gu));
+const withRule = (instructions: string, rule: string) =>
+  rule.trim() === ""
+    ? instructions
+    : `${instructions} A rule of the person who wrote the message comes first: ${rule.trim()}`;
 
-interface SourceLine {
-  readonly start: number;
-  readonly end: number;
-  readonly next: number;
-}
+/**
+ * Asked before the places, because the questions about places have to name the number of tasks.
+ * Asked together, their answers contradict each other. Steps that build on each other stay one
+ * task: delivery starts all tasks at once, so a later one would miss the result of an earlier one.
+ */
+export const taskCountQuestion = (rule: string): DecisionChoiceQuestion => ({
+  type: "choice",
+  instructions: withRule(
+    "How many separate tasks does this message ask for? Separate tasks could be done by different people at the same time, because none of them needs the result of another. Investigating, fixing, testing and reporting on the same thing is one task, and so are steps that build on each other and a list of what one thing should have. Different goals are different tasks, even without punctuation.",
+    rule,
+  ),
+  criteria: COUNTS,
+});
 
-function sourceLines(text: string): ReadonlyArray<SourceLine> {
-  const lines: SourceLine[] = [];
-  let start = 0;
-  while (start < text.length) {
-    let end = start;
-    while (end < text.length && text[end] !== "\n" && text[end] !== "\r") end += 1;
-    let next = end;
-    if (text[next] === "\r" && text[next + 1] === "\n") next += 2;
-    else if (text[next] === "\r" || text[next] === "\n") next += 1;
-    lines.push({ start, end, next });
-    start = next;
-  }
-  if (lines.length === 0 || /(?:\r\n|\r|\n)$/u.test(text)) {
-    lines.push({ start: text.length, end: text.length, next: text.length });
-  }
-  return lines;
-}
+export const oneTask = (text: string): Split => ({
+  tasks: [taskAt(text, 0, 0, text.length)],
+  words: [1],
+  certainty: 1,
+});
 
-function sharedPrefixEnd(text: string): number | undefined {
-  const lines = sourceLines(text);
-  if (lines.length === 0 || text.slice(lines[0]!.start, lines[0]!.end).trim() === "") {
-    return undefined;
-  }
-  for (let index = 1; index < lines.length; index += 1) {
-    if (text.slice(lines[index]!.start, lines[index]!.end).trim() !== "") continue;
-    let next = index + 1;
-    while (next < lines.length && text.slice(lines[next]!.start, lines[next]!.end).trim() === "") {
-      next += 1;
-    }
-    return next < lines.length ? lines[next]!.start : undefined;
-  }
-  return undefined;
-}
-
-/** A closed-choice boundary request. Offsets come from the original UTF-16 text. */
-export function buildBoundaryPlan(text: string): BoundaryPlan {
-  const words = Array.from(text.matchAll(/\S+/gu));
-  const gapCount = Math.max(0, words.length - 1);
-  const sharedEnd = sharedPrefixEnd(text);
-  const reserveShared = sharedEnd !== undefined && gapCount > 0;
-  const budget = Math.max(0, DECISION_ENGINE_LIMITS.questions - (reserveShared ? 1 : 0));
-  const candidateCount = Math.min(gapCount, budget);
-  const candidates = Array.from({ length: candidateCount }, (_, index) => {
-    const wordIndex =
-      candidateCount <= 1 ? 1 : 1 + Math.round((index * (gapCount - 1)) / (candidateCount - 1));
-    const word = words[wordIndex];
-    const previous = words[wordIndex - 1];
-    return {
-      id: `b${index}`,
-      start: word?.index ?? 0,
-      left: previous?.[0] ?? "",
-      right: word?.[0] ?? "",
-    };
-  });
-  const sharedEligible = candidates.length > 0 && sharedEnd !== undefined;
-  const questions = Object.fromEntries([
-    ...candidates.map((_, index) => [
-      `gap_${index}`,
-      {
-        type: "choice" as const,
-        instructions: `Boundary ${index + 1} at UTF-16 offset ${candidates[index]?.start ?? 0}. Choose how the text before this offset relates to the text after it.`,
-        criteria: {
-          same: "One task. Do not split here.",
-          independent: "A separate task starts here and does not depend on the previous task.",
-          sequence: "A separate task starts here and must wait for the previous task.",
-          result: "A separate task starts here and needs the previous task's result.",
-          condition: "A separate task starts here only if the previous task succeeds.",
-          uncertain: "The boundary is unclear.",
-        },
-      },
-    ]),
-    ...(sharedEligible
-      ? [
-          [
-            "shared",
-            {
-              type: "choice" as const,
-              instructions:
-                "Does a structurally separate opening apply to every following task, instead of being a task itself?",
-              criteria: {
-                none: "No shared opening.",
-                prefix: "The opening applies to every following task.",
-              },
-            },
-          ],
-        ]
-      : []),
-  ]);
-  return {
-    request: {
-      state: `Original message (${text.length} UTF-16 code units):\n\n${text}`,
-      questions,
+/** Where each of `count` tasks starts. Nothing when there are too many tasks or words to place. */
+export function buildStartsRequest(
+  text: string,
+  count: number,
+  rule: string,
+): DecisionEngineDecideInput | undefined {
+  const words = wordsOf(text);
+  if (count > MAX_TASKS || count > words.length || words.length > MAX_WORDS) return undefined;
+  const about = `The message asks for ${count} separate tasks, one after the other.`;
+  const numbers = (from: number, to: number) =>
+    Object.fromEntries(Array.from({ length: to - from + 1 }, (_, index) => [from + index, ""]));
+  const questions: Record<string, DecisionChoiceQuestion> = {
+    start_1: {
+      type: "choice",
+      instructions: `${about} Task 1 starts at the first word, unless the message opens with words that apply to every task, such as where to work or what to leave alone. At which word does task 1 start?`,
+      criteria: numbers(1, Math.min(words.length, WORDS_PER_QUESTION)),
     },
-    candidates,
-    text,
-    overflow: gapCount > candidateCount,
-    oversize: text.length > 100_000,
-    sharedEligible,
-    sharedEnd,
   };
-}
-
-const answerChoice = (decision: DecisionEngineDecideResult, key: string): string | undefined => {
-  const answer = decision.answers[key];
-  return answer?.type === "choice" ? answer.choice : undefined;
-};
-
-const answerConfidence = (decision: DecisionEngineDecideResult, key: string): number => {
-  const answer = decision.answers[key];
-  return answer?.type === "choice" ? answer.confidence : 0;
-};
-
-const saneConfidence = (confidence: number): boolean =>
-  Number.isFinite(confidence) && confidence >= 0 && confidence <= 1;
-
-const publicChoice = (
-  question: string,
-  options: ReadonlyArray<string>,
-  selected: string | undefined,
-  confidence: number,
-): MagicComposerNamedChoice | undefined => {
-  if (selected === undefined || !options.includes(selected)) return undefined;
-  const unique = [
-    ...new Set(options.map((option) => option.trim()).filter((option) => option !== "")),
-  ];
-  if (!unique.includes(selected)) return undefined;
+  const parts: Array<Record<string, string>> = [];
+  for (let from = 2; from <= words.length; from += WORDS_PER_QUESTION) {
+    parts.push(numbers(from, Math.min(words.length, from + WORDS_PER_QUESTION - 1)));
+  }
+  for (let task = 2; task <= count; task += 1) {
+    parts.forEach((part, index) => {
+      questions[`start_${task}_${index}`] = {
+        type: "choice",
+        instructions: withRule(
+          `${about} At which word does task ${task} start? Words that only lead into a task, such as "and also", "another thing" or "besides that", belong to the task they introduce, so choose the first of them.`,
+          rule,
+        ),
+        criteria:
+          parts.length > 1 || words.length === 2
+            ? { ...part, [ELSEWHERE]: "At none of these words" }
+            : part,
+      };
+    });
+    questions[`relation_${task}`] = {
+      type: "choice",
+      instructions: `${about} Does task ${task} have to wait for the task before it?`,
+      criteria: RELATIONS,
+    };
+  }
   return {
-    question,
-    options: unique,
-    selected,
-    ...(Number.isFinite(confidence) ? { confidence } : {}),
+    // On one line, the engine takes the number of a word for that of its neighbour.
+    state: `Message, ${words.length} words, one numbered word per line:\n\n${words
+      .map(([word], index) => `${index + 1}. ${word}`)
+      .join("\n")}`,
+    questions,
   };
-};
-
-function makeTask(text: string, start: number, end: number, index: number): MagicComposerSegment {
-  const taskText = text.slice(start, end);
-  return { id: `task-${index + 1}`, title: titleOf(taskText), text: taskText, start, end };
 }
 
-/** Decodes offered boundary ids. Every non-same choice splits; nothing is deleted by pattern. */
-export function readBoundaryPlan(
-  plan: BoundaryPlan,
+const choiceOf = (decision: DecisionEngineDecideResult, key: string) => {
+  const answer = decision.answers[key];
+  return answer?.type === "choice" ? answer : undefined;
+};
+
+/** The word a task starts at, when exactly one of the questions about it names one. */
+function readStart(decision: DecisionEngineDecideResult, keys: ReadonlyArray<string>) {
+  let word: number | undefined;
+  let certainty = 1;
+  for (const key of keys) {
+    const answer = choiceOf(decision, key);
+    if (answer === undefined) return undefined;
+    if (answer.choice === ELSEWHERE) {
+      certainty = Math.min(certainty, answer.confidence);
+      continue;
+    }
+    if (word !== undefined) return undefined;
+    const chosen = Number(answer.choice);
+    word = chosen;
+    let near = 0;
+    for (const [option, probability] of Object.entries(answer.probabilities)) {
+      if (Math.abs(Number(option) - chosen) <= NEAR) near += probability;
+    }
+    certainty = Math.min(certainty, Math.max(near, answer.confidence));
+  }
+  return word === undefined ? undefined : { word, certainty: Math.min(1, certainty) };
+}
+
+/** The tasks as slices of the exact text, or nothing when the answers contradict each other. */
+export function readStarts(
+  text: string,
+  count: number,
+  request: DecisionEngineDecideInput,
   decision: DecisionEngineDecideResult,
-): BoundaryOutcome {
-  const selected = plan.candidates.map((_, index) => answerChoice(decision, `gap_${index}`));
-  const confidences = plan.candidates.map((_, index) => answerConfidence(decision, `gap_${index}`));
-  const sharedChoice = plan.sharedEligible ? answerChoice(decision, "shared") : undefined;
-  const sharedConfidence = plan.sharedEligible ? answerConfidence(decision, "shared") : 1;
-  const choices = [
-    ...selected.flatMap((choice, index) => {
-      const made = publicChoice(
-        `Boundary ${index + 1}`,
-        CHOICES,
-        choice,
-        confidences[index] ?? Number.NaN,
-      );
-      return made === undefined ? [] : [made];
-    }),
-    ...(plan.sharedEligible
-      ? [
-          publicChoice("Shared opening", ["none", "prefix"], sharedChoice, sharedConfidence),
-        ].flatMap((choice) => (choice === undefined ? [] : [choice]))
-      : []),
-  ];
-  const missing = selected.some(
-    (choice, index) =>
-      choice === undefined ||
-      !(CHOICES as ReadonlyArray<string>).includes(choice) ||
-      !saneConfidence(confidences[index] ?? Number.NaN),
-  );
-  const sharedBad =
-    plan.sharedEligible &&
-    ((sharedChoice !== "none" && sharedChoice !== "prefix") || !saneConfidence(sharedConfidence));
-  if (missing || plan.oversize || sharedBad) {
-    return {
-      tasks: [makeTask(plan.text, 0, plan.text.length, 0)],
-      needsConfirmation: true,
-      confidence: 0,
-      choices,
-    };
+): Split | undefined {
+  const offsets = wordsOf(text).map(({ index }) => index);
+  const words: number[] = [];
+  const relations: Relation[] = [];
+  let certainty = 1;
+  for (let task = 1; task <= count; task += 1) {
+    const start = readStart(
+      decision,
+      Object.keys(request.questions).filter(
+        (key) => key === `start_${task}` || key.startsWith(`start_${task}_`),
+      ),
+    );
+    if (start === undefined || start.word <= (words.at(-1) ?? 0)) return undefined;
+    words.push(start.word);
+    certainty = Math.min(certainty, start.certainty);
+    if (task === 1) {
+      relations.push("independent");
+      continue;
+    }
+    const relation = choiceOf(decision, `relation_${task}`);
+    if (relation === undefined || !Object.hasOwn(RELATIONS, relation.choice)) return undefined;
+    relations.push(relation.choice as Relation);
+    // Which kind of waiting it is changes little, so only waiting or not has to be sure.
+    certainty = Math.min(
+      certainty,
+      relation.choice === "independent"
+        ? relation.confidence
+        : 1 - (relation.probabilities.independent ?? 0),
+    );
   }
-
-  const shared = sharedChoice === "prefix" && plan.sharedEnd !== undefined && plan.sharedEnd > 0;
-  const sharedEnd = shared ? (plan.sharedEnd ?? 0) : 0;
-  let removedBoundary = false;
-  let boundaries = plan.candidates.flatMap((candidate, index) =>
-    selected[index] !== undefined && selected[index] !== "same" ? [candidate.start] : [],
-  );
-  if (shared) {
-    const retained = boundaries.filter((boundary) => boundary > sharedEnd);
-    removedBoundary = retained.length !== boundaries.length;
-    boundaries = retained;
-  }
-  boundaries = [...new Set(boundaries)]
-    .filter((boundary) => boundary > 0 && boundary < plan.text.length)
-    .sort((left, right) => left - right);
-  const relationsAtStart = new Map(
-    plan.candidates.map((candidate, index) => [candidate.start, selected[index]]),
-  );
-  const edges = [0, ...boundaries, plan.text.length];
-  const tasks = edges.slice(0, -1).map((start, index) => {
-    const end = edges[index + 1] ?? plan.text.length;
-    const chosen = index === 0 ? "independent" : relationsAtStart.get(start);
-    const relation = (RELATIONS as ReadonlyArray<string>).includes(chosen ?? "")
-      ? (chosen as (typeof RELATIONS)[number])
-      : ("uncertain" as const);
-    const task = makeTask(plan.text, start, end, index);
-    return {
-      ...task,
-      relation,
-      ...(DEPENDENT.has(relation) ? { dependsOn: [`task-${index}`] } : {}),
-    };
-  });
-  const decorated = tasks.map((task) =>
-    shared && (task.start ?? 0) >= sharedEnd
-      ? { ...task, sharedRanges: [{ start: 0, end: sharedEnd }] }
-      : task,
-  );
-  const concatenated = decorated.map((task) => task.text).join("");
-  const actionable = [...confidences, ...(plan.sharedEligible ? [sharedConfidence] : [])];
-  const confidence = actionable.length > 0 ? Math.min(...actionable) : 1;
-  const intact = concatenated === plan.text;
+  // The first task keeps the opening that all of them share, because the slices cover the text.
+  const opening = offsets[words[0]! - 1]!;
+  const cuts = [0, ...words.slice(1).map((word) => offsets[word - 1]!), text.length];
   return {
-    tasks: intact ? decorated : [makeTask(plan.text, 0, plan.text.length, 0)],
-    needsConfirmation:
-      plan.overflow || removedBoundary || !intact || selected.includes("uncertain"),
-    confidence: intact ? confidence : 0,
-    choices,
+    tasks: relations.map((relation, index) => ({
+      ...taskAt(text, index, cuts[index]!, cuts[index + 1]!),
+      relation,
+      ...(relation === "independent" ? {} : { dependsOn: [`task-${index}`] }),
+      ...(index > 0 && words[0]! > 1 ? { sharedRanges: [{ start: 0, end: opening }] } : {}),
+    })),
+    words,
+    certainty,
+  };
+}
+
+function taskAt(text: string, index: number, start: number, end: number): MagicComposerSegment {
+  const slice = text.slice(start, end);
+  const title = slice.replace(/\s+/gu, " ").trim();
+  return {
+    id: `task-${index + 1}`,
+    title: title.length <= TITLE_CHARS ? title : `${title.slice(0, TITLE_CHARS - 1)}…`,
+    text: slice,
+    start,
+    end,
+    relation: "independent",
   };
 }

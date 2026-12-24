@@ -39,6 +39,23 @@ const toggle = (label: Parameters<typeof h>[2], on: boolean, set: (on: boolean) 
   );
   return b;
 };
+const SPECIAL = ["Control", "Shift", "Alt", "Meta", "AltGraph"];
+/** The keys that were pressed together, the way the settings write a shortcut. Plain typing is none. */
+function pressed(e: KeyboardEvent) {
+  const mac = /mac|iphone|ipad/i.test(navigator.userAgent),
+    special = [
+      (mac ? e.metaKey : e.ctrlKey) && "mod",
+      mac && e.ctrlKey && "ctrl",
+      !mac && e.metaKey && "meta",
+      e.altKey && "alt",
+      e.shiftKey && "shift",
+    ].filter((key) => key !== false),
+    // The place of a key is the same in every language of the keyboard.
+    key = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1] ?? (e.key === " " ? "space" : e.key);
+  return special.some((k) => k !== "shift") && !SPECIAL.includes(e.key)
+    ? [...special, key.toLowerCase()].join("+")
+    : undefined;
+}
 /** A field that may stay empty: a switch for that, and under it the control of its own value. */
 export function fieldOr(f: Field, edit: FieldEdit, control: () => HTMLElement): HTMLElement {
   if (f.unset === undefined) return control();
@@ -173,6 +190,16 @@ export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElem
         placeholder: "placeholder" in f ? f.placeholder : "",
         value: String(value ?? ""),
         onchange: () => set(input.value),
+        onkeydown:
+          "keys" in f && f.keys
+            ? (e: KeyboardEvent) => {
+                const keys = pressed(e);
+                if (!keys) return;
+                e.preventDefault();
+                input.value = keys;
+                set(keys);
+              }
+            : undefined,
       });
       return boxed(input);
     }

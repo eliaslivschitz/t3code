@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
+import { magicComposerReason } from "@t3tools/client-runtime/state/magic-composer";
 import {
   hasDecisionEngineKey,
   loadMagicComposerHistory,
@@ -259,8 +260,9 @@ function MagicComposerEditor() {
   const machinesWithoutKey = targets.flatMap(({ environment: { environmentId: id }, settings }) =>
     machineIds.includes(id) && !hasDecisionEngineKey(settings.decisionEngine) ? [id] : [],
   );
+  const isDrawn = mc.flow !== undefined;
   const agentModelMissing =
-    (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
+    !isDrawn && (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
 
   const [projectSheetOpen, setProjectSheetOpen] = useState(false);
   const [pickedProjectKey, setPickedProjectKey] = useState<string | null>(null);
@@ -320,6 +322,7 @@ function MagicComposerEditor() {
             ? { kind: "existing", threadId: previewThread.id }
             : { kind: "new", projectId: project.id },
         dryRun: true,
+        rewrites: true,
       },
     })
       .then((outcome) => {
@@ -408,9 +411,11 @@ function MagicComposerEditor() {
             }
           />
         ))}
-        <Text className="px-4 pb-3 text-xs text-foreground-muted">
-          {gt`${{ count: mc.modelRotation.length }} models`}
-        </Text>
+        {isDrawn ? null : (
+          <Text className="px-4 pb-3 text-xs text-foreground-muted">
+            {gt`${{ count: mc.modelRotation.length }} models`}
+          </Text>
+        )}
         {agentModelMissing ? (
           <Text className="px-4 pb-3 text-xs text-warning-foreground">
             {gt`Choose a fast agent model for Agent stages to run`}
@@ -517,7 +522,7 @@ function MagicComposerEditor() {
               </Text>
               <Text className="text-2xs text-foreground-muted">
                 {testResult.disposition ?? testResult.outcome}
-                {testResult.reason ? ` · ${testResult.reason}` : ""}
+                {testResult.reason ? ` · ${magicComposerReason(testResult.reason, m)}` : ""}
                 {shortRulesRevision(testResult.rulesRevision)
                   ? ` · ${shortRulesRevision(testResult.rulesRevision)}`
                   : ""}
@@ -530,6 +535,9 @@ function MagicComposerEditor() {
                 {testResult.engine ? ` · ${testResult.engine}` : ""}
               </Text>
               <DecisionTraceLines decisions={testResult.decisions} />
+              {testResult.text !== undefined ? (
+                <Text className="text-xs text-foreground">{testResult.text}</Text>
+              ) : null}
               {(testResult.tasks ?? []).map((task) => (
                 <Text key={task.id} className="text-xs text-foreground-muted">
                   {`• ${task.title} → ${destinationLabel(task.destination)}`}
@@ -601,7 +609,7 @@ function MagicComposerEditor() {
               </Text>
               <Text className="text-2xs text-foreground-muted">
                 {entry.disposition ?? entry.outcome}
-                {entry.reason ? ` · ${entry.reason}` : ""}
+                {entry.reason ? ` · ${magicComposerReason(entry.reason, m)}` : ""}
                 {formatLatencyMs(entry.latencyMs)}
                 {shortRulesRevision(entry.rulesRevision)
                   ? ` · ${shortRulesRevision(entry.rulesRevision)}`

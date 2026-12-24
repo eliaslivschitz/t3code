@@ -3,7 +3,7 @@ import { $, button, clock, fill, h, icon, iconButton, toast } from "./dom.ts";
 import { DEVICE_NAMES, loadText, speakerColor } from "./features/sound-face.ts";
 import { saveText, saveWav } from "./host.ts";
 import { DEFS } from "./registry.ts";
-import type { Recording } from "./store.ts";
+import type { Recording, Track } from "./store.ts";
 import type { Lane, Results } from "./results.ts";
 import { compare } from "./score.ts";
 import { SR, type TextItem } from "./types.ts";
@@ -35,6 +35,8 @@ export class Panel {
   private shownKeys = "";
   private lines = new Map<string, { el: HTMLElement; item: TextItem }>();
   private list: HTMLElement | undefined;
+  /** What the empty panel was drawn for: a canvas that hears something, or one that only reads. */
+  private hears = true;
   private from = 0;
   private span = 30;
   private follow = true;
@@ -89,6 +91,10 @@ export class Panel {
     const r = this.app.results,
       fresh = r !== undefined && r.version !== this.seen;
     if (this.app.tab === "words") {
+      if (!this.list && this.hears !== this.app.hears) {
+        this.render();
+        return;
+      }
       if (fresh) {
         if (this.textKeys().join() === this.shownKeys) this.fillWords();
         else {
@@ -120,16 +126,14 @@ export class Panel {
   private textKeys() {
     const r = this.app.results;
     if (!r) return [];
-    const last = (key: string) =>
-      r.graph.wires.some(
-        (w) =>
-          `${w.from}.${w.out}` === key &&
-          DEFS.get(r.graph.nodes.find((n) => n.id === w.to)?.type ?? "")?.outputs[0]?.kind ===
-            "text",
-      );
-    // The end of a chain says the most, so it comes first.
+    const def = (id: string) => DEFS.get(r.graph.nodes.find((n) => n.id === id)?.type ?? ""),
+      last = (key: string) =>
+        r.graph.wires.some(
+          (w) => `${w.from}.${w.out}` === key && def(w.to)?.outputs[0]?.kind === "text",
+        );
+    // The end of a chain says the most, so it comes first. What was typed is no transcript.
     return [...r.lanes]
-      .filter(([, l]) => l.kind === "text")
+      .filter(([k, l]) => l.kind === "text" && def(k.split(".")[0]!)?.role !== "source")
       .map(([k]) => k)
       .toSorted((a, b) => Number(last(a)) - Number(last(b)));
   }
@@ -154,6 +158,7 @@ export class Panel {
       { results } = this.app;
     this.textKey = keys.includes(this.wanted) ? this.wanted : (keys[0] ?? "");
     this.shownKeys = keys.join();
+    this.hears = this.app.hears;
     if (!results || !keys.length) {
       fill(
         this.host,
@@ -163,11 +168,13 @@ export class Panel {
           h(
             "p",
             {},
-            this.app.engine.running
-              ? "מדברים, והטקסט יופיע כאן."
-              : "עוד אין תמלול. מקליטים, או מנסים על הדוגמה.",
+            !this.app.hears
+              ? "הקנבס הזה מקריא טקסט כתוב, ואין בו מה לתמלל."
+              : this.app.engine.running
+                ? "מדברים, והטקסט יופיע כאן."
+                : "עוד אין תמלול. מקליטים, או מנסים על הדוגמה.",
           ),
-          this.app.engine.running
+          this.app.engine.running || !this.app.hears
             ? undefined
             : button("להריץ על הדוגמה", "play", () => void this.app.process("demo").catch(report), {
                 class: "b",
@@ -305,7 +312,7 @@ export class Panel {
   private sourceKey() {
     const r = this.app.results,
       n = r?.graph.nodes.find(
-        (v) => DEFS.get(v.type)?.role === "source" && r.lanes.has(`${v.id}.out`),
+        (v) => DEFS.get(v.type)?.role === "source" && r.lanes.get(`${v.id}.out`)?.kind === "audio",
       );
     return n && `${n.id}.out`;
   }
@@ -333,7 +340,9 @@ export class Panel {
   private laneKeys() {
     const r = this.app.results;
     if (!r) return [];
+    // What was typed has no length, so it has no place in time.
     return r.graph.nodes
+      .filter((n) => n.type !== "typed")
       .toSorted((a, b) => a.y - b.y || b.x - a.x)
       .flatMap((n) => (DEFS.get(n.type)?.outputs ?? []).map((p) => `${n.id}.${p.id}`))
       .filter((k) => r.lanes.has(k));
@@ -495,6 +504,7 @@ export class Panel {
           Math.max(0, this.total - this.span),
         );
     }
+    this.colors.clear();
     for (const d of this.draws) d(this.from, this.span);
     const text = document.getElementById("axis-text");
     if (text)
@@ -520,8 +530,19 @@ export class Panel {
     c.clearRect(0, 0, w, t);
     return { c, w, t };
   }
+  private readonly ink = h("i", { hidden: true });
+  /** Asked once for every drawing, because each question makes the browser work out its styles. */
+  private readonly colors = new Map<string, string>();
+  /** A canvas does not understand light-dark(), so an element says which of the two it is now. */
   private color(name: string) {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    let color = this.colors.get(name);
+    if (!color) {
+      if (!this.ink.isConnected) document.body.append(this.ink);
+      this.ink.style.color = `var(${name})`;
+      color = getComputedStyle(this.ink).color;
+      this.colors.set(name, color);
+    }
+    return color;
   }
   private drawAxis(canvas: HTMLCanvasElement, from: number, span: number) {
     const { c, w, t } = this.surface(canvas),
@@ -809,7 +830,9 @@ export class Panel {
         "div",
         { class: "actions" },
         button("להביא קובץ", "upload", () => this.act.importFile(), { class: "b" }),
-        app.take && app.take.id !== "demo" && !app.engine.running ? this.renamer() : undefined,
+        app.takes.some((t) => t.id === app.take?.id) && !app.engine.running
+          ? this.renamer()
+          : undefined,
       ),
       row("demo", "דוגמה בעברית", "שני דוברים · 0:19 · Google FLEURS, CC BY 4.0", false),
       app.takes.map((t) =>
@@ -853,7 +876,9 @@ export class Panel {
   }
   private async exportTake(id: string, name: string) {
     const track = await this.app.trackOf(id);
-    if (!track) return;
+    if (track) await this.saveSound(name, track);
+  }
+  async saveSound(name: string, track: Track) {
     let last = 0;
     await saveWav(name, track, (share) => {
       if (share - last > 0.1 && share < 1) toast(`שומר ${Math.round((last = share) * 100)}%`);

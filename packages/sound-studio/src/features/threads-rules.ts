@@ -13,12 +13,25 @@ import {
   type Value,
   type Wire,
 } from "../board.ts";
-import type { Note, PipeDesk, Values } from "../pipe.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
+import type { Note, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
 
-export const RULES = "lifecycleHooks.rules";
-/** The card of the moment that every rule hangs on. */
+export const RULES = "lifecycleHooks.rules",
+  /** Rules with anything that an older version cannot read, so that it never runs half of one. */
+  FLOWS = "lifecycleHooks.flows";
 export const DONE = "done";
+/** The moments that a rule can hang on, and the card of each. */
+export const MOMENTS = [
+  ["thread_opened", "sent", "כשנפתחת שיחה"],
+  ["run_waiting", "asks", "כשהסוכן מחכה לך"],
+  ["limit_reached", "limit", "כשנגמרת המכסה"],
+  ["run_settled", DONE, "כשהסוכן מסיים"],
+  ["pull_request_merged", "merged", "כשה־PR מוזג"],
+  ["thread_settled", "closed", "כשהשיחה נסגרת"],
+] as const;
+type Moment = (typeof MOMENTS)[number][0];
+export const cardOf = (moment: unknown) => MOMENTS.find(([m]) => m === moment)?.[1] ?? DONE;
 export const RULE = "rule",
   ACT = "act",
   ANSWER = "answer";
@@ -26,18 +39,7 @@ export const RULE = "rule",
 const ACTIONS = ["agents", "script", "workflow"] as const;
 type Action = (typeof ACTIONS)[number];
 type Block = { readonly [key: string]: Json };
-/** One rule the way the settings keep it. A block stays saved while another action is chosen. */
-interface Rule {
-  readonly id: string;
-  readonly name: string;
-  readonly enabled: boolean;
-  readonly scope:
-    | { readonly type: "global" }
-    | { readonly type: "project"; readonly projectId: string }
-    | { readonly type: "thread"; readonly threadId: string };
-  readonly on: "run_settled";
-  readonly outcomes: readonly string[];
-  readonly includeChildThreads?: boolean;
+interface Blocks {
   readonly action: Action | "off";
   readonly agents?: {
     readonly prompt: string;
@@ -47,9 +49,40 @@ interface Rule {
   };
   readonly script?: { readonly scriptId: string; readonly timeoutSeconds?: number };
   readonly workflow?: { readonly workflow: string };
-  readonly delivery?: "notice" | "wake";
 }
-export const rulesIn = (values: Values) => (values[RULES] ?? []) as unknown as readonly Rule[];
+type Ending = "any" | "completed" | "failed";
+interface Step extends Blocks {
+  readonly after: Ending;
+}
+/** One rule the way the settings keep it. A block stays saved while another action is chosen. */
+export interface Rule extends Blocks {
+  readonly id: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly scope:
+    | { readonly type: "global" }
+    | { readonly type: "project"; readonly projectId: string }
+    | { readonly type: "thread"; readonly threadId: string };
+  readonly on: Moment;
+  readonly outcomes: readonly string[];
+  readonly includeChildThreads?: boolean;
+  readonly when?: { readonly changedFiles?: boolean; readonly minMinutes?: number };
+  readonly judge?: { readonly question: string; readonly confidence: number };
+  readonly next?: readonly Step[];
+  readonly delivery?: "notice" | "wake";
+  readonly wakeMessage?: string;
+  readonly wakeOn?: Ending;
+}
+const listIn = (values: Values, path: string) => (values[path] ?? []) as unknown as readonly Rule[];
+export const rulesIn = (values: Values): readonly Rule[] => {
+  const plain = listIn(values, RULES);
+  return [...plain, ...listIn(values, FLOWS).filter((f) => plain.every((r) => r.id !== f.id))];
+};
+const MORE = ["when", "judge", "next", "wakeMessage", "wakeOn"] as const,
+  isPlain = (rule: Json) => {
+    const { on, ...rest } = rule as Block;
+    return on === "run_settled" && MORE.every((key) => !(key in rest));
+  };
 const isAction = (type: string): type is Action => ACTIONS.includes(type as Action);
 
 export const ENDS: Options = [
@@ -60,6 +93,14 @@ export const ENDS: Options = [
 ];
 const NEW_NAME = "כלל חדש",
   SEATS = Array.from({ length: 8 }, (_, i) => `m${i}`),
+  JUDGE = "judge",
+  ENDINGS: Options = [
+    ["any", "בכל מקרה"],
+    ["completed", "רק אם הצליחה"],
+    ["failed", "רק אם נכשלה"],
+  ],
+  /** An agent counts as a success when one of them answered, and a script when it reports no error. */
+  ENDING_HINT = "סוכנים הצליחו אם לפחות אחד ענה. סקריפט הצליח אם הסתיים בלי שגיאה.",
   WHERE = { global: "all", project: "project", thread: "thread" } as const;
 const json = (value: Value) => (value ?? null) as Json,
   port = (id: string, kind: string, label: string, more: Partial<Port> = {}): Port => ({
@@ -88,6 +129,7 @@ const blank = (id: string): Rule => ({
 /** What the card of a rule shows for it. */
 const ruleFace = (rule: Rule): Record<string, Value> => ({
   id: rule.id,
+  moment: rule.on,
   name: rule.name,
   on: rule.enabled,
   where: WHERE[rule.scope.type],
@@ -95,7 +137,17 @@ const ruleFace = (rule: Rule): Record<string, Value> => ({
   thread: rule.scope.type === "thread" ? rule.scope.threadId : "",
   ends: ENDS.map(([end]) => end).filter((end) => rule.outcomes.includes(end)),
   children: rule.includeChildThreads === true,
+  changed: rule.when?.changedFiles === true,
+  long: rule.when?.minMinutes !== undefined,
+  minutes: rule.when?.minMinutes ?? 5,
 });
+/** Nothing ran yet when a chat opens, and changed files are known only once a run ends. */
+const hasRun = (p: Params) => p.moment !== "thread_opened",
+  hasChanges = (p: Params) => hasRun(p) && p.moment !== "run_waiting",
+  conditionsOf = (p: Params): Json => ({
+    ...(p.changed === true && hasChanges(p) ? { changedFiles: true } : {}),
+    ...(p.long === true && hasRun(p) ? { minMinutes: Number(p.minutes) } : {}),
+  });
 const scopeOf = (p: Params): Json =>
   p.where === "project"
     ? { type: "project", projectId: String(p.project ?? "") }
@@ -178,47 +230,96 @@ const KINDS: Readonly<Record<Action, ActionKind>> = {
     wrong: ({ workflow }) => (workflow ? undefined : "צריך לבחור תהליך"),
   },
 };
-const blockOf = (rule: Rule | undefined, action: Action) =>
-  (rule?.[action] ?? KINDS[action].blank) as Block;
+const blockOf = (rule: Blocks | undefined, action: Action) =>
+    (rule?.[action] ?? KINDS[action].blank) as Block,
+  /** The steps after the first one. The server stops at one that is off, so nothing after it runs. */
+  stepsOf = ({ next = [] }: Rule) => {
+    const off = next.findIndex((step) => step.action === "off");
+    return off < 0 ? next : next.slice(0, off);
+  };
+const percent = (share: number) => Math.round(share * 100);
 
-const after = (graph: Graph, id: string) => {
-  const way = graph.wires.findLast((w) => w.from === id && w.out === "out");
+/** The output that leads to the next thing a rule does. */
+const onOut = (type: string) => (isAction(type) ? "then" : "out");
+const after = (graph: Graph, { id }: BoardNode, out: string) => {
+  const way = graph.wires.findLast((w) => w.from === id && w.out === out);
   return way && graph.nodes.find((n) => n.id === way.to);
 };
-/** A rule on the canvas: its card, the action wired to it, and the way back to the agent. */
+/** A rule on the canvas: its card, the question before it starts, what it does and the way back. */
 export function linksOf(graph: Graph, card: BoardNode) {
-  const next = after(graph, card.id),
-    action = next && isAction(next.type) ? next : undefined;
-  return { card, action, wake: action && after(graph, action.id) };
+  const way: BoardNode[] = [];
+  for (let at: BoardNode | undefined = card; (at = after(graph, at, onOut(at.type)));) way.push(at);
+  const actions = way.filter((n) => isAction(n.type)),
+    judges = way.filter((n) => n.type === JUDGE),
+    answers = actions.findLast((n) => n.type !== "workflow"),
+    wake = answers && after(graph, answers, "out");
+  return { card, way, judges, actions, action: actions[0], answers, wake };
 }
 export const ruleCards = (graph: Graph) => graph.nodes.filter((n) => n.type === "rule");
+/** The ids that `drawRules` gives to these cards once they are saved. A new card has another one. */
+export const savedRuleIds = (graph: Graph): ReadonlyMap<string, string> =>
+  new Map(
+    ruleCards(graph).flatMap((card) => {
+      const id = `rule:${String(card.params.id)}`,
+        { judges, actions, wake } = linksOf(graph, card);
+      return [
+        [card.id, id],
+        ...judges.map((n) => [n.id, `${id}:judge`] as const),
+        ...actions.map((n, i) => [n.id, i ? `${id}:next:${i}` : `${id}:${n.type}`] as const),
+        ...(wake ? ([[wake.id, `${id}:wake`]] as const) : []),
+      ] as const;
+    }),
+  );
 
 /** The cards of saved rules, each rule in a column of its own. */
 export function drawRules(rules: readonly Rule[]): Graph {
   const graph: Graph = { nodes: [], wires: [] };
   rules.forEach((rule, i) => {
     const id = `rule:${rule.id}`,
-      face = ruleFace(rule),
-      add = (node: string, type: string, params: Record<string, Value>, from?: string) => {
-        graph.nodes.push({ id: node, type, x: (i + 1) * COLUMN, y: 0, params });
-        graph.wires.push(from ? wire(from, "out", node, "in") : wire(DONE, "rules", node, "in"));
-      };
-    add(id, "rule", face);
-    const { action } = rule;
-    if (action === "off") return;
-    add(
-      `${id}:${action}`,
-      action,
-      {
-        ...KINDS[action].face(blockOf(rule, action)),
-        of: id,
-        ...(action === "script" ? { for: reach(face) } : {}),
-      },
-      id,
-    );
+      x = (i + 1) * COLUMN,
+      face = ruleFace(rule);
+    let last = { id, type: "rule" };
+    graph.nodes.push({ id, type: "rule", x, y: 0, params: face });
+    graph.wires.push(wire(cardOf(rule.on), "rules", id, "in"));
+    const add = (node: string, type: string, params: Record<string, Value>, out: string) => {
+      graph.nodes.push({ id: node, type, x, y: 0, params: { ...params, of: last.id } });
+      graph.wires.push(wire(last.id, out, node, "in"));
+      last = { id: node, type };
+    };
+    if (rule.judge)
+      add(
+        `${id}:judge`,
+        JUDGE,
+        { question: rule.judge.question, sure: percent(rule.judge.confidence) },
+        "out",
+      );
+    if (rule.action === "off") return;
+    const steps: readonly (Blocks & { readonly after?: Ending })[] = [rule, ...stepsOf(rule)];
+    steps.forEach((step, n) => {
+      const action = step.action as Action;
+      add(
+        n ? `${id}:next:${n}` : `${id}:${action}`,
+        action,
+        {
+          ...KINDS[action].face(blockOf(step, action)),
+          after: step.after ?? "any",
+          step: n,
+          ...(action === "script" ? { for: reach(face) } : {}),
+        },
+        onOut(last.type),
+      );
+    });
     // The server never waits for a workflow, so nothing of it can go back.
-    if (rule.delivery === "wake" && action !== "workflow")
-      add(`${id}:wake`, "wake", { of: `${id}:${action}` }, `${id}:${action}`);
+    const answers = graph.nodes.findLast((n) => n.type === "agents" || n.type === "script");
+    if (rule.delivery === "wake" && steps.some((step) => step.action !== "workflow")) {
+      last = answers!;
+      add(
+        `${id}:wake`,
+        "wake",
+        { message: rule.wakeMessage ?? "", on: rule.wakeOn ?? "any", rule: id },
+        "out",
+      );
+    }
   });
   return graph;
 }
@@ -232,106 +333,201 @@ export function readRules(graph: Graph, base: Values) {
       return at < 0 ? saved.length : at;
     },
     // Rules keep their order, and new ones come last.
-    rules = ruleCards(graph)
+    all = ruleCards(graph)
       .toSorted((a, b) => order(a) - order(b))
-      .map((card) => {
-        const p = card.params,
-          { action, wake } = linksOf(graph, card),
-          was = saved.find((rule) => rule.id === p.id),
-          start = was ?? blank(String(p.id)),
-          next: Record<string, Json> = { ...(start as unknown as Block) },
-          changed = touched(p, ruleFace(start)),
-          bad = (text: string, node = card.id) => problems.push({ text, node });
-        if (changed(["name"])) next.name = String(p.name).trim();
-        if (changed(["on"])) next.enabled = p.on === true;
-        if (!equalJson(scopeOf(p), scopeOf(ruleFace(start)))) next.scope = scopeOf(p);
-        if (changed(["ends"]))
-          next.outcomes = ENDS.map(([end]) => end).filter((end) =>
-            (p.ends as readonly string[]).includes(end),
-          );
-        if (changed(["children"])) next.includeChildThreads = p.children === true;
-        next.action = action?.type ?? "off";
-        if (action && isAction(action.type)) {
-          const kind = KINDS[action.type],
-            block = kind.read(action.params, blockOf(start, action.type));
-          // A saved rule may name an action that it has no settings for. That stays until someone fills it.
-          if (
-            !equalJson(block, blockOf(start, action.type)) ||
-            (!start[action.type] && start.action !== action.type)
-          )
-            next[action.type] = block;
-          if (action.type !== "workflow" && (wake !== undefined) !== (start.delivery === "wake"))
-            next.delivery = wake ? "wake" : "notice";
-        }
-        // A rule that nobody touched is written back as it was, whatever it holds.
-        if (was && equalJson(next, was as unknown as Block)) return was as unknown as Json;
-        const { name, scope } = next as unknown as Rule;
-        if (!name) bad("לכלל צריך שם");
-        else if (name.length > 120) bad("שם הכלל ארוך מדי. עד 120 תווים");
-        if (scope.type === "project" && !scope.projectId) bad("צריך לבחור פרויקט לכלל");
-        if (scope.type === "thread" && !scope.threadId) bad("צריך לבחור שיחה לכלל");
-        const block =
-            action && isAction(action.type) ? (next[action.type] as Block | undefined) : undefined,
-          wrong = block && KINDS[action!.type as Action].wrong(block);
-        if (wrong) bad(wrong, action!.id);
-        return next;
-      });
-  if (rules.length > 50) problems.push({ text: "אפשר עד 50 כללים", node: DONE });
+      .map((card) => readRule(graph, card, saved, problems)),
+    rules = all.filter(isPlain),
+    flows = all.filter((rule) => !isPlain(rule));
+  if (Math.max(rules.length, flows.length) > 50)
+    problems.push({
+      text: "יש יותר מדי כללים. אפשר עד 50 כללים פשוטים ועוד 50 עם תנאים",
+      node: DONE,
+    });
   for (const n of graph.nodes) {
-    if (!isAction(n.type) && n.type !== "wake") continue;
+    if (![...ACTIONS, "wake", "rule", JUDGE].includes(n.type)) continue;
     if (graph.wires.some((w) => w.to === n.id)) continue;
     problems.push({
       node: n.id,
       text:
-        n.type === "wake"
-          ? "הכרטיס הזה לא מחובר לפעולה. מחברים אותו או מוחקים אותו"
-          : "הפעולה הזאת לא מחוברת לכלל. מחברים אותה או מוחקים אותה",
+        n.type === "rule"
+          ? "הכלל לא מחובר לשום רגע. מחברים אותו או מוחקים אותו"
+          : n.type === "wake"
+            ? "הכרטיס הזה לא מחובר לפעולה. מחברים אותו או מוחקים אותו"
+            : n.type === JUDGE
+              ? "השאלה לא מחוברת לכלל. מחברים אותה או מוחקים אותה"
+              : "הפעולה הזאת לא מחוברת לכלל. מחברים אותה או מוחקים אותה",
     });
   }
-  return { rules, problems };
+  return { rules, flows, problems };
+}
+function readRule(graph: Graph, card: BoardNode, saved: readonly Rule[], problems: Note[]): Json {
+  const p = card.params,
+    { way, judges, actions, wake } = linksOf(graph, card),
+    [judge, second] = judges,
+    was = saved.find((rule) => rule.id === p.id),
+    start = was ?? blank(String(p.id)),
+    face = ruleFace(start),
+    next: Record<string, Json> = { ...(start as unknown as Block) },
+    changed = touched(p, face),
+    bad = (text: string, node = card.id) => problems.push({ text, node }),
+    /** Sets what the cards say, and leaves out what they do not. What says the same stays. */
+    say = (key: string, value: Json | undefined, before: Json | undefined) => {
+      if (equalJson(value ?? null, before ?? null)) return;
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+    };
+  if (changed(["name"])) next.name = String(p.name).trim();
+  if (changed(["on"])) next.enabled = p.on === true;
+  if (changed(["moment"])) next.on = json(p.moment);
+  if (!equalJson(scopeOf(p), scopeOf(face))) next.scope = scopeOf(p);
+  if (changed(["ends"]))
+    next.outcomes = ENDS.map(([end]) => end).filter((end) =>
+      (p.ends as readonly string[]).includes(end),
+    );
+  if (changed(["children"])) next.includeChildThreads = p.children === true;
+  const when = conditionsOf(p);
+  if (!equalJson(when, conditionsOf(face)))
+    if (equalJson(when, {})) delete next.when;
+    else next.when = when;
+  const question = String(judge?.params.question ?? "").trim(),
+    sure = Number(judge?.params.sure),
+    saidBefore = start.judge;
+  say(
+    JUDGE,
+    judge && {
+      question,
+      // A share that the card shows rounded stays as it is until someone moves it.
+      confidence:
+        saidBefore && percent(saidBefore.confidence) === sure ? saidBefore.confidence : sure / 100,
+    },
+    saidBefore && { ...saidBefore },
+  );
+  const [first, ...more] = actions,
+    /** The block of an action, or nothing where it says what is saved. */
+    blockAt = ({ id, type, params }: BoardNode, before: Blocks | undefined) => {
+      const action = type as Action,
+        kind = KINDS[action],
+        block = kind.read(params, blockOf(before, action)),
+        wrong = kind.wrong(block),
+        // A saved rule may name an action that it has no settings for. That stays until someone fills it.
+        same =
+          before !== undefined &&
+          equalJson(block, blockOf(before, action)) &&
+          (before[action] !== undefined || before.action === action);
+      return { action, id, block: same ? before[action] : block, wrong: same ? undefined : wrong };
+    };
+  next.action = first?.type ?? "off";
+  if (first) {
+    const { action, block, wrong } = blockAt(first, was);
+    if (block) next[action] = block as unknown as Json;
+    if (wrong) bad(wrong, first.id);
+  }
+  const before = stepsOf(start),
+    steps = more.map((node, i): Json => {
+      const old = before[i]?.action === node.type ? before[i] : undefined,
+        { action, block, wrong } = blockAt(node, old);
+      if (wrong) bad(wrong, node.id);
+      return {
+        ...(old as unknown as Block | undefined),
+        action,
+        after: String(node.params.after ?? "any"),
+        ...(block ? { [action]: block as unknown as Json } : {}),
+      };
+    });
+  // A rule that is saved as off shows none of its steps, so there is nothing to say about them.
+  if (first || start.action !== "off")
+    say(
+      "next",
+      steps.length ? steps : undefined,
+      before.length ? (before as unknown as Json) : undefined,
+    );
+  const wakes = wake !== undefined;
+  if (actions.some((n) => n.type !== "workflow") && wakes !== (start.delivery === "wake"))
+    next.delivery = wakes ? "wake" : "notice";
+  if (wake || start.delivery === "wake") {
+    const message = String(wake?.params.message ?? "").trim(),
+      on = String(wake?.params.on ?? "any");
+    say("wakeMessage", message || undefined, start.wakeMessage);
+    say("wakeOn", on === "any" ? undefined : on, start.wakeOn === "any" ? undefined : start.wakeOn);
+    if (message.length > 2000) bad("ההודעה לסוכן ארוכה מדי. עד 2,000 תווים", wake!.id);
+  }
+  // A rule that nobody touched is written back as it was, whatever it holds.
+  if (was && equalJson(next, was as unknown as Block)) return was as unknown as Json;
+  const { name, scope } = next as unknown as Rule;
+  if (!name) bad("לכלל צריך שם");
+  else if (name.length > 120) bad("שם הכלל ארוך מדי. עד 120 תווים");
+  if (scope.type === "project" && !scope.projectId) bad("צריך לבחור פרויקט לכלל");
+  if (scope.type === "thread" && !scope.threadId) bad("צריך לבחור שיחה לכלל");
+  if (judge && !question) bad("צריך לכתוב מה שואלים", judge.id);
+  if (question.length > 1000) bad("השאלה ארוכה מדי. עד 1,000 תווים", judge!.id);
+  if (second) bad("לכל כלל יש שאלה אחת. אפשר לאחד את שתי השאלות", second.id);
+  else if (judge && way[0] !== judge)
+    bad("השאלה באה לפני הפעולה הראשונה, כי היא קובעת אם להתחיל", judge.id);
+  if (more.length > 5) bad("אפשר עד שש פעולות בכלל אחד", more[5]!.id);
+  return next;
 }
 
-const NONE: ReadonlyMap<string, Options> = new Map(),
+interface Scripts {
+  /** Whether every computer that has the project answered. */
+  readonly sure: boolean;
+  readonly list: Options;
+}
+const NONE: ReadonlyMap<string, Scripts> = new Map(),
   /** The scripts of every project, by the list of projects that they were asked for. */
-  asked = new WeakMap<object, Map<string, Options>>();
-/** Which scripts each project has. Given the desk, asks the computer the first time. */
-function scriptsOf(see: See, desk?: PipeDesk): ReadonlyMap<string, Options> {
-  const projects = see.get("projects");
+  asked = new WeakMap<object, Map<string, Scripts>>();
+/** Which scripts each project has, on all computers. Given the desk, asks them the first time. */
+function scriptsOf(see: See, desk?: PipeEdit): ReadonlyMap<string, Scripts> {
+  const projects = see.get("projects.all");
   if (!projects) return NONE;
   let known = asked.get(projects);
   if (!known && desk?.server.has("scripts.list")) {
-    const found = new Map<string, Options>();
+    const found = new Map<string, Scripts>();
     known = found;
     asked.set(projects, found);
     void Promise.all(
-      projects.map(async ({ id }) => {
-        const list = await desk.server.ask("scripts.list", { projectId: id }).catch(() => []);
-        return [id, list.map((s) => [s.id, s.name] as const)] as const;
+      projects.map(async ({ name, on }) => {
+        const lists = await Promise.all(
+          on.map(({ env, id }) =>
+            desk.server.ask("scripts.list", { projectId: id }, { env }).catch(() => undefined),
+          ),
+        );
+        found.set(name, {
+          sure: lists.every((list) => list !== undefined),
+          list: [...new Map(lists.flatMap((list) => list ?? []).map((s) => [s.id, s.name]))],
+        });
       }),
-    ).then((all) => {
-      for (const [id, list] of all) found.set(id, list);
-      desk.check();
-    });
+    ).then(() => desk.check());
   }
   return known ?? NONE;
 }
 /** A script of the chats a rule is for, and in how many of their projects it is there. */
 function scriptIn(see: See, where: string, script: string) {
   const known = scriptsOf(see),
+    groups = see.get("projects.all") ?? [],
     chat = where.startsWith("t:") ? see.threads.get(where.slice(2)) : undefined,
     one = where.startsWith("p:") ? where.slice(2) : chat?.projectId,
-    projects = one === undefined ? [...known.keys()] : [one],
-    has = projects.filter((id) => known.get(id)?.some(([s]) => s === script)),
-    name = known.get(has[0] ?? "")?.find(([s]) => s === script)?.[1] ?? script;
-  // The project of a chat that was not found yet is not known, so nothing can be said about it.
-  return { known: known.size > 0 && (one !== undefined || where === ""), projects, has, name };
+    projects = groups
+      .filter((g) => one === undefined || g.name === one || g.ids.includes(one))
+      .map((g) => g.name),
+    has = projects.filter((name) => known.get(name)?.list.some(([s]) => s === script)),
+    name = known.get(has[0] ?? "")?.list.find(([s]) => s === script)?.[1] ?? script;
+  return {
+    // The project of a chat that was not found yet is not known, so nothing can be said about it.
+    known:
+      projects.length > 0 &&
+      (one !== undefined || where === "") &&
+      projects.every((name) => known.get(name)?.sure),
+    projects,
+    has,
+    name,
+  };
 }
 function scriptChoices(see: See, where: string): Options {
   const { projects } = scriptIn(see, where, ""),
     known = scriptsOf(see),
     all = new Map<string, { readonly name: string; n: number }>();
-  for (const id of projects)
-    for (const [script, name] of known.get(id) ?? []) {
+  for (const project of projects)
+    for (const [script, name] of known.get(project)?.list ?? []) {
       const entry = all.get(script) ?? { name, n: 0 };
       entry.n++;
       all.set(script, entry);
@@ -343,16 +539,13 @@ function scriptChoices(see: See, where: string): Options {
 }
 
 const looking = new Set<string>();
-/** The name of a chat. Given the desk, asks the computer for one that is not known yet. */
-function chatName(see: See, id: string, desk?: PipeDesk) {
+/** The name of a chat. Given the desk, looks for one that is not known yet. */
+function chatName(see: See, id: string, desk?: PipeEdit) {
   if (id && desk && !see.threads.has(id) && !looking.has(id)) {
     looking.add(id);
-    void desk.server
-      .ask("threads.find", { ids: [id] })
-      .then(([thread]) => {
-        see.threads.set(id, thread ?? null);
-        desk.check();
-      })
+    void see
+      .findChat(id)
+      .then((known) => known && desk.check())
       .catch(() => undefined)
       .finally(() => looking.delete(id));
   }
@@ -364,19 +557,38 @@ const MAY: Options = [
   ["auto-accept-edits", "משנים קבצים לבד, ושואלים על השאר"],
   ["auto", "הספק מאשר לבד מה שרגיל"],
 ];
+/** Shown on an action that comes after another one. */
+const AFTER: Field = {
+    id: "after",
+    type: "select",
+    label: "מתי, לפי הפעולה שלפניה",
+    hint: ENDING_HINT,
+    value: "any",
+    options: ENDINGS,
+    when: (p) => Number(p.step) > 0,
+  },
+  THEN = port("then", ACT, "ומה אחר כך", { one: true, optional: true });
 export const ruleNodes = (see: See): readonly NodeDef[] => [
   {
     type: "rule",
     group: "rule",
     title: "כלל",
-    hint: "מה לעשות כשסוכן מסיים. מחברים אליו פעולה אחת: סוכנים בודקים, סקריפט או תהליך.",
+    hint: "מה לעשות כשמגיע רגע מסוים בשיחה. מחברים אותו לרגע, ומחברים אליו פעולה אחת או כמה בזו אחר זו.",
     icon: "hook",
-    inputs: [port("in", RULE, "הרגע", { fixed: true })],
+    inputs: [port("in", RULE, "הרגע")],
     outputs: [port("out", ACT, "הפעולה", { one: true })],
     power: "on",
     fields: [
       { id: "on", type: "toggle", label: "הכלל פועל", value: true },
       { id: "name", type: "text", label: "שם", value: NEW_NAME, placeholder: "למשל: בודק שני" },
+      {
+        id: "moment",
+        type: "select",
+        label: "מתי",
+        hint: "אפשר גם לחבר את הכלל לכרטיס של רגע אחר.",
+        value: "run_settled",
+        options: MOMENTS.map(([moment, , label]) => [moment, label]),
+      },
       {
         id: "where",
         type: "select",
@@ -393,7 +605,7 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
         type: "select",
         label: "הפרויקט",
         value: "",
-        options: see.projects,
+        options: (p) => see.projectNames(p.project),
         when: (p) => p.where === "project",
       },
       {
@@ -402,9 +614,41 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
         label: "השיחה",
         value: "",
         none: "לא נבחרה שיחה",
+        anywhere: true,
         when: (p) => p.where === "thread",
       },
-      { id: "ends", type: "many", label: "אחרי איזה סיום", options: ENDS, value: ["completed"] },
+      {
+        id: "ends",
+        type: "many",
+        label: "אחרי איזה סיום",
+        options: ENDS,
+        value: ["completed"],
+        when: (p) => p.moment === "run_settled",
+      },
+      {
+        id: "changed",
+        type: "toggle",
+        label: "רק אם השתנו קבצים",
+        value: false,
+        when: hasChanges,
+      },
+      {
+        id: "long",
+        type: "toggle",
+        label: "רק אחרי ריצה ארוכה",
+        value: false,
+        when: hasRun,
+      },
+      {
+        id: "minutes",
+        type: "number",
+        label: "כמה זמן לפחות",
+        min: 1,
+        max: 720,
+        unit: "דקות",
+        value: 5,
+        when: (p) => p.long === true && hasRun(p),
+      },
       {
         id: "children",
         type: "toggle",
@@ -414,14 +658,44 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     ],
   },
   {
+    type: JUDGE,
+    group: "rule",
+    title: "שאלה לפני שמתחילים",
+    hint: "מנוע ההחלטות קורא מה היה בשיחה ועונה כן או לא. רק אם התשובה כן הכלל ממשיך.",
+    icon: "ear",
+    inputs: [port("in", ACT, "הכלל")],
+    outputs: [port("out", ACT, "אם כן", { one: true })],
+    fields: [
+      {
+        id: "question",
+        type: "area",
+        label: "מה לשאול",
+        value: "",
+        placeholder: "למשל: האם השתנה משהו שקשור לתשלומים?",
+      },
+      {
+        id: "sure",
+        type: "range",
+        label: "כמה בטוח צריך להיות שכן",
+        min: 50,
+        max: 95,
+        step: 1,
+        unit: "%",
+        value: 70,
+      },
+    ],
+  },
+  {
     type: "agents",
     group: "do",
     title: "סוכנים בודקים",
-    hint: "כל בודק הוא שיחה חדשה באותה תיקייה. הוא מקבל את ההנחיה, את מה שהתבקש ואת התשובה של הסוכן.",
+    hint: "כל בודק הוא שיחה חדשה באותה תיקייה. הוא מקבל את ההנחיה, את מה שהתבקש, את התשובה של הסוכן ואת מה שיצא מהפעולה הקודמת של הכלל.",
     icon: "people",
+    step: ACT,
     inputs: [port("in", ACT, "הכלל")],
-    outputs: [port("out", ANSWER, "התשובה", { one: true })],
+    outputs: [THEN, port("out", ANSWER, "התשובה", { one: true, optional: true })],
     fields: [
+      AFTER,
       {
         id: "prompt",
         type: "area",
@@ -470,9 +744,11 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     title: "סקריפט של הפרויקט",
     hint: "אחת הפעולות שמוגדרות בפרויקט, למשל בדיקות. היא רצה בתיקייה של השיחה ומקבלת את התשובה של הסוכן.",
     icon: "code",
+    step: ACT,
     inputs: [port("in", ACT, "הכלל")],
-    outputs: [port("out", ANSWER, "התשובה", { one: true })],
+    outputs: [THEN, port("out", ANSWER, "התשובה", { one: true, optional: true })],
     fields: [
+      AFTER,
       {
         id: "script",
         type: "select",
@@ -497,11 +773,13 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     type: "workflow",
     group: "do",
     title: "תהליך",
-    hint: "מתחיל תהליך שמוגדר במחשב ולא מחכה לו, אז אין תשובה שחוזרת לשיחה.",
+    hint: "מתחיל תהליך שמוגדר במחשב ולא מחכה לו, אז אין תשובה שחוזרת לשיחה, ומה שאחריו מתחיל מיד.",
     icon: "branch",
+    step: ACT,
     inputs: [port("in", ACT, "הכלל")],
-    outputs: [],
+    outputs: [THEN],
     fields: [
+      AFTER,
       {
         id: "name",
         type: "select",
@@ -515,45 +793,88 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     type: "wake",
     group: "do",
     title: "בחזרה לסוכן",
-    hint: "התשובה נשלחת לסוכן כהודעה, והוא ממשיך לפיה. בלי הכרטיס הזה קוראים אותה בלשונית של ההרצות.",
+    hint: "התשובה של הפעולה האחרונה נשלחת לסוכן כהודעה, והוא ממשיך לפיה. בלי הכרטיס הזה קוראים אותה בלשונית של ההרצות.",
     icon: "send",
     inputs: [port("in", ANSWER, "התשובה")],
     outputs: [],
-    fields: [],
+    fields: [
+      {
+        id: "on",
+        type: "select",
+        label: "מתי להעיר אותו",
+        hint: ENDING_HINT,
+        value: "any",
+        options: ENDINGS,
+      },
+      {
+        id: "message",
+        type: "area",
+        label: "מה לכתוב לו לפני התשובה",
+        value: "",
+        placeholder: "למשל: לתקן רק מה שחשוב, ולא לשנות את העיצוב",
+      },
+    ],
   },
 ];
 
 /** Runs after every edit: keeps the wires and the cards of a rule together. */
 export function arrangeRules(graph: Graph) {
-  const node = (id: string) => graph.nodes.find((n) => n.id === id);
+  const node = (id: string) => graph.nodes.find((n) => n.id === id),
+    ids = new Set<Value>();
   for (const n of ruleCards(graph)) {
-    if (!n.params.id) n.params = { ...n.params, id: `rule-${freshId()}${freshId()}` };
-    if (!graph.wires.some((w) => w.to === n.id)) graph.wires.push(wire(DONE, "rules", n.id, "in"));
+    // A copy of a rule is a rule of its own.
+    if (!n.params.id || ids.has(n.params.id))
+      n.params = { ...n.params, id: `rule-${freshId()}${freshId()}` };
+    ids.add(n.params.id);
+    const from = graph.wires.find((w) => w.to === n.id)?.from,
+      moment = MOMENTS.find(([, card]) => card === from)?.[0];
+    if (moment && n.params.moment !== moment) n.params = { ...n.params, moment };
   }
-  // A rule does one thing and an answer goes one way, so a later wire takes the place of the first.
+  // An action has one next and an answer goes one way, so a later wire takes the place of the first.
   graph.wires = graph.wires.filter(
     (w, i) =>
-      !["rule", ...ACTIONS].includes(node(w.from)?.type ?? "") ||
+      !["rule", JUDGE, ...ACTIONS].includes(node(w.from)?.type ?? "") ||
       !graph.wires.some((o, j) => j > i && o.from === w.from && o.out === w.out),
   );
-  for (const w of graph.wires) {
-    const from = node(w.from),
-      to = node(w.to);
-    if (!from || !to || w.out !== "out") continue;
-    const more =
-      to.type === "script" && from.type === "rule" ? { for: reach(from.params) } : undefined;
-    if (to.params.of !== from.id || (more && to.params.for !== more.for))
-      to.params = { ...to.params, of: from.id, ...more };
+  for (const card of ruleCards(graph)) {
+    const { way, actions, answers } = linksOf(graph, card),
+      wake = graph.nodes.find(
+        (n) =>
+          n.type === "wake" &&
+          (n.params.rule === card.id ||
+            graph.wires.some((w) => w.to === n.id && way.some((o) => o.id === w.from))),
+      ),
+      from = wake && graph.wires.find((w) => w.to === wake.id)?.from;
+    // The last answer goes back, whichever action comes to be last. Without any wire it was cut.
+    if (wake && answers && from !== answers.id && (from || !node(String(wake.params.of)))) {
+      graph.wires = graph.wires.filter((w) => w.to !== wake.id);
+      graph.wires.push(wire(answers.id, "out", wake.id, "in"));
+    }
+    if (wake && wake.params.rule !== card.id) wake.params = { ...wake.params, rule: card.id };
+    way.forEach((n, i) => {
+      const more = {
+        of: (way[i - 1] ?? card).id,
+        ...(isAction(n.type) ? { step: actions.indexOf(n) } : {}),
+        ...(n.type === "script" ? { for: reach(card.params) } : {}),
+      };
+      if (Object.entries(more).some(([key, value]) => n.params[key] !== value))
+        n.params = { ...n.params, ...more };
+    });
   }
-  // Deleting a rule takes its action along, and so does wiring another action in its place. The
+  for (const w of graph.wires) {
+    const to = node(w.to);
+    if (to?.type === "wake" && to.params.of !== w.from) to.params = { ...to.params, of: w.from };
+  }
+  // Deleting a rule takes its actions along, and so does wiring another action in their place. The
   // same goes for an action and its way back.
   const left = (n: BoardNode) => {
-    const owner = n.params.of;
-    if (typeof owner !== "string") return false;
-    if (!node(owner)) return true;
+    const owner = typeof n.params.of === "string" ? node(n.params.of) : undefined;
+    if (typeof n.params.of !== "string") return false;
+    if (!owner) return true;
+    const out = n.type === "wake" ? "out" : onOut(owner.type);
     return (
       !graph.wires.some((w) => w.to === n.id) &&
-      graph.wires.some((w) => w.from === owner && w.out === "out")
+      graph.wires.some((w) => w.from === owner.id && w.out === out)
     );
   };
   for (let before = -1; before !== graph.nodes.length;) {
@@ -562,13 +883,18 @@ export function arrangeRules(graph: Graph) {
     graph.wires = graph.wires.filter((w) => node(w.from) && node(w.to));
   }
 }
-/** A card of an action that the rule has saved comes back with what was saved. */
-export function settleRules(graph: Graph, added: BoardNode, key: string, base: Values) {
-  if (key !== "" || !isAction(added.type)) return;
-  const from = graph.wires.find((w) => w.to === added.id)?.from,
+/** Follows one change: a new card gets its wire or what was saved, and a moment its card. */
+export function settleRules(graph: Graph, card: BoardNode, key: string, base: Values) {
+  if (card.type === "rule" && (key === "moment" || key === "")) {
+    if (key === "" && graph.wires.some((w) => w.to === card.id)) return;
+    graph.wires = graph.wires.filter((w) => w.to !== card.id);
+    graph.wires.push(wire(cardOf(card.params.moment), "rules", card.id, "in"));
+  }
+  if (key !== "" || !isAction(card.type)) return;
+  const from = graph.wires.find((w) => w.to === card.id)?.from,
     rule = graph.nodes.find((n) => n.id === from && n.type === "rule"),
     saved = rulesIn(base).find((r) => r.id === rule?.params.id);
-  added.params = { ...added.params, ...KINDS[added.type].face(blockOf(saved, added.type)) };
+  card.params = { ...card.params, ...KINDS[card.type].face(blockOf(saved, card.type)) };
 }
 
 const ALL_ENDS = ENDS.length,
@@ -577,50 +903,71 @@ const ALL_ENDS = ENDS.length,
 export function ruleWarnings(graph: Graph, values: Values, see: See): readonly Note[] {
   const out: Note[] = [],
     saved = rulesIn(values),
-    projects = see.get("projects"),
+    projects = see.get("projects.all"),
     workflows = see.get("workflows"),
     ready = see.get("models") && new Set(see.providers.filter((p) => p.ready).map((p) => p.id));
   for (const card of ruleCards(graph)) {
     const p = card.params,
-      { action } = linksOf(graph, card),
+      { judges, actions, wake } = linksOf(graph, card),
+      rule = saved.find((r) => r.id === p.id),
       warn = (text: string, node = card.id) => out.push({ text, node });
     if (p.on !== true) continue;
-    if (!action) warn("לכלל אין פעולה, אז הוא לא עושה כלום");
-    if (!(p.ends as readonly string[]).length) warn("לא סומן אף סיום, אז הכלל לא ירוץ אף פעם");
-    if (p.where === "project" && p.project && projects?.every((o) => o.id !== p.project))
+    if (!actions.length) warn("לכלל אין פעולה, אז הוא לא עושה כלום");
+    if (p.moment === "run_settled" && !(p.ends as readonly string[]).length)
+      warn("לא סומן אף סיום, אז הכלל לא ירוץ אף פעם");
+    if (
+      p.where === "project" &&
+      p.project &&
+      projects?.every((o) => o.name !== p.project && !o.ids.includes(String(p.project)))
+    )
       warn("הפרויקט כבר לא קיים, אז הכלל לא ירוץ");
     if (p.where === "thread" && see.threads.get(String(p.thread)) === null)
       warn("השיחה כבר לא קיימת, אז הכלל לא ירוץ");
-    // A saved rule can name an action and hold no settings for it. The server skips such a rule.
-    if (action && saved.find((rule) => rule.id === p.id)?.[action.type as Action] === undefined)
-      warn("לפעולה הזאת אין הגדרות שמורות, אז הכלל מדולג", action.id);
-    else if (action?.type === "agents") {
-      if (ready && modelsOf(action.params).some((m) => m && !ready.has(m.instanceId)))
-        warn("הספק של אחד הבודקים לא זמין עכשיו, אז הבודק הזה ייכשל", action.id);
-    } else if (action?.type === "script" && action.params.script) {
-      const { known, projects: all, has } = scriptIn(see, reach(p), String(action.params.script));
-      if (known && !has.length)
-        warn(
-          all.length === 1
-            ? "לפרויקט הזה אין סקריפט כזה, אז הכלל ידולג"
-            : "לאף פרויקט אין סקריפט כזה, אז הכלל ידולג תמיד",
-          action.id,
-        );
-    } else if (action?.type === "workflow" && action.params.name) {
-      if (values.workflowsEnabled === false)
-        warn("תהליכים כבויים במחשב הזה, אז הכלל ייכשל", action.id);
-      else if (workflows?.every((w) => w.name !== action.params.name))
-        warn("אין במחשב תהליך בשם הזה, אז הכלל ייכשל", action.id);
-    }
+    if (judges[0] && see.get("magic.engine")?.ready === false)
+      warn("אין מפתח למנוע ההחלטות, אז הכלל לא יתחיל אף פעם", judges[0].id);
+    if (wake && p.moment === "thread_settled") warn("התשובה תפתח את השיחה מחדש", wake.id);
+    if (wake && p.moment === "limit_reached")
+      warn("עד שהמכסה מתחדשת הסוכן לא יכול להמשיך לפי התשובה", wake.id);
+    actions.forEach((action, i) => {
+      const step = i ? rule && stepsOf(rule)[i - 1] : rule;
+      // A saved rule can name an action and hold no settings for it. The server skips such a rule.
+      if (step?.[action.type as Action] === undefined)
+        warn("לפעולה הזאת אין הגדרות שמורות, אז היא מדולגת", action.id);
+      else if (action.type === "agents") {
+        if (ready && modelsOf(action.params).some((m) => m && !ready.has(m.instanceId)))
+          warn("הספק של אחד הבודקים לא זמין עכשיו, אז הבודק הזה ייכשל", action.id);
+      } else if (action.type === "script" && action.params.script) {
+        const { known, projects: all, has } = scriptIn(see, reach(p), String(action.params.script));
+        if (known && !has.length)
+          warn(
+            all.length === 1
+              ? "לפרויקט הזה אין סקריפט כזה, אז הפעולה תדולג"
+              : "לאף פרויקט אין סקריפט כזה, אז הפעולה תדולג תמיד",
+            action.id,
+          );
+      } else if (action.type === "workflow" && action.params.name) {
+        if (values.workflowsEnabled === false)
+          warn(`תהליכים כבויים ${see.at}, אז הפעולה תיכשל`, action.id);
+        else if (workflows?.every((w) => w.name !== action.params.name))
+          warn(`אין ${see.at} תהליך בשם הזה, אז הפעולה תיכשל`, action.id);
+      }
+    });
   }
   return out;
 }
 
 /** The middle of a card of a rule. */
-export function ruleSays(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
+export function ruleSays(node: BoardNode, see: See, desk: PipeEdit): string | undefined {
   const p = node.params,
-    wired = desk.board.graph.wires.some((w) => w.from === node.id),
-    lands = (otherwise: string) => (wired ? "חוזר לסוכן" : otherwise);
+    goes = (out: string) => desk.board.graph.wires.some((w) => w.from === node.id && w.out === out),
+    lands = (otherwise: string) =>
+      goes("out") ? "חוזר לסוכן" : goes("then") ? "עובר לפעולה הבאה" : otherwise,
+    first =
+      Number(p.step) > 0 && p.after === "completed"
+        ? "רק אם הפעולה הקודמת הצליחה · "
+        : Number(p.step) > 0 && p.after === "failed"
+          ? "רק אם הפעולה הקודמת נכשלה · "
+          : "";
   switch (node.type) {
     case "rule": {
       const ends = p.ends as readonly string[],
@@ -636,33 +983,45 @@ export function ruleSays(node: BoardNode, see: See, desk: PipeDesk): string | un
                 : "לא נבחרה שיחה"
               : "בכל השיחות",
         when =
-          ends.length === ALL_ENDS
-            ? "אחרי כל סיום"
-            : ends.length
-              ? `כשהסוכן ${ENDS.filter(([end]) => ends.includes(end))
-                  .map(([, label]) => label)
-                  .join(" או ")}`
-              : "לא סומן סיום";
-      return `${where} · ${when}${p.children === true ? " · גם סוכני משנה" : ""}`;
+          p.moment !== "run_settled"
+            ? MOMENTS.find(([moment]) => moment === p.moment)?.[2]
+            : ends.length === ALL_ENDS
+              ? "אחרי כל סיום"
+              : ends.length
+                ? `כשהסוכן ${ENDS.filter(([end]) => ends.includes(end))
+                    .map(([, label]) => label)
+                    .join(" או ")}`
+                : "לא סומן סיום";
+      return [
+        where,
+        when,
+        p.changed === true && hasChanges(p) && "רק אם השתנו קבצים",
+        p.long === true && hasRun(p) && `רק אחרי ${String(p.minutes)} דקות עבודה`,
+        p.children === true && "גם סוכני משנה",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     }
+    case JUDGE:
+      return p.question ? `${String(p.question)} (${String(p.sure)}% ומעלה)` : "לא נכתבה שאלה";
     case "agents": {
       const models = modelsOf(p),
         names = [...new Set(models.map((m) => (m ? see.model(m) : "המודל של הפרויקט")))];
       return models.length === 1
-        ? `בודק אחד: ${names[0]}. מה שהוא כותב ${lands("נשאר בשיחה שלו")}`
-        : `${models.length} בודקים: ${names.join(", ")}. מה שהם כותבים ${lands("נשאר בשיחות שלהם")}`;
+        ? `${first}בודק אחד: ${names[0]}. מה שהוא כותב ${lands("נשאר בשיחה שלו")}`
+        : `${first}${models.length} בודקים: ${names.join(", ")}. מה שהם כותבים ${lands("נשאר בשיחות שלהם")}`;
     }
     case "script": {
       scriptsOf(see, desk);
       if (!p.script) return "לא נבחר סקריפט";
       const { known, projects, has, name } = scriptIn(see, String(p.for ?? ""), String(p.script)),
         partly = known && has.length > 0 && has.length < projects.length;
-      return `${name}${partly ? `, ב־${has.length} מתוך ${projects.length} פרויקטים` : ""}. מה שהוא מדפיס ${lands("נשמר בהרצות")}`;
+      return `${first}${name}${partly ? `, ב־${has.length} מתוך ${projects.length} פרויקטים` : ""}. מה שהוא מדפיס ${lands("נשמר בהרצות")}`;
     }
     case "workflow":
-      return p.name ? `${p.name}. לא מחכים שיסתיים` : "לא נבחר תהליך";
+      return p.name ? `${first}${p.name}. לא מחכים שיסתיים` : "לא נבחר תהליך";
     case "wake":
-      return "הסוכן מקבל את התשובה וממשיך";
+      return `${p.on === "completed" ? "כשהפעולה הצליחה " : p.on === "failed" ? "כשהפעולה נכשלה " : ""}הסוכן מקבל ${p.message ? "את ההודעה שלך ואת התשובה" : "את התשובה"} וממשיך`;
     default:
       return undefined;
   }
@@ -673,18 +1032,24 @@ const CHECK =
   FIX =
     "למטה יש מה שהתבקש ומה שהסוכן ענה. לבדוק את העבודה עצמה בתיקייה, ולכתוב רשימה קצרה של מה שצריך לתקן, מהחשוב לפחות חשוב. אם אין מה לתקן, לכתוב רק: בסדר. לא לשנות קבצים.",
   WHY =
-    "הריצה הזאת נכשלה או נעצרה באמצע. לפי מה שהתבקש ומה שהסוכן הספיק לכתוב, להסביר בשתיים או שלוש שורות מה קרה ומה כדאי לעשות עכשיו. לא לשנות קבצים.";
+    "הריצה הזאת נכשלה או נעצרה באמצע. לפי מה שהתבקש ומה שהסוכן הספיק לכתוב, להסביר בשתיים או שלוש שורות מה קרה ומה כדאי לעשות עכשיו. לא לשנות קבצים.",
+  BROKE =
+    "הבדיקות של הפרויקט נכשלו אחרי העבודה של הסוכן. למטה יש מה שהן הדפיסו. למצוא את הסיבה ולכתוב בקצרה מה צריך לתקן ואיפה. לא לשנות קבצים.",
+  GO_ON =
+    "הסוכן נעצר באמצע כי נגמרה לו מכסת השימוש. למטה יש מה שהתבקש ומה שהספיק לענות. לבדוק בתיקייה מה כבר נעשה, ולסיים את מה שנשאר.";
 interface Ready {
   readonly title: string;
   readonly note: string;
-  rule(see: See): Omit<Rule, "id" | "on" | "enabled">;
+  rule(see: See): Omit<Rule, "id" | "on" | "enabled"> & { readonly on?: Moment };
 }
 const one = (prompt: string): NonNullable<Rule["agents"]> => ({ prompt, reviewers: [{}] }),
   /** A rule for one project starts with the only project there is, or else waits for a choice. */
   inOne = (see: See): Rule["scope"] => {
-    const all = see.get("projects") ?? [];
-    return { type: "project", projectId: all.length === 1 ? all[0]!.id : "" };
-  };
+    const all = see.projectNames("");
+    return { type: "project", projectId: all.length === 1 ? all[0]![0] : "" };
+  },
+  EVERY = { type: "global" } as const,
+  ENDED = ["completed"];
 /** Rules that are ready to add. Each of them is only a start, and nothing of it is saved yet. */
 export const READY: readonly Ready[] = [
   {
@@ -692,10 +1057,29 @@ export const READY: readonly Ready[] = [
     note: "בודק אחד קורא כל תשובה שהסתיימה, בכל הפרויקטים. בשיחה מופיע קישור למה שכתב",
     rule: () => ({
       name: "בודק שני",
-      scope: { type: "global" },
-      outcomes: ["completed"],
+      scope: EVERY,
+      outcomes: ENDED,
       action: "agents",
       agents: one(CHECK),
+    }),
+  },
+  {
+    title: "בודק שני רק לעבודה רגישה",
+    note: "קודם נשאלת שאלה: האם השתנה משהו שקשור לכסף, להרשאות או למחיקה. רק אם כן, בודק אחד קורא את העבודה והסוכן מתקן",
+    rule: () => ({
+      name: "בודק לעבודה רגישה",
+      scope: EVERY,
+      outcomes: ENDED,
+      when: { changedFiles: true },
+      judge: {
+        question:
+          "האם בעבודה הזאת השתנה משהו שקשור לתשלומים, להרשאות, לסיסמאות או למחיקה של נתונים?",
+        confidence: 0.7,
+      },
+      action: "agents",
+      agents: one(FIX),
+      delivery: "wake",
+      wakeMessage: "בודק נוסף קרא את העבודה. לתקן את מה שחשוב, ולכתוב מה לא תוקן ולמה.",
     }),
   },
   {
@@ -709,7 +1093,7 @@ export const READY: readonly Ready[] = [
       return {
         name: "שלושה בודקים",
         scope: inOne(see),
-        outcomes: ["completed"],
+        outcomes: ENDED,
         action: "agents",
         agents: { prompt: FIX, reviewers: [...models, {}, {}, {}].slice(0, 3) },
         delivery: "wake",
@@ -718,13 +1102,30 @@ export const READY: readonly Ready[] = [
   },
   {
     title: "בדיקות אחרי כל תשובה",
-    note: "בפרויקט אחד: סקריפט של הפרויקט רץ אחרי כל תשובה, ומה שהוא מדפיס חוזר לסוכן גם כשהכול עבר",
+    note: "בפרויקט אחד: סקריפט של הפרויקט רץ כשהשתנו קבצים. הסוכן ממשיך לעבוד רק אם הסקריפט נכשל",
     rule: (see) => ({
       name: "בדיקות",
       scope: inOne(see),
-      outcomes: ["completed"],
+      outcomes: ENDED,
+      when: { changedFiles: true },
       action: "script",
       script: { scriptId: "" },
+      delivery: "wake",
+      wakeOn: "failed",
+      wakeMessage: "הבדיקות נכשלו. למטה יש מה שהן הדפיסו. לתקן ולבדוק שוב.",
+    }),
+  },
+  {
+    title: "בדיקות, ואז מישהו שמוצא למה נכשלו",
+    note: "בפרויקט אחד: קודם רץ סקריפט. רק אם הוא נכשל, בודק אחד מחפש את הסיבה והסוכן מקבל אותה",
+    rule: (see) => ({
+      name: "בדיקות וסיבה",
+      scope: inOne(see),
+      outcomes: ENDED,
+      when: { changedFiles: true },
+      action: "script",
+      script: { scriptId: "" },
+      next: [{ action: "agents", agents: one(BROKE), after: "failed" }],
       delivery: "wake",
     }),
   },
@@ -733,10 +1134,34 @@ export const READY: readonly Ready[] = [
     note: "כשסוכן נכשל או נעצר באמצע, בודק אחד מסביר מה קרה. בשיחה מופיע קישור להסבר",
     rule: () => ({
       name: "מה השתבש",
-      scope: { type: "global" },
+      scope: EVERY,
       outcomes: ["interrupted", "failed"],
       action: "agents",
       agents: one(WHY),
+    }),
+  },
+  {
+    title: "סוכן אחר ממשיך כשנגמרת המכסה",
+    note: "שיחה חדשה באותה תיקייה מסיימת את העבודה. צריך לבחור לה מודל של ספק אחר",
+    rule: () => ({
+      name: "ממשיך אחרי המכסה",
+      on: "limit_reached",
+      scope: EVERY,
+      outcomes: ENDED,
+      action: "agents",
+      agents: one(GO_ON),
+    }),
+  },
+  {
+    title: "סקריפט אחרי מיזוג",
+    note: "בפרויקט אחד: כשה־PR של השיחה מוזג, רץ סקריפט של הפרויקט, למשל פרסום",
+    rule: (see) => ({
+      name: "אחרי מיזוג",
+      on: "pull_request_merged",
+      scope: inOne(see),
+      outcomes: ENDED,
+      action: "script",
+      script: { scriptId: "" },
     }),
   },
   {
@@ -745,7 +1170,7 @@ export const READY: readonly Ready[] = [
     rule: () => ({
       name: "בודק לשיחה אחת",
       scope: { type: "thread", threadId: "" },
-      outcomes: ["completed"],
+      outcomes: ENDED,
       action: "agents",
       agents: one(CHECK),
     }),
@@ -753,18 +1178,20 @@ export const READY: readonly Ready[] = [
   {
     title: "כלל ריק",
     note: "מתחילים מכרטיס של כלל, ומחברים אליו פעולה",
-    rule: () => ({
-      name: NEW_NAME,
-      scope: { type: "global" },
-      outcomes: ["completed"],
-      action: "off",
-    }),
+    rule: () => EMPTY,
   },
 ];
+const EMPTY = { name: NEW_NAME, scope: EVERY, outcomes: ENDED, action: "off" } as const;
+/** A rule with nothing in it yet, on one moment. */
+export const emptyOn = (on: Moment): Ready => ({
+  title: NEW_NAME,
+  note: "",
+  rule: () => ({ ...EMPTY, on }),
+});
 /** The canvas with one more rule, and the card of that rule. */
 export function withRule(graph: Graph, ready: Ready, see: See) {
   const id = `rule-${freshId()}${freshId()}`,
-    added = drawRules([{ ...ready.rule(see), id, on: "run_settled", enabled: true }]),
+    added = drawRules([{ on: "run_settled", ...ready.rule(see), id, enabled: true }]),
     right = Math.max(0, ...graph.nodes.map((n) => n.x)) + COLUMN;
   for (const n of added.nodes) n.x = right;
   return {

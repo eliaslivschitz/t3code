@@ -2,6 +2,7 @@ import {
   SPEECH_SYNTHESIS_MAX_TEXT,
   speechSpeedAppliedByProvider,
   type EnvironmentId,
+  type OrchestrationV2RunStatus,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisLevel,
@@ -393,6 +394,44 @@ export function readAloudButtonAction(state: ReadAloudState, id: string) {
   return state.status === "paused" ? ("resume" as const) : ("read" as const);
 }
 
+interface OpenRun {
+  readonly runId: string;
+  readonly status: OrchestrationV2RunStatus;
+  readonly turnEnded?: boolean | undefined;
+}
+interface ReplyMessage {
+  readonly role: string;
+  readonly runId: string | null;
+  readonly streaming: boolean;
+  readonly text: string;
+}
+/**
+ * Finds the reply to read by itself as an open thread changes: the last one of a run that was seen
+ * working and then finished. A reply that was ready before the thread opened is never one.
+ */
+export function createFinishedReplies() {
+  let working: string | null = null;
+  return <Message extends ReplyMessage>(
+    run: OpenRun | null,
+    messages: () => ReadonlyArray<Message>,
+  ): Message | undefined => {
+    if (run === null) return undefined;
+    const active = ["preparing", "starting", "running", "waiting"].includes(run.status);
+    if (active && run.turnEnded !== true) working = run.runId;
+    else if (!active && run.status !== "completed") working = null;
+    else if (working === run.runId) {
+      const reply = messages().findLast(
+        (message) => message.role === "assistant" && message.runId === run.runId,
+      );
+      if (reply && !reply.streaming && reply.text.trim()) {
+        working = null;
+        return reply;
+      }
+    }
+    return undefined;
+  };
+}
+
 export function createReadAloudController(
   /** `from` is the offset in `text` where the audio should start, after a spoken lead-in. */
   prepare: (
@@ -520,7 +559,7 @@ export function createReadAloudController(
       appOrigins: host.appOrigins,
     };
     if (request !== requests) return;
-    const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
+    const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words, settings);
     const offset =
       from === undefined
         ? 0
@@ -701,6 +740,7 @@ export function createReadAloudController(
         reading.markdown,
         reading.settings.skipCodeBlocks,
         reading.words,
+        reading.settings,
       );
       const at = spokenWordStart(speech, from);
       if (at === undefined) return null;
@@ -721,6 +761,7 @@ export function createReadAloudController(
         current.markdown,
         current.settings.skipCodeBlocks,
         current.words,
+        current.settings,
       );
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined

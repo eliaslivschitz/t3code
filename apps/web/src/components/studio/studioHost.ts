@@ -3,6 +3,7 @@ import { ThreadId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { cameraTakesEnvironment } from "../../state/cameraTakes";
 import { magicComposerEnvironment } from "../../state/magicComposer";
@@ -12,7 +13,9 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
-import { environmentThreadShells } from "../../state/threads";
+import { studioCanvasEnvironment } from "../../state/studioCanvases";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { studioReadAloud } from "./studioReadAloud";
 import { studioVoice } from "./studioVoice";
 
 export const createStudioHost = (router: AnyRouter): StudioHost => ({
@@ -24,9 +27,14 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
   magicComposer: magicComposerEnvironment,
   magicComposerSync,
   cameraTakes: cameraTakesEnvironment,
+  canvases: studioCanvasEnvironment,
   projects: environmentProjects,
-  threads: environmentThreadShells,
+  threads: {
+    threadShellsAtom: environmentThreadShells.threadShellsAtom,
+    start: { source: "web", newId: randomUUID, turn: threadEnvironment.startTurn },
+  },
   voice: studioVoice,
+  readAloud: studioReadAloud,
   sound: "here",
   // A browser that is not on one of the computers has none of its own: the page picks a connected one.
   preferredEnvironment: () => appAtomRegistry.get(localEnvironmentIdAtom),

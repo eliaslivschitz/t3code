@@ -250,6 +250,14 @@ async function runHere(
   return out as unknown as Tensors;
 }
 
+let rested = 0;
+/** Calls follow each other without a gap in which a message could come in, so one is made here. */
+async function rest() {
+  if (performance.now() - rested < 100) return;
+  await new Promise((r) => setTimeout(r));
+  rested = performance.now();
+}
+
 let calls = 0;
 const waiting = new Map<number, { resolve: (t: Tensors) => void; reject: (e: Error) => void }>();
 const ask = (message: (id: number) => FromWorker) =>
@@ -272,13 +280,16 @@ function open(m: Extract<ToWorker, { op: "open" }>) {
   // Decided before any small helper model asks for the CPU build, which has no GPU support at all.
   if (device === "gpu" && !native.includes("gpu")) runtimeKind ??= "gpu";
   const made = (async () => {
-    const processor = await PROCESSORS[m.type]!({
+    return PROCESSORS[m.type]!({
       params: m.params,
       voice: m.voice,
       note: (text) => post({ op: "note", node, message: text }),
       text: async (file) => new TextDecoder().decode(await pull(FILES[file]!, "מילון")),
       bytes: (file) => pull(FILES[file]!, "מילון"),
-      run: (model, feeds, options = {}) => {
+      run: async (model, feeds, options = {}) => {
+        await rest();
+        // Nobody waits for the rest of a long text, so its work ends in the middle.
+        if (entry.dead) throw new Error("closed");
         const m = MODELS[model]!,
           on = placeOf(m, device, native);
         // The phone runs a model several times faster than the page can, except the smallest ones:
@@ -292,20 +303,27 @@ function open(m: Extract<ToWorker, { op: "open" }>) {
       emit: (port, kind, item) => {
         if (kind !== "audio") return post({ op: "emit", node, port, kind, item });
         // A copy, because a processor may go on using the samples it handed out.
-        const { t, x } = item as AudioItem,
-          own = x.slice();
-        post({ op: "emit", node, port, kind, item: { t, x: own } }, [own.buffer]);
+        const { t, x, full } = item as AudioItem,
+          own = { t, x: x.slice(), ...(full ? { full: full.slice() } : {}) };
+        post(
+          { op: "emit", node, port, kind, item: own },
+          [own.x, own.full].flatMap((v) => (v ? [v.buffer] : [])),
+        );
       },
     });
-    post({ op: "opened", node });
-    return processor;
   })();
   const entry: Open = { made, chain: Promise.resolve(), dead: false };
   nodes.set(node, entry);
-  made.catch((e: unknown) => {
-    entry.dead = true;
-    post({ op: "failed", node, message: message(e) });
-  });
+  // One that was closed before it was ready has neither opened nor failed.
+  made.then(
+    () => {
+      if (!entry.dead) post({ op: "opened", node });
+    },
+    (e: unknown) => {
+      if (!entry.dead) post({ op: "failed", node, message: message(e) });
+      entry.dead = true;
+    },
+  );
 }
 function enqueue(node: string, work: (p: Processor) => Promise<void> | void, after?: () => void) {
   const n = nodes.get(node);

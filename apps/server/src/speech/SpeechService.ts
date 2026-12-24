@@ -209,7 +209,7 @@ const countCue = (text: string, cue: string) => {
   return text.match(pattern)?.length ?? 0;
 };
 
-const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, number> = {
+export const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, number> = {
   immediately: 0,
   min_2: 2 * 60_000,
   min_5: 5 * 60_000,

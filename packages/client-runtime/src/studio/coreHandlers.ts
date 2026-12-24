@@ -1,15 +1,19 @@
 import {
   ClientServerSettingsPatch,
-  type EnvironmentId,
-  MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
   ProjectId,
   requiredScopesForServerSettingsPatch,
   sessionGrantsScope,
+  ThreadId,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { magicComposerProjectKey, namesMagicComposerProject } from "@t3tools/shared/magicComposer";
+import { magicComposerProjectKey } from "@t3tools/shared/magicComposer";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -18,11 +22,8 @@ import {
   isAuthorizationFailure,
   isUnknownMethodFailure,
 } from "../rpc/client.ts";
-import {
-  toggleMagicComposerSystemProject,
-  withoutMagicComposerSystemProjects,
-} from "../state/magicComposerSync.ts";
-import type { EnvironmentProject } from "../state/models.ts";
+import { scheduledTaskDefaultModel } from "../scheduledTaskModel.ts";
+import { buildProjectGroups } from "../state/projectGrouping.ts";
 import {
   atomCommandFailureMessage,
   isAtomCommandOutcomeUnknown,
@@ -36,6 +37,7 @@ import type {
   StudioCoreOps,
   StudioCoreTopics,
   StudioModel,
+  StudioProjectGroup,
   StudioProvider,
   StudioValues,
 } from "./coreProtocol.ts";
@@ -60,11 +62,15 @@ const decodePatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
  */
 const OPEN_SETTINGS: ReadonlySet<string> = new Set<keyof ServerSettings>([
   "autoResumeLimitedThreads",
+  "agentInstructions",
   "backgroundCompactionEnabled",
   "cameraTakes",
   "continueThreadsAfterServerUpdate",
+  "continuityMemory",
   "continuityMemoryExtractionModelSelection",
+  "defaultModelSelection",
   "enableContinuityMemory",
+  "fallbackModelSelection",
   "hexLanguage",
   "hexLive",
   "hexModel",
@@ -87,13 +93,59 @@ const OPEN_SETTINGS: ReadonlySet<string> = new Set<keyof ServerSettings>([
   "speechModelUnloadTimeout",
   "speechPostProcessingModelSelection",
   "speechProjectCustomWords",
+  "speechSteps",
   "stallWatchdog",
   "textGenerationModelSelection",
   "threadTitleInstructions",
   "workflowsEnabled",
 ]);
+/** Settings that an older computer drops without a word, by the group its version has to name. */
+const NEWER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
+  beads: [
+    "beads.agentsMayClose",
+    "beads.judgeConfidence",
+    "beads.judgeDoneThreshold",
+    "beads.judgeEnabled",
+    "beads.linkClaimsToBranch",
+    "beads.onBranchMerged",
+    "beads.onThreadArchived",
+    "beads.onThreadDeleted",
+    "beads.onThreadSettled",
+    "beads.ownerLabel",
+  ],
+  hooks: ["lifecycleHooks.flows"],
+  instructions: ["agentInstructions.linkPullRequests", "agentInstructions.own"],
+  memory: ["continuityMemory"],
+  watchdog: ["stallWatchdog.nudgeText", "stallWatchdog.response"],
+};
+function checkVersion(call: StudioCall, paths: readonly string[]) {
+  const known = configOf(call)?.environment.capabilities.studioSettings ?? [],
+    missing = Object.entries(NEWER_SETTINGS).flatMap(([group, settings]) =>
+      known.includes(group) ? [] : settings,
+    ),
+    newer = paths.find((path) => missing.some((s) => path === s || path.startsWith(`${s}.`)));
+  if (newer !== undefined)
+    throw new StudioError("outdated", `That computer's version does not have ${newer}`);
+}
+/** Parts of a setting whose rest names a program that the computer runs. */
+const OPEN_PARTS: ReadonlySet<string> = new Set<`beads.${keyof ServerSettings["beads"]}`>([
+  "beads.agentsMayClose",
+  "beads.enabled",
+  "beads.judgeConfidence",
+  "beads.judgeDoneThreshold",
+  "beads.judgeEnabled",
+  "beads.linkClaimsToBranch",
+  "beads.onBranchMerged",
+  "beads.onThreadArchived",
+  "beads.onThreadDeleted",
+  "beads.onThreadSettled",
+  "beads.ownerLabel",
+  "beads.syncWithThreads",
+]);
 function checkPaths(paths: readonly string[]) {
-  const closed = paths.find((path) => !OPEN_SETTINGS.has(path.split(".")[0]!));
+  const closed = paths.find(
+    (path) => !OPEN_SETTINGS.has(path.split(".")[0]!) && !OPEN_PARTS.has(path),
+  );
   if (closed !== undefined)
     throw new StudioError("unsupported", `The studio does not open the setting ${closed}`);
 }
@@ -206,57 +258,9 @@ export async function patchSettings(
   return command(call, call.host.server.updateSettings, { patch });
 }
 
-const projectsOf = (projects: readonly EnvironmentProject[], environmentId: EnvironmentId) =>
-  projects.filter((project) => project.environmentId === environmentId);
-
-/**
- * The settings as the page shows them. Magic Composer's rules name the system projects of all
- * computers. The page knows only one computer, so it gets the ones there, by their ids there.
- */
-const shownSettings = (settings: ServerSettings, own: readonly EnvironmentProject[]) => ({
-  ...settings,
-  magicComposer: {
-    ...settings.magicComposer,
-    systemProjectIds: own
-      .filter((project) =>
-        namesMagicComposerProject(settings.magicComposer.systemProjectIds, project),
-      )
-      .map((project) => project.id),
-  },
-});
-
-/** The system projects to save when the page chose these on its computer. */
-function savedSystemProjects(
-  { host, environmentId }: StudioCall,
-  saved: readonly string[],
-  chosen: readonly string[],
-) {
-  const projects = host.registry.get(host.projects.projectsAtom);
-  // What changed there changes on every computer that has the project.
-  const changedTo = (selected: boolean) => {
-    const keys = projectsOf(projects, environmentId)
-      .filter(
-        (project) =>
-          chosen.includes(project.id) === selected &&
-          namesMagicComposerProject(saved, project) !== selected,
-      )
-      .map(magicComposerProjectKey);
-    return projects.filter((project) => keys.includes(magicComposerProjectKey(project)));
-  };
-  const next = toggleMagicComposerSystemProject({
-    systemProjectIds: withoutMagicComposerSystemProjects(saved, changedTo(false)),
-    members: changedTo(true),
-    selected: true,
-    machines: host.registry.get(host.magicComposerSync.machinesAtom),
-  });
-  if (next === null)
-    throw new StudioError(
-      "failed",
-      `At most ${MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS} system projects`,
-    );
-  return next;
-}
-
+/** Whether a computer goes by a way that was drawn. One that does not would drop it silently. */
+const walks = (call: Pick<StudioCall, "host" | "environmentId">) =>
+  configOf(call)?.environment.capabilities.magicComposerSteps !== undefined;
 /**
  * Magic Composer's rules are the user's, not one computer's. The app's sync copies them, but a
  * computer too old for it needs the change itself.
@@ -279,12 +283,8 @@ async function saveElsewhere(
 async function saveSettings(call: StudioCall, changes: readonly StudioChange[]) {
   const paths = changes.map((change) => change.path);
   checkPaths(paths);
-  const own = projectsOf(
-      call.host.registry.get(call.host.projects.projectsAtom),
-      call.environmentId,
-    ),
-    saved = await settingsOf(call),
-    current = pick(shownSettings(saved, own), paths),
+  checkVersion(call, paths);
+  const current = pick(await settingsOf(call), paths),
     merged = applyChanges(current, changes);
   if (merged.conflicts)
     throw new StudioError("conflict", "Someone changed this meanwhile", current);
@@ -295,24 +295,101 @@ async function saveSettings(call: StudioCall, changes: readonly StudioChange[]) 
   } catch (error) {
     throw new StudioError("failed", error instanceof Error ? error.message : String(error));
   }
-  const chosen = patch.magicComposer?.systemProjectIds;
-  if (chosen) {
-    const systemProjectIds = savedSystemProjects(
-      call,
-      saved.magicComposer.systemProjectIds,
-      chosen,
-    );
-    patch = { ...patch, magicComposer: { ...patch.magicComposer, systemProjectIds } };
-  }
+  if (patch.magicComposer?.flow && !walks(call))
+    throw new StudioError("outdated", "That computer cannot follow a way that was drawn");
   const [settings] = await Promise.all([patchSettings(call, patch), saveElsewhere(call, patch)]);
-  return pick(shownSettings(settings, own), paths);
+  return pick(settings, paths);
 }
 
-function modelOf(model: ServerProvider["models"][number]): StudioModel {
+const projectOf = ({ host, environmentId }: StudioCall, projectId: Json) =>
+  host.registry
+    .get(host.projects.projectsAtom)
+    .find((item) => item.environmentId === environmentId && item.id === projectId);
+
+/** The model that something new in this project starts with. */
+export async function defaultModel(call: StudioCall, projectId: Json) {
+  const { host, environmentId } = call,
+    [settings, providers] = await Promise.all([
+      settingsOf(call),
+      first(call, host.server.providersValueAtom(environmentId), (value) => value),
+    ]),
+    model = scheduledTaskDefaultModel(
+      { settings, providers, managedPolicy: configOf(call)?.managedPolicy },
+      projectOf(call, projectId) ?? null,
+    );
+  if (!model) throw new StudioError("failed", "No model is available there");
+  return model;
+}
+
+async function startThread(
+  call: StudioCall,
+  { projectId, title, text }: StudioCoreOps["threads.start"]["input"],
+) {
+  const { newId, source, turn } = call.host.threads.start!,
+    project = projectOf(call, projectId);
+  if (!project) throw new StudioError("failed", "That project is gone");
+  const [settings, modelSelection] = await Promise.all([
+      settingsOf(call),
+      defaultModel(call, projectId),
+    ]),
+    own = resolveProjectSettings(settings, project.id, project).settings,
+    id = ThreadId.make(newId()),
+    createdAt = DateTime.formatIso(DateTime.nowUnsafe()),
+    mode = {
+      modelSelection,
+      runtimeMode: own.defaultRuntimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    };
+  await command(call, turn, {
+    creationSource: source,
+    threadId: id,
+    createdAt,
+    ...mode,
+    message: { messageId: MessageId.make(newId()), role: "user", text, attachments: [] },
+    bootstrap: {
+      createThread: {
+        projectId: project.id,
+        title,
+        ...mode,
+        branch: null,
+        worktreePath: null,
+        createdAt,
+      },
+      ...(own.defaultThreadEnvMode === "worktree" && project.repositoryIdentity
+        ? {
+            prepareWorktree: {
+              projectCwd: project.workspaceRoot,
+              baseBranch: "HEAD",
+              startFromOrigin: own.newWorktreesStartFromOrigin,
+            },
+            runSetupScript: true,
+          }
+        : {}),
+    },
+  });
+  return { id };
+}
+
+/** When a model has usage again, past every limit that it hit. Nothing while it has some now. */
+function spentUntil(provider: ServerProvider, model: string) {
+  // oxlint-disable-next-line effecttsgo/global-date -- Runs in a message handler, outside any Effect fiber.
+  let at = Date.now(),
+    until: string | null | undefined;
+  for (;;) {
+    const window = exhaustedUsageWindow(provider, at, model);
+    if (!window) return until;
+    until = window.resetsAt ?? null;
+    at = Date.parse(until ?? "");
+    if (Number.isNaN(at)) return null;
+  }
+}
+function modelOf(provider: ServerProvider, model: ServerProvider["models"][number]): StudioModel {
+  const until = spentUntil(provider, model.slug);
   return {
     slug: model.slug,
     name: model.name,
     answers: model.supportsTextGeneration !== false,
+    ...(until === undefined ? {} : { spentUntil: until }),
     options: (model.capabilities?.optionDescriptors ?? []).map((option) =>
       option.type === "select"
         ? {
@@ -336,14 +413,56 @@ function providerOf(
     name: provider.displayName ?? provider.driver,
     driver: provider.driver,
     ready: provider.enabled && provider.status !== "error" && provider.status !== "disabled",
-    models: provider.models.filter((model) => !hidden.has(model.slug)).map(modelOf),
+    tellsUsage: (provider.usageLimits?.windows.length ?? 0) > 0,
+    models: provider.models
+      .filter((model) => !hidden.has(model.slug))
+      .map((model) => modelOf(provider, model)),
   };
 }
+
+const projectsEverywhereAtom = ({ projects, presentations, magicComposerSync }: StudioHost) =>
+  Atom.make((get): readonly StudioProjectGroup[] => {
+    const computers = get(presentations.presentationsAtom),
+      older = new Set(
+        get(magicComposerSync.machinesAtom).flatMap((computer) =>
+          computer.synced ? [] : [computer.environmentId],
+        ),
+      ),
+      groups = buildProjectGroups({
+        projects: get(projects.projectsAtom),
+        settings: {
+          sidebarProjectGroupingMode: "repository",
+          sidebarProjectGroupingOverrides: {},
+        },
+      }).filter((group) => !group.archived);
+    return groups
+      .map((group) => {
+        const members = group.members.map(({ project }) => project),
+          known = members.find((project) => project.repositoryIdentity) ?? group.representative,
+          names = members.map(magicComposerProjectKey),
+          alike = groups.some((other) => other !== group && other.label === group.label),
+          places = new Set(
+            members.map((p) => computers.get(p.environmentId)?.entry.target.label ?? ""),
+          );
+        return {
+          name: magicComposerProjectKey(known),
+          title: alike ? `${group.label} (${[...places].join(", ")})` : group.label,
+          ids: [...new Set([...names, ...members.map(({ id }) => id)])],
+          chosen: [
+            ...new Set(
+              members.map((p, at) => (older.has(p.environmentId) ? p.id : (names[at] ?? p.id))),
+            ),
+          ],
+          on: members.map(({ environmentId, id }) => ({ env: environmentId, id })),
+        };
+      })
+      .sort((a, b) => a.title.localeCompare(b.title));
+  });
 
 const Nothing = Schema.Null;
 const Text = Schema.String;
 const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }));
-const JsonValue = Schema.Unknown as unknown as Schema.Codec<Json, unknown>;
+export const JsonValue = Schema.Unknown as unknown as Schema.Codec<Json, unknown>;
 export const Changes = Schema.Struct({
   changes: Schema.Array(Schema.Struct({ path: Text, base: JsonValue, next: JsonValue })),
 });
@@ -379,12 +498,15 @@ export const coreOps: OpHandlers<StudioCoreOps> = {
         .slice(0, limit ?? 50);
     },
   },
+  "threads.start": {
+    offered: ({ threads }) => threads.start !== undefined,
+    input: Schema.Struct({ projectId: ProjectId, title: Text, text: Text }),
+    run: startThread,
+  },
   "scripts.list": {
     input: Schema.Struct({ projectId: ProjectId }),
     run: async (call, { projectId }) => {
-      const project = call.host.registry
-        .get(call.host.projects.projectsAtom)
-        .find((item) => item.environmentId === call.environmentId && item.id === projectId);
+      const project = projectOf(call, projectId);
       if (!project) return [];
       return resolveProjectScripts(await settingsOf(call), project).map(({ id, name }) => ({
         id,
@@ -425,20 +547,43 @@ export const coreTopics: TopicHandlers<StudioCoreTopics> = {
     input: Paths,
     watch: ({ host, environmentId }, { paths }, emit) => {
       checkPaths(paths);
-      const shown = Atom.make((get) => {
-        const settings = get(host.server.settingsValueAtom(environmentId)),
-          own = projectsOf(get(host.projects.projectsAtom), environmentId);
-        return settings && shownSettings(settings, own);
-      });
-      return follow(host, shown, emit, (settings) => settings && pick(settings, paths));
+      return follow(
+        host,
+        host.server.settingsValueAtom(environmentId),
+        emit,
+        (settings) => settings && pick(settings, paths),
+      );
     },
   },
   projects: {
     input: Nothing,
     watch: ({ host, environmentId }, _input, emit) =>
-      follow(host, host.projects.projectsAtom, emit, (projects) =>
-        projectsOf(projects, environmentId).map(({ id, title }) => ({ id, title })),
+      follow(
+        host,
+        Atom.make((get) => ({
+          settings: get(host.server.settingsValueAtom(environmentId)),
+          projects: get(host.projects.projectsAtom),
+        })),
+        emit,
+        ({ settings, projects }) =>
+          projects
+            .filter((project) => project.environmentId === environmentId)
+            .map((project) => ({
+              id: project.id,
+              title: project.title,
+              ...(settings &&
+              resolveProjectSettings(settings, project.id, project).sources
+                .defaultModelSelection === "project"
+                ? { ownModel: true as const }
+                : {}),
+            })),
       ),
+  },
+  "projects.all": {
+    local: true,
+    input: Nothing,
+    watch: ({ host }, _input, emit) =>
+      follow(host, projectsEverywhereAtom(host), emit, (value) => value),
   },
   models: {
     input: Nothing,

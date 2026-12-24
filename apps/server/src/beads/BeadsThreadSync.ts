@@ -1,7 +1,8 @@
 import {
-  BEADS_OWNER_CLOSES_LABEL,
   BEADS_THREAD_KEY,
   BEADS_WAITING_OWNER_LABEL,
+  type BeadsSettings,
+  beadsThreadEnds,
   type CommandId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
@@ -54,10 +55,10 @@ export const isOwnerCommand = (commandId: CommandId | null): boolean =>
   commandId !== null && CLIENT_COMMAND_ID.test(commandId);
 
 /**
- * close: the thread settled. reopen: the owner took it back. note-wake: it woke without the
- * owner. hold: archived or deleted, so its open beads wait for the owner. release: unarchived.
+ * settled, archived and deleted do what the owner chose for that end. reopen: the owner took the
+ * thread back. note-wake: it woke without the owner. unarchived: it is as it was before.
  */
-type SyncStep = "close" | "reopen" | "note-wake" | "hold" | "release" | "retire";
+type SyncStep = "settled" | "archived" | "deleted" | "reopen" | "note-wake" | "unarchived";
 
 type SyncEvent = OrchestrationV2DomainEvent & {
   readonly type: (typeof SYNC_EVENT_TYPES)[number];
@@ -69,7 +70,7 @@ const isSyncEvent = (event: OrchestrationV2DomainEvent): event is SyncEvent =>
 const syncStepOf = (event: SyncEvent, commandId: CommandId | null): SyncStep | null => {
   switch (event.type) {
     case "thread.settled":
-      return "close";
+      return "settled";
     case "thread.unsettled": {
       if (!isOwnerCommand(commandId)) return "note-wake";
       // A message to a thread an agent already woke repeats the event without a new
@@ -90,9 +91,9 @@ const syncStepOf = (event: SyncEvent, commandId: CommandId | null): SyncStep | n
       return isOwnerCommand(commandId) ? "reopen" : "note-wake";
     }
     case "thread.archived":
-      return "hold";
+      return "archived";
     case "thread.deleted":
-      return "retire";
+      return "deleted";
     case "thread.guest-share-updated": {
       // A guest's message brings a settled thread back inside this event, with no unsettle event.
       const unsettledAt = event.payload.unsettledAt;
@@ -102,10 +103,7 @@ const syncStepOf = (event: SyncEvent, commandId: CommandId | null): SyncStep | n
         : null;
     }
     case "thread.unarchived":
-      // Unarchiving keeps a settled thread settled, so its beads still wait for the owner.
-      return event.payload.settledAt !== null || event.payload.settledOverride === "settled"
-        ? null
-        : "release";
+      return "unarchived";
   }
 };
 
@@ -119,7 +117,13 @@ interface ThreadBead {
   readonly closeReason: string | null;
 }
 
-const SYNC_CLOSE_REASON = "Its thread settled:";
+const CLOSE_REASONS = {
+  settled: "Its thread settled:",
+  archived: "Its thread was archived:",
+  deleted: "Its thread was deleted:",
+} as const;
+type End = keyof typeof CLOSE_REASONS;
+const isEnd = (step: SyncStep): step is End => Object.hasOwn(CLOSE_REASONS, step);
 
 /** Claimed by another thread (a claim assigns `t3:<threadId>`) and still being worked on there. */
 const workedOnElsewhere = (bead: ThreadBead, threadId: ThreadId) =>
@@ -135,7 +139,11 @@ const isLabel = (expected: string) => (label: unknown) =>
   typeof label === "string" && label.trim().toLowerCase() === expected;
 
 /** The page's beads stamped with this thread; bd's metadata filter is checked again here. */
-const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadBead> => {
+const threadBeadsOf = (
+  page: unknown,
+  threadId: ThreadId,
+  ownerLabel: string,
+): ReadonlyArray<ThreadBead> => {
   const items = asRecord(page)?.items;
   if (!Array.isArray(items)) return [];
   return items.flatMap((item): Array<ThreadBead> => {
@@ -152,7 +160,7 @@ const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadB
       {
         id: record.id,
         status: record.status,
-        ownerCloses: labels.some(isLabel(BEADS_OWNER_CLOSES_LABEL)),
+        ownerCloses: labels.some(BeadsService.isOwnerLabel(ownerLabel)),
         assignee: typeof record.assignee === "string" ? record.assignee.trim() : null,
         waitingLabels: labels.filter(
           (label): label is string =>
@@ -164,7 +172,7 @@ const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadB
   });
 };
 
-/** Moves the beads a thread made along with the thread: settle closes them, reopen brings back the ones it closed. */
+/** Moves the beads a thread made along with the thread, as the owner chose; reopening brings back the ones this closed. */
 export class BeadsThreadSync extends Context.Service<
   BeadsThreadSync,
   {
@@ -251,7 +259,27 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     threadId: ThreadId,
     link: string,
+    settings: BeadsSettings,
+    /** Unarchiving a settled thread leaves it settled. */
+    staysSettled: boolean,
   ) {
+    const ends = beadsThreadEnds(settings);
+    const forget = sql`
+      DELETE FROM beads_thread_sync_closed
+      WHERE thread_id = ${threadId} AND project_id = ${projectId}
+    `;
+    if (isEnd(step) && ends[step] === "nothing") {
+      if (step === "deleted") yield* forget;
+      return;
+    }
+    const waitsForSettling = staysSettled && ends.settled !== "nothing";
+    if (
+      step === "unarchived" &&
+      waitsForSettling &&
+      (yield* closedBySync(threadId, projectId)).length === 0
+    ) {
+      return;
+    }
     const page = yield* beads.request(projectId, {
       method: "GET",
       path: "/issues",
@@ -261,20 +289,10 @@ const make = Effect.gen(function* () {
         limit: THREAD_BEADS_LIMIT,
       },
     });
-    const threadBeads = threadBeadsOf(page, threadId);
+    const threadBeads = threadBeadsOf(page, threadId, settings.ownerLabel);
     const open = threadBeads.filter((bead) => bead.status !== "closed");
     const closed = new Set(
       threadBeads.filter((bead) => bead.status === "closed").map((bead) => bead.id),
-    );
-    // Closed by this sync and not reopened and closed again by someone else since.
-    const closedBySyncNow = new Set(
-      threadBeads
-        .filter(
-          (bead) =>
-            bead.status === "closed" &&
-            (bead.closeReason === null || bead.closeReason.startsWith(SYNC_CLOSE_REASON)),
-        )
-        .map((bead) => bead.id),
     );
 
     const untrack = (beadId: string) => sql`
@@ -282,68 +300,116 @@ const make = Effect.gen(function* () {
       WHERE thread_id = ${threadId} AND project_id = ${projectId} AND bead_id = ${beadId}
     `;
 
+    /** Closed by this sync for one of these reasons, and not reopened and closed again by someone else since. */
+    const closedFor = (...ends: ReadonlyArray<End>) =>
+      new Set(
+        threadBeads
+          .filter(
+            ({ status, closeReason }) =>
+              status === "closed" &&
+              (closeReason === null
+                ? !staysSettled
+                : ends.some((end) => closeReason.startsWith(CLOSE_REASONS[end]))),
+          )
+          .map((bead) => bead.id),
+      );
+    const bringBack = (
+      rows: ReadonlyArray<{ readonly bead_id: string }>,
+      closedHere: ReadonlySet<string>,
+      reason: string,
+    ) =>
+      forEachBead(rows, (row) =>
+        (closedHere.has(row.bead_id)
+          ? send(projectId, {
+              method: "POST",
+              path: issuePath(row.bead_id, ":reopen"),
+              body: { actor: SYNC_ACTOR, reason },
+            })
+          : Effect.void
+        ).pipe(
+          // A bead reopened or deleted meanwhile is no longer this sync's to reopen.
+          Effect.andThen(untrack(row.bead_id)),
+        ),
+      );
+    const closeWith = (bead: ThreadBead, reason: string) =>
+      // Tracked before the close, so a crash between the two still lets the thread's return reopen it.
+      sql`
+        INSERT INTO beads_thread_sync_closed (thread_id, project_id, bead_id, wake_noted)
+        VALUES (${threadId}, ${projectId}, ${bead.id}, 0)
+        ON CONFLICT (thread_id, project_id, bead_id) DO UPDATE SET wake_noted = 0
+      `.pipe(
+        Effect.andThen(
+          beads
+            .request(projectId, {
+              method: "POST",
+              path: issuePath(bead.id, ":close"),
+              body: { actor: SYNC_ACTOR, reason },
+            })
+            .pipe(
+              // A close that never happened is not this sync's to reopen later.
+              Effect.catchCause((cause) =>
+                untrack(bead.id).pipe(Effect.andThen(Effect.failCause(cause))),
+              ),
+            ),
+        ),
+        // The turn judge closed it first: the judge's close is not this sync's to undo.
+        Effect.flatMap((response) =>
+          asRecord(response)?.already_closed === true
+            ? Effect.asVoid(untrack(bead.id))
+            : Effect.void,
+        ),
+      );
+
     switch (step) {
-      case "close":
+      case "settled":
+      case "archived":
+      case "deleted": {
+        const what = `${CLOSE_REASONS[step]} ${link}`;
         yield* forEachBead(open, (bead) =>
-          bead.ownerCloses
-            ? holdForOwner(
-                projectId,
-                bead,
-                `Its thread settled: ${link}. Only you close this task, so it waits for you.`,
-              )
-            : workedOnElsewhere(bead, threadId)
+          ends[step] === "wait"
+            ? holdForOwner(projectId, bead, `${what}. This task stays open and waits for you.`)
+            : bead.ownerCloses
               ? holdForOwner(
                   projectId,
                   bead,
-                  `Its thread settled: ${link}, but ${bead.assignee} is still working on it, so it stays open and waits for you.`,
+                  `${what}. Only you close this task, so it waits for you.`,
                 )
-              : // Tracked before the close, so a crash between the two still lets unsettle reopen it.
-                sql`
-                INSERT INTO beads_thread_sync_closed (thread_id, project_id, bead_id, wake_noted)
-                VALUES (${threadId}, ${projectId}, ${bead.id}, 0)
-                ON CONFLICT (thread_id, project_id, bead_id) DO UPDATE SET wake_noted = 0
-              `.pipe(
-                  Effect.andThen(
-                    beads
-                      .request(projectId, {
-                        method: "POST",
-                        path: issuePath(bead.id, ":close"),
-                        body: { actor: SYNC_ACTOR, reason: `${SYNC_CLOSE_REASON} ${link}` },
-                      })
-                      .pipe(
-                        // A close that never happened is not this sync's to reopen later.
-                        Effect.catchCause((cause) =>
-                          untrack(bead.id).pipe(Effect.andThen(Effect.failCause(cause))),
-                        ),
-                      ),
-                  ),
-                  // The turn judge closed it first: the judge's close is not this sync's to undo.
-                  Effect.flatMap((response) =>
-                    asRecord(response)?.already_closed === true
-                      ? Effect.asVoid(untrack(bead.id))
-                      : Effect.void,
-                  ),
-                ),
+              : workedOnElsewhere(bead, threadId)
+                ? holdForOwner(
+                    projectId,
+                    bead,
+                    `${what}, but ${bead.assignee} is still working on it, so it stays open and waits for you.`,
+                  )
+                : closeWith(bead, what),
         );
+        if (step === "deleted") yield* forget;
         return;
+      }
       case "reopen": {
         const rows = yield* closedBySync(threadId, projectId);
-        yield* forEachBead(rows, (row) =>
-          (closedBySyncNow.has(row.bead_id)
-            ? send(projectId, {
-                method: "POST",
-                path: issuePath(row.bead_id, ":reopen"),
-                body: { actor: SYNC_ACTOR, reason: `Its thread was reopened: ${link}` },
-              })
-            : Effect.void
-          ).pipe(
-            // A bead reopened or deleted meanwhile is no longer this sync's to reopen.
-            Effect.andThen(untrack(row.bead_id)),
-          ),
+        yield* bringBack(
+          rows,
+          closedFor("settled", "archived"),
+          `Its thread was reopened: ${link}`,
         );
         const tracked = new Set(rows.map((row) => row.bead_id));
         yield* forEachBead(
           threadBeads.filter((bead) => bead.status !== "closed" || tracked.has(bead.id)),
+          (bead) => releaseFromOwner(projectId, bead),
+        );
+        return;
+      }
+      case "unarchived": {
+        const closedHere = closedFor("archived");
+        const rows = (yield* closedBySync(threadId, projectId)).filter((row) =>
+          closedHere.has(row.bead_id),
+        );
+        yield* bringBack(rows, closedHere, `Its thread was unarchived: ${link}`);
+        // Unarchiving keeps a settled thread settled, so its beads still wait for the owner.
+        if (waitsForSettling) return;
+        const back = new Set(rows.map((row) => row.bead_id));
+        yield* forEachBead(
+          threadBeads.filter((bead) => bead.status !== "closed" || back.has(bead.id)),
           (bead) => releaseFromOwner(projectId, bead),
         );
         return;
@@ -368,25 +434,6 @@ const make = Effect.gen(function* () {
         );
         return;
       }
-      case "hold":
-      case "retire":
-        if (step === "retire") {
-          yield* sql`
-            DELETE FROM beads_thread_sync_closed
-            WHERE thread_id = ${threadId} AND project_id = ${projectId}
-          `;
-        }
-        yield* forEachBead(open, (bead) =>
-          holdForOwner(
-            projectId,
-            bead,
-            `Its thread was archived or deleted: ${link}. This task stays open and waits for you.`,
-          ),
-        );
-        return;
-      case "release":
-        yield* forEachBead(open, (bead) => releaseFromOwner(projectId, bead));
-        return;
     }
   });
 
@@ -397,14 +444,18 @@ const make = Effect.gen(function* () {
       const step = syncStepOf(event, stored.commandId);
       if (step === null) return;
       const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-      if (settings === null || !settings.beads.enabled || !settings.beads.syncWithThreads) return;
+      if (settings === null || !settings.beads.enabled) return;
+      if (Object.values(beadsThreadEnds(settings.beads)).every((end) => end === "nothing")) return;
       const projectId = event.payload.projectId;
       if (!(yield* beads.canServe(projectId))) return;
       const link = formatThreadLink(
         { environmentId: null, threadId: event.threadId },
         event.payload.title,
       );
-      yield* apply(step, projectId, event.threadId, link).pipe(
+      const staysSettled =
+        event.type === "thread.unarchived" &&
+        (event.payload.settledAt !== null || event.payload.settledOverride === "settled");
+      yield* apply(step, projectId, event.threadId, link, settings.beads, staysSettled).pipe(
         Effect.retry({ times: ATTEMPTS - 1, schedule: Schedule.spaced(RETRY_SPACING) }),
       );
     },

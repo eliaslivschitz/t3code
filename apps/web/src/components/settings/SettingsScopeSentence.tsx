@@ -16,6 +16,7 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { magicComposerSync } from "../../state/magicComposerSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { userSettingsSync } from "../../state/userSettingsSync";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -102,7 +103,7 @@ export function SettingsScopeSentence() {
   const environment = <EnvironmentScopeMenu {...props} />;
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
-  return (
+  const sentence = (
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
       {onEnvironment && hasCheckouts ? (
         <T context="settings scope sentence; each variable is a menu">
@@ -159,6 +160,41 @@ export function SettingsScopeSentence() {
       )}
     </p>
   );
+  return (
+    <div className="space-y-1">
+      {sentence}
+      <SharedSettingsNote pathname={pathname} />
+    </div>
+  );
+}
+
+/** What on this page reaches every environment, whichever one is chosen above. */
+function SharedSettingsNote({ pathname }: { pathname: string }) {
+  const shared = useAtomValue(userSettingsSync.sharedAtom);
+  const note = shared ? sharedSettingsNote(pathname) : null;
+  return note === null ? null : (
+    <p className="px-3 text-sm text-muted-foreground sm:px-4">{note}</p>
+  );
+}
+
+function sharedSettingsNote(pathname: string): ReactNode {
+  switch (pathname) {
+    case "/settings/hooks":
+    case "/settings/skills":
+    case "/settings/stall-watchdog":
+      return <T>These are your settings, the same on every environment.</T>;
+    case "/settings/beads":
+      return <T>Except for the path to bd, these settings are the same on every environment.</T>;
+    case "/settings/mcp":
+    case "/settings/tools":
+      return (
+        <T>
+          How agents get a server is the same on every environment. Its address and sign-in are not.
+        </T>
+      );
+    default:
+      return null;
+  }
 }
 
 function UserOwnedSentence({ environments }: { environments: readonly EnvironmentPresentation[] }) {

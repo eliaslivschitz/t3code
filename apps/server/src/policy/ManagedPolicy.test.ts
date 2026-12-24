@@ -120,6 +120,39 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("does not let a drawn way of messages get around a locked rule that it replaces", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: { "magicComposer.requireConfirmation": { value: true, locked: true } },
+        }),
+      );
+      const flow = {
+        nodes: [
+          { id: "message", type: "message", params: {} },
+          { id: "send", type: "send", params: {} },
+        ],
+        wires: [{ from: "message", out: "out", to: "send", in: "in" }],
+      };
+      const usual = policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+      const drawn = { ...usual, magicComposer: { ...usual.magicComposer, flow } };
+
+      const effective = policy.settings.applyLocks(drawn).magicComposer;
+      assert.isUndefined(effective.flow);
+      assert.equal(effective.requireConfirmation, true);
+      assert.deepEqual(policy.settings.vetWrite(usual, drawn, { magicComposer: { flow } }), {
+        _tag: "Locked",
+        path: "magicComposer.requireConfirmation",
+      });
+      assert.equal(
+        policy.settings.vetWrite(drawn, usual, { magicComposer: { flow: null } })._tag,
+        "Allowed",
+      );
+    }),
+  );
+
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(

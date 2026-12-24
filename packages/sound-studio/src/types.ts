@@ -1,4 +1,6 @@
 export const SR = 16_000;
+/** Speech is made with more detail than the models listen to, and ears notice. */
+export const FULL = 44_100;
 
 /** What a wire can carry. A port only accepts its own kind. */
 export type Kind = "audio" | "gate" | "text" | "speakers" | "events";
@@ -7,6 +9,8 @@ export type Kind = "audio" | "gate" | "text" | "speakers" | "events";
 export interface AudioItem {
   readonly t: number;
   readonly x: Float32Array;
+  /** The same sound at FULL samples a second, from a node that makes its own. Only for playing. */
+  readonly full?: Float32Array;
 }
 /** One yes/no reading over [t, t + n); `v` runs from 0 to 1 and `on` is the node's decision. */
 export interface GateItem {

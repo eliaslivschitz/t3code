@@ -1,9 +1,15 @@
-import type { EnvironmentSpeechModelState, HexModelEntry, HexPhase } from "@t3tools/contracts";
+import type {
+  EnvironmentSpeechModelState,
+  HexModelEntry,
+  HexPhase,
+  SpeechStepCard,
+  SpeechStepFailure,
+  SpeechSteps,
+} from "@t3tools/contracts";
 
-/**
- * What the person chose on this device. These are consents, so the page shows them and only the
- * voice page of the settings changes them.
- */
+import type { StudioChange, StudioValues } from "./coreProtocol.ts";
+
+/** What the person chose on this device. Where the sound goes is chosen on the voice page only. */
 export interface StudioVoiceDevice {
   /** `unset` is a browser where nobody chose yet: the first press on the microphone chooses. */
   readonly route: "unset" | "off" | "device" | "cloud" | "computer";
@@ -40,6 +46,10 @@ export interface StudioVoiceStatus {
       readonly percent: number | null;
     }[];
   } | null;
+  /** The studio's cards that it can take in a dictation. `null` when its T3 Code knows none. */
+  readonly steps: readonly string[] | null;
+  /** The cards that dictation goes on without, and why. */
+  readonly failures: readonly SpeechStepFailure[];
 }
 
 export interface StudioDictationOps {
@@ -53,8 +63,34 @@ export interface StudioDictationOps {
       readonly asked: number;
     };
   };
+  /**
+   * Takes a recording of up to a minute through a way that need not be saved, on the computer that
+   * hears this device anyway. `sound` is PCM16LE at 16 kHz in base64.
+   */
+  "voice.hear": {
+    readonly input: { readonly sound: string; readonly steps: SpeechSteps | null };
+    readonly output: {
+      /** What would stand in the draft. */
+      readonly text: string;
+      readonly cards: readonly SpeechStepCard[];
+      readonly ms: number;
+    };
+  };
+  /** Like `settings.save`, for what this device chose. An agent has no such device. */
+  "voice.save": {
+    readonly input: { readonly changes: readonly StudioChange[] };
+    readonly output: StudioValues;
+  };
 }
 export interface StudioDictationTopics {
+  /**
+   * Whether dictated words may go to a model from this device: `voice.correction` after they stand
+   * in the draft, and `voice.cleanup` before that. `null` in an app that never does it.
+   */
+  readonly voice: {
+    readonly input: { readonly paths: readonly string[] };
+    readonly data: StudioValues;
+  };
   readonly "voice.device": { readonly input: null; readonly data: StudioVoiceDevice };
   readonly "voice.status": { readonly input: null; readonly data: StudioVoiceStatus };
 }

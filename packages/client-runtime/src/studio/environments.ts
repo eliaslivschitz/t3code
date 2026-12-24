@@ -12,7 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentDisplayLabel } from "../connection/routes.ts";
 import { runAtomCommand } from "../state/runtime.ts";
 import type { StudioEnvironment } from "./coreProtocol.ts";
-import { StudioError, type StudioHost } from "./host.ts";
+import { StudioError, type StudioCall, type StudioHost } from "./host.ts";
 
 /** How long a request waits for a computer that is on its way back. */
 const RECONNECT_MS = 12_000;
@@ -58,6 +58,23 @@ export async function ensureConnected(
   }
 }
 
+/** The person's other computers that are there. One that may only be read is somebody else's. */
+export const othersAtom = ({
+  host: { presentations, session },
+  environmentId,
+}: Pick<StudioCall, "host" | "environmentId">) =>
+  Atom.make((get): readonly EnvironmentId[] =>
+    [...get(presentations.presentationsAtom)].flatMap(([id, { connection }]) => {
+      const state = AsyncResult.getOrElse(get(session.sessionStateAtom(id)), () => null);
+      return id !== environmentId &&
+        connection.phase === "connected" &&
+        state !== null &&
+        sessionGrantsScope(state, AuthSettingsWriteScope)
+        ? [id]
+        : [];
+    }),
+  );
+
 /** Every computer this app knows, with what this device may do there. */
 export const environmentsAtom = ({ presentations, session }: StudioHost) =>
   Atom.make((get): readonly StudioEnvironment[] =>
@@ -74,6 +91,7 @@ export const environmentsAtom = ({ presentations, session }: StudioHost) =>
             : connection.phase === "connecting" || connection.phase === "reconnecting"
               ? "connecting"
               : "off",
+        shares: serverConfig?.environment.capabilities.userSettingsSync === true,
         can: {
           settings: may(AuthSettingsWriteScope),
           operate: may(AuthOrchestrationOperateScope),

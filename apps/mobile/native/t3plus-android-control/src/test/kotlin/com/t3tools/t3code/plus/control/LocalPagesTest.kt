@@ -1,5 +1,6 @@
 package com.t3tools.t3code.plus.control
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,7 +22,7 @@ class LocalPagesTest {
         val (built, native) = Regex("""content="(\S+Z);native=(\d+)"""").find(page)!!.destructured
         fun opens(stamp: String): Boolean {
             LocalPages.writeFile(context, "sound-studio/index.html", page.replace("$built;native=$native", stamp) + COPY)
-            return opened("sound-studio/").endsWith(COPY)
+            return opened("sound-studio/").endsWith(COPY).also { assertEquals(it, LocalPages.pushedStudio(context) != null) }
         }
         assertTrue(opens("2999-01-01T00:00:00Z;native=$native"))
         assertFalse(opens("2999-01-01T00:00:00Z;native=9999"))

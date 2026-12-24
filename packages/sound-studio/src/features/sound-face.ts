@@ -3,6 +3,7 @@ import type { CardFace, Face } from "../canvas.ts";
 import { clock, fill, h, icon, iconButton, megabytes } from "../dom.ts";
 import { lagOf, placesOf, rateOf } from "../engine.ts";
 import { MODELS } from "../models.ts";
+import { READERS } from "../names.ts";
 import { modelsOf } from "../registry.ts";
 import type { Lane } from "../results.ts";
 import { SR, type SpeakerItem, type TextItem } from "../types.ts";
@@ -28,6 +29,8 @@ export class SoundFace implements Face {
       const take = this.app.takes.find((t) => t.id === n.params.clip);
       return take?.name ?? "דוגמה בעברית";
     }
+    if (n.type === "speak")
+      return `${def.title}: ${READERS.find(([file]) => file === n.params.voice)?.[1] ?? ""}`;
     if (def.voice && this.app.voicesOf(def.voice).length > 1 && n.type !== "diarize")
       return `${def.title.replace("?", "")}: ${this.app.voice(String(n.params.who), def.voice)?.name ?? ""}`;
     return def.title;
@@ -102,6 +105,11 @@ export class SoundFace implements Face {
     if (out.kind === "text") {
       const words = h("div", { class: "words" });
       live.append(words);
+      if (def.type === "typed")
+        return () => {
+          const text = String(this.app.node(id)?.params.text ?? "").trim();
+          words.textContent = text.length > 64 ? `${text.slice(0, 62)}…` : text;
+        };
       return (at, moving) => {
         const l = lane();
         let last: TextItem | undefined;
@@ -171,6 +179,7 @@ export class SoundFace implements Face {
     )
       return ["נעצר: הצומת שלפניו נכשל", "off"];
     if (n.type === "mic") return [this.app.engine.phase === "live" ? "פתוח" : "בלי הגבלת זמן", ""];
+    if (n.type === "typed") return [String(n.params.text).trim() ? "" : "לוחצים כאן וכותבים", ""];
     if (!modelsOf(n).length && !def.tool)
       return s?.status === "failed" ? [s.message, "failed"] : ["", ""];
     const cost = this.app.engine.running ? undefined : this.app.results?.costs[id],

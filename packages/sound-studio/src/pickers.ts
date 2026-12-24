@@ -8,6 +8,7 @@ import type { Server } from "./server.ts";
 type ModelField = Extract<Field, { readonly type: "model" }>;
 type ModelsField = Extract<Field, { readonly type: "models" }>;
 type ThreadField = Extract<Field, { readonly type: "thread" }>;
+type ProjectsField = Extract<Field, { readonly type: "projects" }>;
 
 const keyOf = (c: Pick<Chosen, "instanceId" | "model">) => JSON.stringify([c.instanceId, c.model]);
 const modelOf = (see: See, c: Chosen | null) =>
@@ -158,6 +159,48 @@ export function modelsField(f: ModelsField, { value, set }: FieldEdit, see: See)
   );
 }
 
+/** One switch for each project, on all the computers that have it. */
+export function projectsField(f: ProjectsField, { value, set }: FieldEdit, see: See) {
+  const held = value as readonly string[],
+    { known, lost } = see.projectRows(held),
+    chip = (title: string, has: boolean, next: () => readonly string[]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip",
+          "aria-pressed": String(has),
+          onclick: () => set(next(), true),
+        },
+        title,
+      ),
+    without = (ids: readonly string[]) => held.filter((id) => !ids.includes(id));
+  return h(
+    "div",
+    { class: "field", role: "group", "aria-label": f.label },
+    h("span", { class: "label" }, f.label),
+    see.get("projects.all")
+      ? h(
+          "div",
+          { class: "picks" },
+          known.map((p) =>
+            chip(p.title, p.has, () => (p.has ? without(p.ids) : [...held, ...p.chosen])),
+          ),
+          lost.length
+            ? chip(
+                lost.length > 1
+                  ? `${lost.length} פרויקטים שלא נמצאים עכשיו`
+                  : "פרויקט שלא נמצא עכשיו",
+                true,
+                () => without(lost),
+              )
+            : undefined,
+        )
+      : h("small", {}, see.lost ?? "טוען"),
+    f.hint ? h("small", {}, f.hint) : undefined,
+  );
+}
+
 /** Finds one chat by its name. */
 export function threadField(
   f: ThreadField,
@@ -182,47 +225,49 @@ export function threadField(
   let asked = 0;
   const find = async () => {
     const mine = ++asked,
-      text = search.value.trim(),
-      list = await server
-        .ask("threads.find", {
-          text,
-          limit: 8,
-          ...(projectId ? { projectId: String(projectId) } : {}),
-        })
-        .catch(() => undefined);
+      wanted = {
+        text: search.value.trim(),
+        limit: 8,
+        ...(projectId ? { projectId: String(projectId) } : {}),
+      },
+      list = await (f.anywhere ? see.chats(wanted) : server.ask("threads.find", wanted)).catch(
+        () => undefined,
+      );
     if (mine !== asked) return;
     if (!list?.length) {
-      fill(found, h("small", {}, list ? "אין שיחה כזאת" : "המחשב לא ענה"));
+      fill(found, h("small", {}, list ? "אין שיחה כזאת" : "לא הגיעה תשובה"));
       return;
     }
     for (const t of list) see.threads.set(t.id, t);
     fill(
       found,
-      list.map((t) =>
-        h(
-          "button",
-          { type: "button", class: "item", onclick: () => set(t.id, true) },
+      list
+        .slice(0, wanted.limit)
+        .map((t) =>
           h(
-            "span",
-            { class: "grow" },
-            h("strong", { dir: "auto" }, t.title),
-            h("small", { dir: "auto" }, see.project(t.projectId)),
+            "button",
+            { type: "button", class: "item", onclick: () => set(t.id, true) },
+            h(
+              "span",
+              { class: "grow" },
+              h("strong", { dir: "auto" }, t.title),
+              h("small", { dir: "auto" }, see.project(t.projectId)),
+            ),
           ),
         ),
-      ),
     );
   };
   search.addEventListener("input", () => void find());
   search.addEventListener("focus", () => void find());
   name();
   if (now && !see.threads.has(now))
-    void server.ask("threads.find", { ids: [now] }).then(
-      ([thread]) => {
-        see.threads.set(now, thread ?? null);
-        name();
-      },
-      () => undefined,
-    );
+    void (
+      f.anywhere
+        ? see.findChat(now)
+        : server
+            .ask("threads.find", { ids: [now] })
+            .then(([thread]) => see.threads.set(now, thread ?? null))
+    ).then(name, () => undefined);
   return h(
     "div",
     { class: "field" },

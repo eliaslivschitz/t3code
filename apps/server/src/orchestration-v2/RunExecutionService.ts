@@ -2659,6 +2659,7 @@ export const layer: Layer.Layer<
                     messageId: input.message.messageId,
                     text: input.message.text,
                     waitForExtraction: true,
+                    first: input.run.ordinal === 1,
                   })
                 : undefined;
               const mcpAppContext = yield* McpAppModelContext.forProvider(

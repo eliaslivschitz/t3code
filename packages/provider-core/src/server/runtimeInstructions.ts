@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and the owner's own instructions. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "ownerInstructions">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +42,22 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const owner = runtime.runtimePolicy?.ownerInstructions;
   const linked =
-    runtime.pullRequestLinking === false
+    runtime.pullRequestLinking === false || owner?.linkPullRequests === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [linked + feedback, workspace, buildOwnerInstructions(owner)]
+    .filter((part) => part !== "")
+    .join("\n\n");
+}
+
+/** The owner's standing request, or nothing while they wrote none. */
+export function buildOwnerInstructions(
+  owner: ProviderAdapterRuntimePolicy["ownerInstructions"],
+): string {
+  const text = owner?.text.replaceAll("</owner_instructions>", "").trim() ?? "";
+  return text === "" ? "" : `<owner_instructions>\n${text}\n</owner_instructions>`;
 }
 
 const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);

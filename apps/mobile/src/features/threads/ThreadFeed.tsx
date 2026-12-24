@@ -15,6 +15,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
+import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
+import { createFinishedReplies } from "@t3tools/client-runtime/read-aloud";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
 import {
   markReadAloudUserScroll,
@@ -4234,6 +4236,35 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  const readAloudSettings = useReadAloudSettings();
+  const [finishedReply] = useState(createFinishedReplies);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Starts the speech player when a run that was on screen finishes.
+  useEffect(() => {
+    const reply = finishedReply(props.latestRun, () =>
+      props.feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+    );
+    if (!reply || readAloudSettings.auto !== "open" || readAloudSettings.provider === "off") return;
+    const { status } = readAloudController.getSnapshot();
+    if (status !== "idle" && status !== "error") return;
+    // While something records, the player refuses, and the reply waits for its button.
+    void readAloudController.start(
+      `${props.environmentId}:${props.threadId}:${reply.id}`,
+      reply.text,
+      readAloudSettings,
+      undefined,
+      false,
+      undefined,
+      { windowsDrivePaths },
+    );
+  }, [
+    finishedReply,
+    props.latestRun,
+    props.feed,
+    props.environmentId,
+    props.threadId,
+    readAloudSettings,
+    windowsDrivePaths,
+  ]);
   const resolveImageSource = useMarkdownImageSource({
     environmentId: props.environmentId,
     threadId: props.threadId,

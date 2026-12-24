@@ -165,6 +165,7 @@ describe("T3 device instructions", () => {
           folders: [{ name: "a", path: "/repo/a", isGitRepository: true }],
           extraRoots: [],
         },
+        ownerInstructions: { text: "Answer in Hebrew.\n\nKeep it short.", linkPullRequests: false },
       },
     });
     assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");

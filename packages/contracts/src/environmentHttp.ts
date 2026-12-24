@@ -105,6 +105,10 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
+import {
+  EnvironmentSpeechStepsTryRequest,
+  EnvironmentSpeechStepsTryResult,
+} from "./speechSteps.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -1213,6 +1217,16 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    })
+      .middleware(EnvironmentVoiceBodyLimit)
+      .middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("trySteps", "/api/voice/try-steps", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechStepsTryRequest,
+      success: EnvironmentSpeechStepsTryResult,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     })
       .middleware(EnvironmentVoiceBodyLimit)

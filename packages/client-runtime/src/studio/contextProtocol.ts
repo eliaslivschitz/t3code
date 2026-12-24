@@ -66,6 +66,8 @@ export interface StudioToolTopics {
   };
   /** Servers that were signed in to once, and need it again. */
   readonly "tools.signin": { readonly input: null; readonly data: readonly string[] };
+  /** The servers in the files of Claude and Codex themselves, which `agents.off` can keep out. */
+  readonly "tools.agents": { readonly input: null; readonly data: readonly string[] };
   /** The names of the skills that agents on that computer find. */
   readonly "tools.skills": { readonly input: null; readonly data: readonly string[] };
 }

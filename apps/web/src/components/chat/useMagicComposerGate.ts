@@ -3,6 +3,7 @@ import {
   mergeDraftFillWithExplicitChoices,
   planMagicComposerDestinations,
 } from "@t3tools/client-runtime/state/magic-composer";
+import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 import type { VerifiedLoadBalanceCandidate } from "@t3tools/client-runtime/load-balancing";
 import {
   createMagicComposerSession,
@@ -14,6 +15,7 @@ import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type EnvironmentId,
   type HostResourcesSnapshot,
+  type MagicComposerAssessResult,
   type MagicComposerCandidateResult,
   type MagicComposerDraftFill,
   type MagicComposerRouteTask,
@@ -43,6 +45,7 @@ export interface MagicComposerRouteProposal {
   /** Runs on its own after the undo window unless the user acts first. */
   readonly auto: boolean;
   readonly prepared: boolean;
+  readonly assessment: MagicComposerAssessResult | undefined;
 }
 
 export function useMagicComposerGate(input: {
@@ -239,6 +242,7 @@ export function useMagicComposerGate(input: {
   const proceedRef = useRef<{
     readonly identity: MagicComposerSessionIdentity;
     readonly proceed: (text: string) => void;
+    readonly composerModel: ModelSelection | undefined;
   } | null>(null);
   const submitLockRef = useRef(false);
   const latestInput = useStableCallback(() => input);
@@ -341,9 +345,10 @@ export function useMagicComposerGate(input: {
     ? snapshot
     : { ...snapshotWithoutDetached, detachedRemainingText: [] };
   const display = magicComposerSessionDisplay(displaySnapshot);
-  const defaultEnabled = input.isLocalDraftThread
-    ? mcSettings.newThreadEnabled
-    : mcSettings.enabled;
+  const defaultEnabled = isMagicComposerOn(
+    mcSettings,
+    input.isLocalDraftThread ? "new" : "existing",
+  );
   const overrideKey = `${identity.draftKey}:${identity.environmentId}`;
   const wandOverride = wandOverrideState?.key === overrideKey ? wandOverrideState.value : null;
   const effectiveEnabled = wandOverride ?? defaultEnabled;
@@ -489,9 +494,14 @@ export function useMagicComposerGate(input: {
         tasks: review.tasks,
         auto: snapshot.status === "holding" && snapshot.undoUntil !== undefined,
         prepared: review.assessment?.prepared !== undefined,
+        assessment: review.assessment,
       }
     : null;
-  const submit = (promptText: string, proceedSend: (text: string) => void): boolean => {
+  const interceptSend = (
+    promptText: string,
+    proceedSend: (text: string) => void,
+    composerModel: ModelSelection | undefined,
+  ): boolean => {
     if (getSubmitLock()) return true;
     setSubmitLock(true);
     const revision = getComposerDraftGeneration(composerTargetKey(input.draftTarget));
@@ -499,6 +509,7 @@ export function useMagicComposerGate(input: {
       ...sessionInput,
       revision,
       text: promptText,
+      ...(composerModel === undefined ? {} : { composerModel }),
       ...(!sessionInput.explicitModel &&
       acknowledgedModelPickRef.current?.scopeKey ===
         `${sessionInput.draftKey}:${sessionInput.environmentId}` &&
@@ -517,7 +528,7 @@ export function useMagicComposerGate(input: {
       text: promptText,
       environmentId: sentInput.environmentId,
     };
-    setProceed({ identity: sentIdentity, proceed: proceedSend });
+    setProceed({ identity: sentIdentity, proceed: proceedSend, composerModel });
     void session.submit(sentInput).then((result) => {
       if (result._tag === "ignored" || result._tag === "stale" || result._tag === "retry") {
         setSubmitLock(false);
@@ -525,8 +536,6 @@ export function useMagicComposerGate(input: {
     });
     return true;
   };
-  const interceptSend = (promptText: string, proceedSend: (text: string) => void) =>
-    submit(promptText, proceedSend);
   const readCurrentIdentity = (): MagicComposerSessionIdentity => {
     const draftKey = composerTargetKey(input.draftTarget);
     return {
@@ -557,7 +566,7 @@ export function useMagicComposerGate(input: {
     ) {
       return;
     }
-    submit(text, pending.proceed);
+    interceptSend(text, pending.proceed, pending.composerModel);
   };
   const cancelProposal = () => {
     clearProceed();

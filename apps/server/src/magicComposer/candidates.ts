@@ -18,6 +18,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { isExecSelectionAvailable } from "./routing.ts";
+import { allowedEffortsOf } from "./way.ts";
 
 const USAGE_LIMITS_FRESH_MS = 5 * 60_000;
 
@@ -172,7 +173,7 @@ export const makeCandidates = Effect.fn("MagicComposerCandidates.makeCandidates"
         input.explicitEffort === true
           ? undefined
           : settingsResult._tag === "Success"
-            ? settingsResult.success.magicComposer.allowedEfforts
+            ? allowedEffortsOf(settingsResult.success.magicComposer)
             : [],
       );
     const repositoryReady =

@@ -28,6 +28,7 @@ import type {
   SpeechTranscriptionOptions,
   EnvironmentDraftCorrectionRequest,
   SpeechPostProcessingOptions,
+  SpeechSteps,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -453,6 +454,22 @@ export const transcribeEnvironmentPcm = (
         headers,
         payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
       }),
+  });
+
+/** Runs a recording of up to a minute (16 kHz PCM16LE) through steps that are not saved. */
+export const trySpeechSteps = (
+  prepared: PreparedConnection,
+  payload: { readonly sound: Uint8Array; readonly steps: SpeechSteps | null },
+  isCurrent: () => boolean = () => true,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.trySteps(),
+    canSend: isCurrent,
+    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+    run: ({ client, headers }) => client.trySteps({ headers, payload }),
   });
 
 /** Sends the transcript and draft context to a provider on `prepared`; a separate opt-in. */

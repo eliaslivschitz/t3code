@@ -1,10 +1,12 @@
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import { freshId, kitOf, type BoardNode, type Graph } from "../board.ts";
+import { freshId, kitOf, type BoardNode, type Graph, type Params } from "../board.ts";
 import { button, complain, h } from "../dom.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
 import type { Docs, Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
 import {
+  AFTER,
   FOLDERS,
   GO,
   isCheck,
@@ -28,6 +30,7 @@ import {
   isBound,
   pathsOf,
   read,
+  savedIds,
   savedIn,
   valuesOf,
   without,
@@ -39,6 +42,7 @@ import {
   otherClock,
   said,
   taskOf,
+  tasksOf,
   wallOf,
   type Condition,
   type Task,
@@ -48,14 +52,15 @@ const HOUR = 3_600_000,
   SETTINGS = "scheduled-tasks",
   inAnHour = () => new Date(Date.now() + HOUR).toISOString();
 
-const noteOf = (t: Task, zone: string | null) =>
+const noteOf = (t: Task, computer: string | undefined) =>
   [
+    computer,
     !t.on
       ? "כבויה"
       : t.request
         ? "מחכה לבקשה מבחוץ"
         : t.nextRunAt
-          ? said(t.nextRunAt, zone)
+          ? said(t.nextRunAt, null)
           : "אין לה מועד הבא",
     t.status === "failed" ? "ההפעלה האחרונה נכשלה" : t.status === "running" ? "רצה עכשיו" : "",
   ]
@@ -64,9 +69,8 @@ const noteOf = (t: Task, zone: string | null) =>
 const DOCS: Docs = {
   title: "המשימות",
   // What runs next stands first, and what is off comes last.
-  list: (see, base) =>
-    see
-      .get("tasks.list")
+  list: (see) =>
+    tasksOf(see)
       ?.toSorted(
         (a, b) =>
           Number(b.on) - Number(a.on) ||
@@ -76,8 +80,10 @@ const DOCS: Docs = {
       .map((t) => ({
         id: t.id,
         title: t.title,
-        note: noteOf(t, (base?.zone ?? null) as string | null),
+        note: noteOf(t, see.nameOf(t.env)),
+        env: t.env,
       })),
+  none: "כאן מופיע קנבס של משימה אחת. אפשר לבחור משימה מהרשימה או להתחיל חדשה.",
   newId: () => `scheduled-task:${freshId()}${freshId()}`,
   has: (values, id) => savedIn(values, id).title !== null,
   without,
@@ -147,7 +153,7 @@ function warningsOf(graph: Graph, base: Saved, now: Saved, see: See, id: string)
     same = (field: "schedule" | "enabled" | "projectId") =>
       equalJson(base[field] as Json, now[field] as Json);
   if (trigger) {
-    if (task?.blocked != null) warn("ההגדרות של המחשב הזה לא מרשות להפעיל אותה", trigger.id);
+    if (task?.blocked != null) warn("ההגדרות של המחשב לא מרשות להפעיל אותה", trigger.id);
     if (was === "webhook" && !request)
       warn("אחרי השמירה הכתובת של המשימה תפסיק לעבוד, ולא תחזור", trigger.id);
     if (request && was !== "webhook")
@@ -181,7 +187,7 @@ function warningsOf(graph: Graph, base: Saved, now: Saved, see: See, id: string)
     provider = see.providers.find((p) => p.id === model?.instanceId);
   if (model && see.get("models")) {
     if (!provider?.models.some((m) => m.slug === model.model))
-      warn(`המודל ${model.model} כבר לא קיים במחשב הזה`, "agent");
+      warn(`המודל ${model.model} לא קיים ${see.at}`, "agent");
     else if (!provider.ready) warn(`${provider.name} לא זמין עכשיו, אז ההפעלה תיכשל`, "agent");
   }
   if (task?.status === "failed") warn(`ההפעלה האחרונה ${lastRun(task)}`, "done");
@@ -193,7 +199,7 @@ const PLACE_SAYS: Readonly<Record<string, string>> = {
   headers: "הכותרת ",
   query: "הפרמטר ",
 };
-function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
+function saysOf(node: BoardNode, see: See, desk: PipeEdit): string | undefined {
   const { params: p } = node,
     base = savedIn(desk.base ?? {}, desk.doc),
     task = taskOf(see, desk.doc),
@@ -220,7 +226,9 @@ function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
       return time ? `${Number(day)}.${Number(month)}.${year} ב־${time}` : "עוד לא נבחר מועד";
     }
     case "request":
-      return "כל בקשה לכתובת של המשימה";
+      return Number(p.minute) < 60
+        ? `כל בקשה לכתובת של המשימה, עד ${p.minute} בדקה`
+        : "כל בקשה לכתובת של המשימה";
     case "gate":
       return String(p.script) || "עוד אין פקודה";
     case "signed":
@@ -276,7 +284,9 @@ function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
         ? `${task.status === "failed" ? "רצה" : "הצליחה"} לאחרונה ${said(task.lastRunAt, base.zone)}`
         : task && task.status !== "never"
           ? `ההפעלה האחרונה ${lastRun(task)}`
-          : "הסוכן עונה בשיחה";
+          : ["הסוכן עונה בשיחה", p.good === "nothing" ? "" : `ואז היא ${labelOf(AFTER, p.good)}`]
+              .filter(Boolean)
+              .join(", ");
     default:
       return undefined;
   }
@@ -339,6 +349,51 @@ function belowOf(node: BoardNode, desk: PipeDesk) {
   return undefined;
 }
 
+/** A new chat stays out of the folder that everyone works in, like in the settings page. */
+function moveOut(agent: BoardNode, chat: BoardNode) {
+  if (agent.params.bound === true && !isBound(chat.params) && agent.params.folder === "root")
+    agent.params = { ...agent.params, folder: "worktree", fresh: true };
+}
+/** What each way of working says on the cards. The time, the message and the model stay. */
+const WAYS = [
+  [
+    "הרגיל",
+    "שיחה חדשה בכל הפעלה, והיא נשארת פתוחה",
+    {
+      chat: { mode: "new_thread" },
+      agent: { plan: false },
+      done: { good: "nothing", bad: "nothing" },
+    },
+  ],
+  [
+    "מסתדר לבד",
+    "שיחה חדשה בכל הפעלה, שנסגרת כשההפעלה הצליחה",
+    {
+      chat: { mode: "new_thread" },
+      agent: { plan: false },
+      done: { good: "settle", bad: "nothing" },
+    },
+  ],
+  [
+    "שיחה אחת שחוזרת",
+    "תמיד אותה שיחה, והיא נרדמת בין הפעלה להפעלה",
+    {
+      chat: { mode: "continue" },
+      agent: { plan: false },
+      done: { good: "snooze", bad: "nothing" },
+    },
+  ],
+  [
+    "זהיר",
+    "שיחה חדשה, הסוכן רק מתכנן, והמשימה נכבית אחרי כישלון",
+    {
+      chat: { mode: "new_thread" },
+      agent: { plan: true },
+      done: { good: "nothing", bad: "pause" },
+    },
+  ],
+] as const satisfies readonly (readonly [string, string, Readonly<Record<string, Params>>])[];
+
 export const tasks: Pipe = {
   id: "tasks",
   title: "משימות מתוזמנות",
@@ -347,8 +402,15 @@ export const tasks: Pipe = {
   about:
     "משימה שולחת הודעה לסוכן בלי שמישהו כותב אותה: בשעה קבועה, כל כמה זמן, פעם אחת, או כשמגיעה בקשה מבחוץ. לכל משימה קנבס משלה.",
   settings: SETTINGS,
+  code: "apps/server/src/scheduledTasks",
   sources: (doc) => (doc ? [{ from: "tasks", paths: pathsOf(doc) }] : []),
-  topics: ["projects", "models", "tasks.list"],
+  // A task runs on one computer: the one that has it, and for a new one the one of its project.
+  on: ({ see, doc, place, board }) =>
+    taskOf(see, doc)?.env ??
+    see.computerOf(String(board.node("chat")?.params.project ?? "")) ??
+    place,
+  topics: ["projects", "projects.all", "models"],
+  each: ["tasks.list"],
   docs: DOCS,
   kit: (see) =>
     kitOf({
@@ -364,6 +426,7 @@ export const tasks: Pipe = {
         [WORK]: { name: "עבודה", color: "--audio" },
       },
     }),
+  trades: TRIGGERS,
   offers: (def, { board }) =>
     !isCheck(def) || (def.type === "gate") !== board.graph.nodes.some((n) => n.type === "request"),
   toGraph: (values, _see, doc) => draw(savedIn(values, doc)),
@@ -395,11 +458,28 @@ export const tasks: Pipe = {
       node.params = { ...node.params, thread: "" };
       agent.params = { ...agent.params, path: "" };
     }
-    // A new chat stays out of the folder that everyone works in, like in the settings page.
-    if (agent.params.bound === true && !isBound(node.params) && agent.params.folder === "root")
-      agent.params = { ...agent.params, folder: "worktree", fresh: true };
+    moveOut(agent, node);
   },
   arrange,
+  savedIds,
+  presets: ({ board }) =>
+    board.node("chat")
+      ? WAYS.map(([title, note, cards]) => ({
+          title,
+          note,
+          graph: () => {
+            const graph = structuredClone(board.graph),
+              one = (type: string) => graph.nodes.find((n) => n.type === type)!;
+            for (const [type, params] of Object.entries(cards)) {
+              const n = one(type);
+              n.params = { ...n.params, ...params };
+            }
+            moveOut(one("agent"), one("chat"));
+            arrange(graph);
+            return graph;
+          },
+        }))
+      : [],
   name: (node) => (node.type === "what" && String(node.params.title).trim()) || undefined,
   says: saysOf,
   headline: (values) => {

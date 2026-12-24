@@ -1461,7 +1461,10 @@ function TaskForm({
                 }
               />
               <Text className="px-4 pb-3 text-sm text-foreground-muted">
-                <T>Requests with the same key run only once within 7 days.</T>
+                <T>
+                  Requests with the same key run only once within 7 days, or within the days chosen
+                  in the studio.
+                </T>
               </Text>
               <FormField
                 label={gt`Coalesce key template`}

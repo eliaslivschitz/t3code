@@ -6,6 +6,7 @@ import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { cameraAiSettings } from "./cameraAiSettings";
+import { cameraLive } from "./cameraLive";
 import { onCameraModelsChanged } from "./cameraModels";
 import { cameraPipelines } from "./cameraPipelines";
 import { autoDownload, clipTapMode, deleteAfterUpload } from "./cameraToggles";
@@ -73,6 +74,7 @@ function editOf(path: string, value: Json): () => Promise<boolean> {
 /** What the studio page can read and change on this phone. */
 export const studioPhone: StudioPhone | undefined = nativeCamera
   ? {
+      camera: cameraLive,
       read: async (paths) => {
         await loadAll();
         return valuesOf(paths);

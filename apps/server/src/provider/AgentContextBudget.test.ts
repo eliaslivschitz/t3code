@@ -34,6 +34,7 @@ import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemoryService.ts";
 import * as BeadBranchStatus from "../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
@@ -94,10 +95,13 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SkillLibrary from "../skills/SkillLibrary.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as StallWatchdog from "../stallWatchdog/StallWatchdog.ts";
+import * as StudioCanvases from "../studio/StudioCanvases.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -199,6 +203,10 @@ const layerRoot = Layer.mergeAll(
   Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: "/camera" }),
   Layer.mock(MagicComposer.MagicComposer)({}),
   Layer.mock(LifecycleHooks.LifecycleHooks)({}),
+  Layer.mock(SkillLibrary.SkillLibrary)({}),
+  Layer.mock(StallWatchdog.StallWatchdog)({}),
+  Layer.mock(StudioCanvases.StudioCanvases)({}),
+  Layer.mock(Keybindings.Keybindings)({}),
   Layer.mock(BeadsService.BeadsService)({}),
   Layer.mock(BeadBranchStatus.BeadBranchStatus)({}),
   NativeTelemetryClient.layerTest(),

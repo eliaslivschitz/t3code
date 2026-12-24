@@ -120,6 +120,9 @@ import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import { HooksToolkit } from "./toolkits/hooks/tools.ts";
 import * as HooksHandlers from "./toolkits/hooks/handlers.ts";
+import { StudioToolkit } from "./toolkits/studio/tools.ts";
+import * as StudioHandlers from "./toolkits/studio/handlers.ts";
+import * as AgentStudio from "../studio/AgentStudio.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -1724,6 +1727,9 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 const layerHooksToolkit = servedToolkitRegistration(HooksToolkit, HooksHandlers.layer);
+const layerStudioToolkit = servedToolkitRegistration(StudioToolkit, StudioHandlers.layer).pipe(
+  Layer.provide([AgentStudio.layer, ThreadCommandExecutor.layer]),
+);
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
@@ -1856,6 +1862,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadToolkit,
   layerWorkflowToolkit,
   layerHooksToolkit,
+  layerStudioToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
   toolkitRegistration(WhatsAppToolkit, WhatsAppHandlers.layer).pipe(

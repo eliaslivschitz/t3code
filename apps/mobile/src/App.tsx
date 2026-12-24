@@ -1,3 +1,4 @@
+import { installCameraCanvases } from "./features/camera/cameraCanvases";
 import { installEditDownloads } from "./features/camera/editDownloads";
 import { installLitePairHost } from "./features/connection/litePairHost";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
@@ -68,6 +69,7 @@ import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
 import { magicComposerSync } from "./state/magicComposerSync";
+import { userSettingsSync } from "./state/userSettingsSync";
 import {
   moveComposerDraftContent,
   subscribeComposerDraftModelReconciliation,
@@ -323,6 +325,7 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
   magicComposerSync.start(appAtomRegistry),
+  userSettingsSync.start(appAtomRegistry),
   installSubscriptionUsageRefresh(),
   installBackgroundThreadSync(),
   installHotThreadKeepAlive(),
@@ -332,6 +335,7 @@ const appServiceDisposers = [
   installIdleThreadPages(savesEveryThread),
   installComposerAttachmentUploads(),
   installEditDownloads(),
+  installCameraCanvases(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installDoneThreadAppBadge(),

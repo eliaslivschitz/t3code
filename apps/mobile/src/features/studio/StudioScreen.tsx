@@ -15,16 +15,25 @@ import { Button } from "../../components/ui/Button";
 import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
+import {
+  attachStudioPage,
+  canAttachStudioPage,
+  releaseStudioPage,
+} from "../../lib/native/android-control";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSettingsEnvironmentChoice } from "../settings/settings-environment-filter";
-import { rememberStudioScreen, type StudioScreenProps } from "./openStudio";
+import type { StudioScreenProps } from "./openStudio";
 import { createStudioHost } from "./studioHost";
 
-const ORIGIN = "https://studio.t3.invalid";
+const hasPhoneSound = canAttachStudioPage();
+// What a page saves belongs to its origin. On T3Code+ this is the one of the window that Sound had
+// for itself, so its recordings are still there.
+const ORIGIN = hasPhoneSound ? "https://pages.t3plus.invalid" : "https://studio.t3.invalid";
+const EMPTY = { html: "<!doctype html>" };
 
 async function loadStudio() {
   const asset = await Asset.fromModule(
@@ -95,6 +104,8 @@ function StudioPage(props: {
   const session = useRef<StudioSession>(null);
   const shownParams = useRef<typeof params>(undefined);
   const [source, setSource] = useState<{ html: string; baseUrl: string } | null>(null);
+  // A page sees only what its WebView had before it loaded, so an empty one goes first.
+  const [attached, setAttached] = useState(!hasPhoneSound);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -113,6 +124,17 @@ function StudioPage(props: {
       active = false;
     };
   }, []);
+  const attach = async (viewTag: number) => {
+    // Without the phone's sound the studio still opens, and Sound works as in a browser.
+    const pushed = await attachStudioPage(viewTag).catch((error: unknown) => {
+      console.warn("[studio] the phone's sound is missing", error);
+      return null;
+    });
+    if (pushed) setSource({ html: pushed, baseUrl: `${ORIGIN}/` });
+    setAttached(true);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The phone's sound and files are attached to the native WebView, which goes away with this screen or its failure.
+  useEffect(() => (failed ? undefined : releaseStudioPage), [failed]);
   const retry = useEffectEvent(props.onRetry);
   // Folded before it had its answer, the page stopped asking for one.
   const gaveUp = useEffectEvent(() => source !== null && !ready);
@@ -153,10 +175,9 @@ function StudioPage(props: {
     const place = placeOf(params);
     if (place) session.current?.show(place);
   }, [ready, params]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page behind another screen stops following things, and this screen is remembered as the last one used.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page behind another screen stops following things.
   useEffect(() => {
     session.current?.setActive(visible && !failed);
-    if (visible) rememberStudioScreen();
   }, [visible, failed]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A script in the page can fail before its first message.
   useEffect(() => {
@@ -186,13 +207,21 @@ function StudioPage(props: {
         <KeyboardPaddedBody>
           <WebView<object>
             ref={view}
-            source={source}
+            source={attached ? source : EMPTY}
+            onLoad={
+              attached
+                ? undefined
+                : ({ nativeEvent }: { nativeEvent: { url: string; target?: number } }) =>
+                    void attach(nativeEvent.target ?? -1)
+            }
             style={{ flex: 1 }}
             injectedJavaScriptBeforeContentLoaded={frame}
             contentInsetAdjustmentBehavior="never"
             decelerationRate={webViewDecelerationRate}
             bounces={false}
             nestedScrollEnabled
+            // Sound plays after work that takes longer than a tap counts for.
+            mediaPlaybackRequiresUserAction={false}
             mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
             allowFileAccess={false}
             allowFileAccessFromFileURLs={false}

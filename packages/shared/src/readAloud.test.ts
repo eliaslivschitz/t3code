@@ -712,3 +712,25 @@ it("matches a bare path to what a renderer shows without taking the prose beside
   // The chip's words land on the chip, with the lone word before it that nothing else places.
   expect(place(reply, shown, "line")).toEqual({ start: 0, end: 6 });
 });
+
+it("leaves out addresses and the end of long lists only when asked", () => {
+  const items = ["one", "two", "three", "four", "five", "six", "seven"];
+  const markdown = [
+    "See https://example.com/a for more.",
+    items.map((item) => `- ${item}`).join("\n"),
+    ["| Name |", "| --- |", ...items.map((item) => `| row ${item} |`)].join("\n"),
+    "Done.",
+  ].join("\n\n");
+  const all = readAloudText(markdown, true);
+  expect(all).toContain("example");
+  expect(all).toContain("seven");
+  const cut = readAloudSpeech(markdown, true, undefined, {
+    skipAddresses: true,
+    shortenLists: true,
+  });
+  expect(cut.text).not.toContain("example");
+  expect(cut.text).not.toContain("six");
+  expect(cut.text).toContain("row five");
+  expect(cut.text).toContain("Done.");
+  expect(cut.sources[cut.text.indexOf("Done")]).toBe(markdown.indexOf("Done"));
+});

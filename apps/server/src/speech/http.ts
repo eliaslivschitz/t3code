@@ -3,6 +3,7 @@ import { hasM4aHeader, makeVoiceDecoder } from "@t3tools/shared/m4a";
 import { decodeSpeechUpload, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
+  DEFAULT_SERVER_SETTINGS,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
@@ -10,6 +11,9 @@ import {
   EnvironmentHttpApi,
   type EnvironmentHexStatus,
   type EnvironmentSpeechModels,
+  type SpeechSteps as SpeechStepsSettings,
+  type SpeechTranscriptionOptions,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   LiveCallError,
   type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
@@ -17,6 +21,7 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -43,6 +48,8 @@ import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
+import { samplesOf, steppedRecording } from "./steps/connect.ts";
+import * as SpeechSteps from "./steps/SpeechSteps.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -52,6 +59,20 @@ import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 const parseAudio = Option.liftThrowable(decodeSpeechUpload);
+/** What is said of a recognition that has no model of this server's own. */
+const PLAIN_SPEECH_STATUS = {
+  supported: true,
+  state: "ready",
+  size: 0,
+  supportsStreaming: false,
+  supportsBufferedStreaming: false,
+  supportsModelLinking: false,
+  supportsTranslation: false,
+  acceleration: "auto",
+  benchmarkTier: "accelerated",
+  modelUnloadTimeout: "never",
+  gpuDevices: [],
+} as const;
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
@@ -213,6 +234,64 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             Effect.orElseSucceed(() => "builtin" as const),
           )
         : Effect.succeed("builtin" as const);
+    const stepsOption = yield* Effect.serviceOption(SpeechSteps.SpeechSteps);
+    const decodeM4a = Effect.fn("environment.voice.decodeM4a")(function* (audio: Uint8Array) {
+      if (!hasM4aHeader(audio)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+      // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+      const samples = yield* decodeVoice(audio, 512 * 1024 * 1024);
+      if (Option.isNone(samples)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+      return speechPcm16ToFloat32(samples.value);
+    });
+    type Recording = Pick<ReturnType<typeof decodeSpeechUpload>, "audio" | "encoding">;
+    /** Runs the user's own steps, when there are any, around `recognize`. */
+    const throughSteps = Effect.fn("environment.voice.throughSteps")(function* <E, R>(
+      recording: Recording,
+      recognize: (recording: Recording) => Effect.Effect<string, E, R>,
+      /** Steps to try instead of the saved ones; `null` for none. */
+      tried?: SpeechStepsSettings | null,
+    ) {
+      const dictation =
+        Option.isSome(stepsOption) && tried !== null
+          ? yield* stepsOption.value.open(tried)
+          : undefined;
+      if (!dictation) {
+        const text = yield* recognize(recording);
+        return { text, cards: [{ id: "engine", text }] };
+      }
+      const { audio, encoding } = recording;
+      const pcm = encoding === "m4a" ? yield* decodeM4a(audio) : audio;
+      const samples = yield* samplesOf(pcm, encoding === "m4a" ? "float32" : encoding).pipe(
+        Effect.catch(() => failEnvironmentInvalidRequest("invalid_audio")),
+      );
+      const text = yield* steppedRecording(dictation, samples, (heard) =>
+        recognize({ audio: new Uint8Array(heard.buffer), encoding: "float32" }),
+      );
+      return { text, cards: dictation.cards() };
+    }, Effect.scoped);
+    /** The recognition that the settings choose. */
+    const recognizer = Effect.fn("environment.voice.recognizer")(function* (
+      options: SpeechTranscriptionOptions,
+    ) {
+      const engine = yield* readSpeechEngine();
+      const { sessionId } = yield* EnvironmentAuthenticatedPrincipal;
+      return Effect.fnUntraced(function* ({ audio, encoding }: Recording) {
+        if (engine !== "hex" || Option.isNone(hexOption))
+          return yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
+        const pcm =
+          encoding === "m4a"
+            ? yield* decodeM4a(audio)
+            : encoding === "pcm16"
+              ? speechPcm16ToFloat32(audio)
+              : audio;
+        return yield* hexOption.value.transcribeFloat32Pcm(pcm, sessionId).pipe(
+          Effect.catchTags({
+            SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+            HexServiceError: (error) =>
+              failEnvironmentInternal("internal_error", error, error.message),
+          }),
+        );
+      });
+    });
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
@@ -507,20 +586,15 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           if (decoded.value.encoding === "m4a" && !hasM4aHeader(decoded.value.audio))
             return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* cloud
-            .transcribe(
-              args.params.provider,
-              decoded.value.audio,
-              decoded.value.options,
-              args.query.model,
-              decoded.value.encoding,
-            )
-            .pipe(
+          const { options } = decoded.value;
+          const { text } = yield* throughSteps(decoded.value, ({ audio, encoding }) =>
+            cloud.transcribe(args.params.provider, audio, options, args.query.model, encoding).pipe(
               Effect.catchTags({
                 ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
                 SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
               }),
-            );
+            ),
+          );
           return { text };
         }),
       )
@@ -529,6 +603,33 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.status")(function* (args) {
           yield* guard(args.endpoint.identifier);
           const engine = yield* readSpeechEngine();
+          const { alone = false, ...steps } = Option.isSome(stepsOption)
+            ? yield* stepsOption.value.status
+            : {};
+          if (alone) {
+            // Nothing asks the recognition, so it is not looked for either.
+            const { hexLive, hexModel, speechModelId } = Option.isSome(serverSettingsOption)
+              ? yield* serverSettingsOption.value.getSettings.pipe(
+                  Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+                )
+              : DEFAULT_SERVER_SETTINGS;
+            const plain = { ...PLAIN_SPEECH_STATUS, languages: ["he", "en"], ...steps };
+            if (engine === "hex" && Option.isSome(hexOption))
+              return { ...plain, engine, hexLive, modelId: hexModel, model: "Hex" };
+            const builtin = yield* speech.status.pipe(mapSpeechError);
+            return {
+              ...plain,
+              modelId: speechModelId,
+              model: speechModelId,
+              ...(builtin.supported && builtin),
+              state: "ready" as const,
+              engine: "builtin" as const,
+              supportsStreaming: true,
+              supportsStreamPcm16: true,
+              // There is no model to load before the recording.
+              supportsConcurrentPreparation: false,
+            };
+          }
           if (engine === "hex" && Option.isSome(hexOption)) {
             const hexStatus = yield* hexOption.value.status.pipe(
               Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
@@ -538,33 +639,28 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               hexStatus.phase === "failed" ||
               hexStatus.phase === "unavailable"
             ) {
-              return { supported: false as const, reason: hexStatus.message };
+              return { supported: false as const, reason: hexStatus.message, ...steps };
             }
             const languages = [...new Set(hexStatus.models.flatMap((model) => model.languages))];
+            // Legacy builtin streaming (/ws/voice without mode:"hex-live") is disabled when Hex is active;
+            // live Hex composers read engine === "hex" && hexLive directly, while non-live fields use Hex batch.
             return {
-              supported: true as const,
-              state: "ready" as const,
+              ...PLAIN_SPEECH_STATUS,
               engine: "hex" as const,
               hexLive: hexStatus.settings.hexLive,
               modelId: hexStatus.settings.hexModel,
               model: "Hex",
-              size: 0,
-              // Legacy builtin streaming (/ws/voice without mode:"hex-live") is disabled when Hex is active;
-              // live Hex composers read engine === "hex" && hexLive directly, while non-live fields use Hex batch.
-              supportsStreaming: false,
-              supportsBufferedStreaming: false,
-              supportsModelLinking: false,
-              supportsTranslation: false,
               languages: languages.length > 0 ? languages : ["he", "en"],
               supportsLanguageDetection: hexStatus.settings.hexLanguage === "auto",
-              acceleration: "auto" as const,
-              benchmarkTier: "accelerated" as const,
-              modelUnloadTimeout: "never" as const,
-              gpuDevices: [],
+              ...steps,
             };
           }
           const builtin = yield* speech.status.pipe(mapSpeechError);
-          return builtin.supported ? { ...builtin, engine: "builtin" as const } : builtin;
+          return {
+            ...builtin,
+            ...(builtin.supported && { engine: "builtin" as const }),
+            ...steps,
+          };
         }),
       )
       .handle(
@@ -671,33 +767,21 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const { audio, encoding, options } = decoded.value;
-          const engine = yield* readSpeechEngine();
-          if (engine === "hex" && Option.isSome(hexOption)) {
-            const principal = yield* EnvironmentAuthenticatedPrincipal;
-            let pcm: Uint8Array;
-            if (encoding === "m4a") {
-              if (!hasM4aHeader(audio))
-                return yield* failEnvironmentInvalidRequest("invalid_audio");
-              // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
-              const samples = yield* decodeVoice(audio, 512 * 1024 * 1024);
-              if (Option.isNone(samples))
-                return yield* failEnvironmentInvalidRequest("invalid_audio");
-              pcm = speechPcm16ToFloat32(samples.value);
-            } else {
-              pcm = encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio;
-            }
-            const text = yield* hexOption.value.transcribeFloat32Pcm(pcm, principal.sessionId).pipe(
-              Effect.catchTags({
-                SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
-                HexServiceError: (error) =>
-                  failEnvironmentInternal("internal_error", error, error.message),
-              }),
-            );
-            return { text };
-          }
-          const text = yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
+          const recognize = yield* recognizer(decoded.value.options);
+          const { text } = yield* throughSteps(decoded.value, recognize);
           return { text };
+        }),
+      )
+      .handle(
+        "trySteps",
+        Effect.fn("environment.voice.trySteps")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          const began = yield* Clock.currentTimeMillis;
+          const recognize = yield* recognizer(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+          const { sound, steps } = args.payload;
+          const recording: Recording = { audio: Uint8Array.from(sound), encoding: "pcm16" };
+          const tried = yield* throughSteps(recording, recognize, steps);
+          return { ...tried, ms: (yield* Clock.currentTimeMillis) - began };
         }),
       )
       .handle(

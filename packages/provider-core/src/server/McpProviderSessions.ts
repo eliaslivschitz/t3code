@@ -4,6 +4,7 @@ import type {
   McpStartupFailure,
   ProviderApprovalPushHooks,
   ProviderInstanceId,
+  ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -86,6 +87,20 @@ interface WaitingThreads {
   /** Whose report the row shows. */
   shownBy?: ThreadId;
 }
+
+/** Shows each failure on the provider whose agent could not start that server. */
+export const withStartupFailures = (
+  providers: ReadonlyArray<ServerProvider>,
+  failures: ReadonlyArray<StartupFailure>,
+) =>
+  failures.length === 0
+    ? providers
+    : providers.map((provider) => {
+        const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
+          instanceId === provider.instanceId ? [failure] : [],
+        );
+        return mcpStartupFailures.length === 0 ? provider : { ...provider, mcpStartupFailures };
+      });
 
 const sameStatus = (left: StartupStatus | undefined, right: StartupStatus) =>
   left !== undefined &&

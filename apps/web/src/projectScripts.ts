@@ -1,7 +1,6 @@
 import {
   MAX_SCRIPT_ID_LENGTH,
   SCRIPT_RUN_COMMAND_PATTERN,
-  type KeybindingCommand,
   type ProjectId,
   type ProjectScript,
   type ServerSettings,
@@ -70,10 +69,7 @@ function normalizeScriptId(value: string): string {
   return cleaned.slice(0, MAX_SCRIPT_ID_LENGTH).replace(/-+$/g, "") || "script";
 }
 
-export function commandForProjectScript(scriptId: string): KeybindingCommand | null {
-  const command = `script.${scriptId}.run`;
-  return isScriptRunCommand(command) ? command : null;
-}
+export { commandForProjectScript } from "@t3tools/client-runtime/project-script-keybindings";
 
 const [SCRIPT_RUN_PREFIX, , SCRIPT_RUN_SUFFIX] = SCRIPT_RUN_COMMAND_PATTERN.parts;
 

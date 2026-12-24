@@ -36,6 +36,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SharedSettingsNote } from "./components/SharedSettingsNote";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -745,6 +746,7 @@ export function SettingsStallWatchdogRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
       >
+        <SharedSettingsNote />
         {targets.length === 0 ? (
           <Text className="text-foreground-muted">
             {gt`Connect an environment whose server has the stall watchdog.`}

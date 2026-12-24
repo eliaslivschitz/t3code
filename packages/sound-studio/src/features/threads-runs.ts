@@ -2,9 +2,10 @@ import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
 import { button, complain, fill, h, toast } from "../dom.ts";
 import type { Tab } from "../pipe-panel.ts";
 import type { PipeDesk, Run } from "../pipe.ts";
-import { DONE, ENDS, linksOf, ruleCards } from "./threads-rules.ts";
+import { cardOf, DONE, ENDS, linksOf, MOMENTS, ruleCards } from "./threads-rules.ts";
 
-type HookRun = StudioTopics["hooks.runs"]["data"][number];
+/** A run of a rule, and the computer that it ran on. */
+type HookRun = StudioTopics["hooks.runs"]["data"][number] & { readonly env: string };
 type Reviewer = NonNullable<NonNullable<HookRun["result"]>["reviewers"]>[number];
 type Said = Run["says"] extends ReadonlyMap<string, infer S> ? S : never;
 
@@ -37,7 +38,7 @@ const REASONS: Readonly<Record<string, string>> = {
   "The rule has no script configured": "לכלל אין סקריפט",
   "The rule has no agents configured": "לכלל אין בודקים",
   "The rule has no workflow configured": "לכלל אין תהליך",
-  "Workflows are not available on this server": "אין תהליכים במחשב הזה",
+  "Workflows are not available on this server": "אין שם תהליכים",
   "The previous run of this rule on this thread is still active":
     "הפעם הקודמת של הכלל בשיחה הזאת עוד רצה",
   "No reviewer finished": "אף בודק לא ענה",
@@ -51,6 +52,7 @@ const REASONS: Readonly<Record<string, string>> = {
   "The reviewer thread is gone.": "השיחה של הבודק כבר לא קיימת",
   "No model is configured for this reviewer or its project.": "לא נבחר מודל, לא לבודק ולא לפרויקט",
   "The reviewer could not be started.": "הבודק לא הצליח להתחיל",
+  "The run changed no files": "לא השתנו קבצים",
 };
 const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
   [
@@ -66,7 +68,13 @@ const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
     /^Too many hook runs are active on this thread \(limit (\d+)\)$/,
     (n) => `כבר רצו ${n} פעולות של כללים בשיחה הזאת`,
   ],
-  [/^Workflows are off on this server/, () => "תהליכים כבויים במחשב הזה"],
+  [/^The run took less than (\d+) minutes$/, (n) => `הריצה הייתה קצרה מ־${n} דקות`],
+  [
+    /^The judge said no \((\d+)% yes, (\d+)% needed\)$/,
+    (yes, needed) => `מנוע ההחלטות ענה לא: ${yes}% שכן, וצריך ${needed}%`,
+  ],
+  [/^The judge could not answer: /, () => "מנוע ההחלטות לא הצליח לענות"],
+  [/^Workflows are off on this server/, () => "התהליכים כבויים שם"],
 ];
 function said(reason = "") {
   for (const [shape, words] of SHAPES) {
@@ -84,7 +92,19 @@ const WHEN = new Intl.DateTimeFormat("he", {
   }),
   when = (run: HookRun) => WHEN.format(new Date(run.createdAt)),
   live = (run: HookRun) => run.status === "queued" || run.status === "running",
-  ended = (run: HookRun) => ENDS.find(([end]) => end === run.outcome)?.[1] ?? run.outcome;
+  ended = (run: HookRun) => ENDS.find(([end]) => end === run.outcome)?.[1] ?? run.outcome,
+  /** The moment that the rule waited for, in words. */
+  at = (run: HookRun) =>
+    MOMENTS.find(([moment]) => moment === run.moment)?.[2] ?? `הסוכן ${ended(run)}`;
+/** What a chat went through before a moment. A limit stops it while the agent works. */
+const WAY = {
+  thread_opened: ["sent"],
+  run_waiting: ["sent", "works", "asks"],
+  limit_reached: ["sent", "works", "limit"],
+  run_settled: ["sent", "works", DONE],
+  pull_request_merged: ["sent", "works", DONE, "merged"],
+  thread_settled: ["sent", "works", DONE, "closed"],
+};
 
 /** What the action of a run did, in a few words. */
 function did(run: HookRun) {
@@ -106,10 +126,16 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
     { graph } = desk.board,
     card = ruleCards(graph).find((n) => n.params.id === run.ruleId),
     links = card && linksOf(graph, card),
-    action = links?.action?.type === run.action ? links.action : undefined,
-    at = action?.id ?? card?.id ?? DONE,
-    path = new Set(["sent", "works", DONE]),
-    says = new Map<string, Said>([[DONE, [ended(run), ""]]]),
+    step = run.step ?? 0,
+    drawn = links?.actions[step],
+    action = drawn?.type === run.action ? drawn : undefined,
+    asks = links?.judges[0],
+    // The moment itself or the question kept it from starting.
+    judged = asks && run.reason?.startsWith("The judge") ? asks : undefined,
+    from = cardOf(run.moment),
+    spot = judged?.id ?? action?.id ?? card?.id ?? from,
+    path = new Set<string>(WAY[run.moment ?? "run_settled"]),
+    says = new Map<string, Said>(from === DONE ? [[DONE, [ended(run), ""]]] : []),
     [status, look] = STATUS[run.status],
     { result } = run,
     reviewer = (r: Reviewer) => {
@@ -123,7 +149,9 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
           type: "button",
           class: "item",
           onclick: () =>
-            void server.ask("app.open", { to: "thread", id: r.threadId }).catch(complain),
+            void server
+              .ask("app.open", { to: "thread", id: r.threadId }, { env: run.env })
+              .catch(complain),
         },
         h(
           "span",
@@ -135,23 +163,36 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
     };
   if (card) {
     path.add(card.id);
-    if (run.status === "skipped") says.set(card.id, [said(run.reason) || status, look]);
-    else if (action) {
+    if (asks && (judged || run.status !== "skipped" || step)) path.add(asks.id);
+    // This run is one step. The ones before it have runs of their own in the list.
+    for (const n of links!.actions.slice(0, step)) path.add(n.id);
+    if (run.status === "skipped") {
+      const there = judged ?? (step ? action : undefined) ?? card;
+      path.add(there.id);
+      says.set(there.id, [said(run.reason) || status, look]);
+    } else if (action) {
       path.add(action.id);
       says.set(action.id, [did(run), look]);
       // The answer goes back once a script ran or a reviewer answered, as the rule says now.
       const back = run.action === "script" ? result?.exitCode !== undefined : did(run) !== status;
-      if (links?.wake && run.status === "completed" && back) path.add(links.wake.id);
+      if (
+        links?.wake &&
+        links.answers === action &&
+        back &&
+        (run.status === "completed" || run.status === "failed") &&
+        ["any", run.status].includes(String(links.wake.params.on))
+      )
+        path.add(links.wake.id);
     } else says.set(card.id, [`${ACTIONS[run.action]}: ${did(run)}`, look]);
   }
   return {
-    at,
+    at: spot,
     title: `${when(run)} · ${run.ruleName}: ${status}`,
     path,
     says,
     ...(stop ? { stop } : {}),
     above: (id) =>
-      id === at
+      id === spot
         ? h(
             "div",
             { class: "story" },
@@ -163,9 +204,9 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
                 "small",
                 { dir: "auto" },
                 [
-                  ACTIONS[run.action],
+                  step ? `${ACTIONS[run.action]}, פעולה ${step + 1}` : ACTIONS[run.action],
                   see.threads.get(run.threadId)?.title,
-                  `הסוכן ${ended(run)}`,
+                  at(run),
                   when(run),
                 ]
                   .filter(Boolean)
@@ -173,7 +214,7 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
               ),
               run.reason ? h("small", { dir: "auto" }, said(run.reason)) : undefined,
               card
-                ? action
+                ? action || judged
                   ? undefined
                   : h("small", {}, "מאז הוחלפה הפעולה של הכלל, אז היא לא מסומנת כאן.")
                 : h("small", {}, "הכלל הזה כבר לא קיים."),
@@ -186,13 +227,13 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
             h(
               "div",
               { class: "actions" },
-              live(run) && server.here?.can.operate && server.has("hooks.cancel")
+              live(run) && see.computer(run.env)?.can.operate && server.has("hooks.cancel")
                 ? button(
                     "לעצור",
                     "stop",
                     () =>
                       void server
-                        .ask("hooks.cancel", { hookRunId: run.id })
+                        .ask("hooks.cancel", { hookRunId: run.id }, { env: run.env })
                         .then(() => toast("נעצר"), complain),
                     { class: "b" },
                   )
@@ -203,7 +244,7 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
                     "chat",
                     () =>
                       void server
-                        .ask("app.open", { to: "thread", id: run.threadId })
+                        .ask("app.open", { to: "thread", id: run.threadId }, { env: run.env })
                         .catch(complain),
                     { class: "b" },
                   )
@@ -229,7 +270,8 @@ function show(desk: PipeDesk, run: HookRun) {
       "hooks.runs",
       RECENT,
       (runs) => {
-        last = runs.find((r) => r.id === run.id) ?? last;
+        const now = runs.find((r) => r.id === run.id);
+        if (now) last = { ...now, env: run.env };
         // Leaving the last look in place when it ended also ends this watch.
         if (desk.run?.stop === stop) look(last, live(last) ? stop : undefined);
       },
@@ -237,6 +279,7 @@ function show(desk: PipeDesk, run: HookRun) {
         if (desk.run?.stop === stop) look(last);
         complain(no);
       },
+      run.env,
     );
     desk.shell.canvas.reveal(look(run, stop));
   }
@@ -269,7 +312,14 @@ export const RUNS: Tab = {
                     h(
                       "small",
                       {},
-                      [see.threads.get(run.threadId)?.title, when(run)].filter(Boolean).join(" · "),
+                      [
+                        run.step ? `פעולה ${run.step + 1}` : undefined,
+                        see.threads.get(run.threadId)?.title,
+                        when(run),
+                        see.nameOf(run.env),
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
                     ),
                     h(
                       "small",
@@ -288,18 +338,12 @@ export const RUNS: Tab = {
       );
     /** Asks once for the names of the chats that the runs belong to. */
     const name = (all: readonly HookRun[]) => {
-      const ids = [...new Set(all.map((r) => r.threadId))].filter(
-        (id) => !see.threads.has(id) && !asked.has(id),
-      );
-      if (!ids.length) return;
-      for (const id of ids) asked.add(id);
-      void server
-        .ask("threads.find", { ids, limit: ids.length })
-        .then((found) => {
-          for (const id of ids) see.threads.set(id, found.find((t) => t.id === id) ?? null);
-          draw();
-        })
-        .catch(() => undefined);
+      const wanted = all
+        .filter((r) => !see.threads.has(r.threadId) && !asked.has(r.threadId))
+        .map((r) => ({ env: r.env, id: r.threadId }));
+      if (!wanted.length) return;
+      for (const { id } of wanted) asked.add(id);
+      void see.findThreads(wanted).then(draw);
     };
     return {
       el: h(
@@ -314,12 +358,15 @@ export const RUNS: Tab = {
       ),
       follow: () => {
         draw();
-        return server.watch(
+        return server.watchEach(
           "hooks.runs",
           RECENT,
-          (now) => {
-            runs = now;
-            name(now);
+          (all) => {
+            runs = all
+              .flatMap(({ env, data }) => data.map((run) => ({ ...run, env })))
+              .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+              .slice(0, RECENT.limit);
+            name(runs);
             draw();
           },
           (no) => fill(list, h("p", { class: "empty" }, no.message)),

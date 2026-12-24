@@ -18,6 +18,7 @@ import {
   type MagicComposerPrepareNewResult,
   type MagicComposerRouteTask,
   type MagicComposerSettings,
+  MagicComposerStepParams,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -26,7 +27,11 @@ import {
 } from "@t3tools/contracts";
 import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
 import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -317,6 +322,8 @@ export function magicRotationCacheKey(
     mc.newThreadEnabled,
     mc.autoConfidence,
     mc.pipeline ?? null,
+    mc.flow ?? null,
+    mc.questions ?? null,
     mc.agentModelSelection ?? null,
     mc.requireConfirmation ?? null,
     mc.undoMs ?? null,
@@ -336,17 +343,58 @@ export function magicRotationCacheKey(
   ]);
 }
 
+const readModels = Schema.decodeUnknownOption(MagicComposerStepParams.models);
+
 /** The user's "when to use this model" note from the Magic Composer rotation, if any. */
 export function magicRotationNote(
   settings: { readonly magicComposer?: MagicComposerSettings | undefined } | null | undefined,
   instanceId: string,
   model: string,
 ): string | null {
-  const note = settings?.magicComposer?.modelRotation
-    .find((entry) => entry.instanceId === instanceId && entry.model === model)
+  const mc = settings?.magicComposer;
+  // A drawn way has models of its own, on as many cards as its owner likes.
+  const rotation =
+    mc?.flow === undefined
+      ? mc?.modelRotation
+      : mc.flow.nodes.flatMap(({ type, params }) =>
+          type === "models" ? (Option.getOrUndefined(readModels(params))?.list ?? []) : [],
+        );
+  const note = rotation
+    ?.find((entry) => entry.instanceId === instanceId && entry.model === model)
     ?.note.trim();
   return note ? note : null;
 }
+
+const REASONS: Readonly<Record<string, string>> = {
+  straight: msg("The way you drew sends this message right where you wrote it."),
+  kept: msg("The way you drew keeps this message in the composer."),
+  dead_end: msg("The way you drew ends before anything sends this message."),
+  not_configured: msg("The step that decides has no key or model yet."),
+  timeout_or_error: msg("The step that decides did not answer."),
+  invalid_answer: msg("The step that decides gave an answer that cannot be used."),
+  no_viable_destination: msg("Your rules leave no place for this message."),
+  rule_violation: msg("Your rules do not allow the place that was chosen."),
+  not_rewritten: msg("No model could write this message anew, so these are still your own words."),
+};
+/** What a server's reason for a decision means, or the reason itself when it is not a known one. */
+export const magicComposerReason = (reason: string, resolve: M = mSource): string => {
+  const told = Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined;
+  return told === undefined ? reason : resolve(told);
+};
+
+/** What a review says about a message that a step wrote anew, or should have. */
+export const magicRewriteNote = (
+  assessment: Pick<MagicComposerAssessResult, "text" | "reason"> | undefined,
+  resolve: M = mSource,
+): { readonly label: string; readonly text?: string } | undefined =>
+  assessment?.text !== undefined
+    ? {
+        label: resolve(msg("Written anew. Your own words stay in the composer until it is sent.")),
+        text: assessment.text,
+      }
+    : assessment?.reason === "not_rewritten"
+      ? { label: magicComposerReason(assessment.reason, resolve) }
+      : undefined;
 
 function randomUuidV4(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -478,6 +526,14 @@ export type MagicComposerFinalSendOutcome =
   | { readonly _tag: "ignored" }
   | { readonly _tag: "stale" };
 
+/** What the tasks of a review are parts of. `text` of the review itself is what the person wrote. */
+export const magicComposerSentText = (
+  review: Pick<
+    Extract<MagicComposerFinalSendOutcome, { readonly _tag: "review" }>,
+    "text" | "assessment"
+  >,
+) => review.assessment?.text ?? review.text;
+
 export interface MagicComposerFinalSendInput<E = unknown> {
   readonly draftKey: string;
   readonly revision: number;
@@ -497,6 +553,8 @@ export interface MagicComposerFinalSendInput<E = unknown> {
   readonly projectId?: ProjectId;
   readonly envMode?: MagicComposerEnvMode;
   readonly modelSelection?: ModelSelection;
+  /** The model that the composer shows, where nobody chose one. Default: `modelSelection`. */
+  readonly composerModel?: ModelSelection;
   readonly effort?: string;
   readonly explicitProject?: boolean;
   readonly explicitModel?: boolean;
@@ -735,7 +793,7 @@ export function createMagicComposerDeliveryController() {
             return rejected();
           if (!materializedText) {
             const materialized = materializeMagicComposerTasks(
-              input.review.text,
+              magicComposerSentText(input.review),
               input.review.rawTasks,
             );
             if (!materialized) return rejected();
@@ -1113,8 +1171,11 @@ function makeDeliveryOutcome(
       review.tasks.length === review.rawTasks.length &&
       review.tasks.every((task, index) => task.id === review.rawTasks[index]?.id)
     )
-      return [review.text];
-    const materialized = materializeMagicComposerTasks(review.text, review.rawTasks);
+      return [magicComposerSentText(review)];
+    const materialized = materializeMagicComposerTasks(
+      magicComposerSentText(review),
+      review.rawTasks,
+    );
     const textById = new Map(materialized?.map(({ task, text }) => [task.id, text]));
     return subset.flatMap(({ taskId }) => {
       const source = review.rawTasks.find(({ id }) => id === taskId);
@@ -1267,9 +1328,11 @@ export function createMagicComposerFinalSendController(): MagicComposerFinalSend
             ...(input.explicitEffort ? { explicitEffort: true } : {}),
           }
         : input.target;
+    const composerModel = input.composerModel ?? input.modelSelection;
     const request: MagicComposerAssessInput = {
       text: input.text,
       target,
+      rewrites: true,
       intent: {
         actionId,
         revision: input.revision,
@@ -1282,7 +1345,10 @@ export function createMagicComposerFinalSendController(): MagicComposerFinalSend
         ...(input.envMode !== undefined ? { envMode: input.envMode } : {}),
         ...(input.explicitModel && input.modelSelection !== undefined
           ? { modelSelection: input.modelSelection }
-          : {}),
+          : // A draft that has no model yet holds a blank one, which no server takes.
+            composerModel?.model.trim()
+            ? { composerModel }
+            : {}),
         ...(explicitEffortValue !== undefined ? { effort: explicitEffortValue } : {}),
         ...(input.explicitEnvironment !== undefined
           ? { explicitEnvironment: input.explicitEnvironment }

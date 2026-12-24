@@ -1,14 +1,16 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import { changesBetween, equalJson } from "@t3tools/client-runtime/studio/changes";
+import { changesBetween } from "@t3tools/client-runtime/studio/changes";
 import {
   kitOf,
   type BoardNode,
+  type Field,
   type Graph,
   type NodeDef,
   type Options,
   type Port,
 } from "../board.ts";
 import { button, complain, count, h } from "../dom.ts";
+import type { PipeEdit } from "../pipe-edit.ts";
 import type { Docs, Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
 import {
@@ -16,15 +18,18 @@ import {
   arrange,
   draw,
   inUse,
+  LINK,
   isAll,
   isServer,
   isThere,
   LIKE,
   MEMORY,
   modeOf,
+  OWN,
   pathsOf,
   read,
   serverOf,
+  settle,
   type Mode,
 } from "./context-saved.ts";
 
@@ -59,6 +64,16 @@ const step = (def: Omit<NodeDef, "fixed" | "inputs" | "outputs"> & Partial<NodeD
   fixed: true,
   ...def,
 });
+/** The servers of one place, chosen all at once. */
+const here = (label: string, hint: string): Field => ({
+  id: "here",
+  type: "many",
+  label,
+  hint,
+  value: [],
+  options: (p) => ((p.known ?? []) as readonly string[]).map((id) => [id, id]),
+  when: (p) => Array.isArray(p.known) && p.known.length > 0,
+});
 /** Names to choose from. One that is chosen stays in the list, also when nothing offers it now. */
 const offered = (found: readonly string[] | undefined, chosen: unknown): Options =>
   [...new Set([...(found ?? []), ...((chosen ?? []) as readonly string[])])]
@@ -71,30 +86,31 @@ const less = (names: readonly string[] | undefined, without: unknown) => {
 
 function nodes(see: See): readonly NodeDef[] {
   const skills = () => see.get("tools.skills"),
-    /** Servers of the agents themselves that did not start, and can be kept out. */
-    broken = () =>
-      (see.get("tools.about")?.failed ?? []).flatMap((f) => (f.canTurnOff ? f.id : []));
+    /** Servers of the agents themselves that can be kept out, also one that a plugin brings. */
+    agents = () => [
+      ...(see.get("tools.agents") ?? []),
+      ...(see.get("tools.about")?.failed ?? []).flatMap((f) => (f.canTurnOff ? f.id : [])),
+    ];
   return [
-    step({
-      type: "begin",
-      single: true,
-      main: true,
-      group: "start",
-      title: "שיחה מתחילה",
-      hint: "מכאן למטה רואים מה הסוכן מקבל כשהוא מתחיל, בשיחה חדשה וגם כשהוא מתחיל שוב בשיחה קיימת. זה נטען פעם אחת, ולא מחדש בכל הודעה.",
-      icon: "chat",
-      inputs: [],
-      fields: [],
-    }),
     step({
       type: "rules",
       single: true,
       main: true,
       group: "start",
-      title: "ההוראות של הפרויקט",
-      hint: "קבצים כמו AGENTS.md. הסוכן קורא אותם בעצמו מהתיקייה של הפרויקט. T3 Code מוסיף הוראות קצרות על הכלים שלו.",
+      title: "ההוראות",
+      hint: "מכאן למטה רואים מה הסוכן מקבל כשהוא מתחיל, בשיחה חדשה וגם כשהוא מתחיל שוב בשיחה קיימת. קבצים כמו AGENTS.md הוא קורא בעצמו מהתיקייה של הפרויקט. אפשר להוסיף כאן הוראות משלך, והן מגיעות לכל סוכן, אצל כל ספק ובכל פרויקט.",
       icon: "page",
-      fields: [],
+      inputs: [],
+      fields: [
+        {
+          id: "own",
+          type: "area",
+          label: "ההוראות שלך לכל הסוכנים",
+          hint: "עד 8,000 תווים. הן נוספות להוראות של הפרויקט ולא מחליפות אותן.",
+          value: "",
+          placeholder: "למשל: לענות תמיד בעברית פשוטה, ולהתחיל מהתשובה",
+        },
+      ],
     }),
     step({
       type: "memory",
@@ -102,9 +118,10 @@ function nodes(see: See): readonly NodeDef[] {
       main: true,
       group: "start",
       title: "הזיכרון",
-      hint: "דברים ששמורים מהודעות קודמות. הם לא נטענים בהתחלה: בכל הודעה מתווסף רק מה שקשור אליה. משנים את זה בקנבס של הזיכרון.",
+      hint: "דברים ששמורים מהודעות קודמות. הם לא נטענים בהתחלה: בכל הודעה מתווסף רק מה שקשור אליה. איך הזיכרון עובד משנים בקנבס של הזיכרון.",
       icon: "memory",
-      fields: [],
+      power: "on",
+      fields: [{ id: "on", type: "toggle", label: "לזכור בין שיחות", value: false }],
     }),
     step({
       type: "skills",
@@ -144,6 +161,12 @@ function nodes(see: See): readonly NodeDef[] {
       icon: "wand",
       fields: [
         {
+          id: "on",
+          type: "toggle",
+          label: "לשלוח סקילים לסוכנים, בכל הפרויקטים",
+          value: false,
+        },
+        {
           id: "off",
           type: "many",
           label: "נשארים בחוץ רק בפרויקט הזה",
@@ -168,19 +191,26 @@ function nodes(see: See): readonly NodeDef[] {
       main: true,
       group: "start",
       title: "הכלים של T3 Code",
-      hint: "שיחות, משימות, דפדפן, מסמכים ועוד. כל סוכן מקבל אותם. דרכם הוא גם מגיע לשרתים שלפי דרישה.",
+      hint: "שיחות, משימות, דפדפן, מסמכים ועוד, עם הוראות קצרות איך להשתמש בהם. כל סוכן מקבל אותם, ודרכם הוא גם מגיע לשרתים שלפי דרישה.",
       icon: "tune",
-      fields: [],
+      fields: [
+        {
+          id: "link",
+          type: "toggle",
+          label: "לבקש מהסוכן לקשר לשיחה את ה־PR שהוא פותח",
+          hint: "בלי זה ההוראות קצרות יותר, והסוכן מקשר PR רק אם מבקשים ממנו.",
+          value: true,
+        },
+      ],
     }),
     step({
       type: "always",
       single: true,
-      main: true,
-      group: "start",
+      group: "servers",
       title: "שרתים שתמיד נטענים",
       hint: "הכלים של שרת שעומד כאן נטענים כשהסוכן מתחיל, ונשארים אצלו עד הסוף. סוכן שלא יודע לעבוד עם שרת בכתובת ברשת מדלג עליו, ואז מופיעה על זה הודעה בשיחה.",
       icon: "bolt",
-      fields: [],
+      fields: [here("מי נטען תמיד", "שרת שמוציאים מכאן עובר ללפי דרישה.")],
     }),
     step({
       type: "files",
@@ -194,21 +224,20 @@ function nodes(see: See): readonly NodeDef[] {
           id: "off",
           type: "many",
           label: "נשארים בחוץ",
-          hint: "מה שמסומן לא נטען ב־Claude וב־Codex. הקבצים עצמם לא משתנים.",
+          hint: "מה שמסומן לא נטען ב־Claude וב־Codex. הקבצים עצמם לא משתנים. כשאין כאן שמות, לא נמצאו שרתים כאלה.",
           value: [],
           options: (p) =>
-            offered(undefined, [...broken(), ...(p.known as string[]), ...(p.off as string[])]),
-          when: (p) => p.here !== true && broken().length + (p.known as string[]).length > 0,
+            offered(undefined, [...agents(), ...(p.known as string[]), ...(p.off as string[])]),
         },
       ],
     }),
     step({
       type: "server",
-      // Two of them stand around the line, so what comes after them stays on it.
-      main: true,
+      // Not fixed: a wire from another place moves it there, and cutting its wire turns it off.
+      inputs: [{ id: "in", kind: WAY, label: "איפה הוא עומד" }],
       group: "servers",
       title: "שרת",
-      hint: "שרת נותן לסוכן עוד כלים, כמו חיפוש או גישה לשירות אחר.",
+      hint: "שרת נותן לסוכן עוד כלים, כמו חיפוש או גישה לשירות אחר. חיבור לאחד משלושת המקומות מעביר אותו לשם, וניתוק מכבה אותו.",
       icon: "link",
       fields: [
         {
@@ -225,24 +254,13 @@ function nodes(see: See): readonly NodeDef[] {
       ],
     }),
     step({
-      type: "go",
-      single: true,
-      main: true,
-      group: "start",
-      title: "הסוכן מתחיל לעבוד",
-      hint: "כל מה שלמעלה כבר אצלו. את מה שלמטה הוא מביא רק אם צריך.",
-      icon: "robot",
-      fields: [],
-    }),
-    step({
       type: "demand",
       single: true,
-      main: true,
       group: "servers",
       title: "שרתים לפי דרישה",
       hint: "שרת שעומד כאן לא נטען. הסוכן יכול לחפש אותו דרך הכלים של T3 Code, ולהפעיל אותו רק כשצריך. זה עובד אצל כל הסוכנים.",
       icon: "search",
-      fields: [],
+      fields: [here("מי לפי דרישה", "שרת שמוציאים מכאן נכבה.")],
     }),
     step({
       type: "off",
@@ -254,17 +272,7 @@ function nodes(see: See): readonly NodeDef[] {
       hint: "שרת שעומד כאן לא מגיע לסוכן, גם לא לפי דרישה. ההגדרות שלו נשארות שמורות.",
       icon: "lock",
       inputs: [],
-      fields: [],
-    }),
-    step({
-      type: "gortex",
-      single: true,
-      main: true,
-      group: "servers",
-      title: "Gortex",
-      hint: "שרת כמו האחרים, שנותן לסוכן מפה של הקוד. הוא מיוחד בזה שהוא תוכנה שצריך להתקין במחשב, ושמפעילים אותו לכל שיחה בנפרד. לכן הוא כבוי עד שבוחרים בו.",
-      icon: "code",
-      fields: [],
+      fields: [here("מי כבוי", "שרת שמוציאים מכאן עובר ללפי דרישה.")],
     }),
   ];
 }
@@ -282,7 +290,7 @@ const servers = (graph: Graph, mode: Mode) =>
 
 function warningsOf(graph: Graph, base: Values, values: Values, see: See, doc: string) {
   const out: Note[] = [],
-    { can, state } = see.get("envs")?.find((e) => e.id === see.env) ?? {},
+    { can, state } = see.here ?? {},
     { failed = [], locked = [] } = see.get("tools.about") ?? {},
     signIn = see.get("tools.signin") ?? [],
     left = agentsOf(see, (driver) => ONLY_OURS.includes(driver)),
@@ -290,14 +298,14 @@ function warningsOf(graph: Graph, base: Values, values: Values, see: See, doc: s
     all = isAll(doc);
   if (state === "on") {
     if (all ? !can?.settings && !can?.providers : !can?.settings || locked.includes(doc))
-      out.push({ node: "begin", text: "לחיבור הזה אין הרשאה לשנות את מה שכאן" });
+      out.push({ node: "rules", text: "לחיבור הזה אין הרשאה לשנות את מה שכאן" });
     else if (!can?.settings)
-      out.push({ node: "begin", text: "לחיבור הזה יש הרשאה לשנות רק שרתים" });
+      out.push({ node: "rules", text: "לחיבור הזה יש הרשאה לשנות רק שרתים" });
     else if (all && !can.providers)
       out.push({ node: "always", text: "לחיבור הזה אין הרשאה לשנות שרתים" });
   }
-  if (changesBetween(base, values).length)
-    out.push({ node: "begin", text: "שיחה פתוחה מקבלת את השינוי רק כשהסוכן שלה מתחיל שוב" });
+  if (changesBetween(base, values).some(({ path }) => ![MEMORY, OWN, LINK].includes(path)))
+    out.push({ node: "ours", text: "שיחה פתוחה מקבלת את השינוי רק כשהסוכן שלה מתחיל שוב" });
   if (left.length && servers(graph, "always").length)
     out.push({ node: "always", text: `${list(left)} לא מקבלים שרתים מכאן, רק לפי דרישה` });
   for (const node of graph.nodes) {
@@ -331,23 +339,28 @@ function warningsOf(graph: Graph, base: Values, values: Values, see: See, doc: s
 const DOCS: Docs = {
   title: "לאיזה פרויקט",
   list(see) {
-    const projects = see.get("projects"),
-      own = see.get("tools.about")?.projects;
-    if (!projects || !own) return undefined;
-    const choices = (id: string) => own.find((p) => p.id === id)?.choices ?? 0;
+    const groups = see.get("projects.all"),
+      told = see.each("tools.about");
+    if (!groups || !told) return undefined;
+    const about = new Map(told.map((t) => [t.env, t.data])),
+      projects = groups.flatMap(({ title, on }) => {
+        // A choice is the same on every computer, so a project is shown on the usual one.
+        const found = see.usual(on.filter((o) => about.has(o.env)));
+        if (!found) return [];
+        const own = about.get(found.env)!.projects.find((p) => p.id === found.id);
+        return [{ ...found, title, choices: own?.choices ?? 0 }];
+      });
     return [
       { id: ALL, title: "כל הפרויקטים", note: "מה שנכון בכל מקום שלא נבחר בו משהו אחר" },
       ...projects
         .toSorted(
-          (a, b) =>
-            Number(choices(b.id) > 0) - Number(choices(a.id) > 0) || a.title.localeCompare(b.title),
+          (a, b) => Number(b.choices > 0) - Number(a.choices > 0) || a.title.localeCompare(b.title),
         )
-        .map(({ id, title }) => ({
+        .map(({ id, env, title, choices }) => ({
           id,
+          env,
           title,
-          note: choices(id)
-            ? some(choices(id), "בחירה אחת משלו", " בחירות משלו")
-            : "כמו בכל הפרויקטים",
+          note: choices ? some(choices, "בחירה אחת משלו", " בחירות משלו") : "כמו בכל הפרויקטים",
         })),
     ];
   },
@@ -358,19 +371,16 @@ const DOCS: Docs = {
 };
 
 const size = (value: unknown) => (Array.isArray(value) ? value.length : 0);
-function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
+function saysOf(node: BoardNode, see: See, desk: PipeEdit): string | undefined {
   const { params } = node,
     { graph } = desk.board,
-    { values } = desk.reading,
     held = (mode: Mode) => some(servers(graph, mode).length, "שרת אחד", " שרתים"),
     none = (mode: Mode) => !servers(graph, mode).length;
   switch (node.type) {
-    case "begin":
-      return isAll(desk.doc) ? "בכל הפרויקטים" : `בפרויקט ${see.project(desk.doc)}`;
     case "rules":
-      return "הסוכן קורא אותן מהתיקייה";
+      return `${isAll(desk.doc) ? "בכל הפרויקטים" : `בפרויקט ${see.project(desk.doc)}`}: ${params.own ? "ההוראות של הפרויקט, וגם שלך" : "רק ההוראות של הפרויקט"}`;
     case "memory":
-      return values[MEMORY] === true ? "בכל הודעה נוסף מה שקשור אליה" : "לא נוסף כלום";
+      return params.on === true ? "בכל הודעה נוסף מה שקשור אליה" : "לא נוסף כלום";
     case "skills":
       return params.on !== true
         ? "לא נשלח אף סקיל"
@@ -388,21 +398,19 @@ function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
           .join(" · ") || "כמו בכל הפרויקטים"
       );
     case "ours":
-      return "כל סוכן מקבל אותם";
+      return params.link === true
+        ? "כל סוכן מקבל אותם, וגם מתבקש לקשר PR לשיחה"
+        : "כל סוכן מקבל אותם";
     case "always":
       return none("always") ? "אין כאן שרתים" : held("always");
     case "files":
       return size(params.off)
         ? `${some(size(params.off), "אחד נשאר", " נשארים")} בחוץ`
         : "הסוכן טוען אותם לבד";
-    case "go":
-      return "עם כל מה שלמעלה";
     case "demand":
       return none("on-demand") ? "אין כאן שרתים" : held("on-demand");
     case "off":
       return none("off") ? "אין כאן שרתים" : held("off");
-    case "gortex":
-      return "מפעילים אותו לכל שיחה בנפרד";
     case "server": {
       const mode = modeOf(params)!,
         found = about(see, node, desk.doc),
@@ -431,6 +439,15 @@ function saysOf(node: BoardNode, see: See, desk: PipeDesk): string | undefined {
   }
 }
 
+/** Servers that only another computer has. There is nothing here to choose for them. */
+function onlyElsewhere(see: See) {
+  const all = see.each("tools.about") ?? [],
+    here = new Set(all.flatMap((t) => (t.env === see.env ? t.data.servers : [])).map((s) => s.id));
+  return [...new Set(all.flatMap((t) => t.data.servers.map((s) => s.id)))].filter(
+    (id) => !here.has(id),
+  );
+}
+
 function belowOf(node: BoardNode, desk: PipeDesk) {
   const { see, server, doc } = desk,
     text = (...parts: readonly string[]) =>
@@ -449,7 +466,38 @@ function belowOf(node: BoardNode, desk: PipeDesk) {
           )
         : undefined,
     perChat = "אפשר לבחור אחרת רק בשיחה אחת, בתפריט של השיחה";
+  const everywhere = isAll(doc) ? "" : "הבחירה הזאת משותפת לכל הפרויקטים.";
   switch (node.type) {
+    case "rules":
+      return h(
+        "div",
+        {},
+        text(
+          everywhere,
+          "שינוי נכנס מההודעה הבאה, גם בשיחה פתוחה. אצל Pi הוא נכנס רק כשהסוכן מתחיל שוב, ואצל Antigravity כך מפסיקה הבקשה לקשר PR.",
+        ),
+      );
+    case "memory":
+    case "ours":
+      return h("div", {}, text(everywhere));
+    case "off": {
+      const { gortex } = desk.reading.values,
+        away = onlyElsewhere(see);
+      if (!gortex && !away.length) return undefined;
+      return h(
+        "div",
+        {},
+        text(
+          gortex
+            ? `Gortex הוא שרת מיוחד שנותן לסוכן מפה של הקוד. מפעילים אותו לכל שיחה בנפרד, בתפריט של השיחה תחת MCP servers, ולכן הוא לא מופיע כאן ככרטיס.${gortex === "ready" ? "" : ` הוא לא מותקן ${see.at}.`}`
+            : "",
+          away.length
+            ? `${list(away)} ${away.length > 1 ? "מוגדרים" : "מוגדר"} רק במחשב אחר, אז אין ${away.length > 1 ? "להם כרטיסים" : "לו כרטיס"} כאן. מוסיפים שרת בעמוד של השרתים.`
+            : "",
+        ),
+        away.length ? page("לעמוד של השרתים", "mcp") : undefined,
+      );
+    }
     case "skills":
     case "skillsHere": {
       const others = agentsOf(see, (driver) => !TAKES_SKILLS.includes(driver));
@@ -458,10 +506,10 @@ function belowOf(node: BoardNode, desk: PipeDesk) {
         {},
         text(
           node.type === "skillsHere" && node.params.on !== true
-            ? "הסקילים כבויים בכל הפרויקטים. מפעילים אותם בקנבס של כל הפרויקטים."
+            ? "הסקילים כבויים בכל הפרויקטים."
             : "",
           others.length
-            ? `${list(others)}: הבחירה הזאת לא משנה מה נטען שם. היא עובדת ב־Claude, ב־Codex וב־OpenCode.`
+            ? `${list(others)}: הסקילים שהם טוענים בעצמם נשארים בכל בחירה.${node.params.on === true ? "" : " סקיל שמוזכר בהודעה לא נפתח גם אצלם."}`
             : "",
           node.params.on === true ? `${perChat}, תחת Skills.` : "",
         ),
@@ -482,22 +530,15 @@ function belowOf(node: BoardNode, desk: PipeDesk) {
         page("לעמוד של השרתים", "mcp"),
       );
     }
-    case "gortex":
-      return h("div", {}, text("מפעילים אותו בתפריט של השיחה, תחת MCP servers."));
     case "files":
-      return h(
-        "div",
-        {},
-        text(node.params.here === true ? "הבחירה הזאת משותפת לכל הפרויקטים." : ""),
-        page("לרשימה המלאה", "tools"),
-      );
+      return h("div", {}, text(everywhere), page("לרשימה המלאה", "tools"));
     default:
       return undefined;
   }
 }
 
-/** Ready-made changes. One that would change nothing on this canvas is left out. */
-function presetsOf(desk: PipeDesk) {
+/** Ready-made ways, and first of all the one that works now. */
+function presetsOf(desk: PipeEdit) {
   const now = desk.board.graph,
     remembers = now.nodes.some((n) => isServer(n) && forMemory(serverOf(n), desk.reading.values)),
     made = (title: string, note: string, change: (n: BoardNode) => Record<string, Json>) => ({
@@ -507,12 +548,22 @@ function presetsOf(desk: PipeDesk) {
         ...structuredClone(now),
         nodes: now.nodes.map((n) => ({ ...n, params: { ...n.params, ...change(n) } })),
       }),
-    });
-  return (
-    isAll(desk.doc)
+    }),
+    all = (mode: Mode) => (n: BoardNode) =>
+      isServer(n) && modeOf(n.params) !== "off" ? { use: mode } : {};
+  return [
+    {
+      title: "מה ששמור עכשיו",
+      note: "מה שהסוכנים מקבלים היום, בלי שינויים שעוד לא נשמרו",
+      graph: () => (desk.base ? desk.toGraph(desk.base) : structuredClone(now)),
+    },
+    ...(isAll(desk.doc)
       ? [
-          made("הכול לפי דרישה", "שום שרת לא נטען בהתחלה. מה שכבוי נשאר כבוי", (n) =>
-            isServer(n) && n.params.use === "always" ? { use: "on-demand" } : {},
+          made("הכול לפי דרישה", "שום שרת לא נטען בהתחלה. מה שכבוי נשאר כבוי", all("on-demand")),
+          made(
+            "הכול מוכן מההתחלה",
+            "כל שרת שלא כבוי נטען כשהסוכן מתחיל, וגם הסקילים. הסוכן לא צריך לחפש, אבל מתחיל עם הרבה יותר לקרוא",
+            (n) => (n.type === "skills" ? { on: true } : all("always")(n)),
           ),
           made(
             "הכי מעט שאפשר",
@@ -528,14 +579,18 @@ function presetsOf(desk: PipeDesk) {
                 ? { off: [], back: [] }
                 : {},
           ),
-        ]
-  ).filter(
-    ({ graph }) =>
-      !equalJson(
-        now.nodes.map((n) => n.params) as unknown as Json,
-        graph().nodes.map((n) => n.params) as unknown as Json,
-      ),
-  );
+          made(
+            "רק לפי דרישה בפרויקט הזה",
+            "שום שרת לא נטען כאן בהתחלה, והסוכן מביא רק מה שצריך. בשאר הפרויקטים לא משתנה כלום",
+            all("on-demand"),
+          ),
+          made(
+            "בלי שרתים בפרויקט הזה",
+            "הסוכן נשאר כאן רק עם הכלים של T3 Code. בשאר הפרויקטים לא משתנה כלום",
+            all("off"),
+          ),
+        ]),
+  ];
 }
 
 export const context: Pipe = {
@@ -544,13 +599,17 @@ export const context: Pipe = {
   note: "הוראות, זיכרון, סקילים ושרתים",
   icon: "folder",
   about:
-    "מה הסוכן מקבל כששיחה מתחילה, מה הוא מביא רק כשצריך, ומה נשאר בחוץ. מה שנטען בהתחלה נטען פעם אחת, ולא מחדש בכל הודעה. שיחה פתוחה מקבלת שינוי רק כשהסוכן שלה מתחיל שוב.",
+    "מה הסוכן מקבל כששיחה מתחילה, מה הוא מביא רק כשצריך, ומה נשאר בחוץ. שרת עובר ממקום למקום בחיבור, ברשימה של המקום או בבחירה בכרטיס שלו. שיחה פתוחה מקבלת שינוי בשרתים ובסקילים רק כשהסוכן שלה מתחיל שוב.",
   settings: "mcp",
+  code: "apps/server/src/provider, apps/server/src/mcp",
   sources: (doc) => [
-    { from: "settings", paths: [MEMORY] },
+    { from: "settings", paths: [MEMORY, OWN, LINK] },
     { from: "tools", paths: pathsOf(doc) },
   ],
-  topics: ["envs", "projects", "models", "tools.about", "tools.signin", "tools.skills"],
+  // A project is on the computer that has it. The rest is on the usual one.
+  on: ({ see, doc, place }) => see.computerOf(doc) ?? place,
+  topics: ["projects.all", "models", "tools.about", "tools.signin", "tools.agents", "tools.skills"],
+  each: ["tools.about"],
   docs: DOCS,
   derived: true,
   kit: (see) =>
@@ -565,8 +624,16 @@ export const context: Pipe = {
   toGraph: (values, _see, doc) => draw(values, doc),
   fromGraph(graph, base, see, doc) {
     const values = read(graph, base, doc);
-    return { values, problems: [], warnings: warningsOf(graph, base, values, see, doc) };
+    return {
+      values,
+      problems:
+        String(values[OWN] ?? "").length > 8000
+          ? [{ node: "rules", text: "ההוראות ארוכות מדי. עד 8,000 תווים" }]
+          : [],
+      warnings: warningsOf(graph, base, values, see, doc),
+    };
   },
+  settle,
   arrange,
   name: (node) => (isServer(node) ? serverOf(node) : undefined),
   idle(node, desk) {
@@ -577,12 +644,8 @@ export const context: Pipe = {
           : isAll(desk.doc) && forMemory(serverOf(node), desk.reading.values)
             ? "כבוי, גם לזיכרון"
             : "כבוי";
-      case "memory":
-        return desk.reading.values[MEMORY] === true ? undefined : "כבוי";
       case "skillsHere":
         return node.params.on === true ? undefined : "כבוי בכל הפרויקטים";
-      case "gortex":
-        return node.params.ready === true ? "כבוי עד שבוחרים בו" : "לא מותקן במחשב הזה";
       default:
         return undefined;
     }

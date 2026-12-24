@@ -18,6 +18,7 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -26,6 +27,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sqrt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.completeWith
 
 enum class CameraAiEffect(val wire: String, val id: Int) {
   NONE("none", 0),
@@ -50,6 +53,11 @@ enum class CameraAiEffect(val wire: String, val id: Int) {
 
 /** A face in the upright, unmirrored picture: its middle and its size, all as a share of the picture. */
 class FaceBox(val x: Float, val y: Float, val width: Float, val height: Float, val seenAtMs: Long)
+
+/** A small live picture outside the viewfinder, with or without the effect. */
+data class LiveView(val effect: Boolean, val width: Int)
+
+class LiveFrame(val rgba: ByteArray, val width: Int, val height: Int)
 
 /**
  * Camera frames land in one OES texture and are drawn to the preview and, while recording,
@@ -95,12 +103,15 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   private var aPosLoc = -1
   private var aTexLoc = -1
 
-  private var tapFbo = 0
-  private var tapTex = 0
-  private var tapWidth = 0
-  private var tapHeight = 0
-  private var tapBuffer: ByteBuffer? = null
+  private var tapReadback: Readback? = null
   private var lastTapMs = 0L
+
+  private class LiveRequest(val views: List<LiveView>) {
+    val frames = CompletableDeferred<List<LiveFrame>>()
+  }
+  private val liveRequests = ConcurrentLinkedQueue<LiveRequest>()
+  /** Apart from the tap's: the two differ in size, and each would throw the other's away. */
+  private var liveReadback: Readback? = null
 
   @Volatile private var tapSpec: FrameTapSpec? = null
   @Volatile var effect: CameraAiEffect = CameraAiEffect.NONE
@@ -269,13 +280,14 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   fun captureStill(maxSide: Int = 1024, zoom: Float = 1f): Bitmap? {
     var bitmap: Bitmap? = null
     runBlocking {
-      val rotated = Math.floorMod(displayRotationDegrees, 180) == 90
-      val srcW = (if (rotated) contentHeight else contentWidth) / zoom
-      val srcH = (if (rotated) contentWidth else contentHeight) / zoom
+      val (fullWidth, fullHeight) = uprightSize()
+      val srcW = fullWidth / zoom
+      val srcH = fullHeight / zoom
       val scale = (maxSide / max(srcW, srcH).coerceAtLeast(1f)).coerceAtMost(1f)
       val outW = (srcW * scale).roundToInt().coerceAtLeast(1)
       val outH = (srcH * scale).roundToInt().coerceAtLeast(1)
-      val bytes = readUprightRgba(outW, outH, applyCurrentEffect = true, zoom)
+      val target = readbackOf(tapReadback, outW, outH).also { tapReadback = it }
+      val bytes = readUprightRgba(target, applyCurrentEffect = true, mirror = mirrorPreview, zoom = zoom)
       val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
       bmp.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
       bitmap = bmp
@@ -356,7 +368,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       encoder?.let { releaseTarget(it) }
       preview = null
       encoder = null
-      releaseTapFbo()
+      tapReadback?.release()
+      liveReadback?.release()
       surfaceTexture.release()
       inputSurface.release()
       EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -453,6 +466,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     }
     EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
     maybeTapFrame()
+    answerLiveRequests()
     onFrame(timestampNs)
   }
 
@@ -519,71 +533,99 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     if (now - lastTapMs < spec.intervalMs) return
     lastTapMs = now
     val rotation = displayRotationDegrees
-    val rgba = readUprightRgba(spec.width, spec.height, applyCurrentEffect = false)
+    val target = readbackOf(tapReadback, spec.width, spec.height).also { tapReadback = it }
+    val rgba = readUprightRgba(target, applyCurrentEffect = false, mirror = false)
     spec.listener(rgba, spec.width, spec.height, rotation)
   }
 
-  private fun ensureTapFbo(width: Int, height: Int) {
-    if (tapFbo != 0 && tapWidth == width && tapHeight == height) return
-    releaseTapFbo()
-    val texIds = IntArray(1)
-    GLES20.glGenTextures(1, texIds, 0)
-    tapTex = texIds[0]
-    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tapTex)
-    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
-    val fbos = IntArray(1)
-    GLES20.glGenFramebuffers(1, fbos, 0)
-    tapFbo = fbos[0]
-    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tapFbo)
-    GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tapTex, 0)
-    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-    tapWidth = width
-    tapHeight = height
-    tapBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+  /** Answers with the next camera frame, for as long as the caller waits. */
+  suspend fun liveFrames(views: List<LiveView>): List<LiveFrame> {
+    val request = LiveRequest(views)
+    liveRequests.add(request)
+    try {
+      return request.frames.await()
+    } finally {
+      liveRequests.remove(request)
+    }
   }
 
-  private fun releaseTapFbo() {
-    if (tapFbo != 0) {
-      GLES20.glDeleteFramebuffers(1, intArrayOf(tapFbo), 0)
-      tapFbo = 0
+  private fun answerLiveRequests() {
+    while (true) {
+      val request = liveRequests.poll() ?: return
+      request.frames.completeWith(runCatching { request.views.map { readLiveFrame(it) } })
     }
-    if (tapTex != 0) {
-      GLES20.glDeleteTextures(1, intArrayOf(tapTex), 0)
-      tapTex = 0
+  }
+
+  private fun readLiveFrame(view: LiveView): LiveFrame {
+    val (fullWidth, fullHeight) = uprightSize()
+    val width = view.width.coerceIn(16, fullWidth)
+    val height = (width.toFloat() * fullHeight / fullWidth).roundToInt()
+    val target = readbackOf(liveReadback, width, height).also { liveReadback = it }
+    // Before and after the effect stand next to each other, so both face the same way.
+    return LiveFrame(readUprightRgba(target, view.effect, mirrorPreview), width, height)
+  }
+
+  /** The size of the camera's picture as the display is held now. */
+  fun uprightSize(): Pair<Int, Int> =
+    if (Math.floorMod(displayRotationDegrees, 180) == 90) contentHeight to contentWidth
+    else contentWidth to contentHeight
+
+  private fun readbackOf(current: Readback?, width: Int, height: Int): Readback {
+    if (current != null && current.width == width && current.height == height) return current
+    current?.release()
+    return Readback(width, height)
+  }
+
+  /** A picture off the screen that the CPU reads. Lives on the GL thread. */
+  private class Readback(val width: Int, val height: Int) {
+    private val texture = IntArray(1)
+    private val framebuffer = IntArray(1)
+    val fbo: Int get() = framebuffer[0]
+    val buffer: ByteBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+
+    init {
+      GLES20.glGenTextures(1, texture, 0)
+      GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture[0])
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+      GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+      GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+      GLES20.glGenFramebuffers(1, framebuffer, 0)
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+      GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texture[0], 0)
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
-    tapWidth = 0
-    tapHeight = 0
-    tapBuffer = null
+
+    fun release() {
+      GLES20.glDeleteFramebuffers(1, framebuffer, 0)
+      GLES20.glDeleteTextures(1, texture, 0)
+    }
   }
 
   private fun readUprightRgba(
-    width: Int,
-    height: Int,
+    target: Readback,
     applyCurrentEffect: Boolean,
+    mirror: Boolean,
     zoom: Float = 1f,
   ): ByteArray {
-    ensureTapFbo(width, height)
-    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tapFbo)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.fbo)
     // Flip vertically so glReadPixels (bottom-up) yields top-down RGBA row order for Bitmaps/models.
     draw(
-      width,
-      height,
+      target.width,
+      target.height,
       zoom,
       zoom,
       -displayRotationDegrees,
-      mirrorPreview && applyCurrentEffect,
+      mirror,
       true,
       if (applyCurrentEffect) effect else CameraAiEffect.NONE,
     )
-    val buf = tapBuffer!!
+    val buf = target.buffer
     buf.position(0)
-    GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+    GLES20.glReadPixels(0, 0, target.width, target.height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-    val out = ByteArray(width * height * 4)
+    val out = ByteArray(target.width * target.height * 4)
     buf.position(0)
     buf.get(out)
     return out

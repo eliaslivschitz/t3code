@@ -103,37 +103,45 @@ export function MagicComposerQuickConfig(props: {
         />
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 6 }}
-      >
-        {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => (
-          <Button
-            key={preset.id}
-            size="compact"
-            tone={isSameMagicPipeline(stages, preset.stages) ? "primary" : "secondary"}
-            label={presetLabel(preset.id)}
-            disabled={
-              !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
-            }
-            onPress={() => save({ pipeline: [...preset.stages] })}
-          />
-        ))}
-      </ScrollView>
-      {agentModelMissing ? (
-        <Text className="text-2xs text-foreground-muted">{gt`Set agent model in Settings`}</Text>
-      ) : null}
+      {mc.flow === undefined ? (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6 }}
+          >
+            {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                size="compact"
+                tone={isSameMagicPipeline(stages, preset.stages) ? "primary" : "secondary"}
+                label={presetLabel(preset.id)}
+                disabled={
+                  !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
+                }
+                onPress={() => save({ pipeline: [...preset.stages] })}
+              />
+            ))}
+          </ScrollView>
+          {agentModelMissing ? (
+            <Text className="text-2xs text-foreground-muted">{gt`Set agent model in Settings`}</Text>
+          ) : null}
 
-      <Button
-        size="compact"
-        tone={mc.requireConfirmation === true ? "primary" : "secondary"}
-        label={mc.requireConfirmation === true ? gt`Always confirm: On` : gt`Always confirm: Off`}
-        disabled={!canUpdate}
-        onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
-      />
+          <Button
+            size="compact"
+            tone={mc.requireConfirmation === true ? "primary" : "secondary"}
+            label={
+              mc.requireConfirmation === true ? gt`Always confirm: On` : gt`Always confirm: Off`
+            }
+            disabled={!canUpdate}
+            onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
+          />
+        </>
+      ) : null}
       <Text className="text-2xs text-foreground-muted">
-        {gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`}
+        {mc.flow === undefined
+          ? gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`
+          : gt`Destinations: ${{ destinations: activeDestinations }} · Your messages go the way you drew in the studio`}
       </Text>
     </View>
   );

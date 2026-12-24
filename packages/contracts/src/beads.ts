@@ -10,12 +10,52 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 
+const JudgeDoneThreshold = Schema.Number.check(Schema.isBetween({ minimum: 0.5, maximum: 0.95 }));
+const JudgeConfidence = Schema.Number.check(Schema.isBetween({ minimum: 0.3, maximum: 0.95 }));
+
+/** What happens to a thread's open beads: they close, they stay open for the owner to decide, or nothing. */
+export const BeadsThreadEnd = Schema.Literals(["close", "wait", "nothing"]);
+export type BeadsThreadEnd = typeof BeadsThreadEnd.Type;
+
+/** A Beads label is one word, and `bd` splits a list of them at commas. */
+const OwnerLabel = Schema.String.check(
+  Schema.isPattern(/^[^\s,]+$/),
+  Schema.isMaxLength(50),
+).annotate({ description: "One word, without spaces or commas." });
+
+/** `count`: a merge only decides when a closed bead counts as done. */
+const BeadsBranchMerged = Schema.Literals(["count", "close"]);
+
 export const BeadsSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Empty finds `bd` on PATH. */
   binaryPath: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Settling, archiving or deleting a thread moves the beads it made along with it. */
   syncWithThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** What each end of a thread does. Null follows `syncWithThreads`; see `beadsThreadEnds`. */
+  onThreadSettled: Schema.NullOr(BeadsThreadEnd).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  onThreadArchived: Schema.NullOr(BeadsThreadEnd).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  onThreadDeleted: Schema.NullOr(BeadsThreadEnd).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** A bead that a thread claims is also tied to the thread's branch. */
+  linkClaimsToBranch: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  onBranchMerged: BeadsBranchMerged.pipe(
+    Schema.withDecodingDefault(Effect.succeed("count" as const)),
+  ),
+  /** Agents may close beads with their tools. */
+  agentsMayClose: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Another label that means what `owner-closes` always means. */
+  ownerLabel: OwnerLabel.pipe(Schema.withDecodingDefault(Effect.succeed("owner-closes"))),
+  /** After a turn that did work, the Decision Engine closes the thread's beads that are finished. */
+  judgeEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** How sure it has to be that a bead is finished, and how much it has to trust that answer. */
+  judgeDoneThreshold: JudgeDoneThreshold.pipe(Schema.withDecodingDefault(Effect.succeed(0.8))),
+  judgeConfidence: JudgeConfidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.6))),
 });
 export type BeadsSettings = typeof BeadsSettings.Type;
 
@@ -23,14 +63,58 @@ export const DEFAULT_BEADS_SETTINGS: BeadsSettings = {
   enabled: false,
   binaryPath: "",
   syncWithThreads: true,
+  onThreadSettled: null,
+  onThreadArchived: null,
+  onThreadDeleted: null,
+  linkClaimsToBranch: true,
+  onBranchMerged: "count",
+  agentsMayClose: true,
+  ownerLabel: "owner-closes",
+  judgeEnabled: true,
+  judgeDoneThreshold: 0.8,
+  judgeConfidence: 0.6,
 };
 
 export const BeadsSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   binaryPath: Schema.optionalKey(Schema.String),
   syncWithThreads: Schema.optionalKey(Schema.Boolean),
+  onThreadSettled: Schema.optionalKey(Schema.NullOr(BeadsThreadEnd)),
+  onThreadArchived: Schema.optionalKey(Schema.NullOr(BeadsThreadEnd)),
+  onThreadDeleted: Schema.optionalKey(Schema.NullOr(BeadsThreadEnd)),
+  linkClaimsToBranch: Schema.optionalKey(Schema.Boolean),
+  onBranchMerged: Schema.optionalKey(BeadsBranchMerged),
+  agentsMayClose: Schema.optionalKey(Schema.Boolean),
+  ownerLabel: Schema.optionalKey(OwnerLabel),
+  judgeEnabled: Schema.optionalKey(Schema.Boolean),
+  judgeDoneThreshold: Schema.optionalKey(JudgeDoneThreshold),
+  judgeConfidence: Schema.optionalKey(JudgeConfidence),
 });
 export type BeadsSettingsPatch = typeof BeadsSettingsPatch.Type;
+
+/** What each end of a thread does to its open beads, with `syncWithThreads` deciding what nobody chose. */
+export const beadsThreadEnds = (
+  settings: Pick<
+    BeadsSettings,
+    "syncWithThreads" | "onThreadSettled" | "onThreadArchived" | "onThreadDeleted"
+  >,
+): { readonly [End in "settled" | "archived" | "deleted"]: BeadsThreadEnd } => {
+  const usual = (end: BeadsThreadEnd) => (settings.syncWithThreads ? end : "nothing");
+  return {
+    settled: settings.onThreadSettled ?? usual("close"),
+    archived: settings.onThreadArchived ?? usual("wait"),
+    deleted: settings.onThreadDeleted ?? usual("wait"),
+  };
+};
+
+/** One switch for every end, for a page that offers no choice of its own. */
+export const beadsFollowThreadsPatch = (syncWithThreads: boolean) =>
+  ({
+    syncWithThreads,
+    onThreadSettled: null,
+    onThreadArchived: null,
+    onThreadDeleted: null,
+  }) satisfies BeadsSettingsPatch;
 
 /**
  * One project's Beads, worst first: off, no `bd`, no `.beads` in the project, a `.beads` that
@@ -104,7 +188,15 @@ export const BeadsProjectStatus = Schema.Struct({
   /** Null when the project is unknown on this server. */
   beadsDir: Schema.NullOr(Schema.String),
   /** Set while running. */
-  counts: Schema.NullOr(Schema.Struct({ ready: Schema.Number, inProgress: Schema.Number })),
+  counts: Schema.NullOr(
+    Schema.Struct({
+      ready: Schema.Number,
+      inProgress: Schema.Number,
+      /** Left out by an older server or an older `bd`. */
+      open: Schema.optionalKey(Schema.Number),
+      closed: Schema.optionalKey(Schema.Number),
+    }),
+  ),
   /**
    * The project's first ready beads, highest priority first. Empty unless running, and empty
    * when the request named a thread.

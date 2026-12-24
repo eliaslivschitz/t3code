@@ -3,6 +3,8 @@ import type { StudioVoice } from "@t3tools/client-runtime/studio/host";
 import { readCorrectionTerms } from "../../speech/correctionTerms";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
+  chooseDraftCorrection,
+  chooseTranscriptCleanup,
   readAudioChoice,
   readCleanupGrant,
   readDraftCorrectionGrant,
@@ -10,7 +12,7 @@ import {
   subscribeVoiceChoices,
 } from "../../speech/voiceConsent";
 
-/** What the studio page can see of this browser's dictation choices. */
+/** This browser's dictation choices, as far as the studio page knows them. */
 export const studioVoice: StudioVoice = {
   read: async () => {
     const choice = readAudioChoice();
@@ -23,6 +25,10 @@ export const studioVoice: StudioVoice = {
       attach: readRawAudioChoice() === true,
       terms: readCorrectionTerms(),
     };
+  },
+  save: async ({ correction, cleanup }) => {
+    if (correction !== undefined) chooseDraftCorrection(correction);
+    if (cleanup !== undefined) chooseTranscriptCleanup(cleanup);
   },
   onChanged: subscribeVoiceChoices,
   run: (request, signal) => runEnvironmentSpeech(request, { signal }),

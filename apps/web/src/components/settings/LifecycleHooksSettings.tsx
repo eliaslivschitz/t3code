@@ -37,6 +37,7 @@ import {
   replaceHookRule,
   setHookReviewer,
   toggleHookOutcome,
+  hookRuleProject,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -93,6 +94,7 @@ const EMPTY_AGENTS_DRAFT: LifecycleHookAgentsAction = { prompt: "", reviewers: [
 const selectHookSettings = (settings: {
   readonly lifecycleHooks: {
     readonly rules: ReadonlyArray<LifecycleHookRule>;
+    readonly flows: ReadonlyArray<unknown>;
     readonly maxActiveRunsPerThread: number;
   };
 }) => settings.lifecycleHooks;
@@ -179,7 +181,7 @@ function LifecycleHooksSettingsBody(props: {
       <SettingsSection {...setting("lifecycle-hooks-status")}>
         <SettingsRow
           title={gt`What hooks do`}
-          description={gt`A hook runs an action when an agent finishes its answer: a project script, a few reviewer agents, or a workflow. The result shows in the thread, and can also be sent back to the agent.`}
+          description={gt`A hook runs an action at a set moment, usually when an agent finishes its answer: a project script, a few reviewer agents, or a workflow. The result shows in the thread, and can also be sent back to the agent.`}
           status={
             !connected
               ? gt`Reconnect this environment to change hooks.`
@@ -195,6 +197,12 @@ function LifecycleHooksSettingsBody(props: {
           title={gt`Rules on`}
           description={gt`On and with an action: ${{ on: enabledRules }} of ${{ total: rules.length }}.`}
         />
+        {hooks.flows.length > 0 ? (
+          <SettingsRow
+            title={gt`Rules made in the Studio`}
+            description={gt`${{ count: hooks.flows.length }} more. They start at other moments or take several steps, so they show and change only in the Studio.`}
+          />
+        ) : null}
         <SettingsRow
           title={gt`Active hook runs`}
           description={
@@ -563,22 +571,21 @@ function ScopePicker(props: {
 }) {
   const { environmentId, rule, locked, onChange } = props;
   const gt = useGT();
-  const projects = useProjects().filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      (project.archivedAt == null ||
-        (rule.scope.type === "project" && rule.scope.projectId === project.id)),
+  const environmentProjects = useProjects().filter(
+    (project) => project.environmentId === environmentId,
+  );
+  const selectedProject = hookRuleProject(rule, environmentProjects);
+  const projects = environmentProjects.filter(
+    (project) => project.archivedAt == null || project === selectedProject,
   );
   const [pickingThread, setPickingThread] = useState(false);
   const scope = rule.scope;
   const selected =
     scope.type === "project"
-      ? `project:${scope.projectId}`
+      ? `project:${selectedProject?.id ?? scope.projectId}`
       : scope.type === "thread" || pickingThread
         ? "thread"
         : "global";
-  const selectedProject =
-    scope.type === "project" ? projects.find((p) => p.id === scope.projectId) : undefined;
   const setScope = (next: LifecycleHookScope) =>
     onChange((current) => ({ ...current, scope: next }));
   return (
@@ -647,16 +654,10 @@ function ScriptEditor(props: {
 }) {
   const { environmentId, rule, locked, onChange } = props;
   const gt = useGT();
-  const projects = useProjects();
-  const scopedProject =
-    rule.scope.type === "project"
-      ? projects.find(
-          (project) =>
-            project.environmentId === environmentId &&
-            rule.scope.type === "project" &&
-            project.id === rule.scope.projectId,
-        )
-      : undefined;
+  const scopedProject = hookRuleProject(
+    rule,
+    useProjects().filter((project) => project.environmentId === environmentId),
+  );
   const script = rule.script;
   const scriptId = script?.scriptId ?? "";
   const saveScript = (id: string) =>
@@ -774,10 +775,14 @@ function AgentsEditor(props: {
   const settings = useEnvironmentSettings(environmentId);
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const scopedProject = hookRuleProject(
+    rule,
+    useProjects().filter((project) => project.environmentId === environmentId),
+  );
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
-    rule.scope.type === "project" ? rule.scope.projectId : null,
+    scopedProject?.id ?? null,
   );
   // Until a prompt is saved there is no block to store reviewers in, so edits wait here.
   const [draft, setDraft] = useState<LifecycleHookAgentsAction>(EMPTY_AGENTS_DRAFT);

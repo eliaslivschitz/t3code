@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  beadsFollowThreadsPatch,
   beadsIsSetUp,
+  beadsThreadEnds,
   DEFAULT_DECISION_ENGINE_SETTINGS,
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type BeadsState,
@@ -66,6 +68,7 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
   const stateLabel = useBeadsStateLabel();
   const allSettings = useEnvironmentSettings(environmentId, (value) => value);
   const settings = allSettings.beads;
+  const followsThreads = Object.values(beadsThreadEnds(settings)).some((end) => end !== "nothing");
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canSetPath = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canEditMagicComposer = useAtomValue(magicComposerSync.machinesAtom).some(
@@ -151,17 +154,17 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
       <SettingsSection title={gt`Task lifecycle`}>
         <SettingsRow
           title={gt`Sync tasks with threads`}
-          description={gt`Settling closes thread tasks; reopening brings them back. Archiving or deleting leaves open tasks waiting for you.`}
+          description={gt`What settling, archiving or deleting a thread does to its open tasks. Turning this on again brings back the usual: settling closes them, archiving or deleting leaves them waiting for you.`}
           control={
             <Switch
               aria-label={gt`Sync tasks with threads`}
-              checked={settings.syncWithThreads}
+              checked={followsThreads}
               disabled={!canWrite || busy !== null}
-              onCheckedChange={(syncWithThreads) =>
+              onCheckedChange={(on) =>
                 void run("settings", () =>
                   updateSettings({
                     environmentId,
-                    input: { patch: { beads: { syncWithThreads } } },
+                    input: { patch: { beads: beadsFollowThreadsPatch(on) } },
                   }),
                 )
               }
@@ -210,13 +213,28 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
           title={gt`Automatic completion (Turn Judge)`}
           description={gt`After turns that do work, Decision Engine checks and closes finished tasks. Tasks marked owner-closes are skipped.`}
           control={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => void navigate({ to: "/settings/decision-engine" })}
-            >
-              {decisionStatus}
-            </Button>
+            <>
+              <Switch
+                aria-label={gt`Automatic completion (Turn Judge)`}
+                checked={settings.judgeEnabled}
+                disabled={!canWrite || busy !== null}
+                onCheckedChange={(judgeEnabled) =>
+                  void run("settings", () =>
+                    updateSettings({
+                      environmentId,
+                      input: { patch: { beads: { judgeEnabled } } },
+                    }),
+                  )
+                }
+              />
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void navigate({ to: "/settings/decision-engine" })}
+              >
+                {decisionStatus}
+              </Button>
+            </>
           }
         />
         <SettingsRow

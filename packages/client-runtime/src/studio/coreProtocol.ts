@@ -4,6 +4,8 @@ export interface StudioEnvironment {
   readonly id: string;
   readonly label: string;
   readonly state: "on" | "connecting" | "off";
+  /** Whether the settings of the person are kept there like on the others. */
+  readonly shares: boolean;
   /** What this device may do there. */
   readonly can: {
     /** Change settings. */
@@ -30,6 +32,20 @@ export type StudioValues = Readonly<Record<string, Json>>;
 export interface StudioProject {
   readonly id: string;
   readonly title: string;
+  /** Set when its new chats start with a model of its own. */
+  readonly ownModel?: true;
+}
+/** One project of the user, on all the computers that have it. */
+export interface StudioProjectGroup {
+  /** What a rule that all computers share calls it: its repository, or its id where it has none. */
+  readonly name: string;
+  readonly title: string;
+  /** Everything that stands for it in a saved list: its names, and its id on each computer. */
+  readonly ids: readonly string[];
+  /** What a list gets when it is chosen. A computer from before the names knows only its own id. */
+  readonly chosen: readonly string[];
+  /** The computers that have it, and its id there. */
+  readonly on: readonly { readonly env: string; readonly id: string }[];
 }
 export interface StudioModelOption {
   readonly id: string;
@@ -44,6 +60,8 @@ export interface StudioModel {
   readonly options: readonly StudioModelOption[];
   /** False when it runs in threads but cannot answer the server's own questions. */
   readonly answers: boolean;
+  /** Set while no usage is left: when it comes back, or `null` when nobody says. */
+  readonly spentUntil?: string | null;
 }
 export interface StudioProvider {
   /** The provider instance, as a model selection names it. */
@@ -51,6 +69,8 @@ export interface StudioProvider {
   readonly name: string;
   readonly driver: string;
   readonly ready: boolean;
+  /** Whether it says how much usage is left. */
+  readonly tellsUsage: boolean;
   readonly models: readonly StudioModel[];
 }
 export interface StudioThread {
@@ -79,6 +99,11 @@ export interface StudioCoreOps {
     };
     readonly output: readonly StudioThread[];
   };
+  /** Starts a chat of the project, with the model and in the place that a new one there gets. */
+  "threads.start": {
+    readonly input: { readonly projectId: string; readonly title: string; readonly text: string };
+    readonly output: { readonly id: string };
+  };
   /** The scripts a project offers, its own or the ones it inherits. */
   "scripts.list": {
     readonly input: { readonly projectId: string };
@@ -106,6 +131,8 @@ export interface StudioCoreTopics {
     readonly data: StudioValues;
   };
   readonly projects: { readonly input: null; readonly data: readonly StudioProject[] };
+  /** Those of every computer that this app knows. Needs no `env`. */
+  readonly "projects.all": { readonly input: null; readonly data: readonly StudioProjectGroup[] };
   readonly models: { readonly input: null; readonly data: readonly StudioProvider[] };
   readonly workflows: { readonly input: null; readonly data: readonly { readonly name: string }[] };
 }

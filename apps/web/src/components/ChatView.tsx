@@ -3990,6 +3990,7 @@ export default function ChatView(props: ChatViewProps) {
               prepared: magicComposerGate.proposal.prepared,
               undoCountdownSeconds,
               remainingText: magicComposerGate.snapshot.remainingText,
+              assessment: magicComposerGate.proposal.assessment,
               detailsOpen: showComposerDetails,
               allowSendHere: magicComposerGate.display.allowSendHere,
               undoAction: magicComposerGate.display.undoAction,
@@ -4090,7 +4091,8 @@ export default function ChatView(props: ChatViewProps) {
           sendContext.environmentContexts,
         ].some((items) => items.length > 0));
     if (carriesMoreThanText) return onSend(...args);
-    if (magicComposerGate.interceptSend(promptRef.current, proceed)) {
+    const composerModel = sendContext?.selectedModelSelection;
+    if (magicComposerGate.interceptSend(promptRef.current, proceed, composerModel)) {
       return;
     }
     return onSend(...args);

@@ -92,6 +92,8 @@ export function MagicComposerRoutingSections(props: {
   const machineNames = useSavedEnvironmentLabels();
   const machines = useAtomValue(magicComposerSync.machinesAtom);
   const { systemProjectIds } = mc;
+  // What a drawn way says itself has no other place where it could be changed.
+  const isDrawn = mc.flow !== undefined;
   const missing = missingMagicComposerSystemProjects(systemProjectIds, useProjects());
   const providers = mergeMagicComposerProviders(
     useAtomValue(environmentPresentations.providersByEnvironmentAtom).values(),
@@ -150,62 +152,67 @@ export function MagicComposerRoutingSections(props: {
         />
       )}
 
-      <SettingsSection
-        title={gt`Models & effort`}
-        footer={gt`Models Magic Composer may pick for new threads. The note tells it when to use each one.`}
-      >
-        {mc.modelRotation.map((entry, index) => (
-          <View key={rotationKey(entry)} className="gap-1.5 px-4 py-2.5">
-            <View className="flex-row items-center justify-between gap-2">
-              <Text numberOfLines={1} className="flex-1 text-sm text-foreground">
-                {modelLabel(providers, entry)}
-              </Text>
-              <Button
-                size="compact"
-                tone="text"
-                label={gt`Remove`}
+      {isDrawn ? null : (
+        <>
+          <SettingsSection
+            title={gt`Models & effort`}
+            footer={gt`Models Magic Composer may pick for new threads. The note tells it when to use each one.`}
+          >
+            {mc.modelRotation.map((entry, index) => (
+              <View key={rotationKey(entry)} className="gap-1.5 px-4 py-2.5">
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text numberOfLines={1} className="flex-1 text-sm text-foreground">
+                    {modelLabel(providers, entry)}
+                  </Text>
+                  <Button
+                    size="compact"
+                    tone="text"
+                    label={gt`Remove`}
+                    disabled={disabled}
+                    onPress={() =>
+                      save({ modelRotation: mc.modelRotation.filter((_, i) => i !== index) })
+                    }
+                  />
+                </View>
+                <RotationNote
+                  value={entry.note}
+                  disabled={disabled}
+                  onSave={(note) => replaceEntry(index, { ...entry, note })}
+                />
+              </View>
+            ))}
+            {addable.length > 0 && mc.modelRotation.length < MAGIC_COMPOSER_MAX_ROTATION_ENTRIES ? (
+              <ListRow label={gt`Add model`} disabled={disabled} onPress={() => setAddOpen(true)} />
+            ) : null}
+          </SettingsSection>
+
+          <SettingsSection
+            title={gt`Allowed effort levels`}
+            footer={gt`Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.`}
+          >
+            {MAGIC_COMPOSER_EFFORT_LEVELS.map((level) => (
+              <SettingsSwitchRow
+                key={level}
+                label={level}
+                value={mc.allowedEfforts.includes(level)}
                 disabled={disabled}
-                onPress={() =>
-                  save({ modelRotation: mc.modelRotation.filter((_, i) => i !== index) })
+                onValueChange={(checked) =>
+                  save({
+                    allowedEfforts: checked
+                      ? MAGIC_COMPOSER_EFFORT_LEVELS.filter(
+                          (candidate) =>
+                            candidate === level || mc.allowedEfforts.includes(candidate),
+                        )
+                      : mc.allowedEfforts.filter((candidate) => candidate !== level),
+                  })
                 }
               />
-            </View>
-            <RotationNote
-              value={entry.note}
-              disabled={disabled}
-              onSave={(note) => replaceEntry(index, { ...entry, note })}
-            />
-          </View>
-        ))}
-        {addable.length > 0 && mc.modelRotation.length < MAGIC_COMPOSER_MAX_ROTATION_ENTRIES ? (
-          <ListRow label={gt`Add model`} disabled={disabled} onPress={() => setAddOpen(true)} />
-        ) : null}
-      </SettingsSection>
+            ))}
+          </SettingsSection>
 
-      <SettingsSection
-        title={gt`Allowed effort levels`}
-        footer={gt`Ultra, ultracode, ultrathink, and persistent cost far more, so they start off.`}
-      >
-        {MAGIC_COMPOSER_EFFORT_LEVELS.map((level) => (
-          <SettingsSwitchRow
-            key={level}
-            label={level}
-            value={mc.allowedEfforts.includes(level)}
-            disabled={disabled}
-            onValueChange={(checked) =>
-              save({
-                allowedEfforts: checked
-                  ? MAGIC_COMPOSER_EFFORT_LEVELS.filter(
-                      (candidate) => candidate === level || mc.allowedEfforts.includes(candidate),
-                    )
-                  : mc.allowedEfforts.filter((candidate) => candidate !== level),
-              })
-            }
-          />
-        ))}
-      </SettingsSection>
-
-      {props.guidance}
+          {props.guidance}
+        </>
+      )}
 
       <SettingsSection title={gt`After sending & integrations`}>
         <ListRow
@@ -214,62 +221,66 @@ export function MagicComposerRoutingSections(props: {
           disabled={disabled}
           onPress={() => setDetailLevelOpen(true)}
         />
-        {triStateRows.map((row) => (
-          <ListRow
-            key={row.key}
-            label={row.title}
-            description={row.description}
-            detail={mc[row.key] === undefined ? row.fallback : mc[row.key] ? onLabel : offLabel}
-            disabled={disabled}
-            onPress={() => setTriStateOpen(row.key)}
-          />
-        ))}
+        {triStateRows
+          .filter((row) => !(isDrawn && row.key === "useMemory"))
+          .map((row) => (
+            <ListRow
+              key={row.key}
+              label={row.title}
+              description={row.description}
+              detail={mc[row.key] === undefined ? row.fallback : mc[row.key] ? onLabel : offLabel}
+              disabled={disabled}
+              onPress={() => setTriStateOpen(row.key)}
+            />
+          ))}
       </SettingsSection>
 
-      <SettingsSection
-        title={gt`System projects`}
-        footer={gt`Besides the project you are working in, Magic Composer can hand work to up to ${{ count: MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS }} of these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically on every environment that has it.`}
-      >
-        {projectGroups.map((group) => {
-          const members = group.members.map((member) => member.project);
-          const state = magicComposerSystemProjectState(systemProjectIds, members);
-          const toggled = (selected: boolean) =>
-            toggleMagicComposerSystemProject({ systemProjectIds, members, selected, machines });
-          return (
-            <SettingsSwitchRow
-              key={group.key}
-              label={group.label}
-              subtitle={
-                projectGroups.some((other) => other !== group && other.label === group.label)
-                  ? [
-                      ...new Set(
-                        group.memberProjectRefs.map(
-                          (ref) => machineNames.get(ref.environmentId) ?? ref.environmentId,
+      {isDrawn ? null : (
+        <SettingsSection
+          title={gt`System projects`}
+          footer={gt`Besides the project you are working in, Magic Composer can hand work to up to ${{ count: MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS }} of these projects, such as a T3 Code bug noticed while working elsewhere. When none are selected, the T3 Code project is included automatically on every environment that has it.`}
+        >
+          {projectGroups.map((group) => {
+            const members = group.members.map((member) => member.project);
+            const state = magicComposerSystemProjectState(systemProjectIds, members);
+            const toggled = (selected: boolean) =>
+              toggleMagicComposerSystemProject({ systemProjectIds, members, selected, machines });
+            return (
+              <SettingsSwitchRow
+                key={group.key}
+                label={group.label}
+                subtitle={
+                  projectGroups.some((other) => other !== group && other.label === group.label)
+                    ? [
+                        ...new Set(
+                          group.memberProjectRefs.map(
+                            (ref) => machineNames.get(ref.environmentId) ?? ref.environmentId,
+                          ),
                         ),
-                      ),
-                    ].join(", ")
-                  : undefined
-              }
-              value={state === "some" ? null : state === "all"}
-              disabled={disabled || (state !== "all" && toggled(true) === null)}
-              onValueChange={(selected) => {
-                const next = toggled(selected);
-                if (next !== null) save({ systemProjectIds: next });
-              }}
+                      ].join(", ")
+                    : undefined
+                }
+                value={state === "some" ? null : state === "all"}
+                disabled={disabled || (state !== "all" && toggled(true) === null)}
+                onValueChange={(selected) => {
+                  const next = toggled(selected);
+                  if (next !== null) save({ systemProjectIds: next });
+                }}
+              />
+            );
+          })}
+          {missing.map(({ name, label, remaining }) => (
+            <SettingsSwitchRow
+              key={name}
+              label={label}
+              subtitle={gt`Not on a connected environment`}
+              value
+              disabled={disabled}
+              onValueChange={() => save({ systemProjectIds: remaining })}
             />
-          );
-        })}
-        {missing.map(({ name, label, remaining }) => (
-          <SettingsSwitchRow
-            key={name}
-            label={label}
-            subtitle={gt`Not on a connected environment`}
-            value
-            disabled={disabled}
-            onValueChange={() => save({ systemProjectIds: remaining })}
-          />
-        ))}
-      </SettingsSection>
+          ))}
+        </SettingsSection>
+      )}
 
       {addOpen ? (
         <Sheet title={gt`Add model`} onClose={() => setAddOpen(false)}>

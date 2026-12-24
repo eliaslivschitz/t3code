@@ -1,5 +1,9 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isProjectScriptElsewhere,
+  keybindingRulesForCommand,
+} from "@t3tools/client-runtime/project-script-keybindings";
 
 import type {
   KeybindingCommand,
@@ -182,29 +186,20 @@ export function useProjectScriptEditing(input: {
       return updateResult;
     }
     const retainedElsewhere =
+      scriptId !== null &&
       !input.nextScripts.some((script) => script.id === scriptId) &&
-      (settings.defaultProjectScripts.some((script) => script.id === scriptId) ||
-        Object.entries(settings.projectSettingsOverrides).some(
-          ([projectId, entry]) =>
-            projectId !== input.projectId &&
-            entry.defaultProjectScripts?.some((script) => script.id === scriptId),
-        ) ||
-        allProjects.some(
-          (other) =>
-            other.environmentId === environmentId &&
-            other.id !== input.projectId &&
-            resolveProjectScripts(settings, other).some((script) => script.id === scriptId),
-        ));
+      isProjectScriptElsewhere({
+        scriptId,
+        projectId: input.projectId,
+        settings,
+        projects: allProjects.filter((other) => other.environmentId === environmentId),
+      });
     if (!keybindingRule && retainedElsewhere) return updateResult;
 
-    const previousRules = (serverConfig?.keybindings ?? []).flatMap((binding) => {
-      if (binding.command !== input.keybindingCommand || binding.whenAst) return [];
-      const previous = decodeProjectScriptKeybindingRule({
-        keybinding: keybindingValueForCommand([binding], input.keybindingCommand),
-        command: input.keybindingCommand,
-      });
-      return previous ? [previous] : [];
-    });
+    const previousRules = keybindingRulesForCommand(
+      serverConfig?.keybindings ?? [],
+      input.keybindingCommand,
+    );
     const previous = previousRules.at(-1);
     for (const rule of keybindingRule ? previousRules.slice(0, -1) : previousRules) {
       const result = await removeKeybinding({ environmentId, input: rule });

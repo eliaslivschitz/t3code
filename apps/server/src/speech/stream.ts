@@ -20,6 +20,8 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
+import { steppedHexLive, steppedStream } from "./steps/connect.ts";
+import * as SpeechSteps from "./steps/SpeechSteps.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
@@ -40,12 +42,14 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   hex?: Pick<HexService.HexService["Service"], "openLiveSession">,
   defaultClientKey?: string,
   isHexActive: Effect.Effect<boolean> = Effect.succeed(false),
+  steps?: Pick<SpeechSteps.SpeechSteps["Service"], "open">,
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
   let hexStream: HexService.HexLiveSession | undefined;
+  const openSteps = steps?.open() ?? Effect.undefined;
   let hexMode = false;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
@@ -67,9 +71,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             if (!hex)
               return yield* fail("Hex live dictation is not available on this environment.");
             const clientKey = command.clientKey ?? defaultClientKey;
-            hexStream = yield* hex
-              .openLiveSession(clientKey !== undefined ? { clientKey } : undefined)
-              .pipe(Scope.provide(scope));
+            const openHex = hex.openLiveSession(
+              clientKey !== undefined ? { clientKey } : undefined,
+            );
+            const dictation = yield* openSteps.pipe(Scope.provide(scope));
+            hexStream = yield* (dictation ? steppedHexLive(dictation, openHex) : openHex).pipe(
+              Scope.provide(scope),
+            );
             hexMode = true;
             yield* send({
               type: "ready",
@@ -89,12 +97,15 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
               "Hex is selected as the speech engine on this environment. Use Hex live dictation or batch transcription.",
             );
           }
-          stream = yield* speech
-            .startStream(command.options, {
-              audioEncoding: command.audioEncoding,
-              partialText: command.partialText,
-            })
-            .pipe(Scope.provide(scope));
+          const wire = {
+            audioEncoding: command.audioEncoding,
+            partialText: command.partialText,
+          };
+          const openStream = speech.startStream(command.options, wire);
+          const dictation = yield* openSteps.pipe(Scope.provide(scope));
+          stream = yield* (
+            dictation ? steppedStream(dictation, openStream, wire) : openStream
+          ).pipe(Scope.provide(scope));
           yield* send({ type: "ready" });
           return;
         }
@@ -199,6 +210,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
     const hex = Option.getOrUndefined(yield* Effect.serviceOption(HexService.HexService));
+    const steps = Option.getOrUndefined(yield* Effect.serviceOption(SpeechSteps.SpeechSteps));
     const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const isHexActive = Option.isSome(serverSettingsOption)
       ? serverSettingsOption.value.getSettings.pipe(
@@ -218,9 +230,14 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech, hex, session.success.sessionId, isHexActive).pipe(
-          Effect.scoped,
-        );
+        yield* runSpeechSocket(
+          socket,
+          speech,
+          hex,
+          session.success.sessionId,
+          isHexActive,
+          steps,
+        ).pipe(Effect.scoped);
         return HttpServerResponse.empty();
       }),
     );

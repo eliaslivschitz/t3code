@@ -25,7 +25,8 @@ fun <T : View> T.padForSystemBars(
             r + bars.right,
             b + if (bottom) maxOf(bars.bottom, ime) else 0,
         )
-        insets
+        // A WebView inside would leave the same room a second time.
+        if (top && bottom) WindowInsetsCompat.CONSUMED else insets
     }
     if (animateIme && bottom) {
         ViewCompat.setWindowInsetsAnimationCallback(

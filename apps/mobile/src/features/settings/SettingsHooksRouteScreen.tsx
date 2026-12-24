@@ -37,6 +37,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SharedSettingsNote } from "./components/SharedSettingsNote";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { HookRuleCard } from "./HookRuleCard";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -102,7 +103,7 @@ function EnvironmentHooksSection(props: {
     <>
       <SettingsSection
         title={props.environmentLabel}
-        footer={gt`A hook runs when an agent run settles: a project script, a panel of reviewer agents, or a workflow. The result comes back to the thread as a note, or wakes it.`}
+        footer={gt`A hook runs at a set moment, usually when an agent run settles: a project script, a panel of reviewer agents, or a workflow. The result comes back to the thread as a note, or wakes it.`}
       >
         <StudioSettingsRow feature="threads" environmentId={environmentId} />
         <Separated>
@@ -111,6 +112,16 @@ function EnvironmentHooksSection(props: {
             <Text className="flex-1 text-right text-sm text-foreground-muted">{enabledRules}</Text>
           </View>
         </Separated>
+        {settings.flows.length > 0 ? (
+          <Separated>
+            <View className="flex-row items-center gap-3 px-4 py-3">
+              <Text className="text-sm text-foreground">{gt`More rules, only in the Studio`}</Text>
+              <Text className="flex-1 text-right text-sm text-foreground-muted">
+                {settings.flows.length}
+              </Text>
+            </View>
+          </Separated>
+        ) : null}
         <Separated>
           <View className="flex-row items-center gap-3 px-4 py-3">
             <Text className="text-sm text-foreground">{gt`Active hook runs`}</Text>
@@ -244,6 +255,7 @@ export function SettingsHooksRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
       >
+        <SharedSettingsNote />
         {selectedTargets.length === 0 ? (
           <Text className="text-foreground-muted">{gt`Connect an environment to set up hooks.`}</Text>
         ) : (

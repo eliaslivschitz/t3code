@@ -3,12 +3,14 @@ import type {
   MagicComposerAssessResult,
   MagicComposerDeliverInput,
 } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
 import {
   createMagicComposerDeliveryController,
   createMagicComposerFinalSendController,
   MAGIC_LIVE_FILL_PAUSE_MS,
   magicComposerFastBypass,
   magicComposerFinalSendContextKey,
+  magicComposerSentText,
   magicComposerServerDirectives,
   magicComposerTaskDependsOn,
   magicModelRecommendations,
@@ -73,6 +75,20 @@ export type MagicComposerSessionStatus =
   | "unknown"
   | "not-sent"
   | "bypassed";
+
+const STATUS_LABELS: Readonly<Record<MagicComposerSessionStatus, string>> = {
+  idle: msg("Nothing to check yet"),
+  assessing: msg("Checking where this belongs…"),
+  holding: msg("About to send"),
+  review: msg("Waiting for your choice"),
+  retry: msg("Nothing was sent. You can try again."),
+  sending: msg("Sending"),
+  accepted: msg("Sent"),
+  "handed-off": msg("Handed off"),
+  unknown: msg("It is not known whether everything was sent"),
+  "not-sent": msg("Not everything was sent"),
+  bypassed: msg("Sent as usual"),
+};
 
 export interface MagicComposerSessionEvent {
   readonly stage: "assessment" | "send-here" | "delivery";
@@ -1219,7 +1235,7 @@ export function magicComposerSessionDisplay(snapshot: MagicComposerSessionSnapsh
   const bypassSending = snapshot.status === "sending" && snapshot.outcome?._tag === "bypass";
   return {
     status: snapshot.status,
-    label: snapshot.status,
+    label: held ? msg("Stopped. Nothing was sent.") : STATUS_LABELS[snapshot.status],
     showStatus:
       (!bypassSending &&
         snapshot.status !== "idle" &&
@@ -1334,17 +1350,17 @@ export function magicComposerRemainingDraft(
   const covered: SourceSpan[] = [];
   const held: SourceSpan[] = [];
   for (const task of review.rawTasks) {
-    const primary = primarySourceSpans(review.text, task);
-    const shared = sharedSourceSpans(review.text, task, primary);
+    const primary = primarySourceSpans(magicComposerSentText(review), task);
+    const shared = sharedSourceSpans(magicComposerSentText(review), task, primary);
     if (!primary || !shared) return undefined;
     covered.push(...primary);
     if (!selectedIds.has(task.id)) held.push(...primary, ...shared);
   }
-  if (!spansCoverText(review.text, covered)) return undefined;
+  if (!spansCoverText(magicComposerSentText(review), covered)) return undefined;
   if (selectedIds.size === review.rawTasks.length) return "";
 
   const remaining = mergeSourceSpans(held)
-    .map(({ start, end }) => review.text.slice(start, end))
+    .map(({ start, end }) => magicComposerSentText(review).slice(start, end))
     .join("");
   return remaining.length > 0 ? remaining : undefined;
 }
@@ -1494,7 +1510,7 @@ function heldTaskText(review: Review): ReadonlyArray<string> {
   const selected = new Set(review.tasks.map(({ id }) => id));
   return review.rawTasks.flatMap((task) => {
     if (selected.has(task.id)) return [];
-    const text = heldTaskDeliveryText(review.text, task);
+    const text = heldTaskDeliveryText(magicComposerSentText(review), task);
     return text === undefined ? [] : [text];
   });
 }

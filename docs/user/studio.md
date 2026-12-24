@@ -8,22 +8,39 @@ See how T3 Code does something from start to end on one canvas, and change it th
 Tap the name at the top to choose what to work on:
 
 - **אולפן קול** (sound): Your own paths for recording, noise removal, speakers, and transcription. See [Sound studio](./sound-studio.md).
-- **מצלמה ותוכן** (camera and content): What the camera does with the picture while you record, and what happens to a take after it reaches your computer. The part that runs on the phone appears only in the mobile app.
+- **מצלמה ותוכן** (camera and content): What the camera does with the picture while you record, and what happens to a take after it reaches your computer. The pipelines that the camera runs are the same on all your devices, so you can also build them on a computer.
 - **Magic Composer**: How a message is split into tasks, and how the destination and the model of each one are chosen. See [Magic Composer](./composer.md#magic-composer).
-- **שיחות והוקים** (threads and hooks): What happens by itself during a thread, and your rules for the moment an agent finishes.
+- **שיחות והוקים** (threads and hooks): What happens by itself during a thread, which model a new thread starts with and what happens when its usage runs out or an agent stops moving, and your own rules: at which moment they start, what is asked first, and what they do one after another. Rules that start at other moments or take several steps show only here, not in **Settings → Hooks**.
 - **משימות מתוזמנות** (scheduled tasks): What starts each task, what is checked first, and where the result goes. See [Scheduled tasks](./project-settings.md).
 - **זיכרון** (memory): What is remembered, where it is kept, and what reaches a new message. See [Continuity memory](./continuity-memory.md).
+- **פעולות של פרויקט** (project actions): The commands you can run by hand, which one prepares a new worktree, and which one runs when a thread settles. A project follows the general list until you change an action there. Saving never runs anything. See [Project settings](./project-settings.md).
+- **מעקב אחרי משימות** (task tracking with Beads): Who records a task, what moves it, and what closes it. Choose what happens to a task when its thread closes or its branch merges, whether agents may close one, and how sure the judge has to be.
 - **הכתבה** (dictation): The way from your voice to the text in the message, and when a model corrects it. Where your voice goes and what a model may see stay choices of each device. See [Voice input](./voice-input.md).
-- **מה נכנס לשיחה** (what an agent gets): The instructions, memory, skills, and MCP servers that a new thread starts with, what an agent fetches only when it needs it, and what stays out. Set it for all projects, or differently for one. See [MCP servers and skills](./tools.md).
+- **הקראה** (read aloud): What is read from a reply, whose voice reads it, how fast, and whether a finished answer in the open thread is read by itself. This belongs to the device you hold, and you can play a sample before you save. A cloud voice is still chosen in settings, because the text leaves your devices. Not in every app. See [Composer](./composer.md).
+- **מה נכנס לשיחה** (what an agent gets): Your own instructions for every agent, and the memory, skills, and MCP servers that a new thread starts with, what an agent fetches only when it needs it, and what stays out. Set it for all projects, or differently for one. See [MCP servers and skills](./tools.md).
 
-With several connected computers, choose one at the top. Each has settings of its own, except Magic Composer's rules: those are yours, and the same on all of them.
+What you choose here is yours, and the same on all your computers. Only what belongs to one place stays there: a scheduled task runs on the computer that has its project, the speech engine is the one that is installed on each computer, and a phone keeps its own choice of which camera pipelines run.
 
 ## Change a pipeline
 
-Tap a step to see what it does and change it. Tap a connection point or a wire to add a step where one can go. A step that always happens has a lock and can't be removed.
+Tap a step to see what it does and change it. To add one, tap a connection point or a wire, and choose from the steps that can take what comes out there. Drag from one point to another to connect them, or cut a wire to take a step out of the way. What goes in at the start and what comes out at the end stay; what happens between them is yours. A few steps always happen, and those can't be removed.
+
+You don't have to begin with an empty canvas. The button in the corner lists ready ways to work, such as a Magic Composer that corrects your words before it decides, or a dictation that hears only your voice. Choosing one changes nothing until you save, so look around first. In both of them **הרגיל** (the usual) is how it works from the start. To keep a canvas of your own for later, give it a name in the same list. It is then in that list on all your devices.
+
+**When something isn't there yet**: Add **צעד משלך** (a step of your own) anywhere, and write what should happen there. It is marked as not working yet, and the rest goes on as if it weren't there. **לשלוח סוכן** opens a thread with an agent that builds it. On every other step, **לבקש שינוי** asks an agent for what its settings can't do.
 
 Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
 
+On the phone that films, add a **תצוגה** (view) step to a camera pipeline to see the live picture on the canvas, before a step changes it or after. Add several to compare them, and tap one to fill the screen. Changes show in the picture before you save, and the camera stops when you leave the canvas.
+
+A camera pipeline that you save on a computer is on a connected phone within seconds. A phone that was off gets it the next time it connects. If the same pipeline was changed in two places meanwhile, both stay: the newest one keeps its place, and the other becomes a copy named after the device it came from. Which pipelines run, and which models are installed, stay choices of each phone.
+
 ## Try it and follow it
 
-Magic Composer can run a message through your unsaved draft. Nothing is sent. Dictation can correct a sentence you type, with the settings that are saved. While a message is being judged, and for past runs, each step shows what it chose, how sure it was, and how long it took. Threads, scheduled tasks, memory, and camera takes show their own past runs the same way.
+Magic Composer can run a message through your unsaved draft. Nothing is sent. Dictation can take a sentence you type, or a short recording, through the steps you drew, saved or not. While a message is being judged, and for past runs, each step shows what it chose, how sure it was, and how long it took. Threads, scheduled tasks, memory, and camera takes show their own past runs the same way.
+
+## Ask an agent
+
+In a thread, say what you want to change, such as "add a second reviewer to that hook" or "make a task that runs every morning". The agent changes the same canvas that you see here, by the same rules, and tells you what changed. Ask for a preview to hear what a change would do before it is saved.
+
+An agent can't save a rule that starts work by itself, a change to a step in your own words, or a setting it could not change before, without your yes. The question in the thread lists what changes. Subagents, and threads that a hook, a workflow, or a schedule started, can look and suggest, and never save. Sound can be changed only in the studio.

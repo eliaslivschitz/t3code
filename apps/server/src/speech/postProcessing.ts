@@ -1,6 +1,7 @@
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentSpeechPostProcessingRequest,
+  type ModelSelection,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,10 @@ import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serve
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
+import {
+  buildSpeechRewritePrompt,
+  buildTranscriptionPostProcessingPrompt,
+} from "../textGeneration/TranscriptionPostProcessing.ts";
 import { applySpeechAliases } from "./customWords.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
@@ -21,6 +25,12 @@ export class SpeechPostProcessing extends Context.Service<
     readonly process: (
       input: EnvironmentSpeechPostProcessingRequest,
     ) => Effect.Effect<{ readonly text: string }, SpeechOperationError>;
+    /** Dictated text in the words that `ask` wants. Without a model, the one that cleans transcripts. */
+    readonly rewrite: (input: {
+      readonly ask: string;
+      readonly text: string;
+      readonly model: ModelSelection | null;
+    }) => Effect.Effect<string, SpeechOperationError>;
   }
 >()("t3/speech/postProcessing/SpeechPostProcessing") {}
 
@@ -61,6 +71,21 @@ const make = Effect.gen(function* () {
       },
       Effect.scoped,
       Effect.mapError((cause) => new SpeechOperationError({ operation: "post-processing", cause })),
+    ),
+    rewrite: Effect.fn("SpeechPostProcessing.rewrite")(
+      function* ({ ask, text, model }) {
+        const settings = yield* settingsService.getSettings;
+        const providers = yield* providerRegistry.getProviders;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-voice-rewrite-" });
+        const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+          cwd,
+          prompt: buildSpeechRewritePrompt(ask, text),
+          modelSelection: model ?? resolveSpeechPostProcessingModelSelection(settings, providers),
+        });
+        return generated.transcription.trim();
+      },
+      Effect.scoped,
+      Effect.mapError((cause) => new SpeechOperationError({ operation: "rewrite", cause })),
     ),
   });
 });

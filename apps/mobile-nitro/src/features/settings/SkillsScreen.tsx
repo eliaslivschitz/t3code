@@ -29,7 +29,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
+import { Note, SettingsPage, SharedSettingsNote, TextBlock, ToggleRow } from "./controls.tsx";
 import { EnvironmentPicker, useSettingsTarget } from "./EnvironmentPicker.tsx";
 
 const IDLE_SKILL_LIST = Atom.make(AsyncResult.initial());
@@ -181,6 +181,7 @@ export function SkillsScreen() {
             />
           </GroupedSection>
         )}
+        <SharedSettingsNote key="shared" />
         {target !== null && listError !== null && groups === null ? (
           <GroupedSection key="error" title={m(msg("Could not load skills"))}>
             <GroupedRow title={listError} tint={theme.danger} />

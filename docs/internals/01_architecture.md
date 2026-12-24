@@ -42,6 +42,13 @@ clock that runs ahead cannot keep winning, because a server times an edit after 
 replaces. Each server has ids of its own for the same project, so the rules name a project by its
 repository.
 
+The other settings that are the user's choice rather than a fact about a computer travel the same
+way, each with a time of its own; `packages/shared/src/userSettings.ts` says which they are. Three
+things never travel with them. The definition of an MCP server stays, because it can hold keys and an
+address that is only right on that computer. A model waits until the other computer has it. Deleting
+a project, or adding and removing a server, is not timed: it says nothing about what the user wants
+on a computer that still has them.
+
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once

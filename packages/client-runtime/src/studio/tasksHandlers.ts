@@ -1,4 +1,6 @@
 import {
+  DEFAULT_GATE_TIMEOUT_SECONDS,
+  DEFAULT_SCHEDULED_TASK_AFTER_RUN,
   reportedScheduledRunStatus,
   ScheduledTaskId,
   scheduledTaskThreadMode,
@@ -8,9 +10,17 @@ import {
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { scheduledTaskDefaultModel } from "../scheduledTaskModel.ts";
 import { applyChanges, equalJson } from "./changes.ts";
-import { Changes, command, configOf, first, follow, Paths, valueOf } from "./coreHandlers.ts";
+import {
+  Changes,
+  command,
+  configOf,
+  defaultModel,
+  first,
+  follow,
+  Paths,
+  valueOf,
+} from "./coreHandlers.ts";
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import {
   StudioError,
@@ -47,6 +57,8 @@ const fieldsOf = (task: ScheduledTask) => ({
   enabled: plain(task.enabled),
   schedule: plain(shownSchedule(task.schedule)),
   gateScript: plain(task.gateScript ?? null),
+  gateTimeoutSeconds: plain(task.gateTimeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS),
+  afterRun: plain(task.afterRun ?? DEFAULT_SCHEDULED_TASK_AFTER_RUN),
   projectId: plain(task.projectId),
   threadId: plain(task.threadId),
   threadMode: plain(scheduledTaskThreadMode(task)),
@@ -63,6 +75,8 @@ const FIELDS: ReadonlySet<string> = new Set<Field>([
   "enabled",
   "schedule",
   "gateScript",
+  "gateTimeoutSeconds",
+  "afterRun",
   "projectId",
   "threadId",
   "threadMode",
@@ -73,6 +87,17 @@ const FIELDS: ReadonlySet<string> = new Set<Field>([
   "workspaceStrategy",
 ]);
 const isField = (name: string): name is Field => FIELDS.has(name);
+
+/** What a schedule says beyond its own fields of long ago, which an older server drops unsaid. */
+const NEWER = ["graceMinutes", "maxPerMinute", "maxWaiting"];
+const newerOf = (schedule: Json | undefined): Json => {
+  if (schedule === null || typeof schedule !== "object" || Array.isArray(schedule)) return null;
+  const { dedupe, ...fields } = schedule as { readonly [key: string]: Json };
+  return plain([
+    ...NEWER.map((name) => fields[name] ?? null),
+    (dedupe as { readonly replayDays?: Json } | undefined)?.replayDays ?? null,
+  ]);
+};
 
 /** An id can hold dots, and the name of a field cannot. */
 function partsOf(path: string) {
@@ -99,23 +124,6 @@ function savedSchedule(next: Json, task: ScheduledTask | undefined) {
     ...(same(now?.dedupe, dedupe) ? {} : { dedupe: dedupe ?? {} }),
     ...(same(now?.filters, filters) ? {} : { filters: filters ?? [] }),
   };
-}
-
-async function defaultModel(call: StudioCall, projectId: Json) {
-  const { host, environmentId } = call,
-    [settings, providers] = await Promise.all([
-      first(call, host.server.settingsValueAtom(environmentId), (value) => value),
-      first(call, host.server.providersValueAtom(environmentId), (value) => value),
-    ]),
-    project = host.registry
-      .get(host.projects.projectsAtom)
-      .find((item) => item.environmentId === environmentId && item.id === projectId),
-    model = scheduledTaskDefaultModel(
-      { settings, providers, managedPolicy: configOf(call)?.managedPolicy },
-      project ?? null,
-    );
-  if (!model) throw new StudioError("failed", "No model is available there");
-  return model;
 }
 
 async function saveTask(call: StudioCall, changes: readonly StudioChange[]): Promise<StudioValues> {
@@ -160,10 +168,15 @@ async function saveTask(call: StudioCall, changes: readonly StudioChange[]): Pro
 
   const { threadId, threadMode, sendMode, gateScript } = next,
     able = configOf(call)?.environment.capabilities,
+    newer =
+      !equalJson(newerOf(saved.schedule), newerOf(next.schedule)) ||
+      changed("gateTimeoutSeconds") ||
+      changed("afterRun"),
     once = !isWebhook(next.schedule) && (next.schedule as { type?: Json } | null)?.type === "once";
   // An older server refuses the first and quietly drops the others.
   if (
     (once && !able?.oneTimeSchedules) ||
+    (newer && !able?.studioSettings?.includes("tasks")) ||
     (changed("gateScript") && gateScript !== null && !able?.scheduledTaskGateScripts) ||
     (changed("sendMode") && sendMode !== "queue" && !able?.scheduledTaskSendMode) ||
     (changed("threadMode") &&
@@ -186,6 +199,8 @@ async function saveTask(call: StudioCall, changes: readonly StudioChange[]): Pro
       ...(changed("threadMode") ? { threadMode } : {}),
       ...(changed("sendMode") ? { sendMode } : {}),
       ...(changed("gateScript") ? { gateScript } : {}),
+      ...(changed("gateTimeoutSeconds") ? { gateTimeoutSeconds: next.gateTimeoutSeconds } : {}),
+      ...(changed("afterRun") ? { afterRun: next.afterRun } : {}),
       workspaceStrategy: next.workspaceStrategy,
       modelSelection: next.modelSelection ?? (await defaultModel(call, next.projectId)),
       runtimeMode: next.runtimeMode,

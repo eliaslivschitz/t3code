@@ -1,5 +1,5 @@
 import {
-  type MagicComposerRouteTask,
+  type MagicComposerSegment,
   type ProjectId,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
@@ -47,14 +47,14 @@ interface TextRange {
 }
 
 /** Builds destination text only from each task's span and declared shared ranges. */
-export function materializeMagicComposerTasks(
+export function materializeMagicComposerTasks<Task extends MagicComposerSegment>(
   originalText: string,
-  tasks: ReadonlyArray<MagicComposerRouteTask>,
-): ReadonlyArray<{ readonly task: MagicComposerRouteTask; readonly text: string }> | undefined {
+  tasks: ReadonlyArray<Task>,
+): ReadonlyArray<{ readonly task: Task; readonly text: string }> | undefined {
   if (tasks.length === 0) return undefined;
   const declared = new Set<string>();
   const primary: TextRange[] = [];
-  const materialized: Array<{ readonly task: MagicComposerRouteTask; readonly text: string }> = [];
+  const materialized: Array<{ readonly task: Task; readonly text: string }> = [];
   // Legacy spans stay in source order. Explicit ranges may interleave around them.
   let legacyEnd = 0;
 
@@ -98,7 +98,7 @@ function readLegacySpan(
 
 function readSharedPrefix(
   originalText: string,
-  ranges: MagicComposerRouteTask["sharedRanges"],
+  ranges: MagicComposerSegment["sharedRanges"],
   firstSourceStart: number,
 ): string | undefined {
   if (ranges === undefined || ranges.length === 0) return "";
@@ -151,7 +151,7 @@ function coversExactly(ranges: ReadonlyArray<TextRange>, length: number): boolea
   return cursor === length;
 }
 
-function linksEarlierTasks(task: MagicComposerRouteTask, declared: ReadonlySet<string>): boolean {
+function linksEarlierTasks(task: MagicComposerSegment, declared: ReadonlySet<string>): boolean {
   const seen = new Set<string>();
   for (const dependency of task.dependsOn ?? []) {
     if (seen.has(dependency) || !declared.has(dependency)) return false;

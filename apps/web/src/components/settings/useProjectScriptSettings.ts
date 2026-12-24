@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isProjectScriptElsewhere } from "@t3tools/client-runtime/project-script-keybindings";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import {
@@ -169,18 +170,12 @@ export function useProjectScriptSettings(
         const next = decodeProjectScriptKeybindingRule({ keybinding, command });
         const retainedElsewhere =
           !nextScripts?.some((script) => script.id === id) &&
-          ((project && settings.defaultProjectScripts.some((script) => script.id === id)) ||
-            Object.entries(settings.projectSettingsOverrides).some(
-              ([projectId, entry]) =>
-                projectId !== project?.id &&
-                entry.defaultProjectScripts?.some((script) => script.id === id),
-            ) ||
-            projects.some(
-              (other) =>
-                other.environmentId === environmentId &&
-                other.id !== project?.id &&
-                resolveProjectScripts(settings, other).some((script) => script.id === id),
-            ));
+          isProjectScriptElsewhere({
+            scriptId: id,
+            projectId: project?.id ?? null,
+            settings,
+            projects: projects.filter((other) => other.environmentId === environmentId),
+          });
         const bindingResult = next
           ? await upsertKeybinding({
               environmentId,

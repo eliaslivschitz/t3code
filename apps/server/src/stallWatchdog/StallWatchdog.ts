@@ -90,13 +90,16 @@ const hasDecisionKey = (decisionEngine: DecisionEngineSettings) => {
   return typeof key === "string" ? key.trim() !== "" : true;
 };
 
-const nudgeText = (trigger: StallTrigger) =>
+const NUDGE_REQUEST =
+  "Then finish the work and report. If you are waiting for something, say plainly what it is and who has to act.";
+/** `own` says what to ask for. What keeps the agent from repeating or breaking things always stays. */
+const nudgeText = (trigger: StallTrigger, own: string) =>
   [
     `Stall watchdog: this thread looks stopped before its work was finished: ${TRIGGER_REASON[trigger]}.`,
     "Look at what you still owe from your last messages. Before you repeat anything that changes state, confirm it did not already take effect and is not still running.",
-    "Then finish the work and report. If you are waiting for something, say plainly what it is and who has to act.",
+    own.trim() || NUDGE_REQUEST,
     "Do not restart the server as part of this. If a restart is the next step, ask the owner first.",
-  ].join(" ");
+  ].join(own.trim() ? "\n\n" : " ");
 
 /**
  * Every few minutes, finds threads that owe work nobody is doing and gets them moving once.
@@ -520,7 +523,7 @@ const make = Effect.gen(function* () {
     nowMs: number,
     tunables: StallWatchdogSettings,
   ) {
-    const text = nudgeText(trigger);
+    const text = nudgeText(trigger, tunables.nudgeText);
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       // One nudge per thread at a given progress count, even if a pass is repeated.
@@ -574,13 +577,14 @@ const make = Effect.gen(function* () {
       trigger,
       why,
     });
-    if (!config.beadsEnabled) {
+    const onlyNudges = config.tunables.response === "nudge";
+    if (onlyNudges || !config.beadsEnabled) {
       yield* record({
         kind: "skip",
         shell,
         trigger,
         outcome: "give_up",
-        detail: `${why} Beads are off, so no bead was filed.`,
+        detail: `${why} ${onlyNudges ? "The settings ask only for nudges" : "Beads are off"}, so no bead was filed.`,
       });
       return;
     }
@@ -744,6 +748,10 @@ const make = Effect.gen(function* () {
         outcome: "moved_on",
         detail: "The thread changed before the watchdog could act.",
       });
+      return "cleared";
+    }
+    if (tunables.response === "owner") {
+      yield* giveToOwner(shell, trigger, "The settings ask not to nudge threads.", nowMs, config);
       return "cleared";
     }
     // Given up only after the judge agrees, so a thread that finished meanwhile is not filed.

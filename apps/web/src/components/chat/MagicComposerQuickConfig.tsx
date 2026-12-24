@@ -106,35 +106,41 @@ export function MagicComposerQuickConfig({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1">
-        {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => (
-          <Button
-            key={preset.id}
-            size="xs"
-            variant={isSameMagicPipeline(stages, preset.stages) ? "default" : "secondary"}
-            disabled={
-              !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
-            }
-            onClick={() => save({ pipeline: [...preset.stages] })}
-          >
-            {presetLabel(preset.id)}
-          </Button>
-        ))}
-        <Button
-          size="xs"
-          variant={mc.requireConfirmation === true ? "default" : "outline"}
-          disabled={!canUpdate}
-          aria-pressed={mc.requireConfirmation === true}
-          onClick={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
-        >
-          {gt`Always confirm`}
-        </Button>
-      </div>
-      {agentModelMissing ? (
-        <p className="text-2xs text-muted-foreground">{gt`Set agent model in Settings`}</p>
+      {mc.flow === undefined ? (
+        <>
+          <div className="flex flex-wrap gap-1">
+            {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                size="xs"
+                variant={isSameMagicPipeline(stages, preset.stages) ? "default" : "secondary"}
+                disabled={
+                  !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
+                }
+                onClick={() => save({ pipeline: [...preset.stages] })}
+              >
+                {presetLabel(preset.id)}
+              </Button>
+            ))}
+            <Button
+              size="xs"
+              variant={mc.requireConfirmation === true ? "default" : "outline"}
+              disabled={!canUpdate}
+              aria-pressed={mc.requireConfirmation === true}
+              onClick={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
+            >
+              {gt`Always confirm`}
+            </Button>
+          </div>
+          {agentModelMissing ? (
+            <p className="text-2xs text-muted-foreground">{gt`Set agent model in Settings`}</p>
+          ) : null}
+        </>
       ) : null}
       <p className="text-2xs text-muted-foreground">
-        {gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`}
+        {mc.flow === undefined
+          ? gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`
+          : gt`Destinations: ${{ destinations: activeDestinations }} · Your messages go the way you drew in the studio`}
       </p>
     </div>
   );

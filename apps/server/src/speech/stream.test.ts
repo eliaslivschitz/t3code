@@ -14,8 +14,11 @@ import {
   SpeechStreamEvent,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
 } from "@t3tools/contracts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { HexService } from "./hex/HexService.ts";
+import * as SpeechModelStore from "./SpeechModelStore.ts";
 import type { SpeechService, SpeechStream } from "./SpeechService.ts";
+import * as SpeechSteps from "./steps/SpeechSteps.ts";
 import { runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
 
@@ -449,3 +452,114 @@ it.live.each([
     ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
   },
 );
+
+it.live("hands Hex every sample that a step held back, with one answer per frame", () => {
+  // `pitch` keeps sound for a tenth of a second; `gtcrn` has no model here and is left out.
+  const steps = {
+    nodes: [
+      { id: "mic", type: "mic", params: {} },
+      { id: "clean", type: "gtcrn", params: {} },
+      { id: "hold", type: "pitch", params: { steps: 0 } },
+      { id: "engine", type: "engine", params: {} },
+      { id: "draft", type: "draft", params: {} },
+    ],
+    wires: [
+      { from: "mic", out: "out", to: "clean", in: "in" },
+      { from: "clean", out: "out", to: "hold", in: "in" },
+      { from: "hold", out: "out", to: "engine", in: "in" },
+      { from: "engine", out: "out", to: "draft", in: "in" },
+    ],
+  };
+  const FRAME = 700;
+  const spoken = Int16Array.from({ length: 5 * FRAME }, (_, i) => i + 1);
+  const frames = Array.from(
+    { length: 5 },
+    (_, i) => new Uint8Array(spoken.slice(i * FRAME, (i + 1) * FRAME).buffer),
+  );
+  const heard: number[] = [];
+  const perFrame: number[] = [];
+  const hex: Pick<HexService["Service"], "openLiveSession"> = {
+    openLiveSession: () =>
+      Effect.succeed({
+        sessionId: "hex",
+        step: (pcm16, final) =>
+          Effect.sync(() => {
+            const samples = new Int16Array(Uint8Array.from(pcm16).buffer);
+            heard.push(...samples);
+            perFrame.push(samples.length);
+            const add = final ? "שלום עולם" : "";
+            const reply = { add, tentative: "", hexMs: 0, soonMs: 0, open: !final, quietMs: 0 };
+            return { ...reply, sessionId: "hex", seq: perFrame.length };
+          }),
+        cancel: Effect.void,
+      }),
+  };
+  const layerSteps = SpeechSteps.layer.pipe(
+    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest({ speechSteps: steps })),
+    Layer.provide(
+      Layer.succeed(
+        SpeechModelStore.SpeechModelStore,
+        SpeechModelStore.SpeechModelStore.of({
+          isReady: () => Effect.succeed(false),
+          download: () => Effect.never,
+          installedPath: () => Effect.undefined,
+          linkedFrom: () => Effect.undefined,
+          link: () => Effect.succeed([]),
+          remove: () => Effect.void,
+        }),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const service = yield* SpeechSteps.SpeechSteps;
+    const events: SpeechStreamEvent[] = [];
+    const pulls: ReadonlyArray<string | Uint8Array> = [
+      JSON.stringify({
+        type: "start",
+        mode: "hex-live",
+        protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      }),
+      ...frames,
+      JSON.stringify({ type: "finish" }),
+    ];
+    const finished = yield* Deferred.make<void>();
+    let pulled = 0;
+    const socket = Socket.make({
+      reader: Effect.succeed({
+        pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
+          const next = pulls[pulled++];
+          return next === undefined ? Effect.never : Effect.succeed([next]);
+        }),
+        upgrade: () => Effect.void,
+      }),
+      writer: Effect.succeed({
+        write: (chunk) => {
+          if (typeof chunk !== "string") return Deferred.succeed(finished, undefined);
+          return Effect.sync(() => void events.push(decodeEvent(chunk)));
+        },
+        writeAll: () => Effect.void,
+      }),
+    });
+    yield* runSpeechSocket(
+      socket,
+      { startStream: () => Effect.die("unused") },
+      hex,
+      undefined,
+      undefined,
+      service,
+    ).pipe(Effect.raceFirst(Deferred.await(finished)));
+
+    expect(events.map(({ type }) => type)).toEqual([
+      "ready",
+      ...frames.map(() => "hex-update"),
+      "finished",
+    ]);
+    expect(events.at(-1)).toMatchObject({ text: "שלום עולם" });
+    expect(perFrame[0]).toBe(0);
+    // Pitch by zero semitones is the same sound one sample later.
+    expect(heard).toEqual([0, ...spoken.subarray(0, -1)]);
+    expect((yield* service.status).stepFailures).toEqual([
+      { id: "clean", type: "gtcrn", message: "gtcrn is downloading", downloading: true },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerSteps));
+});

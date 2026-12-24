@@ -116,6 +116,8 @@ interface NativeT3PlusAndroidControl {
   openStagedUpdateInstaller?(target: "plus" | "lite"): Promise<boolean>;
   requestRole(role: string): Promise<{ role: string; held: boolean }>;
   openNativeScreen(screen: AndroidControlScreen): void;
+  attachStudioPage?(viewTag: number): Promise<string | null>;
+  releaseStudioPage?(): void;
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
   setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
@@ -316,6 +318,24 @@ export async function requestAndroidRole(
 
 export function openAndroidControlScreen(screen: AndroidControlScreen): void {
   getNativeModule()?.openNativeScreen(screen);
+}
+
+/** False in an older T3Code+, which gives the phone's sound only to a window of its own. */
+export function canAttachStudioPage(): boolean {
+  return typeof getNativeModule()?.attachStudioPage === "function";
+}
+
+/**
+ * Gives the next page in this WebView the phone's sound and files. Resolves with the studio page
+ * that was pushed to the phone to be tried, if there is one.
+ */
+export async function attachStudioPage(viewTag: number): Promise<string | null> {
+  return (await getNativeModule()?.attachStudioPage?.(viewTag)) ?? null;
+}
+
+/** Ends that once the WebView is gone. A WebView that is only hidden keeps it. */
+export function releaseStudioPage(): void {
+  getNativeModule()?.releaseStudioPage?.();
 }
 
 export function isAndroidUpdateMailboxAvailable(): boolean {

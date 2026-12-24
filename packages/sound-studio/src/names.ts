@@ -68,3 +68,21 @@ export const SOUND_NAMES: readonly (readonly [name: string, classes: readonly nu
   ["רעש", [513, 514, 515, 516, 520, 521]],
   ["טלוויזיה או רדיו", [524, 525]],
 ];
+/** The voices that read text aloud, by the name of their file. */
+export const READERS: readonly (readonly [file: string, name: string, woman: boolean])[] = [
+  ["noa", "נועה", true],
+  ["maya", "מאיה", true],
+  ["lily", "לילי", true],
+  ["tamar", "תמר", true],
+  ["shira", "שירה", true],
+  ["yael", "יעל", true],
+  ["emma", "אמה", true],
+  ["sara", "שרה", true],
+  ["adam", "אדם", false],
+  ["daniel", "דניאל", false],
+  ["david", "דוד", false],
+  ["jonathan", "יונתן", false],
+  ["ethan", "איתן", false],
+  ["michael", "מיכאל", false],
+  ["ariel", "אריאל", false],
+];

@@ -15,6 +15,7 @@ import { audio, AudioOut, BLOCK, embedding, Held, num, Speech, str, voiceVector 
 import { dpdfnet, noise, pitch, zipenhancer } from "./sound.ts";
 import { clear, uhm, who } from "./ant.ts";
 import { ear, keyword, language, sounds, turn } from "./hear.ts";
+import { speak } from "./speak.ts";
 import { translate, whisper } from "./words.ts";
 
 const gtcrn: CreateProcessor = (c) => {
@@ -572,7 +573,8 @@ const zipformer: CreateProcessor = async (c) => {
   const T = 141,
     SHIFT = 128,
     tokens = parseTokens(await c.text("asr-tokens")),
-    bank = new Fbank(80);
+    bank = new Fbank(80),
+    pause = num(c, "pause", 1);
   const states: Record<string, string> = {};
   let rows: Float32Array = new Float32Array(0),
     chunk = 0,
@@ -629,7 +631,7 @@ const zipformer: CreateProcessor = async (c) => {
         const last = words.at(-1);
         if (
           last &&
-          (at - last.t1 > 1 ||
+          (at - last.t1 > pause ||
             (words.length >= 12 && /[.?!]$/.test(last.text)) ||
             words.length >= 40)
         )
@@ -642,7 +644,8 @@ const zipformer: CreateProcessor = async (c) => {
     }
     chunk++;
     const now = zero + (chunk * SHIFT) / 100;
-    if (words.length && now - words.at(-1)!.t1 > 2) say(true);
+    // The words of a chunk come about a second after they were said.
+    if (words.length && now - words.at(-1)!.t1 > pause + 1) say(true);
     else if (fresh) say(false);
   };
   const feed = async (more: Float32Array) => {
@@ -728,35 +731,53 @@ const phrase: CreateProcessor = (c) => {
 
 /** Words that fall where the gate was open; everything else is dropped. */
 const gateText: CreateProcessor = (c) => {
-  const spans: GateItem[] = [];
-  const waiting = new Map<string, TextItem>();
+  const spans: GateItem[] = [],
+    invert = c.params.invert === true,
+    before = num(c, "before", 0) * SR;
+  const waiting = new Map<string, TextItem>(),
+    open = new Set<string>();
   let until = -1;
   const move = (last: boolean) => {
     for (const [id, item] of waiting) {
-      const ready = last || item.t1 * SR <= until;
+      const ready = last || item.t1 * SR + before <= until;
       const words = wordsOf(item).filter((w) => {
-        const mid = ((w.t0 + w.t1) / 2) * SR;
-        return spans.some((s) => s.on && s.t <= mid && mid < s.t + s.n);
+        const mid = ((w.t0 + w.t1) / 2) * SR,
+          on = spans.some((s) => s.on && s.t - before <= mid && mid < s.t + s.n + before);
+        // Nobody can say yet that a condition will not be met.
+        return invert ? !on && (last || mid + before < until) : on;
       });
+      const final = item.final && ready;
       if (words.length)
         c.emit("out", "text", {
-          id,
+          ...item,
           t0: words[0]!.t0,
           t1: words.at(-1)!.t1,
           text: words.map((w) => w.text).join(" "),
-          final: item.final && ready,
+          final,
           words,
         });
-      if (ready && item.final) waiting.delete(id);
+      else if (final && open.has(id))
+        c.emit("out", "text", { id, t0: item.t0, t1: item.t0, text: "", final });
+      if (final) {
+        waiting.delete(id);
+        open.delete(id);
+      } else if (words.length) open.add(id);
     }
-    const keep = Math.min(until - 120 * SR, ...[...waiting.values()].map((w) => w.t0 * SR));
+    const keep = Math.min(
+      until - 4 * 3600 * SR,
+      ...[...waiting.values()].map((w) => w.t0 * SR - before),
+    );
     while (spans.length && spans[0]!.t + spans[0]!.n < keep) spans.shift();
   };
   return {
     push(port, item) {
       if (port === "gate") {
-        const g = item as GateItem;
-        spans.push(g);
+        const g = item as GateItem,
+          last = spans.at(-1);
+        // Joined, because the text of a whole recording can come hours after its first gate.
+        if (last && last.on === g.on && last.t + last.n === g.t)
+          spans[spans.length - 1] = { ...last, n: last.n + g.n };
+        else spans.push(g);
         until = Math.max(until, g.t + g.n);
         if (waiting.size && g.t % (SR / 2) < g.n) move(false);
       } else {
@@ -956,6 +977,7 @@ export const PROCESSORS: Record<string, CreateProcessor> = {
   "pick-speaker": pickSpeaker,
   whisper,
   translate,
+  speak,
   clear,
   uhm,
   who,

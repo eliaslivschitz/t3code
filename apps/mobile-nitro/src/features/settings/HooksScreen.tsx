@@ -43,6 +43,7 @@ import {
   replaceHookRule,
   setHookReviewer,
   toggleHookOutcome,
+  hookRuleProject,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -81,7 +82,14 @@ import { HookThreadLink } from "../hooks/HookThreadLink.tsx";
 import { useCancelHookRun } from "../hooks/useCancelHookRun.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ConfirmRow, Note, SettingsPage, Switch, ToggleRow } from "./controls.tsx";
+import {
+  ConfirmRow,
+  Note,
+  SettingsPage,
+  SharedSettingsNote,
+  Switch,
+  ToggleRow,
+} from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { FormField, ValueRow } from "./ScheduledTasksScreen.tsx";
@@ -175,6 +183,7 @@ export function HooksScreen() {
       {targets.length === 0 ? (
         <Note>{m(msg("Connect an environment to manage hooks."))}</Note>
       ) : null}
+      <SharedSettingsNote />
       {targets.map((target) => (
         <EnvironmentHooks key={target.environmentId} target={target} showLabel={targets.length > 1} />
       ))}
@@ -247,6 +256,13 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
           label={m(msg("Hooks on"))}
           value={m(msg`${{ enabled: enabledCount }} of ${{ total: server.rules.length }}`)}
         />
+        {server.flows.length > 0 ? (
+          <StatusRow
+            key="flows"
+            label={m(msg("More rules, only in the Studio"))}
+            value={String(server.flows.length)}
+          />
+        ) : null}
         <StatusRow key="active" label={m(msg("Active runs"))} value={String(activeRuns)} />
         <View
           key="max"
@@ -454,18 +470,14 @@ const timeoutSeconds = (trimmed: string) =>
 
 function scopeLabel(
   rule: LifecycleHookRule,
-  projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
+  project: { readonly title: string } | null,
   m: ReturnType<typeof useMessages>,
 ): string {
   switch (rule.scope.type) {
     case "global":
       return m(msg("All projects"));
-    case "project": {
-      const projectId = rule.scope.projectId;
-      return (
-        projects.find((project) => project.id === projectId)?.title ?? m(msg("Unknown project"))
-      );
-    }
+    case "project":
+      return project?.title ?? m(msg("Unknown project"));
     case "thread":
       return m(msg("One thread"));
   }
@@ -485,24 +497,21 @@ function RuleCard(props: {
   const theme = useTheme();
   const { rule, editable } = props;
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
-  const projects = allProjects
-    .filter(
-      (project) =>
-        project.environmentId === props.environmentId &&
-        (project.archivedAt == null ||
-          (rule.scope.type === "project" && rule.scope.projectId === project.id)),
-    )
+  const environmentRows = allProjects.filter(
+    (project) => project.environmentId === props.environmentId,
+  );
+  const scopeProject = hookRuleProject(rule, environmentRows) ?? null;
+  const projects = environmentRows
+    .filter((project) => project.archivedAt == null || project === scopeProject)
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const edit = (change: (rule: LifecycleHookRule) => LifecycleHookRule) =>
     props.updateRule(rule.id, change);
   const [threadDraft, setThreadDraft] = useState(false);
-  const scopedProjectId = rule.scope.type === "project" ? rule.scope.projectId : null;
-  const scopeProject = projects.find((project) => project.id === scopedProjectId) ?? null;
   const problem = rule.enabled ? hookRuleProblem(rule) : null;
   const blockEditable = editable && props.canOperate;
   const summary =
     problem === null
-      ? `${m(HOOK_ACTION_LABELS[rule.action])} · ${scopeLabel(rule, projects, m)}`
+      ? `${m(HOOK_ACTION_LABELS[rule.action])} · ${scopeLabel(rule, scopeProject, m)}`
       : m(HOOK_PROBLEM_LABELS[problem]);
 
   return (
@@ -562,7 +571,7 @@ function RuleCard(props: {
         <ValueRow
           key="scope"
           label={m(msg("Scope"))}
-          value={scopeLabel(rule, projects, m)}
+          value={scopeLabel(rule, scopeProject, m)}
           chevron="down"
           disabled={!editable}
           menu={
@@ -579,9 +588,7 @@ function RuleCard(props: {
                   title: project.title,
                   group: "project",
                   on:
-                    rule.scope.type === "project" &&
-                    rule.scope.projectId === project.id &&
-                    !threadDraft,
+project === scopeProject && !threadDraft,
                 })),
                 {
                   id: "thread",

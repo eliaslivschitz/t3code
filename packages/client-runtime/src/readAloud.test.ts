@@ -3,6 +3,7 @@ import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   appleSystemSpeechRate,
+  createFinishedReplies,
   createReadAloudController,
   createReadAloudWarmup,
   createTimedWords,
@@ -738,4 +739,22 @@ it("scales Apple system speech rates above 1x and detects Apple WebKit user agen
   ]) {
     expect(isAppleWebKit(ua)).toBe(false);
   }
+});
+
+it("picks a reply to read by itself once, and only when its run was seen working", () => {
+  const reply = (runId: string, streaming = false) => [
+    { role: "user", runId, streaming: false, text: "Do it" },
+    { role: "assistant", runId, streaming, text: `Done ${runId}` },
+  ];
+  const finished = createFinishedReplies();
+  // A thread that was opened after its answer arrived stays quiet.
+  expect(finished({ runId: "a", status: "completed" }, () => reply("a"))).toBeUndefined();
+
+  expect(finished({ runId: "b", status: "running" }, () => reply("b"))).toBeUndefined();
+  expect(finished({ runId: "b", status: "completed" }, () => reply("b", true))).toBeUndefined();
+  expect(finished({ runId: "b", status: "completed" }, () => reply("b"))?.text).toBe("Done b");
+  expect(finished({ runId: "b", status: "completed" }, () => reply("b"))).toBeUndefined();
+
+  finished({ runId: "c", status: "running" }, () => reply("c"));
+  expect(finished({ runId: "c", status: "interrupted" }, () => reply("c"))).toBeUndefined();
 });

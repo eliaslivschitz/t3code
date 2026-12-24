@@ -64,6 +64,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GeminiKey from "./GeminiKey.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
+import * as SpeechSteps from "./steps/SpeechSteps.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
@@ -653,6 +654,67 @@ effectIt.effect.each([
       code: "invalid_request",
       reason,
     });
+  }),
+);
+
+effectIt.effect("tries steps on a recording and tells what each one did", () =>
+  Effect.gen(function* () {
+    const transcribe = vi.fn(() => Effect.succeed("שלום עולם"));
+    const layerSteps = SpeechSteps.layer.pipe(
+      Layer.provide(Layer.mock(SpeechModelStore.SpeechModelStore)({})),
+      Layer.provide(serverSettingsLayer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      makeVoiceRoutes({
+        auth: principal(AuthOrchestrationOperateScope),
+        speech: { transcribe },
+      }).pipe(
+        Layer.provide(layerSteps),
+        Layer.provide(HttpServer.layerServices),
+        Layer.provide(NodeServices.layer),
+      ),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const context = yield* Layer.build(NodeServices.layer);
+    const tryOn = (seconds: number, steps: unknown) =>
+      Effect.promise(async () => {
+        const sound = Buffer.alloc(seconds * 32_000, 1).toString("base64");
+        const request = new Request("http://localhost/api/voice/try-steps", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sound, steps }),
+        });
+        const response = await handler(request, context);
+        return { status: response.status, body: response.ok && (await response.json()) };
+      });
+    const wire = (from: string, to: string) => ({ from, out: "out", to, in: "in" });
+    const steps = {
+      nodes: [
+        { id: "low", type: "highpass", params: {} },
+        { id: "new", type: "of a newer app", params: { any: [1, null] } },
+      ],
+      wires: [
+        wire("mic", "low"),
+        wire("low", "engine"),
+        wire("engine", "new"),
+        wire("new", "draft"),
+      ],
+    };
+    const text = "שלום עולם";
+    expect(yield* tryOn(1, steps)).toEqual({
+      status: 200,
+      body: {
+        text,
+        ms: expect.any(Number),
+        cards: [{ id: "engine", text }, { id: "low" }, { id: "new", failed: "unknown node type" }],
+      },
+    });
+    expect(yield* tryOn(1, null)).toMatchObject({
+      body: { text, cards: [{ id: "engine", text }] },
+    });
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect((yield* tryOn(61, null)).status).toBe(400);
   }),
 );
 

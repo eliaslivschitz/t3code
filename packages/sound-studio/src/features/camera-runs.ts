@@ -3,10 +3,10 @@ import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
 import { button, clock, complain, count, fill, h, iconButton, megabytes } from "../dom.ts";
 import type { Tab } from "../pipe-panel.ts";
 import type { PipeDesk, Run, Values } from "../pipe.ts";
-import type { Refusal } from "../server.ts";
 import { at, CONTENT, STEPS, type Step } from "./camera-steps.ts";
 
-type Take = StudioTopics["camera.takes"]["data"][number];
+/** A video, and the computer that has it. */
+type Take = StudioTopics["camera.takes"]["data"][number] & { readonly env: string };
 type Say = Run["says"] extends ReadonlyMap<string, infer S> ? S : never;
 
 const LIMIT = 30,
@@ -27,7 +27,7 @@ const LIMIT = 30,
   };
 /** The server writes its reasons in English. */
 const REASONS: readonly (readonly [RegExp, string])[] = [
-  [/does not transcribe/, "המחשב הזה לא מתמלל"],
+  [/does not transcribe/, "המחשב שקיבל אותו לא מתמלל"],
   [/No speech/, "לא נשמע דיבור"],
   [/has no sound/, "אין קול בסרטון, אז הוא לא נערך"],
   [/no audio/, "אין קול בסרטון"],
@@ -149,7 +149,9 @@ export const openCamera = (desk: PipeDesk) =>
     ),
   );
 const openChat = (desk: PipeDesk, take: Take) =>
-  void desk.server.ask("app.open", { to: "thread", id: take.threadId }).catch(complain);
+  void desk.server
+    .ask("app.open", { to: "thread", id: take.threadId }, { env: take.env })
+    .catch(complain);
 
 export const TAKES: Tab = {
   id: "takes",
@@ -166,9 +168,10 @@ export const TAKES: Tab = {
           take.timeline.some((t) => t.step === "transcribe" && t.error === undefined)
             ? "תומלל"
             : STATUS[take.status],
-        ].join(" · "),
-      watch = (on: (takes: readonly Take[]) => void, lost: (no: Refusal) => void = complain) =>
-        server.watch("camera.takes", { limit: LIMIT }, on, lost),
+          see.nameOf(take.env),
+        ]
+          .filter(Boolean)
+          .join(" · "),
       /** Keeps showing a video until the computer is done with it. */
       show = (take: Take) => {
         let stop: (() => void) | undefined;
@@ -181,10 +184,16 @@ export const TAKES: Tab = {
           desk.look(moves(now) && stop ? { ...run, stop } : run);
         };
         if (moves(take))
-          stop = watch((takes) => {
-            const now = takes.find((t) => t.takeId === take.takeId);
-            if (now) look(now);
-          });
+          stop = server.watch(
+            "camera.takes",
+            { limit: LIMIT },
+            (takes) => {
+              const now = takes.find((t) => t.takeId === take.takeId);
+              if (now) look({ ...now, env: take.env });
+            },
+            complain,
+            take.env,
+          );
         look(take);
         void desk.shell.close();
         for (const id of ["chat", "agent", "upload"]) desk.shell.canvas.reveal(id);
@@ -230,18 +239,20 @@ export const TAKES: Tab = {
       follow: () => {
         let last: readonly Take[] | undefined;
         if (!list.childElementCount) fill(list, h("p", { class: "empty" }, "טוען"));
-        return watch(
-          (takes) => {
+        // The videos of every computer, newest first.
+        return server.watchEach(
+          "camera.takes",
+          { limit: LIMIT },
+          (all) => {
+            const takes = all
+              .flatMap(({ env, data }) => data.map((take) => ({ ...take, env })))
+              .toSorted((a, b) => b.receivedAt - a.receivedAt)
+              .slice(0, LIMIT);
             last = takes;
             draw(takes);
-            void server.ask("threads.find", { ids: takes.map((t) => t.threadId) }).then(
-              (threads) => {
-                for (const t of takes) see.threads.set(t.threadId, null);
-                for (const t of threads) see.threads.set(t.id, t);
-                if (last === takes) draw(takes);
-              },
-              () => undefined,
-            );
+            void see
+              .findThreads(takes.map((t) => ({ env: t.env, id: t.threadId })))
+              .then(() => last === takes && draw(takes));
           },
           (no) => fill(list, h("p", { class: "empty" }, no.message)),
         );

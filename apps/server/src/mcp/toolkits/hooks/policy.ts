@@ -1,4 +1,4 @@
-import { canonicalJsonDigest, type LifecycleHookRule, type ThreadId } from "@t3tools/contracts";
+import { canonicalJsonDigest, type LifecycleHookFlow, type ThreadId } from "@t3tools/contracts";
 import * as Struct from "effect/Struct";
 
 const SETTINGS = "Ask the owner to change it in Settings → Hooks.";
@@ -18,27 +18,27 @@ export type HookRequest =
   | { readonly kind: "read" }
   | {
       readonly kind: "upsert";
-      readonly rule: LifecycleHookRule;
-      readonly existing: LifecycleHookRule | undefined;
+      readonly rule: LifecycleHookFlow;
+      readonly existing: LifecycleHookFlow | undefined;
     }
-  | { readonly kind: "toggle"; readonly existing: LifecycleHookRule; readonly enabled: boolean }
-  | { readonly kind: "delete"; readonly existing: LifecycleHookRule }
+  | { readonly kind: "toggle"; readonly existing: LifecycleHookFlow; readonly enabled: boolean }
+  | { readonly kind: "delete"; readonly existing: LifecycleHookFlow }
   | { readonly kind: "cancel"; readonly runThreadId: ThreadId };
 
 // A thread the caller came from counts as its own, so it cannot hand a rule's change to another
 // thread it started.
-const governs = (caller: HookCaller, rule: LifecycleHookRule) =>
+const governs = (caller: HookCaller, rule: LifecycleHookFlow) =>
   rule.scope.type === "thread" && caller.originThreadIds.has(rule.scope.threadId);
 
-const unchangedParts = (rule: LifecycleHookRule) => Struct.omit(rule, ["enabled", "outcomes"]);
+const unchangedParts = (rule: LifecycleHookFlow) => Struct.omit(rule, ["enabled", "outcomes"]);
 
 /** A rule on the caller's own thread may only start doing more: on, or on for more outcomes. */
-const tightens = (existing: LifecycleHookRule, next: LifecycleHookRule) =>
+const tightens = (existing: LifecycleHookFlow, next: LifecycleHookFlow) =>
   (next.enabled || !existing.enabled) &&
   existing.outcomes.every((outcome) => next.outcomes.includes(outcome)) &&
   canonicalJsonDigest(unchangedParts(existing)) === canonicalJsonDigest(unchangedParts(next));
 
-const notThreadScope = (rule: LifecycleHookRule) =>
+const notThreadScope = (rule: LifecycleHookFlow) =>
   `Rule "${rule.id}" has ${rule.scope.type} scope, and MCP edits only thread-scope rules. ${SETTINGS}`;
 
 const ownThread = (change: string) =>

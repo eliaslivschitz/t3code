@@ -1,5 +1,4 @@
-import { chainOf } from "../bind.ts";
-import type { BoardNode, Graph } from "../board.ts";
+import type { MagicComposerFlow } from "@t3tools/contracts";
 
 export const PREFIX = "magicComposer.";
 export type Stage = "engine" | "agent";
@@ -14,7 +13,21 @@ export const DESTINATIONS = [
 ] as const;
 export type Destination = (typeof DESTINATIONS)[number][0];
 
-export const isStage = (n: BoardNode) => n.type === "engine" || n.type === "agent";
-/** The deciding stages in the order they run, and what is wrong with the way. */
-export const stagesOf = (graph: Graph) =>
-  chainOf(graph, { from: "context", to: "stuck", port: "plan" }, isStage);
+/** Where the way of a message begins and ends. These cards always stand on the canvas. */
+export const STARTS = ["from-thread", "from-draft"] as const,
+  ENDS = ["send", "straight", "stay"] as const;
+/** The cards after the end of the way. They show what is set for every message. */
+export const TAIL: ReadonlySet<string> = new Set([
+  ...DESTINATIONS.map(([, type]) => type),
+  "record",
+  "open",
+]);
+export const isStage = ({ type }: { readonly type: string }): boolean =>
+  type === "engine" || type === "agent";
+
+/** Every card that one of these leads to, with themselves, following the way of a message. */
+export function reached({ wires }: Pick<MagicComposerFlow, "wires">, from: readonly string[]) {
+  const seen = new Set(from);
+  for (const id of seen) for (const w of wires) if (w.from === id && w.in === "in") seen.add(w.to);
+  return seen;
+}

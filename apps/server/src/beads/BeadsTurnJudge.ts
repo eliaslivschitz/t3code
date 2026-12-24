@@ -27,9 +27,6 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BeadsService from "./BeadsService.ts";
 
-/** A bead closes only when the engine is this sure it is done, and this confident in that. */
-const JUDGE_DONE_THRESHOLD = 0.8;
-const JUDGE_CONFIDENCE_THRESHOLD = 0.6;
 const JUDGE_ACTOR = "t3:judge";
 const JUDGE_TIMEOUT = Duration.seconds(30);
 const OPEN_BEADS_LIMIT = 20;
@@ -149,7 +146,7 @@ const make = Effect.gen(function* () {
     return DateTime.isGreaterThanOrEqualTo(run.completedAt, since) ? run : null;
   };
 
-  const openBeadsOf = (projectId: ProjectId, threadId: ThreadId) =>
+  const openBeadsOf = (projectId: ProjectId, threadId: ThreadId, ownerLabel: string) =>
     beads
       .request(projectId, {
         method: "GET",
@@ -173,7 +170,7 @@ const make = Effect.gen(function* () {
             }
           }
           // Only the owner closes these, so judging them would cost a call for nothing.
-          return BeadsService.toThreadIssues(items)
+          return BeadsService.toThreadIssues(items, ownerLabel)
             .filter((issue) => !issue.ownerCloses)
             .map((issue): OpenBead => ({
               id: issue.id,
@@ -275,8 +272,9 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run,
   ) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-    if (settings === null || !settings.beads.enabled || !hasDecisionKey(settings.decisionEngine))
-      return;
+    if (settings === null || !hasDecisionKey(settings.decisionEngine)) return;
+    const { enabled, judgeEnabled, judgeDoneThreshold, judgeConfidence } = settings.beads;
+    if (!enabled || !judgeEnabled) return;
 
     const shell = yield* projections.getThreadShell(threadId);
     if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
@@ -293,7 +291,7 @@ const make = Effect.gen(function* () {
     });
     if (!work.turnItems.some(isWorkItem)) return;
 
-    const open = yield* openBeadsOf(shell.projectId, threadId);
+    const open = yield* openBeadsOf(shell.projectId, threadId, settings.beads.ownerLabel);
     if (open.length === 0) return;
 
     const input: DecisionEngineDecideInput = {
@@ -316,8 +314,8 @@ const make = Effect.gen(function* () {
         const answer = result.answers[bead.id];
         if (
           answer?.type !== "noul" ||
-          answer.noul < JUDGE_DONE_THRESHOLD ||
-          answer.confidence < JUDGE_CONFIDENCE_THRESHOLD
+          answer.noul < judgeDoneThreshold ||
+          answer.confidence < judgeConfidence
         ) {
           return Effect.void;
         }

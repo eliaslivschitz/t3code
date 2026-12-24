@@ -79,6 +79,10 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** What the owner's settings change in the text every agent gets. Absent while they change none. */
+  ownerInstructions: Schema.optional(
+    Schema.Struct({ text: Schema.String, linkPullRequests: Schema.Boolean }),
+  ),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

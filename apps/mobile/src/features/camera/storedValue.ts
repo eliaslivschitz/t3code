@@ -13,7 +13,7 @@ export function storedValue<T>(options: {
   /** What the phone surely holds, once it was read. */
   let stored: { readonly value: T } | undefined;
   let loading: Promise<void> | undefined;
-  let writing: Promise<unknown> = Promise.resolve();
+  let writing = Promise.resolve(true);
   let edits = 0;
   const listeners = new Set<() => void>();
   const show = (next: T) => {
@@ -53,6 +53,8 @@ export function storedValue<T>(options: {
         listeners.delete(listener);
       };
     },
+    /** How the last edit ended, once it did. */
+    settled: () => writing,
     /** Everyone sees the edit at once, and loses it again when the phone could not store it. */
     update: async (edit: (current: T) => T): Promise<boolean> => {
       // An edit of something unknown would replace what is saved.

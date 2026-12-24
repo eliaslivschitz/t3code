@@ -46,22 +46,10 @@ class WebAppActivity : FragmentActivity() {
     private var keepAwake = false
     private var previewMode = false
     private var fullScreenMode = false
+    private var pageColor = Color.parseColor(LocalPages.DEFAULT_THEME_COLOR)
     private val fileChooser = WebFileChooser(this)
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-            if (currentApp?.id != EntryPages.SOUND_STUDIO || previewGone) return goBack()
-            var answered = false
-            fun answer(closedSomething: Boolean) {
-                if (answered || isDestroyed) return
-                answered = true
-                if (!closedSomething) goBack()
-            }
-            // A page that hangs must not hold the person in this window.
-            rootLayout.postDelayed({ answer(false) }, STUDIO_BACK_WAIT_MS)
-            previewWeb.evaluateJavascript("globalThis.studioBack?.() === true") { answer(it == "true") }
-        }
-
-        private fun goBack() {
             if (previewWeb.canGoBack()) {
                 previewWeb.goBack()
             } else {
@@ -168,6 +156,12 @@ class WebAppActivity : FragmentActivity() {
         }
         val app = resolved.app
         val url = resolved.url
+        // Icons and links from before the studio moved into the app still lead here.
+        if (url.startsWith("${EntryPages.ORIGIN}/${EntryPages.SOUND_STUDIO}/")) {
+            startActivity(StudioPage.soundIntent(this))
+            finishAndRemoveTask()
+            return
+        }
         val previousId = currentApp?.id
         // Coming back to a page that is recording must not reload it.
         if (previousId == app.id && currentUrl == url && SoundDoor.isRecording(previewWeb)) return
@@ -182,6 +176,7 @@ class WebAppActivity : FragmentActivity() {
 
         val bgColor = runCatching { Color.parseColor(app.themeColor) }.getOrDefault(Color.parseColor(LocalPages.DEFAULT_THEME_COLOR))
         previewWeb.setBackgroundColor(bgColor)
+        pageColor = bgColor
         applyTaskDescription(app, bgColor)
 
         applyKeepAwakeFlag()
@@ -242,17 +237,26 @@ class WebAppActivity : FragmentActivity() {
 
     private fun applySystemBars() {
         val controller = WindowInsetsControllerCompat(window, rootLayout)
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, null)
+        rootLayout.setPadding(0, 0, 0, 0)
+        WindowCompat.setDecorFitsSystemWindows(window, !fullScreenMode)
         if (fullScreenMode) {
-            ViewCompat.setOnApplyWindowInsetsListener(previewWeb, null)
-            previewWeb.setPadding(0, 0, 0, 0)
-            WindowCompat.setDecorFitsSystemWindows(window, false)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            WindowCompat.setDecorFitsSystemWindows(window, true)
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            previewWeb.padForSystemBars()
+            return
         }
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        // A WebView draws its page over its own padding, so the room for the bars has to be around it.
+        rootLayout.padForSystemBars()
+        rootLayout.setBackgroundColor(pageColor)
+        // Android 15 and later show what is behind the bars and take no colour of their own.
+        @Suppress("DEPRECATION")
+        window.statusBarColor = pageColor
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = pageColor
+        val light = Color.luminance(pageColor) > 0.5f
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
     }
 
     fun reloadPreview(hard: Boolean = true) {
@@ -369,7 +373,6 @@ class WebAppActivity : FragmentActivity() {
         const val LIVE_PREVIEW_ID = "live-preview"
         private const val EXTRA_LAUNCH = "com.t3tools.t3code.plus.control.WEBAPP_LAUNCH"
         private const val CRASH_LOOP_MS = 3000L
-        private const val STUDIO_BACK_WAIT_MS = 300L
 
         fun appIntent(context: Context, appId: String): Intent = Intent(ACTION_OPEN_WEBAPP, Uri.parse("$SCHEME_APP://$appId"))
             .setClass(context, WebAppActivity::class.java)

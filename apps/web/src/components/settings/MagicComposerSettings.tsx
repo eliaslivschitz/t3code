@@ -11,6 +11,7 @@ import {
   type MagicComposerSettingsPatch,
   type ThreadId,
 } from "@t3tools/contracts";
+import { magicComposerReason } from "@t3tools/client-runtime/state/magic-composer";
 import {
   hasDecisionEngineKey,
   loadMagicComposerHistory,
@@ -19,7 +20,7 @@ import {
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { SplitIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -154,8 +155,8 @@ function GuidanceSection({
       tabLabel: gt`General`,
       search: "magic-composer-instructions",
       label: gt`Routing instructions`,
-      description: gt`Custom guidance passed to the Decision Engine for both split checks and draft fill.`,
-      placeholder: gt`Optional guidance for the Decision Engine, e.g. "Keep quick questions in the same thread. Split independent features or bug fixes into separate threads."`,
+      description: gt`Where a message should go. The Decision Engine and the agent both read this.`,
+      placeholder: gt`e.g. "Keep quick questions in the same thread."`,
       saved: mc.instructions,
       patch: (next: string) => ({ instructions: next }),
     },
@@ -262,8 +263,9 @@ function ReadinessStrip({
       machineIds.includes(environmentId) &&
       !hasDecisionEngineKey(serverConfig.settings.decisionEngine),
   );
+  const isDrawn = mc.flow !== undefined;
   const agentModelMissing =
-    (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
+    !isDrawn && (mc.pipeline?.includes("agent") ?? false) && mc.agentModelSelection == null;
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border bg-muted/30 px-4 py-2.5 text-xs">
@@ -284,9 +286,11 @@ function ReadinessStrip({
           </Button>
         </span>
       ))}
-      <span className="text-muted-foreground tabular-nums">
-        {gt`${{ count: mc.modelRotation.length }} models`}
-      </span>
+      {isDrawn ? null : (
+        <span className="text-muted-foreground tabular-nums">
+          {gt`${{ count: mc.modelRotation.length }} models`}
+        </span>
+      )}
       {agentModelMissing ? (
         <span className="text-warning">{gt`Choose a fast agent model for Agent stages to run`}</span>
       ) : null}
@@ -302,6 +306,7 @@ function TryItSection({
   readonly systemProjectIds: ReadonlyArray<string>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const machineLabel = useMachineLabel();
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [pickedThreadId, setPickedThreadId] = useState<ThreadId | null>(null);
@@ -352,6 +357,7 @@ function TryItSection({
             ? { kind: "existing", threadId: thread.id }
             : { kind: "new", ...(projectId !== undefined ? { projectId } : {}) },
         dryRun: true,
+        rewrites: true,
       },
     })
       .then((outcome) => {
@@ -485,7 +491,7 @@ function TryItSection({
                   ? `${Math.round(result.confidence * 100)}%`
                   : result.reason === "not_configured"
                     ? gt`Set a Decision Engine key in Settings → Decision Engine.`
-                    : (result.reason ?? "")}
+                    : ""}
                 {formatLatencyMs(result.latencyMs)}
                 {result.engine ? ` · ${result.engine}` : ""}
                 {shortRevision(result.rulesRevision)
@@ -494,9 +500,17 @@ function TryItSection({
               </span>
             </div>
             {result.reason && result.reason !== "not_configured" ? (
-              <p className="text-muted-foreground">{result.reason}</p>
+              <p className="text-muted-foreground">{magicComposerReason(result.reason, m)}</p>
             ) : null}
             <DecisionTraceList decisions={result.decisions} />
+            {result.text !== undefined ? (
+              <p
+                dir="auto"
+                className="max-h-32 overflow-y-auto break-words whitespace-pre-wrap text-foreground"
+              >
+                {result.text}
+              </p>
+            ) : null}
             {result.tasks !== undefined && result.tasks.length > 0 ? (
               <RouteTaskList tasks={result.tasks} />
             ) : null}
@@ -567,6 +581,7 @@ function HistoryTaskLine({ task }: { readonly task: MagicComposerHistoryEntry["t
 
 function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<EnvironmentId> }) {
   const gt = useGT();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const machineLabel = useMachineLabel();
   const runHistory = useAtomCommand(magicComposerEnvironment.history, { reportFailure: false });
@@ -619,7 +634,7 @@ function HistorySection({ machineIds }: { readonly machineIds: ReadonlyArray<Env
                     {machineIds.length > 1 ? ` · ${machineLabel(environmentId)}` : ""}
                   </p>
                   <p className="text-muted-foreground tabular-nums">
-                    {entry.reason ?? ""}
+                    {entry.reason === undefined ? "" : magicComposerReason(entry.reason, m)}
                     {formatLatencyMs(entry.latencyMs)}
                     {shortRevision(entry.rulesRevision)
                       ? ` · ${shortRevision(entry.rulesRevision)}`
@@ -667,6 +682,9 @@ export function MagicComposerSettings() {
         ? []
         : [environmentId];
   const mc: MagicComposerSettingsData = settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
+
+  // What a drawn way says itself has no other place where it could be changed.
+  const isDrawn = mc.flow !== undefined;
 
   const updateMc = (patch: MagicComposerSettingsPatch) => {
     updateSettings({ magicComposer: patch });
@@ -728,16 +746,16 @@ export function MagicComposerSettings() {
             mc={mc}
             updateMc={updateMc}
           />
-          <MagicComposerModelsSection mc={mc} updateMc={updateMc} />
+          {isDrawn ? null : <MagicComposerModelsSection mc={mc} updateMc={updateMc} />}
         </>
       ) : null}
 
-      <GuidanceSection mc={mc} updateMc={updateMc} />
+      {isDrawn ? null : <GuidanceSection mc={mc} updateMc={updateMc} />}
       <MagicComposerAfterSendingSection mc={mc} updateMc={updateMc} />
 
       {environmentId !== null ? (
         <>
-          <MagicComposerSystemProjectsSection mc={mc} updateMc={updateMc} />
+          {isDrawn ? null : <MagicComposerSystemProjectsSection mc={mc} updateMc={updateMc} />}
           <TryItSection machineIds={machineIds} systemProjectIds={mc.systemProjectIds} />
           <HistorySection machineIds={machines.map((machine) => machine.environmentId)} />
         </>

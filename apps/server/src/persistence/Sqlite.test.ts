@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { FORK_MIGRATION_NAMES, FORK_MIGRATION_TABLE } from "./forkMigrationLedger.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -76,6 +77,34 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
         (config) => config.filename === dbPath && config.writerWorker === true && !config.readonly,
       ),
     ).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("runs the fork's newest migration on a database that has every shared one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dbPath = `${yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-fork-" })}/state.sqlite`;
+    const [id, name] = FORK_MIGRATION_NAMES.at(-1)!;
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: id - 1 });
+      const ledger = sql(FORK_MIGRATION_TABLE);
+      // Recorded for a moment, so that only the shared ones run.
+      yield* sql`INSERT INTO ${ledger} (migration_id, name) VALUES (${id}, ${name})`;
+      yield* runMigrations();
+      yield* sql`DELETE FROM ${ledger} WHERE migration_id = ${id}`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    const recorded = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT name FROM ${sql(FORK_MIGRATION_TABLE)} WHERE migration_id = ${id}`;
+    }).pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    );
+    assert.deepStrictEqual(recorded, [{ name }]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

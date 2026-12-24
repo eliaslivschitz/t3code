@@ -202,6 +202,7 @@ it.effect("stamps the creating thread on a new bead, with bd's required fields",
       {
         projectId,
         request: {
+          byAgent: true,
           method: "POST",
           path: "/issues",
           body: {

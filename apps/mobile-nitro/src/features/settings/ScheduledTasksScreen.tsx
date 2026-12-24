@@ -1345,7 +1345,7 @@ function ScheduledTaskEditor(props: {
                 disabled={disabled}
                 onChange={(replayKey) => updateSchedule({ replayKey })}
               />
-              <Caption>{m(msg("Requests with the same key run only once within 7 days."))}</Caption>
+              <Caption>{m(msg("Requests with the same key run only once within 7 days, or within the days chosen in the studio."))}</Caption>
             </View>
             <Hairline key="coalesce-key-separator" />
             <FormField

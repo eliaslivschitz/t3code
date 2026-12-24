@@ -1,7 +1,11 @@
+import {
+  magicComposerReason,
+  magicRewriteNote,
+} from "@t3tools/client-runtime/state/magic-composer";
 import type { MagicComposerRouteTask } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 
 import { Button } from "../../components/ui/Button";
 import { useProjects } from "../../state/entities";
@@ -15,6 +19,7 @@ export function MagicRouteCard(props: {
   readonly needsConfirmation: boolean;
   readonly canRoute: boolean;
   readonly hasRemainder: boolean;
+  readonly rewrite?: ReturnType<typeof magicRewriteNote>;
   readonly onRoute: () => void;
   readonly onIndependent?: (() => void) | undefined;
   readonly reason?: string | undefined;
@@ -29,6 +34,7 @@ export function MagicRouteCard(props: {
   readonly details?: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const projects = useProjects();
   const where = (task: MagicComposerRouteTask) => {
     const destination = task.destination;
@@ -93,11 +99,23 @@ export function MagicRouteCard(props: {
           ) : null}
         </View>
       ))}
+      {props.rewrite ? (
+        <Text className="text-2xs text-foreground-muted">{props.rewrite.label}</Text>
+      ) : null}
+      {props.rewrite?.text ? (
+        <ScrollView className="max-h-32" nestedScrollEnabled>
+          <Text className="text-xs text-foreground">{props.rewrite.text}</Text>
+        </ScrollView>
+      ) : null}
       <Text accessibilityLiveRegion="polite" className="text-2xs text-foreground-muted">
         {props.status}
         {props.hasRemainder ? ` · ${gt`Some text remains in the draft`}` : ""}
       </Text>
-      {props.reason ? <Text className="text-2xs text-foreground-muted">{props.reason}</Text> : null}
+      {props.reason ? (
+        <Text className="text-2xs text-foreground-muted">
+          {magicComposerReason(props.reason, m)}
+        </Text>
+      ) : null}
       {props.details}
       <View className="flex-row flex-wrap items-center gap-1.5">
         {canChoose && props.onIndependent ? (

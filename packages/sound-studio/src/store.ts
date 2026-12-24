@@ -1,4 +1,4 @@
-import { SR } from "./types.ts";
+import { FULL, SR } from "./types.ts";
 
 export interface Gap {
   /** Sample position in the recording. */
@@ -16,13 +16,15 @@ export interface Recording {
   readonly open?: boolean;
   readonly gaps?: readonly Gap[];
 }
-/** Samples per stored block: long enough to be cheap, short enough to lose little in a crash. */
-export const STORED_BLOCK = 5 * SR;
-const BLOCK = STORED_BLOCK;
+/** Seconds per stored block: long enough to be cheap, short enough to lose little in a crash. */
+const STORED_SECONDS = 5;
+export const STORED_BLOCK = STORED_SECONDS * SR;
 
 interface Backend {
   get<T>(store: "recordings" | "blocks" | "kv", key: IDBValidKey): Promise<T | undefined>;
   put(store: "recordings" | "blocks" | "kv", key: IDBValidKey, value: unknown): Promise<void>;
+  /** Reads a small thing and writes it again, with nobody else in between. Answers the new one. */
+  update<T>(key: string, work: (was: T | undefined) => T): Promise<T>;
   drop(store: "recordings" | "kv", key: string): Promise<void>;
   /** Removes the tracks whose names are in [from, to). */
   dropBlocks(from: string, to: string): Promise<void>;
@@ -38,6 +40,11 @@ function memory(): Backend {
     get: async <T>(store: string, key: IDBValidKey) =>
       data.get(store + keyOf(key)) as T | undefined,
     put: async (store, key, value) => void data.set(store + keyOf(key), value),
+    update: async <T>(key: string, work: (was: T | undefined) => T) => {
+      const next = work(data.get("kv" + keyOf(key)) as T | undefined);
+      data.set("kv" + keyOf(key), next);
+      return next;
+    },
     drop: async (store, key) => void data.delete(store + keyOf(key)),
     dropBlocks: async (from, to) => {
       for (const k of data.keys()) {
@@ -73,6 +80,17 @@ function database(db: IDBDatabase): Backend {
   return {
     get: <T>(store: string, key: IDBValidKey) => ask<T | undefined>(from(store).get(key)),
     put: (store, key, value) => change(store, (s) => s.put(value, key)),
+    update: async <T>(key: string, work: (was: T | undefined) => T) => {
+      let next: T;
+      await change("kv", (s) => {
+        const was = s.get(key);
+        was.addEventListener("success", () => {
+          next = work(was.result as T | undefined);
+          s.put(next, key);
+        });
+      });
+      return next!;
+    },
     drop: (store, key) => change(store, (s) => s.delete(key)),
     dropBlocks: (a, b) =>
       change("blocks", (s) => s.delete(IDBKeyRange.bound([a], [b], false, true))),
@@ -107,45 +125,60 @@ const toFloat = (x: Int16Array) => Float32Array.from(x, (v) => v / 32767);
 /** Appends audio of any length and keeps at most one block of it in memory. */
 export class Track {
   readonly id: string;
+  readonly rate: number;
   samples = 0;
+  /** The same sound with more detail, for playing and saving. It always ends at the same moment. */
+  full?: Track;
   private readonly db: Backend;
-  private open = new Int16Array(BLOCK);
+  /** As long in time for every rate, so the blocks of a full track begin where those of its plain one do. */
+  private readonly block: number;
+  private open: Int16Array;
   private saving: Promise<void> = Promise.resolve();
   /** Written by this object, so its last block is newer here than on disk. */
   private mine = false;
   failed = false;
   /** The phone has this sound too, and brings whatever comes after the last block that is here. */
   private readonly backed: boolean;
-  constructor(db: Backend, id: string, samples = 0, backed = false) {
+  constructor(db: Backend, id: string, samples = 0, backed = false, rate = SR) {
     this.db = db;
     this.id = id;
     this.samples = samples;
     this.backed = backed;
+    this.rate = rate;
+    this.block = STORED_SECONDS * rate;
+    this.open = new Int16Array(this.block);
+  }
+  private follow() {
+    this.full?.skipTo(Math.round((this.samples * this.full.rate) / this.rate));
   }
   /** Moves the end forward. The silence in between takes no space and reads back as zeros. */
   skipTo(sample: number) {
     if (sample <= this.samples) return;
     this.mine = true;
-    const used = this.samples % BLOCK,
-      block = Math.floor(this.samples / BLOCK);
-    if (Math.floor(sample / BLOCK) === block) this.open.fill(0, used, sample % BLOCK);
+    const used = this.samples % this.block,
+      index = Math.floor(this.samples / this.block);
+    if (Math.floor(sample / this.block) === index) this.open.fill(0, used, sample % this.block);
     else {
-      if (used) this.write(block, this.open.slice(0, used));
+      if (used) this.write(index, this.open.slice(0, used));
       this.open.fill(0);
     }
     this.samples = sample;
+    this.follow();
   }
-  append(x: Float32Array) {
+  append(x: Float32Array, full?: Float32Array) {
     const data = toInt(x);
     this.mine = true;
     for (let at = 0; at < data.length;) {
-      const used = this.samples % BLOCK,
-        n = Math.min(data.length - at, BLOCK - used);
+      const used = this.samples % this.block,
+        n = Math.min(data.length - at, this.block - used);
       this.open.set(data.subarray(at, at + n), used);
       this.samples += n;
       at += n;
-      if (this.samples % BLOCK === 0) this.write(this.samples / BLOCK - 1, this.open.slice());
+      if (this.samples % this.block === 0)
+        this.write(this.samples / this.block - 1, this.open.slice());
     }
+    if (full) this.full?.append(full);
+    else this.follow();
   }
   private write(index: number, block: Int16Array) {
     this.saving = this.saving
@@ -159,26 +192,29 @@ export class Track {
   }
   /** Puts everything up to now on disk. The last block is written again when more comes. */
   async flush() {
-    const used = this.samples % BLOCK;
-    if (used && this.mine) this.write(Math.floor(this.samples / BLOCK), this.open.slice(0, used));
+    const used = this.samples % this.block;
+    if (used && this.mine)
+      this.write(Math.floor(this.samples / this.block), this.open.slice(0, used));
     await this.saving;
+    await this.full?.flush();
   }
   async read(from: number, to: number) {
-    const a = Math.max(0, from),
+    const { block: size } = this,
+      a = Math.max(0, from),
       b = Math.min(this.samples, to),
       out = new Float32Array(Math.max(0, b - a)),
-      last = Math.floor(this.samples / BLOCK),
+      last = Math.floor(this.samples / size),
       // Taken now: while the disk answers, this block may fill up and make room for the next.
-      tail = this.mine && b > last * BLOCK ? this.open.slice(0, this.samples % BLOCK) : undefined;
+      tail = this.mine && b > last * size ? this.open.slice(0, this.samples % size) : undefined;
     await this.saving;
-    for (let i = Math.floor(a / BLOCK); i * BLOCK < b; i++) {
+    for (let i = Math.floor(a / size); i * size < b; i++) {
       const block =
         i === last && tail ? tail : await this.db.get<Int16Array>("blocks", [this.id, i]);
       if (!block) continue;
-      const start = Math.max(a, i * BLOCK),
-        end = Math.min(b, i * BLOCK + block.length);
+      const start = Math.max(a, i * size),
+        end = Math.min(b, i * size + block.length);
       if (end > start)
-        out.set(toFloat(block.subarray(start - i * BLOCK, end - i * BLOCK)), start - a);
+        out.set(toFloat(block.subarray(start - i * size, end - i * size)), start - a);
     }
     return out;
   }
@@ -197,17 +233,27 @@ export class Store {
   }
   get = <T>(key: string) => this.db.get<T>("kv", key);
   set = (key: string, value: unknown) => this.db.put("kv", key, value);
+  /** For what another window of this device may change at the same time. */
+  update = <T>(key: string, work: (was: T | undefined) => T) => this.db.update(key, work);
 
   async recordings() {
     const all = await this.db.all<Recording>("recordings");
     return all.toSorted((a, b) => b.created - a.created);
   }
   track = (id: string, samples = 0, backed = false) => new Track(this.db, id, samples, backed);
+  /** A track for made speech, which is also kept in full. */
+  speech(id: string, samples = 0) {
+    const track = this.track(id, samples);
+    track.full = new Track(this.db, `${id}+`, Math.round((samples * FULL) / SR), false, FULL);
+    return track;
+  }
   /** How many samples of a track are really on disk, whatever its description says. */
   async stored(id: string) {
     const last = await this.db.last(id);
     if (last < 0) return 0;
-    return last * BLOCK + ((await this.db.get<Int16Array>("blocks", [id, last]))?.length ?? 0);
+    return (
+      last * STORED_BLOCK + ((await this.db.get<Int16Array>("blocks", [id, last]))?.length ?? 0)
+    );
   }
   save = (r: Recording) => this.db.put("recordings", r.id, r);
   async remove(id: string) {
@@ -219,7 +265,7 @@ export class Store {
   clearOutputs = (id: string) => this.db.dropBlocks(`${id}/`, `${id}0`);
 }
 
-export function wavHeader(samples: number) {
+export function wavHeader(samples: number, rate = SR) {
   const b = new DataView(new ArrayBuffer(44)),
     text = (at: number, s: string) => [...s].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
   text(0, "RIFF");
@@ -228,8 +274,8 @@ export function wavHeader(samples: number) {
   b.setUint32(16, 16, true);
   b.setUint16(20, 1, true);
   b.setUint16(22, 1, true);
-  b.setUint32(24, SR, true);
-  b.setUint32(28, SR * 2, true);
+  b.setUint32(24, rate, true);
+  b.setUint32(28, rate * 2, true);
   b.setUint16(32, 2, true);
   b.setUint16(34, 16, true);
   text(36, "data");

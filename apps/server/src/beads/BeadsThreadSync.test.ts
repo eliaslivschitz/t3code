@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   BeadsError,
+  type BeadsSettingsPatch,
   CommandId,
   EventId,
   type OrchestrationV2AppThread,
@@ -145,7 +146,7 @@ const appThread = (id: ThreadId, unsettledAt: string | null = null): Orchestrati
   deletedAt: null,
 });
 
-const harness = (beads: ReadonlyArray<Bead>) => {
+const harness = (beads: ReadonlyArray<Bead>, settings: BeadsSettingsPatch = {}) => {
   const bd = fakeBeads(beads);
   const state = {
     latest: 0,
@@ -207,7 +208,7 @@ const harness = (beads: ReadonlyArray<Bead>) => {
           prunedThroughSequence: Effect.sync(() => state.prunedThrough),
         } as unknown as OrchestrationEventStore.OrchestrationEventStore["Service"]),
         Layer.succeed(BeadsService.BeadsService, bd.service),
-        ServerSettings.layerTest({ beads: { enabled: true } }),
+        ServerSettings.layerTest({ beads: { enabled: true, ...settings } }),
       ),
     ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -364,6 +365,50 @@ it.effect("reopens only what the sync itself still holds closed", () => {
     h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
     yield* h.run;
     expect(h.bd.byId.get("b-gone")?.status).toBe("closed");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("unarchiving a settled thread reopens only what archiving it closed", () => {
+  const h = harness([bead("b-settled")], { onThreadArchived: "close" });
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    yield* h.run;
+    h.bd.byId.set("b-archived", bead("b-archived"));
+    h.push("thread.archived", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-archived")?.status).toBe("closed");
+
+    h.push("thread.unarchived", OWNER, {
+      ...appThread(threadId),
+      settledAt: DateTime.makeUnsafe(NOW),
+    });
+    yield* h.run;
+    expect(h.bd.byId.get("b-archived")?.status).toBe("open");
+    expect(h.bd.byId.get("b-settled")?.status).toBe("closed");
+
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-settled")?.status).toBe("open");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("an end nobody chose keeps the old switch, and the owner's own label holds", () => {
+  const h = harness([bead("b-open"), bead("b-mine", "open", ["Only-Me"])], {
+    syncWithThreads: false,
+    onThreadDeleted: "close",
+    ownerLabel: "only-me",
+  });
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    h.push("thread.archived", OWNER);
+    yield* h.run;
+    expect(h.bd.writes).toEqual([]);
+
+    h.push("thread.deleted", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("closed");
+    expect(h.bd.byId.get("b-mine")?.status).toBe("open");
+    expect(h.bd.byId.get("b-mine")?.labels).toContain("waiting-owner");
   }).pipe(Effect.provide(h.layer));
 });
 

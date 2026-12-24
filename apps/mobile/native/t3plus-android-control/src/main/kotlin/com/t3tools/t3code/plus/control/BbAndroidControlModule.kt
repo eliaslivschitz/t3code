@@ -10,6 +10,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.UiThreadUtil
 import com.t3tools.t3code.plus.control.doors.InstallDoor
 import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollment
 import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
@@ -20,7 +21,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,6 +31,8 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
 
     private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val studioPage = StudioPage(reactContext)
 
     private val activityListener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
@@ -54,6 +59,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         BbBridgeCoordinator.setReactContext(null)
         LitePairBridge.setHost(null)
         moduleScope.cancel()
+        UiThreadUtil.runOnUiThread { studioPage.close() }
         super.invalidate()
     }
 
@@ -139,10 +145,31 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
             "permissions" -> Intent(activity, PermissionsActivity::class.java)
             "apps" -> Intent(activity, AppsActivity::class.java)
             "webapps" -> Intent(activity, WebAppsActivity::class.java)
-            "sound-studio" -> WebAppActivity.appIntent(activity, screen)
             else -> return
         }
         activity.startActivity(target)
+    }
+
+    /** Resolves with the copy of the studio that was pushed to this phone, when that is the one to open. */
+    @ReactMethod
+    fun attachStudioPage(viewTag: Double, promise: Promise) {
+        moduleScope.launch {
+            runCatching {
+                studioPage.attach(viewTag.toInt())
+                withContext(Dispatchers.IO) { LocalPages.pushedStudio(reactContext) }
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("STUDIO_PAGE", it) }
+        }
+    }
+
+    /** Folding the phone looks the same to the screen as leaving it, but keeps the page. */
+    @ReactMethod
+    fun releaseStudioPage() {
+        moduleScope.launch {
+            // React takes the view away only after the screen has called this.
+            delay(2_000)
+            studioPage.closeIfGone()
+        }
     }
 
     @ReactMethod

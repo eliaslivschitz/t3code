@@ -119,17 +119,7 @@ object BbWebViewHost {
         removeScripts(webView)
         removeBridgeListener(webView)
         val origin = trustedOrigin(profile) ?: return
-        if (onBridgeMessage != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(
-                webView,
-                AndroidBridge.JS_NAME,
-                setOf(origin),
-            ) { _, message, msgOrigin, isMainFrame, reply ->
-                if (isMainFrame) {
-                    onBridgeMessage(message.data.orEmpty(), msgOrigin.toString()) { reply.postMessage(it) }
-                }
-            }
-        }
+        if (onBridgeMessage != null) addBridgeListener(webView, origin, onBridgeMessage)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
                 val handler = WebViewCompat.addDocumentStartJavaScript(
@@ -149,6 +139,23 @@ object BbWebViewHost {
                 synchronized(presentationHandlers) {
                     presentationHandlers[webView] = handler
                 }
+            }
+        }
+    }
+
+    fun addBridgeListener(
+        webView: WebView,
+        origin: String,
+        onBridgeMessage: (String, String, (String) -> Unit) -> Unit,
+    ) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        WebViewCompat.addWebMessageListener(
+            webView,
+            AndroidBridge.JS_NAME,
+            setOf(origin),
+        ) { _, message, msgOrigin, isMainFrame, reply ->
+            if (isMainFrame) {
+                onBridgeMessage(message.data.orEmpty(), msgOrigin.toString()) { reply.postMessage(it) }
             }
         }
     }

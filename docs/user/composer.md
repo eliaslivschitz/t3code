@@ -53,7 +53,19 @@ Slash commands (such as `/compact` or `/context`) wait for the current turn to f
 
 ## Magic Composer
 
-Magic Composer can split a prompt into separate tasks and suggest a destination for each one. Turn on the wand beside **Send** to use it for the current draft, including when your default is off. Your manual project, environment, model, and effort choices stay in control.
+Magic Composer can split a prompt into separate tasks and suggest a destination for each one. Turn on the wand beside **Send** to use it for the current draft, including when your default is off. Your manual project, environment, model, and effort choices stay in control. Steps that build on each other stay one task, because separate tasks all start at the same time.
+
+In the [studio](./studio.md) you can add your own questions about each message, such as "Is this a bug?", and choose what each answer does: limit where the message can go, choose a project or a model, tell the next steps something, or ask you before it is sent. For each question you set how sure the answer has to be, and what happens when it is less sure. The split into tasks is a question like that too, so you can give it a rule of your own, move it, or remove it.
+
+You can also draw the whole way of a message there, by connecting steps:
+
+- Send short messages straight away without asking any model, or treat messages from one project differently.
+- Let the cheap engine decide first, and ask a model only when the engine is not sure or does not answer.
+- Let an answer lead to steps of its own, or set the project and the model yourself without asking anyone.
+- Have a model write your message anew before it is sent, such as to correct what dictation got wrong. You see the new words during the countdown, and **Undo** leaves your own words in the composer.
+- Choose what each step knows: open threads, memory, your instructions, projects, and models.
+
+A step knows only what you connect to it. A message is also sent when the model was not sure where it belongs, unless a step on the way checks for that. When the way ends before a step that sends it, the message stays in the composer. A drawn way replaces the settings that say how messages are decided, and **Back to the usual way** in **Settings → Magic Composer** brings them back.
 
 Configure routing rules in **Settings → Magic Composer**, change its steps on a canvas in the [studio](./studio.md), or ask an agent to change them. The rules are yours, so they are the same on every environment; one that was offline catches up when an app of yours connects to it. You can combine the Decision Engine with a fast agent, and set confirmation, undo, hold, and dependency behavior. Use **Try it** to preview a prompt without sending. Opening Magic Composer details previews how the current draft would be routed while you type, before you press Send. Open a plan’s details to inspect the decision, and load recent routing history in Settings.
 
@@ -121,6 +133,10 @@ Choose a speech provider in **Settings → Voice → Read aloud**, then use **Re
 beside a completed assistant reply. Select it again to stop playback. Leaving the
 thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
 reading. Code blocks are skipped by default.
+
+To hear answers without selecting anything, open **הקראה** in the [Studio](./studio.md) and choose to
+read a finished answer by itself. Only the thread you have open is read. The same place can leave out
+web addresses and the end of long lists.
 
 The paragraph and the word being read are highlighted, and the thread scrolls along until
 you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local

@@ -1,29 +1,30 @@
 import type { App, Voice } from "../app.ts";
 import { openMic, type Mic } from "../audio.ts";
-import { COLUMN, defaults, ROW, type Field, type Graph as AnyGraph } from "../board.ts";
+import { COLUMN, ROW, type Field, type Graph as AnyGraph } from "../board.ts";
 import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.ts";
 import { rms } from "../dsp.ts";
 import { placesOf } from "../engine.ts";
 import { select, type FieldEdit } from "../fields.ts";
-import { MODELS } from "../models.ts";
 import { Panel, report } from "../panel.ts";
 import { PRESETS } from "../presets.ts";
 import {
   clean,
   devicesOf,
+  downloadOf,
   missingHere,
   modelsOf,
   NODES,
+  VOICES,
   type Graph,
   type NodeDef,
   type VoiceKind,
 } from "../registry.ts";
+import type { Server } from "../server.ts";
+import { Shelf } from "../shelf.ts";
 import type { Bar, Desk, Feature, Preset, Shell } from "../shell.ts";
+import type { Store } from "../store.ts";
 import { SR } from "../types.ts";
 import { DEVICE_NAMES, SoundFace, speakerColor } from "./sound-face.ts";
-
-const sizeOf = (def: NodeDef) =>
-  (def.models?.(defaults(def)) ?? []).reduce((a, m) => a + MODELS[m]!.cpu.bytes, 0);
 
 export const SOUND = {
   id: "sound",
@@ -31,16 +32,28 @@ export const SOUND = {
   note: "הקלטה, ניקוי, תמלול ומי אמר מה",
   icon: "mic",
 };
-export const soundFeature = (app: App): Feature => ({
-  ...SOUND,
-  open: async (shell) => new SoundDesk(app, shell),
-  running: () =>
-    app.engine.phase === "live"
-      ? `מקליט ${clock(app.engine.head / SR)}`
-      : app.engine.running
-        ? "מעבד הקלטה"
-        : undefined,
-});
+export function soundFeature(
+  opening: Promise<App>,
+  store: Store,
+  server: Server | undefined,
+): Feature {
+  let engine: App["engine"] | undefined;
+  opening.then(
+    (app) => (engine = app.engine),
+    () => undefined,
+  );
+  return {
+    ...SOUND,
+    open: async (shell) =>
+      new SoundDesk(await opening, shell, await Shelf.open(SOUND.id, store, server)),
+    running: () =>
+      engine?.phase === "live"
+        ? `מקליט ${clock(engine.head / SR)}`
+        : engine?.running
+          ? "מעבד הקלטה"
+          : undefined,
+  };
+}
 
 /** The canvas of sound: recording, voices, and everything that listens. */
 class SoundDesk implements Desk {
@@ -50,11 +63,13 @@ class SoundDesk implements Desk {
   readonly presets: readonly Preset[];
   readonly top: readonly HTMLElement[];
   private readonly shell: Shell;
+  private readonly shelf: Shelf;
   private picked: ((id: string) => void) | undefined;
 
-  constructor(app: App, shell: Shell) {
+  constructor(app: App, shell: Shell, shelf: Shelf) {
     this.board = app;
     this.shell = shell;
+    this.shelf = shelf;
     this.face = new SoundFace(app);
     this.panel = new Panel(app, {
       speaker: (n) => this.speaker(n),
@@ -71,6 +86,10 @@ class SoundDesk implements Desk {
     this.top = [button("קולות", "person", () => this.voices(), { class: "b quiet" })];
     $("picker").addEventListener("change", () => this.bring());
   }
+  /** Another canvas can send here for a voice that it needs. */
+  goTo(at: string) {
+    if (at === VOICES) this.voices();
+  }
   shown() {
     const { board } = this;
     if (board.fresh) board.tidy(this.shell.canvas.height, false);
@@ -78,18 +97,18 @@ class SoundDesk implements Desk {
   }
 
   get saved() {
-    return this.board.canvases;
+    return this.shelf.canvases;
   }
-  saveAs = (name: string) => this.board.saveCanvas(name);
-  drop = (id: string) => this.board.dropCanvas(id);
+  saveAs = (name: string) => this.shelf.add(name, this.board.graph);
+  drop = (id: string) => this.shelf.drop(id);
   load(graph: AnyGraph) {
     this.board.replace(clean(graph as Graph));
   }
 
   offers = (def: NodeDef) => !missingHere(def, this.board.here);
   extra(def: NodeDef) {
-    const size = sizeOf(def);
-    return size > 5e6 ? [" ", h("bdi", {}, `הורדה של ${megabytes(size)}.`)] : undefined;
+    const size = downloadOf(def);
+    return size === undefined ? undefined : [" ", h("bdi", {}, size)];
   }
 
   field(id: string, f: Field, { value, set }: FieldEdit) {
@@ -192,10 +211,16 @@ class SoundDesk implements Desk {
     );
   }
   actions(id: string) {
-    const { board, shell } = this;
+    const { board, shell } = this,
+      out = board.def(id).outputs.find((p) => p.kind === "audio"),
+      key = `${id}.${out?.id}`,
+      lane = board.results?.lanes.get(key);
     return [
       board.state(id)?.status === "failed" && board.engine.phase === "live"
         ? button("לנסות שוב", "retry", () => board.engine.retry(id), { class: "b" })
+        : undefined,
+      lane?.kind === "audio" && board.def(id).role !== "source" && !board.engine.running
+        ? button("שמירה כקובץ שמע", "download", () => void this.keep(key), { class: "b" })
         : undefined,
       board.def(id).role === "source"
         ? undefined
@@ -212,6 +237,21 @@ class SoundDesk implements Desk {
     ];
   }
 
+  /** Saves the sound of one output, named after the node and what it worked on. */
+  private async keep(key: string) {
+    const { board, panel } = this,
+      { graph } = board.results!,
+      typed = graph.nodes.find((n) => n.type === "typed" && !board.take?.samples),
+      track = await board.output(key);
+    if (track)
+      await panel.saveSound(
+        typed
+          ? String(typed.params.text).trim().slice(0, 40)
+          : `${board.take?.name ?? ""} ${board.path(graph, key.split(".")[0]!)}`,
+        track,
+      );
+  }
+
   get busy() {
     return this.board.engine.phase === "starting";
   }
@@ -224,7 +264,11 @@ class SoundDesk implements Desk {
   go(free: Promise<void>) {
     const { engine } = this.board;
     if (engine.phase === "live") void engine.stop();
-    else if (engine.running) void engine.cancel();
+    else if (engine.running) {
+      // Text that is read aloud is heard while it is made, so both end together.
+      if (!this.board.take?.samples) this.board.player.stop();
+      void engine.cancel();
+    }
     // A voice being recorded in an open sheet has to let go of the microphone first.
     else void free.then(() => this.start());
   }
@@ -252,6 +296,7 @@ class SoundDesk implements Desk {
       { engine: e, player, take, hasMic } = board,
       { phase } = e,
       [load] = e.loads.entries(),
+      reads = !board.hears && board.graph.nodes.some((n) => n.type === "speak"),
       go = {
         label:
           phase === "live"
@@ -259,15 +304,20 @@ class SoundDesk implements Desk {
             : phase === "idle" || phase === "starting"
               ? hasMic
                 ? "הקלטה"
-                : "הרצה"
+                : reads
+                  ? "הקראה"
+                  : "הרצה"
               : "ביטול",
         icon: phase === "live" ? "stop" : phase === "idle" ? (hasMic ? "record" : "play") : "close",
         ...(phase === "live" ? { look: "stop" as const } : {}),
       },
+      // While text is read aloud there is only one thing to stop.
       second = player.playing
-        ? "עצירת ההאזנה"
+        ? take?.samples || phase === "idle"
+          ? "עצירת ההאזנה"
+          : ""
         : phase === "idle" && hasMic
-          ? `להריץ על ${take ? "ההקלטה" : "הדוגמה"}`
+          ? `להריץ על ${take?.samples ? "ההקלטה" : "הדוגמה"}`
           : "";
     if (phase === "starting") return { go, second, text: "פותח את המיקרופון" };
     if (phase === "live") {
@@ -292,7 +342,7 @@ class SoundDesk implements Desk {
       };
     }
     if (phase === "idle") {
-      const total = (take?.samples ?? 0) / SR,
+      const total = board.length / SR,
         failed = [...e.states.values()].find((s) => s.status === "failed"),
         base = {
           go,
@@ -313,12 +363,19 @@ class SoundDesk implements Desk {
     return {
       go,
       second,
-      time: `${Math.round((load ? load[1].got / load[1].total : done) * 100)}%`,
+      time:
+        load || take?.samples
+          ? `${Math.round((load ? load[1].got / load[1].total : done) * 100)}%`
+          : clock(player.playing ? board.now : board.length / SR),
       text: load
         ? `מוריד ${load[0]}: ${megabytes(load[1].got)} מתוך ${megabytes(load[1].total)}`
-        : phase === "finishing" && e.lag > 1
-          ? `ההקלטה נשמרה. משלים עיבוד של ${clock(e.lag)}`
-          : "מעבד",
+        : reads
+          ? [...e.states.values()].some((s) => s.status === "load")
+            ? "טוען את הקול"
+            : "מקריא"
+          : phase === "finishing" && e.lag > 1
+            ? `ההקלטה נשמרה. משלים עיבוד של ${clock(e.lag)}`
+            : "מעבד",
     };
   }
   peek() {
@@ -384,9 +441,10 @@ class SoundDesk implements Desk {
           : [],
       seconds = parts.reduce((a, s) => a + s.t1 - s.t0, 0);
     const sound = async () => {
-      const source = board.results!.graph.nodes.find(
-          (v) => board.kit.defs.get(v.type)!.role === "source",
-        )!,
+      const source = board.results!.graph.nodes.find((v) => {
+          const def = board.kit.defs.get(v.type)!;
+          return def.role === "source" && def.outputs[0]!.kind === "audio";
+        })!,
         track = (await board.output(`${source.id}.out`))!,
         out: Float32Array[] = [];
       let got = 0;
