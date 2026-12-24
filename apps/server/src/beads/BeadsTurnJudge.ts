@@ -38,6 +38,9 @@ const SOURCE_MESSAGE_CHARS = 4_000;
 const TASKS_CHARS = 50_000;
 const EVIDENCE_CHARS = 30_000;
 const EVIDENCE_LINE_CHARS = 400;
+/** One run can store over a gigabyte of tool output, and a line needs none of it. */
+const EVIDENCE_READ_BYTES = 8 * 1024 * 1024;
+const EVIDENCE_ITEM_LIMIT = 1_500;
 const CLOSING_MESSAGE_CHARS = 8_000;
 
 const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "waiting"] as const;
@@ -86,19 +89,17 @@ const evidenceLine = (item: WorkItem): string => {
   }
 };
 
-/** Newest lines kept when the evidence is longer than its budget. */
-const keepNewest = (lines: ReadonlyArray<string>, max: number) => {
+/** The newest lines that fit the evidence budget, oldest first. */
+const keepNewest = (newestFirst: ReadonlyArray<string>, max: number, olderUnread: boolean) => {
   const kept: Array<string> = [];
   let size = 0;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index]!;
+  for (const line of newestFirst) {
     if (size + line.length + 1 > max) break;
-    kept.unshift(line);
+    kept.push(line);
     size += line.length + 1;
   }
-  return kept.length < lines.length
-    ? [`(${lines.length - kept.length} older entries left out)`, ...kept]
-    : kept;
+  if (olderUnread || kept.length < newestFirst.length) kept.push("(older entries left out)");
+  return kept.reverse();
 };
 
 interface OpenBead {
@@ -237,16 +238,24 @@ const make = Effect.gen(function* () {
     const evidenceRunIds = window
       .filter((candidate) => candidate.ordinal >= firstOrdinal)
       .map((candidate) => candidate.id);
-    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-      turnItemRunIds: evidenceRunIds.length === 0 ? [run.id] : evidenceRunIds,
-      turnItemTypes: WORK_ITEM_TYPES,
+    const work = {
+      runIds: evidenceRunIds.length === 0 ? [run.id] : evidenceRunIds,
+      types: WORK_ITEM_TYPES,
+    };
+    const newest = yield* projections.getTurnItemTail(threadId, {
+      ...work,
+      limit: EVIDENCE_ITEM_LIMIT,
+      maxBytes: EVIDENCE_READ_BYTES,
+    });
+    const older = yield* projections.getTurnItemTail(threadId, {
+      ...work,
+      limit: 1,
+      before: newest.at(-1),
     });
     const evidence = keepNewest(
-      turnItems
-        .filter(isWorkItem)
-        .toSorted((a, b) => a.ordinal - b.ordinal)
-        .map(evidenceLine),
+      newest.filter(isWorkItem).map(evidenceLine),
       EVIDENCE_CHARS,
+      older.length > 0,
     );
 
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
@@ -285,11 +294,12 @@ const make = Effect.gen(function* () {
     });
     if (active.runs.some((other) => other.id !== run.id)) return;
 
-    const work = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-      turnItemRunId: run.id,
-      turnItemTypes: WORK_ITEM_TYPES,
+    const work = yield* projections.getTurnItemTail(threadId, {
+      runIds: [run.id],
+      types: WORK_ITEM_TYPES,
+      limit: 1,
     });
-    if (!work.turnItems.some(isWorkItem)) return;
+    if (work.length === 0) return;
 
     const open = yield* openBeadsOf(shell.projectId, threadId, settings.beads.ownerLabel);
     if (open.length === 0) return;

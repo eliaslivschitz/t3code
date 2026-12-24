@@ -466,12 +466,12 @@ const make = Effect.gen(function* () {
     const work =
       shell.latestRunId === null
         ? []
-        : (yield* projections.getThreadRecords(shell.id, ["turnItems"], {
-            turnItemRunId: shell.latestRunId,
-            turnItemTypes: ["file_change", "command_execution", "dynamic_tool", "subagent"],
-          })).turnItems
-            .toSorted((a, b) => a.ordinal - b.ordinal)
-            .slice(-EVIDENCE_LINES)
+        : (yield* projections.getTurnItemTail(shell.id, {
+            runIds: [shell.latestRunId],
+            types: ["file_change", "command_execution", "dynamic_tool", "subagent"],
+            limit: EVIDENCE_LINES,
+          }))
+            .toReversed()
             .map((item) => `${item.type} (${item.status})`);
     const quietMinutes = minutesBetween(nowMs, DateTime.toEpochMillis(shell.updatedAt));
     return [

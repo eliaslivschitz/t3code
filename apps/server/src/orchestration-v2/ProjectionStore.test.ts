@@ -8985,7 +8985,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("reads a run's turn-start items by thread and run, not by walking thread history", () =>
+  it.effect("reads a run's turn-start and newest items without its older tool output", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
@@ -9061,6 +9061,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         itemThreadId: ThreadId,
         runId: string | null,
         ordinal: number,
+        type: "command_execution" | "user_message" = "command_execution",
       ) =>
         sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -9068,7 +9069,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             parent_item_id, ordinal, type, status, updated_at, payload_json
           ) VALUES (
             ${id}, ${itemThreadId}, ${runId}, NULL, NULL, NULL, NULL, ${ordinal},
-            'command_execution', 'completed', ${nowIso},
+            ${type}, 'completed', ${nowIso},
             ${encodeUnknownJsonString({
               id,
               threadId: itemThreadId,
@@ -9081,13 +9082,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               ordinal,
               status: "completed",
               title: id,
-              input: "echo",
-              output: "ok",
-              exitCode: 0,
               startedAt: nowIso,
               completedAt: nowIso,
               updatedAt: nowIso,
-              type: "command_execution",
+              type,
+              ...(type === "command_execution"
+                ? { input: "echo", output: "ok", exitCode: 0 }
+                : {
+                    messageId: `message:${id}`,
+                    inputIntent: "turn_start",
+                    text: "Go",
+                    attachments: [],
+                    createdBy: "user",
+                    creationSource: "web",
+                  }),
             })}
           )
         `;
@@ -9115,8 +9123,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         FROM history
       `;
 
-      // Twelve ordinals with two items each, inserted in reverse id order.
-      const selectedIds: Array<string> = [];
+      // A prompt, then twelve ordinals with two items each, inserted in reverse id order.
+      const promptId = "item:turn-start-items:selected:00:prompt";
+      yield* insertItem(promptId, threadId, selectedRunId, 50, "user_message");
+      const workIds: Array<string> = [];
       for (let slot = 1; slot <= 12; slot += 1) {
         for (const suffix of ["b", "a"]) {
           yield* insertItem(
@@ -9126,7 +9136,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             slot * 100,
           );
         }
-        selectedIds.push(
+        workIds.push(
           `item:turn-start-items:selected:${String(slot).padStart(2, "0")}:a`,
           `item:turn-start-items:selected:${String(slot).padStart(2, "0")}:b`,
         );
@@ -9151,7 +9161,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.lengthOf(lookups, 1);
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${lookups[0]}`,
-          [readThreadId, readRunId],
+          [readThreadId, readRunId, readThreadId, readRunId],
         )).map((row) => row.detail);
         return { ids: context.turnItems.map((item) => item.id), plan };
       });
@@ -9163,8 +9173,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       ] as const) {
         yield* addHistory(from, to);
         const { ids, plan } = yield* readItems(threadId, selectedRunId);
-        assert.deepEqual(ids, selectedIds);
+        assert.deepEqual(ids, [promptId, ...workIds.slice(-2)]);
         lookupPlans.push(plan);
+      }
+
+      const [stored] = yield* sql<{ readonly bytes: number }>`
+        SELECT octet_length(payload_json) AS bytes FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${workIds.at(-1)!}`;
+      for (const [maxBytes, count] of [
+        [undefined, 5],
+        [stored!.bytes * 3.5, 3],
+        // An item larger than the size still comes alone.
+        [1, 1],
+      ] as const) {
+        const tail = yield* projectionStore.getTurnItemTail(threadId, {
+          runIds: [selectedRunId],
+          types: ["command_execution"],
+          limit: 5,
+          ...(maxBytes === undefined ? {} : { maxBytes }),
+        });
+        assert.deepEqual(
+          tail.map((item) => item.id),
+          workIds.toReversed().slice(0, count),
+        );
       }
 
       assert.deepEqual((yield* readItems(threadId, emptyRunId)).ids, []);
@@ -9173,7 +9204,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         [],
       );
       assert.deepEqual((yield* readItems(threadId, siblingRunId)).ids, [
-        "item:turn-start-items:sibling:1",
         "item:turn-start-items:sibling:2",
       ]);
       assert.deepEqual((yield* readItems(otherThreadId, selectedRunId)).ids, [
@@ -9186,11 +9216,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const lookup = plan.filter((detail) =>
           detail.includes("orchestration_v2_projection_turn_items"),
         );
-        assert.lengthOf(lookup, 1);
-        assert.match(
-          lookup[0]!,
-          /^SEARCH .*\((?:thread_id=\? AND )?run_id=\?(?: AND thread_id=\?)?\)$/,
-        );
+        assert.lengthOf(lookup, 2);
+        for (const detail of lookup) {
+          assert.match(detail, /^SEARCH .*_fold_run_idx \(run_id=\?\)$/);
+        }
       }
     }),
   );
