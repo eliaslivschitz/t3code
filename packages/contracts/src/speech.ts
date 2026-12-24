@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { SpeechStepFailure } from "./speechSteps.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
@@ -496,6 +497,16 @@ export const EnvironmentSpeechPostProcessingRequest = Schema.Struct({
     text: Schema.String.check(Schema.isMaxLength(100_000)),
     selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
   }),
+  /**
+   * A rewriting step of a drawn way that a phone runs itself: what it asks, and its own model. It
+   * goes before `options`, which carry the same ask for servers that do not know this.
+   */
+  rewrite: Schema.optionalKey(
+    Schema.Struct({
+      ask: Schema.String.check(Schema.isMaxLength(10_000)),
+      model: Schema.NullOr(ModelSelection),
+    }),
+  ),
 });
 export type EnvironmentSpeechPostProcessingRequest =
   typeof EnvironmentSpeechPostProcessingRequest.Type;

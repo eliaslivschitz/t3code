@@ -1,7 +1,7 @@
 import type { Tensors } from "@t3tools/sound-studio/chain";
 import { expect, it } from "vite-plus/test";
 
-import { concat, StepsDictation } from "./dictation.ts";
+import { concat, StepsDictation } from "@t3tools/sound-studio/steps";
 
 const nobody = () => Promise.reject(new Error("no model was expected"));
 const node = (id: string, type = id, params = {}) => ({ id, type, params });

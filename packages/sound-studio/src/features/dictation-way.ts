@@ -1,7 +1,9 @@
 import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
+import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import { button, complain } from "../dom.ts";
 import type { Note, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
+import { savedSteps } from "./dictation-voices.ts";
 
 export const MODEL = "speechPostProcessingModelSelection",
   THRESHOLD = "speechCorrectionThreshold";
@@ -81,6 +83,12 @@ const NOT_HERE = "לא קיים באפליקציה הזו";
 export const CORRECTION = "voice.correction",
   CLEANUP = "voice.cleanup";
 
+/** What the device in hand tells about the cards, where it transcribes by itself and runs them. */
+export const onDevice = (see: See) => {
+  const device = see.get("voice.device");
+  return device?.route === "device" ? (device.steps ?? undefined) : undefined;
+};
+
 /** The way that the sound of the device in hand takes, next to the computer on the canvas. */
 export function wayOf(values: Values, see: See) {
   const device = see.get("voice.device"),
@@ -89,27 +97,32 @@ export function wayOf(values: Values, see: See) {
     cleanup = values[CLEANUP] ?? device?.cleanup,
     name = see.computer(device?.computer)?.label ?? "מחשב אחר",
     away = device?.route === "computer" && device.computer !== see.env ? device : undefined,
+    /** The device in hand runs this canvas. Without cards of its own it uses the system's words. */
+    own = onDevice(see) !== undefined && hasDrawnSteps(savedSteps(values)),
     /** Why the speech recognition of this computer does nothing for this device. */
     elsewhere = away
       ? `קורה ב־${name}`
       : device?.route === "cloud"
         ? "שירות בענן מתמלל במקומו"
-        : device?.route === "device"
-          ? "המכשיר הזה מתמלל לבד"
+        : device?.route === "device" && !own
+          ? "במכשיר הזה עובד במקומו התמלול של המכשיר"
           : undefined,
     /** The same about the steps around it, which a service in the cloud does not replace. */
     stepsElsewhere = device?.route === "cloud" ? undefined : elsewhere,
     /** Whether words come while they are spoken. Only those are checked and corrected. */
-    live = away
-      ? away.computerLive && away.live
-      : elsewhere === undefined &&
-        values.speechEngine === "hex" &&
-        values.hexLive === true &&
-        device?.live !== false;
+    live = own
+      ? device!.live
+      : away
+        ? away.computerLive && away.live
+        : elsewhere === undefined &&
+          values.speechEngine === "hex" &&
+          values.hexLive === true &&
+          device?.live !== false;
   return {
     device,
     name,
     away,
+    own,
     elsewhere,
     stepsElsewhere,
     live,
@@ -129,16 +142,30 @@ export function wayOf(values: Values, see: See) {
   };
 }
 
+/** Why the words cannot come while they are spoken, whatever the draft asks for. */
+export function whyLate(values: Values, see: See) {
+  const { device, live, own, away } = wayOf(values, see);
+  if (live) return undefined;
+  if (device?.live === false) return "האפליקציה במכשיר הזה יודעת להכניס טקסט רק בסוף.";
+  if (device?.route === "device" && !own)
+    return `התמלול של המכשיר הזה נותן את הטקסט רק בסוף.${onDevice(see) ? " עם כרטיס תמלול בקנבס הוא נכנס תוך כדי דיבור." : ""}`;
+  if (device?.route === "cloud") return "שירות בענן מתמלל רק הקלטה שלמה.";
+  if (away) return undefined;
+  return values.speechEngine === "hex"
+    ? "בכרטיס של התמלול בחרת שהמילים לא ייכנסו תוך כדי דיבור."
+    : "המנוע המובנה מתמלל רק הקלטה שלמה. בכרטיס של התמלול אפשר לבחור Hex.";
+}
+
 /** Who hears the sound of this device. */
 export function routeSays(values: Values, see: See) {
-  const { device, name, away } = wayOf(values, see);
+  const { device, name, away, own } = wayOf(values, see);
   switch (device?.route) {
     case "computer":
       return away ? `הקול הולך אל ${name}` : "הקול הולך למחשב שלך";
     case "cloud":
       return `הקול הולך אל ${[device.service, device.model].filter(Boolean).join(", ")}`;
     case "device":
-      return "הקול נשאר במכשיר הזה";
+      return own ? "הקול נשאר כאן, והכרטיסים רצים במכשיר הזה" : "הקול נשאר במכשיר הזה";
     case "off":
       return "ההכתבה כבויה במכשיר הזה";
     case "unset":
@@ -169,6 +196,7 @@ export function builtinSays(id: unknown, see: See) {
   return `${model.name} · ${state}`;
 }
 export function engineSays(values: Values, see: See) {
+  if (wayOf(values, see).own) return "במכשיר הזה: תמלול עברית חי, במקום המנוע של המחשב";
   // A line that starts with a Latin letter would run from left to right.
   if (values.speechEngine !== "hex")
     return see.get("voice.status")?.builtin?.models.some((m) => m.id === values.speechModelId)
@@ -199,8 +227,9 @@ function engineTrouble(values: Values, see: See) {
 /** What is wrong around the steps: with the recognition, when it is on the way, and the correction. */
 export function warningsOf(values: Values, see: See, recognizes: boolean): readonly Note[] {
   const out: Note[] = [],
-    { elsewhere, unfixed, cleaned } = wayOf(values, see),
-    trouble = recognizes && elsewhere === undefined ? engineTrouble(values, see) : undefined;
+    { elsewhere, own, unfixed, cleaned } = wayOf(values, see),
+    trouble =
+      recognizes && !own && elsewhere === undefined ? engineTrouble(values, see) : undefined;
   if (trouble) out.push({ node: "engine", text: trouble });
   if (unfixed === undefined && values[THRESHOLD] !== 0 && see.get("magic.engine")?.ready === false)
     out.push({

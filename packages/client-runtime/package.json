@@ -368,6 +368,10 @@
       "types": "./src/providerSubProviders.ts",
       "default": "./src/providerSubProviders.ts"
     },
+    "./voice-input/drawn-steps": {
+      "types": "./src/voice-input/drawnSteps.ts",
+      "default": "./src/voice-input/drawnSteps.ts"
+    },
     "./voice-input": {
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"

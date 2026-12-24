@@ -38,6 +38,10 @@ vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
 });
+vi.mock("./phoneSteps", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { phoneStepsRouteAtom: Atom.make(null), phoneStepsTranscriberAtom: Atom.make(null) };
+});
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -162,6 +166,7 @@ it("keeps the local recording audio session when delayed Hex cancellation finish
   const environmentId = EnvironmentId.make("test-environment");
   const base = { environmentId, label: "Test environment", httpBaseUrl: "http://example.test" };
   registry.set(voiceHexLiveRouteAtom as Atom.Writable<HexLiveMobileRoute | null>, {
+    atOnce: false,
     canSend: () => true,
     prepared: {
       ...base,

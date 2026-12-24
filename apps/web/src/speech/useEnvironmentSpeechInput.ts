@@ -4,6 +4,7 @@ import {
   cancelEnvironmentSpeechModelDownload,
   correctEnvironmentDraft,
   downloadEnvironmentSpeechModel,
+  entersAtOnce,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
@@ -297,6 +298,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       hexLive: settings.hexLive,
       hexLanguage: settings.hexLanguage,
       hexOtherModelEnabled: settings.hexOtherModelEnabled,
+      atOnce: entersAtOnce(settings.speechSteps),
     }),
   );
   const canWriteHexSettings = useEnvironmentScope(
@@ -516,6 +518,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const isEditorLive = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      entersAtOnce: hexSettings.atOnce,
       isEditorLive,
       getEditorBridge: () =>
         isEditorLive() ? (latestRef.current.input.liveEditor?.() ?? null) : null,
@@ -1068,6 +1071,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             otherModelEnabled: hexSettings.hexOtherModelEnabled,
           }
         : null,
+    choosesWay: !onDevice && !cloudProvider && prepared !== null && canWriteHexSettings,
     hexUnrecoveredText,
     resolveHexUnrecovered,
     statusMessage: hexLiveMode && hexOwns ? hexSnapshot.statusMessage : null,

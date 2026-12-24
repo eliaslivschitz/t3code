@@ -10,6 +10,11 @@
     "./chain": {
       "types": "./chain.d.ts",
       "default": "./src/chain.ts"
+    },
+    "./steps": "./src/steps.ts",
+    "./ways": {
+      "types": "./ways.d.ts",
+      "default": "./src/ways.ts"
     }
   },
   "scripts": {

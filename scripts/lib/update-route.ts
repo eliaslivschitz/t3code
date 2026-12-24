@@ -24,7 +24,11 @@ type VariantParts = Readonly<Record<AndroidVariant, PhonePart>>;
 
 // Sources of a page that is committed as one file. They travel as the page does, once it is rebuilt.
 const PAGE_SOURCES: ReadonlyArray<readonly [files: RegExp, page: string]> = [
-  [/^packages\/sound-studio\//, "packages/shared/assets/sound-studio.html"],
+  // The rest of the studio is also in the phone app itself, for dictation and its list of canvases.
+  [
+    /^packages\/sound-studio\/src\/(features\/(?!dictation)|agent)/,
+    "packages/shared/assets/sound-studio.html",
+  ],
   [/^scripts\/openwa\//, "packages/shared/assets/openwa-personal.html"],
 ];
 
@@ -68,6 +72,8 @@ const PHONE_RULES: ReadonlyArray<readonly [files: RegExp, part: PhonePart | Vari
   // The app's own studio screen has this page in the bundle, and pack-plus-update.ts adds it beside
   // the bundle for the native window. T3 Lite has no studio.
   [/^packages\/shared\/assets\/sound-studio\.html$/, { plus: "bundle", lite: "none" }],
+  // Built from the same source, for dictation on the phone itself, which both apps have.
+  [/^packages\/shared\/assets\/sound-dictation\.html$/, "bundle"],
   // metro.config.js writes parts of the bundle with these.
   [/^apps\/mobile\/scripts\/generate-device-stream\.mts$/, "bundle"],
   [/^scripts\/lib\/(build-commit|third-party-licenses)\.ts$/, "bundle"],
@@ -82,6 +88,7 @@ const PHONE_PAGES: ReadonlyArray<readonly [files: RegExp, page: string]> = [
     /^apps\/mobile\/src\/features\/(diffs|home|hooks|image-gen|prompt-links|read-aloud|sharing|top-git|voice-input)\//,
     "threads",
   ],
+  [/^packages\/(sound-studio\/|shared\/assets\/sound-dictation\.html$)/, "threads"],
   [/^apps\/mobile\/src\/features\/(archive|cloud|connection|diagnostics)\//, "settings"],
   [/^packages\/thread-graph-dom\//, "threads"],
   [/^packages\/project-dashboard-dom\//, "projects"],

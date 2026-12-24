@@ -10,7 +10,7 @@ import {
   shapeWithout,
   usesEngine,
   type StepsReply,
-} from "./dictation.ts";
+} from "@t3tools/sound-studio/steps";
 import type { FromWorker, ToWorker } from "./worker.ts";
 import { workerSource } from "./workerSource.ts";
 

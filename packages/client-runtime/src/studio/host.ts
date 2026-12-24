@@ -58,7 +58,7 @@ export interface StudioPhone {
 /** The dictation choices of this device. */
 export interface StudioVoice {
   readonly read: () => Promise<
-    Pick<StudioVoiceDevice, "live" | "corrects" | "correction" | "cleanup" | "attach"> & {
+    Pick<StudioVoiceDevice, "live" | "corrects" | "correction" | "cleanup" | "attach" | "steps"> & {
       /** `null` where nobody chose yet. */
       readonly destination: AudioDestination | "off" | null;
       /**

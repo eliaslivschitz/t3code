@@ -17,6 +17,7 @@ export const studioVoice: StudioVoice = {
       correction: null,
       cleanup: null,
       attach: rawAudioEnabled === true,
+      steps: null,
     };
   },
   onChanged: (listener) => {

@@ -1,12 +1,16 @@
-import type { SpeechStepCard } from "@t3tools/contracts";
+// Dictation through the steps that the user drew, for whoever runs it: a server or a phone. It uses
+// only `chain`, so that it needs neither the types of Node nor those of a browser.
+import type { SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
 import {
   Chain,
+  decodeVoice,
   HOSTED,
   plan,
   without,
   type AudioItem,
   type ChainEnd,
   type ChainGraph,
+  type ChainNode,
   type ChainProblem,
   type EventItem,
   type GateItem,
@@ -30,6 +34,28 @@ const ENDS: Readonly<Record<string, ChainEnd>> = {
   draft: { inputs: [{ id: "in", kind: "text" }], outputs: [] },
 };
 const words = (parts: readonly string[]) => parts.filter(Boolean).join(" ");
+
+const voiceOf = ({ voices = {} }: SpeechSteps, who: unknown) => {
+  if (typeof who !== "string" || !Object.hasOwn(voices, who)) return undefined;
+  try {
+    return decodeVoice(voices[who]!.sound);
+  } catch {
+    return undefined;
+  }
+};
+export const graphOf = (steps: SpeechSteps): ChainGraph => ({
+  nodes: steps.nodes.map((n) => ({
+    id: n.id,
+    type: n.type,
+    params: n.params,
+    voice: voiceOf(steps, n.params.who),
+  })),
+  wires: steps.wires,
+});
+/** What a rewriting step wants of its model. */
+export const askOf = ({ params: { ask } }: ChainNode) =>
+  typeof ask === "string" ? ask.trim() : "";
+
 const isStep = (n: { readonly type: string }) => !Object.hasOwn(ENDS, n.type);
 
 /**
@@ -57,6 +83,20 @@ export const shapeWithout = (graph: ChainGraph, left: Iterable<string>) =>
   shape(without(graph, left, ENDS, "engine")).graph;
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
+/** For a place without a recognition: a step that hears by itself does what the recognition would. */
+export function shapeWithOwnEar(given: ChainGraph, type: string): ReturnType<typeof shape> {
+  const { graph, problems } = shape(given);
+  if (!usesEngine(graph)) return { graph, problems };
+  const id = "own-ear",
+    renamed = (at: string) => (at === "engine" ? id : at);
+  return {
+    graph: {
+      nodes: [...graph.nodes.filter((n) => n.id !== "engine"), { id, type, params: {} }],
+      wires: graph.wires.map((w) => ({ ...w, from: renamed(w.from), to: renamed(w.to) })),
+    },
+    problems,
+  };
+}
 /** Steps stand between the recognition and the draft, so its open text is not shown. */
 export const hasTextSteps = (graph: ChainGraph) =>
   graph.wires.some((w) => w.from === "engine" && w.to !== "draft");

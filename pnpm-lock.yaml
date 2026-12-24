@@ -728,6 +728,9 @@ importers:
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@t3tools/sound-studio':
+        specifier: workspace:*
+        version: link:../../packages/sound-studio
       '@t3tools/thread-graph-dom':
         specifier: workspace:*
         version: link:../../packages/thread-graph-dom
@@ -1463,6 +1466,9 @@ importers:
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@t3tools/sound-studio':
+        specifier: workspace:*
+        version: link:../../packages/sound-studio
       '@t3tools/terminal-ghostty':
         specifier: workspace:*
         version: link:../../packages/terminal-ghostty

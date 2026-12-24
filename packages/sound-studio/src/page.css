@@ -348,8 +348,13 @@ p {
 .card.slow {
   border-color: var(--warning);
 }
+/* It has to be read to know why it does nothing, so it is not faded. */
 .card.off {
-  opacity: 0.62;
+  background: var(--muted);
+  border: 1px dashed var(--muted-foreground);
+}
+.card.off :is(h2, .live) {
+  color: var(--muted-foreground);
 }
 .card.lit:not(.failed, .slow, .sel) {
   border-color: var(--success);
@@ -424,11 +429,18 @@ p {
   color: var(--muted-foreground);
   min-height: 26px;
 }
+.card:is(.failed, .slow, .off) footer {
+  font-size: 13px;
+  font-weight: 600;
+}
 .card.failed footer {
   color: var(--destructive);
 }
 .card.slow footer {
   color: var(--warning);
+}
+.card.off footer {
+  color: var(--foreground);
 }
 .meter {
   flex: 1;

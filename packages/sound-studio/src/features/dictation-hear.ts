@@ -12,7 +12,7 @@ import { DRAFT } from "./dictation-cards.ts";
 import { canFix, checksFirst, fixedOn, swaps, type Tried } from "./dictation-fix.ts";
 import { lacking, onTheWay, running } from "./dictation-steps.ts";
 import { STEPS } from "./dictation-voices.ts";
-import { toSettings, wayOf } from "./dictation-way.ts";
+import { onDevice, toSettings, wayOf } from "./dictation-way.ts";
 
 const LONGEST: typeof SPEECH_STEPS_TRY_SECONDS = 60,
   /** Fewer samples than this hold no word. */
@@ -47,7 +47,12 @@ function whyDeaf({
     case "unset":
       return ["עוד לא נבחר מי שומע את ההכתבות שלך, אז אין לאן לשלוח הקלטה.", choose];
     case "device":
-      return ["הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.", choose];
+      return [
+        onDevice(see)
+          ? "במכשיר הזה מנסים את הדרך בהכתבה עצמה, בתיבת ההודעה. ניסיון מכאן, עם מה שכל כרטיס עשה, עובד כשמחשב שומע."
+          : "הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.",
+        choose,
+      ];
     default:
       if (!device || steps === undefined) return ["בודק מי שומע את ההכתבה במכשיר הזה."];
   }

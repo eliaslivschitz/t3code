@@ -5,13 +5,16 @@ import {
   type SpeechStepFailure,
   type SpeechSteps as SpeechStepsSettings,
 } from "@t3tools/contracts";
+import { filesOf, PORTABLE, type ChainGraph, type ChainNode } from "@t3tools/sound-studio/chain";
 import {
-  decodeVoice,
-  filesOf,
-  PORTABLE,
-  type ChainGraph,
-  type ChainNode,
-} from "@t3tools/sound-studio/chain";
+  askOf,
+  graphOf,
+  hasSteps,
+  shape,
+  shapeWithout,
+  usesEngine,
+  type StepsReply,
+} from "@t3tools/sound-studio/steps";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,7 +30,6 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SpeechPostProcessing from "../postProcessing.ts";
 import * as SpeechModelStore from "../SpeechModelStore.ts";
 import { UNLOAD_MILLISECONDS } from "../SpeechService.ts";
-import { hasSteps, shape, shapeWithout, usesEngine, type StepsReply } from "./dictation.ts";
 import { makeStepsRuntime } from "./runtime.ts";
 
 /** One dictation on its way through the user's steps. Both calls answer by `limitMs`, except the last. */
@@ -67,7 +69,6 @@ export class SpeechSteps extends Context.Service<
 const REWRITE_LIMIT_MS = 30_000;
 /** A command line's error ends with the reason, after a copy of the prompt and so of what was said. */
 const lastLine = (detail: string) => detail.trim().split("\n").at(-1)!.slice(0, 300);
-const askOf = ({ params: { ask } }: ChainNode) => (typeof ask === "string" ? ask.trim() : "");
 const decodeModel = Schema.decodeUnknownEffect(Schema.NullOr(ModelSelection));
 const isTextGenerationError = Schema.is(TextGenerationError);
 class RewriteError extends Schema.TaggedError<RewriteError>()("RewriteError", {
@@ -87,24 +88,6 @@ const fileOf = (name: string, pinned: Pinned): SpeechModelStore.ModelFile => ({
 });
 const filesOfStep = (node: ChainNode) =>
   [...filesOf(node)].map(([name, pinned]) => [name, fileOf(name, pinned)] as const);
-
-const voiceOf = ({ voices = {} }: SpeechStepsSettings, who: unknown) => {
-  if (typeof who !== "string" || !Object.hasOwn(voices, who)) return undefined;
-  try {
-    return decodeVoice(voices[who]!.sound);
-  } catch {
-    return undefined;
-  }
-};
-const graphOf = (steps: SpeechStepsSettings): ChainGraph => ({
-  nodes: steps.nodes.map((n) => ({
-    id: n.id,
-    type: n.type,
-    params: n.params,
-    voice: voiceOf(steps, n.params.who),
-  })),
-  wires: steps.wires,
-});
 
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;

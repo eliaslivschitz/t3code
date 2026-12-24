@@ -21,6 +21,7 @@ These destinations apply to dictation. With **Raw audio**, the recording can upl
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
 - **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
+  - **Your own pipeline**: When the dictation canvas in the [studio](./studio.md) has cards of its own, **This device** runs them on the phone, and the audio stays there. The first dictation downloads the models, and you can talk meanwhile. A canvas that keeps the usual recognition card uses a small Hebrew model for it on the phone. A card that rewrites text, and the correction of the draft, send the words, not the audio, to a model through a connected environment.
 
 When a client sends an M4A recording for local transcription, the host needs FFmpeg on its PATH to decode it. Cloud dictation can forward M4A without FFmpeg.
 
@@ -43,7 +44,7 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 
 - **Live dictation** (on by default): Words appear directly in the composer at your cursor as you speak, distinguishing tentative words from finalized phrases while letting you edit manually without losing edits. Undo reverses the dictated text in one step while keeping manual edits separate. Turning **Live dictation** off keeps Hex active in batch mode (transcribing after you stop).
 - **Bilingual routing**: Defaults to `ivrit_whisper_large_v3_turbo` (Hebrew) paired with `whisper_large_v3_turbo` (**Model for other languages**) under **Language: Auto**, routing each phrase to the right model automatically.
-- **Quick menu**: Right-click (or long-press on touch, or `Shift+F10`) the composer microphone button to toggle **Live dictation**, **Model for other languages**, or switch **Language** mid-session.
+- **Quick menu**: Right-click (or long-press on touch, or `Shift+F10`) the composer microphone button to choose a **Dictation pipeline**, toggle **Live dictation** or **Model for other languages**, or switch **Language** mid-session.
 - **Hex program**: Auto-detects official and portable Hex installs on Windows (and `PATH` on macOS/Linux), or accepts an explicit executable path (requires provider-management permission).
 - **Switching back**: Changing **Speech engine** back to **Built-in** stops Hex and restores your built-in model selection.
 
@@ -52,6 +53,7 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
+- To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. The choice holds for every device until you change it, and a canvas you never saved is kept under a new name.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
 ## Improve recognition and cleanup

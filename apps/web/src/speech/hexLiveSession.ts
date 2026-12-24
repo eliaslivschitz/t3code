@@ -50,6 +50,8 @@ export type HexLiveEditorBridge = {
 export type HexLiveTarget = {
   readonly ownerKey: string;
   readonly isEditorLive: () => boolean;
+  /** Keeps the words out of the draft until the end. */
+  readonly entersAtOnce?: boolean;
   readonly getEditorBridge: () => HexLiveEditorBridge | null;
   readonly readDraftText: () => string | null;
   /** Reconciles late tail text into the stored draft (replacing any previously published tentative text). */
@@ -139,6 +141,7 @@ type ActiveRun = {
   readonly target: HexLiveTarget;
   readonly generation: number;
   readonly abortController: AbortController;
+  readonly atOnce: boolean;
   stream: ReturnType<typeof openHexLiveStream> | null;
   mediaStream: MediaStream | null;
   audioContext: AudioContext | null;
@@ -273,7 +276,7 @@ export class HexLiveSession {
     run.lastTentative = tentative;
 
     const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
-    const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+    const bridge = !run.atOnce && run.target.isEditorLive() ? run.target.getEditorBridge() : null;
     if (bridge && getComposerDraftGeneration(run.target.ownerKey) === run.generation) {
       if (!run.editorStarted && (unpublishedAdd || tentative)) {
         run.editorStarted = bridge.start();
@@ -289,7 +292,7 @@ export class HexLiveSession {
       }
     }
 
-    // Editor unavailable, rebuilt without active dictation state, or IME-deferred:
+    // Words that wait for the end, or an editor that is unavailable, rebuilt without active dictation state, or IME-deferred:
     // keep unpublished text in the journal until the editor or store confirms the write.
     const unrecovered = joinText(unpublishedAdd, tentative);
     writeJournal(run.target.ownerKey, {
@@ -314,8 +317,11 @@ export class HexLiveSession {
     if (generationValid) {
       const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
       if (bridge && run.editorStarted && bridge.isActive()) {
+        // The words of a draft that takes them at once are not in the editor yet.
+        const waiting = run.atOnce ? joinText(run.committedText, run.lastTentative) : "";
+        const isIn = !waiting || bridge.update({ add: waiting, tentative: "" }) === "applied";
         const finalized = bridge.finish();
-        if (!finalized.deferred) {
+        if (!finalized.deferred && isIn) {
           run.publishedTentative = "";
           writeJournal(run.target.ownerKey, null);
         }
@@ -373,6 +379,7 @@ export class HexLiveSession {
       target,
       generation,
       abortController,
+      atOnce: target.entersAtOnce === true,
       stream: null,
       mediaStream: null,
       audioContext: null,

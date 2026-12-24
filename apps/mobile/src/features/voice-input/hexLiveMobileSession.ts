@@ -1,7 +1,8 @@
 import {
   getEnvironmentSpeechStreamUrl,
   openHexLiveStream,
-  type HexLiveUpdate,
+  type LiveDraftUpdate,
+  type StepsPageStream,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -33,10 +34,39 @@ const VOICE_METERING_INTERVAL_MS = 80;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
-export type HexLiveMobileRoute = {
-  readonly prepared: PreparedConnection;
-  readonly canSend: () => boolean;
+type LiveStreamInput = {
+  readonly signal: AbortSignal;
+  readonly onUpdate: (update: LiveDraftUpdate) => void;
+  readonly onQuietLimit: () => void;
+  readonly onError: (error: Error) => void;
 };
+export type HexLiveMobileRoute = {
+  readonly canSend: () => boolean;
+  /** Keeps the words out of the draft until the end. */
+  readonly atOnce: boolean;
+} & (
+  | { readonly prepared: PreparedConnection; readonly open?: undefined }
+  | {
+      /** The computer that corrects the words. */
+      readonly prepared: PreparedConnection | null;
+      /** Opens the dictation somewhere else than on that computer. */
+      readonly open: (input: LiveStreamInput) => StepsPageStream;
+    }
+);
+
+const joined = (...parts: ReadonlyArray<string>) =>
+  parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+
+async function openStream(route: HexLiveMobileRoute, input: LiveStreamInput) {
+  if (route.open) return route.open(input);
+  const { prepared, canSend } = route;
+  const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), input.signal, canSend);
+  input.signal.throwIfAborted();
+  return openHexLiveStream({ ...input, url, canSend });
+}
 
 export type HexLiveMobileTarget = {
   readonly ownerKey: string;
@@ -73,7 +103,7 @@ type ActiveRun = {
   readonly initialResetGen: number;
   readonly abortController: AbortController;
   recorder: HexPcmRecorderHandle | null;
-  stream: ReturnType<typeof openHexLiveStream> | null;
+  stream: StepsPageStream | null;
   pullPromise: Promise<void> | null;
   liveState: MobileLiveDictationState;
   ending: "finish" | "cancel" | null;
@@ -84,11 +114,13 @@ type ActiveRun = {
   releaseRecording: (() => Promise<void>) | null;
   lastSeq: number;
   sessionId: string;
+  /** What came so far and waits for the end. */
+  held: { readonly add: string; readonly tentative: string };
 };
 
 /**
- * Native Android Hex Live dictation session: streams 100 ms 16 kHz PCM16 frames from
- * `HexPcmRecorder` over `/ws/voice` (`mode: "hex-live"`) and updates the composer live.
+ * Live dictation on Android: streams 100 ms 16 kHz PCM16 frames from `HexPcmRecorder` to where the
+ * route transcribes them, a computer over `/ws/voice` or this phone, and updates the composer live.
  */
 export class HexLiveMobileSession {
   private readonly deps: HexLiveMobileSessionDependencies;
@@ -119,6 +151,11 @@ export class HexLiveMobileSession {
 
   get isActive(): boolean {
     return this.run !== null;
+  }
+
+  /** The dictation that runs now needs no computer to hear it. */
+  get hearsHere(): boolean {
+    return this.run?.route.open !== undefined;
   }
 
   get ownerKey(): string | null {
@@ -190,13 +227,20 @@ export class HexLiveMobileSession {
     await releaseRecording?.().catch(() => {});
   }
 
-  private handleUpdate(run: ActiveRun, update: HexLiveUpdate): void {
+  private handleUpdate(run: ActiveRun, update: LiveDraftUpdate): void {
     if (this.run !== run || run.ending === "cancel") return;
     if (run.sessionId && update.sessionId && update.sessionId !== run.sessionId) return;
     if (update.seq <= run.lastSeq) return;
     run.sessionId = update.sessionId;
     run.lastSeq = update.seq;
+    if (run.route.atOnce) {
+      run.held = { add: joined(run.held.add, update.add), tentative: update.tentative };
+      return;
+    }
+    this.writeDraft(run, update);
+  }
 
+  private writeDraft(run: ActiveRun, update: Pick<LiveDraftUpdate, "add" | "tentative">): void {
     if (run.target.readResetGeneration() !== run.initialResetGen) return;
     const currentText = run.target.readText();
     if (currentText === null) return;
@@ -215,6 +259,9 @@ export class HexLiveMobileSession {
 
   private failRun(run: ActiveRun, message: string): Promise<void> | null {
     if (this.run !== run || run.ending === "cancel") return run.failurePromise;
+    // Words that were heard stay, as they do when they enter one by one.
+    const heard = joined(run.held.add, run.held.tentative);
+    if (heard) this.writeDraft(run, { add: heard, tentative: "" });
     run.ending = "cancel";
     run.abortController.abort();
     run.stream?.cancel();
@@ -270,6 +317,7 @@ export class HexLiveMobileSession {
       releaseRecording: null,
       lastSeq: 0,
       sessionId: "",
+      held: { add: "", tentative: "" },
     };
     this.run = run;
     this.correctionToken += 1;
@@ -349,19 +397,8 @@ export class HexLiveMobileSession {
       const isCancelled = () => run.ending === "cancel";
       run.pullPromise = (async () => {
         try {
-          const wsUrl = await runSpeech(
-            getEnvironmentSpeechStreamUrl(route.prepared),
-            abortController.signal,
-            route.canSend,
-          );
-          if (abortController.signal.aborted || this.run !== run) return;
-          const stream = openHexLiveStream({
-            url: wsUrl,
+          const stream = await openStream(route, {
             signal: abortController.signal,
-            canSend: route.canSend,
-            onReady: (sessionId) => {
-              run.sessionId = sessionId;
-            },
             onUpdate: (update) => this.handleUpdate(run, update),
             onQuietLimit: () => {
               void this.stop();
@@ -370,6 +407,7 @@ export class HexLiveMobileSession {
               void this.failRun(run, error.message || m(msg("Hex live dictation failed.")));
             },
           });
+          if (abortController.signal.aborted || this.run !== run) return stream.cancel();
           run.stream = stream;
 
           for (;;) {
@@ -466,7 +504,7 @@ export class HexLiveMobileSession {
       try {
         if (run.stream) {
           const drained = await run.stream.finish();
-          finalAdd = drained.add.trim();
+          finalAdd = joined(run.held.add, drained.add);
         }
       } catch (error) {
         if (this.run === run && !isCancelled()) {
@@ -506,11 +544,12 @@ export class HexLiveMobileSession {
       let submit = run.pendingSubmit;
       let correctionState: DraftCorrectionState = "skipped";
 
-      if (finishedDictation && writeConfirmed) {
+      const { prepared } = run.route;
+      if (prepared && finishedDictation && writeConfirmed) {
         const token = this.correctionToken;
         this.dismissedCorrectionToken = null;
         correctionState = await scheduleDraftCorrection({
-          prepared: run.route.prepared,
+          prepared,
           canSend: run.route.canSend,
           ownerKey: run.target.ownerKey,
           resetGeneration: run.initialResetGen,

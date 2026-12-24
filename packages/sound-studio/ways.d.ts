@@ -1,0 +1,38 @@
+/**
+ * What `@t3tools/sound-studio/ways` offers an app: the canvases of dictation for a menu at the
+ * microphone. Written by hand because the page's own files need the types of a browser;
+ * `src/ways.ts` takes its types from here, so they cannot part.
+ */
+import type { StudioHost } from "@t3tools/client-runtime/studio/host";
+
+export interface DictationWay {
+  readonly id: string;
+  readonly title: string;
+  /** What it is for, or the cards between the microphone and the draft. */
+  readonly note: string;
+  /** The owner saved it under this name. The others are ready-made. */
+  readonly saved: boolean;
+  /** Dictation goes this way now. */
+  readonly current: boolean;
+}
+export interface DictationWaysView {
+  /** Unset until everything that they depend on is known, so a list never moves under a finger. */
+  readonly ways?: readonly DictationWay[];
+  /** Its id, while it is being saved. */
+  readonly choosing?: string;
+  /** Why there is no list, or why the last choice did not work, in words. */
+  readonly trouble?: string;
+}
+export interface DictationWays {
+  /**
+   * Makes dictation go this way, on every device, and answers whether it does. A drawn way that
+   * nobody saved is saved first, so choosing loses nothing.
+   */
+  choose(id: string): Promise<boolean>;
+  /** Tells nothing more. What is being saved is still saved. */
+  close(): void;
+}
+export declare function openDictationWays(
+  host: StudioHost,
+  on: (view: DictationWaysView) => void,
+): DictationWays;

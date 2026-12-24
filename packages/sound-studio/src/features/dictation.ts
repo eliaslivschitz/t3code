@@ -17,12 +17,16 @@ import type { See } from "../see.ts";
 import { ALWAYS, cardsOn, DOUBTFUL, DRAFT, needsVoice, voiceKind } from "./dictation-cards.ts";
 import {
   drawn,
+  enter,
+  entersOnce,
   lacking,
+  lastRewrite,
   onTheWay,
-  running,
+  showEnter,
   stepProblems,
   stepsOf,
   stepWarnings,
+  TIDY,
 } from "./dictation-steps.ts";
 import { canHear } from "./dictation-hear.ts";
 import { record, TRY } from "./dictation-try.ts";
@@ -32,12 +36,14 @@ import {
   CORRECTION,
   engineSays,
   MODEL,
+  onDevice,
   otherSays,
   routeSays,
   THRESHOLD,
   toSettings,
   warningsOf,
   wayOf,
+  whyLate,
 } from "./dictation-way.ts";
 import { linesOf, WORDS, wordProblem, wordsOf } from "./dictation-words.ts";
 
@@ -78,6 +84,7 @@ function arrange(graph: Graph) {
     ...graph.wires.filter((w) => w.out !== DRAFT),
     ...line.slice(1).map((to, i) => ({ from: line[i]!, out: DRAFT, to, in: DRAFT })),
   ];
+  showEnter(graph);
 }
 function draw(values: Values): Graph {
   const { nodes, wires, recognizes } = drawn(values),
@@ -86,7 +93,10 @@ function draw(values: Values): Graph {
       type: id,
       x: 0,
       y: 0,
-      params: shownOn(BINDS, id, values),
+      params: {
+        ...shownOn(BINDS, id, values),
+        ...(id === "draft" ? { enter: entersOnce(values) ? "once" : "live" } : {}),
+      },
     }),
     graph: Graph = {
       nodes: [
@@ -174,7 +184,7 @@ const USUAL = ["mic > engine > draft"],
       note: "כשמסיימים לדבר, מודל הופך את מה שנאמר לטקסט כתוב",
       cards: {
         rewrite: {
-          ask: "לסדר את מה שנאמר לטקסט כתוב וקצר, בלי חזרות ובלי מילות גמגום. לא להוסיף כלום.",
+          ask: TIDY,
         },
       },
       way: ["mic > engine > rewrite > draft"],
@@ -208,6 +218,8 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
           params: {
             ...defaults(kit.defs.get(type)!),
             ...(like?.params ?? known({ type }, base, see)),
+            // It says itself how the words enter, by the cards that it has.
+            ...(type === "draft" ? { enter: "live" } : {}),
             ...cards[id],
           },
         };
@@ -235,7 +247,7 @@ function stepSays({ type, params }: BoardNode, see: See, { board }: PipeEdit) {
 /** What this device decided about a card, and the way to where that is changed. */
 function below(node: BoardNode, desk: PipeDesk) {
   const { see, reading } = desk,
-    { device, live } = wayOf(reading.values, see),
+    { device, live, own } = wayOf(reading.values, see),
     say = (text: string) => h("p", { class: "dim small" }, text),
     act = (...buttons: (HTMLElement | undefined)[]) => h("div", { class: "actions" }, ...buttons);
   switch (node.type) {
@@ -251,6 +263,14 @@ function below(node: BoardNode, desk: PipeDesk) {
     case "engine": {
       const { idle } = otherSays(reading.values, see),
         second = node.params.speechEngine === "hex" && node.params.hexOtherModelEnabled === true;
+      if (device?.route === "device")
+        return say(
+          own
+            ? "מה שנבחר כאן שייך למחשב. במכשיר הזה Zipformer לעברית עושה את זה, ואם צריך עוד שפות אפשר לשים במקום הכרטיס הזה תמלול אחר."
+            : onDevice(see)
+              ? "מה שנבחר כאן שייך למחשב. כדי שהמכשיר הזה יעבוד לפי הקנבס, שמים כאן כרטיס, למשל תמלול עברית חי."
+              : "מה שנבחר כאן שייך למחשב. הקנבס עובד כשמחשב שומע, ולא כשהמכשיר הזה מתמלל בעצמו.",
+        );
       return h(
         "div",
         {},
@@ -258,17 +278,25 @@ function below(node: BoardNode, desk: PipeDesk) {
         reading.warnings.some((w) => w.node === node.id) ? act(toSettings(desk)) : undefined,
       );
     }
+    case "draft": {
+      const late = whyLate(reading.values, see);
+      return late === undefined ? undefined : say(late);
+    }
     case "check":
     case "correct":
+      // The words of the system's recognition are not checked, and the card says so already.
+      if (device?.route === "device" && !own) return undefined;
       return say(
-        device?.corrects === "sound"
-          ? "מה שמוכתב בטלפון נבדק ומתוקן במחשב שמקבל את הקול."
-          : "הבדיקה והתיקון קורים במחשב של השיחה, גם כשהקול הולך למחשב אחר.",
+        device?.route === "device"
+          ? "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
+          : device?.corrects === "sound"
+            ? "מה שמוכתב בטלפון נבדק ומתוקן במחשב שמקבל את הקול."
+            : "הבדיקה והתיקון קורים במחשב של השיחה, גם כשהקול הולך למחשב אחר.",
       );
     default: {
-      const failed = see
-        .get("voice.status")
-        ?.failures.find((f) => f.id === node.id && f.type === node.type && !f.downloading);
+      const failed = (onDevice(see) ?? see.get("voice.status"))?.failures.find(
+        (f) => f.id === node.id && f.type === node.type && !f.downloading,
+      );
       return h(
         "div",
         {},
@@ -331,6 +359,8 @@ export const dictation: Pipe = {
       ...readFrom(BINDS, graph, base),
       [STEPS]: stepsOf(graph, draw(base), base, see),
     };
+    // A canvas from another device can ask for what this one does not do.
+    for (const path of [CORRECTION, CLEANUP]) if (base[path] === null) values[path] = null;
     if (!graph.nodes.some((n) => n.type === "check")) values[THRESHOLD] = ALWAYS;
     const words = values[WORDS] === base[WORDS] ? undefined : wordProblem(values[WORDS]!);
     return {
@@ -347,6 +377,7 @@ export const dictation: Pipe = {
   },
   settle(graph, node, key, base, see) {
     if (key === "") node.params = { ...node.params, ...known(node, base ?? {}, see) };
+    else if (node.type === "draft" && key === "enter") enter(graph, node);
     // One setting, on two cards.
     else if (key === "model" && AFTER.includes(node.type))
       for (const n of graph.nodes)
@@ -355,7 +386,7 @@ export const dictation: Pipe = {
   },
   arrange,
   lacks: ({ type }, see) => lacking(type, see),
-  code: "apps/server/src/speech/steps",
+  code: "packages/sound-studio/src/steps.ts, apps/server/src/speech/steps",
   idle(node, desk) {
     const { device, elsewhere, stepsElsewhere, unfixed } = wayOf(desk.reading.values, desk.see);
     switch (node.type) {
@@ -384,7 +415,12 @@ export const dictation: Pipe = {
         return engineSays(values, see);
       case "draft":
         return live
-          ? "מילה אחרי מילה, תוך כדי דיבור"
+          ? ({
+              once: lastRewrite(desk.board.graph)
+                ? "הכול בבת אחת, אחרי הניסוח"
+                : "הכול בבת אחת, כשמסיימים לדבר",
+              redo: "תוך כדי דיבור, ובסוף הניסוח מחליף הכול",
+            }[String(node.params.enter)] ?? "מילה אחרי מילה, תוך כדי דיבור")
           : cleaned
             ? "בבת אחת, אחרי שמודל מסדר"
             : "בבת אחת, כשמסיימים לדבר";
@@ -399,14 +435,16 @@ export const dictation: Pipe = {
   headline(values, see) {
     const { device, live } = wayOf(values, see);
     if (device?.route === "off") return "כבויה במכשיר הזה";
-    return live ? "תוך כדי דיבור" : "אחרי שמסיימים";
+    return live && !entersOnce(values) ? "תוך כדי דיבור" : "אחרי שמסיימים";
   },
   presets: (desk) =>
-    MADE.filter((m) => !m.cards?.rewrite || running(desk.see)?.includes("rewrite")).map((m) => ({
-      title: m.title,
-      note: m.note,
-      graph: () => made(m, desk),
-    })),
+    MADE.filter((m) => !m.cards?.rewrite || lacking("rewrite", desk.see) === undefined).map(
+      (m) => ({
+        title: m.title,
+        note: m.note,
+        graph: () => made(m, desk),
+      }),
+    ),
   below,
   tabs: [TRY],
   main: { label: "להקליט ולנסות", icon: "mic", offered: canHear, run: record },

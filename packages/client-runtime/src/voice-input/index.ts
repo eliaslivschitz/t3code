@@ -37,6 +37,7 @@ export {
   linkEnvironmentSpeechModels,
   correctEnvironmentDraft,
   postProcessEnvironmentTranscript,
+  rewriteEnvironmentTranscript,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
@@ -59,6 +60,16 @@ export {
   type DraftDiffSegment,
   type DraftDiffSegmentKind,
 } from "./draftCorrectionDiff.ts";
+export { entersAtOnce, hasDrawnSteps } from "./drawnSteps.ts";
+export {
+  openStepsPageStream,
+  type FromStepsPage,
+  type LiveDraftUpdate,
+  type StepsPageProblem,
+  type StepsPageRewrite,
+  type StepsPageStream,
+  type ToStepsPage,
+} from "./stepsPage.ts";
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export {
   buildGeminiLiveContext,

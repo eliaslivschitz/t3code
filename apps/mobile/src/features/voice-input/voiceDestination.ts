@@ -10,6 +10,7 @@ import {
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
+  entersAtOnce,
   getEnvironmentHexStatus,
   getEnvironmentSpeechModels,
   getCloudSpeechKeys,
@@ -106,19 +107,20 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription" | null) =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
       const hasCapability =
-        capability === "voiceTranscription"
+        capability === null ||
+        (capability === "voiceTranscription"
           ? Boolean(
               environment?.serverConfig?.environment.capabilities.voiceTranscription ||
               environment?.serverConfig?.environment.capabilities.hexVoice,
             )
-          : Boolean(environment?.serverConfig?.environment.capabilities.cloudVoiceTranscription);
+          : Boolean(environment?.serverConfig?.environment.capabilities.cloudVoiceTranscription));
       if (
-        !hasEnvironmentVoiceCapture ||
+        (capability !== null && !hasEnvironmentVoiceCapture) ||
         environment?.connection.phase !== "connected" ||
         !hasCapability ||
         !sessionHasScope(
@@ -131,6 +133,8 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
     }),
   );
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
+/** A computer that can work on words, also one that cannot hear. */
+export const wordsConnectionAtom = voiceConnections(null);
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
@@ -325,6 +329,7 @@ export const voiceHexLiveRouteAtom = Atom.make((get) => {
     environmentId: id,
     prepared: connection,
     grant,
+    atOnce: entersAtOnce(environment.serverConfig.settings.speechSteps),
     canSend: () =>
       registry.get(voiceGrantAtom) === grant &&
       registry.get(voiceConnectionAtom(id)) === connection,

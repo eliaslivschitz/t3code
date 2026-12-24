@@ -423,14 +423,17 @@ export class CanvasView {
   /** The first look: everything when it can be read that way, and else the beginning, readable. */
   begin() {
     this.fit();
-    const readable = 0.75;
-    if (this.zoom >= readable || !this.board.graph.nodes.length) return;
     const { nodes } = this.board.graph,
-      top = Math.min(...nodes.map((n) => n.y)),
+      { width } = this.view.getBoundingClientRect(),
+      across = Math.max(...nodes.map((n) => n.x)) - Math.min(...nodes.map((n) => n.x)) + 208,
+      // A phone is held near and shows few cards anyway, so there the words come first.
+      readable = width >= 760 ? 0.75 : Math.min(1, Math.max(0.9, (width - 36) / across));
+    if (this.zoom >= readable || !nodes.length) return;
+    const top = Math.min(...nodes.map((n) => n.y)),
       first = nodes.filter((n) => n.y < top + 40),
       middle = first.reduce((a, n) => a + n.x + 104, 0) / first.length;
     this.zoom = readable;
-    this.x = this.view.getBoundingClientRect().width / 2 - middle * readable;
+    this.x = width / 2 - middle * readable;
     this.y = 28 - top * readable;
     this.apply();
   }

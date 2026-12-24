@@ -805,17 +805,21 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "postProcess",
         Effect.fn("environment.voice.postProcess")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* postProcessing
-            .process(args.payload)
-            .pipe(
-              Effect.catch((error) =>
-                failEnvironmentInternal(
-                  "internal_error",
-                  error,
-                  isTextGenerationError(error.cause) ? error.cause.detail : undefined,
-                ),
+          const { rewrite, transcript } = args.payload;
+          const processed = rewrite
+            ? postProcessing
+                .rewrite({ ...rewrite, text: transcript })
+                .pipe(Effect.map((text) => ({ text })))
+            : postProcessing.process(args.payload);
+          return yield* processed.pipe(
+            Effect.catch((error) =>
+              failEnvironmentInternal(
+                "internal_error",
+                error,
+                isTextGenerationError(error.cause) ? error.cause.detail : undefined,
               ),
-            );
+            ),
+          );
         }),
       );
   }),

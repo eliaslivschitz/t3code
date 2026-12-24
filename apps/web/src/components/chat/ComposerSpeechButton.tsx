@@ -13,6 +13,7 @@ import {
   type PointerEvent,
 } from "react";
 
+import { DictationWaysMenu } from "./DictationWaysMenu";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
@@ -141,8 +142,10 @@ type SpeechControlsProps = {
    * beside this control, so the control keeps one size in every state.
    */
   floatingStatus?: boolean | undefined;
-  /** Hex dictation settings opened from the idle mic by right-click, long-press or the context-menu key. */
+  /** Hex dictation settings, in the menu that right-click, long-press or the context-menu key opens. */
   hexQuickMenu?: HexQuickMenuConfig | null | undefined;
+  /** Adds the canvases of the studio to that menu, where a computer hears and may be changed. */
+  choosesWay?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
   download?: DownloadProgress | undefined;
   onStart(): void;
@@ -171,9 +174,6 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressOpenedRef = useRef(false);
-  const updateEnvironmentSettings = useUpdateEnvironmentSettings(
-    props.hexQuickMenu?.environmentId ?? null,
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending touch long-press timer on unmount
   useEffect(
     () => () => {
@@ -205,7 +205,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const quickMenu = idle ? (props.hexQuickMenu ?? null) : null;
+  const hexMenu = props.hexQuickMenu ?? null;
+  const quickMenu = idle && (hexMenu !== null || props.choosesWay === true);
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -295,52 +296,74 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       {button}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuPopup anchor={anchorRef} side="top" align="end">
-          <MenuGroup>
-            <MenuGroupLabel>
-              <T>Hex dictation</T>
-            </MenuGroupLabel>
-            <MenuCheckboxItem
-              checked={quickMenu.live}
-              onCheckedChange={(checked) => updateEnvironmentSettings({ hexLive: checked })}
-            >
-              <T>Live dictation</T>
-            </MenuCheckboxItem>
-            <MenuCheckboxItem
-              checked={quickMenu.otherModelEnabled}
-              onCheckedChange={(checked) =>
-                updateEnvironmentSettings({ hexOtherModelEnabled: checked })
-              }
-            >
-              <T>Model for other languages</T>
-            </MenuCheckboxItem>
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuSub>
-            <MenuSubTrigger>
-              {gt`Hex hears: ${{ language: HEX_LANGUAGE_LABELS[quickMenu.language] }}`}
-            </MenuSubTrigger>
-            <MenuSubPopup>
-              <MenuRadioGroup
-                value={quickMenu.language}
-                onValueChange={(value) => {
-                  if (HEX_LANGUAGES.includes(value as HexLanguage)) {
-                    updateEnvironmentSettings({ hexLanguage: value as HexLanguage });
-                  }
-                }}
-              >
-                {HEX_LANGUAGES.map((code) => (
-                  <MenuRadioItem key={code} value={code} closeOnClick>
-                    <span className="flex items-center justify-between gap-3">
-                      {HEX_LANGUAGE_LABELS[code]}
-                      <MenuRadioItemIndicator />
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuSubPopup>
-          </MenuSub>
+          {props.choosesWay ? (
+            <MenuSub>
+              <MenuSubTrigger>
+                <T>Dictation pipeline</T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                <DictationWaysMenu onChosen={() => setMenuOpen(false)} />
+              </MenuSubPopup>
+            </MenuSub>
+          ) : null}
+          {props.choosesWay && hexMenu ? <MenuSeparator /> : null}
+          {hexMenu ? <HexMenuItems config={hexMenu} /> : null}
         </MenuPopup>
       </Menu>
+    </>
+  );
+}
+
+/** What the idle mic's quick menu changes about Hex. */
+function HexMenuItems({ config }: { config: HexQuickMenuConfig }) {
+  const gt = useGT();
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(config.environmentId);
+  return (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel>
+          <T>Hex dictation</T>
+        </MenuGroupLabel>
+        <MenuCheckboxItem
+          checked={config.live}
+          onCheckedChange={(checked) => updateEnvironmentSettings({ hexLive: checked })}
+        >
+          <T>Live dictation</T>
+        </MenuCheckboxItem>
+        <MenuCheckboxItem
+          checked={config.otherModelEnabled}
+          onCheckedChange={(checked) =>
+            updateEnvironmentSettings({ hexOtherModelEnabled: checked })
+          }
+        >
+          <T>Model for other languages</T>
+        </MenuCheckboxItem>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuSub>
+        <MenuSubTrigger>
+          {gt`Hex hears: ${{ language: HEX_LANGUAGE_LABELS[config.language] }}`}
+        </MenuSubTrigger>
+        <MenuSubPopup>
+          <MenuRadioGroup
+            value={config.language}
+            onValueChange={(value) => {
+              if (HEX_LANGUAGES.includes(value as HexLanguage)) {
+                updateEnvironmentSettings({ hexLanguage: value as HexLanguage });
+              }
+            }}
+          >
+            {HEX_LANGUAGES.map((code) => (
+              <MenuRadioItem key={code} value={code} closeOnClick>
+                <span className="flex items-center justify-between gap-3">
+                  {HEX_LANGUAGE_LABELS[code]}
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuSubPopup>
+      </MenuSub>
     </>
   );
 }

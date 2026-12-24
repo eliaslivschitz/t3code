@@ -23,6 +23,7 @@ export const studioVoice: StudioVoice = {
       correction: readDraftCorrectionGrant() !== null,
       cleanup: readCleanupGrant() !== null,
       attach: readRawAudioChoice() === true,
+      steps: null,
       terms: readCorrectionTerms(),
     };
   },

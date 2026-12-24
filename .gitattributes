@@ -10,3 +10,4 @@ apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
 packages/shared/assets/sound-studio.html linguist-generated
+packages/shared/assets/sound-dictation.html linguist-generated

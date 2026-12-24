@@ -1,10 +1,12 @@
 import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { T, useGT, Var } from "gt-react-native";
+import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
+  Keyboard,
   Linking,
   Platform,
   Pressable,
@@ -27,6 +29,8 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { DictationWaysSheet } from "./DictationWaysSheet";
+import { phoneSteps } from "./phoneSteps";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -142,20 +146,34 @@ export function ComposerDictationLevelPill(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      pointerEvents="none"
-      className="items-center"
-    >
-      <ComposerSurface
-        animateLayout={false}
-        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
-      >
-        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
-          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
-        </View>
-      </ComposerSurface>
+    <View pointerEvents="none" className="items-center gap-1">
+      <PhoneModelsNotice />
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <ComposerSurface
+          animateLayout={false}
+          style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
+        >
+          <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
+            <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+          </View>
+        </ComposerSurface>
+      </View>
+    </View>
+  );
+}
+
+/** Why no words come yet: the first dictation on this phone waits for its models. */
+function PhoneModelsNotice() {
+  const { loading } = useSyncExternalStore(phoneSteps.subscribe, phoneSteps.getSnapshot);
+  if (loading === null) return null;
+  const percent = Math.floor(loading * 100);
+  return (
+    <View className="rounded-full border border-border bg-card px-3 py-1">
+      <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">
+        <T>
+          Downloading the speech models, <Var>{percent}</Var>%. You can keep talking.
+        </T>
+      </Text>
     </View>
   );
 }
@@ -170,6 +188,8 @@ function VoiceActionButton(props: {
   readonly holdsIcon?: boolean;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
+  /** What holding the button does while there is nothing to cancel. */
+  readonly onChoose?: (() => void) | undefined;
 }) {
   const { scale } = useAndroidControlSizing();
   const gt = useGT();
@@ -187,12 +207,17 @@ function VoiceActionButton(props: {
         !props.disabled && "active:opacity-70",
       )}
       accessibilityActions={
-        props.onCancel ? [{ name: "cancel", label: gt`Cancel dictation` }] : undefined
+        props.onCancel
+          ? [{ name: "cancel", label: gt`Cancel dictation` }]
+          : props.onChoose
+            ? [{ name: "choose", label: gt`Choose a dictation pipeline` }]
+            : undefined
       }
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
+        else if (event.nativeEvent.actionName === "choose") props.onChoose?.();
       }}
-      onLongPress={props.onCancel}
+      onLongPress={props.onCancel ?? props.onChoose}
       disabled={props.disabled && !loading}
       onTouchStart={() => {
         touchIcon.current = props.disabled ? null : props.icon;
@@ -301,6 +326,7 @@ export function ComposerDictationButton(props: {
   // Sending while live dictation prepares goes to transcribing without recording first, so the
   // phase alone cannot tell which icon was up.
   const [lastIcon, setLastIcon] = useState<"mic" | "stop.fill">("mic");
+  const [choosing, setChoosing] = useState(false);
   const icon =
     phase === "recording" ? "stop.fill" : phase === "idle" || phase === "error" ? "mic" : lastIcon;
   if (icon !== lastIcon) setLastIcon(icon);
@@ -322,7 +348,7 @@ export function ComposerDictationButton(props: {
   const busy = pending || phase === "post-processing";
   const recording = phase === "recording";
 
-  return (
+  const button = (
     <VoiceActionButton
       size={props.size}
       accessibilityLabel={
@@ -341,6 +367,16 @@ export function ComposerDictationButton(props: {
       loading={busy}
       holdsIcon={pending && shownPending === null}
       onCancel={busy || recording ? props.onCancel : undefined}
+      // An audio recording goes to the model as it is, and through no pipeline.
+      onChoose={
+        props.rawAudio
+          ? undefined
+          : () => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+              Keyboard.dismiss();
+              setChoosing(true);
+            }
+      }
       onPress={
         recording
           ? props.onStop
@@ -352,5 +388,11 @@ export function ComposerDictationButton(props: {
             : props.onStart
       }
     />
+  );
+  return (
+    <>
+      {button}
+      {choosing ? <DictationWaysSheet onClose={() => setChoosing(false)} /> : null}
+    </>
   );
 }

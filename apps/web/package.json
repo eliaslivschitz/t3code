@@ -43,6 +43,7 @@
     "@t3tools/secret-provider-definitions": "workspace:*",
     "@t3tools/secret-provider-onepassword": "workspace:*",
     "@t3tools/shared": "workspace:*",
+    "@t3tools/sound-studio": "workspace:*",
     "@t3tools/terminal-ghostty": "workspace:*",
     "@t3tools/thread-graph-dom": "workspace:*",
     "@tanstack/react-pacer": "^0.19.4",

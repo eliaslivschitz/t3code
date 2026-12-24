@@ -12,6 +12,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { LIVE_CALL_PRESENTER, liveCallSession } from "./geminiLiveMobileSession";
 import { LiveCallPill } from "./LiveCallPill";
+import { PhoneStepsPage } from "./PhoneStepsPage";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -39,6 +40,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   return (
     <>
       <View className="flex-1">{props.children}</View>
+      <PhoneStepsPage />
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
     </>
   );

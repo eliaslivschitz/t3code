@@ -3,7 +3,11 @@ import { EnvironmentId, HEX_LIVE_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/hexPcmRecorder";
-import { HexLiveMobileSession, type HexLiveMobileTarget } from "./hexLiveMobileSession";
+import {
+  HexLiveMobileSession,
+  type HexLiveMobileRoute,
+  type HexLiveMobileTarget,
+} from "./hexLiveMobileSession";
 import { chooseDraftCorrection } from "./draftCorrectionPreference";
 import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
 import { acceptDraftEdits, replacementForRange } from "@t3tools/client-runtime/voice-input";
@@ -64,7 +68,7 @@ class TestSocket extends EventTarget {
   }
 }
 
-function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}) {
+function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}, route?: HexLiveMobileRoute) {
   const socketCreated = Promise.withResolvers<TestSocket>();
   vi.stubGlobal(
     "WebSocket",
@@ -94,22 +98,24 @@ function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}) {
   const environmentId = EnvironmentId.make("test-environment");
   const httpBaseUrl = "http://example.test";
   const session = new HexLiveMobileSession({
-    getRoute: () => ({
-      prepared: {
-        environmentId,
-        label: "Test environment",
-        httpBaseUrl,
-        socketUrl: "ws://example.test",
-        httpAuthorization: null,
-        target: new PrimaryConnectionTarget({
+    getRoute: () =>
+      route ?? {
+        prepared: {
           environmentId,
           label: "Test environment",
           httpBaseUrl,
-          wsBaseUrl: "ws://example.test",
-        }),
+          socketUrl: "ws://example.test",
+          httpAuthorization: null,
+          target: new PrimaryConnectionTarget({
+            environmentId,
+            label: "Test environment",
+            httpBaseUrl,
+            wsBaseUrl: "ws://example.test",
+          }),
+        },
+        atOnce: false,
+        canSend: () => true,
       },
-      canSend: () => true,
-    }),
     requestPermission: async () => true,
     configureRecording: async () => releaseRecording,
     selectInput: () => null,
@@ -624,6 +630,45 @@ it("keeps a failed correction editable and does not send it", async () => {
     unsubscribe();
     chooseDraftCorrection(false);
     session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the words of a draft that takes them at once until the end, also when it fails", async () => {
+  const dictate = async (
+    end: (input: Parameters<NonNullable<HexLiveMobileRoute["open"]>>[0]) => Promise<never> | null,
+  ) => {
+    const { session, target } = setup(
+      {},
+      {
+        prepared: null,
+        atOnce: true,
+        canSend: () => true,
+        open: (input) => {
+          input.onUpdate({ sessionId: "here", seq: 1, add: "first", tentative: "" });
+          input.onUpdate({ sessionId: "here", seq: 2, add: "second", tentative: "open" });
+          return {
+            feedPcm16le: () => {},
+            cancel: () => {},
+            finish: () => {
+              expect(target.readText()).toBe("Draft");
+              return (
+                end(input) ?? Promise.resolve({ sessionId: "here", seq: 3, add: "last", text: "" })
+              );
+            },
+          };
+        },
+      },
+    );
+    await session.start(target);
+    await session.stop();
+    session.dispose();
+    return target.readText();
+  };
+  try {
+    expect(await dictate(() => null)).toBe("Draft first second last");
+    expect(await dictate(() => Promise.reject(new Error("gone")))).toBe("Draft first second open");
+  } finally {
     vi.unstubAllGlobals();
   }
 });

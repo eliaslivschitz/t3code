@@ -370,7 +370,8 @@ export function clean<N extends BoardNode>(kit: Kit, graph: Graph<N>): Graph<N> 
 export function mend(kit: Kit, graph: Graph, like: Graph) {
   for (const n of like.nodes)
     if (kit.defs.get(n.type)?.fixed && !graph.nodes.some((o) => o.id === n.id))
-      graph.nodes.push(structuredClone(n));
+      // The phone app runs this too, and its engine has no `structuredClone`.
+      graph.nodes.push({ ...n, params: { ...n.params } });
   for (const w of like.wires)
     if (
       isFixed(kit, graph, w) &&

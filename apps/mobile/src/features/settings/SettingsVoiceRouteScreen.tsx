@@ -57,6 +57,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
+import { drawnStepsAtom, runsDrawnSteps } from "../voice-input/phoneSteps";
 import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
@@ -266,6 +267,7 @@ export function SettingsVoiceRouteScreen() {
     void loadDraftCorrectionEnabled().then(setDraftCorrection);
   }, []);
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
+  const runsPipeline = useAtomValue(drawnStepsAtom) !== null && runsDrawnSteps;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
@@ -287,11 +289,13 @@ export function SettingsVoiceRouteScreen() {
     <VoiceStatusRow
       label={gt`On-device transcription`}
       description={
-        transcriber === "checking"
-          ? gt`Checking…`
-          : transcriber === null
-            ? gt`Not available on this device`
-            : gt`Ready`
+        runsPipeline
+          ? gt`Runs the dictation pipeline from your studio. The first time, this device downloads its models.`
+          : transcriber === "checking"
+            ? gt`Checking…`
+            : transcriber === null
+              ? gt`Not available on this device`
+              : gt`Ready`
       }
     />
   ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind === "cloud" ? (
@@ -375,7 +379,11 @@ export function SettingsVoiceRouteScreen() {
         </SettingsSection>
         {status ? (
           <SettingsSection
-            footer={!grant && transcriber === null ? m(UNAVAILABLE_EXPLANATION) : undefined}
+            footer={
+              !grant && !runsPipeline && transcriber === null
+                ? m(UNAVAILABLE_EXPLANATION)
+                : undefined
+            }
           >
             {status}
           </SettingsSection>

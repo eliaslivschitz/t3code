@@ -21,44 +21,64 @@ const bundle = async (entry, plugins = [], format = "iife") => {
   });
   return result.outputFiles[0].text;
 };
-const worker = await bundle(src("worker.ts"));
-const page = await bundle(
-  src("main.ts"),
-  [
-    {
-      name: "worker-source",
-      setup(b) {
-        b.onResolve({ filter: /^studio:worker$/ }, () => ({ path: "worker", namespace: "studio" }));
-        b.onLoad({ filter: /.*/, namespace: "studio" }, () => ({
-          contents: worker,
-          loader: "text",
-        }));
+/** A page whose worker travels inside it, because a page in one file has no address to load it from. */
+const pageOf = async (entry, workerEntry) => {
+  const worker = await bundle(src(workerEntry));
+  const script = await bundle(
+    src(entry),
+    [
+      {
+        name: "worker-source",
+        setup(b) {
+          b.onResolve({ filter: /^studio:worker$/ }, () => ({
+            path: "worker",
+            namespace: "studio",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "studio" }, () => ({
+            contents: worker,
+            loader: "text",
+          }));
+        },
       },
-    },
-  ],
-  "esm",
-);
-const html = (await NodeFSP.readFile(src("page.html"), "utf8")).replace("/*SCRIPT*/", () =>
-  page.replaceAll("</script", "<\\/script"),
-);
-const css = await NodeFSP.readFile(src("page.css"), "utf8");
+    ],
+    "esm",
+  );
+  return script.replaceAll("</script", "<\\/script");
+};
 const [target] = process.argv.slice(2);
 const check = target === "--check";
-const out = target && !check ? target : NodePath.join(here, "../shared/assets/sound-studio.html");
+const asset = (name) => NodePath.join(here, "../shared/assets", name);
+const keep = async (out, kept, done) => {
+  if (check && done !== kept) {
+    console.error(
+      `${out} is not the build of its source. Run: node packages/sound-studio/build.mjs`,
+    );
+    process.exit(1);
+  }
+  if (!check) await NodeFSP.writeFile(out, done);
+  console.log(`${out} ${Math.round(Buffer.byteLength(done) / 1000)} KB`);
+};
+
+const studio = await pageOf("main.ts", "worker.ts");
+const html = (await NodeFSP.readFile(src("page.html"), "utf8")).replace("/*SCRIPT*/", () => studio);
+const css = await NodeFSP.readFile(src("page.css"), "utf8");
 const built = (ms) =>
   html
     .replace("/*CSS*/", () => css)
     .replace("/*BUILT*/", `${new Date(ms).toISOString().slice(0, 19)}Z`);
 // The phone opens the newest page it has, so the time moves on with every change, and only then.
 // "native" in page.html goes up together with NATIVE_LEVEL in LocalPages.kt.
+const out = target && !check ? target : asset("sound-studio.html");
 const kept = await NodeFSP.readFile(out, "utf8").catch(() => "");
 const last = Date.parse(/"t3-page" content="([^;"]+)/.exec(kept)?.[1]) || 0;
-const done = kept === built(last) ? kept : built(Math.max(Date.now(), last + 1000));
-if (check && done !== kept) {
-  console.error(`${out} is not the build of its source. Run: node packages/sound-studio/build.mjs`);
-  process.exit(1);
+await keep(out, kept, kept === built(last) ? kept : built(Math.max(Date.now(), last + 1000)));
+
+// The hidden page that runs the drawn steps of dictation on a phone.
+if (!target || check) {
+  const page = asset("sound-dictation.html");
+  await keep(
+    page,
+    await NodeFSP.readFile(page, "utf8").catch(() => ""),
+    `<!doctype html><meta charset="utf-8" /><script type="module">\n${await pageOf("dictation-page.ts", "dictation-worker.ts")}</script>\n`,
+  );
 }
-if (!check) await NodeFSP.writeFile(out, done);
-console.log(
-  `${out} ${Math.round(Buffer.byteLength(done) / 1000)} KB, worker ${Math.round(worker.length / 1000)} KB`,
-);

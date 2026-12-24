@@ -10,6 +10,7 @@ const MOST: typeof STUDIO_CANVAS_MAX_LENGTH = 64_000;
 /** How long a person who saves waits to hear whether the computer took it too. */
 const PATIENCE = 4000;
 type Canvases = readonly SavedCanvas[];
+type Kept = Pick<Store, "get" | "update">;
 const json = (canvases: Canvases) => JSON.parse(JSON.stringify(canvases)) as StudioValues[string],
   isSmall = (canvas: SavedCanvas) => JSON.stringify(canvas).length <= MOST,
   /** An id is the time when it was saved. The ids from before that were shorter, and by chance. */
@@ -22,22 +23,25 @@ const json = (canvases: Canvases) => JSON.parse(JSON.stringify(canvases)) as Stu
  */
 export class Shelf {
   canvases: Canvases = [];
+  onChange: () => void = () => undefined;
+  /** Whether what the computers have is in, or will not come. */
+  settled = true;
   /** Deleted here, until a computer knows about it. */
   private dropped: readonly string[] = [];
   /** What the computer has. An older T3 Code keeps none, and says nothing about them. */
   private theirs: Canvases | undefined;
   private deleted: readonly string[] = [];
   private readonly feature: string;
-  private readonly store: Store;
+  private readonly store: Kept;
   private readonly server: Server | undefined;
 
-  private constructor(feature: string, store: Store, server: Server | undefined) {
+  private constructor(feature: string, store: Kept, server: Server | undefined) {
     this.feature = feature;
     this.store = store;
     // Of its own, because the canvas next to it can work on another computer than the usual one.
     if (server?.has("canvases")) this.server = server.apart();
   }
-  static async open(feature: string, store: Store, server?: Server) {
+  static async open(feature: string, store: Kept, server?: Server) {
     const shelf = new Shelf(feature, store, server);
     shelf.dropped = (await store.get<string[]>(shelf.key("dropped"))) ?? [];
     const stored = (await store.get<Canvases>(shelf.key("canvases"))) ?? [];
@@ -50,15 +54,28 @@ export class Shelf {
     return this.feature === "sound" ? what : `${what}:${this.feature}`;
   }
 
+  private async put(name: string, graph: Graph) {
+    // The phone app runs this too, and its engine has no `structuredClone`.
+    const copy = JSON.parse(JSON.stringify(graph)) as Graph,
+      canvas = { id: Date.now().toString(36), name, graph: copy };
+    await this.keep((was) => [canvas, ...was]);
+    return canvas;
+  }
+  /** Saves it if a computer takes it, for someone who keeps nothing here. Answers whether it did. */
+  async addThere(name: string, graph: Graph) {
+    const canvas = await this.put(name, graph);
+    if (isSmall(canvas) && (await this.send()) === true) return true;
+    await this.drop(canvas.id);
+    return false;
+  }
   /** Answers what a person has to know about it, if anything. */
   async add(name: string, graph: Graph) {
-    const canvas = { id: Date.now().toString(36), name, graph: structuredClone(graph) };
-    await this.keep((was) => [canvas, ...was]);
+    const canvas = await this.put(name, graph);
     if (this.server && !isSmall(canvas))
       return "הוא גדול מדי כדי לעבור למכשירים האחרים, אז הוא רק כאן";
     const late = new Promise<undefined>((resolve) => setTimeout(resolve, PATIENCE)),
       refused = await Promise.race([this.send(), late]);
-    return refused && `הוא רק במכשיר הזה. ${refused}`;
+    return typeof refused === "string" ? `הוא רק במכשיר הזה. ${refused}` : undefined;
   }
   async drop(id: string) {
     await this.keepDropped((was) => [...was, id]);
@@ -85,16 +102,24 @@ export class Shelf {
     const listen = () => {
       stop();
       this.theirs = undefined;
-      lost = false;
+      this.settled = lost = false;
       stop = server.watch(
         "canvases",
         { paths: [named, gone] },
         (values) => {
           this.theirs = values[named] as unknown as Canvases | undefined;
           this.deleted = (values[gone] ?? []) as readonly string[];
-          if (this.theirs) void this.join(this.theirs, this.deleted).then(() => this.send());
+          if (this.theirs)
+            void this.join(this.theirs, this.deleted).then(() => {
+              this.settle();
+              return this.send();
+            });
+          else this.settle();
         },
-        () => (lost = true),
+        () => {
+          lost = true;
+          this.settle();
+        },
       );
     };
     server.onEnv((moved) => {
@@ -102,6 +127,10 @@ export class Shelf {
       else void this.send();
     });
     listen();
+  }
+  private settle() {
+    this.settled = true;
+    this.onChange();
   }
   /** Brings what a computer has together with what is only here. */
   private async join(theirs: Canvases, deleted: readonly string[]) {
@@ -117,24 +146,29 @@ export class Shelf {
         .toSorted((a, b) => savedAt(b) - savedAt(a));
     });
   }
-  /** Brings the computer what it does not have yet. Answers why it refused, if it did. */
-  private async send() {
+  /**
+   * Brings the computer what it does not have yet. Answers whether it has everything now, or why
+   * it refused.
+   */
+  private async send(): Promise<boolean | string> {
     const { server, theirs } = this,
       here = server?.here;
-    if (!server || !theirs || here?.state !== "on" || !here.can.operate) return undefined;
+    if (!server || !theirs || here?.state !== "on" || !here.can.operate) return false;
     const known = new Set([...theirs.map((c) => c.id), ...this.deleted]),
       kept = theirs.filter((c) => !this.dropped.includes(c.id)),
       // A computer refuses all of them for one that is too large, so that one stays only here.
       added = this.canvases.filter((c) => !known.has(c.id) && isSmall(c));
-    if (!added.length && kept.length === theirs.length) return undefined;
+    if (!added.length && kept.length === theirs.length) return true;
     const path = `named.${this.feature}`,
       change = { path, base: json(theirs), next: json([...added, ...kept]) };
     try {
-      await server.ask("canvases.save", { changes: [change] });
-      return undefined;
+      const saved = await server.ask("canvases.save", { changes: [change] });
+      // The next one can go before the computer tells about this one.
+      this.theirs = (saved[path] as unknown as Canvases | null | undefined) ?? this.theirs;
+      return true;
     } catch (no) {
       // Whatever fails stays saved here, and goes with the next change or connection.
-      return no instanceof Refusal && no.code === "failed" ? no.message : undefined;
+      return no instanceof Refusal && no.code === "failed" ? no.message : false;
     }
   }
 }

@@ -22,6 +22,7 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechModelDownload,
+  ModelSelection,
   SettingsSecretValue,
   SpeechAcceleration,
   SpeechModelUnloadTimeout,
@@ -44,6 +45,8 @@ import type { LiveCallOptions } from "./geminiLive.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+/** The person has stopped and waits for the words, so they rather come as they were said. */
+const REWRITE_TIMEOUT_MS = 30_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
@@ -492,6 +495,35 @@ export const postProcessEnvironmentTranscript = (
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
       client.postProcess({ headers, payload: { transcript, draft, options } }),
+  });
+
+/** Dictated text in the words that a rewriting step asks for, from a model that `prepared` reaches. */
+export const rewriteEnvironmentTranscript = (
+  prepared: PreparedConnection,
+  text: string,
+  rewrite: { readonly ask: string; readonly model: ModelSelection | null },
+  canSend: () => boolean,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.postProcess(),
+    canSend,
+    timeoutMs: REWRITE_TIMEOUT_MS,
+    run: ({ client, headers }) =>
+      client.postProcess({
+        headers,
+        payload: {
+          transcript: text,
+          draft: { text: "", selection: { start: 0, end: 0 } },
+          options: {
+            speechCustomWords: [],
+            speechPostProcessingPrompt: { mode: "custom", customInstructions: rewrite.ask },
+          },
+          rewrite,
+        },
+      }),
   });
 
 export const correctEnvironmentDraft = (

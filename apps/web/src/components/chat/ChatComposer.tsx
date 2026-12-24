@@ -2654,6 +2654,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}
             hexQuickMenu={speechInput.hexQuickMenu}
+            choosesWay={speechInput.choosesWay}
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}

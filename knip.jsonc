@@ -210,6 +210,11 @@
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,threadPage}.js!",
       ],
     },
+    "packages/sound-studio": {
+      "includeEntryExports": true,
+      // build.mjs bundles these by name.
+      "entry": ["src/{main,worker,dictation-page,dictation-worker}.ts"],
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

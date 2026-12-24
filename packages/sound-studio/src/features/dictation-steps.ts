@@ -1,19 +1,72 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import { PORTABLE } from "@t3tools/sound-studio/chain";
 import { sameCanvas } from "../bind.ts";
-import { defaults, portName, wiresOf, type BoardNode, type Graph, type Wire } from "../board.ts";
+import {
+  defaults,
+  freshId,
+  portName,
+  ROW,
+  wiresOf,
+  type BoardNode,
+  type Graph,
+  type Wire,
+} from "../board.ts";
 import type { Note, Values } from "../pipe.ts";
 import { DEFS } from "../registry.ts";
 import type { See } from "../see.ts";
 import { DRAFT, isOwn, MIDDLE, needsVoice, voiceKind } from "./dictation-cards.ts";
 import { savedSteps, STEPS, voicesFor, voicesOf } from "./dictation-voices.ts";
+import { onDevice } from "./dictation-way.ts";
 
 const ENGINE = "engine";
 /** A dictation without steps of its own. */
-const USUAL: Graph = {
+export const USUAL: Graph = {
   nodes: [{ id: ENGINE, type: ENGINE, x: 0, y: 0, params: {} }],
   wires: [...wiresOf(["mic > engine > draft"])],
 };
 const MOST = 40;
+const END = "draft";
+/** What a new card for rewriting asks, so that it works before anyone writes something in it. */
+export const TIDY = "לסדר את מה שנאמר לטקסט כתוב וקצר, בלי חזרות ובלי מילות גמגום. לא להוסיף כלום.";
+
+/** The words wait for the end, and enter the draft together. */
+export const entersOnce = (values: Values) =>
+  savedSteps(values)?.nodes.some((n) => n.type === END && n.params.enter === "once") === true;
+const intoDraft = ({ wires }: Graph) => wires.find((w) => w.to === END && w.out !== DRAFT);
+/** The card that replaces the words right before they enter. */
+export const lastRewrite = (graph: Graph) =>
+  graph.nodes.find((n) => n.type === "rewrite" && n.id === intoDraft(graph)?.from);
+/** Follows the choice of how the words enter: processing them at the end is a card of its own. */
+export function enter(graph: Graph, draft: BoardNode) {
+  const last = lastRewrite(graph),
+    wire = intoDraft(graph);
+  if (draft.params.enter === "redo" && !last && wire) {
+    const id = freshId(),
+      { x, y } = draft;
+    for (const n of graph.nodes) if (n.y >= y) n.y += ROW;
+    const params = { ...defaults(MIDDLE.get("rewrite")!), ask: TIDY };
+    graph.nodes.push({ id, type: "rewrite", x, y, params });
+    graph.wires = [
+      ...graph.wires.filter((w) => w !== wire),
+      { ...wire, to: id, in: "in" },
+      { from: id, out: "out", to: wire.to, in: wire.in },
+    ];
+  } else if (draft.params.enter === "live" && last && wire) {
+    const before = graph.wires.find((w) => w.to === last.id);
+    graph.nodes = graph.nodes.filter((n) => n !== last);
+    if (draft.y >= last.y + ROW) for (const n of graph.nodes) if (n.y >= draft.y) n.y -= ROW;
+    graph.wires = [
+      ...graph.wires.filter((w) => w.from !== last.id && w.to !== last.id),
+      ...(before ? [{ ...before, to: wire.to, in: wire.in }] : []),
+    ];
+  }
+}
+/** Shows on the draft what the cards before it do. */
+export function showEnter(graph: Graph) {
+  const draft = graph.nodes.find((n) => n.id === END);
+  if (draft && draft.params.enter !== "once")
+    draft.params = { ...draft.params, enter: lastRewrite(graph) ? "redo" : "live" };
+}
 
 /** The saved way between the microphone and the draft, and whether the usual recognition is on it. */
 export function drawn(values: Values): Graph & { readonly recognizes: boolean } {
@@ -29,14 +82,16 @@ export function drawn(values: Values): Graph & { readonly recognizes: boolean } 
       wires.some((w) => w.from === ENGINE || w.to === ENGINE),
   };
 }
-/** What stands between the microphone and the draft on a canvas. */
+/** What stands between the microphone and the draft on a canvas, and what the draft adds to it. */
 const between = ({ nodes, wires }: Graph) => ({
   nodes: nodes.flatMap(({ id, type, params }) =>
     type === ENGINE
       ? [{ id, type, params: {} }]
-      : MIDDLE.has(type)
-        ? [{ id, type, params: params as Record<string, Json> }]
-        : [],
+      : type === END && params.enter === "once"
+        ? [{ id, type, params: { enter: "once" } }]
+        : MIDDLE.has(type)
+          ? [{ id, type, params: params as Record<string, Json> }]
+          : [],
   ),
   wires: wires.filter((w) => w.out !== DRAFT),
 });
@@ -75,13 +130,15 @@ export function onTheWay({ nodes, wires }: Graph): ReadonlySet<string> {
   return new Set([...after].filter((id) => before.has(id)));
 }
 
+/** A device that runs the cards does it with the code of this same page. */
+const ON_DEVICE: readonly string[] = [...PORTABLE, "rewrite"];
 /** The steps that the computer that recognizes can run. Nothing until it told. */
 export const running = (see: See) => see.get("voice.status")?.steps;
 /** What a step does not do yet, as far as anyone knows. */
 export function lacking(type: string, see: See) {
   if (isOwn(type)) return "עוד לא קורה באמת. ההכתבה ממשיכה כאילו הכרטיס לא כאן";
   const def = DEFS.get(type),
-    steps = running(see),
+    steps = onDevice(see) ? ON_DEVICE : running(see),
     runs = steps ? steps.includes(type) : !def?.tool && !def?.role && !def?.speaks;
   return !MIDDLE.has(type) || runs
     ? undefined
@@ -101,7 +158,7 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     problems.push({
       text: `הדרך הזאת צריכה גרסה חדשה יותר של T3 Code ${see.at}, אז אי אפשר לשמור אותה עדיין`,
     });
-  if (savedSteps(base)?.nodes.some((n) => n.type !== ENGINE && !MIDDLE.has(n.type)))
+  if (savedSteps(base)?.nodes.some((n) => ![ENGINE, END].includes(n.type) && !MIDDLE.has(n.type)))
     problems.push({
       text: "יש בדרך השמורה כרטיס מגרסה חדשה יותר. כדי לא לאבד אותו צריך לעדכן את האפליקציה הזאת",
     });
@@ -112,7 +169,7 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
 export function stepWarnings(graph: Graph, values: Values, base: Values, see: See) {
   const way = onTheWay(graph),
     out: Note[] = [],
-    { failures = [] } = see.get("voice.status") ?? {};
+    { failures } = onDevice(see) ?? see.get("voice.status") ?? { failures: [] };
   for (const node of graph.nodes) {
     const def = MIDDLE.get(node.type),
       { params } = node;

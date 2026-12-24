@@ -29,6 +29,11 @@ export interface StudioVoiceDevice {
   readonly cleanup: boolean | null;
   /** Models that hear sound get the recording itself. */
   readonly attach: boolean;
+  /**
+   * With `device`: this app runs the drawn steps by itself, and what its last dictation went on
+   * without. `null` in an app that leaves the steps to a computer.
+   */
+  readonly steps: { readonly failures: readonly SpeechStepFailure[] } | null;
 }
 
 /** How speech recognition stands on one computer. A part that did not answer is `null`. */

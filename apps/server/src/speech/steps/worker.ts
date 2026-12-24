@@ -9,7 +9,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import type { ChainGraph, RunOptions, Tensor, Tensors } from "@t3tools/sound-studio/chain";
 import type * as Ort from "onnxruntime-node";
 
-import { StepsDictation, type StepsReply } from "./dictation.ts";
+import { StepsDictation, type StepsReply } from "@t3tools/sound-studio/steps";
 
 export type ToWorker =
   | {

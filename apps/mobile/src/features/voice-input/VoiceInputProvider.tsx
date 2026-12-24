@@ -30,6 +30,7 @@ import { HexLiveMobileSession } from "./hexLiveMobileSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
+import { phoneStepsRouteAtom, phoneStepsTranscriberAtom } from "./phoneSteps";
 import {
   cloudVoiceKeysAtom,
   voiceGrantAtom,
@@ -91,10 +92,12 @@ export const rawAudioChoiceAtom = Atom.make((get) => {
     : false;
 });
 
-const dictationEnabledAtom = Atom.make((get) => {
+const dictationWantedAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
-  if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)
-    return false;
+  return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false;
+});
+const dictationEnabledAtom = Atom.make((get) => {
+  if (!get(dictationWantedAtom)) return false;
   const destination = get(voiceGrantAtom)?.destination;
   if (!destination) return true;
   if (destination.kind === "cloud") {
@@ -112,12 +115,23 @@ const dictationEnabledAtom = Atom.make((get) => {
   return false;
 });
 
+/** Where words are written down while they are spoken: a computer with Hex, or the drawn way here. */
+const liveRouteAtom = Atom.make((get) => get(voiceHexLiveRouteAtom) ?? get(phoneStepsRouteAtom));
+const liveAvailableAtom = Atom.make(
+  (get) => get(dictationWantedAtom) && get(liveRouteAtom) !== null,
+);
+
+/** This device's own transcription: the way drawn in the studio, or else the system's. */
+const deviceTranscriberAtom = Atom.make(
+  (get) => get(phoneStepsTranscriberAtom) ?? get(localVoiceTranscriberAtom),
+);
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
   if (!get(dictationEnabledAtom)) return false;
   if (getNativeShowcaseScene() !== null) return true;
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
-  const transcriber = get(localVoiceTranscriberAtom);
+  const transcriber = get(deviceTranscriberAtom);
   return transcriber !== null && transcriber !== "checking";
 });
 
@@ -195,7 +209,9 @@ export const voiceInputAtom = Atom.make((get) => {
   };
   const recorder = createLazyVoiceRecorder({
     getDestination: () =>
-      session.getSnapshot().rawAudio || registry.get(voiceRouteAtom) !== null
+      session.getSnapshot().rawAudio ||
+      registry.get(voiceRouteAtom) !== null ||
+      registry.get(phoneStepsTranscriberAtom) !== null
         ? "environment"
         : "local",
     create: (destination) =>
@@ -220,7 +236,7 @@ export const voiceInputAtom = Atom.make((get) => {
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
-      const transcriber = registry.get(localVoiceTranscriberAtom);
+      const transcriber = registry.get(deviceTranscriberAtom);
       return transcriber === "checking" ? null : transcriber;
     },
     requestPermission: permission.requestPermission,
@@ -244,7 +260,7 @@ export const voiceInputAtom = Atom.make((get) => {
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
   const hexLiveSession = new HexLiveMobileSession({
-    getRoute: () => registry.get(voiceHexLiveRouteAtom),
+    getRoute: () => registry.get(liveRouteAtom),
     requestPermission: async () => (await permission.requestPermission()).granted,
     configureRecording,
     selectInput: (inputs) => selectInput(inputs)?.uid ?? null,
@@ -271,8 +287,8 @@ export const voiceInputAtom = Atom.make((get) => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
     hexLiveSession.cancel();
   });
-  get.subscribe(voiceHexLiveRouteAtom, (route) => {
-    if (!route) hexLiveSession.cancel();
+  get.subscribe(liveRouteAtom, (route) => {
+    if (!route && !hexLiveSession.hearsHere) hexLiveSession.cancel();
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {
     const { rawAudio, state } = session.getSnapshot();
@@ -302,7 +318,7 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, hexLiveSession, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
-  const isHexLiveAvailable = useAtomValue(voiceHexLiveRouteAtom) !== null;
+  const isHexLiveAvailable = useAtomValue(liveAvailableAtom);
   const batchSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const hexSnapshot = useSyncExternalStore(hexLiveSession.subscribe, hexLiveSession.getSnapshot);
   const hexActive = hexSnapshot.state.phase !== "idle";

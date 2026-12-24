@@ -261,6 +261,7 @@ it.each([
   ["apps/mobile/native/t3plus-android-control/src/main/Main.kt", "native", "none"],
   ["apps/mobile/native/t3plus-android-control/src/test/MainTest.kt", "none", "none"],
   ["packages/shared/assets/sound-studio.html", "bundle", "none"],
+  ["packages/shared/assets/sound-dictation.html", "bundle", "bundle"],
   ["pnpm-lock.yaml", "unknown", "unknown"],
   ["patches/expo-widgets@58.0.29.patch", "unknown", "unknown"],
   ["third-party-licenses.config.json", "unknown", "unknown"],
@@ -271,7 +272,8 @@ it.each([
   ["package.json", "none", "none"],
   ["apps/server/package.json", "none", "none"],
   ["packages/provider-cursor/src/server/CursorSdk.ts", "none", "none"],
-  ["packages/sound-studio/src/app.ts", "bundle", "none"],
+  ["packages/sound-studio/src/features/magic.ts", "bundle", "none"],
+  ["packages/sound-studio/src/steps.ts", "bundle", "bundle"],
   ["oxlint-plugin-t3code/rules/example.ts", "none", "none"],
   [".github/workflows/ci.yml", "none", "none"],
 ] as const)("routes %s to Plus as %s and to Lite as %s", (file, plus, lite) => {

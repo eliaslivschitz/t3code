@@ -12,7 +12,7 @@ import {
   type SpeechStream,
   type SpeechStreamWire,
 } from "../SpeechService.ts";
-import { concat, SR, type StepsReply } from "./dictation.ts";
+import { concat, SR, type StepsReply } from "@t3tools/sound-studio/steps";
 import type { SteppedDictation } from "./SpeechSteps.ts";
 
 /** Twice in a frame at most. The app gives up on a frame that has no answer after 25 s. */

@@ -401,7 +401,7 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
       // Built from packages/sound-studio and scripts/openwa.
-      "packages/shared/assets/{sound-studio,openwa-personal}.html",
+      "packages/shared/assets/{sound-studio,sound-dictation,openwa-personal}.html",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
       "apps/mobile/android/**",
