@@ -87,7 +87,7 @@ export const postRequest = (
   post: CameraPostStep | null,
 ) =>
   [
-    `לכתוב פוסט לאינסטגרם, לחשבון ${account}, לסרטון הזה. אם יש גרסה ערוכה, היא זו שעולה.`,
+    `לכתוב פוסט לאינסטגרם, לחשבון ${account}, לסרטון הזה. הכלי מצרף לבד את הגרסה הערוכה, אין צורך לחפש אותה.`,
     post?.prompt.trim() ||
       "הטקסט קצר, בשפה של הסרטון, לפי מה שנאמר בו באמת, עם שורה ראשונה שעוצרת ומעט האשטגים.",
     "כשהטקסט מוכן, להפעיל את הכלי `video_post` עם `action: draft`. הוא מראה לי את הפוסט ומחכה לאישור שלי. שום דבר לא עולה לפני שאישרתי.",
@@ -106,15 +106,17 @@ export const uploadSteps = ({
         "An upload of this post was started before. Look at the newest posts of the profile first. If it is there, do not upload: call done with its link.",
       ]
     : []),
-  `Find "${phone}" with device_list and open it with device_open. Use the agent-device command that it returns for every tap, text and screenshot, and go by what the screen shows, not by saved positions. If the phone is locked, ask the owner to unlock it and call failed. Never enter a PIN.`,
+  `Find "${phone}" with device_list and open it with device_open. If that phone is not on the list, call failed. Never use another phone. Use the agent-device command that it returns for every tap, text and screenshot, and go by what the screen shows, not by saved positions. If the phone is locked, ask the owner to unlock it and call failed. Never enter a PIN.`,
   `Copy the video to the phone: adb -s <deviceId> push "${file}" /sdcard/Movies/T3/ and then adb -s <deviceId> shell content call --method scan_volume --uri content://media --arg external_primary. In Git Bash, set MSYS_NO_PATHCONV=1 first.`,
-  `Open Instagram and check on the profile that the account is ${account}. Switch to it if it is on the list of accounts. If it is not, call failed. Never sign in.`,
+  `Open Instagram with agent-device open com.instagram.android --test-ime, which can type Hebrew and emoji, and check on the profile that the account is ${account}. Switch to it if it is on the list of accounts. If it is not, call failed. Never sign in.`,
   "Start a new reel with the newest video, continue to the caption, and enter the text exactly as it is here. Dismiss anything that offers more, and change no setting.",
   "Before the last tap, take a screenshot and compare the video, the whole text and the account.",
   share
     ? "Tap Share once. Keep Instagram open until the post is on the profile: closing the app or the device stops the upload. If the result is unclear, look at the profile. Never tap Share twice."
     : "Stop before Share and leave that screen open, because the owner taps it. Do not close the app.",
-  `Delete the copy from /sdcard/Movies/T3/${share ? "" : " only after it was shared"}. Touch nothing else on the phone.`,
+  share
+    ? "Delete the copy from /sdcard/Movies/T3/. Touch nothing else on the phone."
+    : "Leave the copy in /sdcard/Movies/T3/, because the open screen still reads it. Touch nothing else on the phone.",
   share
     ? "Call done with the link of the post. If it could not be uploaded, call failed and say why."
     : "Call done without a link. If it could not be prepared, call failed and say why.",

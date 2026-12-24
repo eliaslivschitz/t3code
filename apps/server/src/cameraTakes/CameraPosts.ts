@@ -153,8 +153,10 @@ export const make = Effect.gen(function* () {
       messageRoles: ["user"],
     });
     const request = records.runtimeRequests.find((candidate) => candidate.id === requestId);
-    if (request?.status === "pending") return { type: "pending", text: undefined } as const;
-    const text = writtenAnswer(request?.answers);
+    // The draft is saved a moment before its question is there.
+    if (!request) return { type: "unasked", text: undefined } as const;
+    if (request.status === "pending") return { type: "pending", text: undefined } as const;
+    const text = writtenAnswer(request.answers);
     if (!text) return { type: "none", text } as const;
     // A person answers from a client. What another agent answers arrives as sent by the server.
     const message = records.messages.find(
@@ -250,6 +252,7 @@ export const make = Effect.gen(function* () {
       if (answer.type !== "approved")
         return yield* refuse(
           {
+            unasked: "The owner was not asked about this text. Call draft again.",
             pending:
               "The owner has not answered yet. End your turn: the answer arrives as a message.",
             none: "The owner closed the question without an answer. Do not upload. Draft again only if they ask.",
@@ -321,6 +324,7 @@ export const make = Effect.gen(function* () {
     return {
       status: (
         {
+          unasked: "writing",
           pending: "asked",
           none: "declined",
           declined: "declined",

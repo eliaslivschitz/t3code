@@ -35,6 +35,12 @@ On the phone that films, add a **תצוגה** (view) step to a camera pipeline t
 
 **An effect that doesn't exist yet**: Describe it in a thread, such as "make the background black and white and let the edges glow when I speak". The agent writes it into the **פילטר** (filter) step of a pipeline, as **אפקט משלך** (your own effect), and you see it in the camera's picture and in the saved video. Connect **זיהוי בתמונה** (find in the picture) to the filter when the effect should tell a person from the background. If your phone can't run an effect, the camera stays open without it and says why.
 
+**From a take to Instagram**: Add **אינסטגרם** to the camera canvas, or pick the ready-made way **עד אינסטגרם**. Write which account posts and which phone uploads. For every new take, an agent then writes the post in the take's thread and shows you the text and the video. Nothing goes out until you approve that post, with the button or by answering "yes". Any other answer is a change request, and you are asked again about the new text. To post a take that is already there, ask in its thread.
+
+- The upload uses the Instagram app on a phone that is connected to the computer that received the take, the way you would do it by hand. Set the phone up first under [Devices](./devices.md), and sign in to the account yourself. The phone's screen is busy for a few minutes, and it has to be unlocked.
+- Turn off **לשתף לבד אחרי האישור** (share by itself after approval) to keep the last tap for yourself.
+- **הטקסט של הפוסט** (the text of the post) says how to write, such as length, tone, and hashtags.
+
 A camera pipeline that you save on a computer is on a connected phone within seconds. A phone that was off gets it the next time it connects. If the same pipeline was changed in two places meanwhile, both stay: the newest one keeps its place, and the other becomes a copy named after the device it came from. Which pipelines run, and which models are installed, stay choices of each phone.
 
 ## Try it and follow it

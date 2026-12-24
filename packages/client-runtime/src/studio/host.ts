@@ -1,4 +1,9 @@
-import { type AuthSessionState, EnvironmentId, type ReadAloudSettings } from "@t3tools/contracts";
+import {
+  type AuthSessionState,
+  EnvironmentId,
+  type ReadAloudSettings,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -198,6 +203,8 @@ export interface StudioHost {
         >
       >
     >;
+    /** Also finds a thread that no list shows, like the chat of a video. */
+    readonly threadShellAtom?: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
     /** Starts a chat. Left out for an agent, which has a tool of its own for that. */
     readonly start?: {
       readonly source: "web" | "mobile";
