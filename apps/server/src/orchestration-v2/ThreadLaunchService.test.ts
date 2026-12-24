@@ -1013,7 +1013,11 @@ it.live("reopens one idle gallery thread per upload outside the project list", (
           }),
           [],
         );
-      }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+      }).pipe(
+        Effect.provide(
+          CameraPosts.layer.pipe(Layer.provideMerge(Layer.mergeAll(takes, fixture.layer))),
+        ),
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
 );
@@ -1079,7 +1083,11 @@ it.live(
           yield* threads.dispatch({ type: "thread.delete", commandId, threadId });
           yield* (yield* CameraThreads.make).resume;
           assert.isNull(yield* threads.getThreadShell(threadId));
-        }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+        }).pipe(
+          Effect.provide(
+            CameraPosts.layer.pipe(Layer.provideMerge(Layer.mergeAll(takes, fixture.layer))),
+          ),
+        );
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
 );
@@ -1127,7 +1135,7 @@ it.live("uploads the post of a video only after a person approved exactly that t
         const threads = yield* ThreadManagement.ThreadManagementService;
         const threadId = cameraThreadId(take.takeId);
         yield* (yield* CameraThreads.make).resume;
-        const posts = yield* CameraPosts.make;
+        const posts = yield* CameraPosts.CameraPosts;
         const refusal = posts.upload(threadId).pipe(Effect.flip);
         const answer = (text: string, createdBy: "user" | "agent") =>
           Effect.gen(function* () {
@@ -1159,6 +1167,18 @@ it.live("uploads the post of a video only after a person approved exactly that t
         yield* answer("כן, תפרסם", "user");
         assert.deepEqual(yield* posts.status(threadId), { status: "approved" });
 
+        const saved = `${video}.t3post.json`;
+        const approved = yield* fs.readFileString(saved);
+        yield* fs.writeFileString(saved, approved.replace("Fourth text", "Unseen text"));
+        assert.include((yield* refusal).message, "was not asked");
+        yield* fs.remove(saved);
+        yield* posts.draft(threadId, { text: "After the file was lost" });
+        assert.include((yield* refusal).message, "has not answered");
+        yield* answer("תכין את הפוסט", "user");
+        assert.include((yield* refusal).message, "did not approve");
+
+        yield* posts.draft(threadId, { text: "Another text" });
+        yield* answer("לפרסם", "user");
         yield* fs.writeFileString(video, "another video");
         assert.include((yield* refusal).message, "changed after");
         yield* posts.draft(threadId, { text: "Fifth text" });
@@ -1173,7 +1193,14 @@ it.live("uploads the post of a video only after a person approved exactly that t
         yield* posts.finish(threadId, { url });
         assert.deepEqual(yield* posts.status(threadId), { status: "published", url });
         assert.include((yield* refusal).message, "published already");
-      }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+        yield* posts.draft(threadId, { text: "One more post" });
+        yield* answer("לא לפרסם", "user");
+        assert.deepEqual(yield* posts.status(threadId), { status: "published", url });
+      }).pipe(
+        Effect.provide(
+          CameraPosts.layer.pipe(Layer.provideMerge(Layer.mergeAll(takes, fixture.layer))),
+        ),
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
 );

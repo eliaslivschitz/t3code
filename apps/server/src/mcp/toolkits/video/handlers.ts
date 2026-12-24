@@ -51,7 +51,7 @@ export const layer = McpToolAccess.toLayer(
         >
       >();
     const transcribeUpload = yield* makeUploadTranscriber;
-    const posts = yield* CameraPosts.make;
+    const posts = yield* CameraPosts.CameraPosts;
     return {
       video_probe: McpToolAccess.readsAsCaller((input) => run({ ...input, op: "probe" })),
       t3_transcribe_upload: McpToolAccess.writesWithCapability(({ attachmentId }) =>

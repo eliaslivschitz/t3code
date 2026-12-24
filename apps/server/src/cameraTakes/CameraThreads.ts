@@ -57,7 +57,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const posts = yield* CameraPosts.make;
+  const posts = yield* CameraPosts.CameraPosts;
 
   const ensureCameraProject = Effect.fn("CameraThreads.ensureCameraProject")(function* () {
     const workspaceRoot = takes.mediaRoot;

@@ -31,9 +31,9 @@ const POST: Readonly<Record<PostStatus, Say>> = {
   waiting: ["מחכה שהשלבים יסתיימו", ""],
   writing: ["הטקסט עוד נכתב", ""],
   asked: ["מחכה לאישור שלך", "slow"],
-  approved: ["אישרת, ועוד רגע עולה", ""],
-  declined: ["לא עולה, לפי מה שהחלטת", ""],
-  uploading: ["עולה עכשיו מהטלפון", ""],
+  approved: ["אישרת, והסוכן מתחיל", ""],
+  declined: ["לא אושר, ולא עולה", ""],
+  uploading: ["הסוכן מכין אותו עכשיו בטלפון", ""],
   ready: ["מוכן בטלפון, ומחכה שתלחץ על שיתוף", "slow"],
   published: ["עלה", ""],
   failed: ["לא עלה", "failed"],
@@ -89,6 +89,18 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
     render = ran("render"),
     /** Archived or deleted, and then nothing is sent there. */
     gone = desk.see.threads.get(take.threadId) === null,
+    /** Why an agent has nothing to do yet. */
+    held = (): Say =>
+      works(take)
+        ? POST.waiting
+        : [
+            status === "failed" || error !== null
+              ? "לא התחיל, כי שלב לפניו נכשל"
+              : gone
+                ? "לא התחיל, כי השיחה בארכיון או נמחקה"
+                : "הסרטון עוד לא נשלח אליו",
+            "slow",
+          ],
     say = (step: Step, run: Take["timeline"][number] | undefined, done: (ms: number) => string) => {
       if (!run) return;
       path.add(step);
@@ -113,21 +125,7 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
   if (steps?.captions && wordless) says.set("captions", ["אין כתוביות, כי אין תמלול", "slow"]);
   if (steps?.agent && has("agent")) {
     if (take.agentStarted) path.add("agent");
-    says.set(
-      "agent",
-      take.agentStarted
-        ? ["קיבל את הסרטון", ""]
-        : works(take)
-          ? ["מחכה שהשלבים יסתיימו", ""]
-          : [
-              status === "failed" || error !== null
-                ? "לא התחיל, כי שלב לפניו נכשל"
-                : gone
-                  ? "לא התחיל, כי השיחה בארכיון או נמחקה"
-                  : "הסרטון עוד לא נשלח אליו",
-              "slow",
-            ],
-    );
+    says.set("agent", take.agentStarted ? ["קיבל את הסרטון", ""] : held());
   }
   const { instagram: post } = take;
   if (post && has("post")) {
@@ -136,12 +134,12 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
     if (now !== "waiting") path.add("post");
     says.set(
       "post",
-      written ? ["הטקסט מוכן", ""] : now === "writing" ? ["נכתב בשיחה", ""] : POST[now],
+      written ? ["הטקסט מוכן", ""] : now === "writing" ? ["נכתב בשיחה", ""] : held(),
     );
   }
   if (post && has("instagram")) {
     if (["uploading", "ready", "published", "failed"].includes(post.status)) path.add("instagram");
-    says.set("instagram", POST[post.status]);
+    says.set("instagram", post.status === "waiting" ? held() : POST[post.status]);
     if (post.error !== undefined) why.set("instagram", post.error);
   }
   return {

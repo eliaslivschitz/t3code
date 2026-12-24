@@ -9,9 +9,12 @@ import {
   type CameraTakeRecord,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -26,11 +29,13 @@ import { postQuestion, uploadSteps, verdictOf, writtenAnswer } from "./postText.
 /** Instagram cuts nothing off: it refuses a longer caption or one more hashtag. */
 const TEXT_LIMIT = 2_200;
 const HASHTAG_LIMIT = 30;
+const ACCOUNT = /^[\w.]{1,30}$/u;
+const PHONE_LIMIT = 128;
+const REQUEST_PREFIX = "video-post:";
 
 const SavedPost = Schema.Struct({
   version: Schema.Literal(1),
-  /** Counts the questions, so an answer to an older text never approves a newer one. */
-  round: Schema.Int,
+  /** The question about exactly this text and this file. */
   requestId: RuntimeRequestId,
   status: Schema.Literals(["asked", "uploading", "ready", "published", "failed"]),
   ...CameraNetworkStep.fields,
@@ -38,7 +43,10 @@ const SavedPost = Schema.Struct({
   file: Schema.String,
   sizeBytes: Schema.Number,
   modifiedAt: Schema.Number,
+  /** Stays on a later draft until it is known how that upload ended. */
   uploadStartedAt: Schema.optionalKey(Schema.Number),
+  /** An earlier post of this video, which stays public whatever happens to this one. */
+  earlier: Schema.optionalKey(Schema.Struct({ url: Schema.optionalKey(Schema.String) })),
   url: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
 });
@@ -78,16 +86,48 @@ export type PostOutcome =
   | { readonly url?: string | undefined; readonly error?: undefined }
   | { readonly error: string };
 
+interface PostUpload extends CameraNetworkStep {
+  readonly file: string;
+  readonly text: string;
+  readonly steps: readonly string[];
+}
+
 /**
  * The post of a filmed video, from its text to the network. The server keeps the text and the file
  * that the owner saw, and gives an agent the upload only after a person approved exactly those.
  */
-export const make = Effect.gen(function* () {
+export class CameraPosts extends Context.Service<
+  CameraPosts,
+  {
+    readonly draft: (
+      threadId: ThreadId,
+      input: PostDraft,
+    ) => Effect.Effect<{ readonly file: string }, CameraPostRefused | CameraPostError>;
+    readonly upload: (
+      threadId: ThreadId,
+    ) => Effect.Effect<PostUpload, CameraPostRefused | CameraPostError>;
+    /** How the upload ended. Without a link and without sharing, it waits in the app for the owner. */
+    readonly finish: (
+      threadId: ThreadId,
+      outcome: PostOutcome,
+    ) => Effect.Effect<
+      { readonly status: CameraTakePost["status"] },
+      CameraPostRefused | CameraPostError
+    >;
+    /** Where the post of a video stands, or null when no text was written for it. */
+    readonly status: (
+      threadId: ThreadId,
+    ) => Effect.Effect<CameraTakePost | null, CameraPostRefused | CameraPostError>;
+  }
+>()("t3/cameraTakes/CameraPosts") {}
+
+const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const takes = yield* CameraTakes.CameraTakes;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const random = yield* SecureRandom.SecureRandom;
   const lock = yield* Semaphore.make(1);
 
   const failing =
@@ -103,7 +143,11 @@ export const make = Effect.gen(function* () {
   const readPost = Effect.fnUntraced(function* (take: CameraTakeRecord) {
     const file = postFile(take);
     if (!(yield* fileSystem.exists(file))) return undefined;
-    return Option.getOrUndefined(decodePost(yield* fileSystem.readFileString(file)));
+    const post = decodePost(yield* fileSystem.readFileString(file));
+    // It may say that the video is public already, so it is never taken for a video without a post.
+    return Option.isSome(post)
+      ? post.value
+      : yield* refuse(`${file} cannot be read. Tell the owner, and do not post this video.`);
   });
   const writePost = Effect.fnUntraced(function* (take: CameraTakeRecord, post: SavedPost) {
     const file = postFile(take);
@@ -129,6 +173,13 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const questionOf = (post: SavedPost) =>
+    postQuestion({
+      ...post,
+      fileName: path.basename(post.file),
+      published: post.earlier !== undefined,
+    });
+
   /** The file to post: the one that was asked for, or else the newest edit, or else the original. */
   const fileOf = Effect.fnUntraced(function* (take: CameraTakeRecord, source: string | undefined) {
     if (source === undefined)
@@ -147,27 +198,29 @@ export const make = Effect.gen(function* () {
     return file;
   });
 
-  /** What the owner said about the text that is saved now. */
-  const answerTo = Effect.fnUntraced(function* (threadId: ThreadId, { requestId }: SavedPost) {
+  /** What the owner said about the post that is saved now. */
+  const answerTo = Effect.fnUntraced(function* (threadId: ThreadId, post: SavedPost) {
+    const messageId = MessageId.make(`async-answer:${post.requestId}`);
     const records = yield* threads.getThreadRecords(threadId, ["runtimeRequests", "messages"], {
-      messageRoles: ["user"],
+      messageIds: [messageId],
     });
-    const request = records.runtimeRequests.find((candidate) => candidate.id === requestId);
+    const request = records.runtimeRequests.find((candidate) => candidate.id === post.requestId);
     // The draft is saved a moment before its question is there.
     if (!request) return { type: "unasked", text: undefined } as const;
     if (request.status === "pending") return { type: "pending", text: undefined } as const;
     const text = writtenAnswer(request.answers);
     if (!text) return { type: "none", text } as const;
     // A person answers from a client. What another agent answers arrives as sent by the server.
-    const message = records.messages.find(
-      (candidate) => candidate.id === MessageId.make(`async-answer:${requestId}`),
-    );
+    const message = records.messages.find((candidate) => candidate.id === messageId);
     if (message === undefined || message.creationSource === "server")
       return { type: "stranger", text } as const;
-    return { type: verdictOf(text), text } as const;
+    // The answer carries the question that was on the screen, so the saved post has to match it.
+    if (!message.text.startsWith(questionOf(post).question))
+      return { type: "unasked", text } as const;
+    return { type: verdictOf(text, post.share), text } as const;
   });
 
-  const draft = Effect.fn("CameraPosts.draft")(
+  const draft: CameraPosts["Service"]["draft"] = Effect.fn("CameraPosts.draft")(
     function* (threadId: ThreadId, input: PostDraft) {
       const take = yield* takeOf(threadId);
       const step =
@@ -178,6 +231,8 @@ export const make = Effect.gen(function* () {
         return yield* refuse(
           "Instagram is not set up for this video. Ask the owner which account and which phone, and pass both.",
         );
+      if (!ACCOUNT.test(account) || phone.length > PHONE_LIMIT)
+        return yield* refuse(`"${account}" is not the name of an Instagram account.`);
       const text = input.text.trim();
       if (!text) return yield* refuse("text is empty.");
       const hashtags = text.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
@@ -190,31 +245,47 @@ export const make = Effect.gen(function* () {
       const run = ThreadManagementService.latestActiveRun(records);
       if (!run?.rootNodeId) return yield* refuse("Only a running turn can ask the owner.");
       const before = yield* readPost(take);
-      const round = (before?.round ?? 0) + 1;
-      const requestId = RuntimeRequestId.make(`video-post:${take.takeId}:${round}`);
-      const share = step?.share ?? true;
-      yield* writePost(take, {
+      if (before?.status === "uploading")
+        return yield* refuse(
+          "An upload of this video is running. Look at the phone, and call done or failed first.",
+        );
+      const earlier =
+        before?.status === "published"
+          ? before.url === undefined
+            ? {}
+            : { url: before.url }
+          : before?.earlier;
+      // A new id for every question, so no answer to an older text can approve this one.
+      const requestId = RuntimeRequestId.make(`${REQUEST_PREFIX}${yield* random.uuidV4()}`);
+      const post: SavedPost = {
         version: 1,
-        round,
         requestId,
         status: "asked",
         account,
         phone,
-        share,
+        share: step?.share ?? true,
         text,
         file,
         ...(yield* versionOf(file)),
-      });
-      const open = records.runtimeRequests.find(
-        (request) => request.id === before?.requestId && request.status === "pending",
+        ...(before?.uploadStartedAt === undefined || before.status === "published"
+          ? {}
+          : { uploadStartedAt: before.uploadStartedAt }),
+        ...(earlier === undefined ? {} : { earlier }),
+      };
+      yield* writePost(take, post);
+      yield* Effect.forEach(
+        records.runtimeRequests.filter(
+          ({ id, status }) => status === "pending" && id.startsWith(REQUEST_PREFIX),
+        ),
+        ({ id }) =>
+          threads.dispatch({
+            type: "thread.user-input.dismiss",
+            commandId: CommandId.make(`${id}:replaced`),
+            threadId,
+            requestId: id,
+          }),
+        { discard: true },
       );
-      if (open)
-        yield* threads.dispatch({
-          type: "thread.user-input.dismiss",
-          commandId: CommandId.make(`${open.id}:replaced`),
-          threadId,
-          requestId: open.id,
-        });
       yield* threads.dispatch({
         type: "user_input_request.record",
         commandId: CommandId.make(`${requestId}:ask`),
@@ -222,16 +293,7 @@ export const make = Effect.gen(function* () {
         runId: run.id,
         nodeId: run.rootNodeId,
         requestId,
-        questions: [
-          postQuestion({
-            account,
-            phone,
-            share,
-            text,
-            fileName: path.basename(file),
-            published: before?.status === "published",
-          }),
-        ],
+        questions: [questionOf(post)],
       });
       return { file };
     },
@@ -239,7 +301,7 @@ export const make = Effect.gen(function* () {
     failing("draft"),
   );
 
-  const upload = Effect.fn("CameraPosts.upload")(
+  const upload: CameraPosts["Service"]["upload"] = Effect.fn("CameraPosts.upload")(
     function* (threadId: ThreadId) {
       const take = yield* takeOf(threadId);
       const post = yield* readPost(take);
@@ -281,15 +343,14 @@ export const make = Effect.gen(function* () {
     failing("upload"),
   );
 
-  /** How the upload ended. Without a link and without sharing, it waits in the app for the owner. */
-  const finish = Effect.fn("CameraPosts.finish")(
+  const finish: CameraPosts["Service"]["finish"] = Effect.fn("CameraPosts.finish")(
     function* (threadId: ThreadId, outcome: PostOutcome) {
       const take = yield* takeOf(threadId);
       const post = yield* readPost(take);
-      if (post?.uploadStartedAt === undefined || post.status === "published")
+      if (!post || !["uploading", "ready", "failed"].includes(post.status))
         return yield* refuse("No upload of this video is running. Call upload first.");
       const { error: _error, ...rest } = post;
-      const status =
+      const status: SavedPost["status"] =
         outcome.error !== undefined
           ? "failed"
           : post.share || outcome.url !== undefined
@@ -310,8 +371,9 @@ export const make = Effect.gen(function* () {
     failing("finish"),
   );
 
-  /** Where the post of a video stands, or null when no text was written for it. */
-  const status = Effect.fn("CameraPosts.status")(function* (threadId: ThreadId) {
+  const status: CameraPosts["Service"]["status"] = Effect.fn("CameraPosts.status")(function* (
+    threadId,
+  ) {
     const post = yield* readPost(yield* takeOf(threadId));
     if (!post) return null;
     if (post.status !== "asked")
@@ -321,6 +383,8 @@ export const make = Effect.gen(function* () {
         ...(post.error === undefined ? {} : { error: post.error }),
       } satisfies CameraTakePost;
     const { type } = yield* answerTo(threadId, post);
+    if (post.earlier && (type === "none" || type === "declined"))
+      return { status: "published", ...post.earlier } satisfies CameraTakePost;
     return {
       status: (
         {
@@ -336,5 +400,7 @@ export const make = Effect.gen(function* () {
     } satisfies CameraTakePost;
   }, failing("status"));
 
-  return { draft, upload, finish, status };
+  return CameraPosts.of({ draft, upload, finish, status });
 });
+
+export const layer = Layer.effect(CameraPosts, make);
