@@ -148,14 +148,18 @@ class Link {
     name: K,
     input: StudioOps[K]["input"],
     seconds: number,
+    signal?: AbortSignal,
   ) {
     const id = ++this.last;
     return new Promise<StudioOps[K]["output"]>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiting.delete(id);
-        this.send({ t: "stop", id });
-        reject(new Refusal("unknown", "No answer came"));
-      }, seconds * 1000);
+      const quit = () => {
+          if (!this.waiting.delete(id)) return;
+          clearTimeout(timer);
+          this.send({ t: "stop", id });
+          reject(new Refusal("unknown", "No answer came"));
+        },
+        timer = setTimeout(quit, seconds * 1000);
+      signal?.addEventListener("abort", quit, { once: true });
       this.waiting.set(id, { resolve: resolve as (data: unknown) => void, reject, timer });
       this.send({ t: "ask", id, name, ...(env ? { env } : {}), input });
     });
@@ -279,8 +283,12 @@ export class Server {
   ask = <K extends StudioOp>(
     name: K,
     input: StudioOps[K]["input"],
-    { seconds = 60, env = this.env }: { seconds?: number; env?: string | null } = {},
-  ) => this.link.ask(env, name, input, seconds);
+    {
+      seconds = 60,
+      env = this.env,
+      signal,
+    }: { seconds?: number; env?: string | null; signal?: AbortSignal } = {},
+  ) => this.link.ask(env, name, input, seconds, signal);
   /** Follows one thing on one computer until the answer to this call is called. */
   watch = <K extends StudioTopic>(
     name: K,
