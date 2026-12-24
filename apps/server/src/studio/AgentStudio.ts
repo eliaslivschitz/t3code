@@ -67,6 +67,8 @@ const refused = (cause: unknown) =>
     cause,
   });
 const decodeCanvases = Schema.decodeUnknownEffect(Schema.Array(StudioCanvas));
+/** The page's code says `undefined` for what is not there, and a tool cannot send that. */
+const asJson = (answer: StudioAnswer) => JSON.parse(JSON.stringify(answer)) as StudioAnswer;
 const promised = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
 
 const make = Effect.gen(function* () {
@@ -179,12 +181,12 @@ const make = Effect.gen(function* () {
 
   const list: AgentStudio["Service"]["list"] = Effect.fn("AgentStudio.list")(function* (feature) {
     const { agent } = yield* open;
-    return yield* promised(() => agent.list(feature));
+    return asJson(yield* promised(() => agent.list(feature)));
   }, Effect.scoped);
 
   const read: AgentStudio["Service"]["read"] = Effect.fn("AgentStudio.read")(function* (input) {
     const { agent } = yield* open;
-    return yield* promised(() => agent.read(input.feature, input.canvas, input.cards));
+    return asJson(yield* promised(() => agent.read(input.feature, input.canvas, input.cards)));
   }, Effect.scoped);
 
   const edit: AgentStudio["Service"]["edit"] = Effect.fn("AgentStudio.edit")(function* (input) {

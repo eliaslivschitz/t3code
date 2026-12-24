@@ -150,13 +150,13 @@ const environment = (
     ),
   );
 
-const edit = Effect.fnUntraced(function* (
-  input: Omit<StudioInput, "action">,
+const call = Effect.fnUntraced(function* (
+  input: StudioInput,
   client: Partial<McpSchema.McpRequestContext["Service"]> = {},
 ) {
   const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
   const toolkit = yield* StudioToolkit;
-  const result = yield* toolkit.handle("t3_studio", { action: "edit", ...input } as never).pipe(
+  const result = yield* toolkit.handle("t3_studio", input as never).pipe(
     Stream.unwrap,
     Stream.runCollect,
     Effect.map((parts) => parts.at(-1)?.result),
@@ -173,6 +173,8 @@ const edit = Effect.fnUntraced(function* (
   );
   return { result, asked: yield* Ref.get(request) };
 });
+const edit = (input: Omit<StudioInput, "action">, client?: Parameters<typeof call>[1]) =>
+  call({ action: "edit", ...input }, client);
 const canAsk = {
   clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: { form: {} } }),
 };
@@ -189,6 +191,14 @@ const renamed = {
   feature: "threads",
   steps: [{ do: "set" as const, card: "Side", values: { name: "Second look" } }],
 };
+
+it.effect("every field of a card can be read", () =>
+  Effect.gen(function* () {
+    const card = { cards: [{ id: "guide", fields: expect.arrayContaining([expect.anything()]) }] };
+    const { result } = yield* call({ action: "read", feature: "magic", cards: ["guide"] });
+    expect(result).toMatchObject(card);
+  }).pipe(Effect.provide(environment())),
+);
 
 it.effect("a save works on what is saved by then, and never over what somebody else changed", () =>
   Effect.gen(function* () {
