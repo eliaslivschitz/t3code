@@ -735,7 +735,7 @@ const phrase: CreateProcessor = (c) => {
  */
 const HESITATION =
   /(^|\s)[^\s\p{L}\p{N}]*(?:א+ה+[מםה]*|א+מ+|א+מ{2,}ם|(?:ה+|ע+)מ+ם|ה+מ{2,}|מ{3,}ם?|[Uu]+h+m*|[Uu]m+|[EeAa]hm+|[Ee]rm+|[Hh]m+|[Mm]m{2,})[^\s\p{L}\p{N}]*(?=\s|$)/gu;
-export const withoutHesitations = (text: string) => text.replace(HESITATION, "").trimStart();
+const withoutHesitations = (text: string) => text.replace(HESITATION, "").trimStart();
 const fluent: CreateProcessor = (c) => {
   const shown = new Set<string>();
   return {

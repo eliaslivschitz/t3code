@@ -88,8 +88,8 @@ export type StepsPageStreamInput = {
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
   readonly onQuietLimit: () => void;
-  /** Part of the files that came, from 0 to 1, and null once all are here. */
-  readonly onLoading: (share: number | null) => void;
+  /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
+  readonly onLoading: (share: number | null, over?: true) => void;
   readonly onProblem: (problem: StepsPageProblem) => void;
   readonly onError: (error: Error) => void;
 };
@@ -112,7 +112,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   const end = () => {
     closed = true;
     input.signal.removeEventListener("abort", cancel);
-    input.onLoading(null);
+    input.onLoading(null, true);
   };
   const fail = (error: Error, tell = true) => {
     if (closed) return;

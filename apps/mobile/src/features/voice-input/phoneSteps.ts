@@ -136,7 +136,7 @@ class PhoneSteps {
     readonly tried?: boolean;
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
-    readonly onLoading?: (share: number | null) => void;
+    readonly onLoading?: (share: number | null, over?: true) => void;
     readonly onQuietLimit?: () => void;
     readonly onError: (error: Error) => void;
   }) {
@@ -169,9 +169,9 @@ class PhoneSteps {
       rewrite,
       onUpdate: input.onUpdate,
       onQuietLimit: () => input.onQuietLimit?.(),
-      onLoading: (loading) => {
+      onLoading: (loading, over) => {
         if (loading !== this.snapshot.loading) this.publish({ loading });
-        input.onLoading?.(loading);
+        input.onLoading?.(loading, over);
       },
       onProblem: (problem) => void problems.push(problem),
       onError: input.onError,
@@ -194,8 +194,8 @@ class PhoneSteps {
       signal,
       onUpdate: () => {},
       // How long the models took to download says nothing about how heavy this way is.
-      onLoading: (share) => {
-        if (coming && share === null) began = Date.now();
+      onLoading: (share, over) => {
+        if (coming && share === null && !over) began = Date.now();
         coming = share !== null;
       },
       // Its failure also ends `finish`, which is what this waits for.

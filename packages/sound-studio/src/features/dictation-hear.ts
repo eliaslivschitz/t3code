@@ -198,7 +198,7 @@ export function recording(desk: PipeDesk) {
         : [
             "מדברים עד דקה, וההקלטה עוברת בדרך שמצוירת כאן עכשיו, גם אם היא עוד לא שמורה. אחר כך אפשר לשנות משהו ולהעביר שוב את אותה הקלטה.",
             desk.changes.some((c) => c.path !== STEPS)
-              ? `מה ששונה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
+              ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
               : "",
             !here()
               ? ""
@@ -340,7 +340,11 @@ export function recording(desk: PipeDesk) {
   const send = async () => {
     const recorded = kept();
     if (!recorded || state !== "idle" || whyDeaf(desk)) {
-      if (state === "idle") tell();
+      if (state === "idle") {
+        if (take && !recorded)
+          bad("ההקלטה הזאת נשארת במכשיר, אז היא לא נשלחת למחשב. אפשר להקליט חדשה.");
+        else tell();
+      }
       return draw();
     }
     const { seconds, sound } = recorded,
