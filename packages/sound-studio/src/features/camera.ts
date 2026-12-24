@@ -27,8 +27,8 @@ import {
 import { openCamera, TAKES } from "./camera-runs.ts";
 import { picturesOf, saysView, VIEW, withViews } from "./camera-look.ts";
 import {
+  AGENT_PATHS,
   arrange,
-  at,
   CONTENT,
   drawSteps,
   readSteps,
@@ -143,7 +143,7 @@ const DOCS: Docs = {
 export const camera: Pipe = {
   id: "camera",
   title: "מצלמה ותוכן",
-  note: "מהתמונה בטלפון ועד הסרטון הערוך",
+  note: "מהתמונה בטלפון ועד הפוסט",
   icon: "camera",
   code: "apps/server/src/cameraTakes, packages/client-runtime/src/camera, apps/mobile/src/features/camera",
   about:
@@ -169,6 +169,7 @@ export const camera: Pipe = {
         ["take", "הדרך למחשב"],
         ["edit", "מה המחשב עושה לבד"],
         ["after", "אחרי העריכה"],
+        ["post", "הפרסום"],
       ],
       nodes: [START, ...LIVE, VIEW, ...CONTENT],
       kinds: {
@@ -272,5 +273,6 @@ export const camera: Pipe = {
   },
   tabs: [TAKES],
   main: { label: "הסרטונים", icon: "play", run: (desk) => desk.openTab(TAKES.id) },
-  starts: (_values, changes) => changes.some((c) => c.path === at("agent") && c.next !== null),
+  starts: (_values, changes) =>
+    changes.some((c) => AGENT_PATHS.includes(c.path) && c.next !== null),
 };
