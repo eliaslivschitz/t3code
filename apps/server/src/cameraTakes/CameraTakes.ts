@@ -181,7 +181,7 @@ export class CameraTakes extends Context.Service<
     readonly received: Effect.Effect<ReadonlyArray<CameraTakeRecord>, CameraTakeStorageError>;
     readonly list: (
       input: CameraTakeListInput,
-    ) => Effect.Effect<ReadonlyArray<CameraTakeRun>, CameraTakeStorageError>;
+    ) => Effect.Effect<ReadonlyArray<Omit<CameraTakeRun, "instagram">>, CameraTakeStorageError>;
     /** Where the worker stands with the steps of a take. What an agent exports does not count. */
     readonly progress: (take: CameraTakeRecord) => Effect.Effect<"working" | "done" | "failed">;
     /** Hands a take back to the worker when only its transcript is made. */
@@ -796,7 +796,7 @@ const make = Effect.gen(function* () {
           ...(note?.outputPath ? { revision: path.basename(note.outputPath) } : {}),
           ...(editedAt ? { editedAt } : {}),
           timeline: (yield* workerNote(record))?.timeline ?? [],
-        } satisfies CameraTakeRun;
+        } satisfies Omit<CameraTakeRun, "instagram">;
       }, loggedStorageError),
       { concurrency: 8 },
     );

@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   type CameraTakeRecord,
+  CameraTakeEditError,
   cameraThreadId,
   CommandId,
   DEFAULT_CAMERA_TAKES_SETTINGS,
@@ -27,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as CameraPosts from "../cameraTakes/CameraPosts.ts";
 import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as CameraThreads from "../cameraTakes/CameraThreads.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1080,6 +1082,100 @@ it.live(
         }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
+);
+
+it.live("uploads the post of a video only after a person approved exactly that text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const mediaRoot = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-camera-post-test-" }),
+      );
+      const fixture = makeLaunchFixture({
+        workspaceRoot: mediaRoot,
+        serverSettings: { defaultModelSelection: modelSelection },
+      });
+      const video = path.join(mediaRoot, "take-0001.mp4");
+      yield* fs.writeFileString(video, "original");
+      const take: CameraTakeRecord = {
+        ...cameraTake("take-0001", video),
+        receivedAt: DateTime.toEpochMillis(yield* DateTime.now),
+        steps: {
+          ...DEFAULT_CAMERA_TAKES_SETTINGS,
+          instagram: { account: "@studio", phone: "Note20", share: true },
+        },
+      };
+      const takes = Layer.mock(CameraTakes.CameraTakes)({
+        mediaRoot,
+        received: Effect.succeed([take]),
+        findTake: () => Effect.succeed(take),
+        requeue: () => Effect.void,
+        progress: () => Effect.succeed("done"),
+        editedFile: () =>
+          Effect.fail(new CameraTakeEditError({ reason: "not-ready", detail: "Not edited." })),
+        readEdit: (takeId) =>
+          Effect.succeed({
+            takeId,
+            status: "transcribed",
+            hook: null,
+            caption: null,
+            error: null,
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = cameraThreadId(take.takeId);
+        yield* (yield* CameraThreads.make).resume;
+        const posts = yield* CameraPosts.make;
+        const refusal = posts.upload(threadId).pipe(Effect.flip);
+        const answer = (text: string, createdBy: "user" | "agent") =>
+          Effect.gen(function* () {
+            const { runtimeRequests } = yield* threads.getThreadProjection(threadId);
+            const open = runtimeRequests.filter((request) => request.status === "pending");
+            assert.lengthOf(open, 1);
+            yield* threads.dispatch({
+              type: "runtime-request.respond",
+              commandId: CommandId.make(`answer:${open[0]!.id}`),
+              threadId,
+              requestId: open[0]!.id,
+              answers: { publish: text },
+              createdBy,
+              creationSource: createdBy === "user" ? "mobile" : "mcp",
+            });
+          });
+
+        assert.include((yield* refusal).message, "draft first");
+        yield* posts.draft(threadId, { text: "First text" });
+        assert.include((yield* refusal).message, "has not answered");
+        yield* answer("לפרסם", "agent");
+        assert.include((yield* refusal).message, "Only the owner");
+        yield* posts.draft(threadId, { text: "Second text" });
+        yield* answer("כן, אבל בלי האשטגים", "user");
+        assert.include((yield* refusal).message, "בלי האשטגים");
+        yield* posts.draft(threadId, { text: "Third text" });
+        yield* posts.draft(threadId, { text: "Fourth text" });
+        assert.deepEqual(yield* posts.status(threadId), { status: "asked" });
+        yield* answer("כן, תפרסם", "user");
+        assert.deepEqual(yield* posts.status(threadId), { status: "approved" });
+
+        yield* fs.writeFileString(video, "another video");
+        assert.include((yield* refusal).message, "changed after");
+        yield* posts.draft(threadId, { text: "Fifth text" });
+        yield* answer("לפרסם", "user");
+        assert.deepInclude(yield* posts.upload(threadId), {
+          file: video,
+          text: "Fifth text",
+          account: "studio",
+          phone: "Note20",
+        });
+        const url = "https://www.instagram.com/reel/1/";
+        yield* posts.finish(threadId, { url });
+        assert.deepEqual(yield* posts.status(threadId), { status: "published", url });
+        assert.include((yield* refusal).message, "published already");
+      }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  ),
 );
 
 it.live(

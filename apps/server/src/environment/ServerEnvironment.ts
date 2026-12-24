@@ -352,7 +352,7 @@ export const make = Effect.gen(function* () {
       telemetryTiers: true,
       magicComposerSync: true,
       userSettingsSync: true,
-      studioSettings: ["beads", "hooks", "instructions", "memory", "tasks", "watchdog"],
+      studioSettings: ["beads", "hooks", "instructions", "memory", "posts", "tasks", "watchdog"],
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

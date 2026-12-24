@@ -116,6 +116,7 @@ const NEWER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   hooks: ["lifecycleHooks.flows"],
   instructions: ["agentInstructions.linkPullRequests", "agentInstructions.own"],
   memory: ["continuityMemory"],
+  posts: ["cameraTakes.post", "cameraTakes.instagram"],
   watchdog: ["stallWatchdog.nudgeText", "stallWatchdog.response"],
 };
 function checkVersion(call: StudioCall, paths: readonly string[]) {
