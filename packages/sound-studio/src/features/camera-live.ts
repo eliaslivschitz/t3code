@@ -2,6 +2,7 @@ import {
   addNode,
   builtInPipeline,
   compilePipelines,
+  joinsItself,
   maskEffectsFor,
   NODE_SPECS,
   NODE_TYPES,
@@ -59,6 +60,7 @@ const STREAMS: Readonly<Record<StreamKind, string>> = {
     night: "לילה",
     film: "פילם",
     edge: "קווים",
+    own: "אפקט משלך",
     subjectBlur: "רקע מטושטש",
     subjectPop: "רק האדם בצבע",
     subjectStudio: "רקע של סטודיו",
@@ -144,7 +146,7 @@ function live(
       ...inputs.map((kind) => ({
         id: kind,
         kind,
-        label: STREAMS[kind],
+        label: type === "shader_effect" && kind === "mask" ? "אזור" : STREAMS[kind],
         ...(column === 2 && kind === "text" ? { many: true as const } : {}),
       })),
     ],
@@ -169,6 +171,24 @@ function live(
     ],
   };
 }
+/** What a new effect begins with, so that it already shows something. */
+const FIRST_EFFECT = `vec3 effect(vec2 uv) {
+  vec3 c = camera(uv);
+  float wave = 0.5 + 0.5 * sin(uv.y * 12.0 - time * 2.0);
+  vec3 tint = mix(vec3(0.2, 0.7, 1.0), vec3(1.0, 0.4, 0.7), wave);
+  return mix(c, c * tint * 1.6, strength);
+}`,
+  /** The same names as in `OwnEffect.kt` of the camera. */
+  EFFECT_CODE = `GLSL ES 3.00. Define \`vec3 effect(vec2 uv)\`, which answers the colour (0 to 1) of each point of the picture; helper functions and #define may stand above it. No main, no uniforms, no #version. uv is upright, as people see the picture, in the viewfinder and in the saved video: (0,0) is the bottom left, (1,1) the top right. Ready to use:
+vec3 camera(vec2 uv): the picture before the effect, at any point
+float mask(vec2 uv): what the card vision_model finds, 1 on the person or on what is near, 0 behind. It needs a wire from vision_model to this card, and is 1 everywhere without one
+float time: seconds since the effect started
+float strength: 0 to 1, the field "strength"
+float sound: 0 to 1, how loud the microphone hears it now, also before recording; 0 where no microphone is open, as in a view on the canvas
+float aspect: width / height
+vec2 pixel: one step to the next point, the same width in every size of the picture
+These names are taken, also inside effect.
+Drawn for every frame, up to 60 a second in 4K on a phone, so prefer few camera() calls (up to about 16), and give every loop a fixed number of rounds: one that does not end can take the camera down. Before saving, try it in html_preview: a WebGL2 page takes the same language, with these names as uniforms and functions of your own and a drawn test picture as the camera. The camera on the phone says it when the code cannot run, so ask the owner what they see.`;
 const changes = (p: Params) => p.model !== "face" && p.effect !== "none";
 
 export const LIVE: readonly NodeDef[] = [
@@ -206,8 +226,19 @@ export const LIVE: readonly NodeDef[] = [
         id: "effect",
         type: "select",
         label: "הפילטר",
-        options: pairs(EFFECTS, ["night", "film", "edge"]),
+        options: pairs(EFFECTS, ["night", "film", "edge", "own"]),
         value: "night",
+      },
+      {
+        id: "code",
+        type: "area",
+        code: true,
+        label: "הקוד של האפקט",
+        hint: "לא צריך לכתוב את זה לבד. מבקשים מסוכן בשיחה איך התמונה צריכה להיראות, והוא כותב. המצלמה מראה את זה מיד, ואם זה לא יכול לרוץ היא אומרת למה.",
+        agents: EFFECT_CODE,
+        placeholder: FIRST_EFFECT,
+        value: "",
+        when: (p) => p.effect === "own",
       },
       amount("strength", "עוצמה", 80),
       { ...amount("denoise", "ניקוי גרעיניות", 50), when: (p) => p.effect === "night" },
@@ -362,6 +393,13 @@ const BINDS: readonly Bind[] = [
   bind("mic_audio", "seconds", "voiceSeconds"),
   // What a missing filter, model or effect means is fixed in the camera, and is no general setting.
   bind("shader_effect", "effect", "shaderEffect", (saved) => saved ?? "night"),
+  bind(
+    "shader_effect",
+    "code",
+    "effectCode",
+    (saved) => saved ?? "",
+    (shown) => shown || null,
+  ),
   share("shader_effect", "strength", "strength"),
   share("shader_effect", "denoise", "nightDenoise"),
   bind("vision_model", "model", "visionModelId", (saved) => saved ?? "selfie"),
@@ -505,6 +543,8 @@ export function settleLive(graph: Graph, node: BoardNode, key: string) {
     if (!fits.some((effect) => effect === node.params.effect))
       node.params = { ...node.params, effect: fits[0] ?? "none" };
   }
+  if (key === "effect" && node.params.effect === "own" && !node.params.code)
+    node.params = { ...node.params, code: FIRST_EFFECT };
   if (key !== "") return;
   node.params = paramsOf(freshStep(type));
   // A new step works before any wire is drawn. One that was put on a wire keeps to that.
@@ -512,8 +552,8 @@ export function settleLive(graph: Graph, node: BoardNode, key: string) {
     leads = graph.wires.some((w) => w.from === type);
   for (const { type: other } of graph.nodes) {
     if (!isLive(other) || other === type) continue;
-    const feeds = wireStream(other, type),
-      fed = wireStream(type, other);
+    const feeds = joinsItself(other, type) && wireStream(other, type),
+      fed = joinsItself(type, other) && wireStream(type, other);
     if (feeds && !into.has(feeds))
       graph.wires.push({ from: other, out: feeds, to: type, in: feeds });
     if (fed && !leads) graph.wires.push({ from: type, out: fed, to: other, in: fed });
@@ -534,7 +574,7 @@ export const planOf = (
 const SKIPPED: Readonly<Record<SkipReason, string>> = {
   "no-camera": "לא מחובר למצלמה, אז זה לא יפעל",
   "no-output": "לא מוביל לשום מקום, אז זה לא יפעל",
-  "no-effect": "מחובר לתמונה, אבל לא נבחר מה לשנות בה",
+  "no-effect": "לא נבחר מה לשנות בתמונה",
   waiting: "מוסר מילים רק ל־Gemma, והיא לא פועלת כאן",
   "picture-taken": "הפילטר כבר משנה את התמונה, והיא מקבלת רק שינוי אחד",
   "no-model": "עוד לא בטלפון. מורידים אותו ב־AI Lab של המצלמה",
@@ -558,6 +598,10 @@ export function liveNotes(
     });
   else
     for (const { type, reason, modelId } of skipped) {
+      if (type === "shader_effect" && reason === "no-effect") {
+        out.push({ text: "עוד אין קוד לאפקט", node: type });
+        continue;
+      }
       const size = models?.find((m) => m.id === modelId)?.sizeBytes,
         who = modelId === undefined ? "" : `המודל של "${titleOf(type)}" `;
       out.push({
@@ -590,6 +634,7 @@ export function saysLive({ type, params }: BoardNode, plan: PipelinePlan, genera
     case "shader_effect":
       return `${EFFECTS[params.effect as CameraAiEffect]}${params.strength === null ? "" : ` · ${params.strength}%`}`;
     case "vision_model":
+      if (effect === "own" && plan.maskModelId === params.model) return `${model} · בשביל הפילטר`;
       return params.model === "face"
         ? "סופר פנים"
         : `${model} · ${EFFECTS[params.effect as CameraAiEffect]}`;

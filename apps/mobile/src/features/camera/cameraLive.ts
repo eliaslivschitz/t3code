@@ -20,6 +20,7 @@ import {
   lastLens,
   onCameraHeld,
   runVisionModels,
+  problemOfEffect,
 } from "./cameraSession";
 import { nativeCamera, type CameraAiState } from "./nativeCamera";
 
@@ -68,24 +69,32 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
   const mode = lens && preferredMode(lens, LIVE_MODE);
   if (!mode) throw new Error("The phone has no camera for this.");
   // The live language models stay off: a preview shows only the picture.
-  const plan = compilePipelines(
-    pipeline ? [pipeline] : [],
-    pipeline ? [pipeline.id] : [],
-    cameraAiSettings.snapshot(),
-    (modelId) => (models.some(({ id, ready }) => id === modelId && !ready) ? "no-model" : null),
-  );
+  const planWithout = (brokenCode: string | null) =>
+    compilePipelines(
+      pipeline ? [pipeline] : [],
+      pipeline ? [pipeline.id] : [],
+      cameraAiSettings.snapshot(),
+      (modelId) => (models.some(({ id, ready }) => id === modelId && !ready) ? "no-model" : null),
+      brokenCode,
+    );
+  const wanted = planWithout(null);
+  // Before the camera is asked for, so nobody waits for the camera meanwhile.
+  const effectProblem =
+    wanted.effectCode === null ? null : await problemOfEffect(camera, wanted.effectCode);
+  const plan = effectProblem === null ? wanted : planWithout(wanted.effectCode);
   const size = await enqueueCamera(async () => {
     if (!isCurrent()) return undefined;
     before ??= await camera.getAiState();
     camera.setAiEffectOptions({ ...plan.settings, autoNight: false });
-    camera.setAiEffect(plan.effect, plan.settings.strength);
+    camera.setAiEffect(plan.effect, plan.settings.strength, plan.effectCode);
     return camera.openLive(lens.id, mode.width, mode.height, mode.fps);
   });
   if (!size || !isCurrent()) return;
-  show({ state: "on", ...size });
+  show({ state: "on", ...size, ...(effectProblem === null ? {} : { text: effectProblem }) });
   const { failed } = await runVisionModels(camera, plan);
   if (!isCurrent()) return;
   const problems = [
+    ...(effectProblem === null ? [] : [effectProblem]),
     ...failed.values(),
     ...plan.skipped
       .filter(({ type, reason }) => type === "vision_model" && reason === "no-model")
@@ -98,8 +107,8 @@ async function start(camera: Camera, pipeline: CameraAiPipeline | null, show: Sh
 const closeWhenFree = (camera: Camera) =>
   enqueueCamera(async () => {
     if (current || !before) return;
-    // The camera screen takes the effect it finds for the user's own choice.
-    camera.setAiEffect(before.effect, before.strength);
+    // The camera screen takes the effect it finds for the user's own choice, which code never is.
+    camera.setAiEffect(before.effect === "own" ? "none" : before.effect, before.strength, null);
     before = undefined;
     await camera.close();
   });

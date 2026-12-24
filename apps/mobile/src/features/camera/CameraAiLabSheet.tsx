@@ -252,7 +252,7 @@ function FiltersTab(props: TabProps & { readonly effect: CameraAiEffect }) {
   const gt = useGT();
   const levels = useLevelOptions();
   const { settings } = props;
-  const filters: ReadonlyArray<{ value: CameraAiEffect; label: string }> = [
+  const filters: ReadonlyArray<{ value: CameraAiChoice["effect"]; label: string }> = [
     { value: "none", label: gt`Off` },
     { value: "night", label: gt`Night` },
     { value: "film", label: gt`Film` },
@@ -265,7 +265,7 @@ function FiltersTab(props: TabProps & { readonly effect: CameraAiEffect }) {
     >
       <Segmented
         options={filters}
-        value={props.effect}
+        value={props.effect === "own" ? undefined : props.effect}
         onChange={(effect) => {
           void Haptics.selectionAsync();
           props.onChoose({ effect });

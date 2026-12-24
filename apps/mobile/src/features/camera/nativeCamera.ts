@@ -273,7 +273,10 @@ interface T3CameraModule {
   getAiState(): Promise<CameraAiState>;
   downloadAiModel(modelId: string): Promise<CameraAiModelInfo[]>;
   deleteAiModel(modelId: string): Promise<CameraAiModelInfo[]>;
-  setAiEffect(effect: CameraAiEffect, strength: number): CameraAiState;
+  /** `code` is that of the effect `own`, which `checkAiEffect` had nothing against. */
+  setAiEffect(effect: CameraAiEffect, strength: number, code: string | null): CameraAiState;
+  /** Tries the code of an effect. Answers why this phone cannot run it, or null when it can. */
+  checkAiEffect(code: string): Promise<string | null>;
   setAiEffectOptions(options: CameraAiEffectOptions): CameraAiState;
   /** Makes exactly these models run, by id, and resolves once each has started or failed. */
   setAiVisionModels(

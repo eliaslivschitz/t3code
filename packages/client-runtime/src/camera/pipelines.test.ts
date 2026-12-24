@@ -140,6 +140,50 @@ describe("compilePipelines", () => {
     });
   });
 
+  it("runs an effect that comes as code, with the mask of the model that is wired to it", () => {
+    const written = "vec3 effect(vec2 uv) { return camera(uv) * mask(uv); }";
+    const filter = addNode(builtInPipeline("builtin-portrait")!, "shader_effect");
+    const own = (config: PipelineNodeConfig) => ({
+      ...filter,
+      id: "own",
+      nodes: filter.nodes.map((node) =>
+        node.type === "shader_effect"
+          ? { ...node, config: { shaderEffect: "own" as const, ...config } }
+          : node,
+      ),
+    });
+    const run = (pipeline: typeof filter, broken?: string) =>
+      compilePipelines([pipeline], [pipeline.id], BASE, undefined, broken);
+
+    // Nobody asked for the mask yet, so the portrait keeps its own effect waiting for the picture.
+    expect(run(own({ effectCode: written }))).toMatchObject({
+      effect: "own",
+      effectCode: written,
+      maskModelId: null,
+      skipped: [{ type: "vision_model", reason: "picture-taken" }],
+    });
+
+    const masked = toggleWire(own({ effectCode: written }), "vision_model", "shader_effect")!;
+    expect(run(masked)).toMatchObject({
+      effect: "own",
+      visionModels: [{ id: "selfie" }],
+      maskModelId: "selfie",
+      skipped: [],
+    });
+    expect(run(masked).settings).not.toHaveProperty("effectCode");
+
+    // The camera goes on without it, and the portrait gets the picture.
+    expect(run(masked, written)).toMatchObject({
+      effect: "subjectBlur",
+      effectCode: null,
+      skipped: [{ type: "shader_effect", reason: "failed" }],
+    });
+    expect(run(own({}))).toMatchObject({
+      effect: "subjectBlur",
+      skipped: [{ type: "shader_effect", reason: "no-effect" }],
+    });
+  });
+
   it("runs only the models that are ready, and FastVLM not for a Gemma that is missing", () => {
     const plan = compilePipelines(BUILT_IN_PIPELINES, ["builtin-director"], BASE, (modelId) =>
       modelId === "gemma4" ? "no-model" : null,

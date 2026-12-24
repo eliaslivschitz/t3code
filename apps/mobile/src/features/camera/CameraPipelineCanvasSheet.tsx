@@ -84,6 +84,8 @@ export function CameraPipelineCanvasSheet(props: {
   readonly models: ReadonlyArray<CameraAiModelInfo>;
   readonly progress: Record<string, CameraAiModelProgress>;
   readonly isModelMissing: (modelId: string) => boolean;
+  /** Why the phone could not run the effect that came as code. */
+  readonly effectProblem: string | null;
   readonly visionModels: ReadonlyArray<CameraAiVisionModel>;
   readonly dock: CameraDock;
   readonly onSave: (pipeline: CameraAiPipeline) => void;
@@ -137,12 +139,18 @@ export function CameraPipelineCanvasSheet(props: {
       case "no-output":
         return gt`${{ node }} leads nowhere. Connect it to an output.`;
       case "no-effect":
+        if (item.type === "shader_effect") {
+          return gt`This effect has no code yet. Ask an agent in a chat to write it.`;
+        }
         return gt`${{ node }} changes nothing. Pick what it does to the picture, or connect it to Take notes.`;
       case "waiting":
         return gt`${{ node }} waits for Gemma 4, the only step it is connected to.`;
       case "no-model":
         return gt`${{ node }} needs its model on the phone.`;
       case "failed":
+        if (item.type === "shader_effect") {
+          return gt`${{ node }} cannot run: ${{ problem: props.effectProblem ?? "" }}`;
+        }
         return gt`${{ node }} did not start. Stop and start the pipeline to try again.`;
       case "picture-taken":
         return gt`${{ node }} waits: the picture takes one effect, and ${{
@@ -669,11 +677,17 @@ function FilterConfig(props: ConfigProps & { readonly config: PipelineNodeConfig
             { value: "night", label: gt`Night` },
             { value: "film", label: gt`Film` },
             { value: "edge", label: gt`Sketch` },
+            { value: "own", label: gt`Your own` },
           ]}
           value={filter}
           onChange={(shaderEffect) => props.onChange({ shaderEffect })}
         />
       </SheetField>
+      {filter === "own" ? (
+        <AppText className="text-xs text-white/60">
+          {gt`Ask an agent in a chat for what the picture should look like. It writes the effect here, and the picture shows it at once.`}
+        </AppText>
+      ) : null}
       <SheetField label={gt`Effect strength`}>
         <Segmented
           options={STRENGTH_STEPS}

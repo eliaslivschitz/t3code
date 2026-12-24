@@ -40,7 +40,9 @@ enum class CameraAiEffect(val wire: String, val id: Int) {
   SUBJECT_STUDIO("subjectStudio", 6),
   DEPTH_BOKEH("depthBokeh", 7),
   DEPTH_SPOTLIGHT("depthSpotlight", 8),
-  DEPTH_MAP("depthMap", 9);
+  DEPTH_MAP("depthMap", 9),
+  /** Comes as code, and is drawn by [OwnEffect]. */
+  OWN("own", 10);
 
   val needsMask: Boolean
     get() = id >= SUBJECT_BLUR.id
@@ -65,7 +67,11 @@ class LiveFrame(val rgba: ByteArray, val width: Int, val height: Int)
  * rotation only swap an EGL surface and never interrupt a take.
  * AI effects run in the shader pass using optional async mask textures from the NPU worker.
  */
-class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
+class GlRenderer(
+  /** How loud it is right now, from 0 to 1, for an effect that listens. */
+  private val sound: () -> Float,
+  private val onFrame: (timestampNs: Long) -> Unit,
+) {
   private val thread = HandlerThread("t3camera-gl").apply { start() }
   private val handler = Handler(thread.looper)
 
@@ -120,6 +126,15 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   @Volatile var maskFeather: Float = 0.5f
   @Volatile var blurRadius: Float = 0.65f
   @Volatile var invertMask: Boolean = false
+  /** The code of [CameraAiEffect.OWN]. */
+  @Volatile var effectCode: String? = null
+  /** How far the phone is turned clockwise, by its sensor: an effect stands upright by it. */
+  @Volatile var heldDegrees = 0
+  private var ownEffect: OwnEffect? = null
+  /** Code that did not become an effect; it is not tried again with every frame. */
+  private var brokenCode: String? = null
+  private var ownStartedNs = 0L
+  private var frameNs = 0L
 
   private class PendingMask(val data: ByteArray, val width: Int, val height: Int, val rotationDegrees: Int)
   /** How the viewfinder was turned when the model saw the picture its mask belongs to. */
@@ -137,8 +152,6 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
 
   private val stMatrix = FloatArray(16)
   private val identityMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
-  private val quad: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
-  private val tex: FloatBuffer = floatBuffer(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
 
   private class Target(val surface: Surface, val egl: EGLSurface, var width: Int, var height: Int)
 
@@ -154,6 +167,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   /** Left-right flip of the viewfinder. Applied in screen space, not sensor space. */
   @Volatile var mirrorPreview = false
   private var encoderRotationDegrees = 0
+  /** How far a player turns the stored picture clockwise. */
+  private var encoderPlaybackDegrees = 0
   /** Left-right mirror of the played-back file, expressed in the encoder buffer's axes. */
   @Volatile private var encoderMirrorX = false
   @Volatile private var encoderMirrorY = false
@@ -334,6 +349,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       encoder?.let { releaseTarget(it) }
       encoder = createTarget(surface, width, height)
       encoderRotationDegrees = rotationDegrees
+      encoderPlaybackDegrees = containerRotation
       // The buffer is stored on its side whenever playback rotates by 90 or 270, so a
       // left-right mirror of the upright picture is a vertical flip of that buffer.
       val swapped = mirror && Math.floorMod(containerRotation, 180) == 90
@@ -346,6 +362,9 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       droppedFrames = 0L
     }
   }
+
+  /** Until everything that was drawn so far is done. */
+  fun awaitGpu() = runBlocking { GLES20.glFinish() }
 
   /** Stops drawing into the encoder but keeps its EGL surface, so the encoder can still end its stream. */
   fun pauseEncoding() {
@@ -432,6 +451,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     surfaceTexture.updateTexImage()
     surfaceTexture.getTransformMatrix(stMatrix)
     val timestampNs = surfaceTexture.timestamp
+    frameNs = timestampNs
     flushPendingMask()
     preview?.let { target ->
       if (!EGL14.eglMakeCurrent(display, target.egl, target.egl, context)) return@let
@@ -445,6 +465,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         mirrorPreview,
         false,
         effect,
+        displayRotationDegrees + heldDegrees,
       )
       drawFrames(target.width * sx, target.height * sy, target.width / 2f, target.height / 2f)
       EGL14.eglSwapBuffers(display, target.egl)
@@ -460,6 +481,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         encoderMirrorX,
         encoderMirrorY,
         effect,
+        encoderPlaybackDegrees,
       )
       EGLExt.eglPresentationTimeANDROID(display, target.egl, constantRateTimestamp(timestampNs))
       EGL14.eglSwapBuffers(display, target.egl)
@@ -610,7 +632,6 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     zoom: Float = 1f,
   ): ByteArray {
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.fbo)
-    // Flip vertically so glReadPixels (bottom-up) yields top-down RGBA row order for Bitmaps/models.
     draw(
       target.width,
       target.height,
@@ -618,8 +639,10 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       zoom,
       -displayRotationDegrees,
       mirror,
-      true,
+      false,
       if (applyCurrentEffect) effect else CameraAiEffect.NONE,
+      displayRotationDegrees + heldDegrees,
+      topDown = true,
     )
     val buf = target.buffer
     buf.position(0)
@@ -661,23 +684,52 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     mirrorX: Boolean,
     mirrorY: Boolean,
     activeEffect: CameraAiEffect,
+    /** How far clockwise the drawn picture has to be turned to stand upright. */
+    leanDegrees: Int,
+    /** Row by row from the top, as glReadPixels hands it to bitmaps and models. */
+    topDown: Boolean = false,
   ) {
     GLES20.glViewport(0, 0, width, height)
     GLES20.glClearColor(0f, 0f, 0f, 1f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-    GLES20.glUseProgram(program)
     // Flip the finished picture. A scale inside the texture matrix is in sensor space, and the
     // stream transform turns that into a vertical flip, so the selfie never looks mirrored.
     val position = FloatArray(16).also {
       Matrix.setIdentityM(it, 0)
-      Matrix.scaleM(it, 0, if (mirrorX) -sx else sx, if (mirrorY) -sy else sy, 1f)
+      Matrix.scaleM(it, 0, if (mirrorX) -sx else sx, if (mirrorY != topDown) -sy else sy, 1f)
     }
     val texMatrix = FloatArray(16)
     Matrix.multiplyMM(texMatrix, 0, stMatrix, 0, rotationAroundMiddle(rotationDegrees), 0)
-    GLES20.glUniformMatrix4fv(uPosLoc, 1, false, position, 0)
-    GLES20.glUniformMatrix4fv(uTexLoc, 1, false, texMatrix, 0)
     // The models saw the picture as the viewfinder has it, and the encoder's lies on its side.
     val maskMatrix = rotationAroundMiddle(rotationDegrees + maskRotationDegrees)
+    val own = if (activeEffect == CameraAiEffect.OWN) currentOwnEffect() else null
+    if (own != null) {
+      val flip = flipAroundMiddle(mirrorX, mirrorY)
+      val toDrawn = product(flip, rotationAroundMiddle(leanDegrees))
+      val lies = Math.floorMod(rotationDegrees + leanDegrees, 180) == 90
+      own.draw(
+        OwnEffect.Look(
+          position = position,
+          upright = product(rotationAroundMiddle(-leanDegrees), flip),
+          camera = product(texMatrix, toDrawn),
+          mask = product(maskMatrix, toDrawn),
+          width = if (lies) contentHeight else contentWidth,
+          height = if (lies) contentWidth else contentHeight,
+          hasMask = hasMask,
+          strength = effectStrength.coerceIn(0f, 1f),
+          seconds = (frameNs - ownStartedNs) / 1e9f,
+          sound = sound().coerceIn(0f, 1f),
+        ),
+        QUAD,
+        TEX,
+        textureId,
+        maskTextureId,
+      )
+      return
+    }
+    GLES20.glUseProgram(program)
+    GLES20.glUniformMatrix4fv(uPosLoc, 1, false, position, 0)
+    GLES20.glUniformMatrix4fv(uTexLoc, 1, false, texMatrix, 0)
     GLES20.glUniformMatrix4fv(uMaskLoc, 1, false, maskMatrix, 0)
     GLES20.glUniform1i(uEffectLoc, activeEffect.id)
     GLES20.glUniform1f(uStrengthLoc, effectStrength.coerceIn(0f, 1f))
@@ -690,9 +742,9 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     GLES20.glUniform1f(uBlurRadiusLoc, blurRadius.coerceIn(0f, 1f))
     GLES20.glUniform1i(uInvertMaskLoc, if (invertMask) 1 else 0)
     GLES20.glEnableVertexAttribArray(aPosLoc)
-    GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quad)
+    GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, QUAD)
     GLES20.glEnableVertexAttribArray(aTexLoc)
-    GLES20.glVertexAttribPointer(aTexLoc, 2, GLES20.GL_FLOAT, false, 0, tex)
+    GLES20.glVertexAttribPointer(aTexLoc, 2, GLES20.GL_FLOAT, false, 0, TEX)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
     GLES20.glUniform1i(sTexLoc, 0)
@@ -702,8 +754,31 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
   }
 
-  private fun rotationAroundMiddle(degrees: Int) = FloatArray(16).also {
-    Matrix.setIdentityM(it, 0)
+  /** Its code was tried before it came here, so it compiles; if not, the picture stays as it is. */
+  private fun currentOwnEffect(): OwnEffect? {
+    val code = effectCode ?: return null
+    ownEffect?.let { if (it.code == code) return it }
+    if (code == brokenCode) return null
+    val next = runCatching { OwnEffect(code) }.getOrNull()
+    if (next == null) {
+      brokenCode = code
+      return null
+    }
+    ownEffect?.release()
+    ownStartedNs = frameNs
+    return next.also { ownEffect = it }
+  }
+
+  private fun product(left: FloatArray, right: FloatArray) =
+    FloatArray(16).also { Matrix.multiplyMM(it, 0, left, 0, right, 0) }
+
+  private fun flipAroundMiddle(x: Boolean, y: Boolean) = unturned().also {
+    Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
+    Matrix.scaleM(it, 0, if (x) -1f else 1f, if (y) -1f else 1f, 1f)
+    Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
+  }
+
+  private fun rotationAroundMiddle(degrees: Int) = unturned().also {
     Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
     Matrix.rotateM(it, 0, degrees.toFloat(), 0f, 0f, 1f)
     Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
@@ -727,7 +802,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     }
     val done = CountDownLatch(1)
     var failure: Throwable? = null
-    handler.post {
+    // Before the frames that wait: a heavy effect takes long for each of them.
+    handler.postAtFrontOfQueue {
       try {
         block()
       } catch (error: Throwable) {
@@ -941,11 +1017,17 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     return shader
   }
 
-  private companion object {
-    const val EGL_RECORDABLE_ANDROID = 0x3142
-    const val FACE_WAIT_MS = 350L
+  companion object {
+    private const val EGL_RECORDABLE_ANDROID = 0x3142
+    private const val FACE_WAIT_MS = 350L
 
-    fun floatBuffer(values: FloatArray): FloatBuffer =
+    /** The corners of a target, and those of the picture on it. */
+    val QUAD: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+    val TEX: FloatBuffer = floatBuffer(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
+
+    fun unturned() = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+
+    private fun floatBuffer(values: FloatArray): FloatBuffer =
       ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(values)
         position(0)

@@ -38,6 +38,12 @@ export function onCameraHeld(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Why this phone cannot run the code of an effect, or null when it can. May take seconds. */
+export const problemOfEffect = (camera: Camera, code: string): Promise<string | null> =>
+  camera
+    .checkAiEffect(code)
+    .catch((cause: unknown) => (cause instanceof Error ? cause.message : String(cause)));
+
 /** Makes exactly these vision models run. Answers what runs now, and which did not start. */
 export async function runVisionModels(
   camera: Camera,

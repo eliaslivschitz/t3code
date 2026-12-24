@@ -41,6 +41,8 @@ interface FieldBase {
   readonly id: string;
   readonly label: string;
   readonly hint?: string;
+  /** For an agent that fills it, and for nobody else: what the page does not say. */
+  readonly agents?: string;
   /** Shown only while the node's other settings make it matter. */
   readonly when?: (params: Params) => boolean;
   /** Set when the field may stay empty (`null`): what happens then, such as "כמו בהגדרה הכללית". */
@@ -78,7 +80,13 @@ export type Field = FieldBase &
         /** Holds a keyboard shortcut, so pressing one writes it. */
         readonly keys?: true;
       }
-    | { readonly type: "area"; readonly value: string; readonly placeholder: string }
+    | {
+        readonly type: "area";
+        readonly value: string;
+        readonly placeholder: string;
+        /** Program code, which reads from left to right on every page. */
+        readonly code?: true;
+      }
     | { readonly type: "toggle"; readonly value: boolean }
     /** Picks one of the saved voices. */
     | { readonly type: "voice"; readonly value: string }

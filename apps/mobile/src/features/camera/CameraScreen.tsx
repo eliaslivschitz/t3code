@@ -69,6 +69,7 @@ import {
   lastLens,
   rememberLens,
   runVisionModels,
+  problemOfEffect,
 } from "./cameraSession";
 import { cameraAiSettings } from "./cameraAiSettings";
 import { CameraClipReview } from "./CameraClipReview";
@@ -184,6 +185,11 @@ function CameraScreenInner() {
   const [aiModels, setAiModels] = useState<ReadonlyArray<CameraAiModelInfo>>([]);
   // Models that did not start; stopping and starting a pipeline that uses one tries it again.
   const [failedModels, setFailedModels] = useState<ReadonlyArray<string>>([]);
+  // The last effect that came as code, once the phone has tried it.
+  const [triedEffect, setTriedEffect] = useState<{
+    readonly code: string;
+    readonly problem: string | null;
+  } | null>(null);
   const [aiProgress, setAiProgress] = useState<Record<string, CameraAiModelProgress>>({});
   const downloadsRef = useRef(new Set<string>());
   const [dark, setDark] = useState(false);
@@ -241,10 +247,19 @@ function CameraScreenInner() {
     aiModels.some((model) => model.id === modelId && !model.ready);
   const plan =
     activePipelineIds.length > 0
-      ? compilePipelines(pipelines, activePipelineIds, aiSettings, (modelId) =>
-          isModelMissing(modelId) ? "no-model" : failedModels.includes(modelId) ? "failed" : null,
+      ? compilePipelines(
+          pipelines,
+          activePipelineIds,
+          aiSettings,
+          (modelId) =>
+            isModelMissing(modelId) ? "no-model" : failedModels.includes(modelId) ? "failed" : null,
+          triedEffect?.problem ? triedEffect.code : null,
         )
       : null;
+  const filterOwner = plan?.running.find(({ type }) => type === "shader_effect")?.pipelineId;
+  const brokenFilter = plan?.skipped.find(
+    ({ type, reason }) => type === "shader_effect" && reason === "failed",
+  );
   const chosen: CameraAiEngine = plan ?? engineForChoice(aiChoice, aiSettings, isModelMissing);
   // The camera turns Night on by itself in the dark; following it here lets the user turn it off.
   const autoNight = dark && chosen.effect === "none" && chosen.settings.autoNight;
@@ -405,7 +420,7 @@ function CameraScreenInner() {
           const mask = maskModelFor(state.effect, cameraAiSettings.snapshot());
           setAiChoice({
             // A filter outlives closing the camera; a cutout does not, its model was let go.
-            effect: mask && !isOn(mask) ? "none" : state.effect,
+            effect: state.effect === "own" || (mask && !isOn(mask)) ? "none" : state.effect,
             countFaces: isOn("face"),
             liveMode: state.liveMode,
           });
@@ -535,10 +550,26 @@ function CameraScreenInner() {
     nativeCamera.setAiLiveSettings(live);
   }, [aiReady, engine]);
 
+  const { effect, effectCode } = engine;
+  const { strength } = engine.settings;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the chosen effect on the native picture
   useEffect(() => {
-    if (aiReady) nativeCamera?.setAiEffect(engine.effect, engine.settings.strength);
-  }, [aiReady, engine.effect, engine.settings.strength]);
+    if (!nativeCamera || !aiReady) return;
+    if (effectCode === null) {
+      nativeCamera.setAiEffect(effect, strength, null);
+      return;
+    }
+    let current = true;
+    // The picture stays as it is meanwhile. With a problem, the plan goes on without the effect.
+    void problemOfEffect(nativeCamera, effectCode).then((problem) => {
+      if (!current) return;
+      if (problem === null) nativeCamera?.setAiEffect(effect, strength, effectCode);
+      setTriedEffect({ code: effectCode, problem });
+    });
+    return () => {
+      current = false;
+    };
+  }, [aiReady, effect, effectCode, strength]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads and unloads the native vision models
   useEffect(() => {
@@ -745,7 +776,12 @@ function CameraScreenInner() {
         }
       : status && status.thermal >= 3
         ? { tone: "warning", text: gt`The phone is hot. Recording may stop to cool down.` }
-        : null;
+        : brokenFilter && triedEffect?.problem
+          ? {
+              tone: "warning",
+              text: gt`${{ name: pipelines.find(({ id }) => id === brokenFilter.pipelineId)?.name ?? "" }} cannot run: ${{ problem: triedEffect.problem }}`,
+            }
+          : null;
 
   const runPipelines = (ids: ReadonlyArray<string>) => {
     lastPipelineIds = ids;
@@ -773,11 +809,17 @@ function CameraScreenInner() {
     setAiChoice(AI_OFF);
     const own = pipelines.find((pipeline) => pipeline.id === id)?.nodes.map(requiredModel) ?? [];
     setFailedModels((failed) => failed.filter((modelId) => !own.includes(modelId)));
-    runPipelines(
-      activePipelineIds.includes(id)
-        ? activePipelineIds.filter((active) => active !== id)
-        : [...activePipelineIds, id],
+    if (brokenFilter?.pipelineId === id) setTriedEffect(null);
+    const others = activePipelineIds.filter((active) => active !== id);
+    if (activePipelineIds.includes(id)) {
+      runPipelines(others);
+      return;
+    }
+    // The one that is chosen now takes the place of those that it cannot run beside.
+    const inTheWay = compilePipelines(pipelines, [id, ...others], aiSettings).skipped.flatMap(
+      ({ pipelineId, holderId }) => (holderId === id ? [pipelineId] : []),
     );
+    runPipelines([...others.filter((other) => !inTheWay.includes(other)), id]);
   };
   const downloadAiModel = (modelId: string) => {
     // Until the first progress arrives, a second tap would fail and look like a failed download.
@@ -1140,6 +1182,14 @@ function CameraScreenInner() {
         {shots.shot?.still || shots.shot?.result ? null : (
           <CameraAiStatus
             engine={engine}
+            own={
+              engine.effect === "own"
+                ? {
+                    name: pipelines.find(({ id }) => id === filterOwner)?.name ?? "",
+                    ready: triedEffect?.code === engine.effectCode,
+                  }
+                : null
+            }
             vision={vision}
             liveState={aiLiveState}
             models={aiModels}
@@ -1341,6 +1391,7 @@ function CameraScreenInner() {
             models={aiModels}
             progress={aiProgress}
             isModelMissing={isModelMissing}
+            effectProblem={triedEffect?.problem ?? null}
             visionModels={vision.visionModels}
             dock={dock}
             onSave={(pipeline) => keepChoice(cameraPipelines.save(pipeline))}

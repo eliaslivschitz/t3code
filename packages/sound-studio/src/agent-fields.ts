@@ -182,6 +182,7 @@ export function described(f: Field, params: Params, see: See) {
     id: f.id,
     label: f.label,
     ...(f.hint ? { hint: f.hint } : {}),
+    ...(f.agents ? { howTo: f.agents } : {}),
     kind: f.type,
     value: params[f.id] ?? null,
     ...(f.unset === undefined ? {} : { null: f.unset }),

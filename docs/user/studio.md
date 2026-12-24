@@ -33,6 +33,8 @@ Nothing takes effect until you save. Until then your changes stay in a draft, al
 
 On the phone that films, add a **תצוגה** (view) step to a camera pipeline to see the live picture on the canvas, before a step changes it or after. Add several to compare them, and tap one to fill the screen. Changes show in the picture before you save, and the camera stops when you leave the canvas.
 
+**An effect that doesn't exist yet**: Describe it in a thread, such as "make the background black and white and let the edges glow when I speak". The agent writes it into the **פילטר** (filter) step of a pipeline, as **אפקט משלך** (your own effect), and you see it in the camera's picture and in the saved video. Connect **זיהוי בתמונה** (find in the picture) to the filter when the effect should tell a person from the background. If your phone can't run an effect, the camera stays open without it and says why.
+
 A camera pipeline that you save on a computer is on a connected phone within seconds. A phone that was off gets it the next time it connects. If the same pipeline was changed in two places meanwhile, both stay: the newest one keeps its place, and the other becomes a copy named after the device it came from. Which pipelines run, and which models are installed, stay choices of each phone.
 
 ## Try it and follow it

@@ -20,7 +20,7 @@ import { processorLabel } from "./useCameraAiShot";
 
 const TABULAR = { fontVariant: ["tabular-nums"] } as const;
 
-function useEffectLabel(): (effect: Exclude<CameraAiEffect, "none">) => string {
+function useEffectLabel(): (effect: Exclude<CameraAiEffect, "none" | "own">) => string {
   const gt = useGT();
   const maskLabel = useMaskLabel();
   return (effect) => {
@@ -40,6 +40,8 @@ const LIVE_NAMES: Record<Exclude<CameraAiLiveMode, "off">, string> = {
 /** What the AI does to this picture right now. It lies on the picture, never in the recording. */
 export function CameraAiStatus(props: {
   readonly engine: CameraAiEngine;
+  /** The pipeline that has an effect of its own, which goes by its name; `ready` once it shows. */
+  readonly own: { readonly name: string; readonly ready: boolean } | null;
   readonly vision: Pick<CameraAiState, "visionModels" | "luma" | "faces">;
   readonly liveState: CameraAiLiveState | null;
   readonly models: ReadonlyArray<CameraAiModelInfo>;
@@ -53,7 +55,9 @@ export function CameraAiStatus(props: {
   const { engine, vision, details } = props;
   const chips: Array<{ readonly key: string; readonly text: string; readonly busy: boolean }> = [];
 
-  const { effect, liveMode } = engine;
+  const { liveMode } = engine;
+  const effect = engine.effect === "own" ? "none" : engine.effect;
+  if (props.own) chips.push({ key: "effect", text: props.own.name, busy: !props.own.ready });
   if (effect !== "none" && engine.maskModelId === null) {
     chips.push({ key: "effect", text: effectLabel(effect), busy: false });
   }

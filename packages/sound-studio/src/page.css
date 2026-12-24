@@ -815,6 +815,10 @@ textarea {
   resize: vertical;
   line-height: 1.5;
 }
+textarea.code {
+  font: 12px/1.5 var(--font-mono, ui-monospace, monospace);
+  white-space: pre;
+}
 input[type="number"] {
   width: 112px;
 }

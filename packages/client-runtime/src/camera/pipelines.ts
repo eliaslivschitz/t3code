@@ -11,6 +11,8 @@ export type CameraAiEffect =
   | "night"
   | "film"
   | "edge"
+  /** Comes as code, in `effectCode`. */
+  | "own"
   | "subjectBlur"
   | "subjectPop"
   | "subjectStudio"
@@ -53,7 +55,7 @@ export interface CameraAiSettings {
 export type ComputeBackend = "npu" | "gpu" | "cpu";
 export type StreamKind = "video" | "filter" | "audio" | "mask" | "text" | "meta";
 export type VisionModelId = "selfie" | "depth_v2" | "depth_v3" | "face";
-export type ShaderEffect = "night" | "film" | "edge";
+export type ShaderEffect = "night" | "film" | "edge" | "own";
 export type MaskEffect = Exclude<CameraAiEffect, ShaderEffect | "none">;
 
 export type PipelineNodeType =
@@ -71,6 +73,8 @@ export type PipelineNodeType =
 /** Unset fields follow the AI Lab settings. */
 export interface PipelineNodeConfig {
   readonly shaderEffect?: ShaderEffect;
+  /** What `own` does to the picture: `vec3 effect(vec2 uv)` in GLSL ES 3.00. */
+  readonly effectCode?: string;
   readonly strength?: number;
   readonly nightDenoise?: number;
   readonly visionModelId?: VisionModelId;
@@ -123,7 +127,8 @@ export const NODE_SPECS: Record<PipelineNodeType, NodeSpec> = {
   shader_effect: {
     label: "Filter",
     column: 1,
-    inputs: ["video"],
+    // The mask is for an effect that comes as code; the ready-made ones do nothing with it.
+    inputs: ["video", "mask"],
     // Only the picture gets a filter; the models always see what the camera sees.
     outputs: ["filter"],
     backends: ["gpu"],
@@ -181,6 +186,8 @@ export interface VisionRun {
 export interface CameraAiEngine {
   readonly settings: CameraAiSettings;
   readonly effect: CameraAiEffect;
+  /** The code of the effect `own`; null for every other one. */
+  readonly effectCode: string | null;
   readonly visionModels: ReadonlyArray<VisionRun>;
   /** The vision model whose mask the effect uses. */
   readonly maskModelId: VisionModelId | null;
@@ -189,7 +196,7 @@ export interface CameraAiEngine {
 
 /** What the user turned on in the AI Lab. */
 export interface CameraAiChoice {
-  readonly effect: CameraAiEffect;
+  readonly effect: Exclude<CameraAiEffect, "own">;
   readonly countFaces: boolean;
   readonly liveMode: CameraAiLiveMode;
 }
@@ -245,6 +252,7 @@ export function engineForChoice(
   return {
     settings,
     effect: waiting ? "none" : choice.effect,
+    effectCode: null,
     visionModels: wanted
       .filter((id) => !isModelMissing(id))
       .map((id) => ({ id, backend: settings.visionBackend })),
@@ -394,6 +402,12 @@ export function wireStream(from: PipelineNodeType, to: PipelineNodeType): Stream
   return NODE_SPECS[from].outputs.find((stream) => inputs.includes(stream)) ?? null;
 }
 
+/** A new step joins what it fits by itself. A mask for a filter waits until somebody asks for it. */
+export function joinsItself(from: PipelineNodeType, to: PipelineNodeType): boolean {
+  const stream = wireStream(from, to);
+  return stream !== null && !(stream === "mask" && to === "shader_effect");
+}
+
 function isPipeline(value: unknown): value is CameraAiPipeline {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<CameraAiPipeline>;
@@ -467,7 +481,7 @@ export type SkipReason =
   | ModelProblem
   | "no-camera"
   | "no-output"
-  /** Wired to the picture, but set to change nothing in it. */
+  /** Wired to the picture, but set to change nothing in it, or without the code of its effect. */
   | "no-effect"
   /** Its text goes only to Gemma, and Gemma does not run here. */
   | "waiting"
@@ -521,6 +535,8 @@ export function compilePipelines(
   activeIds: ReadonlyArray<string>,
   base: CameraAiSettings,
   problemOf: (modelId: string) => ModelProblem | null = () => null,
+  /** The code of an effect that this phone could not run. */
+  brokenCode: string | null = null,
 ): PipelinePlan {
   const running: RunningNode[] = [];
   const skipped: SkippedNode[] = [];
@@ -528,6 +544,7 @@ export function compilePipelines(
   const overrides: Partial<CameraAiSettings>[] = [];
   const bubbleSources: string[] = [];
   let effect: CameraAiEffect = "none";
+  let effectCode: string | null = null;
   const visionModels: VisionRun[] = [];
   const visionIntervals: number[] = [];
   let maskModelId: VisionModelId | null = null;
@@ -552,15 +569,26 @@ export function compilePipelines(
       if (!item) continue;
       const { config } = item;
       const modelId = requiredModel(item);
-      const problem = modelId ? problemOf(modelId) : null;
+      const isBroken = config.shaderEffect === "own" && config.effectCode === brokenCode;
+      const problem = modelId ? problemOf(modelId) : isBroken ? "failed" : null;
+      const maskEffects =
+        type === "vision_model" ? maskEffectsFor(config.visionModelId ?? "selfie") : [];
+      // The filter was settled first. When its code takes the mask, that code is the one effect.
+      const toCode =
+        maskEffects.length > 0 &&
+        wired(type, "shader_effect") &&
+        effectCode !== null &&
+        taken.get("picture") === id;
       const mask =
-        type === "vision_model" && wired(type, "preview_out")
-          ? maskEffectsFor(config.visionModelId ?? "selfie").find(
-              (candidate) => candidate === config.maskEffect,
-            )
+        wired(type, "preview_out") && !toCode
+          ? maskEffects.find((candidate) => candidate === config.maskEffect)
           : undefined;
+      const hasEffect =
+        type === "shader_effect"
+          ? config.shaderEffect !== "own" || Boolean(config.effectCode?.trim())
+          : mask !== undefined;
       const outputs = (["preview_out", "bubble_out", "tts_out", "sidecar_out"] as const).filter(
-        (to) => wired(type, to) && (to !== "preview_out" || type === "shader_effect" || mask),
+        (to) => wired(type, to) && (to !== "preview_out" || hasEffect),
       );
       const toGemma = type === "fastvlm" && wired("fastvlm", "gemma4");
       const slots: ReadonlyArray<Slot> =
@@ -574,10 +602,10 @@ export function compilePipelines(
 
       const reason: SkipReason | null = !wired("camera_video", type)
         ? "no-camera"
-        : outputs.length === 0 && !(toGemma && taken.get("gemma4") === id)
+        : outputs.length === 0 && !toCode && !(toGemma && taken.get("gemma4") === id)
           ? toGemma
             ? "waiting"
-            : wired(type, "preview_out")
+            : wired(type, "preview_out") || wired(type, "shader_effect")
               ? "no-effect"
               : "no-output"
           : heldSlot
@@ -606,6 +634,7 @@ export function compilePipelines(
       }
       const {
         shaderEffect,
+        effectCode: code,
         visionModelId: _model,
         maskEffect: _mask,
         prompt,
@@ -616,15 +645,16 @@ export function compilePipelines(
       } = config;
       // A model that draws nothing has no say in how the picture of another looks.
       if (type !== "vision_model" || mask) overrides.push(tuning);
-      if (type === "shader_effect") effect = shaderEffect ?? "night";
+      if (type === "shader_effect") {
+        effect = shaderEffect ?? "night";
+        if (effect === "own") effectCode = code ?? null;
+      }
       if (type === "vision_model") {
         const id = config.visionModelId ?? "selfie";
         visionModels.push({ id, backend: item.backend });
         visionIntervals.push(visionIntervalMs ?? base.visionIntervalMs);
-        if (mask) {
-          effect = mask;
-          maskModelId = id;
-        }
+        if (mask) effect = mask;
+        if (mask || toCode) maskModelId = id;
       }
       if (type === "fastvlm" || type === "gemma4") {
         answers[type] = {
@@ -675,6 +705,7 @@ export function compilePipelines(
         : {}),
     },
     effect,
+    effectCode,
     visionModels,
     maskModelId,
     liveMode: fast && gemma ? "combo" : fast ? "fastvlm" : gemma ? "gemma4" : "off",
@@ -709,8 +740,8 @@ export function duplicatePipeline(source: CameraAiPipeline): CameraAiPipeline {
 export function addNode(pipeline: CameraAiPipeline, type: PipelineNodeType): CameraAiPipeline {
   if (pipeline.nodes.some((item) => item.type === type)) return pipeline;
   const added = pipeline.nodes.flatMap((item): PipelineWire[] => {
-    if (wireStream(item.type, type)) return [{ from: item.type, to: type }];
-    return wireStream(type, item.type) ? [{ from: type, to: item.type }] : [];
+    if (joinsItself(item.type, type)) return [{ from: item.type, to: type }];
+    return joinsItself(type, item.type) ? [{ from: type, to: item.type }] : [];
   });
   return {
     ...pipeline,

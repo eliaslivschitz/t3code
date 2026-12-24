@@ -255,8 +255,12 @@ class T3CameraModule : Module() {
       }
     }
 
-    Function("setAiEffect") { effect: String, strength: Double ->
-      engine().setAiEffect(effect, strength.toFloat())
+    Function("setAiEffect") { effect: String, strength: Double, code: String? ->
+      engine().setAiEffect(effect, strength.toFloat(), code)
+    }
+
+    AsyncFunction("checkAiEffect").Coroutine { code: String ->
+      withContext(Dispatchers.IO) { engine().problemOfAiEffect(code) }
     }
 
     Function("setAiEffectOptions") { options: Map<String, Any?> ->

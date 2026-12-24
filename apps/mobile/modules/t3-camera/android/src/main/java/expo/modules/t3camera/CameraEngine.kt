@@ -83,7 +83,7 @@ object CameraEngine {
   private var focusRegion: MeteringRectangle? = null
   private var lastResult: TotalCaptureResult? = null
 
-  private var audio: AudioCapture? = null
+  @Volatile private var audio: AudioCapture? = null
   private var audioChoice = "auto"
   private var audioRoutes = mutableListOf<String>()
 
@@ -99,6 +99,7 @@ object CameraEngine {
   private var aiSidecar: CameraAiSidecarStore? = null
   @Volatile private var aiEffect: CameraAiEffect = CameraAiEffect.NONE
   @Volatile private var aiEffectStrength: Float = 0.8f
+  @Volatile private var aiEffectCode: String? = null
   @Volatile private var aiNightDenoise: Float = 0.5f
   @Volatile private var aiMaskFeather: Float = 0.5f
   @Volatile private var aiBlurRadius: Float = 0.65f
@@ -120,7 +121,7 @@ object CameraEngine {
     val wakeLock: PowerManager.WakeLock,
   )
 
-  private var recording: Recording? = null
+  @Volatile private var recording: Recording? = null
   private var orientationListener: OrientationEventListener? = null
   @Volatile private var deviceOrientation = 0
   private var statusRunning = false
@@ -157,8 +158,10 @@ object CameraEngine {
 
   @Synchronized
   private fun ensureRenderer(): GlRenderer =
-    renderer ?: GlRenderer { onFrameDrawn(it) }.also { created ->
+    renderer ?: GlRenderer(sound = { ((audio?.peakDb ?: -60f) + 60f) / 60f }) { onFrameDrawn(it) }.also { created ->
       renderer = created
+      created.heldDegrees = deviceOrientation
+      created.effectCode = aiEffectCode
       created.effect = aiEffect
       created.effectStrength = aiEffectStrength
       created.nightDenoise = aiNightDenoise
@@ -207,10 +210,25 @@ object CameraEngine {
     ) { rgba, w, h, rotation -> visions.forEach { it.submitFrame(rgba, w, h, rotation) } }
   }
 
-  fun setAiEffect(wire: String, strength: Float): Map<String, Any?> {
+  /**
+   * Why this phone cannot run the code of an effect, or null when it can. Beside a heavy effect a
+   * light one looks heavy too, so before it is refused it gets the GPU for itself.
+   */
+  fun problemOfAiEffect(code: String): String? {
+    val problem = OwnEffect.problemOf(code)
+    if (problem == null || aiEffect != CameraAiEffect.OWN) return problem
+    setAiEffect(CameraAiEffect.NONE.wire, aiEffectStrength)
+    runCatching { renderer?.awaitGpu() }
+    return OwnEffect.problemOf(code)
+  }
+
+  /** The [code] is that of the effect `own`, after [problemOfAiEffect] had nothing against it. */
+  fun setAiEffect(wire: String, strength: Float, code: String? = null): Map<String, Any?> {
     aiEffect = CameraAiEffect.fromWire(wire)
     aiEffectStrength = strength.coerceIn(0f, 1f)
+    aiEffectCode = code
     renderer?.let {
+      it.effectCode = code
       it.effect = aiEffect
       it.effectStrength = aiEffectStrength
       if (!aiEffect.needsMask) it.clearMask()
@@ -505,7 +523,7 @@ object CameraEngine {
   fun detachPreview(surface: Surface) {
     if (previewTarget?.surface !== surface) return
     previewTarget = null
-    renderer?.setPreview(null, 0, 0)
+    runCatching { renderer?.setPreview(null, 0, 0) }
   }
 
   @Synchronized
@@ -830,7 +848,8 @@ object CameraEngine {
     val drawRotation = if (portraitContent) 90 else 0
     val width = maxOf(gl.contentWidth, gl.contentHeight)
     val height = minOf(gl.contentWidth, gl.contentHeight)
-    val held = if (lens.facing == "front") Math.floorMod(360 - deviceOrientation, 360) else deviceOrientation
+    val turned = deviceOrientation
+    val held = if (lens.facing == "front") Math.floorMod(360 - turned, 360) else turned
     val rotation = Math.floorMod(held + drawRotation, 360)
     val bitrate = targetBitrate(mode.width, mode.height, mode.fps, hevc)
     val route = audio?.route
@@ -881,6 +900,7 @@ object CameraEngine {
       .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "t3camera:take")
       .apply { acquire(4 * 60 * 60 * 1000L) }
     recording = Recording(take, writer, checkNotNull(video), SystemClock.elapsedRealtime(), wakeLock)
+    gl.heldDegrees = turned
     CameraRecordingService.start(context)
     if (aiSidecarEnabled) {
       aiSidecar?.begin(
@@ -900,6 +920,7 @@ object CameraEngine {
       recording = null
       running
     }
+    renderer?.heldDegrees = deviceOrientation
     try {
       // End the video stream while its EGL surface still exists, then tear the surface down.
       runCatching { renderer?.pauseEncoding() }
@@ -1004,6 +1025,8 @@ object CameraEngine {
       override fun onOrientationChanged(orientation: Int) {
         if (orientation == ORIENTATION_UNKNOWN) return
         deviceOrientation = ((orientation + 45) / 90 % 4) * 90
+        // A take keeps the way up that it began with, and the viewfinder shows it like that.
+        if (recording == null) renderer?.heldDegrees = deviceOrientation
       }
     }.also { if (it.canDetectOrientation()) it.enable() }
   }

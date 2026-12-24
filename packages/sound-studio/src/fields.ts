@@ -174,8 +174,9 @@ export function fieldView(f: Field, { value, params, set }: FieldEdit): HTMLElem
     case "area": {
       const input = h("textarea", {
         id,
-        rows: 5,
-        dir: "auto",
+        ...(f.code
+          ? { rows: 12, dir: "ltr", class: "code", spellcheck: "false", autocapitalize: "off" }
+          : { rows: 5, dir: "auto" }),
         placeholder: f.placeholder,
         value: String(value ?? ""),
         onchange: () => set(input.value),
