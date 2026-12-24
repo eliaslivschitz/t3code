@@ -83,11 +83,12 @@ export const shapeWithout = (graph: ChainGraph, left: Iterable<string>) =>
   shape(without(graph, left, ENDS, "engine")).graph;
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
+const OWN_EAR = "own-ear";
 /** For a place without a recognition: a step that hears by itself does what the recognition would. */
 export function shapeWithOwnEar(given: ChainGraph, type: string): ReturnType<typeof shape> {
   const { graph, problems } = shape(given);
   if (!usesEngine(graph)) return { graph, problems };
-  const id = "own-ear",
+  const id = OWN_EAR,
     renamed = (at: string) => (at === "engine" ? id : at);
   return {
     graph: {
@@ -132,6 +133,16 @@ export type StepsReply = {
   /** What each step did so far, when a way is only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
 };
+
+/** What each card did with a tried recording, also those that it went on without. */
+export const triedCards = (
+  cards: ReadonlyArray<SpeechStepCard>,
+  failed: ReadonlyMap<string, string>,
+): ReadonlyArray<SpeechStepCard> =>
+  [
+    ...cards.filter(({ id }) => !failed.has(id)),
+    ...[...failed].map(([id, why]) => ({ ...cards.find((c) => c.id === id), id, failed: why })),
+  ].map((card) => (card.id === OWN_EAR ? { ...card, id: "engine" } : card));
 
 /** What the nodes of a tried way gave, in short. */
 class Trace {

@@ -19,12 +19,18 @@ function failures() {
     ? problems.list
     : [];
 }
-function onProblems(listener: () => void) {
-  let before = phoneSteps.getSnapshot().problems;
+/** Whole percents, because it is told many times a second. */
+function loading() {
+  const { loading } = phoneSteps.getSnapshot();
+  return loading === null ? null : Math.floor(loading * 100) / 100;
+}
+function onSteps(listener: () => void) {
+  const now = () => [phoneSteps.getSnapshot().problems, loading()] as const;
+  let before = now();
   return phoneSteps.subscribe(() => {
-    const { problems } = phoneSteps.getSnapshot();
-    if (problems === before) return;
-    before = problems;
+    const next = now();
+    if (next.every((value, i) => value === before[i])) return;
+    before = next;
     listener();
   });
 }
@@ -48,7 +54,7 @@ export const studioVoice: StudioVoice = {
       // Only the web and desktop composers clean a transcript.
       cleanup: null,
       attach: preferences.rawAudioEnabled === true,
-      steps: runsDrawnSteps ? { failures: failures() } : null,
+      steps: runsDrawnSteps ? { failures: failures(), loading: loading() } : null,
     };
   },
   save: async ({ correction }) => {
@@ -62,11 +68,12 @@ export const studioVoice: StudioVoice = {
       () => void saved.delete(listener),
       appAtomRegistry.subscribe(voiceGrantAtom, listener),
       appAtomRegistry.subscribe(mobilePreferencesAtom, listener),
-      onProblems(listener),
+      onSteps(listener),
     ];
     return () => {
       for (const stop of stops) stop();
     };
   },
   run: (request, signal) => runSpeech(request, signal),
+  ...(runsDrawnSteps && { hear: (recording, signal) => phoneSteps.hear(recording, signal) }),
 };

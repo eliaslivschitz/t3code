@@ -3,6 +3,7 @@ import {
   CLOUD_SPEECH_LABELS,
   EnvironmentDraftCorrectionRequest,
   EnvironmentSpeechStepsTryRequest,
+  SpeechSteps,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -37,6 +38,9 @@ import {
 type Choice = Awaited<ReturnType<StudioVoice["read"]>>;
 const hasVoice = (host: StudioHost) => host.voice !== undefined;
 const decodeTry = Schema.decodeUnknownPromise(EnvironmentSpeechStepsTryRequest);
+/** This device's own recognition takes no recording, so here there are always steps. */
+const TryHere = Schema.Struct({ ...EnvironmentSpeechStepsTryRequest.fields, steps: SpeechSteps });
+const decodeTryHere = Schema.decodeUnknownPromise(TryHere);
 const connectionOf = ({ host, environmentId }: StudioCall) =>
   host.session.preparedConnectionValueAtom(environmentId);
 
@@ -234,6 +238,17 @@ export const dictationOps: OpHandlers<StudioDictationOps> = {
         trySpeechSteps(prepared, payload, () => !call.signal.aborted),
         call.signal,
       );
+    },
+  },
+  "voice.hear.device": {
+    local: true,
+    offered: (host) => host.voice?.hear !== undefined,
+    input: Schema.toEncoded(TryHere),
+    run: async ({ host, signal }, input) => {
+      const { destination } = await host.voice!.read();
+      if (destination === null || destination === "off" || destination.kind !== "device")
+        throw new StudioError("forbidden", "Dictation does not stay on this device");
+      return host.voice!.hear!(await decodeTryHere(input), signal);
     },
   },
   "voice.save": {

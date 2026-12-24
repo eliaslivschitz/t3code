@@ -126,6 +126,7 @@ class PhoneSteps {
 
   open(input: {
     readonly steps: SpeechSteps;
+    readonly tried?: boolean;
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
     readonly onQuietLimit?: () => void;
@@ -133,7 +134,7 @@ class PhoneSteps {
   }) {
     input.signal.throwIfAborted();
     const key = `dictation-${++this.dictations}`;
-    const { steps } = input;
+    const { steps, tried = false } = input;
     const problems: StepsPageProblem[] = [];
     clearTimeout(this.idleTimer);
     if (this.snapshot.page === null) {
@@ -146,11 +147,14 @@ class PhoneSteps {
     const opened = openStepsPageStream({
       key,
       steps,
+      tried,
       signal: input.signal,
       post: (message) => {
         this.send(message);
-        if (message.op === "close")
-          this.closed(key, problems.length ? { steps, list: problems } : null);
+        if (message.op !== "close") return;
+        const own = problems.length ? { steps, list: problems } : null;
+        // A way that is only tried says nothing about the last dictation.
+        this.closed(key, tried ? this.snapshot.problems : own);
       },
       encodeBase64: encodePcm16Base64,
       rewrite,
@@ -164,6 +168,18 @@ class PhoneSteps {
     });
     this.streams.set(key, opened);
     return opened.stream;
+  }
+  /** Takes a whole recording through a way that need not be saved. */
+  async hear(
+    { sound, steps }: { readonly sound: Uint8Array; readonly steps: SpeechSteps },
+    signal: AbortSignal,
+  ) {
+    const began = Date.now(),
+      // Its failure also ends `finish`, which is what this waits for.
+      stream = this.open({ steps, tried: true, signal, onUpdate: () => {}, onError: () => {} });
+    stream.feedPcm16le(sound);
+    const { text, cards = [] } = await stream.finish();
+    return { text, cards, ms: Date.now() - began };
   }
   private closed(key: string, problems: StepProblems | null) {
     this.streams.delete(key);

@@ -9,6 +9,7 @@ import {
   SR,
   StepsDictation,
   shapeWithOwnEar,
+  triedCards,
   type StepsHost,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
@@ -30,6 +31,8 @@ const QUIET = 90 * SR;
 
 interface Entry {
   readonly dictation: StepsDictation;
+  /** The steps that it goes on without, and why. */
+  readonly failed: Map<string, string>;
   waiting: Float32Array[];
   finishing: boolean;
   busy: boolean;
@@ -62,7 +65,7 @@ async function follow(key: string, files: readonly Pinned[]) {
   tell();
 }
 
-function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
+function open({ key, steps, tried }: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = shapeWithOwnEar(graphOf(steps), OWN_EAR),
     names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
     followed = follow(key, [...Object.values(ORT_CPU), ...names.values()]);
@@ -93,7 +96,8 @@ function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
     drop,
   };
   const entry: Entry = {
-    dictation: new StepsDictation(graph, key, host),
+    dictation: new StepsDictation(graph, key, host, [], tried),
+    failed: new Map(),
     waiting: [],
     finishing: false,
     busy: false,
@@ -102,7 +106,7 @@ function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
     quiet: 0,
   };
   entries.set(key, entry);
-  for (const problem of problems) post({ op: "problem", key, problem });
+  report(key, entry, problems);
   // Loaded while the person begins to speak, not when the first sentence waits for them.
   void followed.then(() => {
     if (entry.closed) return;
@@ -110,6 +114,12 @@ function open({ key, steps }: Extract<ToStepsPage, { op: "open" }>) {
   });
 }
 
+function report(key: string, { failed }: Entry, problems: StepsReply["problems"]) {
+  for (const problem of problems) {
+    failed.set(problem.id, problem.message);
+    post({ op: "problem", key, problem });
+  }
+}
 function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
   if (!reply.add && reply.tentative === entry.tentative) {
     const before = entry.quiet;
@@ -133,10 +143,16 @@ async function work(key: string, entry: Entry) {
       entry.waiting = later.length ? [later] : [];
       const reply = await entry.dictation.sound(x.slice(), last);
       if (entry.closed) return;
-      for (const problem of reply.problems) post({ op: "problem", key, problem });
+      report(key, entry, reply.problems);
       // The step that hears is gone, and there is nobody else here who could.
       if (reply.usesEngine) throw new Error(reply.problems.at(-1)?.message ?? "אין כאן מי שמתמלל");
-      if (last) return post({ op: "finished", key, add: reply.add });
+      if (last)
+        return post({
+          op: "finished",
+          key,
+          add: reply.add,
+          ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
+        });
       told(key, entry, reply, x.length);
     }
   } catch (e) {

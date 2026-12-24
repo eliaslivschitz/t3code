@@ -29,11 +29,13 @@ export interface StudioVoiceDevice {
   readonly cleanup: boolean | null;
   /** Models that hear sound get the recording itself. */
   readonly attach: boolean;
-  /**
-   * With `device`: this app runs the drawn steps by itself, and what its last dictation went on
-   * without. `null` in an app that leaves the steps to a computer.
-   */
-  readonly steps: { readonly failures: readonly SpeechStepFailure[] } | null;
+  /** With `device`: this app runs the drawn steps by itself. `null` where a computer runs them. */
+  readonly steps: {
+    /** What its last dictation went on without. */
+    readonly failures: readonly SpeechStepFailure[];
+    /** Part of the models that came, from 0 to 1, while somebody waits for them. */
+    readonly loading?: number | null;
+  } | null;
 }
 
 /** How speech recognition stands on one computer. A part that did not answer is `null`. */
@@ -80,6 +82,11 @@ export interface StudioDictationOps {
       readonly cards: readonly SpeechStepCard[];
       readonly ms: number;
     };
+  };
+  /** The same on this device itself, where it runs the drawn steps. The sound does not leave it. */
+  "voice.hear.device": {
+    readonly input: { readonly sound: string; readonly steps: SpeechSteps };
+    readonly output: StudioDictationOps["voice.hear"]["output"];
   };
   /** Like `settings.save`, for what this device chose. An agent has no such device. */
   "voice.save": {

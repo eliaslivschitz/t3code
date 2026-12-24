@@ -36,8 +36,8 @@ function whyDeaf({
   reading,
   title,
 }: PipeDesk): readonly [text: string, choose?: string] | undefined {
-  if (!server.has("voice.hear"))
-    return ["הגרסה של האפליקציה לא יודעת להקליט מכאן. צריך לעדכן אותה."];
+  const old = ["הגרסה של האפליקציה לא יודעת להקליט מכאן. צריך לעדכן אותה."] as const;
+  if (!server.has("voice.hear")) return old;
   const device = see.get("voice.device"),
     steps = running(see),
     choose = "לבחור מי שומע";
@@ -47,16 +47,18 @@ function whyDeaf({
     case "unset":
       return ["עוד לא נבחר מי שומע את ההכתבות שלך, אז אין לאן לשלוח הקלטה.", choose];
     case "device":
-      return [
-        onDevice(see)
-          ? "במכשיר הזה מנסים את הדרך בהכתבה עצמה, בתיבת ההודעה. ניסיון מכאן, עם מה שכל כרטיס עשה, עובד כשמחשב שומע."
-          : "הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.",
-        choose,
-      ];
+      if (!onDevice(see))
+        return ["הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.", choose];
+      if (!server.has("voice.hear.device")) return old;
+      if (!wayOf(reading.values, see).own)
+        return [
+          "בלי כרטיס בדרך מתמלל המכשיר עצמו, והוא לא יודע לקבל הקלטה. עם כרטיס, למשל תמלול עברית חי, אפשר לנסות מכאן.",
+        ];
+      break;
     default:
       if (!device || steps === undefined) return ["בודק מי שומע את ההכתבה במכשיר הזה."];
+      if (steps === null) return [`בשביל לנסות הקלטה צריך גרסה חדשה יותר של T3 Code ${see.at}.`];
   }
-  if (steps === null) return [`בשביל לנסות הקלטה צריך גרסה חדשה יותר של T3 Code ${see.at}.`];
   const [problem] = reading.problems;
   if (!problem) return undefined;
   const { node, text } = problem;
@@ -102,7 +104,8 @@ const REASONS: readonly (readonly [said: RegExp, why: string])[] = [
   [/ did not download$/, "המודל שלו לא ירד, אז ההקלטה דילגה עליו"],
   [/^missing input/, "חסר לו חיבור, אז ההקלטה דילגה עליו"],
   [/ in time$/, "המודל לא ענה בזמן, אז הטקסט עבר כמו שהוא"],
-  [/^nothing is asked/, "לא כתוב מה לעשות, אז הטקסט עבר כמו שהוא"],
+  [/^nothing is asked|does not say what to do/, "לא כתוב מה לעשות, אז הטקסט עבר כמו שהוא"],
+  [/ is not connected/, "המחשב עם המודל לא מחובר, אז הטקסט עבר כמו שהוא"],
 ];
 const why = (message: string) =>
   REASONS.find(([said]) => said.test(message))?.[1] ??
@@ -156,7 +159,7 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
 
 /** A recording goes through the way that is drawn now, and can go through another one again. */
 export function recording(desk: PipeDesk) {
-  let state: "idle" | "opening" | "on" | "sending" = "idle",
+  let state: "idle" | "opening" | "on" | "sending" | "fixing" = "idle",
     /** Counts the recordings, so that a microphone that opens late cannot join another one. */
     turn = 0,
     mic: Mic | undefined,
@@ -186,6 +189,7 @@ export function recording(desk: PipeDesk) {
             desk.changes.some((c) => c.path !== STEPS)
               ? "מה ששונה בתמלול הרגיל, בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה."
               : "",
+            device?.route === "device" ? "הקול לא יוצא מהמכשיר הזה." : "",
             device?.route === "cloud"
               ? "בהכתבה עצמה מתמלל שירות בענן, ובניסיון התמלול הרגיל במקומו."
               : "",
@@ -194,6 +198,7 @@ export function recording(desk: PipeDesk) {
     )
       .filter(Boolean)
       .join(" ");
+    if (state === "sending") wait();
     if (key === drawn) return;
     drawn = key;
     level.hidden = state !== "on";
@@ -239,7 +244,14 @@ export function recording(desk: PipeDesk) {
         ]),
       ),
     bad = (text: string) => tell(h("p", { class: "said bad" }, text)),
-    say = (text: string) => tell(h("p", { class: "dim" }, text)),
+    wait = () => {
+      const { loading } = onDevice(desk.see) ?? {},
+        text =
+          typeof loading === "number"
+            ? `המודלים יורדים למכשיר הזה, ${Math.floor(loading * 100)}%. זה קורה רק בפעם הראשונה.`
+            : "ההקלטה עוברת בדרך. כרטיס כבד יכול לקחת דקה ויותר.";
+      tell(h("p", { class: "dim" }, text));
+    },
     to = (next: typeof state) => {
       state = next;
       draw();
@@ -319,13 +331,12 @@ export function recording(desk: PipeDesk) {
       };
     desk.look(undefined);
     to("sending");
-    say("ההקלטה עוברת בדרך. כרטיס כבד יכול לקחת דקה ויותר.");
     try {
-      const heard = await desk.server.ask(
-        "voice.hear",
-        { sound, steps },
-        { env: device!.computer, seconds: 300 },
-      );
+      const heard = await (device!.route === "device"
+        ? // The first time also downloads the models, and a phone is slower than a computer.
+          desk.server.ask("voice.hear.device", { sound, steps: steps! }, { seconds: 1800 })
+        : desk.server.ask("voice.hear", { sound, steps }, { env: device!.computer, seconds: 300 }));
+      to("fixing");
       show({ way, heard, checked }, true);
       if (heard.text && unfixed === undefined && canFix(desk)) {
         const fixed = await desk.server.ask("voice.try", { text: heard.text });
