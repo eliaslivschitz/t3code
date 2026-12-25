@@ -157,15 +157,20 @@ const harness = (options: HarnessOptions = {}) => {
             return Effect.succeed({
               thread: shell,
               runs: fields.includes("runs") ? selected : [],
-              turnItems: fields.includes("turnItems")
-                ? turnItems(current).filter(
-                    (item) =>
-                      filter?.turnItemRunId === undefined || item.runId === filter.turnItemRunId,
-                  )
-                : [],
               messages: [],
             });
           },
+          getTurnItemTail: (
+            _threadId: ThreadId,
+            input: Parameters<ProjectionStore.ProjectionStoreV2["Service"]["getTurnItemTail"]>[1],
+          ) =>
+            Effect.succeed(
+              turnItems(current).filter(
+                (item) =>
+                  input.runIds.includes(item.runId) &&
+                  (input.before === undefined || item.ordinal < input.before.ordinal),
+              ),
+            ),
         } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
         Layer.succeed(BeadsService.BeadsService, {
           request: (project: ProjectId, request: BeadsService.BeadsHttpRequest) => {

@@ -1,4 +1,4 @@
-import type { SpeechSteps } from "@t3tools/contracts";
+import type { SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
@@ -15,6 +15,8 @@ export type ToStepsPage =
       readonly key: string;
       readonly steps: SpeechSteps;
       readonly stopOnQuiet?: boolean;
+      /** The way is only tried: `finished` tells what each card did. */
+      readonly tried?: true;
     }
   /** 16 kHz PCM16LE as base64. */
   | { readonly op: "sound"; readonly key: string; readonly pcm: string }
@@ -61,6 +63,7 @@ export type FromStepsPage =
       readonly key: string;
       readonly add: string;
       readonly verifiedQuiet?: boolean;
+      readonly cards?: ReadonlyArray<SpeechStepCard>;
     }
   | { readonly op: "failed"; readonly key: string; readonly message: string };
 
@@ -69,24 +72,29 @@ const MOST_BYTES = 5 * 2 * 16_000;
 
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<HexLiveUpdate, "sessionId" | "seq" | "add" | "tentative">;
-type Result = HexLiveFinishResult & { readonly verifiedQuiet?: boolean };
+type StepsPageResult = HexLiveFinishResult & {
+  readonly verifiedQuiet?: boolean;
+  /** Of a way that was only tried. */
+  readonly cards?: ReadonlyArray<SpeechStepCard>;
+};
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
-  readonly finish: () => Promise<Result>;
+  readonly finish: () => Promise<StepsPageResult>;
   readonly cancel: () => void;
 };
 export type StepsPageStreamInput = {
   readonly key: string;
   readonly steps: SpeechSteps;
   readonly stopOnQuiet?: boolean;
+  readonly tried?: boolean;
   readonly signal: AbortSignal;
   readonly post: (message: ToStepsPage) => void;
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
   readonly onQuietLimit: () => void;
-  /** Part of the files that came, from 0 to 1, and null once all are here. */
-  readonly onLoading: (share: number | null) => void;
+  /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
+  readonly onLoading: (share: number | null, over?: true) => void;
   readonly onProblem: (problem: StepsPageProblem) => void;
   readonly onError: (error: Error) => void;
 };
@@ -94,9 +102,9 @@ export type StepsPageStreamInput = {
 /** One dictation in the page, with the face of a live dictation on a computer. */
 export function openStepsPageStream(input: StepsPageStreamInput) {
   const { key, post } = input;
-  let resolveFinal!: (result: Result) => void;
+  let resolveFinal!: (result: StepsPageResult) => void;
   let rejectFinal!: (error: Error) => void;
-  const final = new Promise<Result>((resolve, reject) => {
+  const final = new Promise<StepsPageResult>((resolve, reject) => {
     resolveFinal = resolve;
     rejectFinal = reject;
   });
@@ -109,7 +117,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   const end = () => {
     closed = true;
     input.signal.removeEventListener("abort", cancel);
-    input.onLoading(null);
+    input.onLoading(null, true);
   };
   const fail = (error: Error, tell = true) => {
     if (closed) return;
@@ -186,6 +194,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           add: message.add,
           text: said,
           ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
+          ...(message.cards && { cards: message.cards }),
         });
         break;
       case "failed":
@@ -200,6 +209,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
     op: "open",
     key,
     steps: input.steps,
+    ...(input.tried && { tried: true }),
     ...(input.stopOnQuiet ? { stopOnQuiet: true } : {}),
   });
   return { stream, receive, fail };

@@ -10,6 +10,7 @@ import {
   SR,
   StepsDictation,
   shapeWithOwnEar,
+  triedCards,
   type StepsHost,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
@@ -44,6 +45,8 @@ interface Entry {
   readonly stopOnQuiet: boolean;
   stoppedOnQuiet: boolean;
   readonly learning: VoiceLearning | undefined;
+  /** The steps that it goes on without, and why. */
+  readonly failed: Map<string, string>;
   waiting: Float32Array[];
   finishing: boolean;
   busy: boolean;
@@ -77,7 +80,7 @@ async function follow(key: string, files: readonly Pinned[]) {
   tell();
 }
 
-function open({ key, steps, stopOnQuiet }: Extract<ToStepsPage, { op: "open" }>) {
+function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = shapeWithOwnEar(graphOf(steps), OWN_EAR),
     names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
     remote = new Map<string, Device>(),
@@ -149,7 +152,8 @@ function open({ key, steps, stopOnQuiet }: Extract<ToStepsPage, { op: "open" }>)
     },
   };
   const entry: Entry = {
-    dictation: new StepsDictation(graph, key, host),
+    dictation: new StepsDictation(graph, key, host, [], tried),
+    failed: new Map(),
     verified: requiresVoice(graph),
     stopOnQuiet:
       stopOnQuiet === true &&
@@ -167,7 +171,7 @@ function open({ key, steps, stopOnQuiet }: Extract<ToStepsPage, { op: "open" }>)
     quiet: 0,
   };
   entries.set(key, entry);
-  for (const problem of problems) post({ op: "problem", key, problem });
+  report(key, entry, problems);
   // Loaded while the person begins to speak, not when the first sentence waits for them.
   void followed.then(() => {
     if (entry.closed) return;
@@ -176,6 +180,12 @@ function open({ key, steps, stopOnQuiet }: Extract<ToStepsPage, { op: "open" }>)
   });
 }
 
+function report(key: string, { failed }: Entry, problems: StepsReply["problems"]) {
+  for (const problem of problems) {
+    failed.set(problem.id, problem.message);
+    post({ op: "problem", key, problem });
+  }
+}
 function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
   if (!reply.add && reply.tentative === entry.tentative) {
     const before = entry.quiet;
@@ -199,7 +209,7 @@ async function work(key: string, entry: Entry) {
       entry.waiting = later.length ? [later] : [];
       const reply = await entry.dictation.sound(x.slice(), last);
       if (entry.closed) return;
-      for (const problem of reply.problems) post({ op: "problem", key, problem });
+      report(key, entry, reply.problems);
       if (entry.verified && reply.problems.length)
         throw new Error("לא ניתן לאמת את הקול. ההכתבה נעצרה.");
       // The step that hears is gone, and there is nobody else here who could.
@@ -211,6 +221,7 @@ async function work(key: string, entry: Entry) {
           op: "finished",
           key,
           add: reply.add,
+          ...(reply.cards && { cards: triedCards(reply.cards, entry.failed) }),
           ...(entry.stoppedOnQuiet && entry.learning?.ended && save ? { verifiedQuiet: true } : {}),
         });
       }

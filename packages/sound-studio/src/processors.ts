@@ -759,6 +759,27 @@ const phrase: CreateProcessor = (c) => {
   };
 };
 
+/**
+ * What people say while they think, the way recognitions write it. Zipformer hears "אממ" as "המם"
+ * or "עמם", and writes the rare real words "הימם" and "עימם". "אם", "עם" and "אמם" stay.
+ */
+const HESITATION =
+  /(^|\s)[^\s\p{L}\p{N}]*(?:א+ה+[מםה]*|א+מ+|א+מ{2,}ם|(?:ה+|ע+)מ+ם|ה+מ{2,}|מ{3,}ם?|[Uu]+h+m*|[Uu]m+|[EeAa]hm+|[Ee]rm+|[Hh]m+|[Mm]m{2,})[^\s\p{L}\p{N}]*(?=\s|$)/gu;
+const withoutHesitations = (text: string) => text.replace(HESITATION, "").trimStart();
+const fluent: CreateProcessor = (c) => {
+  const shown = new Set<string>();
+  return {
+    push(_, item) {
+      const said = item as TextItem,
+        text = withoutHesitations(said.text),
+        words = said.words?.filter((w) => withoutHesitations(w.text));
+      if (text) shown.add(said.id);
+      else if (!shown.has(said.id)) return;
+      c.emit("out", "text", { ...said, text, ...(words && { words }) });
+    },
+  };
+};
+
 /** Words that fall where the gate was open; everything else is dropped. */
 const gateText: CreateProcessor = (c) => {
   const spans: GateItem[] = [],
@@ -993,6 +1014,7 @@ export const PROCESSORS: Record<string, CreateProcessor> = {
   diarize,
   zipformer,
   phrase,
+  fluent,
   "gate-text": gateText,
   "who-said": whoSaid,
   unlock,

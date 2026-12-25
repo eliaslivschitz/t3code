@@ -1,4 +1,10 @@
-import { type AuthSessionState, EnvironmentId, type ReadAloudSettings } from "@t3tools/contracts";
+import {
+  type AuthSessionState,
+  EnvironmentId,
+  type EnvironmentSpeechStepsTryResult,
+  type ReadAloudSettings,
+  type SpeechSteps,
+} from "@t3tools/contracts";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -79,6 +85,14 @@ export interface StudioVoice {
     request: Effect.Effect<A, E, HttpClient.HttpClient>,
     signal: AbortSignal,
   ) => Promise<A>;
+  /**
+   * Takes a recording (16 kHz PCM16LE) through steps that need not be saved, on this device. Left
+   * out where the app does not run the drawn steps by itself.
+   */
+  readonly hear?: (
+    recording: { readonly sound: Uint8Array; readonly steps: SpeechSteps },
+    signal: AbortSignal,
+  ) => Promise<EnvironmentSpeechStepsTryResult>;
 }
 
 /** How this device reads replies aloud, which every device chooses for itself. */
