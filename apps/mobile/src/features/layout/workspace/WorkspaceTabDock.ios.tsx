@@ -93,7 +93,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
       return;
     }
     if (app === "sound") openStudio();
-    else selectTab(app);
+    // Web apps is Android-only (backed by T3Code+'s native WebAppsActivity).
+    else if (app !== "webapps") selectTab(app);
   };
   const openAppsMenu = () => {
     if (appsMenu.anchor !== null) {

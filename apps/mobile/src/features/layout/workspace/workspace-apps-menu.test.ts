@@ -72,9 +72,39 @@ describe("workspace apps menu", () => {
     expect(isWorkspaceAppId("tasks")).toBe(false);
     expect(isWorkspaceAppId("whatsapp")).toBe(true);
     expect(isWorkspaceAppId("projects")).toBe(true);
+    expect(isWorkspaceAppId("webapps")).toBe(true);
     expect(isWorkspaceAppId("usage")).toBe(true);
     expect(isWorkspaceAppId("beads")).toBe(true);
     expect(isWorkspaceAppId("apps")).toBe(false);
+  });
+
+  it("lists Web apps after Studio and before Beads when its label is provided", () => {
+    expect(isWorkspaceRouteApp("webapps")).toBe(false);
+    const entries = buildWorkspaceAppEntries({
+      labels: {
+        beads: "Beads",
+        camera: "Camera",
+        sound: "Studio",
+        webapps: "Web apps",
+        usage: "Usage limits",
+      },
+      selectedTab: "threads",
+      settingsOpen: false,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "whatsapp",
+      "camera",
+      "sound",
+      "webapps",
+      "beads",
+      "usage",
+    ]);
+    expect(entries.find((entry) => entry.id === "webapps")).toEqual({
+      id: "webapps",
+      title: "Web apps",
+      icon: "globe",
+      selected: false,
+    });
   });
 
   it("selects the Beads tab, like WhatsApp and Usage, and opens Projects and Camera as routes", () => {
