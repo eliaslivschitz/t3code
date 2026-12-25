@@ -484,6 +484,8 @@ it("a draft opened with a pull request chip starts with the caret after the chip
     // AppRoot brings its own router.
     router: false,
   });
+  // The empty fixture project has no recent threads and starts in the collapsed group.
+  await page.getByText("Earlier", { exact: true }).click();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
   // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
