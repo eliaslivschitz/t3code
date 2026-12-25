@@ -1,3 +1,4 @@
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   encodePcm16Base64,
@@ -16,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
@@ -26,6 +28,7 @@ import {
   hasEnvironmentVoiceCapture,
   runSpeech,
   voiceGrantAtom,
+  voiceGrantLoadedAtom,
   wordsConnectionAtom,
 } from "./voiceDestination";
 
@@ -58,6 +61,21 @@ const drawnWayAtom = Atom.make((get) => {
 export const drawnStepsAtom = Atom.make((get) =>
   get(voiceGrantAtom) ? null : (get(drawnWayAtom)?.steps ?? null),
 ).pipe(Atom.withLabel("mobile:voice-input:drawn-steps"));
+// A system recognizer can be ready before the catalog or its cached studio settings.
+export const floatingRouteReadyAtom = Atom.make((get) => {
+  if (!get(voiceGrantLoadedAtom)) return false;
+  if (get(voiceGrantAtom)) return true;
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return false;
+  const way = get(drawnWayAtom);
+  if (way) return !way.steps || runsDrawnSteps;
+  const configs = get(environmentServerConfigsAtom);
+  for (const id of enabledEnvironmentIds(catalog)) {
+    if (!configs.has(id)) return false;
+  }
+  return true;
+});
+
 const helperAtom = Atom.make((get) => get(drawnWayAtom)?.prepared ?? null).pipe(
   Atom.withLabel("mobile:voice-input:steps-helper"),
 );
@@ -89,7 +107,7 @@ export type StepProblems = {
 };
 type Snapshot = {
   readonly native: boolean;
-  readonly floating: boolean;
+  readonly floating: string | null;
   /** The page to show, by number. A new number replaces a page that broke. */
   readonly page: number | null;
   /** How much of the models came from the internet, from 0 to 1, while somebody waits for them. */
@@ -103,7 +121,7 @@ const stopped = () => translatableError(msg("Transcription on this device stoppe
 /** The hidden page that runs drawn steps on this phone, and the dictations in it. */
 class PhoneSteps {
   private snapshot: Snapshot = {
-    floating: false,
+    floating: null,
     native: false,
     page: null,
     loading: null,
@@ -130,15 +148,21 @@ class PhoneSteps {
   }
 
   // There can be two React roots, but only one WebView can own the transcription stream.
-  setFloatingHost(floating: boolean) {
-    if (this.snapshot.floating === floating || this.streams.size !== 0) return;
-    clearTimeout(this.idleTimer);
-    this.leave();
-    this.publish({ floating });
+  claimFloatingHost(ticket: string) {
+    if (this.snapshot.floating !== null || this.streams.size !== 0) return null;
+    this.leave(ticket);
+    return () => {
+      if (this.snapshot.floating !== ticket) return;
+      this.leave(null);
+    };
   }
 
   drafted(key: string, owner: string, text: string) {
-    if (key === `dictation-${this.dictations}` && this.snapshot.page !== null)
+    if (
+      !this.snapshot.floating &&
+      key === `dictation-${this.dictations}` &&
+      this.snapshot.page !== null
+    )
       this.candidate = { key, owner, text };
   }
 
@@ -247,12 +271,13 @@ class PhoneSteps {
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.leave(), KEEP_MS);
   }
-  private leave() {
+  private leave(floating = this.snapshot.floating) {
+    clearTimeout(this.idleTimer);
     clearTimeout(this.startTimer);
     this.candidate = undefined;
     this.post = null;
     this.queue = [];
-    this.publish({ page: null, loading: null });
+    this.publish({ floating, page: null, loading: null });
   }
 
   receive(page: number, message: FromStepsPage, post: (message: ToStepsPage) => void) {

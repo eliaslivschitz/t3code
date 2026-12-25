@@ -24,7 +24,7 @@ async function loadPage() {
 }
 
 /** The page that runs drawn dictation steps on this phone, while somebody dictates or just did. */
-export function PhoneStepsPage({ floating = false }: { floating?: boolean }) {
+export function PhoneStepsPage({ floating = null }: { floating?: string | null }) {
   const {
     page,
     floating: host,

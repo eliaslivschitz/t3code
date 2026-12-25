@@ -25,6 +25,7 @@ type Session = {
   readonly start: (target: FloatingTarget) => Promise<void>;
   readonly stop: () => void;
   readonly cancel: (owner: string) => void;
+  readonly release?: (owner: string) => void;
 };
 
 export function createFloatingDictation(options: {
@@ -35,8 +36,9 @@ export function createFloatingDictation(options: {
   let active: { id: string; stop: () => void; cancel: () => void } | null = null;
 
   function start(id: string) {
-    const session = options.session();
-    if (active || !session || session.getSnapshot().state.phase !== "idle") {
+    if (active?.id === id) return;
+    const session = active ? null : options.session();
+    if (!session || session.getSnapshot().state.phase !== "idle") {
       options.update(id, "error", "");
       return;
     }
@@ -46,13 +48,14 @@ export function createFloatingDictation(options: {
     let selection: Selection = { start: 0, end: 0 };
     let phase: VoiceInputPhase = "idle";
     const current = () => active?.id === id;
-    const finish = (result: "idle" | "error", value: string) => {
+    const finish = (result: "idle" | "error" | "cancel", value: string) => {
       if (!current()) return;
       unsubscribe();
       active = null;
       text = "";
-      if (result === "error") session.cancel(ownerKey);
-      options.update(id, result, value);
+      if (result !== "idle") session.cancel(ownerKey);
+      session.release?.(ownerKey);
+      if (result !== "cancel") options.update(id, result, value);
     };
     const sync = () => {
       const snapshot = session.getSnapshot();
@@ -76,12 +79,7 @@ export function createFloatingDictation(options: {
       stop: () => {
         if (phase === "recording") session.stop();
       },
-      cancel: () => {
-        unsubscribe();
-        active = null;
-        text = "";
-        session.cancel(ownerKey);
-      },
+      cancel: () => finish("cancel", ""),
     };
     void session
       .start({

@@ -1,8 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import type { ToStepsPage } from "@t3tools/client-runtime/voice-input";
+import { EnvironmentId, type SpeechSteps } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import { environmentCatalog } from "../../connection/catalog";
+import { environmentServerConfigsAtom } from "../../state/server";
+import { floatingRouteReadyAtom, phoneSteps, phoneStepsTranscriberAtom } from "./phoneSteps";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   markerRead: vi.fn<() => string>(),
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
+  catalogReady: false,
+  steps: undefined as SpeechSteps | null | undefined,
   fetch: vi.fn<typeof fetch>(),
 }));
 vi.mock("expo", () => ({
@@ -39,6 +45,29 @@ vi.mock("../../lib/uuid", () => {
 vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
+}));
+vi.mock("../../connection/catalog", () => ({
+  environmentCatalog: {
+    catalogValueAtom: Atom.make(() => ({
+      isReady: mocks.catalogReady,
+      entries: new Map([["offline", { enabled: true }]]),
+    })),
+  },
+}));
+vi.mock("../../state/server", () => ({
+  environmentServerConfigsAtom: Atom.make(() =>
+    mocks.steps === undefined
+      ? new Map()
+      : new Map([
+          [
+            "offline",
+            {
+              environment: { capabilities: {} },
+              settings: { speechSteps: mocks.steps },
+            },
+          ],
+        ]),
+  ),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
@@ -128,6 +157,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    expect(appAtomRegistry.get(floatingRouteReadyAtom)).toBe(true);
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
     const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
@@ -228,5 +258,83 @@ it("keeps local as the default and never reuses consent for an offline or resele
   } finally {
     unmount();
     appAtomRegistry.reset();
+  }
+});
+
+it("waits for the saved local steps and cancels a batch page before returning to a thread", async () => {
+  const registry = appAtomRegistry;
+  const steps = {
+    nodes: [{ id: "speaker", type: "voiceprint", params: { verify: true, learn: true } }],
+    wires: [
+      { from: "mic", out: "sound", to: "speaker", in: "sound" },
+      { from: "speaker", out: "text", to: "draft", in: "text" },
+    ],
+  };
+  const cancel = new AbortController();
+  const unmount = registry.mount(floatingRouteReadyAtom);
+  const release = phoneSteps.claimFloatingHost("ticket");
+  try {
+    chooseVoiceDestination(null);
+    expect(registry.get(floatingRouteReadyAtom)).toBe(false);
+    mocks.catalogReady = true;
+    registry.refresh(environmentCatalog.catalogValueAtom);
+    expect(registry.get(floatingRouteReadyAtom)).toBe(false);
+    mocks.steps = steps;
+    registry.refresh(environmentServerConfigsAtom);
+    expect(registry.get(floatingRouteReadyAtom)).toBe(true);
+    const options = { signal: cancel.signal };
+    const batch = await registry.get(phoneStepsTranscriberAtom)!.prepare(options);
+    expect(release).not.toBeNull();
+    const opened = Promise.withResolvers<number>();
+    const unsubscribe = phoneSteps.subscribe(() => {
+      const { page } = phoneSteps.getSnapshot();
+      if (page !== null) opened.resolve(page);
+    });
+    const result = batch.transcribe("file:///voice.m4a", options);
+    const page = await opened.promise;
+    unsubscribe();
+    const post = vi.fn<(message: ToStepsPage) => void>();
+    phoneSteps.receive(page, { op: "here" }, post);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ op: "open", steps }));
+    expect(phoneSteps.getSnapshot()).toMatchObject({ floating: "ticket", native: true });
+    const first = post.mock.calls[0]![0];
+    if (first.op !== "open") throw new Error("Missing external stream");
+    const { key } = first;
+    phoneSteps.drafted(key, "floating:ticket", "private");
+    phoneSteps.accepted("floating:ticket", "private");
+    expect(post).not.toHaveBeenCalledWith({ op: "accepted", key });
+    phoneSteps.receive(page, { op: "loading", key, got: 1, total: 2 }, post);
+    cancel.abort();
+    await expect(result).rejects.toThrow();
+    release!();
+    const thread = phoneSteps.open({
+      steps,
+      signal: new AbortController().signal,
+      onUpdate: vi.fn(),
+      onError: vi.fn(),
+    });
+    const next = phoneSteps.getSnapshot();
+    expect(next).toMatchObject({ floating: null, loading: null });
+    expect(next.page).not.toBe(page);
+    phoneSteps.receive(page, { op: "here" }, post);
+    expect(post.mock.calls.filter(([message]) => message.op === "open")).toHaveLength(1);
+    phoneSteps.receive(next.page!, { op: "here" }, post);
+    const latest = post.mock.lastCall![0];
+    if (latest.op !== "open") throw new Error("Missing thread stream");
+    const final = thread.finish();
+    phoneSteps.receive(next.page!, { op: "finished", key: latest.key, add: "thread only" }, post);
+    await expect(final).resolves.toMatchObject({ text: "thread only" });
+    mocks.steps = null;
+    registry.refresh(environmentServerConfigsAtom);
+    expect(registry.get(floatingRouteReadyAtom)).toBe(true);
+    expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
+  } finally {
+    cancel.abort();
+    release?.();
+    unmount();
+    registry.reset();
+    mocks.steps = undefined;
+    mocks.catalogReady = false;
+    mocks.probe.mockClear();
   }
 });

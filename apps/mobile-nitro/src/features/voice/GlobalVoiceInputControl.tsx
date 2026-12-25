@@ -46,11 +46,11 @@ export function GlobalVoiceInputControl() {
   const grantLoaded = useAtomValue(voiceGrantLoadedAtom);
   const available = grantLoaded && voice.isAvailable;
   useEffect(() => {
-    if (Platform.OS !== "android") return;
+    if (Platform.OS !== "android" || !available) return;
     const native = getNativeVoice();
     if (!native.supportsFloatingDictation()) return;
     const bridge = createFloatingDictation({
-      session: () => (available ? session : null),
+      session: () => session,
       describe: (state) =>
         resolveVoiceComposerPresentation(resolveVoiceInputState(state, m), m).statusLabel ?? "",
       update: (id, phase, value) => native.updateDictation(id, phase, value),
