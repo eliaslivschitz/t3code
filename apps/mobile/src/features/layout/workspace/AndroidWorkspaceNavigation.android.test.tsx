@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   dispatchNavigation: vi.fn(),
   navigate: vi.fn(),
   openSettings: vi.fn(),
+  androidControlAvailable: false,
+  openAndroidControlScreen: vi.fn(),
   onSelect: vi.fn(),
   backHandler: null as null | (() => boolean),
   lastNativeNavProps: null as null | {
@@ -140,6 +142,10 @@ vi.mock("../../../lib/backHandler", () => ({
     mocks.backHandler = enabled ? handler : null;
   },
 }));
+vi.mock("../../../lib/native/android-control", () => ({
+  isAndroidControlAvailable: () => mocks.androidControlAvailable,
+  openAndroidControlScreen: mocks.openAndroidControlScreen,
+}));
 vi.mock("../../../lib/rootNavigation", () => ({
   rootNavigationRef: {
     getRootState: () => ({ key: "root-key", index: 0, routes: [{ name: "Home", key: "home-1" }] }),
@@ -220,6 +226,8 @@ beforeEach(() => {
   mocks.dispatchNavigation.mockReset();
   mocks.navigate.mockReset();
   mocks.openSettings.mockReset();
+  mocks.androidControlAvailable = false;
+  mocks.openAndroidControlScreen.mockReset();
   mocks.onSelect.mockReset();
   mocks.lastNativeNavProps = null;
 });
@@ -389,5 +397,31 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     });
     expect(container.querySelector("[data-apps-menu-popover='true']")).toBeNull();
     expect(mocks.dispatchTab).not.toHaveBeenCalled();
+  });
+
+  it("shows and opens Web apps when the Android control module is available", () => {
+    const unavailable = mountFloatingDock();
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(unavailable.container);
+    expect(findMenuItem(unavailable.container, "Web apps")).toBeUndefined();
+
+    mocks.androidControlAvailable = true;
+    const available = mountFloatingDock();
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(available.container);
+
+    const webAppsButton = findMenuItem(available.container, "Web apps");
+    expect(webAppsButton).toBeDefined();
+    act(() => {
+      webAppsButton!.click();
+    });
+    expect(available.container.querySelector("[data-apps-menu-popover='true']")).toBeNull();
+    expect(mocks.openAndroidControlScreen).toHaveBeenCalledWith("webapps");
+    expect(mocks.dispatchTab).not.toHaveBeenCalled();
+    expect(mocks.dispatchNavigation).not.toHaveBeenCalled();
   });
 });

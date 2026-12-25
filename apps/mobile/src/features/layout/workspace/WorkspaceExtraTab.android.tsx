@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
 import { useGT } from "gt-react-native";
+import {
+  isAndroidControlAvailable,
+  openAndroidControlScreen,
+} from "../../../lib/native/android-control";
 import { SettingsRow } from "../../settings/components/SettingsRow";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
@@ -37,10 +41,18 @@ export function WorkspaceExtraTab(props: {
 function WorkspaceApps() {
   const gt = useGT();
   const selectTab = useSelectWorkspaceTab();
+  const webAppsAvailable = isAndroidControlAvailable();
   return (
     <SettingsScreen title={gt`Apps`} workspaceRoot>
       <SettingsSection>
         <SettingsRow icon="whatsapp" label="WhatsApp" onPress={() => selectTab("whatsapp")} />
+        {webAppsAvailable ? (
+          <SettingsRow
+            icon="globe"
+            label={gt`Web apps`}
+            onPress={() => openAndroidControlScreen("webapps")}
+          />
+        ) : null}
         <SettingsRow
           icon="circle.inset.filled"
           label={gt`Beads`}

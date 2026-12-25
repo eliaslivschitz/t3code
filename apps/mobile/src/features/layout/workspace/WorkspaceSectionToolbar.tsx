@@ -64,7 +64,7 @@ export function WorkspaceTabToolbarButtons() {
                     navigation.navigate(workspaceAppRoute(entry.id));
                   } else if (entry.id === "sound") {
                     openStudio();
-                  } else {
+                  } else if (entry.id !== "webapps") {
                     selectTab(entry.id);
                   }
                 }}

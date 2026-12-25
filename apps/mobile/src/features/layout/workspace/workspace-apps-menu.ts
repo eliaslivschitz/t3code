@@ -8,6 +8,7 @@ export type WorkspaceAppId =
   | "projects"
   | "camera"
   | "sound"
+  | "webapps"
   | "beads"
   | "usage"
   | "settings";
@@ -17,6 +18,7 @@ export type WorkspaceAppIcon =
   | "folder"
   | "camera"
   | "waveform"
+  | "globe"
   | "circle.inset.filled"
   | "chart.bar.xaxis"
   | "gearshape";
@@ -77,6 +79,7 @@ export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
     value === "projects" ||
     value === "camera" ||
     value === "sound" ||
+    value === "webapps" ||
     value === "beads" ||
     value === "usage" ||
     value === "settings"
@@ -100,6 +103,7 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 export function buildWorkspaceAppEntries(input: {
   /**
    * `camera` is set only where its native module is built in (Android). `sound` is the studio.
+   * `webapps` is set only where the Android control module is built in (T3Code+ Android).
    * `projects` is omitted where Projects already lives in the header or split pane; `settings`
    * is included from the workspace dock now that Settings is hosted inside Apps.
    */
@@ -109,6 +113,7 @@ export function buildWorkspaceAppEntries(input: {
     readonly usage?: string;
     readonly camera?: string;
     readonly sound?: string;
+    readonly webapps?: string;
     readonly settings?: string;
   };
   readonly selectedTab: WorkspaceTab;
@@ -151,6 +156,16 @@ export function buildWorkspaceAppEntries(input: {
           },
         ]
       : []),
+    ...(input.labels.webapps
+      ? [
+          {
+            id: "webapps" as const,
+            title: input.labels.webapps,
+            icon: "globe" as const,
+            selected: false,
+          },
+        ]
+      : []),
     {
       id: "beads",
       title: input.labels.beads,
@@ -187,6 +202,7 @@ export function buildWorkspaceAppMenuActions(input: {
     readonly usage?: string;
     readonly camera?: string;
     readonly sound?: string;
+    readonly webapps?: string;
     readonly settings?: string;
   };
   readonly selectedTab: WorkspaceTab;

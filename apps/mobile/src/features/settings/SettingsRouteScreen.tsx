@@ -39,6 +39,7 @@ import {
   getAndroidMailboxStatus,
   isAndroidControlAvailable,
   isAndroidUpdateMailboxAvailable,
+  openAndroidControlScreen,
 } from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
@@ -225,6 +226,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.
       camera: Platform.OS === "android" && nativeCamera ? gt`Camera` : undefined,
       sound: gt`Studio`,
+      webapps: Platform.OS === "android" && isAndroidControlAvailable() ? gt`Web apps` : undefined,
     },
     selectedTab,
     settingsOpen: true,
@@ -260,6 +262,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                       if (!isWorkspaceAppId(nativeEvent.event)) return;
                       if (nativeEvent.event === "sound") {
                         openStudio();
+                      } else if (nativeEvent.event === "webapps") {
+                        openAndroidControlScreen("webapps");
                       } else if (isWorkspaceRouteApp(nativeEvent.event)) {
                         navigation.navigate(workspaceAppRoute(nativeEvent.event));
                       } else {
