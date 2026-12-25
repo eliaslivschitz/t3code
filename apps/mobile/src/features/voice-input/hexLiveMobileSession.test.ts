@@ -720,8 +720,9 @@ it("keeps the words of a draft that takes them at once until the end, also when 
 });
 
 it.each([true, false])(
-  "inserts only the final words in an external editor (at once: %s)",
+  "previews the complete composing span and commits the final words once in an external editor (at once: %s)",
   async (atOnce) => {
+    const longPhrase = "מילה ".repeat(45).trim();
     const { session } = setup(
       {},
       {
@@ -730,10 +731,11 @@ it.each([true, false])(
         canSend: () => true,
         open: (input) => {
           input.onUpdate({ sessionId: "here", seq: 1, add: "first", tentative: "partial" });
+          input.onUpdate({ sessionId: "here", seq: 2, add: "", tentative: longPhrase });
           return {
             feedPcm16le: () => {},
             cancel: () => {},
-            finish: async () => ({ sessionId: "here", seq: 2, add: "last", text: "first last" }),
+            finish: async () => ({ sessionId: "here", seq: 3, add: "last", text: "first last" }),
           };
         },
       },
@@ -757,7 +759,9 @@ it.each([true, false])(
     try {
       bridge.receive("editor", "start");
       await started;
-      expect(update.mock.calls.some(([, , text]) => text === "first partial")).toBe(!atOnce);
+      expect(update).toHaveBeenCalledWith("editor", "draft", "first partial");
+      expect(update).toHaveBeenCalledWith("editor", "draft", `first ${longPhrase}`);
+      expect(update).not.toHaveBeenCalledWith("editor", "idle", expect.anything());
       bridge.receive("editor", "stop");
       await stopped;
       expect(update.mock.calls.filter(([, phase]) => phase === "idle")).toEqual([

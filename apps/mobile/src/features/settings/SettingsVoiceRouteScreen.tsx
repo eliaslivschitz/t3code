@@ -318,12 +318,12 @@ export function SettingsVoiceRouteScreen() {
         </SettingsSection>
         {Platform.OS === "android" && Number(Platform.Version) >= 33 ? (
           <SettingsSection
-            footer={gt`Turn T3 Dictation on or off in Accessibility. Tap the floating microphone in a text field, then stop to insert the words using these dictation settings.`}
+            footer={gt`Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.`}
           >
             <SettingsActionRow
               icon="mic"
               label={gt`Dictate in other apps`}
-              onPress={() => void Linking.sendIntent("android.settings.ACCESSIBILITY_SETTINGS")}
+              onPress={() => void Linking.sendIntent("android.settings.INPUT_METHOD_SETTINGS")}
             />
           </SettingsSection>
         ) : null}

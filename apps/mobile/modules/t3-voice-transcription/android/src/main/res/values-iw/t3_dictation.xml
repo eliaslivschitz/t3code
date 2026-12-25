@@ -1,6 +1,6 @@
 <resources>
   <string name="t3_dictation">הכתבה של T3</string>
-  <string name="t3_dictation_description">מציג מיקרופון צף בשדות טקסט. לחיצה מתחילה הקלטה, ועצירה מכניסה את התמלול לפי הגדרות הקול של T3. הכפתור מוסתר בשדות סיסמה.</string>
+  <string name="t3_dictation_keyboard">החלפת מקלדת</string>
   <string name="t3_dictation_unavailable">יש לפתוח את T3 ולבדוק בהגדרות הקול שההכתבה פעילה ושיש גישה למיקרופון.</string>
   <string name="t3_dictation_stop">סיום ההכתבה</string>
 </resources>

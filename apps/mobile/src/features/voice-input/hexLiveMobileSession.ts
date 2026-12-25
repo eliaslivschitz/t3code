@@ -77,6 +77,7 @@ export type HexLiveMobileTarget = {
   readonly readText: () => string | null;
   readonly readSelection: () => TextSpan;
   readonly readResetGeneration: () => number;
+  readonly previewDraft?: (text: string) => void;
   readonly commitDraft: (text: string, selection: TextSpan) => void;
 };
 
@@ -239,6 +240,8 @@ export class HexLiveMobileSession {
     run.lastSeq = update.seq;
     if (run.route.atOnce) {
       run.held = { add: joined(run.held.add, update.add), tentative: update.tentative };
+      // The IME can show a composing span without committing a single word of a held draft.
+      run.target.previewDraft?.(joined(run.held.add, run.held.tentative));
       return;
     }
     this.writeDraft(run, update);

@@ -756,7 +756,7 @@ export function VoiceScreen() {
         <GroupedSection
           footer={m(
             msg(
-              "Turn T3 Dictation on or off in Accessibility. Tap the floating microphone in a text field, then stop to insert the words using these dictation settings.",
+              "Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.",
             ),
           )}
         >

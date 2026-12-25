@@ -14,11 +14,11 @@
         android:enabled="@bool/t3_dictation_supported"
         android:exported="true"
         android:label="@string/t3_dictation"
-        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        android:permission="android.permission.BIND_INPUT_METHOD">
       <intent-filter>
-        <action android:name="android.accessibilityservice.AccessibilityService" />
+        <action android:name="android.view.InputMethod" />
       </intent-filter>
-      <meta-data android:name="android.accessibilityservice" android:resource="@xml/t3_dictation" />
+      <meta-data android:name="android.view.im" android:resource="@xml/t3_dictation" />
     </service>
     <activity
         android:name="com.t3tools.dictation.DictationActivity"

@@ -16,6 +16,7 @@ type FloatingTarget = {
   readonly readText: () => string | null;
   readonly readSelection: () => Selection;
   readonly readResetGeneration: () => number;
+  readonly previewDraft: (value: string) => void;
   readonly commitDraft: (value: string, selection: Selection) => void;
 };
 
@@ -31,7 +32,7 @@ type Session = {
 export function createFloatingDictation(options: {
   readonly session: () => Session | null;
   readonly describe: (state: VoiceInputState) => string;
-  readonly update: (id: string, phase: VoiceInputPhase, value: string) => void;
+  readonly update: (id: string, phase: VoiceInputPhase | "draft", value: string) => void;
 }) {
   let active: { id: string; stop: () => void; cancel: () => void } | null = null;
 
@@ -48,6 +49,9 @@ export function createFloatingDictation(options: {
     let selection: Selection = { start: 0, end: 0 };
     let phase: VoiceInputPhase = "idle";
     const current = () => active?.id === id;
+    const previewDraft = (value: string) => {
+      if (current() && phase === "recording") options.update(id, "draft", value);
+    };
     const finish = (result: "idle" | "error" | "cancel", value: string) => {
       if (!current()) return;
       unsubscribe();
@@ -90,11 +94,12 @@ export function createFloatingDictation(options: {
         readText: () => (current() ? text : null),
         readSelection: () => selection,
         readResetGeneration: () => (current() ? 0 : 1),
+        previewDraft,
         commitDraft(value, next) {
           if (!current()) return;
           text = value;
           selection = next;
-          if (phase === "recording") options.update(id, phase, text.slice(-160));
+          previewDraft(value);
         },
       })
       .then(

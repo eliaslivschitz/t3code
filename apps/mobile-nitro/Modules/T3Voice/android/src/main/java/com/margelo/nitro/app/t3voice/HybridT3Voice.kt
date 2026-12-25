@@ -70,7 +70,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   override fun supportsFloatingDictation() = Build.VERSION.SDK_INT >= 33
 
   override fun openDictationSettings() {
-    mainHandler.post { currentActivity()?.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    mainHandler.post { currentActivity()?.startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
   }
 
   override fun setDictationListener(listener: Callback<(String, String) -> Unit>?) {

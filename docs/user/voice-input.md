@@ -56,6 +56,14 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 - To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. The choice holds for every device until you change it, and a canvas you never saved is kept under a new name.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
+## Dictate in another Android app
+
+On Android 13 or later, open **Settings → Dictation → Dictate in other apps** and enable **T3 Dictation** in Android’s keyboard list. No accessibility service is needed. In the other app, tap a text field and use the system keyboard switcher to choose **T3 Dictation**. On Samsung phones, turn on **Keyboard button on navigation bar** if the switcher is hidden.
+
+Tap the floating microphone to start, or drag it to move the controls. With a streaming pipeline, words appear at the cursor while you speak. Stop to apply the final wording or cancel to discard the preview. If text is selected, T3 waits until you stop before replacing it. Batch transcription also waits until you stop. T3 uses the same dictation settings as your threads.
+
+Tap the keyboard icon to return to your previous keyboard. Hold it to choose another one. The microphone stays hidden in password fields and in T3 itself. To turn this feature off, disable **T3 Dictation** in the keyboard list.
+
 ## Try speaker checks on a phone
 
 First [save your voice and test the event canvases in Sound studio](./sound-studio.md#try-hebrew-dictation-in-a-crowd). Select **This device** for transcription, turn off **Raw audio**, then choose the event canvas in the dictation studio and save it. This syncs up to eight seconds of the reference recording to your settings. Hold the microphone to switch pipelines or return to your previous choice.
