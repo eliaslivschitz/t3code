@@ -104,7 +104,7 @@ class Link {
     this.send = send;
     this.sound = ready.sound;
     this.toolbar = !!ready.toolbar;
-    document.documentElement.toggleAttribute("data-toolbar", this.toolbar);
+    globalThis.document?.documentElement?.toggleAttribute?.("data-toolbar", this.toolbar);
     this.offers = new Set([...ready.ops, ...ready.topics]);
     this.home = ready.env;
   }
@@ -151,7 +151,7 @@ class Link {
       this.waiting.clear();
       for (const w of this.watching.values()) w.start();
       this.toolbar = !!message.toolbar;
-      document.documentElement.toggleAttribute("data-toolbar", this.toolbar);
+      globalThis.document?.documentElement?.toggleAttribute?.("data-toolbar", this.toolbar);
       if (this.controls) this.publish(this.controls);
       this.covered(this.isCovered);
     }
