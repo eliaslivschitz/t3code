@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffNeedsProject,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -162,16 +163,14 @@ function PendingHandoffRequest(props: {
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined
-      ? targetsData?.scratch !== true
-      : chosen?.projectSelectionRequired === true);
+    toLink !== undefined ? targetsData?.scratch !== true : handoffNeedsProject(chosen);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
     busy !== null || !canMove,
-    chosen?.projectChoices,
+    chosen,
+    suggestedProject,
     item.id,
   );
 
@@ -204,6 +203,7 @@ function PendingHandoffRequest(props: {
       setBusy(null);
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    refreshTargets();
     const failure = squashAtomCommandFailure(result);
     setError(
       failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")),
@@ -256,9 +256,7 @@ function PendingHandoffRequest(props: {
     refreshTargets();
     if (project.clone) project.clone();
     else {
-      await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
-      );
+      await answer("move", () => move(machine.environmentId, project.projectId));
     }
   };
 
@@ -300,7 +298,9 @@ function PendingHandoffRequest(props: {
               <ChoiceRow
                 key={option.environmentId}
                 label={option.label}
-                {...(option.reason === null ? {} : { description: option.reason })}
+                {...(option.reason === null || option.projectSelectionRequired
+                  ? {}
+                  : { description: option.reason })}
                 selected={chosen?.environmentId === option.environmentId}
                 disabled={
                   busy !== null ||
@@ -352,7 +352,7 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
+      {canMove && needsProject && project.picker === null && project.clone === undefined ? (
         <RequestNote>
           {chosen?.reason ?? m(msg("No project is available on this machine."))}
         </RequestNote>
@@ -380,9 +380,7 @@ function PendingHandoffRequest(props: {
           if (toLink !== undefined) void linkAndMove(toLink);
           else if (project.clone) project.clone();
           else if (chosen !== undefined) {
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
+            void answer("move", () => move(chosen.environmentId, project.projectId));
           }
         }}
       />

@@ -220,11 +220,13 @@ const boxProjects: ReadonlyArray<Project> = [
     title: "app",
     workspaceRoot: "/srv/app",
     repositoryIdentity: {
-      canonicalKey: "github.com/acme/app",
+      canonicalKey: "github.com/upstream/app",
+      rootPath: "/srv/app",
+      origin: { canonicalKey: "github.com/acme/app" },
       locator: {
         source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "git@github.com:acme/app.git",
+        remoteName: "upstream",
+        remoteUrl: "git@github.com:upstream/app.git",
       },
     },
     defaultModelSelection: null,
@@ -261,7 +263,13 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     workspaceRoot === undefined
       ? boxProjects
       : boxProjects.map((project) =>
-          project.id === boxProject ? { ...project, workspaceRoot } : project,
+          project.id === boxProject
+            ? {
+                ...project,
+                workspaceRoot,
+                repositoryIdentity: { ...project.repositoryIdentity!, rootPath: workspaceRoot },
+              }
+            : project,
         );
   const runId = boxRunId;
   const interrupts = new Set<string>();
@@ -911,6 +919,7 @@ const makeLaptop = (
       deletedAt: null,
     };
     const laptopRepoIdentity: RepositoryIdentity = {
+      rootPath: laptopProject.workspaceRoot,
       canonicalKey: "github.com/acme/app",
       locator: {
         source: "git-remote",

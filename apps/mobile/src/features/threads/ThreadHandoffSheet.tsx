@@ -1,3 +1,4 @@
+import { handoffNeedsProject, handoffRequestTarget } from "@t3tools/client-runtime/handoff-request";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
@@ -28,8 +29,7 @@ const TITLE = msg("Continue on another machine");
 type HandoffTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /**
- * The linked machines a thread can move to. Picking one starts the move and closes the sheet;
- * the thread's own notice shows how it goes.
+ * Choose the linked machine and confirm the destination project before moving.
  */
 export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) {
   const { environmentId, threadId } = route.params;
@@ -63,19 +63,20 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
+    targets.refresh();
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
   };
 
   const options = targets.data?.options ?? [];
-  const chosen = options.find((option) => option.environmentId === picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
+  const chosen = handoffRequestTarget(options, picked);
+  const needsProject = handoffNeedsProject(chosen);
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
     starting !== null || outboxWaiting,
-    chosen?.projectChoices,
+    chosen,
   );
   const content = (
     <ScrollView
@@ -116,7 +117,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
               accessibilityState={{ disabled, busy: starting === option.environmentId }}
               disabled={disabled}
               onPress={() => {
-                if (option.projectSelectionRequired) setPicked(option.environmentId);
+                if (handoffNeedsProject(option)) setPicked(option.environmentId);
                 else void choose(option.environmentId);
               }}
               className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
@@ -126,7 +127,10 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
                   ? gt`Moving to ${{ machine: option.label }}…`
                   : option.label}
               </Text>
-              {option.reason === null ? null : (
+              {option.reason === null ||
+              (option.projectSelectionRequired &&
+                option.environmentId === chosen?.environmentId &&
+                project.picker !== null) ? null : (
                 <Text className="text-xs text-foreground-muted">{option.reason}</Text>
               )}
             </Pressable>

@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { handoffNeedsProject, handoffRequestTarget } from "@t3tools/client-runtime/handoff-request";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -30,7 +31,7 @@ import { useHandoffProject } from "./useHandoffProject.tsx";
 
 /**
  * apps/mobile's ThreadHandoffSheet: lists the linked machines a thread can move to.
- * Picking one starts the move and closes the sheet; the thread's own notice shows progress.
+ * Confirm the destination project before moving the thread.
  */
 export function ThreadHandoffSheet() {
   const theme = useTheme();
@@ -39,9 +40,9 @@ export function ThreadHandoffSheet() {
   const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
-  const targets = useAtomValue(
-    threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
-  );
+  const optionsAtom = threadHandoffEnvironment.options({ environmentId, input: { threadId } });
+  const targets = useAtomValue(optionsAtom);
+  const refreshTargets = useAtomRefresh(optionsAtom);
   const targetsData = AsyncResult.getOrElse(targets, () => null);
   const targetsError =
     targets._tag === "Failure"
@@ -78,19 +79,20 @@ export function ThreadHandoffSheet() {
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
+    refreshTargets();
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
   };
 
   const options = targetsData?.options ?? [];
-  const chosen = options.find((option) => option.environmentId === picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
+  const chosen = handoffRequestTarget(options, picked);
+  const needsProject = handoffNeedsProject(chosen);
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
     starting !== null || outboxWaiting,
-    chosen?.projectChoices,
+    chosen,
   );
 
   return (
@@ -134,7 +136,7 @@ export function ThreadHandoffSheet() {
                 key={option.environmentId}
                 onPress={() => {
                   if (disabled) return;
-                  if (option.projectSelectionRequired) setPicked(option.environmentId);
+                  if (handoffNeedsProject(option)) setPicked(option.environmentId);
                   else void choose(option.environmentId);
                 }}
                 layout={{
@@ -155,7 +157,10 @@ export function ThreadHandoffSheet() {
                       ? m(msg`Moving to ${{ machine: option.label }}…`)
                       : option.label}
                   </Text>
-                  {option.reason === null ? null : (
+                  {option.reason === null ||
+                  (option.projectSelectionRequired &&
+                    option.environmentId === chosen?.environmentId &&
+                    project.picker !== null) ? null : (
                     <Text fontSize={12} color={theme.muted}>
                       {option.reason}
                     </Text>
