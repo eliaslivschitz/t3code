@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { fnv1a64 } from "./fnv1a64.ts";
 import { threadPage } from "./htmlRender/assets.generated.ts";
 import {
   THREAD_PAGE_APP_STATE_METHOD,
@@ -33,13 +34,17 @@ export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
 const THREAD_PAGE_UUID = "00000000-0000-4000-8000-746872656164";
 const THREAD_PAGE_ID_SUFFIX = `-${THREAD_PAGE_UUID}-html`;
 
-export function toSafeThreadAttachmentSegment(threadId: string): string | null {
-  const segment = threadId
+function normalizedThreadSegment(threadId: string): string {
+  return threadId
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/gi, "-")
     .replace(/-+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "")
+    .replace(/^[-_]+|[-_]+$/g, "");
+}
+
+export function toSafeThreadAttachmentSegment(threadId: string): string | null {
+  const segment = normalizedThreadSegment(threadId)
     .slice(0, THREAD_ATTACHMENT_SEGMENT_MAX_CHARS)
     .replace(/[-_]+$/g, "");
   if (segment.length === 0) {
@@ -49,6 +54,19 @@ export function toSafeThreadAttachmentSegment(threadId: string): string | null {
 }
 
 export function threadPageAttachmentId(threadId: string): string | null {
+  // Batch launches differ only at the end of the id. A truncated prefix used to give
+  // every sibling the same HTML and state file. Leave ordinary attachment ids alone.
+  if (/^thread:.*:[0-9]+$/.test(threadId)) {
+    const full = normalizedThreadSegment(threadId);
+    if (full.length > THREAD_ATTACHMENT_SEGMENT_MAX_CHARS) {
+      const suffix = "-" + fnv1a64(threadId);
+      return (
+        full.slice(0, THREAD_ATTACHMENT_SEGMENT_MAX_CHARS - suffix.length) +
+        suffix +
+        THREAD_PAGE_ID_SUFFIX
+      );
+    }
+  }
   const segment = toSafeThreadAttachmentSegment(threadId);
   return segment === null ? null : `${segment}${THREAD_PAGE_ID_SUFFIX}`;
 }

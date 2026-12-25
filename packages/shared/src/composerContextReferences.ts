@@ -19,6 +19,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { fnv1a64 } from "./fnv1a64.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -31,19 +32,6 @@ const CONTEXT_LINK = new RegExp(
   String.raw`(!?)\[([^[\]\n]{0,${MAX_LINK_LABEL_LENGTH}})\]\((${COMPOSER_CONTEXT_HREF_PREFIX}[^\s)]{1,200})\)`,
   "g",
 );
-
-// The digest alone distinguishes producer ids sharing the truncated 48-character slug.
-function fnv1a64(value: string): string {
-  let forward = 0x811c9dc5;
-  let reverse = 0x9dc5811c;
-  for (let index = 0; index < value.length; index += 1) {
-    forward ^= value.charCodeAt(index);
-    forward = Math.imul(forward, 0x01000193) >>> 0;
-    reverse ^= value.charCodeAt(value.length - 1 - index);
-    reverse = Math.imul(reverse, 0x01000193) >>> 0;
-  }
-  return `${forward.toString(16).padStart(8, "0")}${reverse.toString(16).padStart(8, "0")}`;
-}
 
 export function toComposerContextId(producerId: string): ComposerContextId {
   if (CONTEXT_ID_PATTERN.test(producerId)) return producerId as ComposerContextId;
