@@ -8,6 +8,7 @@ import {
   ProjectDashboardDom,
   ProjectDirectoryDom,
   ProjectTasksDom,
+  type ProjectDirectoryDensity,
   type ProjectDirectorySort,
   type ProjectWorkView,
 } from "@t3tools/project-dashboard-dom";
@@ -563,4 +564,66 @@ it("says why a failed read lists nothing instead of claiming there are no tasks"
   await expect
     .element(screen.getByRole("button", { name: taskLabels.refreshTasks }))
     .toBeDisabled();
+});
+
+it("scales icon size and card detail across semantic zoom levels and responds to pinch wheel", async () => {
+  function DirectoryHarness() {
+    const [density, setDensity] = useState<ProjectDirectoryDensity>("full");
+    return (
+      <ProjectDirectoryDom
+        density={density}
+        onDensityChange={setDensity}
+        locale="en"
+        labels={projectDashboardLabels(mSource)}
+        projects={[
+          {
+            id: ProjectId.make("p1"),
+            environmentId: "env-1",
+            title: "t3code",
+            workspaceRoot: "/work/t3code",
+            createdAt: "2099-01-01T00:00:00.000Z",
+            threadCount: 12,
+            activeCount: 2,
+            activeLabel: "2 active now",
+            machines: ["Legion7i"],
+          },
+        ]}
+        renderLink={(_target, children, className) => (
+          <button type="button" className={className}>
+            {children}
+          </button>
+        )}
+      />
+    );
+  }
+
+  await using screen = await render(<DirectoryHarness />);
+  const directory = () => document.querySelector<HTMLElement>(".pd-directory")!;
+  const iconWidth = () =>
+    document.querySelector<HTMLElement>(".pd-tile-icon")!.getBoundingClientRect().width;
+
+  expect(directory().dataset.density).toBe("full");
+  const fullIconWidth = iconWidth();
+  expect(document.querySelector(".pd-tile-extra")).toBeNull();
+
+  // Zoom in (ctrl+wheel up / spread) -> expanded with bigger icon and extra machine/path details
+  directory().dispatchEvent(
+    new WheelEvent("wheel", { ctrlKey: true, deltaY: -60, bubbles: true, cancelable: true }),
+  );
+  await expect.element(screen.getByText("Legion7i")).toBeVisible();
+  expect(directory().dataset.density).toBe("expanded");
+  expect(iconWidth()).toBeGreaterThan(fullIconWidth);
+  expect(document.querySelector(".pd-tile-extra")).not.toBeNull();
+
+  // Zoom out three steps -> full -> compact -> icon tile grid
+  for (const expected of ["full", "compact", "icon"] as const) {
+    directory().dispatchEvent(
+      new WheelEvent("wheel", { ctrlKey: true, deltaY: 60, bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() => {
+      expect(directory().dataset.density).toBe(expected);
+    });
+  }
+  expect(iconWidth()).toBeGreaterThan(fullIconWidth);
+  await expect.element(screen.getByText("t3code")).toBeVisible();
 });

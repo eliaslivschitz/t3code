@@ -48,11 +48,11 @@ import {
   formatRelativeActivity,
   threadsSinceVisit,
 } from "@t3tools/shared/projectVisit";
-import type {
-  ProjectDirectoryDensity,
-  ProjectDirectorySort,
-  ProjectPulseFilter,
-} from "@t3tools/project-dashboard-dom";
+import {
+  PROJECT_DIRECTORY_DENSITIES,
+  type ProjectDirectoryDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
+import type { ProjectDirectorySort, ProjectPulseFilter } from "@t3tools/project-dashboard-dom";
 import { projectPulse } from "@t3tools/project-dashboard-dom/overview";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import {
@@ -77,6 +77,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { SemanticZoomPinchContainer } from "../../components/ui/SemanticZoomPinchContainer";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -115,6 +116,7 @@ import { useProjectWork } from "./useProjectWork";
 import { useT3ProjectFile } from "./useT3ProjectFile";
 
 import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
+import { useProjectDirectoryDensityPreference } from "./useProjectDirectoryDensity";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 const LANE_BAR: Record<ProjectThreadLane, string> = {
@@ -197,6 +199,7 @@ function ProjectDirectoryRow({
   accessibilityLabel,
   onPress,
   disabled = false,
+  iconSize = 22,
 }: {
   readonly project: EnvironmentProject;
   readonly title: string;
@@ -205,6 +208,7 @@ function ProjectDirectoryRow({
   readonly accessibilityLabel?: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
+  readonly iconSize?: number;
 }) {
   return (
     <ListActionRow
@@ -220,7 +224,7 @@ function ProjectDirectoryRow({
           workspaceRoot={project.workspaceRoot}
           faviconPath={project.faviconPath}
           projectIcon={project.projectIcon}
-          size={22}
+          size={iconSize}
         />
       }
       onPress={onPress}
@@ -259,12 +263,73 @@ export function ProjectPickerDirectory({
   );
 }
 
+function ProjectDirectoryIconGrid({
+  rows,
+  isSelected,
+  onSelect,
+}: {
+  readonly rows: ReturnType<typeof useProjectDirectoryRows>;
+  readonly isSelected: (row: ReturnType<typeof useProjectDirectoryRows>[number]) => boolean;
+  readonly onSelect: (project: EnvironmentProject) => void;
+}) {
+  return (
+    <View className="flex-row flex-wrap gap-2.5">
+      {rows.map((row) => {
+        const project = row.representative;
+        const selected = isSelected(row);
+        const dotClass =
+          row.waitingCount > 0 ? "bg-warning" : row.activeCount > 0 ? "bg-primary" : null;
+        return (
+          <Pressable
+            key={row.key}
+            accessibilityRole="button"
+            accessibilityLabel={isolateText(row.title)}
+            onPress={() => onSelect(project)}
+            className={cn(
+              "min-w-[78px] grow basis-[22%] items-center gap-1.5 rounded-2xl bg-grouped-card px-2 py-3 active:opacity-70",
+              selected && "border border-primary",
+            )}
+          >
+            <View className="relative">
+              <ProjectFavicon
+                environmentId={project.environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={42}
+              />
+              {dotClass ? (
+                <View
+                  className={cn(
+                    "absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-grouped-card",
+                    dotClass,
+                  )}
+                />
+              ) : null}
+            </View>
+            <AppText
+              textRole="caption"
+              numberOfLines={1}
+              className="w-full text-center font-t3-medium text-foreground"
+            >
+              {row.title}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function ProjectDirectoryList({
   header,
   projects,
   query,
   sort,
   density = "full",
+  rail = false,
+  onDensityChange,
   onSelect,
 }: {
   readonly header?: ReactNode;
@@ -272,6 +337,8 @@ export function ProjectDirectoryList({
   readonly query: string;
   readonly sort: ProjectDirectorySort;
   readonly density?: ProjectDirectoryDensity;
+  readonly rail?: boolean;
+  readonly onDensityChange?: (density: ProjectDirectoryDensity) => void;
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
@@ -279,12 +346,12 @@ export function ProjectDirectoryList({
   const locale = useLocale();
   const { environments, isReady } = useEnvironments();
   const now = useNowMinuteMs(useIsFocused());
-  const labels = projectDashboardLabels(m);
-  const counts = projectCountLabels(m);
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const rows = useProjectDirectoryRows(projects);
   const filter = useProjectDirectoryThreadFilter();
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const labels = projectDashboardLabels(m);
+  const counts = projectCountLabels(m);
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const needle = query.trim();
   const machineLabel = (environmentId: EnvironmentId) =>
     environments.find((env) => env.environmentId === environmentId)?.label ?? environmentId;
@@ -292,9 +359,10 @@ export function ProjectDirectoryList({
   const { recent, earlier } = splitProjectDirectoryRows(matches, now);
   // A search shows its matches, wherever they fall; otherwise earlier projects wait to be asked for.
   const earlierShown = earlierOpen || needle !== "";
+  const iconGrid = density === "icon" && !rail;
   const renderRow = (row: (typeof rows)[number]) => {
     const project = row.representative;
-    if (density === "icon") {
+    if (density === "icon" && rail) {
       return (
         <Pressable
           key={row.key}
@@ -319,13 +387,27 @@ export function ProjectDirectoryList({
     const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
     const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
     const selected = filter.isSelected(row);
+    const iconSize = density === "compact" ? 20 : density === "expanded" ? 38 : 22;
+    const expandedContext =
+      density === "expanded"
+        ? [row.environmentIds.map(machineLabel).join(" · "), project.workspaceRoot]
+            .filter(Boolean)
+            .join(" · ")
+        : undefined;
     return (
       <View key={row.key} className="flex-row items-stretch bg-grouped-card">
         <View className="min-w-0 flex-1">
           <ProjectDirectoryRow
             project={project}
             title={row.title}
-            description={density === "compact" ? undefined : (signals.relative ?? undefined)}
+            iconSize={iconSize}
+            description={
+              density === "compact"
+                ? undefined
+                : density === "expanded"
+                  ? [signals.relative, expandedContext].filter(Boolean).join(" · ")
+                  : (signals.relative ?? undefined)
+            }
             accessibilityLabel={[
               isolateText(row.title),
               signals.relative,
@@ -336,7 +418,13 @@ export function ProjectDirectoryList({
               .filter(Boolean)
               .join(", ")}
             meta={
-              density === "compact" ? undefined : (
+              density === "compact" ? (
+                signals.count > 0 ? (
+                  <AppText textRole="caption" className="text-foreground-muted">
+                    {signals.count.toLocaleString(locale)}
+                  </AppText>
+                ) : undefined
+              ) : (
                 <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                   <AppText textRole="caption" className="text-foreground-muted">
                     {threadCount}
@@ -383,29 +471,68 @@ export function ProjectDirectoryList({
       </AppText>
     </Pressable>
   );
+  const pinchEnabled = Boolean(onDensityChange) && !rail;
   return (
-    <Content>
-      {header ? <View className="-mx-4 -mt-4">{header}</View> : null}
-      {density === "icon" ? null : <ProjectDirectoryFilterBar filter={filter} />}
-      {projects.length === 0 ? (
-        <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
-      ) : null}
-      {projects.length > 0 && matches.length === 0 && <Notice>{labels.noProjectsMatch}</Notice>}
-      {recent.length > 0 ? (
-        <ListSection title={density === "icon" ? undefined : labels.recentProjects}>
-          {recent.map(renderRow)}
-        </ListSection>
-      ) : null}
-      {earlier.length > 0 ? (
-        <ListSection
-          title={density === "icon" ? undefined : labels.earlierProjects}
-          trailing={density !== "icon" && needle === "" ? earlierToggle : undefined}
-        >
-          {density === "icon" && needle === "" ? earlierToggle : null}
-          {earlierShown ? earlier.map(renderRow) : null}
-        </ListSection>
-      ) : null}
-    </Content>
+    <SemanticZoomPinchContainer
+      levels={PROJECT_DIRECTORY_DENSITIES}
+      current={density}
+      enabled={pinchEnabled}
+      onChange={onDensityChange}
+    >
+      <Content>
+        {header ? <View className="-mx-4 -mt-4">{header}</View> : null}
+        {rail ? null : <ProjectDirectoryFilterBar filter={filter} />}
+        {projects.length === 0 ? (
+          <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
+        ) : null}
+        {projects.length > 0 && matches.length === 0 && <Notice>{labels.noProjectsMatch}</Notice>}
+        {recent.length > 0 ? (
+          iconGrid ? (
+            <View className="gap-2">
+              <AppText textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">
+                {labels.recentProjects}
+              </AppText>
+              <ProjectDirectoryIconGrid
+                rows={recent}
+                isSelected={filter.isSelected}
+                onSelect={onSelect}
+              />
+            </View>
+          ) : (
+            <ListSection title={rail ? undefined : labels.recentProjects}>
+              {recent.map(renderRow)}
+            </ListSection>
+          )
+        ) : null}
+        {earlier.length > 0 ? (
+          iconGrid ? (
+            <View className="gap-2">
+              <View className="flex-row items-center justify-between">
+                <AppText textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">
+                  {labels.earlierProjects}
+                </AppText>
+                {needle === "" ? earlierToggle : null}
+              </View>
+              {earlierShown ? (
+                <ProjectDirectoryIconGrid
+                  rows={earlier}
+                  isSelected={filter.isSelected}
+                  onSelect={onSelect}
+                />
+              ) : null}
+            </View>
+          ) : (
+            <ListSection
+              title={rail ? undefined : labels.earlierProjects}
+              trailing={!rail && needle === "" ? earlierToggle : undefined}
+            >
+              {rail && needle === "" ? earlierToggle : null}
+              {earlierShown ? earlier.map(renderRow) : null}
+            </ListSection>
+          )
+        ) : null}
+      </Content>
+    </SemanticZoomPinchContainer>
   );
 }
 
@@ -416,8 +543,12 @@ export function ProjectDirectoryScreen() {
   const projects = useProjects().filter((project) => project.archivedAt == null);
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
+  const [density, setDensity] = useProjectDirectoryDensityPreference();
   const labels = projectDashboardLabels(m);
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels, {
+    density,
+    onDensityChange: setDensity,
+  });
   return (
     <SettingsScreen
       title={gt`Projects`}
@@ -452,6 +583,8 @@ export function ProjectDirectoryScreen() {
         projects={projects}
         query={query}
         sort={sort}
+        density={density}
+        onDensityChange={setDensity}
         onSelect={(project) =>
           navigation.navigate("ProjectDashboard", {
             environmentId: project.environmentId,

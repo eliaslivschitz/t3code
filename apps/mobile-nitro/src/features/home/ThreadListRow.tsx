@@ -1,5 +1,6 @@
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
@@ -119,6 +120,18 @@ const CARD_CONTAINER_LAYOUT = {
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
+const COMPACT_CARD_CONTAINER_LAYOUT = {
+  paddingLeft: 20,
+  paddingRight: 20,
+  paddingTop: 5,
+  paddingBottom: 5,
+} as const;
+const EXPANDED_CARD_CONTAINER_LAYOUT = {
+  paddingLeft: 20,
+  paddingRight: 20,
+  paddingTop: 14,
+  paddingBottom: 14,
+} as const;
 const SLIM_CONTAINER_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
@@ -135,6 +148,16 @@ const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
 const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
 const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   ...CARD_CONTAINER_LAYOUT,
+  paddingLeft: 12,
+  paddingRight: 12,
+};
+const SIDEBAR_COMPACT_CARD_CONTAINER_LAYOUT = {
+  ...COMPACT_CARD_CONTAINER_LAYOUT,
+  paddingLeft: 12,
+  paddingRight: 12,
+};
+const SIDEBAR_EXPANDED_CARD_CONTAINER_LAYOUT = {
+  ...EXPANDED_CARD_CONTAINER_LAYOUT,
   paddingLeft: 12,
   paddingRight: 12,
 };
@@ -385,6 +408,7 @@ export interface ThreadRowContext {
   /** The typed search, which titles bold at once; searchQuery lags it until messages answer. */
   readonly titleQuery: string;
   readonly rowLayout: SidebarRowLayout;
+  readonly density?: ThreadListDensity;
   readonly threadSwipes: ThreadSwipePreferences;
   readonly selected: boolean;
   readonly selectionMode: boolean;
@@ -720,6 +744,7 @@ type CardContext = Pick<
   | "searchQuery"
   | "titleQuery"
   | "rowLayout"
+  | "density"
   | "selected"
   | "syncing"
 > & { readonly multiSelected?: boolean };
@@ -842,6 +867,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
+        density: context.density,
         environmentId: thread.environmentId,
         title: thread.title,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
@@ -1649,9 +1675,11 @@ function ThreadListRowView(props: ThreadRowData) {
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
+  const density = context.density ?? "default";
   const usesCustomLayout =
     variant === "card" &&
-    !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+    (density !== "default" ||
+      !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT));
   const showsSlimIssues =
     variant !== "card" &&
     firstIssue !== undefined &&
@@ -1677,8 +1705,16 @@ function ThreadListRowView(props: ThreadRowData) {
       : GROUP_CARD_CONTAINER_LAYOUT
     : variant === "card"
       ? sidebarPane
-        ? SIDEBAR_CARD_CONTAINER_LAYOUT
-        : CARD_CONTAINER_LAYOUT
+        ? density === "compact"
+          ? SIDEBAR_COMPACT_CARD_CONTAINER_LAYOUT
+          : density === "expanded"
+            ? SIDEBAR_EXPANDED_CARD_CONTAINER_LAYOUT
+            : SIDEBAR_CARD_CONTAINER_LAYOUT
+        : density === "compact"
+          ? COMPACT_CARD_CONTAINER_LAYOUT
+          : density === "expanded"
+            ? EXPANDED_CARD_CONTAINER_LAYOUT
+            : CARD_CONTAINER_LAYOUT
       : null;
   const body =
     cardLayout !== null ? (

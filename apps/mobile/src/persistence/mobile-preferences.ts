@@ -1,3 +1,9 @@
+import {
+  isProjectDirectoryDensity,
+  isThreadListDensity,
+  type ProjectDirectoryDensity,
+  type ThreadListDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { ReadAloudSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -222,6 +228,8 @@ export interface Preferences {
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
   readonly topGitTitleMode?: "original" | "concise";
+  readonly projectDirectoryDensity?: ProjectDirectoryDensity;
+  readonly threadListDensity?: ThreadListDensity;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -337,6 +345,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     topGitTitleMode?: "original" | "concise";
+    projectDirectoryDensity?: ProjectDirectoryDensity;
+    threadListDensity?: ThreadListDensity;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -599,6 +609,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.topGitTitleMode === "original" || parsed.topGitTitleMode === "concise") {
     preferences.topGitTitleMode = parsed.topGitTitleMode;
+  }
+  if (isProjectDirectoryDensity(parsed.projectDirectoryDensity)) {
+    preferences.projectDirectoryDensity = parsed.projectDirectoryDensity;
+  }
+  if (isThreadListDensity(parsed.threadListDensity)) {
+    preferences.threadListDensity = parsed.threadListDensity;
   }
   return preferences;
 }

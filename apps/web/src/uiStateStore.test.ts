@@ -18,7 +18,9 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
+    projectDirectoryDensity: "full",
     threadLastVisitedAtById: {},
+    sidebarThreadDensity: "default",
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -93,6 +95,8 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
       pullRequestMergeMethod: "merge",
+      projectDirectoryDensity: "full",
+      sidebarThreadDensity: "default",
     });
   });
 });
@@ -195,9 +199,26 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKey: null,
       sidebarExcludedEnvironmentIds: ["studio"],
       pullRequestMergeMethod: "merge",
+      projectDirectoryDensity: "full",
+      sidebarThreadDensity: "default",
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
+    });
+  });
+
+  it("persists custom project directory and sidebar thread densities", () => {
+    const state = makeUiState({
+      projectDirectoryDensity: "icon",
+      sidebarThreadDensity: "expanded",
+    });
+    persistState(state);
+    const persisted = JSON.parse(
+      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
+    ) as PersistedUiState;
+    expect(parsePersistedState(persisted)).toMatchObject({
+      projectDirectoryDensity: "icon",
+      sidebarThreadDensity: "expanded",
     });
   });
 });

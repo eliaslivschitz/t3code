@@ -47,6 +47,7 @@ import {
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
+import { useThreadListDensityPreference } from "../threads/useThreadListDensity";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -199,6 +200,7 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
+  const [threadListDensity, setThreadListDensity] = useThreadListDensityPreference();
   const openProjects = projectsBesideList
     ? undefined
     : () => navigation.navigate("ProjectDirectory");
@@ -213,6 +215,8 @@ export function HomeRouteScreen() {
         onEnvironmentChange: setSelectedEnvironmentId,
         ...(Platform.OS !== "android" && openProjects ? { onOpenProjects: openProjects } : {}),
         onProjectChange: setSelectedProjectKey,
+        density: threadListDensity,
+        onDensityChange: setThreadListDensity,
         ...(hasSelectableThreads && !effectiveSelection.active
           ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
           : {}),

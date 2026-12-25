@@ -1,3 +1,7 @@
+import {
+  applyThreadListDensityToLayout,
+  THREAD_LIST_DENSITIES,
+} from "@t3tools/client-runtime/semantic-zoom";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -41,11 +45,16 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
+import {
+  GestureDetector,
+  useNativeGesture,
+  useSimultaneousGestures,
+} from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cn } from "../../lib/cn";
+import { useSemanticPinchGesture } from "../../lib/useSemanticPinchGesture";
 import {
   ANDROID_READING_MAX_WIDTH,
   deriveCenteredContentHorizontalPadding,
@@ -85,6 +94,7 @@ import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout, useThreadSwipes } from "../threads/thread-row-layout";
+import { useThreadListDensityPreference } from "../threads/useThreadListDensity";
 import {
   renderThreadListProjectFolderRow,
   ThreadListGroupHeader,
@@ -262,7 +272,12 @@ function renderHomeScrollView(props: ScrollViewProps) {
 
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
-  const rowLayout = useThreadRowLayout();
+  const baseRowLayout = useThreadRowLayout();
+  const [threadListDensity, setThreadListDensity] = useThreadListDensityPreference();
+  const rowLayout = useMemo(
+    () => applyThreadListDensityToLayout(baseRowLayout, threadListDensity),
+    [baseRowLayout, threadListDensity],
+  );
   const threadSwipes = useThreadSwipes();
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
@@ -286,6 +301,13 @@ export function HomeScreen(props: HomeScreenProps) {
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const homeScrollGesture = useNativeGesture();
+  const threadListPinchGesture = useSemanticPinchGesture({
+    levels: THREAD_LIST_DENSITIES,
+    current: threadListDensity,
+    enabled: true,
+    onChange: setThreadListDensity,
+  });
+  const homeListGesture = useSimultaneousGestures(homeScrollGesture, threadListPinchGesture);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
@@ -691,6 +713,7 @@ export function HomeScreen(props: HomeScreenProps) {
           pane={sidebarSurface ? "sidebar" : "screen"}
           pendingTask={item.pendingTask}
           rowLayout={rowLayout}
+          density={threadListDensity}
           selected={
             activeNewTask?.pendingKey === item.pendingTask.key ||
             (item.pendingTask.kind === "pending" &&
@@ -798,6 +821,7 @@ export function HomeScreen(props: HomeScreenProps) {
       <ThreadListRow
         threadSwipes={threadSwipes}
         rowLayout={rowLayout}
+        density={threadListDensity}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={threadKey === selectedThreadKey}
         selectionMode={selectionMode}
@@ -911,6 +935,7 @@ export function HomeScreen(props: HomeScreenProps) {
     folderScopeByKey,
     threadSearchMatchByKey,
     rowLayout,
+    threadListDensity,
     threadSwipes,
   };
 
@@ -1116,7 +1141,7 @@ export function HomeScreen(props: HomeScreenProps) {
           className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
         >
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
-            <GestureDetector gesture={homeScrollGesture}>
+            <GestureDetector gesture={homeListGesture}>
               <AnimatedLegendList
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
@@ -1137,7 +1162,13 @@ export function HomeScreen(props: HomeScreenProps) {
                   item.type === "list-thread" ? threadListRecycleType(item.item.variant) : item.type
                 }
                 itemsAreEqual={homeItemsAreEqual}
-                estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
+                estimatedItemSize={
+                  threadListDensity === "compact"
+                    ? 50
+                    : threadListDensity === "expanded"
+                      ? 96
+                      : ESTIMATED_THREAD_LIST_ROW_HEIGHT
+                }
                 drawDistance={THREAD_LIST_DRAW_DISTANCE}
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 recycleItems

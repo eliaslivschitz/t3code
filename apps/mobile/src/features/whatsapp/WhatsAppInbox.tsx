@@ -35,7 +35,11 @@ async function loadInboxDocument() {
     require("../../../../../packages/shared/assets/openwa-personal.html"),
   ).downloadAsync();
   if (!asset.localUri) throw new Error("Missing OpenWA inbox document");
-  return new File(asset.localUri).text();
+  const html = await new File(asset.localUri).text();
+  return html.replace(
+    'content="width=device-width,initial-scale=1"',
+    'content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"',
+  );
 }
 
 function setAndroidInsets(target: WebView<object>, top: number, bottom: number) {
@@ -252,6 +256,7 @@ export function WhatsAppInbox({
         allowUniversalAccessFromFileURLs={false}
         originWhitelist={["*"]}
         mixedContentMode="never"
+        setBuiltInZoomControls={false}
         setSupportMultipleWindows={false}
         onShouldStartLoadWithRequest={(request) => request.url.replace(/\/$/, "") === INBOX_ORIGIN}
         onError={() => setFailed(true)}

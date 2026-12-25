@@ -296,6 +296,12 @@ vi.mock("../../components/ui/ListSection", () => ({
     ),
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
+vi.mock("../../components/ui/SemanticZoomPinchContainer", () => ({
+  SemanticZoomPinchContainer: body,
+}));
+vi.mock("./useProjectDirectoryDensity", () => ({
+  useProjectDirectoryDensityPreference: () => ["full", vi.fn()] as const,
+}));
 let fieldChange: (value: string) => void;
 vi.mock("../../components/ui/SearchField", () => ({
   SearchField: ({ onChangeText }: { onChangeText: (value: string) => void }) => {

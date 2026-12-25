@@ -203,6 +203,7 @@ function ProjectPageBody({
       originWhitelist={["*"]}
       allowFileAccess={false}
       mixedContentMode="never"
+      setBuiltInZoomControls={false}
       javaScriptCanOpenWindowsAutomatically={false}
       setSupportMultipleWindows={false}
       onShouldStartLoadWithRequest={(request) => isProjectPageUrl(request.url)}
@@ -304,6 +305,8 @@ function useDirectoryPage(
   query: string,
   sort: ProjectDirectorySort,
   density: ProjectDirectoryDensity | undefined,
+  rail: boolean,
+  zoomable: boolean,
   filter: ProjectDirectoryThreadFilter,
 ): ProjectPage {
   const gt = useGT();
@@ -336,8 +339,10 @@ function useDirectoryPage(
       query,
       sort,
       density,
-      // The rail of bare icons has no room for a tick beside each project.
-      ...(density === "icon"
+      rail,
+      zoomable,
+      // The narrow rail of bare icons has no room for a tick beside each project.
+      ...(rail
         ? {}
         : {
             selected: rows.filter((row) => filter.isSelected(row)).map((row) => row.key),
@@ -356,8 +361,13 @@ function directoryActionHandler(
   rows: ReadonlyArray<ProjectDirectoryRow<EnvironmentProject>>,
   onSelect: (project: EnvironmentProject) => void,
   filter: ProjectDirectoryThreadFilter,
+  onDensityChange?: (density: ProjectDirectoryDensity) => void,
 ) {
   return (action: ProjectPageAction) => {
+    if (action.kind === "density") {
+      onDensityChange?.(action.density);
+      return;
+    }
     if (action.kind === "toggle-project") {
       const row = rows.find((candidate) => candidate.key === action.selectionKey);
       if (row) filter.toggle(row);
@@ -380,6 +390,8 @@ export function ProjectDirectoryList({
   query,
   sort,
   density,
+  rail = false,
+  onDensityChange,
   onSelect,
 }: {
   /** Stays above the list, which scrolls inside its page. */
@@ -388,20 +400,30 @@ export function ProjectDirectoryList({
   readonly query: string;
   readonly sort: ProjectDirectorySort;
   readonly density?: ProjectDirectoryDensity;
+  readonly rail?: boolean;
+  readonly onDensityChange?: (density: ProjectDirectoryDensity) => void;
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
   const rows = useProjectDirectoryRows(projects);
   const filter = useProjectDirectoryThreadFilter();
-  const page = useDirectoryPage(rows, query, sort, density, filter);
+  const page = useDirectoryPage(
+    rows,
+    query,
+    sort,
+    density,
+    rail,
+    Boolean(onDensityChange) && !rail,
+    filter,
+  );
   return (
     <>
       {header}
-      {density === "icon" ? null : <ProjectDirectoryFilterBar filter={filter} />}
+      {rail ? null : <ProjectDirectoryFilterBar filter={filter} />}
       <ProjectPageBody
         title={gt`Projects`}
         page={page}
-        onAction={directoryActionHandler(rows, onSelect, filter)}
+        onAction={directoryActionHandler(rows, onSelect, filter, onDensityChange)}
       />
     </>
   );

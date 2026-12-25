@@ -2,6 +2,14 @@ import { Debouncer } from "@tanstack/react-pacer";
 import { EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
+import {
+  DEFAULT_PROJECT_DIRECTORY_DENSITY,
+  DEFAULT_THREAD_LIST_DENSITY,
+  parseProjectDirectoryDensity,
+  parseThreadListDensity,
+  type ProjectDirectoryDensity,
+  type ThreadListDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
@@ -31,6 +39,8 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   sidebarExcludedEnvironmentIds?: string[];
   pullRequestMergeMethod?: string;
+  projectDirectoryDensity?: ProjectDirectoryDensity;
+  sidebarThreadDensity?: ThreadListDensity;
 }
 
 export interface UiProjectState {
@@ -38,10 +48,12 @@ export interface UiProjectState {
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
   sidebarExcludedEnvironmentIds: EnvironmentId[];
+  projectDirectoryDensity: ProjectDirectoryDensity;
 }
 
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
+  sidebarThreadDensity: ThreadListDensity;
 }
 
 export interface UiEndpointState {
@@ -60,7 +72,9 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
+  projectDirectoryDensity: DEFAULT_PROJECT_DIRECTORY_DENSITY,
   threadLastVisitedAtById: {},
+  sidebarThreadDensity: DEFAULT_THREAD_LIST_DENSITY,
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -154,6 +168,8 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
+    projectDirectoryDensity: parseProjectDirectoryDensity(parsed.projectDirectoryDensity),
+    sidebarThreadDensity: parseThreadListDensity(parsed.sidebarThreadDensity),
   };
 }
 
@@ -207,6 +223,8 @@ export function persistState(state: UiState): boolean {
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
+        projectDirectoryDensity: state.projectDirectoryDensity,
+        sidebarThreadDensity: state.sidebarThreadDensity,
       } satisfies PersistedUiState),
     );
   } catch {
@@ -371,6 +389,8 @@ interface UiStateStore extends UiState {
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
+  setProjectDirectoryDensity: (density: ProjectDirectoryDensity) => void;
+  setSidebarThreadDensity: (density: ThreadListDensity) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
@@ -427,6 +447,16 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setSidebarProjectScopeKeys: (projectKeys) =>
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
+  setProjectDirectoryDensity: (density) =>
+    set((state) =>
+      state.projectDirectoryDensity === density
+        ? state
+        : { ...state, projectDirectoryDensity: density },
+    ),
+  setSidebarThreadDensity: (density) =>
+    set((state) =>
+      state.sidebarThreadDensity === density ? state : { ...state, sidebarThreadDensity: density },
+    ),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
   reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
@@ -453,6 +483,12 @@ useUiStateStore.subscribe((state, previous) => {
   }
   if (state.pullRequestMergeMethod !== previous.pullRequestMergeMethod) {
     pendingPreferences.pullRequestMergeMethod = state.pullRequestMergeMethod;
+  }
+  if (state.projectDirectoryDensity !== previous.projectDirectoryDensity) {
+    pendingPreferences.projectDirectoryDensity = state.projectDirectoryDensity;
+  }
+  if (state.sidebarThreadDensity !== previous.sidebarThreadDensity) {
+    pendingPreferences.sidebarThreadDensity = state.sidebarThreadDensity;
   }
   debouncedPersistState.maybeExecute(state);
 });

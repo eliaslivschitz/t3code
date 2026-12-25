@@ -1139,6 +1139,10 @@
     "./lifecycle-hooks": {
       "types": "./src/lifecycleHooks.ts",
       "default": "./src/lifecycleHooks.ts"
+    },
+    "./semantic-zoom": {
+      "types": "./src/semanticZoom.ts",
+      "default": "./src/semanticZoom.ts"
     }
   },
   "scripts": {

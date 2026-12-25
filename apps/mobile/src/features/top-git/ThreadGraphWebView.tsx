@@ -232,6 +232,7 @@ export function ThreadGraphWebView(props: {
         onMessage={(event) => void handleMessage(event.nativeEvent.data)}
         javaScriptEnabled
         domStorageEnabled={false}
+        setBuiltInZoomControls={false}
         style={{ flex: 1, backgroundColor: "transparent" }}
       />
     </View>

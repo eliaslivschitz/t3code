@@ -47,6 +47,8 @@ export function ProjectDirectory() {
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const scopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
+  const density = useUiStateStore((state) => state.projectDirectoryDensity);
+  const setDensity = useUiStateStore((state) => state.setProjectDirectoryDensity);
   const threads = useQuietThreadShells();
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -134,6 +136,8 @@ export function ProjectDirectory() {
           onQueryChange={setQuery}
           sort={sort}
           onSortChange={setSort}
+          density={density}
+          onDensityChange={setDensity}
         />
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -142,6 +146,8 @@ export function ProjectDirectory() {
           <ProjectDirectoryDom
             query={query ?? ""}
             sort={sort}
+            density={density}
+            onDensityChange={setDensity}
             locale={locale}
             projects={directoryProjects}
             emptyMessage={
@@ -155,7 +161,7 @@ export function ProjectDirectory() {
             selected={selected}
             onToggleSelect={toggleProject}
             selectLabel={gt`Filter sidebar threads to`}
-            renderIcon={(_, project) => <ProjectFavicon project={project} className="size-6" />}
+            renderIcon={(_, project) => <ProjectFavicon project={project} className="size-full" />}
             renderLink={(target, children, className) => (
               <Link
                 className={className}
