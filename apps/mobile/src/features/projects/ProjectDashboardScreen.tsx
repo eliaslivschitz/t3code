@@ -259,6 +259,11 @@ export function ProjectPickerDirectory({
   );
 }
 
+function useProjectDirectoryLabels() {
+  const m = useMessages();
+  return { labels: projectDashboardLabels(m), counts: projectCountLabels(m) };
+}
+
 export function ProjectDirectoryList({
   header,
   projects,
@@ -275,12 +280,10 @@ export function ProjectDirectoryList({
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
+  const { labels, counts } = useProjectDirectoryLabels();
   const locale = useLocale();
   const { environments, isReady } = useEnvironments();
   const now = useNowMinuteMs(useIsFocused());
-  const labels = projectDashboardLabels(m);
-  const counts = projectCountLabels(m);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const rows = useProjectDirectoryRows(projects);
   const filter = useProjectDirectoryThreadFilter();
