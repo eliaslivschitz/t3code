@@ -60,9 +60,15 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 
 On Android 13 or later, open **Settings → Dictation → Dictate in other apps** and enable **T3 Dictation** in Android’s keyboard list. No accessibility service is needed. In the other app, tap a text field and use the system keyboard switcher to choose **T3 Dictation**. On Samsung phones, turn on **Keyboard button on navigation bar** if the switcher is hidden.
 
-Tap the floating microphone to start, or drag it to move the controls. With a streaming pipeline, words appear at the cursor while you speak. Stop to apply the final wording or cancel to discard the preview. If text is selected, T3 waits until you stop before replacing it. Batch transcription also waits until you stop. T3 uses the same dictation settings as your threads.
+Tap the floating microphone to start. Drag the circle to move it, even while recording. With a streaming pipeline, words appear at the cursor while you speak. Tap the red stop button to apply the final wording or the small × to discard the preview. If text is selected, T3 waits until you stop before replacing it. Batch transcription also waits until you stop. T3 uses the same dictation settings as your threads.
 
 Tap the keyboard icon to return to your previous keyboard. Hold it to choose another one. The microphone stays hidden in password fields and in T3 itself. To turn this feature off, disable **T3 Dictation** in the keyboard list.
+
+### Try the Android assistant shortcut
+
+On phones that let you choose T3 as the default digital assistant, the assistant gesture can start dictation when the floating microphone is visible. This replaces your usual assistant for all assistant gestures. T3 currently only handles dictation. With another keyboard active, switch to T3 Dictation first.
+
+On supported Galaxy phones, open **Settings → Advanced features → Side button → Long press** and choose **Digital assistant**. Use its settings to select T3. If Samsung Keyboard takes over the button, try turning off **Use Side button for voice input when keyboard is open** in Samsung Keyboard settings. To undo the change, restore your previous assistant and Side button settings.
 
 ## Try speaker checks on a phone
 

@@ -9,12 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,9 +22,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import java.util.UUID
 
@@ -40,12 +35,6 @@ internal fun Context.acceptsDictation(info: EditorInfo): Boolean {
     InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> false
     else -> true
   }
-}
-
-private fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-private fun pill(color: Int) = GradientDrawable().apply {
-  cornerRadius = 1000f
-  setColor(color)
 }
 
 private const val PANEL_FLAGS = LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -82,16 +71,14 @@ internal class DictationDraft(
 class DictationService : InputMethodService() {
   private val main = Handler(Looper.getMainLooper())
   private val inputMethods by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
-  private var bubble: View? = null
-  private var mic: View? = null
+  private var bubble: DictationBubble? = null
   private var draft: DictationDraft? = null
   private var selectionStart = -1
   private var selectionEnd = -1
   private var ticket: String? = null
   private var panel: Activity? = null
   private var listener: ((String, String) -> Unit)? = null
-  private var status: TextView? = null
-  private var stop: TextView? = null
+  private var controls: DictationBubble? = null
   private val timeout = Runnable { unavailable() }
 
   override fun onCreate() {
@@ -110,7 +97,7 @@ class DictationService : InputMethodService() {
 
   override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
     super.onStartInputView(info, restarting)
-    mic?.visibility = if (eligible()) View.VISIBLE else View.GONE
+    bubble?.primary?.visibility = if (eligible()) View.VISIBLE else View.GONE
   }
 
   override fun onFinishInputView(finishingInput: Boolean) {
@@ -144,7 +131,7 @@ class DictationService : InputMethodService() {
   private fun eligible() = instance === this && currentInputEditorInfo?.let { acceptsDictation(it) } == true &&
     currentInputConnection != null
 
-  // Keep the app at its normal size and pass touches outside the capsule to its editor.
+  // Keep the app at its normal size and pass touches outside the buttons to its editor.
   override fun onComputeInsets(outInsets: Insets) {
     super.onComputeInsets(outInsets)
     val height = window.window?.decorView?.height ?: return
@@ -161,39 +148,28 @@ class DictationService : InputMethodService() {
   override fun onCreateInputView(): View {
     window.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     val surface = FrameLayout(this)
-    val bar = LinearLayout(this).apply {
-      background = pill(0xff172332.toInt())
-      elevation = dp(4).toFloat()
-      setPadding(dp(4), dp(4), dp(4), dp(4))
-    }
+    val bar = DictationBubble(this).apply { ready() }
     bubble = bar
-    val height = (resources.displayMetrics.heightPixels * 0.72f).toInt()
-    surface.minimumHeight = height
+    surface.minimumHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
     surface.addView(bar, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
       Gravity.END or Gravity.BOTTOM).apply { setMargins(dp(12), dp(12), dp(12), dp(24)) })
-    fun button(icon: Int, label: Int, action: () -> Unit) = ImageButton(this).apply {
-      setImageResource(icon)
-      contentDescription = getString(label)
-      setPadding(0, 0, 0, 0)
-      setBackgroundColor(Color.TRANSPARENT)
-      setOnClickListener { if (bubble === bar) action() }
-      bar.addView(this, dp(48), dp(48))
-    }
-    button(DictationDrawables.t3_dictation_keyboard, DictationStrings.t3_dictation_keyboard) {
+    bar.secondary.setOnClickListener {
       if (!switchToPreviousInputMethod()) inputMethods.showInputMethodPicker()
-    }.setOnLongClickListener { inputMethods.showInputMethodPicker(); true }
-    val record = button(DictationDrawables.t3_dictation_mic, DictationStrings.t3_dictation) {
-      launch()
     }
-    mic = record
-    record.background = pill(0xff255cb0.toInt())
+    bar.secondary.setOnLongClickListener { inputMethods.showInputMethodPicker(); true }
+    bar.primary.setOnClickListener { if (bubble === bar) launch() }
+    allowDragging(bar.primary, bar, surface)
+    return surface
+  }
+
+  private fun allowDragging(handle: View, bar: View, surface: View) {
     var downX = 0f
     var downY = 0f
     var initialX = 0f
     var initialY = 0f
     var dragging = false
     val slop = ViewConfiguration.get(this).scaledTouchSlop
-    record.setOnTouchListener { view, event ->
+    handle.setOnTouchListener { view, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           downX = event.rawX
@@ -201,22 +177,28 @@ class DictationService : InputMethodService() {
           initialX = bar.x
           initialY = bar.y
           dragging = false
+          view.isPressed = true
         }
         MotionEvent.ACTION_MOVE -> {
           val dx = event.rawX - downX
           val dy = event.rawY - downY
           if (dx * dx + dy * dy > slop * slop) dragging = true
           if (dragging) {
+            view.isPressed = false
             bar.x = (initialX + dx).coerceIn(0f, (surface.width - bar.width).coerceAtLeast(0).toFloat())
             bar.y = (initialY + dy).coerceIn(0f, (surface.height - bar.height).coerceAtLeast(0).toFloat())
             surface.requestLayout()
+            panel?.let { positionPanel(it, bar) }
           }
         }
-        MotionEvent.ACTION_UP -> if (!dragging) view.performClick()
+        MotionEvent.ACTION_CANCEL -> view.isPressed = false
+        MotionEvent.ACTION_UP -> {
+          view.isPressed = false
+          if (!dragging) view.performClick()
+        }
       }
       true
     }
-    return surface
   }
 
   private fun launch() {
@@ -256,8 +238,7 @@ class DictationService : InputMethodService() {
     if (pending != null && pending.connection === currentInputConnection) pending.finish(result)
     if (id != null) listener?.invoke(id, "cancel")
     listener = null
-    status = null
-    stop = null
+    controls = null
     panel?.finish()
     panel = null
     bubble?.visibility = View.VISIBLE
@@ -272,53 +253,36 @@ class DictationService : InputMethodService() {
     panel = activity
     if (!eligible() || draft?.connection !== currentInputConnection) return end()
     if (!hostAvailable) return unavailable()
-    val bounds = activity.windowManager.currentWindowMetrics.bounds
-    val width = minOf(dp(300), (bounds.width() - dp(16)).coerceAtLeast(dp(104)))
-    val position = IntArray(2)
-    bubble?.getLocationOnScreen(position)
-    val dx = position[0] - bounds.centerX() + (bubble?.width ?: 0) / 2
-    val dy = position[1] - bounds.centerY() + dp(28)
-    val limit = ((bounds.width() - width) / 2 - dp(8)).coerceAtLeast(0)
-    activity.window.apply {
-      addFlags(PANEL_FLAGS or LayoutParams.FLAG_SECURE or LayoutParams.FLAG_KEEP_SCREEN_ON)
-      setLayout(width, dp(56))
-      setGravity(Gravity.CENTER)
-      attributes = attributes.apply {
-        x = dx.coerceIn(-limit, limit)
-        y = dy
+    val anchor = bubble?.takeIf { it.isLaidOut } ?: return end()
+    val surface = anchor.parent as? View ?: return end()
+    activity.window.addFlags(PANEL_FLAGS or LayoutParams.FLAG_SECURE or LayoutParams.FLAG_KEEP_SCREEN_ON)
+    activity.window.setGravity(Gravity.CENTER)
+    positionPanel(activity, anchor)
+    val buttons = DictationBubble(activity)
+    controls = buttons
+    buttons.recording(false, getString(DictationStrings.t3_dictation))
+    buttons.secondary.setOnClickListener { if (ticket == id && panel === activity) end() }
+    buttons.primary.setOnClickListener {
+      if (ticket == id && panel === activity && buttons.primary.isEnabled) {
+        buttons.recording(false, getString(DictationStrings.t3_dictation))
+        listener?.invoke(id, "stop")
       }
     }
-    val row = LinearLayout(activity).apply {
-      gravity = Gravity.CENTER_VERTICAL
-      background = pill(0xff172332.toInt())
-    }
-    fun control(symbol: String, description: Int, action: () -> Unit) = TextView(activity).apply {
-      text = symbol
-      textSize = 23f
-      setTextColor(Color.WHITE)
-      gravity = Gravity.CENTER
-      contentDescription = getString(description)
-      setOnClickListener { if (ticket == id && panel === activity) action() }
-      row.addView(this, dp(52), dp(52))
-    }
-    control("×", android.R.string.cancel) { end() }
-    status = TextView(activity).apply {
-      text = "…"
-      textSize = 15f
-      setTextColor(Color.WHITE)
-      maxLines = 1
-      ellipsize = TextUtils.TruncateAt.START
-      row.addView(this, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-    }
-    stop = control("■", DictationStrings.t3_dictation_stop) {
-      stop?.visibility = View.INVISIBLE
-      listener?.invoke(id, "stop")
-    }.apply {
-      visibility = View.INVISIBLE
-      setTextColor(0xffff756d.toInt())
-    }
-    activity.addContentView(row, android.view.ViewGroup.LayoutParams(width, dp(56)))
+    allowDragging(buttons.primary, anchor, surface)
+    activity.addContentView(buttons, android.view.ViewGroup.LayoutParams(anchor.width, anchor.height))
     connect()
+  }
+
+  private fun positionPanel(activity: Activity, anchor: View) {
+    val bounds = activity.windowManager.currentWindowMetrics.bounds
+    val position = IntArray(2)
+    anchor.getLocationOnScreen(position)
+    activity.window.attributes = activity.window.attributes.apply {
+      width = anchor.width
+      height = anchor.height
+      x = position[0] - bounds.centerX() + width / 2
+      y = position[1] - bounds.centerY() + height / 2
+    }
   }
 
   private fun connect(next: ((String, String) -> Unit)? = receiver) {
@@ -337,7 +301,6 @@ class DictationService : InputMethodService() {
       "idle" -> end(value)
       "draft" -> {
         draft?.preview(value)
-        status?.text = value.takeLast(160)
         main.postDelayed(timeout, 600000)
       }
       "error" -> {
@@ -346,8 +309,7 @@ class DictationService : InputMethodService() {
         end()
       }
       else -> {
-        status?.text = value
-        stop?.visibility = if (phase == "recording") View.VISIBLE else View.INVISIBLE
+        controls?.recording(phase == "recording", value)
         main.postDelayed(timeout, if (phase == "recording") 600000 else 90000)
       }
     }
@@ -365,6 +327,15 @@ class DictationService : InputMethodService() {
         if (next != null) it.connect(next)
         else if (it.listener != null) it.end()
       }
+    }
+
+    internal fun startFromAssist(): Boolean {
+      val service = instance ?: return false
+      if (service.ticket != null) return true
+      if (!service.isInputViewShown || service.bubble?.primary?.isShown != true ||
+        !service.eligible()) return false
+      service.launch()
+      return true
     }
 
     fun show(activity: Activity, hostAvailable: Boolean = true) =

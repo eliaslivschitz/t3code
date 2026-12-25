@@ -2,5 +2,6 @@
   <string name="t3_dictation">הכתבה של T3</string>
   <string name="t3_dictation_keyboard">החלפת מקלדת</string>
   <string name="t3_dictation_unavailable">יש לפתוח את T3 ולבדוק בהגדרות הקול שההכתבה פעילה ושיש גישה למיקרופון.</string>
+  <string name="t3_dictation_choose">יש לבחור קודם בהכתבה של T3 דרך בורר המקלדות בשדה טקסט.</string>
   <string name="t3_dictation_stop">סיום ההכתבה</string>
 </resources>

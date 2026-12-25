@@ -25,6 +25,20 @@
       </intent-filter>
       <meta-data android:name="android.view.im" android:resource="@xml/t3_dictation" />
     </service>
+    <!-- Only the system assistant gesture may request hands-free recording. -->
+    <activity
+        android:name="com.t3tools.dictation.DictationAssistActivity"
+        android:enabled="@bool/t3_dictation_supported"
+        android:exported="true"
+        android:permission="android.permission.STATUS_BAR_SERVICE"
+        android:excludeFromRecents="true"
+        android:taskAffinity=""
+        android:theme="@android:style/Theme.NoDisplay">
+      <intent-filter>
+        <action android:name="android.intent.action.ASSIST" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
     <activity
         android:name="com.t3tools.dictation.DictationActivity"
         android:exported="false"

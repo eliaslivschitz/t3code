@@ -3,6 +3,7 @@
   <string name="t3_dictation">T3 Dictation</string>
   <string name="t3_dictation_keyboard">Switch keyboard</string>
   <string name="t3_dictation_unavailable">Open T3 and check dictation and microphone access in Voice settings.</string>
+  <string name="t3_dictation_choose">Choose T3 Dictation from the keyboard switcher in a text field first.</string>
   <string name="t3_dictation_stop">Stop dictation</string>
   <style name="T3DictationPanel" parent="Theme.AppCompat.DayNight.NoActionBar">
     <item name="android:windowIsTranslucent">true</item>
