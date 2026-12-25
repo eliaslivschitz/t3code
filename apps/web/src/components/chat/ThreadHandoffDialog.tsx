@@ -1,3 +1,4 @@
+import { handoffNeedsProject } from "@t3tools/client-runtime/handoff-request";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -62,14 +63,8 @@ function ThreadHandoffDialog({
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
-  const project = useHandoffProject(
-    threadRef,
-    chosen?.environmentId,
-    needsProject,
-    false,
-    chosen?.projectChoices,
-  );
+  const needsProject = handoffNeedsProject(chosen);
+  const project = useHandoffProject(threadRef, chosen?.environmentId, needsProject, false, chosen);
 
   // The move outlasts the dialog: the thread's own notice shows how it goes.
   const move = (projectId?: ProjectId) => {
@@ -84,6 +79,7 @@ function ThreadHandoffDialog({
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      targets.refresh();
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -164,7 +160,10 @@ function ThreadHandoffDialog({
                         <Var>{option.label}</Var>
                       </span>
                     </span>
-                    {option.reason === null ? null : (
+                    {option.reason === null ||
+                    (option.projectSelectionRequired &&
+                      option.environmentId === chosen?.environmentId &&
+                      project.picker !== null) ? null : (
                       <span className="text-muted-foreground text-xs">{option.reason}</span>
                     )}
                   </span>

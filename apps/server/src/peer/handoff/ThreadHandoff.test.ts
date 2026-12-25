@@ -505,6 +505,32 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+it.live("an explicit project cannot bypass a read-only link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "read-only");
+      yield* seedThread(a, laptopRepo);
+      const [option] = (yield* a.handoff.options(threadId)).options;
+      expect(option?.reason).toContain("read-only");
+      expect(option?.projectChoices).toBeUndefined();
+      const error = yield* Effect.flip(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(error.message).toBe(option?.reason);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -562,6 +588,15 @@ it.live.each([
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const fork = lost === 0 ? boxRepo : laptopRepo;
+        const upstream = "https://github.com/upstream/handoff-app.git";
+        yield* git(fork, ["remote", "add", "upstream", upstream]);
+        yield* git(fork, [
+          "config",
+          "--add",
+          `url.${path.join(root, "origin.git")}.insteadOf`,
+          upstream,
+        ]);
         const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
@@ -588,6 +623,7 @@ it.live.each([
             environmentId: box.environmentId,
             label: "Box",
             projectId: "project:box",
+            projectChoices: [{ id: "project:box", title: "app", workspaceRoot: boxRepo }],
             reason: null,
           },
         ]);
@@ -1433,8 +1469,16 @@ it.live(
         yield* a.handoff.start_();
         yield* createThread(a, laptopRepo);
         expect((yield* a.handoff.options(threadId)).options).toMatchObject([
-          { environmentId: box.environmentId, projectId: null, projectSelectionRequired: true },
+          {
+            environmentId: box.environmentId,
+            projectId: null,
+            projectSelectionRequired: true,
+            projectChoices: [{ id: "project:box", title: "app", workspaceRoot: boxRepo }],
+          },
         ]);
+        expect(
+          (yield* a.handoff.options(threadId, false)).options[0]?.projectChoices,
+        ).toBeUndefined();
         const send = (id: string, text: string) =>
           a.orchestrator.dispatch({
             type: "message.dispatch",
@@ -1506,6 +1550,15 @@ it.live(
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
+        expect(yield* handoffState).toBe(null);
+        yield* Effect.flip(
+          a.handoff.start({
+            threadId,
+            turnItemId: yield* openCard,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("removed"),
+          }),
+        );
         expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
         expect((yield* cards).map((card) => card.status)).toEqual(["accepted"]);

@@ -16,12 +16,13 @@ vi.mock("../../state/entities", () => ({
     repositoryIdentity: {
       canonicalKey: "github.com/acme/repo",
       rootPath: "/home/me/repo",
-      locator: { remoteUrl: "https://github.com/acme/repo.git" },
+      locator: { remoteName: "origin", remoteUrl: "https://github.com/acme/repo.git" },
     },
   }),
   useProjects: () => [],
 }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: () => null }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
 vi.mock("../settings/components/SettingsSection", () => ({ SettingsSection: () => null }));
 

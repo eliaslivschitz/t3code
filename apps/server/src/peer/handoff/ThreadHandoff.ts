@@ -14,7 +14,7 @@ import {
   type RuntimeMode,
   type ThreadGroup,
   type ThreadHandoffOption,
-  type ThreadHandoffProjectChoice,
+  type PeerLinkSummary,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -42,7 +42,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
-import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import { makePeerProjects } from "../PeerProjects.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
@@ -74,6 +74,7 @@ export class ThreadHandoff extends Context.Service<
     /** Where the thread can go: linked environments that can accept the move. */
     readonly options: (
       threadId: ThreadId,
+      includeProjectChoices?: boolean,
     ) => Effect.Effect<
       { readonly options: ReadonlyArray<ThreadHandoffOption>; readonly scratch: boolean },
       ThreadHandoffError
@@ -174,6 +175,15 @@ const isLegacyWorkspaceRefusal = (message: string) =>
     " here has commits the handed-off work lacks. Reconcile the branches, then hand off again.",
   );
 
+const linkBlocker = (link: PeerLinkSummary) =>
+  link.status === "expired"
+    ? "The link expired."
+    : link.status !== "reachable"
+      ? "Not answering right now."
+      : link.access === "read-only"
+        ? "This link is read-only, so nothing can be moved over it."
+        : null;
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
@@ -224,7 +234,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
-  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const peerProjects = yield* makePeerProjects;
   const crypto = yield* Digest.Digest;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -346,55 +356,30 @@ const make = Effect.gen(function* () {
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
     projectId: ProjectId,
+    includeProjectChoices = false,
   ) {
-    const here = yield* projects.getById(projectId).pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    );
-    // The project's own identity reads blank while its cache is cold.
-    const key =
-      here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
-            .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
-      return {
-        projectId: null,
-        projectSelectionRequired: true,
-        reason: "Choose the destination project for this thread.",
-      } as const;
-    }
-    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const page: {
-        readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-          }
-        >;
-        readonly nextCursor: number | null;
-      } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
-        .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
-          matchesById.set(id, { id, title, workspaceRoot });
+    const { matches, active } = yield* peerProjects
+      .inspect(scope, environmentId, projectId)
+      .pipe(Effect.mapError(fromRemote));
+    const choices = includeProjectChoices
+      ? {
+          projectChoices: active.map(({ id, title, workspaceRoot }) => ({
+            id,
+            title,
+            workspaceRoot,
+          })),
         }
-      }
-      cursor = page.nextCursor;
-    }
-    const matches = [...matchesById.values()];
-    if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
+      : {};
+    if (matches.length === 1)
+      return { projectId: matches[0]!.id, ...choices, reason: null } as const;
     return {
       projectId: null,
       projectSelectionRequired: true,
       reason:
-        matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
-          : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
-      ...(matches.length > 1 ? { projectChoices: matches } : {}),
+        active.length === 0
+          ? "No project is available on this machine."
+          : "Choose the destination project for this thread.",
+      ...choices,
     } as const;
   });
 
@@ -411,7 +396,10 @@ const make = Effect.gen(function* () {
       !(yield* git.canPack(thread.worktreePath))
     )
       return undefined;
-    if (requested !== undefined) return requested;
+    if (requested !== undefined)
+      return yield* peerProjects
+        .validate(scope, environmentId, requested)
+        .pipe(Effect.mapError(fromRemote));
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
@@ -615,6 +603,7 @@ const make = Effect.gen(function* () {
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
     handoff: Departing,
+    validatedHandoffId: string | undefined,
   ) {
     const threadId = thread.id;
     const previous = recovering.get(threadId);
@@ -633,6 +622,16 @@ const make = Effect.gen(function* () {
           ? undefined
           : (handoff.projectId ??
             (yield* remoteProject(scope, handoff.environmentId, thread, undefined)));
+      // A queued or resumed move can outlive its project. A lost import reply still needs confirmation.
+      if (
+        handoff.projectId &&
+        validatedHandoffId !== handoff.handoffId &&
+        !handoff.confirmingImport
+      ) {
+        yield* peerProjects
+          .validate(scope, handoff.environmentId, handoff.projectId)
+          .pipe(Effect.mapError(fromRemote));
+      }
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -1001,7 +1000,10 @@ const make = Effect.gen(function* () {
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
-  const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
+  const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (
+    threadId: ThreadId,
+    validatedHandoffId?: string,
+  ) {
     const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
       Effect.mapError(
         (cause) =>
@@ -1020,7 +1022,7 @@ const make = Effect.gen(function* () {
     const { handoffId } = handoff;
     if (departing.has(handoffId)) return undefined;
     departing.add(handoffId);
-    return yield* departOnce(thread, handoff).pipe(
+    return yield* departOnce(thread, handoff, validatedHandoffId).pipe(
       Effect.ensuring(Effect.sync(() => departing.delete(handoffId))),
     );
   });
@@ -1035,7 +1037,7 @@ const make = Effect.gen(function* () {
     );
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
-    function* (threadId) {
+    function* (threadId, includeProjectChoices = true) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(
         Effect.mapError(
           (cause) =>
@@ -1068,18 +1070,8 @@ const make = Effect.gen(function* () {
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
-            if (link.status !== "reachable" || link.access === "read-only") {
-              return {
-                ...destination,
-                projectId: null,
-                reason:
-                  link.status === "expired"
-                    ? "The link expired."
-                    : link.status !== "reachable"
-                      ? "Not answering right now."
-                      : "This link is read-only, so nothing can be moved over it.",
-              };
-            }
+            const reason = linkBlocker(link);
+            if (reason !== null) return { ...destination, projectId: null, reason };
             if (scratch) return { ...destination, projectId: null, reason: null };
             if (notGit) {
               return {
@@ -1093,6 +1085,7 @@ const make = Effect.gen(function* () {
               scopeFor(records.thread),
               link.environmentId,
               records.thread.projectId,
+              includeProjectChoices,
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
@@ -1286,6 +1279,9 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      const blocker = linkBlocker(link);
+      if (blocker !== null)
+        return yield* new ThreadHandoffError({ reason: "refused", message: blocker });
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
@@ -1350,7 +1346,7 @@ const make = Effect.gen(function* () {
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
         }
-        return (yield* depart(input.threadId)) ?? moving;
+        return (yield* depart(input.threadId, handoffId)) ?? moving;
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
     },
   );

@@ -1,3 +1,7 @@
+import {
+  handoffProjectSelection,
+  type HandoffProjectPick,
+} from "@t3tools/client-runtime/handoff-request";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   getCloneDirectoryName,
@@ -9,13 +13,14 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
+  type ThreadHandoffOption,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
+import { NavigationRow } from "../../components/ui/NavigationRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -26,7 +31,8 @@ export function useHandoffProject(
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
-  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
+  option?: ThreadHandoffOption,
+  suggested?: ProjectId,
   turnItemId?: TurnItemId,
 ) {
   const gt = useGT();
@@ -38,36 +44,27 @@ export function useHandoffProject(
   const projects = useProjects();
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
-  const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
-  const project =
-    candidates.find(
-      (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+  const [expanded, setExpanded] = useState<EnvironmentId>();
+  const [picked, setPicked] = useState<HandoffProjectPick>();
+  const { candidates, project, canAdd, adding } = handoffProjectSelection({
+    source,
+    projects,
+    targetId: needsProject ? targetId : undefined,
+    option,
+    suggested,
+    picked,
+  });
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
 
+  const offerAdd = needsProject && canAdd && mayClone && mayCreate && remoteUrl;
   return {
     projectId: project?.id,
     clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      adding && offerAdd && targetId
         ? () =>
             navigation.dispatch(
               StackActions.push("AddProjectDestination", {
@@ -85,19 +82,40 @@ export function useHandoffProject(
     picker:
       needsProject && candidates.length > 0 ? (
         <SettingsSection title={gt`Choose a project`}>
-          {candidates.map((candidate, index) => (
-            <ListChoiceRow
-              key={candidate.id}
-              label={candidate.title}
-              description={candidate.workspaceRoot}
-              selected={project?.id === candidate.id}
-              separated={index > 0}
+          {project && candidates.length > 1 && expanded !== targetId ? (
+            <NavigationRow
+              title={project.title}
+              subtitle={project.workspaceRoot}
               disabled={disabled}
-              onPress={() => {
-                if (targetId) setPicked({ environmentId: targetId, projectId: candidate.id });
-              }}
+              onPress={() => setExpanded(targetId)}
             />
-          ))}
+          ) : (
+            <>
+              {candidates.map((candidate, index) => (
+                <ListChoiceRow
+                  key={candidate.id}
+                  label={candidate.title}
+                  description={candidate.workspaceRoot}
+                  selected={project?.id === candidate.id}
+                  separated={index > 0}
+                  disabled={disabled}
+                  onPress={() => {
+                    setExpanded(undefined);
+                    if (targetId) setPicked({ environmentId: targetId, projectId: candidate.id });
+                  }}
+                />
+              ))}
+              {offerAdd && targetId ? (
+                <ListChoiceRow
+                  label={gt`Add project`}
+                  separated
+                  selected={adding}
+                  disabled={disabled}
+                  onPress={() => setPicked({ environmentId: targetId, projectId: null })}
+                />
+              ) : null}
+            </>
+          )}
         </SettingsSection>
       ) : null,
   };

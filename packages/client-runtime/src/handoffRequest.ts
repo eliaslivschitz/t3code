@@ -4,8 +4,14 @@ import type {
   AuthMcpClientAccess,
   EnvironmentId,
   OrchestrationV2TurnItem,
+  Project,
+  ProjectId,
+  ThreadHandoffOption,
+  ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 
+import { isActivePeerProject, peerProjectKey } from "@t3tools/shared/peerProject";
+import type { EnvironmentProject } from "./state/models.ts";
 import type { LinkableMachine } from "./linkRequest.ts";
 
 export type HandoffRequestItem = Extract<
@@ -78,3 +84,53 @@ export const handoffRequestTarget = <
       option.environmentId === wanted &&
       (option.reason === null || option.projectSelectionRequired),
   );
+
+export function handoffNeedsProject(option: ThreadHandoffOption | undefined) {
+  return option?.projectSelectionRequired === true || option?.projectId != null;
+}
+
+export type HandoffProjectPick = { environmentId: EnvironmentId; projectId: ProjectId | null };
+
+export function handoffProjectSelection(input: {
+  readonly source: Pick<Project, "repositoryIdentity" | "workspaceRoot"> | null;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly targetId: EnvironmentId | undefined;
+  readonly option?: ThreadHandoffOption | undefined;
+  readonly suggested?: ProjectId | undefined;
+  readonly picked?: HandoffProjectPick | undefined;
+}) {
+  const { source, projects, targetId, option, suggested, picked } = input;
+  const choices = option?.projectChoices;
+  const local =
+    targetId === undefined || choices !== undefined
+      ? []
+      : projects.filter((project) => project.environmentId === targetId);
+  const synced = local.filter((project) => !project.isScratch && isActivePeerProject(project));
+  // A peer's list is authoritative, even if a directly paired client still has deleted rows.
+  const candidates: ReadonlyArray<ThreadHandoffProjectChoice> =
+    choices ??
+    (local.length === 0 && option?.projectId
+      ? [{ id: option.projectId, title: option.projectId, workspaceRoot: "" }]
+      : synced);
+  const requested = picked && picked.environmentId === targetId ? picked.projectId : suggested;
+  const key = source && peerProjectKey(source);
+  const matches = key === null ? [] : synced.filter((project) => peerProjectKey(project) === key);
+  // A legacy server's automatic choice could be another fork. Verify it from synced identities.
+  const automatic =
+    choices !== undefined ? option?.projectId : matches.length === 1 ? matches[0]?.id : undefined;
+  const selected = requested === undefined ? automatic : requested;
+  const project = candidates.find((candidate) => candidate.id === selected);
+  const canAdd =
+    key !== null &&
+    (!source?.repositoryIdentity?.origin || !!source.repositoryIdentity.origin.remoteUrl) &&
+    suggested === undefined &&
+    !option?.projectId &&
+    matches.length === 0 &&
+    (option === undefined || choices !== undefined || synced.length > 0);
+  return {
+    candidates,
+    project,
+    canAdd,
+    adding: canAdd && (requested === null || (requested === undefined && candidates.length === 0)),
+  };
+}

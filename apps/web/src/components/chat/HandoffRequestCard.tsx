@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffNeedsProject,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -107,19 +108,19 @@ function PendingHandoffRequest(props: {
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
+  const blocked =
+    target === undefined ? options.find((option) => option.environmentId === wanted)?.reason : null;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
-    suggestedProject === undefined &&
-    (toLink !== undefined
-      ? targets.data?.scratch !== true
-      : chosen?.projectSelectionRequired === true);
+    toLink !== undefined ? targets.data?.scratch !== true : handoffNeedsProject(chosen);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
     submitting || !canMove,
-    chosen?.projectChoices,
+    chosen,
+    suggestedProject,
   );
 
   const answer = async (send: () => ReturnType<typeof start> | ReturnType<typeof cancel>) => {
@@ -132,6 +133,7 @@ function PendingHandoffRequest(props: {
       setSubmitting(false);
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    targets.refresh();
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
@@ -253,14 +255,14 @@ function PendingHandoffRequest(props: {
           </div>
         ) : null}
         {project.picker}
-        {needsProject && project.picker === null && project.clone === undefined ? (
+        {canMove && needsProject && project.picker === null && project.clone === undefined ? (
           <p className="px-1 text-xs text-muted-foreground">
             {chosen?.reason ?? gt`No project is available on this machine.`}
           </p>
         ) : null}
-        {(error ?? targets.error) !== null ? (
+        {(error ?? targets.error ?? blocked) != null ? (
           <p role="alert" className="px-1 text-xs text-destructive">
-            {error ?? targets.error}
+            {error ?? targets.error ?? blocked}
           </p>
         ) : !canMove ? (
           <p className="px-1 text-xs text-muted-foreground">
@@ -277,7 +279,7 @@ function PendingHandoffRequest(props: {
             }
             onClick={() => {
               if (project.clone) project.clone(moveToTarget);
-              else moveToTarget(project.projectId ?? suggestedProject);
+              else moveToTarget(project.projectId);
             }}
           >
             {project.clone ? (

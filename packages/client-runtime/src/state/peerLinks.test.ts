@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ProjectId,
   PeerLinkThreadReadError,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
@@ -20,10 +21,20 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { handoffProjectSelection, handoffRequestTarget } from "../handoffRequest.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  v2Project,
+  v2MessageRow,
+  v2Projection,
+  v2ThreadId,
+} from "./orchestrationV2TestFixtures.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  defaultHandoffTarget,
+  linkThroughRoutes,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -196,5 +207,89 @@ describe("linkThroughRoutes", () => {
         urls: ["https://open.example"],
       },
     ]);
+  });
+});
+
+describe("handoff project selection", () => {
+  const environmentId = EnvironmentId.make("box");
+  const source = {
+    ...v2Project,
+    workspaceRoot: "/src/apps/web",
+    repositoryIdentity: {
+      canonicalKey: "github.com/fork/app",
+      rootPath: "/src",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/fork/app",
+      },
+    },
+  } as const;
+  const target = {
+    ...source,
+    environmentId,
+    id: ProjectId.make("web"),
+    workspaceRoot: "D:\\src\\apps\\web",
+    repositoryIdentity: {
+      canonicalKey: "github.com/parent/app",
+      rootPath: "D:/src",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "https://github.com/parent/app",
+      },
+      origin: { canonicalKey: source.repositoryIdentity.canonicalKey },
+    },
+  } as const;
+  const other = { ...target, id: ProjectId.make("other") };
+  const option = { environmentId, label: "Box", projectId: target.id, reason: null };
+
+  const input = { source, projects: [], targetId: environmentId, option };
+  it("only infers a unique active origin and repository folder, including on a legacy host", () => {
+    const { origin: _origin, ...legacy } = target.repositoryIdentity;
+    const select = (projects: Parameters<typeof handoffProjectSelection>[0]["projects"]) =>
+      handoffProjectSelection({ ...input, projects }).project;
+    expect(
+      select([
+        target,
+        { ...other, workspaceRoot: "D:/src/apps/server" },
+        { ...other, archivedAt: v2Project.createdAt },
+      ]),
+    ).toBe(target);
+    expect(select([target, other])).toBeUndefined();
+    expect(select([{ ...target, repositoryIdentity: null }])).toBeUndefined();
+    const old = { ...legacy, canonicalKey: source.repositoryIdentity.canonicalKey };
+    expect(select([{ ...target, repositoryIdentity: old }])).toBeUndefined();
+    const sibling = { ...legacy, origin: { canonicalKey: "github.com/sibling/app" } };
+    const parent = { ...legacy, locator: source.repositoryIdentity.locator };
+    for (const repositoryIdentity of [sibling, parent, legacy]) {
+      const projects = [{ ...other, repositoryIdentity }];
+      expect(
+        handoffProjectSelection({ ...input, source: target, projects }).project,
+      ).toBeUndefined();
+    }
+    const projects = [{ ...target, repositoryIdentity: null }];
+    expect(handoffProjectSelection({ ...input, source: null, projects }).project).toBeUndefined();
+  });
+
+  it("offers peer choices without direct sync, scopes overrides and never replaces a deleted pick", () => {
+    const peer = { ...option, projectChoices: [target, other] };
+    const picked = { environmentId, projectId: other.id };
+    const request = { ...input, option: peer, suggested: target.id };
+    expect(handoffProjectSelection({ ...request, suggested: other.id }).project).toBe(other);
+    expect(handoffProjectSelection({ ...request, picked }).project).toBe(other);
+    const elsewhere = { ...picked, environmentId: EnvironmentId.make("laptop") };
+    expect(handoffProjectSelection({ ...request, picked: elsewhere }).project).toBe(target);
+    const removed = { ...peer, projectChoices: [target] };
+    expect(
+      handoffProjectSelection({ ...request, projects: [other], option: removed, picked }),
+    ).toMatchObject({ project: undefined, adding: false, candidates: [target] });
+    const ambiguous = { ...peer, projectId: null, projectSelectionRequired: true };
+    expect(handoffProjectSelection({ ...input, option: ambiguous })).toMatchObject({
+      project: undefined,
+      adding: false,
+    });
+    expect(handoffRequestTarget([{ ...peer, reason: "Read-only" }], environmentId)).toBeUndefined();
+    expect(defaultHandoffTarget([peer], elsewhere.environmentId)).toBeUndefined();
   });
 });
