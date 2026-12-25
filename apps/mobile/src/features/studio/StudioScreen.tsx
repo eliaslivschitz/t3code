@@ -248,6 +248,7 @@ function StudioPage(props: {
             allowUniversalAccessFromFileURLs={false}
             originWhitelist={["*"]}
             mixedContentMode="never"
+            setBuiltInZoomControls={false}
             setSupportMultipleWindows={false}
             onShouldStartLoadWithRequest={(request) => request.url.replace(/\/$/, "") === ORIGIN}
             onError={() => setFailed(true)}

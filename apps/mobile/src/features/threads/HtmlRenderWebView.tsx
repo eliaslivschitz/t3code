@@ -227,6 +227,7 @@ export function HtmlRenderWebView(props: {
         // vertical drags until an edge; nested pages only do so when they overflow vertically.
         nestedScrollEnabled={!props.nested || overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
+        setBuiltInZoomControls={false}
         allowFileAccess={!isLocalHtml}
         allowFileAccessFromFileURLs={false}
         onShouldStartLoadWithRequest={(request) =>

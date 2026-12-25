@@ -1,5 +1,7 @@
+import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
@@ -12,6 +14,8 @@ export function SidebarFilterChips({
   excludedEnvironmentIds,
   onClearProjects,
   onClearEnvironments,
+  density = "default",
+  onResetDensity,
 }: {
   readonly projects: readonly SidebarProjectSnapshot[];
   readonly environments: readonly {
@@ -21,13 +25,18 @@ export function SidebarFilterChips({
   readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onClearProjects: () => void;
   readonly onClearEnvironments: () => void;
+  readonly density?: ThreadListDensity;
+  readonly onResetDensity?: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const listed = environments.filter(
     ({ environmentId }) => !excludedEnvironmentIds.has(environmentId),
   );
   const filtersEnvironments = listed.length < environments.length;
-  if (projects.length === 0 && !filtersEnvironments) return null;
+  const showsDensity = density !== "default" && Boolean(onResetDensity);
+  if (projects.length === 0 && !filtersEnvironments && !showsDensity) return null;
+  const labels = showsDensity ? projectDashboardLabels(resolve) : null;
   return (
     <div className="flex min-w-0 flex-wrap gap-1 px-2 pt-1.5">
       {projects.length > 0 ? (
@@ -42,6 +51,12 @@ export function SidebarFilterChips({
             listed.length > 0 ? listed.map(({ label }) => label).join(", ") : gt`No environments`
           }
           onClear={onClearEnvironments}
+        />
+      ) : null}
+      {showsDensity && labels && onResetDensity ? (
+        <FilterChip
+          label={density === "compact" ? labels.densityCompact : labels.densityDetailed}
+          onClear={onResetDensity}
         />
       ) : null}
     </div>

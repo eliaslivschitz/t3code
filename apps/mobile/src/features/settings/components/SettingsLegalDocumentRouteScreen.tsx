@@ -109,6 +109,7 @@ export function SettingsLegalDocumentRouteScreen({
         domStorageEnabled={false}
         incognito
         javaScriptEnabled={false}
+        setBuiltInZoomControls={false}
         setSupportMultipleWindows={false}
         sharedCookiesEnabled={false}
         thirdPartyCookiesEnabled={false}

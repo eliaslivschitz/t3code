@@ -1,4 +1,8 @@
 ﻿import type { ComponentProps } from "react";
+import {
+  isProjectDirectoryDensity,
+  type ProjectDirectoryDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
 import type {
   ProjectDashboardDom,
   ProjectPulseFilter,
@@ -28,10 +32,19 @@ export type ProjectPage =
       readonly kind: "directory";
       readonly content: Pick<
         Directory,
-        "projects" | "labels" | "emptyMessage" | "query" | "sort" | "density" | "selectLabel"
+        | "projects"
+        | "labels"
+        | "emptyMessage"
+        | "query"
+        | "sort"
+        | "density"
+        | "rail"
+        | "selectLabel"
       > & {
         /** The selection keys ticked, as the thread list filter has them. Absent: no ticks. */
         readonly selected?: ReadonlyArray<string>;
+        /** Enables in-document two-finger pinch and ctrl/cmd-wheel density zoom. */
+        readonly zoomable?: boolean;
       };
     }
   | {
@@ -81,6 +94,7 @@ export type ProjectPageAction =
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "settings" }
   | { readonly kind: "toggle-project"; readonly selectionKey: string }
+  | { readonly kind: "density"; readonly density: ProjectDirectoryDensity }
   | { readonly kind: "open-only"; readonly openOnly: boolean }
   | { readonly kind: "pulse-filter"; readonly filter: ProjectPulseFilter }
   | { readonly kind: "open-scheduled-task"; readonly taskId: string }
@@ -127,6 +141,10 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
         typeof message.selectionKey === "string" &&
         message.selectionKey !== ""
         ? { kind: "toggle-project", selectionKey: message.selectionKey }
+        : null;
+    case "density":
+      return "density" in message && isProjectDirectoryDensity(message.density)
+        ? { kind: "density", density: message.density }
         : null;
     case "thread":
       return "threadId" in message && typeof message.threadId === "string"

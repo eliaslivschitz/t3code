@@ -412,6 +412,7 @@ function PreviewStreamDocumentView({
           mixedContentMode="always"
           allowUniversalAccessFromFileURLs
           contentInsetAdjustmentBehavior="never"
+          setBuiltInZoomControls={false}
           setSupportMultipleWindows={false}
           // Tap probes often answer after the finger lifts; iOS would then refuse the keyboard.
           // react-native-webview applies `false` app-wide for good, so only a typing view sets it.

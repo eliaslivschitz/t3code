@@ -1,4 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
+import { resolveProjectDirectoryDensity } from "@t3tools/client-runtime/semantic-zoom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
@@ -13,6 +14,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { useWorkspaceState } from "../../state/workspace";
 import { Dashboard, ProjectDirectoryList } from "../projects/ProjectDashboardScreen";
 import { ProjectsFleetStrip } from "../projects/ProjectsFleetStrip";
+import { useProjectDirectoryDensityPreference } from "../projects/useProjectDirectoryDensity";
 import { useProjectDirectoryLayout } from "../projects/useProjectDirectoryLayout";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./adaptive-workspace-context";
 import { useProjectPane } from "./useProjectPane";
@@ -32,7 +34,13 @@ export function ThreadHomeProjects(props: {
   const navigation = useNavigation();
   const { state } = useWorkspaceState();
   const { directory, drilled, exit, enter } = useProjectPane();
-  const { density, collapseSearch, projectHeader } = useProjectDirectoryLayout();
+  const { density: paneDensity, collapseSearch, projectHeader } = useProjectDirectoryLayout();
+  const [preferredDensity, setPreferredDensity] = useProjectDirectoryDensityPreference();
+  const rail = paneDensity === "icon";
+  const density = resolveProjectDirectoryDensity(
+    preferredDensity,
+    paneDensity === "full" ? "expanded" : paneDensity,
+  );
   const { setPrimarySidebarVisible, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
   const { scale, mediumIconSize } = useAndroidControlSizing();
@@ -208,6 +216,8 @@ export function ThreadHomeProjects(props: {
               query={query}
               sort="recent"
               density={density}
+              rail={rail}
+              onDensityChange={rail ? undefined : setPreferredDensity}
               onSelect={select}
             />
           </>

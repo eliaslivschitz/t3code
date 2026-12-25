@@ -1,6 +1,13 @@
 import type { ProjectDashboard, ProjectScript, T3ProjectFileLink } from "@t3tools/contracts";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
+  DEFAULT_PROJECT_DIRECTORY_DENSITY,
+  evaluatePinchZoomStep,
+  evaluateWheelZoomStep,
+  PROJECT_DIRECTORY_DENSITIES,
+  type ProjectDirectoryDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
+import {
   searchAndSortProjects,
   splitProjectsByRecency,
   type ProjectDirectorySort,
@@ -15,8 +22,11 @@ import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
 import {
   Fragment,
   memo,
+  useEffect,
+  useEffectEvent,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -119,12 +129,15 @@ function ProjectInitial({ title }: { title: string }) {
 }
 
 export type { ProjectDirectorySort } from "@t3tools/client-runtime/state/project-recency";
-export type ProjectDirectoryDensity = "full" | "compact" | "icon";
+export type { ProjectDirectoryDensity } from "@t3tools/client-runtime/semantic-zoom";
 
 export interface ProjectDirectoryDomProps<Project extends DirectoryProject = DirectoryProject> {
   readonly query?: string;
   readonly sort?: ProjectDirectorySort;
   readonly density?: ProjectDirectoryDensity | undefined;
+  /** True when a narrow split pane forces an icon-only rail rather than an interactive icon grid. */
+  readonly rail?: boolean | undefined;
+  readonly onDensityChange?: ((density: ProjectDirectoryDensity) => void) | undefined;
   /** One row per logical project; `environmentId` and `id` name the checkout a click opens. */
   readonly projects: ReadonlyArray<Project & { readonly environmentId: string }>;
   readonly labels: ProjectDashboardLabels;
@@ -140,6 +153,16 @@ export interface ProjectDirectoryDomProps<Project extends DirectoryProject = Dir
   readonly selectLabel?: string | undefined;
 }
 
+const PINCH_CLICK_SUPPRESS_MS = 350;
+const WHEEL_RESET_MS = 220;
+
+function touchDistance(touches: TouchList): number {
+  const first = touches[0];
+  const second = touches[1];
+  if (!first || !second) return 0;
+  return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
+}
+
 export const projectSelectionKey = (environmentId: string, projectId: string) =>
   JSON.stringify([environmentId, projectId]);
 
@@ -151,6 +174,8 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   query = "",
   sort = "recent",
   density,
+  rail = false,
+  onDensityChange,
   labels,
   renderLink,
   emptyMessage,
@@ -162,6 +187,107 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
 }: ProjectDirectoryDomProps<Project>) {
   const now = useCoarseNow();
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const directoryRef = useRef<HTMLDivElement>(null);
+  const currentDensity = density ?? DEFAULT_PROJECT_DIRECTORY_DENSITY;
+  const readDensity = useEffectEvent(() => currentDensity);
+  const emitDensityChange = useEffectEvent((next: ProjectDirectoryDensity) => {
+    onDensityChange?.(next);
+  });
+  const zoomInteractive = Boolean(onDensityChange) && !rail;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes non-passive pinch and ctrl/cmd-wheel DOM gestures so two-finger zoom steps card density without triggering browser optical zoom
+  useEffect(() => {
+    const element = directoryRef.current;
+    if (!element || !zoomInteractive) return;
+    let startDistance = 0;
+    let anchorScale = 1;
+    let gestureLevel: ProjectDirectoryDensity | null = null;
+    let suppressClickUntil = -1;
+    let wheelDelta = 0;
+    let lastWheelAt = -Infinity;
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) {
+        startDistance = touchDistance(event.touches);
+        anchorScale = 1;
+        gestureLevel = readDensity();
+      } else {
+        startDistance = 0;
+        gestureLevel = null;
+      }
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      event.preventDefault();
+      const distance = touchDistance(event.touches);
+      if (startDistance <= 0) {
+        startDistance = distance;
+        anchorScale = 1;
+        gestureLevel = readDensity();
+        return;
+      }
+      const result = evaluatePinchZoomStep(
+        PROJECT_DIRECTORY_DENSITIES,
+        gestureLevel ?? readDensity(),
+        distance / startDistance,
+        anchorScale,
+      );
+      anchorScale = result.anchorScale;
+      if (result.stepped) {
+        gestureLevel = result.level;
+        suppressClickUntil = event.timeStamp + PINCH_CLICK_SUPPRESS_MS;
+        emitDensityChange(result.level);
+      }
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (startDistance > 0 && event.touches.length < 2) {
+        suppressClickUntil = Math.max(
+          suppressClickUntil,
+          event.timeStamp + PINCH_CLICK_SUPPRESS_MS,
+        );
+        startDistance = 0;
+        anchorScale = 1;
+        gestureLevel = null;
+      }
+    };
+    const onClickCapture = (event: MouseEvent) => {
+      if (event.timeStamp < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      if (event.timeStamp - lastWheelAt > WHEEL_RESET_MS) {
+        wheelDelta = 0;
+      }
+      lastWheelAt = event.timeStamp;
+      const result = evaluateWheelZoomStep(
+        PROJECT_DIRECTORY_DENSITIES,
+        readDensity(),
+        wheelDelta,
+        event.deltaY,
+      );
+      wheelDelta = result.accumulatedDelta;
+      if (result.stepped) emitDensityChange(result.level);
+    };
+
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    element.addEventListener("touchend", onTouchEnd, { passive: true });
+    element.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    element.addEventListener("click", onClickCapture, { capture: true });
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", onTouchEnd);
+      element.removeEventListener("touchcancel", onTouchEnd);
+      element.removeEventListener("click", onClickCapture, { capture: true });
+      element.removeEventListener("wheel", onWheel);
+    };
+  }, [zoomInteractive]);
+
   const needle = query.trim().toLocaleLowerCase(locale);
   const rows = searchAndSortProjects(projects, {
     query,
@@ -181,6 +307,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
     <ProjectDirectoryBoard
       rows={list}
       labels={labels}
+      density={density}
       renderLink={renderLink}
       renderIcon={renderIcon}
       locale={locale}
@@ -191,7 +318,12 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
     />
   );
   return (
-    <div className="t3-projects pd-directory" data-density={density}>
+    <div
+      ref={directoryRef}
+      className="t3-projects pd-directory"
+      data-density={density}
+      data-rail={rail ? "true" : undefined}
+    >
       {!rows.length && projects.length > 0 && (
         <p role="status" className="pd-muted">
           {labels.noProjectsMatch}
@@ -234,6 +366,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
 export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   rows,
   labels,
+  density,
   renderLink,
   renderIcon,
   locale,
@@ -243,7 +376,7 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   selectLabel,
 }: Pick<
   ProjectDirectoryDomProps<Project>,
-  "labels" | "renderLink" | "selected" | "onToggleSelect" | "selectLabel"
+  "labels" | "density" | "renderLink" | "selected" | "onToggleSelect" | "selectLabel"
 > & {
   readonly rows: ReadonlyArray<{
     readonly project: Project;
@@ -284,12 +417,22 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                     ) : (
                       <ProjectInitial title={project.title} />
                     ))}
+                  {project.waitingCount ? (
+                    <span className="pd-tile-badge" data-tone="warn" aria-hidden />
+                  ) : project.activeCount ? (
+                    <span className="pd-tile-badge" data-tone="live" aria-hidden />
+                  ) : null}
                 </span>
                 <span className="pd-tile-copy">
                   <span className="pd-tile-line">
                     <strong className="pd-tile-title" dir="auto">
                       {project.title}
                     </strong>
+                    {threadCount > 0 && (
+                      <span className="pd-tile-compact-count" aria-hidden>
+                        {threadCount.toLocaleString(locale)}
+                      </span>
+                    )}
                     {activityAt && (
                       <time className="pd-tile-activity" dateTime={activityAt}>
                         {formatRelativeActivity(activityAt, now, relative) ?? activityAt}
@@ -315,6 +458,22 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                     )}
                     {project.archivedAt && <small>{labels.archived}</small>}
                   </span>
+                  {density === "expanded" &&
+                    (Boolean(project.machines?.length) ||
+                      (!description && Boolean(project.workspaceRoot))) && (
+                      <span className="pd-tile-extra">
+                        {project.machines?.map((machine) => (
+                          <small key={machine} className="pd-tile-machine">
+                            {machine}
+                          </small>
+                        ))}
+                        {!description && project.workspaceRoot && (
+                          <small className="pd-tile-path" dir="ltr">
+                            {project.workspaceRoot}
+                          </small>
+                        )}
+                      </span>
+                    )}
                 </span>
               </>,
               "pd-project-link",

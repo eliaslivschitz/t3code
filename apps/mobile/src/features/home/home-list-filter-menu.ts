@@ -1,5 +1,7 @@
+import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
@@ -54,6 +56,8 @@ export function buildHomeListFilterMenuItems(
     readonly onOpenProjects?: () => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    readonly density?: ThreadListDensity;
+    readonly onDensityChange?: (density: ThreadListDensity) => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
@@ -107,6 +111,28 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (props.density && props.onDensityChange) {
+    const labels = projectDashboardLabels(resolve);
+    const onDensityChange = props.onDensityChange;
+    items.push({
+      id: "density",
+      title: labels.viewSize,
+      icon: "square.grid.2x2",
+      items: (
+        [
+          ["compact", labels.densityCompact],
+          ["default", labels.densityStandard],
+          ["expanded", labels.densityDetailed],
+        ] as const
+      ).map(([id, title]) => ({
+        id: `density:${id}`,
+        title,
+        selected: props.density === id,
+        onPress: () => onDensityChange(id),
+      })),
     });
   }
 

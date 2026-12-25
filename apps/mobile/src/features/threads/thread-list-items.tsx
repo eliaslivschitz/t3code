@@ -173,6 +173,7 @@ import {
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
@@ -1204,6 +1205,7 @@ function rowPropsEqual<
 export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly pendingTask: PendingNewTask;
   readonly rowLayout: SidebarRowLayout;
+  readonly density?: ThreadListDensity;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
@@ -1224,8 +1226,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
   const { pendingTask, rowLayout, onSelectPendingTask, onDeletePendingTask } = props;
+  const density = props.density ?? "default";
   const { width: windowWidth } = useWindowDimensions();
-  const metrics = useThreadRowMetrics();
+  const metrics = useThreadRowMetrics(density);
   const dormant = useSwipeRowDormant(props.activationKey);
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
@@ -1287,7 +1290,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentId: pendingTask.environmentId,
     title: pendingTask.title,
     titleClassName: cn(
-      "text-sm font-t3-medium",
+      metrics.expanded ? "text-base font-t3-medium" : "text-sm font-t3-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
     project: props.project,
@@ -1459,6 +1462,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly rowLayout: SidebarRowLayout;
+  readonly density?: ThreadListDensity;
   readonly threadSwipes?: ThreadSwipePreferences;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
@@ -1517,8 +1521,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
 }) {
+  const density = props.density ?? "default";
   const { width: windowWidth } = useWindowDimensions();
-  const metrics = useThreadRowMetrics();
+  const metrics = useThreadRowMetrics(density);
   const gt = useGT();
   const m = useMessages();
   const {
@@ -2349,7 +2354,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     environmentId: thread.environmentId,
     title: thread.title,
     titleClassName: cn(
-      "text-sm",
+      metrics.expanded ? "text-base" : "text-sm",
       !recede && "font-t3-medium",
       titleColor,
       isRegeneratingTitle && "opacity-55",
@@ -2600,10 +2605,26 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
   const rowBackgroundClassName = rowAppearance.className;
+  const sidebarDensityPadding =
+    sidebarPane && density !== "default"
+      ? { paddingVertical: density === "compact" ? 2 : 10 }
+      : undefined;
+  const screenContentClassName =
+    density === "compact"
+      ? "px-3 py-0.5"
+      : density === "expanded"
+        ? "px-3 py-2.5"
+        : THREAD_LIST_ROW_CONTENT_CLASS_NAME;
   const cardStyle =
     multiSelected && !selected
-      ? { ...rowAppearance.cardStyle, backgroundColor: theme["--color-thread-hover"] }
-      : rowAppearance.cardStyle;
+      ? {
+          ...rowAppearance.cardStyle,
+          ...sidebarDensityPadding,
+          backgroundColor: theme["--color-thread-hover"],
+        }
+      : sidebarDensityPadding
+        ? { ...rowAppearance.cardStyle, ...sidebarDensityPadding }
+        : rowAppearance.cardStyle;
   const slimStyle =
     multiSelected && !selected
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
@@ -2676,7 +2697,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           selectableCardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
+            <View className={screenContentClassName}>{selectableCardContent}</View>
             {THREAD_LIST_ROW_DIVIDERS &&
             props.showTrailingDivider !== false &&
             (!grouped || props.groupEnd) ? (
@@ -2846,10 +2867,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
 export type ThreadRowMetrics = ReturnType<typeof useThreadRowMetrics>;
 
-export function useThreadRowMetrics() {
+export function useThreadRowMetrics(density: ThreadListDensity = "default") {
   const { fontScale } = useWindowDimensions();
-  // The title is `text-sm`, which is the footnote role, not body.
-  const titleTypography = useScaledTextRole("footnote");
+  // The title is `text-sm`, which is the footnote role, not body (or body when zoomed to expanded).
+  const titleTypography = useScaledTextRole(density === "expanded" ? "body" : "footnote");
   const metadataTypography = useScaledTextRole("label");
   // Android's nonlinear system text scaling can differ from the fontScale estimate.
   const [androidTitleLineHeight, setTitleLineHeight] = useState(
@@ -2857,12 +2878,18 @@ export function useThreadRowMetrics() {
   );
   const titleLineHeight =
     Platform.OS === "android" ? androidTitleLineHeight : titleTypography.lineHeight * fontScale;
+  const projectIconScale = density === "compact" ? 1.0 : density === "expanded" ? 1.45 : 1.25;
+  const leadingBase = density === "compact" ? 22 : density === "expanded" ? 40 : 32;
+  const providerIconSize = density === "compact" ? 12 : density === "expanded" ? 16 : 14;
   return {
     titleLineHeight,
     metadataLineHeight: metadataTypography.lineHeight * fontScale,
-    projectIconSize: titleTypography.fontSize * 1.25 * fontScale,
-    leadingIconSize: Math.round(32 * fontScale),
+    projectIconSize: titleTypography.fontSize * projectIconScale * fontScale,
+    leadingIconSize: Math.round(leadingBase * fontScale),
+    providerIconSize,
     machineIconSize: metadataTypography.fontSize * fontScale,
+    compact: density === "compact",
+    expanded: density === "expanded",
     onTitleTextLayout:
       Platform.OS === "android"
         ? ({ nativeEvent }: TextLayoutEvent) => {
@@ -3001,18 +3028,19 @@ export function threadRowItemNode(
         />
       );
       if (!options?.leading) return favicon;
+      const badgeSize = metrics.expanded ? 18 : metrics.compact ? 14 : 16;
       return (
         <View style={{ width: size, height: size }}>
           {favicon}
           {options.providerBadge && agents ? (
             <View
               className="absolute items-center justify-center rounded-full bg-card"
-              style={{ width: 16, height: 16, bottom: -2, end: -2 }}
+              style={{ width: badgeSize, height: badgeSize, bottom: -2, end: -2 }}
             >
               <ProviderInstanceIcon
                 iconUrl={agents.iconUrl}
                 provider={agents.instance.driverKind}
-                size={14}
+                size={badgeSize - 2}
                 displayName={agents.instance.displayName}
                 accentColor={agents.instance.accentColor}
                 showBadge={agents.instance.showBadge}
@@ -3169,7 +3197,7 @@ export function threadRowItemNode(
           <ProviderInstanceIcon
             iconUrl={agents.iconUrl}
             provider={agents.instance.driverKind}
-            size={14}
+            size={metrics.providerIconSize}
             displayName={agents.instance.displayName}
             accentColor={agents.instance.accentColor}
             showBadge={agents.instance.showBadge}
@@ -3408,8 +3436,8 @@ export function ThreadRowLines(props: {
       ? content.agents
       : null;
   // Two lines at least, the title tight to the top edge and the metadata to the bottom one, even
-  // when a thread has little to show.
-  const twoLineMinHeight = threadRowTwoLineMinHeight(metrics);
+  // when a thread has little to show. Compact semantic zoom lets one-line rows shrink cleanly.
+  const twoLineMinHeight = metrics.compact ? undefined : threadRowTwoLineMinHeight(metrics);
   if (providerLeading) {
     return (
       <View className="flex-row items-stretch gap-2">
@@ -3422,14 +3450,17 @@ export function ThreadRowLines(props: {
           showBadge={providerLeading.instance.showBadge}
           surfaceColor={content.tone.providerSurfaceColor}
         />
-        <View className="min-w-0 flex-1 justify-between" style={{ minHeight: twoLineMinHeight }}>
+        <View
+          className={cn("min-w-0 flex-1", metrics.compact ? "justify-center" : "justify-between")}
+          style={twoLineMinHeight === undefined ? undefined : { minHeight: twoLineMinHeight }}
+        >
           {body}
         </View>
       </View>
     );
   }
   if (!leadingToken) {
-    if (threadRowFillsTwoLines(layout.top[0]?.id)) {
+    if (!metrics.compact && threadRowFillsTwoLines(layout.top[0]?.id)) {
       return (
         <View className="min-w-0 justify-between" style={{ minHeight: twoLineMinHeight }}>
           {body}
@@ -3446,9 +3477,12 @@ export function ThreadRowLines(props: {
           providerBadge: !agentsVisible,
         });
   return (
-    <View className="flex-row items-stretch gap-2">
+    <View className={cn("flex-row gap-2", metrics.compact ? "items-center" : "items-stretch")}>
       {leading}
-      <View className="min-w-0 flex-1 justify-between" style={{ minHeight: twoLineMinHeight }}>
+      <View
+        className={cn("min-w-0 flex-1", metrics.compact ? "justify-center" : "justify-between")}
+        style={twoLineMinHeight === undefined ? undefined : { minHeight: twoLineMinHeight }}
+      >
         {body}
       </View>
     </View>

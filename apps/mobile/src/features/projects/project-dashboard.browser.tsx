@@ -67,12 +67,13 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   for (const [name, value] of Object.entries(theme.variables))
     element.style.setProperty(name, value);
   if (page.kind === "directory") {
-    const { selected, ...content } = page.content;
+    const { selected, zoomable, ...content } = page.content;
     root.render(
       <ProjectDirectoryDom
         {...content}
         locale={locale}
         renderLink={link}
+        {...(zoomable ? { onDensityChange: (density) => send({ kind: "density", density }) } : {})}
         {...(selected && {
           selected: new Set(selected),
           onToggleSelect: ({ selectionKey }) => send({ kind: "toggle-project", selectionKey }),

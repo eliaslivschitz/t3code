@@ -1,6 +1,6 @@
-import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
+import type { ProjectDirectoryDensity, ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { ArrowDownUpIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowDownUpIcon, LayoutGridIcon, SearchIcon, XIcon } from "lucide-react";
 import { useId, useRef } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -16,12 +16,16 @@ export function ProjectDirectoryActions({
   onQueryChange,
   sort,
   onSortChange,
+  density,
+  onDensityChange,
 }: {
   labels: ProjectDashboardLabels;
   query: string | null;
   onQueryChange: (query: string | null) => void;
   sort: ProjectDirectorySort;
   onSortChange: (sort: ProjectDirectorySort) => void;
+  density?: ProjectDirectoryDensity;
+  onDensityChange?: (density: ProjectDirectoryDensity) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const inputId = useId();
@@ -65,6 +69,38 @@ export function ProjectDirectoryActions({
       >
         {open ? <XIcon /> : <SearchIcon />}
       </Button>
+      {density && onDensityChange && (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={labels.viewSize}
+                title={labels.viewSize}
+              />
+            }
+          >
+            <LayoutGridIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuRadioGroup value={density} onValueChange={onDensityChange}>
+              <MenuRadioItem value="icon" closeOnClick>
+                {labels.densityIcons}
+              </MenuRadioItem>
+              <MenuRadioItem value="compact" closeOnClick>
+                {labels.densityCompact}
+              </MenuRadioItem>
+              <MenuRadioItem value="full" closeOnClick>
+                {labels.densityStandard}
+              </MenuRadioItem>
+              <MenuRadioItem value="expanded" closeOnClick>
+                {labels.densityDetailed}
+              </MenuRadioItem>
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
+      )}
       <Menu>
         <MenuTrigger
           render={

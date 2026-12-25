@@ -192,6 +192,7 @@ function DeviceStreamDocumentView({
         mixedContentMode="always"
         allowUniversalAccessFromFileURLs
         contentInsetAdjustmentBehavior="never"
+        setBuiltInZoomControls={false}
         setSupportMultipleWindows={false}
         style={{ flex: 1, backgroundColor: background }}
         onError={() => fail(m(msg("Device viewer could not load. Reconnect to try again.")))}

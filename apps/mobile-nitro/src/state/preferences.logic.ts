@@ -1,4 +1,10 @@
 import {
+  DEFAULT_PROJECT_DIRECTORY_DENSITY,
+  DEFAULT_THREAD_LIST_DENSITY,
+  PROJECT_DIRECTORY_DENSITIES,
+  THREAD_LIST_DENSITIES,
+} from "@t3tools/client-runtime/semantic-zoom";
+import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -238,6 +244,9 @@ export type ThreadProjectRef = typeof ThreadProjectRef.Type;
 
 const NavigationTabSchema = Schema.Literals(NAVIGATION_TAB_ORDER);
 
+const ProjectDirectoryDensitySchema = Schema.Literals(PROJECT_DIRECTORY_DENSITIES);
+const ThreadListDensitySchema = Schema.Literals(THREAD_LIST_DENSITIES);
+
 const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 const Preferences = Schema.Struct({
@@ -311,6 +320,8 @@ const Preferences = Schema.Struct({
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  projectDirectoryDensity: ProjectDirectoryDensitySchema,
+  threadListDensity: ThreadListDensitySchema,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -367,6 +378,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: true,
+  projectDirectoryDensity: DEFAULT_PROJECT_DIRECTORY_DENSITY,
+  threadListDensity: DEFAULT_THREAD_LIST_DENSITY,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -616,6 +629,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    projectDirectoryDensity: fieldOr(
+      ProjectDirectoryDensitySchema,
+      record.projectDirectoryDensity,
+      DEFAULT_PREFERENCES.projectDirectoryDensity,
+    ),
+    threadListDensity: fieldOr(
+      ThreadListDensitySchema,
+      record.threadListDensity,
+      DEFAULT_PREFERENCES.threadListDensity,
     ),
   };
 }

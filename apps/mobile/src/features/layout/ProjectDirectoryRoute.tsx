@@ -1,11 +1,14 @@
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useHardwareBack } from "../../lib/backHandler";
+import { useProjectDirectoryDensityPreference } from "../projects/useProjectDirectoryDensity";
+import { projectDirectoryDensityMenu } from "../projects/useProjectDirectoryToolbar";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { ThreadHomeProjects } from "./ThreadHomeProjects";
 
@@ -17,8 +20,11 @@ const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
  */
 export function ProjectDirectoryScreen() {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const barOverlap = useBarOverlap();
+  const [density, setDensity] = useProjectDirectoryDensityPreference();
+  const labels = projectDashboardLabels(m);
   const leave = () => {
     navigation.goBack();
   };
@@ -28,7 +34,11 @@ export function ProjectDirectoryScreen() {
   });
   return (
     <View className="flex-1 bg-screen">
-      <AppBar title={gt`Projects`} onBack={leave} />
+      <AppBar
+        title={gt`Projects`}
+        onBack={leave}
+        menus={[projectDirectoryDensityMenu(labels, density, setDensity)]}
+      />
       <View className="min-h-0 flex-1" style={{ paddingTop: barOverlap }}>
         <ThreadHomeProjects
           mode="route"

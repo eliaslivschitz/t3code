@@ -657,6 +657,7 @@
 }
 .pd-tile-icon,
 .pd-heading-icon {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -665,6 +666,24 @@
   border-radius: 0.7rem;
   background: color-mix(in srgb, var(--pd-tone, var(--pd-ink)) 12%, var(--pd-paper));
   color: inherit;
+}
+.pd-tile-badge {
+  display: none;
+  position: absolute;
+  inset-block-start: -0.18rem;
+  inset-inline-end: -0.18rem;
+  width: 0.52rem;
+  height: 0.52rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--pd-paper);
+  background: var(--chart-1, #5973ab);
+}
+.pd-tile-badge[data-tone="warn"] {
+  background: var(--chart-4, #a37537);
+}
+.pd-tile-compact-count,
+.pd-tile-extra {
+  display: none;
 }
 .pd-tile-icon > :first-child,
 .pd-heading-icon > :first-child {
@@ -1204,27 +1223,41 @@ button.pd-automation-row:active {
   text-align: start;
 }
 .pd-directory[data-density="compact"] .pd-board {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr));
   gap: 0.375rem;
 }
 .pd-directory[data-density="compact"] .pd-board .pd-project-link {
-  min-height: 2.85rem;
-  padding: 0.35rem 0.5rem;
+  min-height: 2.8rem;
+  padding: 0.35rem 0.55rem;
   gap: 0.5rem;
   border-radius: 0.7rem;
 }
+.pd-directory[data-density="compact"] .pd-board > li:has(.pd-select) .pd-project-link {
+  padding-inline-end: 1.9rem;
+}
 .pd-directory[data-density="compact"] .pd-board .pd-tile-icon {
-  width: 2rem;
-  height: 2rem;
+  width: 1.95rem;
+  height: 1.95rem;
   border-radius: 0.5rem;
 }
 .pd-directory[data-density="compact"] .pd-board .pd-tile-icon > :first-child {
-  width: 1.35rem;
-  height: 1.35rem;
-  font-size: 0.82rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  font-size: 0.8rem;
+}
+.pd-directory[data-density="compact"] .pd-tile-badge {
+  display: block;
 }
 .pd-directory[data-density="compact"] .pd-tile-title {
-  font-size: 0.875rem;
+  font-size: 0.85rem;
+}
+.pd-directory[data-density="compact"] .pd-tile-compact-count {
+  display: inline;
+  flex: none;
+  color: var(--pd-muted);
+  font-size: 0.72rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
 }
 .pd-directory[data-density="compact"] .pd-tile-activity,
 .pd-directory[data-density="compact"] .pd-tile-stats {
@@ -1234,7 +1267,80 @@ button.pd-automation-row:active {
   margin-bottom: 0.45rem;
   font-size: 0.85rem;
 }
+.pd-directory[data-density="expanded"] .pd-board {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  gap: 0.7rem;
+}
+.pd-directory[data-density="expanded"] .pd-board .pd-project-link {
+  align-items: flex-start;
+  min-height: 5.1rem;
+  padding: 0.75rem 0.9rem;
+  gap: 0.85rem;
+  border-radius: 0.95rem;
+}
+.pd-directory[data-density="expanded"] .pd-board > li:has(.pd-select) .pd-project-link {
+  padding-inline-end: 2.2rem;
+}
+.pd-directory[data-density="expanded"] .pd-board .pd-tile-icon {
+  width: 3.35rem;
+  height: 3.35rem;
+  border-radius: 0.85rem;
+}
+.pd-directory[data-density="expanded"] .pd-board .pd-tile-icon > :first-child {
+  width: 2.3rem;
+  height: 2.3rem;
+  font-size: 1.35rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-copy {
+  gap: 0.28rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-title {
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+.pd-directory[data-density="expanded"] .pd-tile-activity {
+  font-size: 0.78rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-stats {
+  gap: 0.35rem 0.75rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-stats small,
+.pd-directory[data-density="expanded"] .pd-running {
+  font-size: 0.78rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-stats b,
+.pd-directory[data-density="expanded"] .pd-tile-stats time {
+  font-size: 0.9rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+  margin-top: 0.08rem;
+}
+.pd-directory[data-density="expanded"] .pd-tile-machine {
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--pd-hover);
+  color: var(--foreground, CanvasText);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+.pd-directory[data-density="expanded"] .pd-tile-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.72rem;
+  color: var(--pd-muted);
+}
 @container (max-width: 260px) {
+  .pd-directory[data-density="compact"] .pd-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .pd-directory:not([data-density]) .pd-board {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.375rem;
@@ -1267,39 +1373,95 @@ button.pd-automation-row:active {
     font-size: 0.85rem;
   }
 }
+/* User-zoomed icon tile grid: multi-column large icons with a short label below. */
 .pd-directory[data-density="icon"] {
-  gap: 0.75rem;
+  gap: 1rem;
 }
 .pd-directory[data-density="icon"] .pd-board {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.4rem;
+  grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr));
+  gap: 0.55rem;
 }
 .pd-directory[data-density="icon"] .pd-board .pd-project-link {
   position: relative;
   overflow: hidden;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: center;
+  gap: 0.4rem;
+  min-height: 5.5rem;
+  padding: 0.6rem 0.35rem 0.5rem;
+  border-radius: 0.9rem;
+}
+.pd-directory[data-density="icon"] .pd-board .pd-tile-icon {
+  width: 3rem;
+  height: 3rem;
+  max-width: 100%;
+  border-radius: 0.78rem;
+}
+.pd-directory[data-density="icon"] .pd-board .pd-tile-icon > :first-child {
+  width: 2.05rem;
+  height: 2.05rem;
+  font-size: 1.2rem;
+}
+.pd-directory[data-density="icon"] .pd-tile-badge {
+  display: block;
+  width: 0.6rem;
+  height: 0.6rem;
+}
+.pd-directory[data-density="icon"] .pd-tile-copy {
+  width: 100%;
+  flex: none;
+  align-items: center;
+}
+.pd-directory[data-density="icon"] .pd-tile-line {
+  width: 100%;
+  justify-content: center;
+  gap: 0;
+}
+.pd-directory[data-density="icon"] .pd-tile-title {
+  font-size: 0.74rem;
+  font-weight: 500;
+  text-align: center;
+}
+.pd-directory[data-density="icon"] .pd-tile-activity,
+.pd-directory[data-density="icon"] .pd-tile-stats {
+  display: none;
+}
+.pd-directory[data-density="icon"] .pd-select {
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0.35rem;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+/* Narrow split-pane rail: single-column icon-only strip without visible labels. */
+.pd-directory[data-density="icon"][data-rail="true"] {
+  gap: 0.75rem;
+}
+.pd-directory[data-density="icon"][data-rail="true"] .pd-board {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+.pd-directory[data-density="icon"][data-rail="true"] .pd-board .pd-project-link {
+  flex-direction: row;
   justify-content: center;
   gap: 0;
   min-height: 3rem;
   padding: 0.35rem;
   border-radius: 0.75rem;
 }
-.pd-directory[data-density="icon"] .pd-board .pd-tile-icon {
+.pd-directory[data-density="icon"][data-rail="true"] .pd-board .pd-tile-icon {
   width: 2.25rem;
   height: 2.25rem;
-  max-width: 100%;
   border-radius: 0.55rem;
 }
-.pd-directory[data-density="icon"] .pd-board .pd-tile-icon > :first-child {
+.pd-directory[data-density="icon"][data-rail="true"] .pd-board .pd-tile-icon > :first-child {
   width: 1.5rem;
   height: 1.5rem;
   font-size: 0.9rem;
 }
-.pd-directory[data-density="icon"] .pd-tile-activity,
-.pd-directory[data-density="icon"] .pd-tile-stats {
-  display: none;
-}
-.pd-directory[data-density="icon"] .pd-tile-copy,
-.pd-directory[data-density="icon"] .pd-group-heading {
+.pd-directory[data-density="icon"][data-rail="true"] .pd-tile-copy,
+.pd-directory[data-density="icon"][data-rail="true"] .pd-group-heading {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1310,11 +1472,11 @@ button.pd-automation-row:active {
   white-space: nowrap;
   border: 0;
 }
-.pd-directory[data-density="icon"] > section + section {
+.pd-directory[data-density="icon"][data-rail="true"] > section + section {
   border-top: 1px solid var(--pd-border);
   padding-top: 0.75rem;
 }
-.pd-directory[data-density="icon"] .pd-muted {
+.pd-directory[data-density="icon"][data-rail="true"] .pd-muted {
   text-align: center;
   font-size: 0.72rem;
   overflow-wrap: anywhere;

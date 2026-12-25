@@ -1,3 +1,4 @@
+import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -173,6 +174,7 @@ export interface ThreadRowPrDisplay {
 export interface ThreadRowItemContent {
   /** The row's text colors on its surface; the screen's when absent. */
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
+  readonly density?: ThreadListDensity | undefined;
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleColor?: string;
@@ -253,6 +255,12 @@ export function renderThreadRowToken(
   const foreground = content.tone?.foreground ?? theme.foreground;
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
+  const density = content.density ?? "default";
+  const projectIconSize = density === "compact" ? 16 : density === "expanded" ? 28 : PROJECT_ICON_SIZE;
+  const titleFontSize = density === "compact" ? 15 : density === "expanded" ? 17 : 16;
+  const titleLineHeight = density === "expanded" ? 24 : TITLE_LINE_HEIGHT;
+  const providerIconSize = density === "compact" ? 12 : density === "expanded" ? 16 : 14;
+
   switch (token.id) {
     case "title": {
       const parts = searchTitleParts(content.title, content.searchQuery);
@@ -267,8 +275,8 @@ export function renderThreadRowToken(
       }
       return (
         <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
+          fontSize={titleFontSize}
+          lineHeight={titleLineHeight}
           fontWeight={content.recede === true ? "regular" : "medium"}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
@@ -288,7 +296,7 @@ export function renderThreadRowToken(
           workspaceRoot={content.project.workspaceRoot}
           faviconPath={content.project.faviconPath}
           projectIcon={content.project.projectIcon}
-          size={PROJECT_ICON_SIZE}
+          size={projectIconSize}
           opacity={opacity}
           {...(content.projectIconFallbacks === undefined
             ? {}
@@ -415,7 +423,7 @@ export function renderThreadRowToken(
           ))}
           <ProviderInstanceIcon
             driver={instance.driverKind}
-            size={14}
+            size={providerIconSize}
             iconUrl={iconUrl}
             displayName={instance.displayName}
             accentColor={instance.accentColor}

@@ -1,5 +1,10 @@
 import { foldSearchText } from "@t3tools/shared/path";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  applyThreadListDensityToLayout,
+  type ThreadListDensity,
+} from "@t3tools/client-runtime/semantic-zoom";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -726,7 +731,14 @@ function ChatsContent() {
     [saveFilters],
   );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
+  const threadListDensity = preferences.threadListDensity;
+  const setThreadListDensity = useCallback((next: ThreadListDensity) => {
+    if (next === readPreferences().threadListDensity) return;
+    impactHaptic();
+    void savePreferences({ threadListDensity: next });
+  }, []);
   const { chipGroups, chipsKey } = useMemo(() => {
+    const densityLabels = projectDashboardLabels(m);
     const chipGroups = [
       filterGroup(
         m(msg({ context: "filter menu heading" })`Environment`),
@@ -753,8 +765,21 @@ function ChatsContent() {
         projectFilter,
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),
       ),
+      filterGroup(
+        densityLabels.viewSize,
+        [
+          { value: "compact" as const, label: densityLabels.densityCompact },
+          { value: "default" as const, label: densityLabels.densityStandard },
+          { value: "expanded" as const, label: densityLabels.densityDetailed },
+        ],
+        threadListDensity,
+        setThreadListDensity,
+      ),
     ];
-    return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
+    return {
+      chipGroups,
+      chipsKey: `${JSON.stringify(chipGroups.map((group) => group.items))}:density=${threadListDensity}`,
+    };
   }, [
     environmentFilter,
     filterEnvironments,
@@ -764,6 +789,8 @@ function ChatsContent() {
     projectOptions,
     saveFilters,
     selectEnvironment,
+    setThreadListDensity,
+    threadListDensity,
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
@@ -1175,11 +1202,14 @@ function ChatsContent() {
   );
   const threadRowLayout = useMemo(
     () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
+      applyThreadListDensityToLayout(
+        withoutSidebarRowItem(
+          resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
+          "terminals",
+        ),
+        threadListDensity,
       ),
-    [preferences.threadRowLayout],
+    [preferences.threadRowLayout, threadListDensity],
   );
   const heldEnvironmentIds = useAtomValueWhileVisible(steadyShellsHoldingEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
@@ -1219,6 +1249,7 @@ function ChatsContent() {
         threadSwipes: preferences.threadSwipes,
         titleQuery: searchQuery,
         rowLayout: threadRowLayout,
+        density: threadListDensity,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
@@ -1246,6 +1277,7 @@ function ChatsContent() {
       rowSearchQuery,
       searchQuery,
       threadRowLayout,
+      threadListDensity,
       preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,

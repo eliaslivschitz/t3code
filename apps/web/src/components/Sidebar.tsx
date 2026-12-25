@@ -1,5 +1,11 @@
 import { useThreadMcpMenu, useThreadSkillsMenu } from "../hooks/useThreadActionMenu";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  applyThreadListDensityToLayout,
+  evaluatePinchZoomStep,
+  evaluateWheelZoomStep,
+  THREAD_LIST_DENSITIES,
+} from "@t3tools/client-runtime/semantic-zoom";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
@@ -86,6 +92,7 @@ import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -1148,6 +1155,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const sidebarThreadDensity = useUiStateStore((store) => store.sidebarThreadDensity);
+  const setSidebarThreadDensity = useUiStateStore((store) => store.setSidebarThreadDensity);
+  const readSidebarThreadDensity = useEffectEvent(() => sidebarThreadDensity);
+  const updateSidebarThreadDensity = useEffectEvent(setSidebarThreadDensity);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1183,6 +1194,90 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes non-passive trackpad pinch and two-finger touch zoom on the sidebar list to step row density
+  useEffect(() => {
+    const element = sidebarContentRef.current;
+    if (!element) return;
+    let wheelDelta = 0;
+    let lastWheelAt = -Infinity;
+    let startDistance = 0;
+    let anchorScale = 1;
+    let gestureDensity: (typeof THREAD_LIST_DENSITIES)[number] | null = null;
+    const distanceOf = (touches: TouchList) => {
+      const a = touches[0];
+      const b = touches[1];
+      return a && b ? Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) : 0;
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      if (event.timeStamp - lastWheelAt > 220) {
+        wheelDelta = 0;
+      }
+      lastWheelAt = event.timeStamp;
+      const result = evaluateWheelZoomStep(
+        THREAD_LIST_DENSITIES,
+        readSidebarThreadDensity(),
+        wheelDelta,
+        event.deltaY,
+      );
+      wheelDelta = result.accumulatedDelta;
+      if (result.stepped) {
+        updateSidebarThreadDensity(result.level);
+      }
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) {
+        startDistance = distanceOf(event.touches);
+        anchorScale = 1;
+        gestureDensity = readSidebarThreadDensity();
+      } else {
+        startDistance = 0;
+        gestureDensity = null;
+      }
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      event.preventDefault();
+      const distance = distanceOf(event.touches);
+      if (startDistance <= 0) {
+        startDistance = distance;
+        anchorScale = 1;
+        gestureDensity = readSidebarThreadDensity();
+        return;
+      }
+      const result = evaluatePinchZoomStep(
+        THREAD_LIST_DENSITIES,
+        gestureDensity ?? readSidebarThreadDensity(),
+        distance / startDistance,
+        anchorScale,
+      );
+      anchorScale = result.anchorScale;
+      if (result.stepped) {
+        gestureDensity = result.level;
+        updateSidebarThreadDensity(result.level);
+      }
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) {
+        startDistance = 0;
+        anchorScale = 1;
+        gestureDensity = null;
+      }
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    element.addEventListener("touchend", onTouchEnd, { passive: true });
+    element.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", onTouchEnd);
+      element.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, []);
   const dragLabelOffsetRef = useRef(0);
   const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
@@ -1345,7 +1440,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = applyThreadListDensityToLayout(
+    resolveSidebarRowLayout(storedRowLayout),
+    sidebarThreadDensity,
+  );
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3831,6 +3929,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 setSearchFocused(false);
                 changeEnvironmentFilter(new Set());
               }}
+              density={sidebarThreadDensity}
+              onResetDensity={() => setSidebarThreadDensity("default")}
             />
           </SidebarGroup>
         }
@@ -4144,6 +4244,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
                           layout={rowLayout}
+                          density={sidebarThreadDensity}
                           section={section}
                           navigationParent={
                             outline?.id ??

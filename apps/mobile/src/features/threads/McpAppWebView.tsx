@@ -642,6 +642,7 @@ export function ThreadMcpApp(props: {
             request.isTopFrame === false ||
             request.url === "about:blank"
           }
+          setBuiltInZoomControls={false}
           setSupportMultipleWindows={false}
           onLoadEnd={() => setLoaded(true)}
           onError={() => setCrashed(true)}

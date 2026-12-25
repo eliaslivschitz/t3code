@@ -130,3 +130,17 @@ it("takes a project selection toggle only with a selection key", () => {
   expect(parse({ kind: "toggle-project", selectionKey: "" })).toBe(null);
   expect(parse({ kind: "toggle-project", selectionKey: 3 })).toBe(null);
 });
+
+it("accepts only known project directory densities", () => {
+  const parse = (action: object) => parseProjectPageAction(JSON.stringify(action));
+  for (const density of ["icon", "compact", "full", "expanded"]) {
+    expect(parse({ kind: "density", density })).toEqual({ kind: "density", density });
+  }
+  for (const action of [
+    { kind: "density" },
+    { kind: "density", density: "tiny" },
+    { kind: "density", density: 2 },
+  ]) {
+    expect(parse(action)).toBe(null);
+  }
+});
