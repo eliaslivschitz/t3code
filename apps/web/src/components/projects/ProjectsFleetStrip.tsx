@@ -47,7 +47,7 @@ const NO_PHONES_ATOM = Atom.make<ReadonlyArray<ConnectedPhone>>([]);
 const OpenMachinesSchema = Schema.Array(Schema.String);
 
 /** Nothing here is polled for a tab nobody sees. */
-export const useTabVisible = () =>
+const useTabVisible = () =>
   useSyncExternalStore(subscribeDocumentActivity, () => getDocumentActivity().visible);
 
 /** The connected machines and phones above the projects: load, running work and processes. */
