@@ -4,6 +4,7 @@ import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/sta
 import type {
   AssetResource,
   EnvironmentId,
+  ProviderDriverKind,
   MessageId,
   ProjectId,
   PullRequestActor,
@@ -387,6 +388,10 @@ export type SettingsRoutes = {
 
 export type UsageRoutes = {
   Usage: undefined;
+  UsageBreakdown: {
+    readonly driver: ProviderDriverKind;
+    readonly environmentIds: readonly string[] | null;
+  };
   UsageAccount: {
     readonly accountKey: string;
     readonly windowId: string;

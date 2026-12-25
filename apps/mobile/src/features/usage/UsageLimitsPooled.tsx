@@ -40,6 +40,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { QuotaBreakdownRow } from "./UsageBreakdown";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -670,6 +671,11 @@ export function UsageLimitsSection({
                 wide={wide}
               />
             ))}
+            <QuotaBreakdownRow
+              pool={pool}
+              presentations={selected}
+              environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+            />
           </View>
         );
       })}

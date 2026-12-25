@@ -34,6 +34,7 @@ import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { installDoneThreadAppBadge } from "./features/notifications/appBadgeSync.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
+import { UsageBreakdownScreen } from "./features/usage/UsageBreakdownScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
@@ -153,6 +154,11 @@ function UsageTab() {
         name="UsageAccount"
         component={UsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
+      />
+      <UsageStack.Screen
+        name="UsageBreakdown"
+        component={UsageBreakdownScreen}
+        options={{ title: m(msg("Who used it")) }}
       />
     </UsageStack.Navigator>
   );

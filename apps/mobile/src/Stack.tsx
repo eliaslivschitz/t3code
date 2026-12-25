@@ -176,6 +176,7 @@ import {
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
+import { UsageBreakdownScreen } from "./features/usage/UsageBreakdown";
 import { WorkspaceUpdateNotice } from "./features/updates/UpdateNotice";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
@@ -261,6 +262,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsClientStorage: msg("Client Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
+  SettingsUsageBreakdown: msg("Who used it"),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
   SettingsUsage: msg("Usage"),
@@ -573,6 +575,11 @@ const SETTINGS_SCREENS = {
   // A linking path would round-trip them as URL query strings and preserve stale values.
   SettingsUsageAccount: createNativeStackScreen({
     screen: UsageLimitAccountScreen,
+    options: settingsPage(),
+  }),
+  // Opened from Usage only, like the account page above.
+  SettingsUsageBreakdown: createNativeStackScreen({
+    screen: UsageBreakdownScreen,
     options: settingsPage(),
   }),
   SettingsOpenSourceLicenses: createNativeStackScreen({

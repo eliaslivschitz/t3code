@@ -624,6 +624,10 @@
       "types": "./src/state/whatsappDraft.ts",
       "default": "./src/state/whatsappDraft.ts"
     },
+    "./state/usage-attribution": {
+      "types": "./src/state/usageAttribution.ts",
+      "default": "./src/state/usageAttribution.ts"
+    },
     "./state/usage-selection": {
       "types": "./src/state/usageSelection.ts",
       "default": "./src/state/usageSelection.ts"

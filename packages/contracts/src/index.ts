@@ -78,6 +78,7 @@ export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";
 export * from "./sharedChrome.ts";
 export * from "./usage.ts";
+export * from "./usageAttribution.ts";
 export * from "./projectDashboard.ts";
 export * from "./whatsapp.ts";
 export * from "./scheduledTask.ts";

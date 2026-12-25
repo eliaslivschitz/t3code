@@ -16,6 +16,8 @@ import {
   type UsageSource,
   type UsagePricing,
   UsageSummary,
+  type UsageAttribution,
+  type UsageAttributionInput,
   type UsageSummaryInput,
   UsageReadError,
   type ThreadStatistics,
@@ -57,6 +59,8 @@ import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { readPersonalAndroidRelease } from "./personalAndroidRelease.ts";
 import { readProjectDashboard, type ScanUsage } from "./projectDashboard.ts";
 import { readThreadStatistics } from "./threadStatistics.ts";
+import { readUsageAttribution } from "./usageAttribution.ts";
+import { readLimitSamples } from "./limitSampleHistory.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -350,6 +354,9 @@ export class UsageService extends Context.Service<
       input: ThreadStatisticsInput,
       allowUsage: boolean,
     ) => Effect.Effect<ThreadStatistics, UsageReadError, SqlClient.SqlClient>;
+    readonly attribution: (
+      input: UsageAttributionInput,
+    ) => Effect.Effect<UsageAttribution, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1876,7 +1883,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-    owned?: OwnedUsage,
+    owned?: OwnedUsage | Pick<OwnedUsage, "accepts" | "visit">,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -2121,6 +2128,7 @@ export const make = Effect.gen(function* () {
         for (const file of retainedFiles) {
           if (owned !== undefined) {
             if (
+              "sessionIds" in owned &&
               file.cached !== undefined &&
               !getFileMeta(file.cached).sessionIds.some((id) => owned.sessionIds.has(id))
             )
@@ -2770,12 +2778,37 @@ export const make = Effect.gen(function* () {
     );
     return androidRelease ? { ...dashboard, androidRelease } : dashboard;
   });
+  const attribution = Effect.fn("UsageService.attribution")(function* (
+    input: UsageAttributionInput,
+  ) {
+    const settings = yield* readSettings;
+    return yield* readUsageAttribution(input, {
+      // Hidden models still spend quota, so the breakdown ignores the usage model filter.
+      scan: (sinceMs, nowMs, visit) => {
+        const day = (ms: number) =>
+          UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10));
+        return scanSummary(
+          { sinceDay: day(sinceMs), untilDay: day(nowMs), timeZone: "UTC" },
+          settings,
+          false,
+          // Provider limits also count sessions with no T3 thread.
+          { accepts: (record) => record.provider === input.provider, visit },
+        ).pipe(Effect.andThen(schedulePersist), Effect.asVoid);
+      },
+      samples: (sinceMs) =>
+        readLimitSamples(config.stateDir, sinceMs).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+    });
+  });
   return {
     readSummary,
     refreshRates,
     awaitPersisted,
     projectDashboard,
     threadStatistics,
+    attribution,
   } as const;
 });
 

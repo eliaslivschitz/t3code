@@ -495,6 +495,33 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("attributes provider limits even for hidden models outside a T3 thread", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:01:00Z"));
+      const line = claudeLine(1, 5, "excluded", "outside");
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, line + line));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const window = { sinceTime: "2026-08-01T09:59:00Z", bucketMinutes: 5 };
+        const result = yield* service.attribution({ ...window, provider: "claude" });
+        assert.deepStrictEqual(result.sessions, [{ sessionId: "outside" }]);
+        assert.strictEqual(result.slices.length, 1);
+        assert.strictEqual(result.slices[0]?.totalTokens, 15);
+        const other = yield* service.attribution({ ...window, provider: "codex" });
+        assert.deepStrictEqual(other.slices, []);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "provider-usage",
+            home,
+            settings: { ...settings, usageModelFilter: { exclude: [{ model: "excluded" }] } },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "uses the same filtered and priced transcript records for thread, project and environment usage",
     () =>

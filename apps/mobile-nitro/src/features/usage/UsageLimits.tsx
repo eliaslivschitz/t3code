@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -37,6 +37,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { QuotaBreakdownRow } from "./UsageBreakdownScreen.tsx";
 import {
   accountHue,
   emailInitials,
@@ -405,6 +406,26 @@ const EMPTY_PRESENTATIONS_ATOM = Atom.make<
   Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
 
+/** Reads the presentations itself, so the memoized card above does not have to pass them in. */
+function LimitPoolBreakdown(props: {
+  readonly pool: LimitPool;
+  readonly environmentIds: readonly string[] | null;
+}) {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  return (
+    <QuotaBreakdownRow
+      pool={props.pool}
+      environmentIds={props.environmentIds}
+      presentations={selectPresentations(
+        presentations,
+        props.environmentIds === null
+          ? null
+          : new Set(props.environmentIds.map((id) => EnvironmentId.make(id))),
+      )}
+    />
+  );
+}
+
 const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
   readonly now: number;
@@ -457,6 +478,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             description={details?.description}
           />
         ))}
+        <LimitPoolBreakdown pool={pool} environmentIds={environmentIds} />
       </View>
     </View>
   );

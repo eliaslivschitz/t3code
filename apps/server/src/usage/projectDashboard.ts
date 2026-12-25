@@ -50,7 +50,7 @@ export interface Turn {
 }
 const tupleKey = (...parts: readonly (string | null | undefined)[]) => JSON.stringify(parts);
 
-function usageProvider(driver: string) {
+export function usageProvider(driver: string) {
   return driver
     .replace(/^acp-/, "")
     .replace(/^claudeAgent$|^claude-code$/, "claude")
