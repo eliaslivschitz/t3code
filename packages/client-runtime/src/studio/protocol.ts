@@ -99,7 +99,18 @@ export type StudioErrorCode =
   | "outdated"
   | "failed";
 
+export interface StudioToolbar {
+  readonly revision: number;
+  readonly picker: string;
+  readonly title: string;
+  readonly label: string;
+  readonly icon: string;
+  readonly disabled: boolean;
+  readonly stopping: boolean;
+}
+
 export type FromStudio =
+  | ({ readonly t: "toolbar" } & StudioToolbar)
   /** `page` is new for every load of the page, which says hello again until it is answered. */
   | { readonly t: "hello"; readonly v: number; readonly page: string }
   | {
@@ -117,6 +128,7 @@ export type FromStudio =
   | { readonly t: "covered"; readonly covered: boolean };
 
 export type ToStudio =
+  | { readonly t: "toolbar"; readonly action: "choose" | "go"; readonly revision: number }
   /** Answers `hello`. A later one means that the app started over: watches must be opened again. */
   | {
       readonly t: "ready";
@@ -131,6 +143,7 @@ export type ToStudio =
       readonly place?: StudioPlace;
       /** The same page asked twice before it was answered, and nothing started over. */
       readonly again?: true;
+      readonly toolbar?: true;
     }
   | { readonly t: "answer"; readonly id: number; readonly ok: true; readonly data: unknown }
   | {

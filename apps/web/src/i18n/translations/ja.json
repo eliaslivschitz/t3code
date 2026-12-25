@@ -24683,5 +24683,8 @@
   "fe80ed08abc9a707": "When to use this model",
   "fe9b2d624c222bf5": "Git",
   "feb661ccf1178210": "ベース Ref",
-  "ffbf84901b2c3ae3": "Also send it to the agent"
+  "ffbf84901b2c3ae3": "Also send it to the agent",
+  "a069b8e067b76254": "応答待ち",
+  "78258a630e2c20fe": [["environment"], " からリンク"],
+  "07f3fda0c3f835b7": [["total"], " 件中 ", ["reachable"], " 件に接続可能"]
 }

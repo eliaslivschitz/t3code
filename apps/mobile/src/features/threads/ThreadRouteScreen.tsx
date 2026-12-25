@@ -164,6 +164,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import { hasStudio } from "../studio/openStudio";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -797,6 +798,7 @@ function ThreadRouteContent(
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
+  const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
   const [studioThread, setStudioThread] = useState<string | null>(null);
   const studioKey =
     selectedThread && !props.inspectorPresentation && hasStudio()
@@ -1806,10 +1808,16 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
+        publishStudio={publishStudio}
         onCloseStudio={studioOpen ? () => setStudioThread(null) : undefined}
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              studio={
+                studioOpen && studioControls
+                  ? { controls: studioControls, close: () => setStudioThread(null) }
+                  : undefined
+              }
               onOpenStudio={studioKey && !studioOpen ? () => setStudioThread(studioKey) : undefined}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}

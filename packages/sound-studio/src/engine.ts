@@ -126,6 +126,17 @@ export class Engine {
   /** Not from zero: a resumed recording still holds text named by an earlier page's numbers. */
   private epoch = Date.now();
   private mic: Mic | undefined;
+  private opening: Promise<void> | undefined;
+  private monitoring = true;
+  get nativeRecording() {
+    return !!this.o.native && this.phase === "live";
+  }
+  monitor(on: boolean) {
+    this.monitoring = on;
+    if (on) return;
+    for (const m of this.monitors.values()) m.close();
+    this.monitors.clear();
+  }
   private monitors = new Map<string, Monitor>();
   private tracks = new Map<string, Track>();
   private clips = new Map<string, Track>();
@@ -160,7 +171,9 @@ export class Engine {
       const s = this.stateOf(key);
       if (!s) return;
       s.place = text;
-      s.ran = devices;
+      s.ran = s.def.tool
+        ? devices
+        : [...new Set([...placesOf(s.node, o.native?.devices ?? []), ...devices])];
       o.onChange();
     };
   }
@@ -195,8 +208,10 @@ export class Engine {
     name: string,
     clips: ReadonlyMap<string, Track>,
     resumed?: Resumed,
+    stillVisible?: () => boolean,
   ): Promise<void> {
     await this.cancel();
+    if (stillVisible && !stillVisible()) return;
     const recording: Recording = resumed?.recording ?? {
         id: `r${Date.now().toString(36)}`,
         name,
@@ -238,6 +253,11 @@ export class Engine {
       missing: readonly Gap[] | undefined,
       gone: string | undefined,
       mic: Mic | undefined;
+    let opened = () => {};
+    if (native)
+      this.opening = new Promise<void>((resolve) => {
+        opened = resolve;
+      });
     this.phase = "starting";
     this.problem = "";
     this.o.onChange();
@@ -250,21 +270,26 @@ export class Engine {
         await store.save(recording).catch((e: unknown) => {
           if (!resumed) throw e;
         });
-    } catch (e) {
-      if (current()) {
-        this.phase = "idle";
-        this.o.onChange();
+      if (!current()) {
+        await mic.stop(false).catch(() => undefined);
+        if (!resumed) {
+          native?.dropTake(id);
+          await store.remove(id);
+        }
+        return;
       }
-      await mic?.stop().catch(() => undefined);
-      native?.dropTake(id);
+    } catch (e) {
+      await mic?.stop(false).catch(() => undefined);
+      if (!resumed) native?.dropTake(id);
+      if (!current()) return;
+      this.phase = "idle";
+      this.o.onChange();
       throw mic ? new Error("אין כאן מקום לשמור הקלטה, ולכן היא לא התחילה.") : e;
-    }
-    if (!current()) {
-      // Cancelled while the microphone was opening.
-      await mic.stop().catch(() => undefined);
-      if (resumed) return;
-      native?.dropTake(id);
-      return store.remove(id);
+    } finally {
+      if (native) {
+        this.opening = undefined;
+        opened();
+      }
     }
     this.mic = mic;
     this.begin(graph, recording, clips);
@@ -359,11 +384,15 @@ export class Engine {
   async cancel() {
     if (!this.running) return;
     if (this.phase === "starting") {
-      this.turn++;
+      const cancelled = ++this.turn;
+      // The phone owns a single recorder until the pending start releases it.
+      if (this.opening) await this.opening;
+      if (cancelled !== this.turn) return;
       this.phase = "idle";
       this.o.onChange();
       return;
     }
+    if (this.phase === "live") this.phase = "finishing";
     await this.closeMic();
     this.turn++;
     for (const s of this.states.values()) this.close(s, s.status === "failed" ? "failed" : "done");
@@ -619,6 +648,7 @@ export class Engine {
   }
   private play(s: NodeState, item: Item) {
     if (s.def.type === "signal") return this.o.onEvent(item as EventItem, s.node.params);
+    if (!this.monitoring) return;
     let m = this.monitors.get(s.id);
     if (!m) this.monitors.set(s.id, (m = new Monitor(Number(s.node.params.volume))));
     m.push(item as AudioItem);

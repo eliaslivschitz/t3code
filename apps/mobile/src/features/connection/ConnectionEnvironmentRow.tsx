@@ -3,7 +3,11 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  activeRouteLabel,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+} from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,6 +24,7 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
+import { usePreparedConnection } from "../../state/session";
 import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
@@ -42,6 +47,7 @@ function connectionStatusLabel(
         ? {}
         : { i18nError: environment.i18nConnectionError }),
       traceId: environment.connectionErrorTraceId,
+      ...(environment.awaitingApproval ? { awaitingApproval: true } : {}),
     },
     resolve,
   );
@@ -81,7 +87,14 @@ export function ConnectionEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
-  const statusLabel = connectionStatusLabel(props.environment, m);
+  const prepared = usePreparedConnection(props.environment.environmentId);
+  const route =
+    presentation && props.environment.connectionState === "connected" && prepared._tag === "Some"
+      ? activeRouteLabel(presentation.entry, prepared.value.target, m)
+      : null;
+  const statusLabel = [connectionStatusLabel(props.environment, m), route]
+    .filter(Boolean)
+    .join(" · ");
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
   const freeze = enabled
@@ -124,6 +137,17 @@ export function ConnectionEnvironmentRow(props: {
           className="min-w-0 flex-1 gap-0.5 active:opacity-70"
           accessibilityRole="button"
           accessibilityLabel={toggleLabel}
+          accessibilityValue={{ text: diagnosis?.headline ?? statusLabel }}
+          onLongPress={
+            props.opensDetails && props.environment.isRelayManaged
+              ? () => props.onRemove(props.environment.environmentId)
+              : undefined
+          }
+          accessibilityHint={
+            props.opensDetails && props.environment.isRelayManaged
+              ? gt`Long press to remove from this device`
+              : undefined
+          }
           onPress={props.onToggle}
         >
           <View className="flex-row items-center gap-1.5">
@@ -144,11 +168,6 @@ export function ConnectionEnvironmentRow(props: {
               {props.environment.environmentLabel}
             </Text>
           </View>
-          {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.environment.displayUrl}
-            </Text>
-          ) : null}
           {diagnosis ? (
             <>
               <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
@@ -164,7 +183,7 @@ export function ConnectionEnvironmentRow(props: {
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
               )}
-              numberOfLines={props.expanded ? undefined : 1}
+              numberOfLines={props.expanded ? undefined : 2}
               selectable={props.expanded}
             >
               {statusLabel}

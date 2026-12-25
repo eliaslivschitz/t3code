@@ -1,8 +1,13 @@
-import { T } from "gt-react-native";
+import {
+  connectionOverview,
+  orderPinnedEnvironmentsFirst,
+} from "@t3tools/client-runtime/state/presentation";
+import { T, useMessages } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
 
+import { SettingsSection } from "../settings/components/SettingsSection";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ConnectionEnvironmentRow } from "./ConnectionEnvironmentRow";
@@ -30,6 +35,7 @@ export function LocalEnvironmentList({
   readonly onToggle: (environmentId: EnvironmentId) => void;
   readonly draftUrls?: Readonly<Partial<Record<EnvironmentId, string>>>;
 }) {
+  const m = useMessages();
   if (environments.length === 0) {
     return (
       <View
@@ -55,19 +61,31 @@ export function LocalEnvironmentList({
     );
   }
 
+  const overview = connectionOverview(environments, m);
+  const ordered = orderPinnedEnvironmentsFirst(environments, (item) => item.isPinned);
   return (
-    <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-      {environments.map((environment) => (
-        <View key={environment.environmentId} collapsable={false}>
-          <ConnectionEnvironmentRow
-            environment={environment}
-            expanded={expandedId === environment.environmentId}
-            draftUrl={draftUrls?.[environment.environmentId]}
-            onToggle={() => onToggle(environment.environmentId)}
-            {...rowActions}
-          />
-        </View>
-      ))}
+    <View className="gap-2">
+      <View className="gap-1 px-1">
+        <Text accessibilityRole="header" className="text-lg font-t3-bold text-foreground">
+          {overview.label}
+        </Text>
+        {overview.attention ? (
+          <Text className="text-sm text-warning-foreground">{overview.attention}</Text>
+        ) : null}
+      </View>
+      <SettingsSection separated>
+        {ordered.map((environment) => (
+          <View key={environment.environmentId} collapsable={false}>
+            <ConnectionEnvironmentRow
+              environment={environment}
+              expanded={expandedId === environment.environmentId}
+              draftUrl={draftUrls?.[environment.environmentId]}
+              onToggle={() => onToggle(environment.environmentId)}
+              {...rowActions}
+            />
+          </View>
+        ))}
+      </SettingsSection>
     </View>
   );
 }

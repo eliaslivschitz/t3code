@@ -6,7 +6,8 @@ import type {
 } from "@t3tools/contracts";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import { freshId } from "../board.ts";
-import { button, complain, fill, h } from "../dom.ts";
+import { select } from "../fields.ts";
+import { button, complain, fill, h, toast } from "../dom.ts";
 import type { Tab } from "../pipe-panel.ts";
 import type { Pipe, Values } from "../pipe.ts";
 import type { Preset } from "../shell.ts";
@@ -37,6 +38,253 @@ function draft(values: Values, doc: string) {
     drafts(values).find((p) => p.id === doc) ?? { ...original, id: doc || original.id }
   );
 }
+
+const launch: Tab = {
+  id: "launch",
+  title: "שיחה חדשה",
+  open(desk) {
+    const { server } = desk;
+    const el = h("div"),
+      goal = h("textarea", { rows: 4, dir: "auto", id: "development-goal" });
+    let target = "",
+      project = "",
+      version = "",
+      sending = false;
+    const availability = h("small"),
+      skill = h("small");
+    let publicationsHere: { env: string; values: Values } | undefined;
+    let unavailable = false;
+    const watchTarget = () => {
+      const env = server.env;
+      publicationsHere = undefined;
+      unavailable = false;
+      update();
+      if (!env) return () => {};
+      const versions = server.watch(
+        "canvases",
+        { paths: [TEMPLATE, PUBLISHED] },
+        (values) => {
+          publicationsHere = { env, values };
+          unavailable = false;
+          update();
+        },
+        () => {
+          publicationsHere = undefined;
+          unavailable = true;
+          update();
+        },
+        env,
+      );
+      let stop: (() => void) | undefined;
+      const unknown = () => {
+        availability.textContent = "לא אושרה זמינות תהליך הפיתוח בשרת";
+      };
+      unknown();
+      const unknownSkill = () => {
+        skill.textContent = "זמינות הסקיל בפרויקט לא אומתה";
+      };
+      unknownSkill();
+      const skills = server.has("tools.skills")
+        ? server.watch(
+            "tools.skills",
+            null,
+            (names) => {
+              skill.textContent = names.includes("adaptive-development")
+                ? "הסקיל מופיע בספרייה. הזמינות תלויה בפרויקט ובסוכן."
+                : "הסקיל לא מופיע בספרייה. ייתכן שהוא זמין מתוך הפרויקט.";
+            },
+            unknownSkill,
+          )
+        : undefined;
+      const settings = server.watch(
+        "settings",
+        { paths: ["workflowsEnabled"] },
+        (values) => {
+          stop?.();
+          if (values.workflowsEnabled === false) {
+            availability.textContent =
+              "Workflows כבוי. אפשר להפעיל אותו בלשונית Labs בהגדרות המחשב.";
+            return;
+          }
+          unknown();
+          stop = server.watch(
+            "workflows",
+            null,
+            (items) => {
+              availability.textContent = items.some((w) => w.name === "t3-adaptive-development")
+                ? "תהליך הפיתוח זמין בשרת"
+                : "תהליך הפיתוח לא מופיע בשרת";
+            },
+            unknown,
+          );
+        },
+        unknown,
+      );
+      return () => {
+        versions();
+        publicationsHere = undefined;
+        settings();
+        skills?.();
+        stop?.();
+      };
+    };
+    const follow = () => {
+      let stop = watchTarget();
+      const off = server.onEnv((moved) => {
+        if (!moved) return;
+        stop();
+        stop = watchTarget();
+      });
+      return () => {
+        off();
+        stop();
+      };
+    };
+    const update = () => {
+      const env = server.env,
+        doc = desk.doc;
+      const snapshot = publicationsHere;
+      if (!env || snapshot?.env !== env)
+        return fill(
+          el,
+          unavailable
+            ? "לא ניתן לאמת גרסאות במחשב הזה. פתחו שוב את הלשונית כדי לנסות שנית."
+            : "ממתינים לטעינת השיטה",
+        );
+      const published = history(snapshot.values, doc);
+      if (!published.length) return fill(el, "כדי להתחיל שיחה בשיטה הזאת צריך לפרסם גרסה.");
+      const key = JSON.stringify([env, doc]);
+      if (target !== key) {
+        target = key;
+        version = project = "";
+      }
+      const projects = desk.see.projects();
+      if (!projects.some(([id]) => id === project)) project = "";
+      const chosen = version
+        ? published.find((p) => String(p.version) === version)
+        : published.at(-1);
+      if (!chosen)
+        return fill(
+          el,
+          "הגרסה שבחרת כבר אינה זמינה.",
+          button("לבחירת גרסה אחרת", "retry", () => {
+            version = "";
+            update();
+          }),
+        );
+      version = String(chosen.version);
+      const focused = goal === document.activeElement;
+      const instruction = `$adaptive-development · pipeline=${chosen.id} · version=${chosen.version}`;
+      const start = button(
+        "לשלוח בשיחה חדשה",
+        "send",
+        async () => {
+          const text = goal.value.trim();
+          if (
+            !text ||
+            !project ||
+            sending ||
+            target !== key ||
+            snapshot !== publicationsHere ||
+            server.env !== env ||
+            desk.doc !== doc
+          )
+            return;
+          sending = true;
+          start.disabled = true;
+          try {
+            const result = await server.ask(
+              "threads.start",
+              {
+                projectId: project,
+                title: text.slice(0, 60),
+                text: instruction + "\n" + text,
+              },
+              { env },
+            );
+            if (target === key && goal.value.trim() === text) goal.value = "";
+            toast("השיחה נוצרה", {
+              label: "לפתוח",
+              run: () =>
+                void server
+                  .ask("app.open", { to: "thread", id: result.id }, { env })
+                  .catch(complain),
+            });
+          } catch (error) {
+            complain(error);
+          } finally {
+            sending = false;
+            update();
+          }
+        },
+        { class: "b main" },
+      );
+      const enable = () => {
+        start.disabled =
+          sending ||
+          !goal.value.trim() ||
+          !project ||
+          !server.here?.can.operate ||
+          !server.has("threads.start");
+      };
+      goal.oninput = enable;
+      enable();
+      fill(
+        el,
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "development-version" }, "גרסה שפורסמה"),
+          select(
+            "development-version",
+            [...published].reverse().map((p) => [String(p.version), `גרסה ${p.version}`]),
+            version,
+            (v) => {
+              version = v;
+              update();
+            },
+          ),
+          h("small", {}, chosen.description),
+          availability,
+          h(
+            "div",
+            { class: "row" },
+            skill,
+            server.has("app.open") &&
+              button(
+                "סקילים",
+                "link",
+                () =>
+                  void server
+                    .ask("app.open", { to: "settings", page: "skills" }, { env })
+                    .catch(complain),
+                { class: "b quiet small" },
+              ),
+          ),
+          desk.dirty && h("p", { class: "said" }, "השינויים בטיוטה לא ייכללו בשיחה."),
+          h("label", { for: "development-project" }, "פרויקט"),
+          select("development-project", [["", "בחירת פרויקט"], ...projects], project, (v) => {
+            project = v;
+            enable();
+          }),
+          h("label", { for: goal.id }, "מטרת הפיתוח"),
+          goal,
+          h(
+            "small",
+            {},
+            "השורה תבקש מסוכן ברירת המחדל להשתמש בסקיל. אפשר להעתיק אותה גם לשיחה קיימת.",
+          ),
+          h("code", { dir: "ltr", style: "overflow-wrap:anywhere" }, instruction),
+          !server.here?.can.operate || !server.has("threads.start")
+            ? h("p", {}, "אין אפשרות לפתוח שיחה בחיבור הזה.")
+            : start,
+        ),
+      );
+      if (focused) goal.focus({ preventScroll: true });
+    };
+    return { el, update, follow };
+  },
+};
 
 const versions: Tab = {
   id: "versions",
@@ -81,6 +329,12 @@ const trial: Tab = {
       try {
         const step = await desk.server.ask("development.try", { pipeline: current, outcomes });
         if (token !== request) return;
+        const active = step ? "step/" + step.id : "finish";
+        desk.look({
+          title: step ? `ניסוי · ${step.title}` : "המסלול הסתיים",
+          path: new Set([active]),
+          says: new Map([[active, [step ? actions[step.action] : "סיום", ""]]]),
+        });
         const again = button("מהתחלה", "undo", () => void walk([]));
         fill(
           el,
@@ -111,7 +365,12 @@ const trial: Tab = {
       fill(
         el,
         next
-          ? button("התחלת ניסוי מקומי", "play", () => void walk([]))
+          ? [
+              button("התחלת ניסוי מקומי", "play", () => void walk([])),
+              button("שיחה חדשה עם השיטה", "chat", () => desk.panel.show(launch.id), {
+                class: "b",
+              }),
+            ]
           : h("p", {}, problems[0]?.text ?? "ממתינים לטעינת השיטה"),
       );
     };
@@ -123,10 +382,11 @@ const trial: Tab = {
 export const development: Pipe = {
   id: "development",
   title: "שיטת הפיתוח",
-  note: "עריכה, ניסוי ופרסום של גרסאות",
+  note: "ניסוי, פרסום ובחירת גרסה לשיחה חדשה",
   icon: "edit",
   about:
-    "בוחרים פעולה לכל שלב ומחברים את ההמשך ואת מסלול התיקון. אפשר לנסות את הטיוטה ולבחור גרסה קודמת. פרסום שומר גרסה חדשה לריצות הבאות במחשב הנבחר.",
+    "בוחרים פעולה לכל שלב ומחברים את ההמשך ואת מסלול התיקון. אפשר לנסות את הטיוטה, לפרסם גרסה ולבחור אותה בלשונית שיחה חדשה. להגדרות ההרצה פותחים את Labs במחשב הנבחר.",
+  settings: "labs",
   sources: (_, server) =>
     server.has("development.try") && server.has("canvases")
       ? [{ from: "canvases", paths: [TEMPLATE, DRAFTS, PUBLISHED] }]
@@ -255,6 +515,7 @@ export const development: Pipe = {
       ? `פרסום גרסה ${p.version}`
       : undefined;
   },
-  tabs: [trial, versions],
-  main: { label: "ניסוי מקומי", icon: "play", run: (desk) => desk.openTab(trial.id) },
+  topics: ["projects"],
+  tabs: [trial, versions, launch],
+  main: { draft: true, label: "ניסוי מקומי", icon: "play", run: (desk) => desk.openTab(trial.id) },
 };

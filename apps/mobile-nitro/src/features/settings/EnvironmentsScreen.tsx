@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import {
+  connectionOverview,
+  orderPinnedEnvironmentsFirst,
+  projectEnvironmentConnectionSummary,
+} from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Fragment, useState } from "react";
@@ -30,16 +34,16 @@ export function EnvironmentsScreen() {
   const linkHosts = useAtomValue(peerLinkHostsAtom);
   const canRefresh = signedIn || linkHosts.length > 0;
   const [refreshing, setRefreshing] = useState(false);
-  const pinned = presentations.filter((presentation) => presentation.entry.pinned === true);
-  const local = presentations.filter(
-    (presentation) => presentation.entry.pinned !== true && !hasRelayRoute(presentation.entry),
-  );
-  const cloud = presentations.filter(
-    (presentation) => presentation.entry.pinned !== true && hasRelayRoute(presentation.entry),
+  const ordered = orderPinnedEnvironmentsFirst(presentations, (item) => item.entry.pinned === true);
+  const overview = connectionOverview(
+    ordered.map((item) =>
+      projectEnvironmentConnectionSummary(item.entry.target.environmentId, item),
+    ),
+    m,
   );
   const open = (environmentId: EnvironmentId) => navigation.push("Environment", { environmentId });
 
-  const renderCard = (key: string, items: typeof presentations) => (
+  const renderCard = (key: string, items: ReadonlyArray<(typeof presentations)[number]>) => (
     <View
       key={key}
       layout={{ overflow: "hidden" }}
@@ -104,22 +108,7 @@ export function EnvironmentsScreen() {
         background={theme.screen}
         {...(canRefresh ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
       >
-        {pinned.length > 0 ? (
-          <View key="pinned" layout={{ gap: 12, paddingBottom: local.length > 0 ? 20 : 0 }}>
-            <Text
-              fontSize={14}
-              fontWeight="bold"
-              color={theme.secondary}
-              layout={{ paddingLeft: 4 }}
-            >
-              {m(
-                msg({ context: "section heading for pinned environments" })`Pinned`,
-              ).toLocaleUpperCase()}
-            </Text>
-            {renderCard("pinned-card", pinned)}
-          </View>
-        ) : null}
-        {local.length === 0 && pinned.length === 0 && cloud.length === 0 ? (
+        {ordered.length === 0 ? (
           <View
             key="empty"
             layout={{
@@ -149,33 +138,35 @@ export function EnvironmentsScreen() {
               {m(msg("Tap + to add one."))}
             </Text>
           </View>
-        ) : local.length > 0 ? (
-          pinned.length > 0 ? (
-            <View key="local" layout={{ gap: 12 }}>
+        ) : (
+          <View layout={{ gap: 8 }}>
+            <Text
+              fontSize={18}
+              fontWeight="bold"
+              color={theme.foreground}
+              layout={{ paddingLeft: 4 }}
+            >
+              {overview.label}
+            </Text>
+            {overview.attention ? (
               <Text
                 fontSize={14}
-                fontWeight="bold"
-                color={theme.secondary}
+                color={theme.warningForeground}
+                numberOfLines={0}
                 layout={{ paddingLeft: 4 }}
               >
-                {m(
-                  msg({ context: "section heading for unpinned environments" })`Other environments`,
-                ).toLocaleUpperCase()}
+                {overview.attention}
               </Text>
-              {renderCard("local-card", local)}
-            </View>
-          ) : (
-            renderCard("local", local)
-          )
-        ) : null}
-        <CloudEnvironmentRows key="cloud" connected={cloud} onOpenEnvironment={open} />
-        {linkHosts.map(({ environmentId, label }) => (
-          <LinkedEnvironmentsSection
-            key={environmentId}
-            environmentId={environmentId}
-            label={label}
-          />
-        ))}
+            ) : null}
+            {renderCard("saved", ordered)}
+          </View>
+        )}
+        <LinkedEnvironmentsSection hosts={linkHosts} />
+        <CloudEnvironmentRows
+          key="cloud"
+          connected={[]}
+          excludeSavedIds={ordered.map((item) => item.entry.target.environmentId)}
+        />
       </ScrollPage>
     </View>
   );

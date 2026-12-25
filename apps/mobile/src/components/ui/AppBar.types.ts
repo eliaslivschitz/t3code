@@ -89,6 +89,8 @@ export interface AppBarProps {
   };
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
+  /** Interactive replacement for the native title on both platforms. */
+  readonly interactiveTitle?: ReactNode;
   readonly subtitle?: string | null;
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;

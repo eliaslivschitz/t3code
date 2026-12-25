@@ -1,6 +1,10 @@
 import { LinkingContext, useIsFocused, useNavigation } from "@react-navigation/native";
 import type { StudioPlace, ToStudio } from "@t3tools/client-runtime/studio/protocol";
-import { openStudioSession, type StudioSession } from "@t3tools/client-runtime/studio/session";
+import {
+  openStudioSession,
+  type PublishStudioControls,
+  type StudioSession,
+} from "@t3tools/client-runtime/studio/session";
 import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
@@ -51,11 +55,11 @@ function post(target: WebView<object>, message: ToStudio) {
 
 // Android's WebView follows the phone's theme and not the app's, and older ones do not fill
 // env(safe-area-inset-*).
-function frameScript(insets: EdgeInsets, appearance: "light" | "dark") {
+function frameScript(insets: EdgeInsets, appearance: "light" | "dark", embedded: boolean) {
   const variables = (["top", "bottom", "left", "right"] as const).map(
     (side) => `s.setProperty("--t3-safe-${side}","${insets[side]}px");`,
   );
-  return `{const s=document.documentElement.style;s.colorScheme="${appearance}";${variables.join("")}}true;`;
+  return `{const root=document.documentElement;const s=root.style;if(${embedded}&&!root.classList.contains("thread"))root.classList.add("thread");s.colorScheme="${appearance}";${variables.join("")}}true;`;
 }
 
 function placeOf(params: StudioScreenProps["route"]["params"]): StudioPlace | undefined {
@@ -66,23 +70,28 @@ export function StudioScreen(props: StudioScreenProps) {
   return <StudioContent params={props.route.params} />;
 }
 
-export function ThreadStudio({ onClose }: { readonly onClose: () => void }) {
-  return <StudioContent params={undefined} onClose={onClose} />;
-}
-
-function StudioContent(props: {
-  readonly params: StudioScreenProps["route"]["params"];
+interface ThreadActions {
   readonly onClose?: (() => void) | undefined;
-}) {
+  readonly publish?: PublishStudioControls | undefined;
+}
+export function ThreadStudio(props: ThreadActions) {
+  return <StudioContent params={undefined} {...props} />;
+}
+function StudioContent(
+  props: ThreadActions & {
+    readonly params: StudioScreenProps["route"]["params"];
+  },
+) {
   const [attempt, setAttempt] = useState(0);
   return <StudioPage key={attempt} {...props} onRetry={() => setAttempt((count) => count + 1)} />;
 }
 
-function StudioPage(props: {
-  readonly onClose?: (() => void) | undefined;
-  readonly params: StudioScreenProps["route"]["params"];
-  readonly onRetry: () => void;
-}) {
+function StudioPage(
+  props: ThreadActions & {
+    readonly params: StudioScreenProps["route"]["params"];
+    readonly onRetry: () => void;
+  },
+) {
   const { params } = props;
   const gt = useGT();
   const navigation = useNavigation();
@@ -108,6 +117,7 @@ function StudioPage(props: {
         ? { ...safeArea, bottom: 0 }
         : safeArea,
     themeAppearance,
+    !!props.onClose,
   );
 
   const view = useRef<WebView<object>>(null);
@@ -163,6 +173,7 @@ function StudioPage(props: {
         if (view.current) post(view.current, message);
       },
       ready ? undefined : placeOf(params),
+      props.publish,
     );
     // Folding the phone hides this screen: its effects end, but the page stays. A new session
     // greets that page itself, so that the page follows its things again.

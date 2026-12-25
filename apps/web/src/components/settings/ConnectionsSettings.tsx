@@ -24,7 +24,11 @@ import {
   EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import {
+  connectionOverview,
+  orderPinnedEnvironmentsFirst,
+  projectEnvironmentConnectionSummary,
+} from "@t3tools/client-runtime/state/presentation";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -406,6 +410,12 @@ function ConnectionsSettingsContent({
   const roomForMap = useMediaQuery("md");
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
   const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
+  const visible = environmentsView === "map" ? environments : listedEnvironments;
+  const overview = connectionOverview(
+    visible.map((item) => projectEnvironmentConnectionSummary(item.environmentId, item)),
+    m,
+  );
+
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
@@ -1862,6 +1872,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={gt`Environments`}
+        description={
+          visible.length > 0 ? (
+            <span className="flex flex-wrap gap-x-3 gap-y-1">
+              <span>{overview.label}</span>
+              {overview.attention ? (
+                <span className="text-warning-foreground">{overview.attention}</span>
+              ) : null}
+            </span>
+          ) : null
+        }
         titleAction={
           roomForMap ? (
             <ToggleGroup

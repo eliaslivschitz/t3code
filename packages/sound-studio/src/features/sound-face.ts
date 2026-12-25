@@ -1,6 +1,6 @@
 import type { App } from "../app.ts";
 import type { CardFace, Face } from "../canvas.ts";
-import { clock, fill, h, icon, iconButton, megabytes } from "../dom.ts";
+import { button, clock, fill, h, icon, iconButton, megabytes } from "../dom.ts";
 import { lagOf, placesOf, rateOf } from "../engine.ts";
 import { MODELS } from "../models.ts";
 import { READERS } from "../names.ts";
@@ -18,7 +18,12 @@ export const loadText = (rate: number) =>
 /** What a sound card says while it works: the sound's level, the answer, the last words. */
 export class SoundFace implements Face {
   private readonly app: App;
-  constructor(app: App) {
+  private readonly sample: () => void;
+  private readonly activate: () => void;
+  private readonly levels = new Map<string, number>();
+  constructor(app: App, sample: () => void, activate: () => void) {
+    this.activate = activate;
+    this.sample = sample;
     this.app = app;
   }
 
@@ -44,9 +49,32 @@ export class SoundFace implements Face {
         iconButton("האזנה לנקודה הזאת", "play", () => void app.hear(`${id}.${audio.id}`), {
           "data-act": "",
         }),
+      type = app.node(id)!.type,
+      mic =
+        type === "mic"
+          ? button("הקלטה", "record", this.activate, { class: "record", "data-act": "" })
+          : undefined,
+      volume = () => Number(app.node(id)?.params.volume ?? 0),
+      listen =
+        type === "listen"
+          ? h("button", {
+              type: "button",
+              role: "switch",
+              "aria-label": "השמעה חיה",
+              class: "flip",
+              "data-act": "",
+              onclick: () => {
+                const level = volume();
+                if (level > 0) this.levels.set(id, level);
+                app.setParam(id, "volume", level > 0 ? 0 : (this.levels.get(id) ?? 0.2));
+              },
+            })
+          : undefined,
+      action = mic ?? listen ?? play,
       update = this.content(id, live);
+    if (mic && play) live.querySelector(".transport")?.append(play);
     return {
-      ...(play ? { button: play } : {}),
+      ...(action ? { button: action } : {}),
       update: () => {
         const { engine } = app,
           s = app.state(id);
@@ -55,6 +83,17 @@ export class SoundFace implements Face {
           engine.running && !app.player.playing ? engine.head / SR - (s ? lagOf(s) : 0) : app.now,
           engine.running || app.player.playing,
         );
+        if (listen) listen.setAttribute("aria-checked", String(volume() > 0));
+        if (mic) {
+          const phase = engine.phase;
+          const label = phase === "live" ? "עצירה" : phase === "idle" ? "הקלטה" : "ביטול";
+          if (mic.textContent !== label)
+            fill(
+              mic,
+              icon(phase === "live" ? "stop" : phase === "idle" ? "record" : "close"),
+              label,
+            );
+        }
         if (!play) return;
         const on = app.hearing?.startsWith(`${id}.`) ?? false;
         if (play.classList.contains("on") !== on) {
@@ -78,12 +117,41 @@ export class SoundFace implements Face {
         );
     if (!out) return () => undefined;
     if (out.kind === "audio") {
-      const bar = h("i");
-      live.append(h("div", { class: "meter" }, bar));
+      const wave = document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+        bars = document.createElementNS(wave.namespaceURI, "path"),
+        mic = def.type === "mic",
+        sample = button("דוגמה", "play", this.sample, { class: "sample", "data-act": "" }),
+        time = h("span", { class: "num", dir: "ltr" });
+      wave.setAttribute("class", "waveform");
+      wave.setAttribute("viewBox", "0 0 480 48");
+      wave.setAttribute("preserveAspectRatio", "none");
+      wave.setAttribute("aria-hidden", "true");
+      wave.append(bars);
+      live.append(wave);
+      if (mic) live.append(h("div", { class: "transport" }, sample, time));
+      let lastEnd = -1;
       return (at, moving) => {
         const l = lane(),
-          v = moving && l?.kind === "audio" ? l.peaks.top((at - 0.15) * SR, (at + 0.05) * SR) : 0;
-        bar.style.transform = `scaleX(${Math.min(1, Math.sqrt(v) * 1.15).toFixed(2)})`;
+          audio = l?.kind === "audio" ? l : undefined,
+          end = Math.max(0, Math.round(moving ? at * SR : (audio?.samples ?? 0)));
+        if (mic) {
+          const { take, engine, player } = this.app;
+          sample.hidden = engine.running || player.playing;
+          const label = take?.samples ? "הרצה על ההקלטה" : "דוגמה";
+          if (sample.textContent !== label) fill(sample, icon("play"), label);
+          time.textContent = clock(end / SR);
+        }
+        if (lastEnd === end) return;
+        lastEnd = end;
+        let path = "";
+        const step = SR / 40;
+        for (let i = 0; i < 60; i++) {
+          const start = end - (60 - i) * step,
+            peak = audio?.peaks.top(start, start + step) ?? 0,
+            amplitude = Math.round(21 * Math.sqrt(peak));
+          path += `M${i * 8 + 4} ${23 - amplitude}V${25 + amplitude}`;
+        }
+        bars.setAttribute("d", path);
       };
     }
     if (out.kind === "gate") {
@@ -103,7 +171,10 @@ export class SoundFace implements Face {
       };
     }
     if (out.kind === "text") {
-      const words = h("div", { class: "words" });
+      const words = h("div", {
+        class: "words",
+        "data-empty": def.type === "typed" ? "" : "כאן יופיע הטקסט",
+      });
       live.append(words);
       if (def.type === "typed")
         return () => {
@@ -122,6 +193,7 @@ export class SoundFace implements Face {
     }
     if (out.kind === "speakers") {
       let shown = "";
+      live.textContent = "כאן יופיעו הדוברים";
       return (at, moving) => {
         const l = lane(),
           now = new Map<number, SpeakerItem>();
@@ -134,13 +206,15 @@ export class SoundFace implements Face {
         shown = key;
         fill(
           live,
-          list.map((s) =>
-            h(
-              "span",
-              { class: "who", style: `--c:${speakerColor(s.speaker)}` },
-              this.app.speakerName(s.speaker, s.me),
-            ),
-          ),
+          !list.length
+            ? "כאן יופיעו הדוברים"
+            : list.map((s) =>
+                h(
+                  "span",
+                  { class: "who", style: `--c:${speakerColor(s.speaker)}` },
+                  this.app.speakerName(s.speaker, s.me),
+                ),
+              ),
         );
       };
     }
@@ -178,7 +252,7 @@ export class SoundFace implements Face {
       this.app.graph.wires.some((w) => w.to === id && this.app.state(w.from)?.status === "failed")
     )
       return ["נעצר: הצומת שלפניו נכשל", "off"];
-    if (n.type === "mic") return [this.app.engine.phase === "live" ? "פתוח" : "בלי הגבלת זמן", ""];
+    if (n.type === "mic") return ["", ""];
     if (n.type === "typed") return [String(n.params.text).trim() ? "" : "לוחצים כאן וכותבים", ""];
     if (!modelsOf(n).length && !def.tool)
       return s?.status === "failed" ? [s.message, "failed"] : ["", ""];

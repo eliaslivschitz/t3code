@@ -108,7 +108,9 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
-1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+In **Settings → Environments**, the connected count and route names describe connections from this device. On mobile, expand a machine under **Agent links** to see which other machines its agents can reach. A destination can appear there even when this device has no connection to it.
+
+1. In the web or desktop list, choose **Link** beside the source machine under **Settings → Environments** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started, skip project setup scripts, and cannot use [My Chrome](./browser.md#my-chrome-windows).

@@ -366,6 +366,11 @@ export function clean<N extends BoardNode>(kit: Kit, graph: Graph<N>): Graph<N> 
   return out;
 }
 
+export const fits = (kit: Kit, graph: Graph) => {
+  const known = clean(kit, graph);
+  return known.nodes.length === graph.nodes.length && known.wires.length === graph.wires.length;
+};
+
 /** Puts back the fixed steps and wires that a canvas from another version does not have. */
 export function mend(kit: Kit, graph: Graph, like: Graph) {
   for (const n of like.nodes)

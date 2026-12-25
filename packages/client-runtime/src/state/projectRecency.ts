@@ -1,4 +1,4 @@
-const RECENT_PROJECT_DAYS = 14;
+export const RECENT_PROJECT_DAYS = 14;
 
 /** Splits one list into projects worked on within the window and the rest; each keeps its order. */
 export function splitProjectsByRecency<T>(

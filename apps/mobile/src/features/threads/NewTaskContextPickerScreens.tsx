@@ -6,15 +6,22 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t3tools/client-runtime/operations/projects";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { environmentWorkingThreadCounts } from "@t3tools/client-runtime/state/thread-inbox";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
   AuthDiagnosticsReadScope,
+  AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type HostPressure,
 } from "@t3tools/contracts";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import { LegendList } from "@legendapp/list/react-native";
 import {
@@ -22,7 +29,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
-import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 
 import { useRef, useState, type ReactNode } from "react";
@@ -52,7 +59,10 @@ import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnections,
+  useRemoteConnectionStatus,
+} from "../../state/use-remote-environment-registry";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import {
   ConnectionDiagnosisDetails,
@@ -62,6 +72,13 @@ import { environmentStatusText } from "../connection/environmentStatusText";
 import { MachineLoad, MachineProcesses } from "../projects/ProjectsFleetStrip";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;
+
+type MissingProjectInfo = {
+  readonly remoteUrl: string;
+  readonly repositoryTitle: string;
+  readonly subdirectory: string;
+  readonly prompt: string;
+};
 
 function EnvironmentPickerRow(props: {
   environmentId: EnvironmentId;
@@ -73,16 +90,23 @@ function EnvironmentPickerRow(props: {
   pressure: HostPressure | undefined;
   workingCount: number;
   live: boolean;
+  missingProject?: MissingProjectInfo | undefined;
   onPress: () => void;
   onTogglePinned: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigation = useNavigation();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
   const canReadProcesses = useEnvironmentScope(props.environmentId, AuthDiagnosticsReadScope);
+  const canWriteSourceControl = useEnvironmentScope(
+    props.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const canCreateProject = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const connection = presentation?.connection;
   const connected = connection?.phase === "connected";
   const status =
@@ -92,19 +116,58 @@ function EnvironmentPickerRow(props: {
     connected && props.workingCount > 0
       ? projectCountLabels(messages).activeNow(props.workingCount)
       : null;
+  const missing = props.missingProject;
+  const hasRemote = missing !== undefined && missing.remoteUrl !== "";
+  const canClone =
+    missing !== undefined && hasRemote && connected && canWriteSourceControl && canCreateProject;
+  const canAdd = missing !== undefined && !hasRemote && connected && canCreateProject;
+  const canSetupMissing = canClone || canAdd;
+  const missingNote =
+    missing === undefined
+      ? null
+      : !connected
+        ? gt`Not on this machine`
+        : canClone
+          ? gt`Not on this machine · Clone project here`
+          : canAdd
+            ? gt`Not on this machine · Add project here`
+            : gt`Not on this machine · No permission to add projects`;
+  const rowDisabled = props.disabled || (missing !== undefined && !canSetupMissing);
+  const handlePress = () => {
+    if (missing === undefined) {
+      props.onPress();
+      return;
+    }
+    if (canClone) {
+      void Haptics.selectionAsync();
+      navigation.dispatch(
+        StackActions.push("AddProjectDestination", {
+          environmentId: props.environmentId,
+          remoteUrl: missing.remoteUrl,
+          repositoryTitle: missing.repositoryTitle,
+          repositoryName: getCloneDirectoryName(missing.remoteUrl),
+          subdirectory: missing.subdirectory,
+          ...(missing.prompt ? { prompt: missing.prompt } : {}),
+        }),
+      );
+    } else if (canAdd) {
+      void Haptics.selectionAsync();
+      navigation.dispatch(StackActions.push("AddProject", { environmentId: props.environmentId }));
+    }
+  };
+  const statusLine = activeLabel ? `${status} · ${activeLabel}` : status;
+  const accessibilityLabel = [props.title, statusLine, missingNote].filter(Boolean).join(", ");
   const canExpand = !connected || diagnosis !== null || canReadProcesses;
   const showExpanded = expanded && canExpand;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
         <Pressable
-          accessibilityRole="radio"
-          accessibilityLabel={
-            activeLabel ? `${props.title}, ${status}, ${activeLabel}` : `${props.title}, ${status}`
-          }
-          accessibilityState={{ checked: props.selected }}
-          disabled={props.disabled}
-          onPress={props.onPress}
+          accessibilityRole={missing === undefined ? "radio" : "button"}
+          accessibilityLabel={accessibilityLabel}
+          accessibilityState={missing === undefined ? { checked: props.selected } : undefined}
+          disabled={rowDisabled}
+          onPress={handlePress}
           className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
         >
           <EnvironmentMachineSymbol
@@ -119,12 +182,27 @@ function EnvironmentPickerRow(props: {
             <View className="flex-row items-center gap-1.5">
               <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
               <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
-                {activeLabel ? `${status} · ${activeLabel}` : status}
+                {statusLine}
               </Text>
             </View>
+            {missingNote !== null ? (
+              <Text
+                className={cn(
+                  "text-xs",
+                  canSetupMissing ? "text-foreground" : "text-foreground-muted",
+                )}
+                numberOfLines={2}
+              >
+                {missingNote}
+              </Text>
+            ) : null}
           </View>
-          {props.selected ? (
-            <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+          {missing === undefined ? (
+            props.selected ? (
+              <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+            ) : null
+          ) : canSetupMissing ? (
+            <SymbolView name="plus" size={16} tintColorClassName="accent-foreground" />
           ) : null}
         </Pressable>
         <Pressable
@@ -164,8 +242,8 @@ function EnvironmentPickerRow(props: {
       </View>
       {connected ? (
         <Pressable
-          disabled={props.disabled}
-          onPress={props.onPress}
+          disabled={rowDisabled}
+          onPress={handlePress}
           className="px-4 pb-3 active:bg-subtle"
         >
           <MachineLoad
@@ -249,6 +327,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const gt = useGT();
   const flow = useNewTaskFlow();
   const { onSetEnvironmentPinned } = useRemoteConnections();
+  const { connectedEnvironments } = useRemoteConnectionStatus();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
@@ -259,7 +338,37 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const working = environmentWorkingThreadCounts(threads);
   const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
   const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
-  const renderRows = (environments: typeof flow.environments) => (
+  const sourceProject = flow.isScratchDraft ? null : flow.selectedProject;
+  const presentIds = new Set(flow.environments.map((environment) => environment.environmentId));
+  const missingEnvironments =
+    sourceProject === null
+      ? []
+      : orderPinnedEnvironmentsFirst(
+          connectedEnvironments.filter(
+            (environment) => environment.isEnabled && !presentIds.has(environment.environmentId),
+          ),
+          (environment) => environment.isPinned,
+        );
+  const missingProjectInfo: MissingProjectInfo | undefined =
+    sourceProject === null
+      ? undefined
+      : {
+          remoteUrl: withoutRemoteUrlCredentials(
+            sourceProject.repositoryIdentity?.origin?.remoteUrl ??
+              sourceProject.repositoryIdentity?.locator.remoteUrl ??
+              "",
+          ),
+          repositoryTitle: sourceProject.title,
+          subdirectory: projectSubdirectory(
+            sourceProject.repositoryIdentity?.rootPath,
+            sourceProject.workspaceRoot,
+          ),
+          prompt: flow.prompt.trim(),
+        };
+  const renderRows = (
+    environments: typeof flow.environments,
+    missingProject?: MissingProjectInfo,
+  ) => (
     <PickerSurface>
       {environments.map((environment, index) => (
         <EnvironmentPickerRow
@@ -271,6 +380,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           pressure={configs.get(environment.environmentId)?.hostPressure}
           workingCount={working.get(environment.environmentId) ?? 0}
           live={live}
+          missingProject={missingProject}
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {
@@ -321,6 +431,14 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           ) : (
             renderRows(flow.environments)
           )}
+          {missingEnvironments.length > 0 && sourceProject !== null ? (
+            <View className="gap-2">
+              <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                {gt`Missing ${{ project: sourceProject.title }}`}
+              </Text>
+              {renderRows(missingEnvironments, missingProjectInfo)}
+            </View>
+          ) : null}
         </ScrollView>
       </ScreenContent>
     </View>

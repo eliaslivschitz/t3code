@@ -28,9 +28,10 @@ const SAVE = {
   actions: "actions.save",
   aloud: "aloud.save",
   voice: "voice.save",
+  "voice.preferences": "voice.save",
 } as const;
 /** Kept on the device in hand, so no computer has to be there and nobody has to allow it. */
-const OF_DEVICE: readonly (keyof typeof SAVE)[] = ["phone", "aloud", "voice"];
+const OF_DEVICE: readonly (keyof typeof SAVE)[] = ["phone", "aloud", "voice", "voice.preferences"];
 /** A place where settings are kept, and the paths that one canvas takes from it. */
 export interface Source {
   readonly from: keyof typeof SAVE;
@@ -96,7 +97,7 @@ export class PipeEdit {
     this.board = new PipeBoard(pipe.lacks ? kit : withOwn(kit));
     this.board.onEdit = () => this.edited();
     this.board.settle = (graph, node, key) => pipe.settle?.(graph, node, key, this.base, this.see);
-    this.board.arrange = (graph) => pipe.arrange?.(graph);
+    this.board.arrange = (graph) => pipe.arrange?.(graph, this.base);
   }
 
   /** Which canvas is open, in a feature that has many. */

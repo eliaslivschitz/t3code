@@ -1,6 +1,7 @@
 import type { MagicComposerFlow } from "@t3tools/contracts";
 
 export const PREFIX = "magicComposer.";
+export const TRIAL = "trial-input";
 export type Stage = "engine" | "agent";
 
 /** Where a message can go: its name in the settings, its card, and what the card says. */

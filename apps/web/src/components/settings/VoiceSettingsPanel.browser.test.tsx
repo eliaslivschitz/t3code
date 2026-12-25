@@ -745,7 +745,7 @@ it("keeps device-only voice preferences read-only while a project is selected", 
     </SettingsScopeProvider>,
   );
   for (const locator of [
-    screen.getByRole("switch", { name: "Clean up transcripts" }),
+    screen.getByRole("switch", { name: "Raw audio" }),
     screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
     screen.getByRole("combobox", { name: "Read-aloud provider" }),
   ])

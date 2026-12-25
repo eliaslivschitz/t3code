@@ -1,3 +1,4 @@
+import { unsavedRelayMachines } from "@t3tools/client-runtime/state/presentation";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -43,6 +44,7 @@ interface CloudEnvironmentRowsProps {
   readonly showcaseAvailableEnvironments?: ReadonlyArray<RelayEnvironmentView>;
   readonly showcaseSignedIn?: boolean;
   readonly showHeader?: boolean;
+  readonly excludeSavedIds?: ReadonlyArray<EnvironmentId>;
 }
 
 export function CloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
@@ -75,7 +77,10 @@ function CloudEnvironmentRowsContent(
   const controller = useConnectionController();
   const discoveryAvailable = props.discoveryAvailable ?? true;
   const availableCloudEnvironments = discoveryAvailable
-    ? (props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments)
+    ? unsavedRelayMachines(
+        props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments,
+        props.excludeSavedIds,
+      )
     : [];
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
   const hasCloudRows =
@@ -96,6 +101,7 @@ function CloudEnvironmentRowsContent(
     setExpandedErrorId((current) => (current === environmentId ? null : environmentId));
   };
 
+  if (props.excludeSavedIds && !hasCloudRows && !controller.relayDiscovery.error) return null;
   const showHeader = props.showHeader ?? true;
 
   return (

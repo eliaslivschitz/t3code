@@ -474,6 +474,10 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
 
+/** Whether a link wants the user's attention: anything but reachable with time left. */
+export const linkNeedsAttention = (health: PeerLinkHealth) =>
+  health.kind !== "reachable" || health.expiresInDays !== null;
+
 /** A linked machine, and the environment that can get a pairing code from it. */
 export interface LinkThroughRoute {
   readonly viaEnvironmentId: EnvironmentId;

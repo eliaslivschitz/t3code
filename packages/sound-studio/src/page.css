@@ -1,10 +1,10 @@
 :where(:root) {
-  --background: light-dark(#f3f3f1, #0f1012);
+  --background: light-dark(#fafafa, #0a0a0a);
   --foreground: light-dark(#1b1c1e, #ececee);
   --muted: light-dark(#e6e6e3, #222428);
   --muted-foreground: light-dark(#63656a, #9b9ea6);
-  --card: light-dark(#fbfbfa, #181a1d);
-  --border: light-dark(#d6d6d2, #2d3035);
+  --card: light-dark(#fff, #181818);
+  --border: light-dark(#dfdfdf, #303030);
   --primary: light-dark(#1f63c8, #6da3f5);
   --primary-foreground: light-dark(#fff, #0b1526);
   --accent: light-dark(#dfe8f7, #1f2c42);
@@ -19,7 +19,7 @@
   color-scheme: light dark;
   /* An app that draws the page under the system bars says how much of it they cover. */
   --under: max(env(safe-area-inset-bottom), var(--t3-safe-bottom, 0px));
-  --head: calc(52px + var(--t3-safe-top, 0px));
+  --head: calc(48px + var(--t3-safe-top, 0px));
   --audio: light-dark(#14837b, #4fc1b6);
   --gate: light-dark(#a86a08, #dba547);
   --text: light-dark(#2f68c9, #7cabf5);
@@ -153,65 +153,83 @@ p {
 #app {
   height: 100%;
   display: grid;
-  grid-template: "top" var(--head) "view" minmax(0, 1fr) "peek" auto "bar" auto / minmax(0, 1fr);
+  grid-template: "top" var(--head) "view" minmax(0, 1fr) / minmax(0, 1fr);
   padding-inline: var(--t3-safe-right, 0px) var(--t3-safe-left, 0px);
 }
-#top {
+#dock {
+  display: contents;
+}
+#controls {
   grid-area: top;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: var(--t3-safe-top, 0px) 14px 0 4px;
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
+  padding: var(--t3-safe-top, 0px) 8px 0;
+  gap: 4px;
+}
+#top,
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#top {
+  flex: 1;
+  min-width: 0;
 }
 #top h1 {
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 13px;
   margin: 0;
   margin-inline-end: auto;
   white-space: nowrap;
   min-width: 0;
 }
-#top .which {
+#top .which,
+#top strong {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
+  gap: 6px;
+}
+#top .which {
+  min-height: 40px;
   max-width: 100%;
-  border-radius: var(--radius);
+}
+#top strong {
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
 }
 #top .which span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#top .which .i {
+#controls .i,
+#monitor .i,
+#tools .i {
+  width: 17px;
+  height: 17px;
+}
+#top strong .i {
+  color: var(--text);
+}
+#top .ib {
+  width: 36px;
+  height: 40px;
+}
+#top .which > .i {
   color: var(--muted-foreground);
-}
-#top .which .i:last-child {
-  width: 16px;
-  height: 16px;
-}
-#top .leave {
-  margin-inline-start: -10px;
+  width: 14px;
 }
 #top .runs {
   color: var(--destructive);
 }
-#top .where span {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+#top .runs span {
+  font-size: 12px;
 }
-/* The name of the feature needs the room more than the names of the buttons do. */
-@media (max-width: 519px) {
-  #top .b.quiet:not(.runs) span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+#top .leave {
+  margin-inline-start: -5px;
 }
 #shelf,
 #side {
@@ -219,11 +237,12 @@ p {
 }
 #view {
   grid-area: view;
+  margin-bottom: calc(55px + var(--under));
   position: relative;
   overflow: hidden;
   touch-action: none;
   direction: ltr;
-  background-image: radial-gradient(var(--border) 1px, transparent 1.2px);
+  background-image: radial-gradient(light-dark(#ddd, #323232) 0.8px, transparent 1.1px);
 }
 #world {
   position: absolute;
@@ -244,7 +263,7 @@ p {
   fill: none;
 }
 #wires .line {
-  stroke-width: 2.5;
+  stroke-width: 1.85;
   pointer-events: none;
 }
 #wires .grab {
@@ -268,26 +287,30 @@ p {
   stroke-width: 2.5;
   pointer-events: none;
 }
-#tools {
-  position: absolute;
-  inset-inline-end: 10px;
-  bottom: 10px;
+#tools,
+#monitor {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
   direction: rtl;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow: 0 2px 6px #0000000a;
+}
+#tools {
+  grid-area: view;
+  align-self: end;
+  justify-self: end;
+  margin: 0 9px calc(9px + var(--under));
+  direction: ltr;
 }
 #tools .ib {
-  background: var(--card);
-  border: 1px solid var(--border);
+  width: 36px;
+  height: 37px;
 }
 #tools .add {
-  width: 52px;
-  height: 52px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border: 0;
-  border-radius: 16px;
+  border-radius: 0;
+  border-right: 1px solid var(--border);
 }
 #none {
   position: absolute;
@@ -330,6 +353,9 @@ p {
 .card {
   position: absolute;
   width: 208px;
+  box-shadow:
+    0 2px 8px #0000000a,
+    0 1px 2px #00000005;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -337,6 +363,10 @@ p {
   user-select: none;
   -webkit-user-select: none;
   cursor: grab;
+}
+.card.solo {
+  width: 272px;
+  margin-left: -32px;
 }
 .card.sel {
   border-color: var(--primary);
@@ -350,8 +380,7 @@ p {
 }
 /* It has to be read to know why it does nothing, so it is not faded. */
 .card.off {
-  background: var(--muted);
-  border: 1px dashed var(--muted-foreground);
+  border: 1px dashed color-mix(in srgb, var(--muted-foreground) 65%, transparent);
 }
 .card.off :is(h2, .live) {
   color: var(--muted-foreground);
@@ -369,14 +398,32 @@ p {
   padding: 4px 11px 0;
   min-height: 40px;
 }
-.card header .i {
-  color: var(--muted-foreground);
+.card header > .i {
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+  color: var(--tone);
+  padding: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.card header .ib .i {
+  width: 16px;
+  height: 16px;
+  color: var(--tone);
 }
 .card h2 {
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.2;
   flex: 1;
   min-width: 0;
+}
+@media (max-width: 519px) {
+  .card:not(.solo) h2 {
+    font-size: 15px;
+  }
+  .card:not(.solo) .live {
+    font-size: 14px;
+  }
 }
 .card .ib {
   width: 40px;
@@ -409,12 +456,98 @@ p {
 }
 .card .live {
   padding: 0 11px;
+  color: var(--muted-foreground);
   min-height: 22px;
   font-size: 13px;
   display: flex;
   align-items: center;
   gap: 7px;
   overflow: hidden;
+}
+.card .live:has(.waveform, .sample) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.card .waveform {
+  stroke: var(--audio);
+  stroke-width: 5;
+  stroke-linecap: round;
+  width: 100%;
+  height: 24px;
+}
+.card .transport,
+.card .sample,
+.card .dial {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.card .record {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 31px;
+  padding: 0 10px;
+  border-radius: 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--destructive);
+  background: color-mix(in srgb, currentColor 7%, var(--card));
+  border: 1px solid color-mix(in srgb, currentColor 42%, transparent);
+}
+.card .record .i {
+  height: 15px;
+  width: 15px;
+}
+.card .transport .ib {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  color: var(--audio);
+}
+.card .transport .ib .i {
+  width: 15px;
+  height: 15px;
+}
+.card .transport .num {
+  margin-inline-start: auto;
+}
+.card .transport {
+  justify-content: space-between;
+  min-height: 28px;
+}
+.card .sample {
+  color: var(--tone);
+  font-weight: 600;
+  min-height: 28px;
+}
+.card .sample .i {
+  width: 14px;
+  height: 14px;
+}
+.card .dial {
+  padding: 0 11px;
+  gap: 10px;
+}
+.card .dial input {
+  height: 26px;
+  accent-color: var(--tone);
+  min-width: 0;
+  touch-action: none;
+}
+.card .dial span {
+  direction: ltr;
+  white-space: nowrap;
+}
+.card:has(.waveform, .dial, .sample, .camview) footer:empty {
+  min-height: 12px;
+  padding: 0;
+}
+.card .words:empty::after {
+  content: attr(data-empty);
+  color: var(--muted-foreground);
 }
 .card .words {
   display: -webkit-box;
@@ -512,19 +645,23 @@ p {
 }
 .port b {
   position: absolute;
-  left: calc(50% - 7.5px);
-  top: 1.5px;
-  width: 15px;
-  height: 15px;
+  left: calc(50% - 5.5px);
+  top: 3.5px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--card);
-  border: 3px solid var(--c);
+  border: 2px solid var(--c);
+  box-shadow: 0 0 0 1px var(--background);
 }
 .port.full b {
   background: var(--c);
+  box-shadow:
+    inset 0 0 0 1.5px var(--card),
+    0 0 0 1px var(--background);
 }
 .ports.in b {
-  top: 27.5px;
+  top: 29.5px;
 }
 .port small {
   position: absolute;
@@ -557,6 +694,7 @@ p {
   background: var(--foreground);
   border-color: var(--foreground);
 }
+#world.far .card .dial,
 #world.far .card header .i,
 #world.far .card .flip,
 #world.far .card .live,
@@ -572,104 +710,211 @@ p {
   margin: 0;
 }
 
-#peek {
-  grid-area: peek;
+#monitor {
+  grid-area: view;
+  align-self: end;
+  justify-self: start;
+  z-index: 6;
+  margin: 0 9px calc(9px + var(--under));
+  max-width: calc(100% - 104px);
+  overflow: hidden;
+}
+#peek,
+#go,
+#bar .second {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 0 14px;
-  border-top: 1px solid var(--border);
-  background: var(--card);
-  text-align: start;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+#peek {
+  min-width: 0;
 }
 #peek .words {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
+  white-space: nowrap;
+  max-width: 145px;
 }
-#peek.live .words {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  height: 4.35em;
-  margin-block: 8px;
-  font-size: 17px;
+#peek.live {
+  color: var(--audio);
 }
-/* Stopping stays one tap away, whatever is open. */
+#go,
+#bar .second {
+  background: var(--card);
+  border: 1px solid var(--border);
+  max-width: 145px;
+  line-height: 1.2;
+}
 #bar {
   position: relative;
   z-index: 22;
-  grid-area: bar;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px calc(9px + var(--under));
-  border-top: 1px solid var(--border);
-  background: var(--card);
-  min-height: 74px;
 }
 #go {
-  min-width: 106px;
-  min-height: 54px;
-  border-radius: 14px;
-  font-size: 16px;
-  font-weight: 650;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 16px;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  color: var(--audio);
+}
+#go[data-icon="record"],
+#go.stop {
+  color: var(--destructive);
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+  background: color-mix(in srgb, var(--destructive) 7%, var(--card));
+  border-radius: 20px;
 }
 #go.stop {
   background: var(--destructive);
-  color: #fff;
+  color: white;
 }
-#bar .facts {
-  flex: 1;
+#facts {
   min-width: 0;
-  display: grid;
-  gap: 1px;
+  font-size: 12px;
+  padding: 5px 10px;
+  line-height: 1.35;
 }
-#bar .time {
-  white-space: nowrap;
-  font-size: 19px;
-  font-weight: 650;
-  line-height: 1.15;
+#facts .time {
+  font-size: 12px;
+  font-weight: 600;
 }
-#bar .state {
-  font-size: 13px;
-  color: var(--muted-foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
+#facts .state {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
-  line-height: 1.3;
+  overflow: hidden;
+  color: var(--muted-foreground);
 }
-#bar .state.bad {
-  color: var(--destructive);
-}
-#bar .state.warn {
+#facts .state.warn {
   color: var(--warning);
 }
-#bar .second {
-  min-height: 54px;
-  border-radius: 14px;
-  white-space: normal;
-  line-height: 1.2;
-  max-width: 112px;
-  font-size: 14px;
+#facts .state.bad {
+  color: var(--destructive);
 }
-
+@media (max-width: 519px) {
+  #controls:has(.second:not([hidden]), .runs:not([hidden])) .which span,
+  #controls:has(.second:not([hidden]), .runs:not([hidden])) .which > .i,
+  #controls:has(.second:not([hidden]), .runs:not([hidden])) #go:not(.stop) span,
+  #controls:has(.runs:not([hidden])) .runs span,
+  #monitor:has(#facts:not([hidden])) .words,
+  #monitor:has(#facts:not([hidden])) .i:last-child {
+    display: none;
+  }
+  #go,
+  #bar .second {
+    max-width: 125px;
+    padding: 0 7px;
+  }
+  #controls:has(.leave) #go[data-icon="play"] span {
+    display: none;
+  }
+  #top .which {
+    gap: 4px;
+  }
+  #top .which > .i {
+    display: none;
+  }
+  #top strong {
+    padding-inline: 6px;
+  }
+  #top .ib {
+    width: 33px;
+  }
+  #bar .second {
+    max-width: 98px;
+  }
+  #controls:has(.second:not([hidden])) #go[data-icon="check"] span {
+    display: inline;
+  }
+  #controls:has(.second:not([hidden])) #go[data-icon="check"] .i {
+    display: none;
+  }
+  #peek {
+    flex: none;
+  }
+}
+@media (max-width: 345px) {
+  #controls:has(.leave) .which span,
+  #controls:has(.second:not([hidden])) #go[data-icon="check"] span {
+    display: none;
+  }
+  #controls:has(.second:not([hidden])) #go[data-icon="check"] .i {
+    display: inline;
+  }
+  #top .runs {
+    padding: 0 6px;
+  }
+}
+/* In a thread, the host owns the picker and primary action in its existing header. */
+:root.thread[data-toolbar] {
+  --head: 0px;
+  #dock {
+    display: flex;
+    align-items: center;
+    grid-area: view;
+    align-self: end;
+    direction: ltr;
+    margin: 0 9px calc(9px + var(--under));
+    gap: 6px;
+    min-width: 0;
+  }
+  #controls,
+  #monitor,
+  #tools {
+    padding: 0;
+    margin: 0;
+    align-self: center;
+    direction: rtl;
+  }
+  #controls {
+    direction: ltr;
+  }
+  #tools {
+    direction: ltr;
+  }
+  #monitor {
+    margin-left: auto;
+    max-width: none;
+    min-width: 0;
+  }
+  #top h1,
+  #top .leave,
+  #go {
+    display: none;
+  }
+  #top {
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--card);
+  }
+  #top .ib {
+    height: 37px;
+    width: 35px;
+  }
+  #top .runs {
+    min-height: 36px;
+    padding: 0 6px;
+  }
+  #bar:has(.second[hidden]) {
+    display: none;
+  }
+  #bar .second {
+    direction: rtl;
+  }
+  @media (max-width: 430px) {
+    #controls:has(.second:not([hidden])) + #monitor #facts {
+      padding-inline: 3px;
+    }
+    #controls:has(.runs:not([hidden])):has(.second:not([hidden])) + #monitor #facts {
+      display: none;
+    }
+    #peek {
+      padding-inline: 7px;
+    }
+  }
+}
 #scrim {
   position: fixed;
   inset: 0;
@@ -679,7 +924,7 @@ p {
 #sheet {
   position: fixed;
   z-index: 21;
-  --bar: calc(74px + var(--under));
+  --bar: var(--under);
   inset: auto 0 var(--bar);
   max-height: calc(100% - var(--bar) - var(--head) - 2px);
   max-width: 560px;
@@ -791,6 +1036,15 @@ small.warn,
   font-size: 13px;
   line-height: 1.35;
   color: var(--muted-foreground);
+}
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+}
+.setting-row > .ib:disabled {
+  opacity: 0.28;
 }
 .field {
   display: grid;
@@ -1171,15 +1425,16 @@ input[type="range"] {
   flex: 1;
 }
 @media (min-width: 760px) {
-  #app {
+  :root:not(.thread) #app {
     grid-template:
-      "top top" var(--head) "view side" minmax(0, 1fr) "bar bar" auto / minmax(0, 1fr)
+      "top top" var(--head) "view side" minmax(0, 1fr) / minmax(0, 1fr)
       320px;
   }
-  #peek {
+  :root:not(.thread) #peek,
+  :root:not(.thread) #monitor:has(#facts[hidden]) {
     display: none;
   }
-  #side {
+  :root:not(.thread) #side {
     grid-area: side;
     display: flex;
     flex-direction: column;
@@ -1230,20 +1485,20 @@ input[type="range"] {
 }
 @media (min-width: 1100px) {
   /* The list of nodes is already open here. */
-  #tools .add {
+  :root:not(.thread) #tools .add {
     display: none;
   }
-  #app {
-    grid-template: "top top top" var(--head) "shelf view side" minmax(
+  :root:not(.thread) #app {
+    grid-template: "top top top" var(--head) "shelf view side" minmax(0, 1fr) / 250px minmax(
         0,
         1fr
-      ) "bar bar bar" auto / 250px minmax(0, 1fr) 380px;
+      ) 380px;
   }
   /* Nothing can be added to this canvas, so it takes the room of the list. */
-  #app.closed {
+  :root:not(.thread) #app.closed {
     grid-template-columns: 0 minmax(0, 1fr) 380px;
   }
-  #shelf {
+  :root:not(.thread) #shelf {
     grid-area: shelf;
     display: block;
     overflow: auto;
@@ -1261,18 +1516,11 @@ input[type="range"] {
   .b:hover {
     background: none;
   }
-  #tools .ib:hover {
-    background: var(--card);
-  }
-  #tools .add:hover {
-    background: var(--primary);
-  }
   .b.main:hover {
     background: var(--primary);
   }
 }
-.b.main:hover,
-#tools .add:hover {
+.b.main:hover {
   background: var(--primary);
 }
 
@@ -1286,7 +1534,7 @@ input[type="range"] {
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 5;
+  aspect-ratio: 16 / 10;
   border-radius: 8px;
   overflow: hidden;
   background: var(--muted);

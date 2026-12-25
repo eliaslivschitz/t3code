@@ -25550,5 +25550,7 @@
   "ed277db89169f819": "Only the times could be measured. Check again for an explanation.",
   "cf9145a863e6165c": "What would have been faster",
   "240d7fb19faae448": "Where the time went",
-  "dec483893666588d": "Longest steps"
+  "dec483893666588d": "Longest steps",
+  "78258a630e2c20fe": ["Linked from ", ["environment"]],
+  "07f3fda0c3f835b7": [["reachable"], " of ", ["total"], " reachable"]
 }

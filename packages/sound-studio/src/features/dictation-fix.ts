@@ -76,25 +76,55 @@ export function sentence(desk: PipeDesk) {
     out = h("div", { class: "story", role: "status" }),
     go = button("לבדוק ולתקן", "wand", () => void run(), { class: "b" }) as HTMLButtonElement,
     form = [
-      h("div", { class: "field" }, h("label", { for: "try-text" }, "המשפט"), text, note),
+      h(
+        "div",
+        { class: "field" },
+        h(
+          "div",
+          { class: "row" },
+          h("label", { for: "try-text", class: "grow" }, "המשפט"),
+          button(
+            "ברירת מחדל",
+            "undo",
+            () => {
+              text.value = "";
+              clear();
+              text.focus();
+            },
+            { class: "b quiet small", "aria-label": "איפוס המשפט לברירת מחדל" },
+          ),
+        ),
+        text,
+        note,
+      ),
       h("div", { class: "actions" }, go),
       out,
     ],
     el = h("div");
-  let shown: string | undefined;
+  let shown: string | undefined, pending: AbortController | undefined;
+  const clear = () => {
+    pending?.abort();
+    fill(out);
+  };
+  text.oninput = clear;
   const run = async () => {
     const said = text.value.trim();
     if (!said) return text.focus();
     // It runs with what that computer has saved, whatever the canvas says by now.
     const checked = checksFirst(desk),
       since = Date.now();
+    if (pending) return;
     go.disabled = true;
-    desk.look(undefined);
+    const { signal } = (pending = new AbortController());
+    const stop = () => pending?.abort();
+    desk.look({ title: "בודק ומתקן", path: new Set(["check", "correct"]), says: new Map(), stop });
     fill(out, h("p", { class: "dim" }, "בודק ומתקן"));
     try {
-      const tried = await desk.server.ask("voice.try", { text: said }),
-        { title, more } = verdict(tried, checked),
+      const tried = await desk.server.ask("voice.try", { text: said }, { signal });
+      if (signal.aborted) return;
+      const { title, more } = verdict(tried, checked),
         time = `לקח ${((Date.now() - since) / 1000).toFixed(1)} שניות`;
+      pending = undefined;
       desk.look({ title: `ניסיון: ${title}`, ...fixedOn(tried, checked) });
       fill(
         out,
@@ -106,8 +136,12 @@ export function sentence(desk: PipeDesk) {
       void desk.shell.close();
       for (const id of ["check", "correct"]) if (desk.board.node(id)) desk.shell.canvas.reveal(id);
     } catch (e) {
+      if (signal.aborted) return;
       fill(out, h("p", { class: "said bad" }, e instanceof Error ? e.message : "זה לא הצליח"));
     } finally {
+      pending = undefined;
+      if (desk.run?.stop === stop) desk.look(undefined);
+      if (signal.aborted) fill(out);
       go.disabled = false;
     }
   };

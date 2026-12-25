@@ -103,6 +103,8 @@ export interface StudioDictationTopics {
     readonly input: { readonly paths: readonly string[] };
     readonly data: StudioValues;
   };
+  /** Includes the on-device cleanup prompt and correction cue on hosts that support them. */
+  readonly "voice.preferences": StudioDictationTopics["voice"];
   readonly "voice.device": { readonly input: null; readonly data: StudioVoiceDevice };
   readonly "voice.status": { readonly input: null; readonly data: StudioVoiceStatus };
 }

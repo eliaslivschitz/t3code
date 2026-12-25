@@ -18,8 +18,17 @@ import type { Note, Pipe, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
 import type { Preset } from "../shell.ts";
 import { effectWarning } from "./magic-questions.ts";
-import { HISTORY, TRY } from "./magic-runs.ts";
-import { DESTINATIONS, ENDS, isStage, PREFIX, reached, STARTS, TAIL } from "./magic-stages.ts";
+import { HISTORY, trialCard, TRY } from "./magic-runs.ts";
+import {
+  DESTINATIONS,
+  ENDS,
+  isStage,
+  PREFIX,
+  reached,
+  STARTS,
+  TAIL,
+  TRIAL,
+} from "./magic-stages.ts";
 import {
   cardOf,
   changesFor,
@@ -44,6 +53,7 @@ const SEND = "send",
 
 /** The cards that are always there: where a message comes from, and what becomes of it. */
 const edgeDefs = (): readonly NodeDef[] => {
+  const sample = { id: "sample", kind: TRIAL, label: "ניסיון", fixed: true } as const;
   const card = (def: Omit<NodeDef, "fixed" | "single">): NodeDef => ({
       ...def,
       fixed: true,
@@ -63,12 +73,22 @@ const edgeDefs = (): readonly NodeDef[] => {
       });
   return [
     card({
+      type: TRIAL,
+      group: "start",
+      title: "קלט לניסיון",
+      hint: "הדוגמה לא נשמרת בקנבס או בהגדרות.",
+      icon: "play",
+      inputs: [],
+      outputs: [{ id: "sample", kind: TRIAL, label: "הודעה לדוגמה" }],
+      fields: [],
+    }),
+    card({
       type: "from-thread",
       group: "start",
       title: "הודעה בשיחה קיימת",
       hint: "מה שכתבת או הכתבת בשיחה פתוחה. הודעה עם קובץ, או פקודה שמתחילה ב־/ או ב־!, תמיד נשלחת כרגיל בלי לעבור כאן.",
       icon: "chat",
-      inputs: [],
+      inputs: [sample],
       outputs: [on()],
       power: "on",
       fields: [{ id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false }],
@@ -79,7 +99,7 @@ const edgeDefs = (): readonly NodeDef[] => {
       title: "טיוטה של שיחה חדשה",
       hint: "מה שכתבת לפני שהשיחה נפתחה. גם סוכן שמבקש עוזר של ספק אחר בלי לבחור מודל מקבל מכאן הצעה. הודעה עם קובץ, או פקודה, תמיד נשלחת כרגיל.",
       icon: "edit",
-      inputs: [],
+      inputs: [sample],
       outputs: [on()],
       power: "on",
       fields: [{ id: "on", type: "toggle", label: "לבדוק לאן לשלוח", value: false }],
@@ -238,9 +258,11 @@ const allowedIn = (values: Values) =>
 
 /** Draws a way between the cards that are always there. */
 function draw(flow: MagicComposerFlow, values: Values): Graph {
+  let trialId = TRIAL;
+  while (flow.nodes.some((n) => n.id === trialId)) trialId += "-";
   const may = allowedIn(values),
     edges = edgeDefs().map(({ type }): BoardNode => ({
-      id: type,
+      id: type === TRIAL ? trialId : type,
       type,
       x: 0,
       y: 0,
@@ -255,7 +277,10 @@ function draw(flow: MagicComposerFlow, values: Values): Graph {
   for (const [kind, id] of DESTINATIONS)
     nodes.find((n) => n.id === id)!.params = { on: may.includes(kind) };
   for (const n of nodes) n.x = (COLUMNS[n.type] ?? 0) * COLUMN;
-  return { nodes, wires: [...flow.wires, ...AFTER] };
+  return {
+    nodes,
+    wires: [...STARTS.map((id) => wire(trialId, "sample", id, "sample")), ...flow.wires, ...AFTER],
+  };
 }
 
 type Step = Readonly<Record<string, Json>>;
@@ -517,6 +542,7 @@ export const magic: Pipe = {
       ],
       nodes: [...edgeDefs(), ...stepDefs(see)],
       kinds: {
+        [TRIAL]: { name: "קלט לניסיון", color: "--audio" },
         [WAY]: { name: "הודעה", color: "--audio" },
         [KNOW]: { name: "מידע", color: "--speakers" },
         [SEND]: { name: "משלוח", color: "--gate" },
@@ -570,7 +596,7 @@ export const magic: Pipe = {
   },
   code: "apps/server/src/magicComposer",
   idle: (node, { board }) =>
-    TAIL.has(node.type) || (STARTS as readonly string[]).includes(node.type)
+    node.type === TRIAL || TAIL.has(node.type) || (STARTS as readonly string[]).includes(node.type)
       ? undefined
       : joined(board.graph, node)
         ? undefined
@@ -580,6 +606,8 @@ export const magic: Pipe = {
   says(node, see, desk) {
     const { params, type } = node;
     switch (type) {
+      case TRIAL:
+        return "טקסט · שיחה · פרויקט";
       case "from-thread":
       case "from-draft":
         return params.on === true ? "עוברת את הדרך הזאת" : "נשלחת כרגיל";
@@ -625,6 +653,7 @@ export const magic: Pipe = {
       }),
     );
   },
+  below: (node, desk) => (node.type === TRIAL ? trialCard(desk) : undefined),
   tabs: [TRY, HISTORY],
-  main: { label: "לנסות", icon: "play", run: (desk) => desk.openTab(TRY.id) },
+  main: { draft: true, label: "לנסות", icon: "play", run: (desk) => desk.openTab(TRY.id) },
 };

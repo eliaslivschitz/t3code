@@ -6,9 +6,10 @@ import {
   type CameraAiPipeline,
 } from "@t3tools/client-runtime/camera/pipelines";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
-import { freshId, kitOf, type Graph } from "../board.ts";
+import { button } from "../dom.ts";
+import { COLUMN, freshId, kitOf, type Graph } from "../board.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
-import type { Docs, Note, Pipe, Values } from "../pipe.ts";
+import type { Docs, Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
 import {
   briefly,
@@ -42,6 +43,62 @@ import {
   withSteps,
   WORDS,
 } from "./camera-steps.ts";
+
+const canPreview = (desk: PipeDesk) =>
+  desk.server.has("camera.live") && desk.offers(VIEW) && !!desk.board.node("camera_video");
+
+function togglePreview(desk: PipeDesk) {
+  if (desk.pictures?.showing) desk.pictures.pause(true);
+  else {
+    const next = withViews(structuredClone(desk.board.graph));
+    const added = next.nodes.filter((n) => !desk.board.node(n.id));
+    if (added.length === 2) {
+      // Compare the two new pictures side by side, keeping the existing layout above them.
+      const sources = next.wires
+        .filter((w) => added.some((n) => n.id === w.to))
+        .map((w) => desk.board.node(w.from)!);
+      const y = Math.max(...sources.map((n) => n.y + desk.shell.canvas.height(n.id))) + 72;
+      const center = sources.reduce((sum, n) => sum + n.x, 0) / sources.length;
+      added.forEach((n, i) => {
+        n.x = Math.round(center + (0.5 - i) * COLUMN);
+        n.y = y;
+      });
+      desk.load(next);
+      const gap = Math.max(...added.map((n) => desk.shell.canvas.height(n.id))) + 72;
+      desk.board.change((graph) => {
+        for (const n of graph.nodes)
+          if (n.y >= y && !added.some((view) => view.id === n.id)) n.y += gap;
+      }, false);
+    } else if (added.length) desk.shell.load(next);
+    desk.pictures?.pause(false);
+    const { nodes, wires } = desk.board.graph;
+    const focus = new Set(nodes.filter((n) => n.type === VIEW.type).map((n) => n.id));
+    for (const wire of wires)
+      if (focus.has(wire.to) && desk.board.node(wire.to)?.type === VIEW.type) focus.add(wire.from);
+    desk.shell.canvas.fit(nodes.filter((n) => focus.has(n.id)));
+  }
+  void desk.shell.close();
+  desk.shell.tick();
+}
+
+function previewToggle(desk: PipeDesk, inline = false) {
+  const el = button(
+    "תצוגה לפני ואחרי",
+    "play",
+    () => {
+      togglePreview(desk);
+      update();
+    },
+    { class: inline ? "sample" : "b main", "data-act": "" },
+  );
+  const update = () => {
+    const live = desk.pictures?.showing === true;
+    const label = live ? "עצירת התצוגה" : "תצוגה לפני ואחרי";
+    if (el.textContent !== label) el.textContent = label;
+    el.disabled = !canPreview(desk);
+  };
+  return { el, update };
+}
 
 const PIPELINES = "camera.pipelines",
   PHONE_PATHS = [
@@ -271,8 +328,25 @@ export const camera: Pipe = {
       })),
     ];
   },
-  tabs: [TAKES],
-  main: { label: "הסרטונים", icon: "play", run: (desk) => desk.openTab(TAKES.id) },
+  cardAction: (id, desk) =>
+    id === "camera_video" && desk.server.has("camera.live") && desk.offers(VIEW)
+      ? previewToggle(desk, true)
+      : undefined,
+  tabs: [
+    {
+      id: "preview",
+      title: "תצוגה",
+      open: (desk) => previewToggle(desk),
+    },
+    TAKES,
+  ],
+  main: {
+    draft: true,
+    label: "תצוגה וסרטונים",
+    icon: "play",
+    stopping: (desk) => !!desk.pictures?.showing && canPreview(desk),
+    run: (desk) => (canPreview(desk) ? togglePreview(desk) : desk.openTab(TAKES.id)),
+  },
   starts: (_values, changes) =>
     changes.some((c) => AGENT_PATHS.includes(c.path) && c.next !== null),
 };

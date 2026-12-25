@@ -14,11 +14,11 @@ import {
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 
-export function TailscaleSection() {
-  return isEmbeddedTailscaleAvailable() ? <EmbeddedTailscale /> : null;
+export function TailscaleSection({ title = "Tailscale" }: { readonly title?: string }) {
+  return isEmbeddedTailscaleAvailable() ? <EmbeddedTailscale title={title} /> : null;
 }
 
-function EmbeddedTailscale() {
+function EmbeddedTailscale({ title }: { readonly title: string }) {
   const gt = useGT();
   const [status, setStatus] = useState<TailnetStatus | null>(null);
   const revision = useRef(0);
@@ -64,7 +64,7 @@ function EmbeddedTailscale() {
   };
   const state =
     status === "connected"
-      ? gt`Connected. The app uses it when it is the best way to a computer.`
+      ? gt`Connected`
       : status === "connecting"
         ? gt`Connecting…`
         : status === "login"
@@ -84,7 +84,7 @@ function EmbeddedTailscale() {
     });
   return (
     <View className="mt-5">
-      <SettingsSection title="Tailscale">
+      <SettingsSection title={title}>
         <SettingsSwitchRow
           icon="link"
           label={gt`Use Tailscale`}

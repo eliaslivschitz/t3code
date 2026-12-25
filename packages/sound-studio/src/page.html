@@ -14,7 +14,6 @@
   </head>
   <body>
     <div id="app">
-      <header id="top"></header>
       <aside id="shelf" aria-label="צמתים להוספה"></aside>
       <main id="view">
         <div id="world">
@@ -23,7 +22,6 @@
         </div>
         <p id="none"></p>
         <div id="hint" hidden></div>
-        <div id="tools"></div>
       </main>
       <aside id="side">
         <section id="inspect" aria-label="הגדרות הצומת"></section>
@@ -32,8 +30,17 @@
           <div id="pane"></div>
         </section>
       </aside>
-      <button id="peek" type="button"></button>
-      <footer id="bar"><span class="dim">האולפן נפתח</span></footer>
+      <div id="dock">
+        <div id="tools"></div>
+        <div id="controls">
+          <header id="top"></header>
+          <div id="bar"><span class="dim">האולפן נפתח</span></div>
+        </div>
+        <div id="monitor">
+          <button id="peek" type="button"></button>
+          <div id="facts"></div>
+        </div>
+      </div>
     </div>
     <div id="scrim" hidden></div>
     <section id="sheet" role="dialog" aria-modal="true" hidden></section>

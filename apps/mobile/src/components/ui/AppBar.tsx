@@ -197,6 +197,7 @@ export function AppBar(props: AppBarProps) {
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title,
+          headerTitle: props.interactiveTitle ? () => props.interactiveTitle : undefined,
           headerTitleMenu: props.titleMenu?.items.length
             ? titleMenu(props.titleMenu.items, headerId)
             : undefined,

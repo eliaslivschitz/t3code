@@ -30,6 +30,8 @@ Tap a step to see what it does and change it. To add one, tap a connection point
 
 You don't have to begin with an empty canvas. The button in the corner lists ready ways to work, such as a Magic Composer that corrects your words before it decides, or a dictation that hears only your voice. Choosing one changes nothing until you save, so look around first. In both of them **הרגיל** (the usual) is how it works from the start. To keep a canvas of your own for later, give it a name in the same list. It is then in that list on all your devices.
 
+To change the recognizer while keeping the rest of a dictation pipeline, open its transcription card and use **מנוע התמלול בפייפליין**. Choose **Zipformer** for live Hebrew or **Whisper Turbo** for transcription after a pause. The regular card uses the computer's Hex or built-in settings when the computer listens. On phones that support running the canvas, **This device** uses system dictation for the plain microphone-to-regular-recognizer path and Zipformer for the regular card when other processing steps are connected. An explicit recognizer card selects that model. Try a short recording before saving. The pipeline is shared, and the listening destination remains a per-device choice.
+
 **When something isn't there yet**: Add **צעד משלך** (a step of your own) anywhere, and write what should happen there. It is marked as not working yet, and the rest goes on as if it weren't there. **לשלוח סוכן** opens a thread with an agent that builds it. On every other step, **לבקש שינוי** asks an agent for what its settings can't do.
 
 Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
@@ -48,7 +50,9 @@ A camera pipeline that you save on a computer is on a connected phone within sec
 
 ## Try it and follow it
 
-Magic Composer can run a message through your unsaved draft. Nothing is sent. Dictation can take a sentence you type, or a short recording, through the steps you drew, saved or not. While a message is being judged, and for past runs, each step shows what it chose, how sure it was, and how long it took. Threads, scheduled tasks, memory, and camera takes show their own past runs the same way.
+In Magic Composer, open **קלט לניסיון** (trial input) or the **ניסיון** tab. Enter a message and choose an existing chat or a project for a new chat. Each **ברירת מחדל** button resets just its field. The trial starts with a blank message and a new chat draft in the most recently used project. Choosing a chat uses its project until you reset the chat. **לנסות** asks real models to assess the message using your unsaved canvas. It doesn't send the message to a chat or save the sample with the canvas.
+
+Dictation can take a sentence you type, or a short recording, through the steps you drew, saved or not. While a message is being judged, and for past runs, each step shows what it chose, how sure it was, and how long it took. Threads, scheduled tasks, memory, and camera takes show their own past runs the same way.
 
 ## Ask an agent
 

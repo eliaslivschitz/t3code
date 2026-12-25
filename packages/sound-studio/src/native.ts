@@ -28,7 +28,7 @@ export interface Native {
   close(key: string): void;
   /** Frees every model that is not in the list. */
   keep(models: readonly string[]): void;
-  /** Set by the engine: what a node's model really ran on, when it is not simply what was asked. */
+  /** Set by the engine to show which processor ran a model. */
   onPlace?: (key: string, text: string, devices: readonly Device[]) => void;
   /** Recordings that the phone still keeps, because no page has said that it has a copy. */
   readonly takes: readonly { id: string; samples: number; running: boolean }[];
@@ -199,6 +199,15 @@ export async function connect(
       });
       if (head.partial)
         place(key, `חלק מהמודל לא נכנס ל‑${device.toUpperCase()} ורץ על ה‑CPU.`, [device, "cpu"]);
+      else if (
+        device === "npu" &&
+        head.partial === false &&
+        !placed.has(key) &&
+        !onCpu.get(key)?.has(model)
+      ) {
+        // Android disables CPU fallback for a strict session. Wait for its first successful result.
+        place(key, `${MODELS[model]!.label} החזיר תוצאה על NPU ללא מעבר ל־CPU.`, [device]);
+      }
       return tensors;
     },
     async tool(key, name, device, x, options) {

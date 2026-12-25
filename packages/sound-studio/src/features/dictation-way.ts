@@ -81,7 +81,9 @@ export const otherSays = (values: Values, see: See) => {
 const NOT_HERE = "לא קיים באפליקציה הזו";
 /** What this device chose, which its own switches on the canvas can change. */
 export const CORRECTION = "voice.correction",
-  CLEANUP = "voice.cleanup";
+  CLEANUP = "voice.cleanup",
+  PROMPT = "voice.cleanupPrompt",
+  CUE = "voice.correctionCue";
 
 /** What the device in hand tells about the cards, where it transcribes by itself and runs them. */
 export const onDevice = (see: See) => {
@@ -165,7 +167,7 @@ export function routeSays(values: Values, see: See) {
     case "cloud":
       return `הקול הולך אל ${[device.service, device.model].filter(Boolean).join(", ")}`;
     case "device":
-      return own ? "הקול נשאר כאן, והכרטיסים רצים במכשיר הזה" : "הקול נשאר במכשיר הזה";
+      return own ? "הפייפליין רץ במכשיר הזה" : "תמלול המערכת במכשיר הזה";
     case "off":
       return "ההכתבה כבויה במכשיר הזה";
     case "unset":
@@ -196,7 +198,9 @@ export function builtinSays(id: unknown, see: See) {
   return `${model.name} · ${state}`;
 }
 export function engineSays(values: Values, see: See) {
-  if (wayOf(values, see).own) return "במכשיר הזה: תמלול עברית חי, במקום המנוע של המחשב";
+  const { device, own } = wayOf(values, see);
+  if (device?.route === "device")
+    return own ? "Zipformer · עברית במכשיר" : "תמלול המערכת · בסוף ההקלטה";
   // A line that starts with a Latin letter would run from left to right.
   if (values.speechEngine !== "hex")
     return see.get("voice.status")?.builtin?.models.some((m) => m.id === values.speechModelId)
@@ -244,7 +248,7 @@ export function warningsOf(values: Values, see: See, recognizes: boolean): reado
     !(provider.ready && provider.models.find((m) => m.slug === chosen?.model)?.answers !== false)
   )
     for (const [node, works] of [
-      ["draft", cleaned],
+      ["cleanup", cleaned],
       ["correct", unfixed === undefined],
     ] as const)
       if (works) out.push({ node, text: "המודל שנבחר לא זמין עכשיו, אז מודל אחר עושה את זה" });

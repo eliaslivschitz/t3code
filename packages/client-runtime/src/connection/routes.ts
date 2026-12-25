@@ -310,6 +310,27 @@ export function peerLinkRoutes(
   };
 }
 
+/** A saved or preferred route alone says nothing about which one is carrying traffic. */
+export function activeRouteLabel(
+  entry: ConnectionCatalogEntry,
+  activeTarget: ConnectionTarget | null,
+  resolve: M,
+): string | null {
+  if (!entry.enabled || activeTarget === null) return null;
+  const route = connectionRoutes(entry).find(
+    (candidate) => connectionRouteId(candidate.target) === connectionRouteId(activeTarget),
+  );
+  if (!route) return null;
+  switch (connectionRouteKind(route)) {
+    case "public":
+      return resolve(msg({ context: "kind of network route: a public internet address" })`Public`);
+    case "ssh":
+      return "SSH";
+    default:
+      return connectionRouteLabelText(route, resolve);
+  }
+}
+
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
   switch (connectionRouteKind(route)) {

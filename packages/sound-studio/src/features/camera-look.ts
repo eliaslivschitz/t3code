@@ -67,9 +67,21 @@ export function picturesOf(
   pipeline: (edit: PipeEdit) => CameraAiPipeline | undefined,
 ): Pictures {
   const views = new CameraViews(server);
+  let visible = false,
+    paused = false;
   return {
+    get showing() {
+      return views.showing;
+    },
     of: (id) => views.elementOf(id),
-    look: (on) => views.look(on),
+    look(on) {
+      visible = on;
+      views.look(visible && !paused);
+    },
+    pause(value) {
+      paused = value;
+      views.look(visible && !paused);
+    },
     draw(edit) {
       const { graph } = edit.board,
         now = pipeline(edit);

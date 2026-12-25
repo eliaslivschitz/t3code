@@ -24512,5 +24512,8 @@
   "fe80ed08abc9a707": "When to use this model",
   "fe9b2d624c222bf5": "Git",
   "feb661ccf1178210": "기준 Ref",
-  "ffbf84901b2c3ae3": "Also send it to the agent"
+  "ffbf84901b2c3ae3": "Also send it to the agent",
+  "a069b8e067b76254": "응답 대기 중",
+  "78258a630e2c20fe": [["environment"], "에서 연결됨"],
+  "07f3fda0c3f835b7": [["total"], "개 중 ", ["reachable"], "개에 연결 가능"]
 }

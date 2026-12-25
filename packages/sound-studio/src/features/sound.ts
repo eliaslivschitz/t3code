@@ -1,5 +1,7 @@
 import { forgetLearning } from "../voice-learning.ts";
 import type { App, Voice } from "../app.ts";
+import { equalJson } from "@t3tools/client-runtime/studio/changes";
+import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { openMic, type Mic } from "../audio.ts";
 import { COLUMN, ROW, type Field, type Graph as AnyGraph } from "../board.ts";
 import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.ts";
@@ -34,6 +36,13 @@ export const SOUND = {
   note: "הקלטה, ניקוי, תמלול ומי אמר מה",
   icon: "mic",
 };
+interface FollowedCanvas {
+  id: string;
+  saved: AnyGraph;
+  loaded: AnyGraph;
+}
+const FOLLOWING = "sound.following";
+
 export function soundFeature(
   opening: Promise<App>,
   store: Store,
@@ -46,8 +55,14 @@ export function soundFeature(
   );
   return {
     ...SOUND,
-    open: async (shell) =>
-      new SoundDesk(await opening, shell, await Shelf.open(SOUND.id, store, server)),
+    open: async (shell) => {
+      const [app, shelf, following] = await Promise.all([
+        opening,
+        Shelf.open(SOUND.id, store, server),
+        store.get<FollowedCanvas>(FOLLOWING),
+      ]);
+      return new SoundDesk(app, shell, shelf, following);
+    },
     running: () =>
       engine?.phase === "live"
         ? `מקליט ${clock(engine.head / SR)}`
@@ -66,13 +81,26 @@ class SoundDesk implements Desk {
   readonly top: readonly HTMLElement[];
   private readonly shell: Shell;
   private readonly shelf: Shelf;
+  private generation = 0;
+  private voiceSheet = false;
+  private following: FollowedCanvas | undefined;
+  private follow(canvas: FollowedCanvas | undefined) {
+    this.following = canvas;
+    void this.board.store.set(FOLLOWING, canvas ?? null).catch(report);
+  }
   private picked: ((id: string) => void) | undefined;
 
-  constructor(app: App, shell: Shell, shelf: Shelf) {
+  constructor(app: App, shell: Shell, shelf: Shelf, following?: FollowedCanvas) {
+    this.following = following;
     this.board = app;
     this.shell = shell;
     this.shelf = shelf;
-    this.face = new SoundFace(app);
+    shelf.onChange = () => this.syncSaved();
+    this.face = new SoundFace(
+      app,
+      () => this.second(),
+      () => shell.activate(),
+    );
     this.panel = new Panel(app, {
       speaker: (n) => this.speaker(n),
       keepVoice: (x) => this.nameVoice(x),
@@ -122,6 +150,8 @@ class SoundDesk implements Desk {
   }
   shown() {
     const { board } = this;
+    board.engine.monitor(true);
+    this.syncSaved();
     if (board.fresh) board.tidy(this.shell.canvas.height, false);
     board.fresh = false;
   }
@@ -129,10 +159,43 @@ class SoundDesk implements Desk {
   get saved() {
     return this.shelf.canvases;
   }
-  saveAs = (name: string) => this.shelf.add(name, this.board.graph);
+  saveAs = (name: string) => {
+    const loaded = structuredClone(this.board.graph);
+    return this.shelf.add(name, loaded, ({ id, graph }) => {
+      this.follow({ id, saved: graph, loaded });
+    });
+  };
   drop = (id: string) => this.shelf.drop(id);
-  load(graph: AnyGraph) {
+  load(graph: AnyGraph, savedId?: string) {
     this.board.replace(clean(graph as Graph));
+    if (!savedId) this.follow(undefined);
+    // Loading from the shelf also lays out the graph in this turn.
+    if (savedId)
+      queueMicrotask(() => {
+        this.follow({ id: savedId, saved: graph, loaded: structuredClone(this.board.graph) });
+      });
+  }
+
+  private syncSaved() {
+    const previous = this.following;
+    if (!previous) return;
+    const next = this.saved.find((c) => c.id === previous.id);
+    if (!next) {
+      this.follow(undefined);
+      return;
+    }
+    if (equalJson(previous.saved as unknown as Json, next.graph as unknown as Json)) return;
+    if (
+      this.moving ||
+      !equalJson(previous.loaded as unknown as Json, this.board.graph as unknown as Json)
+    ) {
+      this.follow(undefined);
+      if (this.shell.desk === this)
+        toast("הקנבס השמור השתנה. כדי לטעון אותו מחדש פותחים את רשימת הקנבסים.");
+      return;
+    }
+    this.load(structuredClone(next.graph), next.id);
+    if (this.shell.desk === this) this.shell.canvas.fit();
   }
 
   offers = (def: NodeDef) => !missingHere(def, this.board.here);
@@ -288,6 +351,15 @@ class SoundDesk implements Desk {
   get moving() {
     return this.board.engine.running || this.board.player.playing;
   }
+  left() {
+    this.generation++;
+    if (this.voiceSheet) void this.shell.close();
+    const { engine, player } = this.board;
+    player.stop();
+    engine.monitor(false);
+    if (engine.phase === "live" && !engine.nativeRecording) void engine.stop().catch(report);
+    else if (engine.phase === "starting") void engine.cancel().catch(report);
+  }
   visible() {
     this.board.engine.visible();
   }
@@ -300,7 +372,10 @@ class SoundDesk implements Desk {
       void engine.cancel();
     }
     // A voice being recorded in an open sheet has to let go of the microphone first.
-    else void free.then(() => this.start());
+    else {
+      const generation = this.generation;
+      void free.then(() => (generation === this.generation ? this.start() : undefined));
+    }
   }
   second() {
     const { board } = this;
@@ -315,7 +390,8 @@ class SoundDesk implements Desk {
       return;
     }
     try {
-      if (board.hasMic) await board.record();
+      const generation = this.generation;
+      if (board.hasMic) await board.record(() => generation === this.generation);
       else await board.process();
     } catch (e) {
       report(e);
@@ -342,13 +418,7 @@ class SoundDesk implements Desk {
         ...(phase === "live" ? { look: "stop" as const } : {}),
       },
       // While text is read aloud there is only one thing to stop.
-      second = player.playing
-        ? take?.samples || phase === "idle"
-          ? "עצירת ההאזנה"
-          : ""
-        : phase === "idle" && hasMic
-          ? `להריץ על ${take?.samples ? "ההקלטה" : "הדוגמה"}`
-          : "";
+      second = player.playing ? (take?.samples || phase === "idle" ? "עצירת ההאזנה" : "") : "";
     if (phase === "starting") return { go, second, text: "פותח את המיקרופון" };
     if (phase === "live") {
       const base = { go, second, time: clock(e.head / SR) };
@@ -560,6 +630,8 @@ class SoundDesk implements Desk {
   private voices() {
     const { board, shell } = this;
     let mic: Mic | undefined,
+      opening = false,
+      closed = false,
       parts: Float32Array[] = [],
       heard = 0,
       loud = 0,
@@ -568,16 +640,26 @@ class SoundDesk implements Desk {
       text = h("p", { class: "dim", role: "status" }),
       meter = h("div", { class: "meter", style: "margin:14px 0", hidden: true }, bar),
       actions = h("div", { class: "actions" }),
-      stop = async () => {
+      stop = async (drain = false) => {
         const open = mic;
         mic = undefined;
-        await open?.stop();
+        await open?.stop(drain);
       },
       finish = async () => {
-        await stop();
-        this.nameVoice(joined(parts), "", kind);
+        if (!mic || closed) return;
+        try {
+          await stop(true);
+          if (!closed) this.nameVoice(joined(parts), "", kind);
+        } catch (error) {
+          if (!closed) {
+            report(error);
+            void shell.close();
+          }
+        }
       },
       begin = async (wanted: VoiceKind) => {
+        if (opening || closed || mic) return;
+        opening = true;
         kind = wanted;
         parts = [];
         heard = 0;
@@ -587,7 +669,7 @@ class SoundDesk implements Desk {
             disabled: true,
           }) as HTMLButtonElement;
         try {
-          mic = await openMic(
+          const opened = await openMic(
             { echo: false, noise: false, gain: false },
             {
               hear(x) {
@@ -604,14 +686,22 @@ class SoundDesk implements Desk {
                       : `יש ${Math.floor(heard)} שניות של דיבור. אפשר לעצור.`;
                 end.disabled = heard < need;
               },
-              lost: report,
+              lost: (reason) => {
+                if (closed) return;
+                report(reason);
+                void shell.close();
+              },
               silenced: (on) => on && report("אפליקציה אחרת תפסה את המיקרופון."),
             },
           );
+          if (closed) return await opened.stop(false);
+          mic = opened;
           meter.hidden = false;
           fill(actions, end);
         } catch (e) {
-          report(e);
+          if (!closed) report(e);
+        } finally {
+          opening = false;
         }
       },
       row = (v: Voice) =>
@@ -664,10 +754,13 @@ class SoundDesk implements Desk {
       ],
       false,
       () => {
+        closed = true;
+        this.voiceSheet = false;
         board.player.stop();
         return stop();
       },
     );
+    this.voiceSheet = true;
   }
 
   private importFile(then: (id: string) => void) {

@@ -275,9 +275,11 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
+import type { PublishStudioControls } from "@t3tools/client-runtime/studio/session";
 import { ThreadStudio } from "../studio/StudioScreen";
 
 export interface ThreadDetailScreenProps {
+  readonly publishStudio?: PublishStudioControls | undefined;
   readonly onCloseStudio?: (() => void) | undefined;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
@@ -1951,7 +1953,7 @@ function ThreadDetailBody(
             marginBottom: estimatedOverlayHeight,
           }}
         >
-          <ThreadStudio onClose={props.onCloseStudio} />
+          <ThreadStudio onClose={props.onCloseStudio} publish={props.publishStudio} />
         </View>
       ) : showContent ? (
         <View

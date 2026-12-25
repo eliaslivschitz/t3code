@@ -1,7 +1,10 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
+import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -46,7 +49,13 @@ import {
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
+interface StudioTitle {
+  readonly controls: ThreadStudioControls;
+  readonly close: () => void;
+}
+
 export function ThreadBar(props: {
+  readonly studio?: StudioTitle | undefined;
   readonly onOpenStudio?: (() => void) | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
@@ -131,11 +140,42 @@ export function ThreadBar(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
+  const studio = props.studio?.controls;
   const bar = (
     <AppBar
       title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
-      subtitle={props.subtitle}
+      {...(studio
+        ? {
+            interactiveTitle: (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${studio.picker} · ${studio.title}`}
+                onPress={studio.choose}
+                className="min-h-10 flex-row items-center gap-1"
+              >
+                <SymbolView
+                  name="arrow.triangle.branch"
+                  size={16}
+                  tintColorClassName="accent-primary-text"
+                />
+                <View className="shrink">
+                  <AppText numberOfLines={1} className="text-xs font-semibold">
+                    {studio.picker}
+                  </AppText>
+                  <AppText numberOfLines={1} className="text-xs text-muted-foreground">
+                    {studio.title}
+                  </AppText>
+                </View>
+              </Pressable>
+            ),
+            optionsVersion: studio,
+            onClose: props.studio?.close,
+            closeAccessibilityLabel: gt`Return to chat`,
+          }
+        : {
+            titleMenu: { items: titleMenu, paneWidth: panes.contentPaneWidth },
+            subtitle: props.subtitle,
+          })}
       subtitleAccent={props.subtitleAccent}
       onBackToList={showBack ? goBack : undefined}
       backInSplitView={
@@ -147,7 +187,27 @@ export function ThreadBar(props: {
             }
           : undefined
       }
-      actions={props.actions}
+      actions={
+        studio
+          ? [
+              {
+                accessibilityLabel: studio.label,
+                icon: studio.stopping
+                  ? "stop.fill"
+                  : studio.icon === "record"
+                    ? "circle.fill"
+                    : studio.icon === "check"
+                      ? "checkmark"
+                      : "play",
+                onPress: studio.go,
+                pinned: true,
+                disabled: studio.disabled,
+                destructive: studio.stopping || studio.icon === "record",
+              },
+              ...(props.actions ?? []),
+            ]
+          : props.actions
+      }
       menus={props.menu ? [props.menu] : []}
       hideBottomBorder
     />
@@ -193,6 +253,7 @@ export function useOpenInDevinRow(
 
 /** A saved thread's bar: Beads, the thread page, and the Thread actions pane. */
 export function ThreadHeader(props: {
+  readonly studio?: StudioTitle | undefined;
   readonly onOpenStudio?: (() => void) | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
@@ -245,6 +306,7 @@ export function ThreadHeader(props: {
 
   return (
     <ThreadBar
+      studio={props.studio}
       onOpenStudio={props.onOpenStudio}
       thread={props.thread}
       title={props.title}

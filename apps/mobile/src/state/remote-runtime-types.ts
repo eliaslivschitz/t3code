@@ -1,3 +1,4 @@
+import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { EnvironmentId, ThreadId, type ServerConfig } from "@t3tools/contracts";
@@ -12,18 +13,7 @@ export interface EnvironmentRuntimeState {
   readonly serverConfig: ServerConfig | null;
 }
 
-export interface ConnectedEnvironmentSummary {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-  readonly displayUrl: string;
-  readonly isRelayManaged: boolean;
-  readonly isEnabled: boolean;
-  readonly isPinned: boolean;
-  readonly connectionState: EnvironmentConnectionPhase;
-  readonly connectionError: string | null;
-  readonly i18nConnectionError?: MarkedText;
-  readonly connectionErrorTraceId: string | null;
-}
+export type ConnectedEnvironmentSummary = EnvironmentConnectionSummary;
 
 export interface SelectedThreadRef {
   readonly environmentId: EnvironmentId;

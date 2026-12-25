@@ -12,7 +12,15 @@ import { dictation } from "./features/dictation.ts";
 import { needsVoice, voiceKind } from "./features/dictation-cards.ts";
 import { onTheWay, USUAL } from "./features/dictation-steps.ts";
 import { savedSteps, STEPS, voicesOf } from "./features/dictation-voices.ts";
-import { CLEANUP, CORRECTION, onDevice, wayOf, whyLate } from "./features/dictation-way.ts";
+import {
+  CLEANUP,
+  CORRECTION,
+  CUE,
+  PROMPT,
+  onDevice,
+  wayOf,
+  whyLate,
+} from "./features/dictation-way.ts";
 import { WORDS } from "./features/dictation-words.ts";
 import { PipeEdit } from "./pipe-edit.ts";
 import type { Values } from "./pipe.ts";
@@ -24,7 +32,7 @@ const FIRST = ["voice.device", "voice.status"] as const;
 /** After this long, whatever did not come is not worth waiting for. */
 const PATIENCE = 4000;
 /** A saved canvas has these too, but they are about this device and this person, and not the way. */
-const APART: readonly string[] = [CORRECTION, CLEANUP, WORDS];
+const APART: readonly string[] = [CORRECTION, CLEANUP, PROMPT, CUE, WORDS];
 
 interface Way extends Ways.DictationWay {
   readonly graph: () => Graph;

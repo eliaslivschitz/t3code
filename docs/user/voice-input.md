@@ -29,7 +29,7 @@ When a client sends an M4A recording for local transcription, the host needs FFm
 
 To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
-**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, and **Raw audio** (off by default). Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Raw audio** (off by default). Everything else is under **Advanced**: Microphone, Recognition, Models, and the project dictionary. Settings search opens **Advanced** for you.
 
 ## Set up a local transcription model
 
@@ -69,8 +69,8 @@ Tap the microphone to review a draft. With the double check selected and an empt
 - **Language & translation**: Pick a language or **Auto** (plus **Translate to English** where supported).
 - **Personal & project dictionaries**: Add custom terms and common misspelling aliases in **Settings → Voice** (device-level) or scoped to a project/environment under **Advanced → Dictionary** (up to 100 combined entries; project entries take priority).
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
-- **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
-- **Fix dictated phrases** (off by default, chat composer): After a live dictation phrase settles, a direct model API may replace one mistaken word in place. The unsent phrase and a little of the draft around it are sent. It does nothing when the cleanup model is a coding agent, when you edited that phrase, or when the phrase is split around something you typed. A short highlight marks the change, and Undo removes it.
+- **Transcript cleanup** is off by default. On web and desktop, open the dictation [studio](./studio.md), add **ניקוי תמלול** before the draft and save. Remove the card and save to turn it off on this device. For recordings transcribed at the end, the model receives the transcript and nearby draft text to fix punctuation, numbers and spoken corrections. Choose a model, instructions and an optional correction cue on the card. Press **Skip** to insert the original transcript.
+- **Live phrase correction** is off by default. Open the dictation [studio](./studio.md) from Settings and turn on the correction card for this device. The check card controls how likely a mistake must be before a phrase goes to the model. After a phrase settles, the model receives the unsent phrase and nearby draft text and can replace misheard words. It does nothing when the cleanup model is a coding agent, when you edited that phrase, or when the phrase is split around something you typed. A short highlight marks the change, and Undo removes it.
 
 ## Microphones and testing
 

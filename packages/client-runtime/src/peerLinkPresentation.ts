@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
 
 import { peerLinkRoutes } from "./connection/routes.ts";
-import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
+import { linkNeedsAttention, peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
 
 export function peerLinkHealthLabel(health: PeerLinkHealth, resolve: M = mSource): string {
   switch (health.kind) {
@@ -61,6 +61,27 @@ export function peerLinkMetadata(link: PeerLinkSummary, resolve: M = mSource) {
   ];
 }
 
+export function peerLinkOverview(
+  links: ReadonlyArray<PeerLinkSummary> | undefined,
+  nowMs: number,
+  checking: boolean,
+  failed: boolean,
+  resolve: M,
+) {
+  if (failed) return { label: resolve(msg("Could not load linked environments")), attention: true };
+  if (checking || !links) return { label: resolve(msg("Checking…")), attention: false };
+  if (!links.length) return { label: resolve(msg("No linked environments")), attention: false };
+  const now = DateTime.makeUnsafe(nowMs);
+  const health = links.map((link) => peerLinkHealth(link, now));
+  const reachable = health.filter((status) => status.kind === "reachable").length;
+  const attention = health.some(linkNeedsAttention);
+  const count = resolve(msg`${{ reachable }} of ${{ total: links.length }} reachable`);
+  return {
+    label: attention ? [count, resolve(msg("Needs attention"))].join(" · ") : count,
+    attention,
+  };
+}
+
 export function peerLinkRow(
   link: PeerLinkSummary,
   nowMs: number,
@@ -79,7 +100,9 @@ export function peerLinkRow(
         : "connected";
   return {
     phase,
-    caption: [routes.label, status].filter(Boolean).join(" · "),
+    caption: [checking ? null : routes.addresses.find((route) => route.answered)?.label, status]
+      .filter(Boolean)
+      .join(" · "),
     detail:
       health.kind === "expired"
         ? resolve(msg("Expired. Link it again with a new pairing code."))

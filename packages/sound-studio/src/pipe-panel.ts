@@ -79,6 +79,9 @@ const STATE: Tab = {
               ]
             : undefined,
           list("כדאי לדעת", reading.warnings, "warn"),
+          desk.dirty &&
+            !desk.capture &&
+            button("לבטל שינויים", "undo", () => desk.discard(), { class: "b" }),
           pipe.settings !== undefined && server.has("app.open")
             ? h(
                 "div",

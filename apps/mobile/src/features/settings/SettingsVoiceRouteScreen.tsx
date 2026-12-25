@@ -5,7 +5,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useNavigation } from "@react-navigation/native";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,13 +41,7 @@ import {
   VoiceStatusRow,
 } from "./VoiceModelSection";
 import { HexVoiceSection } from "./HexVoiceSection";
-import {
-  chooseDraftCorrection,
-  draftCorrectionEnabled,
-  loadDraftCorrectionEnabled,
-} from "../voice-input/draftCorrectionPreference";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
-import { CorrectionCheckRow } from "./CorrectionCheckRow";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
@@ -261,11 +255,6 @@ export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const [draftCorrection, setDraftCorrection] = useState(draftCorrectionEnabled);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the dictation-fix preference from SecureStore into the settings switch
-  useEffect(() => {
-    void loadDraftCorrectionEnabled().then(setDraftCorrection);
-  }, []);
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
   const runsPipeline = useAtomValue(drawnStepsAtom) !== null && runsDrawnSteps;
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -411,37 +400,21 @@ export function SettingsVoiceRouteScreen() {
             onClose={() => setCloudSheet(null)}
           />
         ) : null}
-        <SettingsSection
-          title={gt({ context: "settings section, what dictation produces" })`Output`}
-        >
-          <SettingsSwitchRow
-            label={gt`Fix dictated phrases`}
-            subtitle={gt`After a phrase settles, a direct model API can replace a mistaken word.`}
-            value={draftCorrection}
-            onValueChange={(enabled) => {
-              chooseDraftCorrection(enabled);
-              setDraftCorrection(enabled);
-            }}
-          />
-          {draftCorrection && grantEnvironment ? (
-            <View className="border-t border-border-subtle">
-              <CorrectionCheckRow environment={grantEnvironment} />
-            </View>
-          ) : null}
-          {hasEnvironmentVoiceCapture ? (
-            <View className="border-t border-border-subtle">
-              <SettingsSwitchRow
-                label={gt`Raw audio`}
-                subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
-                value={
-                  AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
-                }
-                disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
-                onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
-              />
-            </View>
-          ) : null}
-        </SettingsSection>
+        {hasEnvironmentVoiceCapture ? (
+          <SettingsSection
+            title={gt({ context: "settings section, what dictation produces" })`Output`}
+          >
+            <SettingsSwitchRow
+              label={gt`Raw audio`}
+              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              value={
+                AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
+              }
+              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+              onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
+            />
+          </SettingsSection>
+        ) : null}
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

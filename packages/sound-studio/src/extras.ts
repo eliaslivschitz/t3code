@@ -40,12 +40,15 @@ export const OWN: NodeDef = {
   ],
 };
 /** What such a step says about itself, the same on every canvas. */
-export const ownFace: Pick<Pipe, "name" | "hint" | "says" | "idle" | "lacks" | "below"> = {
-  says: ({ params }) => String(params.ask ?? "").trim() || "עוד לא כתוב מה צריך לקרות",
-  idle: ({ id }, { board }) =>
-    board.graph.wires.some((w) => w.from === id || w.to === id) ? undefined : "עוד לא מחובר לכלום",
-  lacks: () => "עוד לא קורה באמת. הדרך ממשיכה כאילו הכרטיס לא כאן",
-};
+export const ownFace: Pick<Pipe, "name" | "hint" | "says" | "idle" | "lacks" | "above" | "below"> =
+  {
+    says: ({ params }) => String(params.ask ?? "").trim() || "עוד לא כתוב מה צריך לקרות",
+    idle: ({ id }, { board }) =>
+      board.graph.wires.some((w) => w.from === id || w.to === id)
+        ? undefined
+        : "עוד לא מחובר לכלום",
+    lacks: () => "עוד לא קורה באמת. הדרך ממשיכה כאילו הכרטיס לא כאן",
+  };
 export const withOwn = (kit: Kit): Kit =>
   kitOf({
     ...kit,

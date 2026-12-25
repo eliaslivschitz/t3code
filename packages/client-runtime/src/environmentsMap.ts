@@ -380,9 +380,7 @@ export function fleetSummary(graph: FleetGraph): {
   };
 }
 
-/** Whether a link wants the user's attention: anything but reachable with time left. */
-export const linkNeedsAttention = (health: PeerLinkHealth) =>
-  health.kind !== "reachable" || health.expiresInDays !== null;
+export { linkNeedsAttention } from "./state/peerLinks.ts";
 
 const ACCESS_ORDER = AuthMcpClientAccess.literals;
 /**

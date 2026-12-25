@@ -1,5 +1,7 @@
+import { unsavedRelayMachines } from "@t3tools/client-runtime/state/presentation";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  activeRouteLabel,
   connectionCatalogDisplayUrl,
   connectionDiagnosisText,
   type ConnectionDiagnosis,
@@ -36,6 +38,7 @@ import {
   environmentPresentations,
   updateBearerConnection,
 } from "../../state/environments.ts";
+import { environmentSession } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -336,10 +339,15 @@ export function ConnectionEnvironmentRow(props: {
   const [urlInput, setUrlInput] = useState(displayUrl);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
+  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
+  const route =
+    connection.phase === "connected" && Option.isSome(prepared)
+      ? activeRouteLabel(entry, prepared.value.target, m)
+      : null;
   const statusLabel =
     !entry.enabled && !status.unsupported
       ? m(msg({ context: "environment is switched off" })`Off`)
-      : environmentStatusText(connection, m);
+      : [environmentStatusText(connection, m), route].filter(Boolean).join(" · ");
   const traceId = status.enabled ? connection.traceId : null;
   const failed = status.enabled && connection.error !== null;
   const freeze = status.enabled
@@ -393,11 +401,6 @@ export function ConnectionEnvironmentRow(props: {
               {label}
             </Text>
           </View>
-          {!relay && displayUrl.trim() !== "" ? (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-              {displayUrl}
-            </Text>
-          ) : null}
           {status.diagnosis !== null ? (
             <>
               <Text fontSize={12} color={theme.danger} numberOfLines={0}>
@@ -413,7 +416,7 @@ export function ConnectionEnvironmentRow(props: {
             <Text
               fontSize={12}
               color={failed ? theme.danger : theme.secondary}
-              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 2 })}
             >
               {traceId === null ? statusLabel : `${statusLabel} ${m(msg("Trace ID:"))} ${traceId}`}
             </Text>
@@ -764,6 +767,7 @@ export function CloudEnvironmentRows(props: {
   readonly connected: ReadonlyArray<EnvironmentPresentation>;
   readonly onOpenEnvironment?: (environmentId: EnvironmentId) => void;
   readonly showHeader?: boolean;
+  readonly excludeSavedIds?: ReadonlyArray<EnvironmentId>;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -772,9 +776,10 @@ export function CloudEnvironmentRows(props: {
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const signedIn = account !== null;
   if (!signedIn && props.connected.length === 0) return null;
-  const shown = signedIn ? available : [];
+  const shown = signedIn ? unsavedRelayMachines(available, props.excludeSavedIds) : [];
   const discoveryError = signedIn ? Option.getOrNull(discovery.error) : null;
   const hasRows = props.connected.length > 0 || shown.length > 0;
+  if (props.excludeSavedIds && !hasRows && discoveryError === null) return null;
   const showHeader = props.showHeader ?? true;
   return (
     <View layout={{ gap: 12, paddingTop: showHeader ? 20 : 0 }}>

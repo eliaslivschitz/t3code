@@ -51,7 +51,7 @@ export function differences(edit: PipeEdit, saved: Values, next: Values): readon
     follows = (all: Graph, n: BoardNode) => {
       const graph = known(kit, all),
         rest = structuredClone({ ...graph, nodes: graph.nodes.filter((o) => o !== n) });
-      pipe.arrange?.(rest);
+      pipe.arrange?.(rest, all === a ? saved : next);
       return rest.nodes.some(
         (o) => o.type === n.type && JSON.stringify(o.params) === JSON.stringify(n.params),
       );
@@ -85,15 +85,15 @@ export function differences(edit: PipeEdit, saved: Values, next: Values): readon
       return from !== undefined && to !== undefined ? { ...w, from, to } : undefined;
     },
     /** Wires that follow from the cards say nothing that the cards did not say. */
-    drawn = ({ nodes }: Graph) => {
+    drawn = ({ nodes }: Graph, base: Values) => {
       const bare: Graph = { nodes: structuredClone(nodes), wires: [] };
-      pipe.arrange?.(bare);
+      pipe.arrange?.(bare, base);
       return (w: Wire) => !bare.wires.some((o) => sameWire(o, w));
     },
     [was, is] = [known(kit, a), known(kit, b)],
-    old = was.wires.filter(drawn(was)).flatMap((w) => moved(w) ?? []),
+    old = was.wires.filter(drawn(was, saved)).flatMap((w) => moved(w) ?? []),
     kept = new Set(nameOf.values()),
-    now = is.wires.filter(drawn(is)).filter((w) => kept.has(w.from) && kept.has(w.to)),
+    now = is.wires.filter(drawn(is, next)).filter((w) => kept.has(w.from) && kept.has(w.to)),
     node = (id: string) => b.nodes.find((n) => n.id === id)!,
     chain = (w: Wire) =>
       kit.nodes.some(

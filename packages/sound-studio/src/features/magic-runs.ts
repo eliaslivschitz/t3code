@@ -14,6 +14,7 @@ import {
   ENDS,
   isStage,
   PREFIX,
+  TRIAL,
   type Destination,
   type Stage,
 } from "./magic-stages.ts";
@@ -277,7 +278,7 @@ function explain(stage: Decider) {
 }
 
 /** Lights the way that a message took on the canvas. */
-function paint(desk: PipeDesk, seen: Seen, title: string): Run {
+function paint(desk: PipeDesk, seen: Seen, title: string, trial = false): Run {
   const says = new Map<string, Run["says"] extends ReadonlyMap<string, infer S> ? S : never>(),
     { result, gathered, landings, way, questions = [] } = seen,
     { board } = desk,
@@ -289,6 +290,7 @@ function paint(desk: PipeDesk, seen: Seen, title: string): Run {
     failed = deciders.some((d) => d.state === "failed"),
     over = result && !failed,
     path = new Set([
+      ...(trial ? nodes.filter((n) => n.type === TRIAL).map((n) => n.id) : []),
       seen.targetKind === "new" ? "from-draft" : "from-thread",
       ...(way ??
         (EARLY.has(result?.reason)
@@ -440,203 +442,308 @@ function follow(desk: PipeDesk) {
   void desk.shell.close();
 }
 
+// Both entry points share one sample. It never enters board history, drafts or agent reads.
+const trials = new WeakMap<PipeDesk, ReturnType<typeof makeTrial>>();
+function trial(desk: PipeDesk) {
+  let view = trials.get(desk);
+  if (!view) {
+    view = makeTrial(desk);
+    trials.set(desk, view);
+  }
+  view.update();
+  return view;
+}
 export const TRY: Tab = {
   id: "try",
   title: "ניסיון",
-  open: (desk) => {
-    const { server, see } = desk,
-      text = h("textarea", {
-        id: "try-text",
-        rows: 4,
-        dir: "auto",
-        placeholder: "כותבים הודעה כמו באפליקציה",
-        "aria-label": "ההודעה לניסיון",
-      }),
-      place = h("div"),
+  open: trial,
+};
+export const trialCard = (desk: PipeDesk) => trial(desk).card;
+
+function makeTrial(desk: PipeDesk) {
+  const { server, see } = desk;
+  let pending: AbortController | undefined;
+  let threadId = "",
+    chosenProject = "",
+    recent = "";
+  const project = () => {
+    if (chosenProject) return chosenProject;
+    const options = see.projectsOfAll(recent);
+    return (options.find(([id]) => id === recent) ?? options[0])?.[0] ?? "";
+  };
+  const reset = (label: string, action: () => void) =>
+    button("ברירת מחדל", "undo", action, {
+      class: "b quiet small",
+      "aria-label": "איפוס " + label + " לברירת מחדל",
+    });
+  function form(prefix: string) {
+    const text = h("textarea", {
+      id: prefix + "-text",
+      rows: 3,
+      dir: "auto",
+      placeholder: "כותבים הודעה כמו באפליקציה",
+      oninput: () => {
+        pending?.abort();
+        for (const other of forms) if (other.text !== text) other.text.value = text.value;
+      },
+    });
+    const place = h("div"),
+      draft = h("div"),
       out = h("div", { class: "story", role: "status" }),
-      go = button("לנסות", "play", () => void run(), { class: "b main" }) as HTMLButtonElement;
-    let threadId = "",
-      projectId = "",
-      looking = false;
-    /** A draft always stands in a project: the last one that was worked in, until another is chosen. */
-    const choosePlace = async () => {
-      if (looking) return;
-      looking = true;
-      const [last] = await see.chats({ limit: 1 }).catch(() => []),
-        all = see.projectsOfAll(last?.projectId);
-      looking = false;
-      projectId ||= (all.find(([id]) => id === last?.projectId) ?? all[0])?.[0] ?? "";
-      if (projectId && !threadId) drawPlace();
-    };
-    const drawPlace = () =>
+      go = button("לנסות", "play", () => void run(text), { class: "b main" });
+    const drawThread = () => {
       fill(
         place,
         threadField(
           {
-            id: "try-thread",
+            id: prefix + "-thread",
             type: "thread",
-            label: "איפה היא נכתבת",
+            label: "שיחה",
             none: "טיוטה של שיחה חדשה",
             value: "",
             anywhere: true,
           },
-          {
-            value: threadId,
-            params: {},
-            set: (v) => {
-              threadId = String(v ?? "");
-              drawPlace();
-            },
-          },
+          { value: threadId, params: {}, set: (v) => chooseThread(String(v ?? "")) },
           see,
           server,
+          reset("השיחה", () => chooseThread("")),
         ),
-        threadId
-          ? undefined
-          : h(
-              "div",
-              { class: "field" },
-              h("label", { for: "try-project" }, "פרויקט"),
-              select(
-                "try-project",
-                see.projectsOfAll(projectId),
-                projectId,
-                (v) => (projectId = v),
-              ),
-            ),
       );
-    const run = async () => {
-      const message = text.value.trim(),
-        [problem] = desk.reading.problems;
-      if (!message) return text.focus();
-      if (problem) return toast(`קודם צריך לתקן: ${problem.text}`);
-      const { magicComposer: settings } = nestPaths(
-          Object.fromEntries(
-            desk.changes.filter((c) => c.path.startsWith(PREFIX)).map((c) => [c.path, c.next]),
-          ),
-        ) as { magicComposer?: StudioOps["magic.try"]["input"]["settings"] },
-        targetKind = threadId ? "existing" : "new";
-      let mine: Live | undefined, old: string | undefined;
-      // It is tried on the computer that has the chat or the project.
-      const at = threadId ? see.threads.get(threadId)?.projectId : projectId,
-        env = see.computerOf(at ?? "") ?? server.env;
-      go.disabled = true;
-      fill(out, h("p", { class: "dim" }, "בודק. זה יכול לקחת עד דקה."));
-      desk.look(paint(desk, { targetKind, deciders: [], landings: [] }, "בודק את ההודעה"));
-      void desk.shell.close();
-      const stop = server.watch(
-        "magic.runs",
-        null,
-        (live) => {
-          // The first one to arrive may be an older message, which has nothing to do with this one.
-          if (mine === undefined && old === undefined && live.result) old = live.runId;
-          if (
-            live.runId === old ||
-            live.requestedBy !== "preview" ||
-            live.targetKind !== targetKind ||
-            (mine && live.runId !== mine.runId)
-          )
-            return;
-          mine = live;
-          if (!live.result) desk.look(paint(desk, seenLive(desk, live), "בודק את ההודעה"));
-        },
-        undefined,
-        env,
-      );
-      try {
-        const got = await server.ask(
-            "magic.try",
-            {
-              text: message,
-              ...(threadId ? { threadId } : projectId ? { projectId } : {}),
-              ...(settings ? { settings } : {}),
-            },
-            { seconds: 300, env },
-          ),
-          { graph } = desk.board,
-          seen: Seen = {
-            targetKind,
-            ...wayOf(got.path, cardsOn(desk)),
-            deciders: mine?.result
-              ? seenLive(desk, mine).deciders
-              : decidersFrom(desk, {
-                  ...got,
-                  pipeline: graph.nodes.filter(isStage).map((n) => n.type as Stage),
-                }),
-            ...(got.questions ? { questions: got.questions } : {}),
-            ...(mine?.gathered ? { gathered: mine.gathered } : {}),
-            result: { ...got, latencyMs: Math.round(got.latencyMs) },
-            landings: landingsOf(got.tasks ?? [], see),
-          },
-          title = verdict(seen, { breaks: !graph.wires.some((w) => w.out === "failed") });
-        desk.look(paint(desk, seen, title));
-        fill(
-          out,
-          h("p", {}, h("strong", {}, title)),
-          (got.tasks ?? []).map((t, i) => {
-            const landing = seen.landings[i]!;
-            return h(
-              "p",
-              {},
-              h(
-                "strong",
-                {},
-                [WHERE[landing.to](landing.name), landing.model].filter(Boolean).join(" · "),
-              ),
-              h("small", { dir: "auto" }, t.text),
-            );
-          }),
-          h(
-            "p",
-            {},
-            h(
-              "small",
-              {},
-              `${seconds(got.latencyMs)}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
-            ),
-          ),
-        );
-      } catch (e) {
-        desk.look(undefined);
-        const old = settings && e instanceof Refusal && e.code === "outdated",
-          said = e instanceof Error ? e.message : "זה לא הצליח";
-        fill(
-          out,
-          h(
-            "p",
-            { class: "said bad" },
-            old
-              ? "הגרסה של T3 Code שם לא יודעת לנסות שינויים שעוד לא נשמרו. אפשר לשמור ואז לנסות, או לעדכן אותה"
-              : said,
-          ),
-        );
-      } finally {
-        stop();
-        go.disabled = false;
-      }
     };
-    drawPlace();
-    void choosePlace();
+    const drawProject = () => {
+      const id = prefix + "-project",
+        current = project();
+      if (threadId) {
+        const at = see.threads.get(threadId)?.projectId;
+        return fill(
+          draft,
+          h(
+            "p",
+            { class: "dim small" },
+            at ? "הפרויקט נקבע לפי השיחה · " + see.project(at) : "השיחה לא זמינה",
+          ),
+        );
+      }
+      const choices = see.projectsOfAll(current);
+      fill(
+        draft,
+        h(
+          "div",
+          { class: "field" },
+          h(
+            "div",
+            { class: "row" },
+            h("label", { class: "grow", for: id }, "פרויקט"),
+            reset("הפרויקט", () => chooseProject("")),
+          ),
+          select(
+            id,
+            choices.some(([key]) => key === current) ? choices : [["", "בחירת פרויקט"], ...choices],
+            current,
+            chooseProject,
+          ),
+        ),
+      );
+    };
     return {
-      update: () => {
-        if (!projectId && see.projectsOfAll().length) void choosePlace();
-      },
+      text,
+      go,
+      out,
+      drawThread,
+      drawProject,
       el: h(
         "div",
         {},
         h(
           "p",
           { class: "dim small about" },
-          "שום דבר לא נשלח. הבדיקה עובדת לפי הקנבס כמו שהוא עכשיו, גם לפני שמירה, והמודלים עונים באמת.",
+          "המודלים בודקים את הקנבס גם לפני שמירה. ההודעה לא נשלחת לשיחה.",
         ),
-        h("div", { class: "field" }, text),
+        h(
+          "div",
+          { class: "field" },
+          h(
+            "div",
+            { class: "row" },
+            h("label", { class: "grow", for: text.id }, "הודעה לניסיון"),
+            reset("ההודעה", () => {
+              pending?.abort();
+              for (const other of forms) other.text.value = "";
+              text.focus();
+            }),
+          ),
+          text,
+        ),
         place,
+        draft,
         h("div", { class: "actions" }, go),
         out,
       ),
     };
-  },
-};
+  }
+  const tab = form("try"),
+    card = form("sample"),
+    forms = [tab, card];
+  function chooseThread(value: string) {
+    pending?.abort();
+    threadId = value;
+    for (const view of forms) view.drawThread();
+    update();
+  }
+  function chooseProject(value: string) {
+    pending?.abort();
+    chosenProject = value;
+    update();
+  }
+  function update() {
+    for (const view of forms) view.drawProject();
+  }
+  const show = (...content: (HTMLElement | HTMLElement[])[]) => {
+    fill(tab.out, ...content);
+    card.out.replaceChildren(...Array.from(tab.out.childNodes, (node) => node.cloneNode(true)));
+  };
+  const run = async (text: HTMLTextAreaElement) => {
+    const message = text.value.trim(),
+      projectId = project(),
+      [problem] = desk.reading.problems;
+    if (!message) return text.focus();
+    if (problem) return toast(`קודם צריך לתקן: ${problem.text}`);
+    const { magicComposer: settings } = nestPaths(
+        Object.fromEntries(
+          desk.changes.filter((c) => c.path.startsWith(PREFIX)).map((c) => [c.path, c.next]),
+        ),
+      ) as { magicComposer?: StudioOps["magic.try"]["input"]["settings"] },
+      targetKind = threadId ? "existing" : "new";
+    let mine: Live | undefined, old: string | undefined;
+    // It is tried on the computer that has the chat or the project.
+    const at = threadId ? see.threads.get(threadId)?.projectId : projectId,
+      env = at ? see.computerOf(at) : threadId ? undefined : server.env;
+    if (!env) return toast("צריך לבחור שיחה או פרויקט זמינים לניסיון");
+    if (pending) return;
+    const controller = new AbortController();
+    pending = controller;
+    const { signal } = controller;
+    const cancel = () => {
+      if (pending === controller) controller.abort();
+    };
+    const progress = (seen: Seen) => {
+      if (!signal.aborted)
+        desk.look({ ...paint(desk, seen, "בודק את ההודעה", true), stop: cancel });
+    };
+    for (const form of forms) form.go.disabled = true;
+    show(h("p", { class: "dim" }, "בודק. זה יכול לקחת עד דקה."));
+    progress({ targetKind, deciders: [], landings: [] });
+    void desk.shell.close();
+    const stop = server.watch(
+      "magic.runs",
+      null,
+      (live) => {
+        // The first one to arrive may be an older message, which has nothing to do with this one.
+        if (mine === undefined && old === undefined && live.result) old = live.runId;
+        if (
+          live.runId === old ||
+          live.requestedBy !== "preview" ||
+          live.targetKind !== targetKind ||
+          (mine && live.runId !== mine.runId)
+        )
+          return;
+        mine = live;
+        if (!live.result) progress(seenLive(desk, live));
+      },
+      undefined,
+      env,
+    );
+    try {
+      const got = await server.ask(
+        "magic.try",
+        {
+          text: message,
+          ...(threadId ? { threadId } : projectId ? { projectId } : {}),
+          ...(settings ? { settings } : {}),
+        },
+        { seconds: 300, env, signal },
+      );
+      if (signal.aborted) return;
+      const { graph } = desk.board,
+        seen: Seen = {
+          targetKind,
+          ...wayOf(got.path, cardsOn(desk)),
+          deciders: mine?.result
+            ? seenLive(desk, mine).deciders
+            : decidersFrom(desk, {
+                ...got,
+                pipeline: graph.nodes.filter(isStage).map((n) => n.type as Stage),
+              }),
+          ...(got.questions ? { questions: got.questions } : {}),
+          ...(mine?.gathered ? { gathered: mine.gathered } : {}),
+          result: { ...got, latencyMs: Math.round(got.latencyMs) },
+          landings: landingsOf(got.tasks ?? [], see),
+        },
+        title =
+          "ניסיון · " + verdict(seen, { breaks: !graph.wires.some((w) => w.out === "failed") });
+      pending = undefined;
+      desk.look(paint(desk, seen, title, true));
+      show(
+        h("p", {}, h("strong", {}, title)),
+        (got.tasks ?? []).map((t, i) => {
+          const landing = seen.landings[i]!;
+          return h(
+            "p",
+            {},
+            h(
+              "strong",
+              {},
+              [WHERE[landing.to](landing.name), landing.model].filter(Boolean).join(" · "),
+            ),
+            h("small", { dir: "auto" }, t.text),
+          );
+        }),
+        h(
+          "p",
+          {},
+          h(
+            "small",
+            {},
+            `${seconds(got.latencyMs)}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (signal.aborted) return;
+      pending = undefined;
+      desk.look(undefined);
+      const old = settings && e instanceof Refusal && e.code === "outdated",
+        said = e instanceof Error ? e.message : "זה לא הצליח";
+      show(
+        h(
+          "p",
+          { class: "said bad" },
+          old
+            ? "הגרסה של T3 Code שם לא יודעת לנסות שינויים שעוד לא נשמרו. אפשר לשמור ואז לנסות, או לעדכן אותה"
+            : said,
+        ),
+      );
+    } finally {
+      stop();
+      pending = undefined;
+      if (signal.aborted) {
+        if (desk.run?.stop === cancel) desk.look(undefined);
+        show(h("p", { class: "dim" }, "הניסיון בוטל"));
+      }
+      for (const form of forms) form.go.disabled = false;
+    }
+  };
+
+  chooseThread("");
+  void see.chats({ limit: 1 }).then(
+    ([last]) => {
+      recent = last?.projectId ?? "";
+      update();
+    },
+    () => undefined,
+  );
+  return { el: tab.el, card: card.el, update };
+}
 
 const WHEN = new Intl.DateTimeFormat("he", {
   day: "numeric",

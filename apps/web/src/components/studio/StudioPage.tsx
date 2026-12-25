@@ -1,4 +1,8 @@
-import { openStudioSession, type StudioSession } from "@t3tools/client-runtime/studio/session";
+import {
+  openStudioSession,
+  type PublishStudioControls,
+  type StudioSession,
+} from "@t3tools/client-runtime/studio/session";
 import { useMatch, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { AudioLinesIcon } from "lucide-react";
@@ -9,18 +13,31 @@ import { useTheme } from "../../hooks/useTheme";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { createStudioHost } from "./studioHost";
 
-const paint = (frame: HTMLIFrameElement, theme: string) => {
+const paint = (frame: HTMLIFrameElement, theme: string, embedded: boolean) => {
   const root = frame.contentDocument?.documentElement;
-  if (root) root.style.colorScheme = theme;
+  if (!root) return;
+  root.style.colorScheme = theme;
+  if (root.classList.contains("thread") !== embedded) root.classList.toggle("thread", embedded);
 };
 
-export function StudioPage({ visible, embedded }: { visible: boolean; embedded: boolean }) {
+export function StudioPage({
+  visible,
+  embedded,
+  publish,
+}: {
+  visible: boolean;
+  embedded: boolean;
+  publish: PublishStudioControls;
+}) {
   const gt = useGT();
   const router = useRouter();
   const { resolvedTheme } = useTheme();
   // A frame only sees whether the computer is dark, and the app can be set to something else.
   const [page] = useState(() =>
-    studioHtml.replace("<html", `<html style="color-scheme:${resolvedTheme}"`),
+    studioHtml.replace(
+      "<html",
+      `<html class="${embedded ? "thread" : ""}" style="color-scheme:${resolvedTheme}"`,
+    ),
   );
   const [element, setElement] = useState<HTMLIFrameElement | null>(null);
   const session = useRef<StudioSession>(null);
@@ -36,8 +53,11 @@ export function StudioPage({ visible, embedded }: { visible: boolean; embedded: 
     const frame = element?.contentWindow;
     if (!frame) return;
     const { origin } = window;
-    const opened = openStudioSession(createStudioHost(router), (message) =>
-      frame.postMessage(message, origin),
+    const opened = openStudioSession(
+      createStudioHost(router),
+      (message) => frame.postMessage(message, origin),
+      undefined,
+      publish,
     );
     const receive = (event: MessageEvent) => {
       if (event.source === frame && event.origin === origin) opened.receive(event.data);
@@ -49,15 +69,15 @@ export function StudioPage({ visible, embedded }: { visible: boolean; embedded: 
       session.current = null;
       opened.close();
     };
-  }, [element, router]);
+  }, [element, router, publish]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The frame stays alive behind other pages, and there it stops following the computers.
   useLayoutEffect(() => {
     if (element) session.current?.setActive(visible);
   }, [element, visible]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The document in the frame is outside React.
   useLayoutEffect(() => {
-    if (element) paint(element, resolvedTheme);
-  }, [element, resolvedTheme]);
+    if (element) paint(element, resolvedTheme, embedded);
+  }, [element, resolvedTheme, embedded]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A link sends the page in the frame to one feature.
   useLayoutEffect(() => {
     if (!element || !link?.feature) return;
@@ -88,7 +108,7 @@ export function StudioPage({ visible, embedded }: { visible: boolean; embedded: 
         title={gt`Studio`}
         allow="microphone; screen-wake-lock"
         srcDoc={page}
-        onLoad={(event) => paint(event.currentTarget, resolvedTheme)}
+        onLoad={(event) => paint(event.currentTarget, resolvedTheme, embedded)}
         className="min-h-0 w-full flex-1 border-0"
       />
     </main>

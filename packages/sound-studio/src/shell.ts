@@ -63,7 +63,7 @@ export interface Desk {
   saveAs(name: string): Promise<string | undefined>;
   drop(id: string): Promise<void>;
   /** Puts a ready-made or saved canvas in place of the current one. */
-  load(graph: Graph): void;
+  load(graph: Graph, savedId?: string): void;
   /** What else stands in the list of canvases, before the ready-made ones. */
   more?(): Child;
   /** Whether a node can be added here and now. */
@@ -89,7 +89,7 @@ export interface Desk {
   second(): void;
   /** True while a tap on the main button has to wait. */
   readonly busy?: boolean;
-  /** The strip above the bar on a narrow screen. */
+  /** The results shortcut when the side column is closed. */
   peek(): { readonly text: string; readonly rest: string; readonly live?: boolean };
   /** True while something moves, so the page refreshes a few times a second. */
   readonly moving: boolean;
@@ -124,7 +124,10 @@ const isHere = (f: Feature | Elsewhere): f is Feature => "open" in f;
 
 /** The page around the canvas. It knows how things look, and asks the open feature what they say. */
 export class Shell {
-  readonly narrow = matchMedia("(max-width: 759px)");
+  private readonly compact = matchMedia("(max-width: 759px)");
+  get narrow() {
+    return document.documentElement.classList.contains("thread") ? { matches: true } : this.compact;
+  }
   readonly wide = matchMedia("(min-width: 1100px)");
   canvas!: CanvasView;
   desk!: Desk;
@@ -151,6 +154,7 @@ export class Shell {
   private readonly redo = iconButton("חזרה על הפעולה", "redo", () => this.desk.board.redo());
   private readonly runs = button("", "record", () => undefined, { class: "b quiet runs" });
   private goLook = "";
+  private revision = 0;
   /** What the list of steps was drawn for, so that it follows the canvas. */
   private listed = "";
 
@@ -246,7 +250,7 @@ export class Shell {
     $("results").replaceChildren(tabs, pane);
     desk.panel.mount(tabs, pane);
     this.inspect();
-    desk.shown?.();
+    if (this.server?.active !== false) desk.shown?.();
     this.tick();
     if (!placed && !desk.begins) requestAnimationFrame(() => this.canvas.fit());
     if (at !== undefined) desk.goTo?.(at);
@@ -264,22 +268,21 @@ export class Shell {
   }
   /** Fills the parts of the page that every feature shares, once. */
   start() {
-    fill($("bar"), this.go, h("div", { class: "facts" }, this.time, this.state), this.second);
-    fill($("peek"), this.peekText, icon("up"));
+    fill($("bar"), this.go, this.second);
+    fill($("facts"), this.time, this.state);
+    fill($("peek"), icon("page"), this.peekText, icon("up"));
     fill(
       $("tools"),
-      iconButton("סידור", "tidy", () => {
-        this.desk.board.tidy(this.canvas.height);
-        this.canvas.fit();
-      }),
-      iconButton("התאמה למסך", "fit", () => this.canvas.fit()),
       iconButton("הוספת צומת", "plus", () => this.pick({}), { class: "ib add" }),
+      iconButton("התאמה למסך", "fit", () => this.canvas.fit()),
     );
     $("scrim").addEventListener("click", () => void this.close());
-    let tapped = -Infinity;
+    let tapped = -Infinity,
+      lastDesk: Desk | undefined;
     this.go.addEventListener("click", () => {
       // The button changes its meaning with every tap, so the second half of a double tap is ignored.
-      if (performance.now() - tapped < 700 || this.desk.busy) return;
+      if ((lastDesk === this.desk && performance.now() - tapped < 700) || this.desk.busy) return;
+      lastDesk = this.desk;
       tapped = performance.now();
       this.desk.go(Promise.resolve(this.reading ? undefined : this.close()));
     });
@@ -299,17 +302,34 @@ export class Shell {
       this.tick();
     });
     window.addEventListener("keydown", (e) => this.key(e));
-    for (const m of [this.narrow, this.wide])
-      m.addEventListener("change", () => {
-        void this.close();
-        this.drawShelf();
-        this.inspect();
-        this.desk.panel.redraw();
-        this.canvas.fit();
-      });
+    const resize = () => {
+      void this.close();
+      this.drawShelf();
+      this.inspect();
+      this.desk.panel.redraw();
+      this.canvas.resize();
+    };
+    for (const m of [this.compact, this.wide]) m.addEventListener("change", resize);
+    new MutationObserver(resize).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
     if (!this.server) return;
     this.server.onPlace = (place) => void this.visit(place).catch(complain);
     this.server.onBack = () => this.back();
+    this.server.onToolbar = ({ action }) => {
+      if (!document.documentElement.classList.contains("thread")) return;
+      if (action === "choose") this.choose();
+      else this.activate();
+    };
+    this.server.onActive = (active) => {
+      if (active) this.desk.shown?.();
+      else this.desk.left?.();
+    };
+  }
+  /** The card, the page and the thread use the same guarded start/stop action. */
+  activate() {
+    this.go.click();
   }
   /** The back button of the device. Answers false when nothing was open, so back means leaving. */
   back() {
@@ -382,10 +402,11 @@ export class Shell {
               {
                 type: "button",
                 class: "which",
+                "aria-label": `פייפליינים · ${feature.title}`,
                 "aria-haspopup": "dialog",
                 onclick: () => this.choose(),
               },
-              icon(feature.icon),
+              h("strong", {}, icon("tidy"), "פייפליינים"),
               // A Latin name that is too long loses its end this way, and not its beginning.
               h("span", { dir: "auto" }, feature.title),
               icon("down"),
@@ -393,12 +414,27 @@ export class Shell {
           )
         : h("h1", {}, feature.title),
       this.runs,
-      this.undo,
-      this.redo,
-      desk.top,
-      button("קנבסים", "boards", () => this.boards(), {
-        class: "b quiet",
-        "aria-label": "קנבסים",
+      iconButton("פעולות בקנבס", "more", () => {
+        this.sheet("פעולות בקנבס", [
+          h(
+            "div",
+            { class: "actions" },
+            this.undo,
+            this.redo,
+            button(
+              "סידור",
+              "tidy",
+              () => {
+                void this.close();
+                this.desk.board.tidy(this.canvas.height);
+                this.canvas.fit();
+              },
+              { class: "b quiet" },
+            ),
+          ),
+          desk.top,
+          button("קנבסים", "boards", () => this.boards(), { class: "b quiet" }),
+        ]);
       }),
     );
     $("peek").setAttribute("aria-label", `פתיחת ${this.panelTitle}`);
@@ -573,7 +609,7 @@ export class Shell {
   private drawShelf() {
     this.listed = this.addable();
     $("app").classList.toggle("closed", this.closed);
-    if (this.wide.matches)
+    if (this.wide.matches && !this.narrow.matches)
       fill(
         $("shelf"),
         h("h2", { style: "margin-bottom:8px" }, "הוספת צומת"),
@@ -591,15 +627,30 @@ export class Shell {
       desk.above?.(id),
       def.fields.map((f) => {
         if (f.when && !f.when(n.params)) return undefined;
+        const initial = f.unset === undefined ? f.value : null;
+        const reset = iconButton(`איפוס ${f.label} לברירת מחדל`, "undo", () => {
+          board.setParam(id, f.id, structuredClone(initial));
+          this.again();
+        });
+        const changed = (value: FieldEdit["value"]) => {
+          reset.disabled = JSON.stringify(value ?? null) === JSON.stringify(initial);
+        };
         const edit: FieldEdit = {
           value: f.unset === undefined ? (n.params[f.id] ?? f.value) : n.params[f.id],
           params: n.params,
           set: (v, redraw) => {
             board.setParam(id, f.id, v);
+            changed(v);
             if (redraw) this.again();
           },
         };
-        return fieldOr(f, edit, () => desk.field?.(id, f, edit) ?? fieldView(f, edit));
+        changed(edit.value);
+        return h(
+          "div",
+          { class: "setting-row" },
+          fieldOr(f, edit, () => desk.field?.(id, f, edit) ?? fieldView(f, edit)),
+          reset,
+        );
       }),
       desk.below?.(id),
       h(
@@ -694,8 +745,8 @@ export class Shell {
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
   }
 
-  load(graph: Graph) {
-    this.desk.load(graph);
+  load(graph: Graph, savedId?: string) {
+    this.desk.load(graph, savedId);
     void this.close();
     this.desk.board.tidy(this.canvas.height);
     if (this.desk.begins) this.canvas.begin();
@@ -728,7 +779,7 @@ export class Shell {
               {
                 type: "button",
                 class: "item grow",
-                onclick: () => this.load(structuredClone(c.graph)),
+                onclick: () => this.load(structuredClone(c.graph), c.id),
               },
               h(
                 "span",
@@ -791,8 +842,24 @@ export class Shell {
       fill(this.go, icon(go.icon), h("span", {}, go.label));
       this.go.classList.toggle("stop", go.look === "stop");
       this.go.disabled = go.look === "off";
+      this.go.dataset.icon = go.icon;
+      this.go.title = go.label;
+      this.go.setAttribute("aria-label", go.label);
+      this.server?.publish({
+        t: "toolbar",
+        revision: ++this.revision,
+        picker: "פייפליינים",
+        title: this.feature.title,
+        label: go.label,
+        icon: go.icon,
+        disabled: this.go.disabled,
+        stopping: go.look === "stop",
+      });
     }
     if (time !== undefined) this.time.textContent = time;
+    this.time.hidden = !this.desk.moving;
+    $("facts").hidden = !tone && !this.desk.moving && !second;
+    $("facts").title = text;
     this.state.textContent = text;
     this.state.className = `state ${tone ?? ""}`;
     this.second.hidden = !second;
@@ -804,7 +871,8 @@ export class Shell {
     this.drawBar();
     const { text, rest, live } = this.desk.peek();
     $("peek").classList.toggle("live", live ?? false);
-    this.peekText.textContent = text || rest;
+    this.peekText.textContent = text || this.panelTitle;
+    $("peek").title = text || rest;
     this.peekText.classList.toggle("dim", !text);
   }
 }

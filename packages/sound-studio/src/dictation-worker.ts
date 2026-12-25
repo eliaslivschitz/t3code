@@ -35,6 +35,7 @@ const post = (
 
 /** The recognition that a phone has of its own, where the way leaves that to a computer. */
 const OWN_EAR = "zipformer";
+const DEVICE = "cpu";
 /** After a wait the words come piece by piece, and not all at once at the end. */
 const MOST = 2 * SR;
 const QUIET = 90 * SR;
@@ -47,6 +48,7 @@ interface Entry {
   readonly learning: VoiceLearning | undefined;
   /** The steps that it goes on without, and why. */
   readonly failed: Map<string, string>;
+  loading?: typeof says.load;
   waiting: Float32Array[];
   finishing: boolean;
   busy: boolean;
@@ -57,7 +59,13 @@ interface Entry {
 }
 let candidate: { key: string; save: () => Promise<void> } | undefined;
 const entries = new Map<string, Entry>();
-const asks = new Map<number, { resolve: (text: string) => void; reject: (e: Error) => void }>();
+says.load = (file, label, got) => {
+  for (const entry of entries.values()) entry.loading?.(file, label, got);
+};
+const asks = new Map<
+  number,
+  { key: string; resolve: (text: string) => void; reject: (e: Error) => void }
+>();
 let nextAsk = 0;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
@@ -65,14 +73,15 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).sli
 async function follow(key: string, files: readonly Pinned[]) {
   const kept = await Promise.all(files.map(isKept)),
     coming = new Map(files.filter((_, i) => !kept[i]).map((f) => [f.url, 0]));
-  if (!coming.size) return;
+  const entry = entries.get(key);
+  if (!entry || !coming.size) return;
   // One of them can be on its way already, for a dictation that was cancelled.
   for (const url of coming.keys()) coming.set(url, arrived.get(url) ?? 0);
   const sizes = new Map(files.map((f) => [f.url, f.bytes])),
     total = [...coming.keys()].reduce((sum, url) => sum + sizes.get(url)!, 0);
   const tell = () =>
     post({ op: "loading", key, got: [...coming.values()].reduce((a, b) => a + b, 0), total });
-  says.load = (file, _label, got) => {
+  entry.loading = (file, _label, got) => {
     if (!coming.has(file.url)) return;
     coming.set(file.url, got);
     tell();
@@ -112,6 +121,7 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
       : undefined;
   const host: StepsHost = {
     profile: learning,
+    localDevice: DEVICE,
     run: async (node, model, feeds, options) => {
       await followed;
       await rest();
@@ -132,7 +142,8 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
       new Promise((resolve, reject) => {
         const node = graph.nodes.find((n) => n.id === id)!,
           ask = nextAsk++;
-        asks.set(ask, { resolve, reject });
+        if (entry.closed) return reject(new Error("Dictation closed"));
+        asks.set(ask, { key, resolve, reject });
         post({
           op: "rewrite",
           key,
@@ -294,6 +305,11 @@ self.addEventListener(
     if (m.op === "close") {
       entry.closed = true;
       entries.delete(m.key);
+      for (const [id, ask] of asks) {
+        if (ask.key !== m.key) continue;
+        asks.delete(id);
+        ask.reject(new Error("Dictation closed"));
+      }
       void entry.dictation.close();
       return;
     }

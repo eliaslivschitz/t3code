@@ -8,7 +8,7 @@ import type {
 import type { Voice } from "./app.ts";
 import { sameCanvas } from "./bind.ts";
 import {
-  clean,
+  fits,
   sameWire,
   type BoardNode,
   type Field,
@@ -101,12 +101,14 @@ export interface Docs {
 
 /** Live pictures on some of the cards, such as what the camera sees. */
 export interface Pictures {
+  readonly showing: boolean;
   /** After every change of the canvas, before its cards are drawn. */
   draw(edit: PipeEdit): void;
   /** The picture of a card that has one. */
   of(id: string): HTMLElement | undefined;
   /** Whether the canvas is on screen. What makes the pictures stops when it is not. */
   look(on: boolean): void;
+  pause(paused: boolean): void;
 }
 
 /**
@@ -150,7 +152,7 @@ export interface Pipe {
   /** Follows a change of one card with what goes along with it. `key` is empty for a new card. */
   settle?(graph: Graph, node: BoardNode, key: string, base: Values | undefined, see: See): void;
   /** Runs at the end of every edit. For wires that follow from which cards there are. */
-  arrange?(graph: Graph): void;
+  arrange?(graph: Graph, base: Values | undefined): void;
   /** The ids that cards have once they are saved, by the ids that they have now, where those differ. */
   savedIds?(graph: Graph): ReadonlyMap<string, string>;
   /** The settings alone decide which cards there are and where they stand, so an edit moves them. */
@@ -161,6 +163,7 @@ export interface Pipe {
   hint?(node: BoardNode): string | undefined;
   /** The middle of a card. Without it the card lists its settings. */
   says?(node: BoardNode, see: See, now: PipeEdit): string | undefined;
+  cardAction?(id: string, desk: PipeDesk): { el: HTMLElement; update(): void } | undefined;
   /** Made once for each open page. */
   pictures?(server: Server): Pictures;
   /** Why a card does nothing now, when that is not its own switch, such as "כבוי". */
@@ -178,10 +181,14 @@ export interface Pipe {
   readonly main?: {
     readonly label: string;
     readonly icon: string;
+    readonly draft?: boolean;
+    stopping?(desk: PipeDesk): boolean;
     /** Whether it can be done with this canvas, here. Without it, always. */
     offered?(desk: PipeDesk): boolean;
     run(desk: PipeDesk): void;
   };
+  /** A choice that changes which settings the card offers. */
+  above?(node: BoardNode, desk: PipeDesk): HTMLElement | undefined;
   /** What stands under the settings of a card, such as a button that leads elsewhere. */
   below?(node: BoardNode, desk: PipeDesk): HTMLElement | undefined;
   /** Whether saving these takes the permission to start work, such as agents, on top of settings. */
@@ -209,10 +216,6 @@ function place(next: Graph, old: Graph) {
 }
 
 /** Whether this kit has every card and every wire of a canvas. */
-const fits = (kit: Kit, graph: Graph) => {
-  const known = clean(kit, graph);
-  return known.nodes.length === graph.nodes.length && known.wires.length === graph.wires.length;
-};
 
 interface Kept {
   readonly graph: Graph;
@@ -230,7 +233,17 @@ export class PipeDesk extends PipeEdit implements Desk {
   readonly face: PipeFace;
   readonly panel: PipePanel;
   readonly begins = true;
-  readonly moving = false;
+  capture?:
+    | {
+        readonly bar: Bar;
+        meter(id: string): string | undefined;
+        finish(): void;
+        cancel(): void;
+      }
+    | undefined;
+  get moving() {
+    return !!this.capture;
+  }
   readonly pictures: Pictures | undefined;
   /** What is saved now, also where the draft could not take it in. */
   private latest: Values | undefined;
@@ -263,6 +276,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     // The first to hear of a change, so the page finds the pictures when it draws the cards.
     if (pictures) this.board.onChange((part) => part === "graph" && pictures.draw(this));
     server.onEnv((moved) => {
+      if (moved) this.capture?.cancel();
       if (moved || (this.trouble && server.here?.state === "on")) this.listen();
       this.heard();
     });
@@ -300,6 +314,7 @@ export class PipeDesk extends PipeEdit implements Desk {
    * `start` is what a new canvas begins with, before anything of it is saved.
    */
   private async follow(start?: Start) {
+    this.capture?.cancel();
     const turn = ++this.turn;
     for (const stop of this.stops.splice(0)) stop();
     this.begin = undefined;
@@ -449,6 +464,8 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   /** Shows a canvas that started from `base`. `placed` says that all of its cards have a place. */
   private put(graph: Graph, base: Values, placed = true) {
+    this.run?.stop?.();
+    this.run = undefined;
     if (!this.base) this.unseen = "look";
     if (!placed) this.unseen = "place";
     this.base = base;
@@ -474,6 +491,8 @@ export class PipeDesk extends PipeEdit implements Desk {
     if (this.pipe.voices) void this.hearVoices();
   }
   left() {
+    this.capture?.cancel();
+    if (this.run?.stop) this.look(undefined);
     this.pictures?.look(false);
   }
   /** Looked up each time, because the sound canvas may have recorded another one meanwhile. */
@@ -676,7 +695,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     });
   }
   /** Goes back to what is saved. The undo button brings the draft back. */
-  private discard() {
+  discard() {
     const { docs } = this.pipe;
     if (docs && !docs.has(this.base!, this.doc)) {
       const { doc: id, place: env } = this,
@@ -888,13 +907,15 @@ export class PipeDesk extends PipeEdit implements Desk {
     return undefined;
   }
   above(id: string) {
-    const { problems, warnings } = this.reading,
+    const node = this.board.node(id)!,
+      { problems, warnings } = this.reading,
       still = this.still(id),
       say = (tone: string, texts: readonly (string | undefined)[]) =>
         texts.map((text) => text && h("p", { class: `said ${tone}` }, text)),
       of = (notes: readonly Note[]) => notes.filter((n) => n.node === id).map((n) => n.text);
     return [
       this.run?.above?.(id),
+      this.about(node).above?.(node, this),
       ...say("bad", of(problems)),
       ...say("warn", of(warnings)),
       // The canvas has no warnings about a card that takes no part, so the open card says all of it.
@@ -903,11 +924,36 @@ export class PipeDesk extends PipeEdit implements Desk {
         : say("warn", [still === OFF ? undefined : still, this.lacks(this.board.node(id)!)])),
     ];
   }
+  private trace(id: string) {
+    const { graph } = this.board;
+    const path = new Set([id]);
+    const says = new Map<string, readonly [string, Look]>();
+    for (const key of path) {
+      const issue = this.reading.problems.find((note) => note.node === key);
+      const off = this.still(key) ?? this.lacks(this.board.node(key)!);
+      if (issue || off) {
+        says.set(key, [issue?.text ?? off!, issue ? "failed" : "off"]);
+        continue;
+      }
+      const wires = graph.wires.filter((w) => w.from === key);
+      for (const wire of wires) path.add(wire.to);
+      says.set(key, [wires.length ? `חיבורים יוצאים · ${wires.length}` : "סוף המסלול", ""]);
+    }
+    void this.shell.close();
+    this.look({
+      title: `חיבורים מ־${this.title(id)} · ללא הפעלה`,
+      path,
+      says,
+      took: (wire) => says.get(wire.from)?.[1] === "" && path.has(wire.to),
+    });
+  }
   below(id: string) {
     const node = this.board.node(id)!;
     return [
       this.lacks(node) === undefined ? undefined : builder(this, id),
       this.about(node).below?.(node, this),
+      this.board.graph.wires.some((w) => w.from === id) &&
+        button("בדיקת חיבורים מכאן", "tidy", () => this.trace(id), { class: "b quiet" }),
     ];
   }
   hint(id: string) {
@@ -969,6 +1015,7 @@ export class PipeDesk extends PipeEdit implements Desk {
       : "אין עכשיו חיבור לאף מחשב";
   }
   bar(): Bar {
+    if (this.capture) return this.capture.bar;
     const { main, away } = this,
       { problems, warnings } = this.reading,
       headline = this.base ? (this.pipe.headline?.(this.reading.values, this.see) ?? "") : "",
@@ -992,32 +1039,49 @@ export class PipeDesk extends PipeEdit implements Desk {
       return [`הכול שמור${this.ofDevice ? " במכשיר הזה" : ""}`, ""];
     };
     const [text, tone] = state(),
+      stopping = main?.stopping?.(this),
+      saveLabel = this.pipe.saveLabel?.(this) ?? "לשמור",
       ready = !this.saving && (problems.length > 0 || (this.allowed && !away));
     return {
-      go: idle
-        ? { label: "לבחור או להתחיל", icon: "boards" }
-        : this.dirty
-          ? {
-              label: this.pipe.saveLabel?.(this) ?? "לשמור",
-              icon: "check",
-              ...(ready ? {} : { look: "off" as const }),
-            }
-          : main && this.base
-            ? { label: main.label, icon: main.icon }
-            : { label: "לשמור", icon: "check", look: "off" },
+      go: stopping
+        ? { label: "עצירת התצוגה", icon: "stop", look: "stop" }
+        : idle
+          ? { label: "לבחור או להתחיל", icon: "boards" }
+          : this.dirty
+            ? {
+                label: saveLabel,
+                icon: "check",
+                ...(ready ? {} : { look: "off" as const }),
+              }
+            : main && this.base
+              ? { label: main.label, icon: main.icon }
+              : { label: "לשמור", icon: "check", look: "off" },
       time: headline,
       text,
       tone: tone ?? "",
-      second: this.dirty && !this.saving ? "לבטל שינויים" : "",
+      second: stopping
+        ? this.dirty && ready
+          ? saveLabel
+          : ""
+        : this.dirty && !this.saving
+          ? main?.draft
+            ? main.label
+            : "לבטל שינויים"
+          : "",
     };
   }
   go() {
+    if (this.capture) return this.capture.finish();
+    if (this.main?.stopping?.(this)) return this.main.run(this);
     if (!this.sources.length) this.shell.boards();
     else if (this.dirty) void this.save();
     else this.main?.run(this);
   }
   second() {
-    if (this.dirty) this.discard();
+    if (this.capture) return this.capture.cancel();
+    if (this.main?.stopping?.(this)) return void this.save();
+    if (this.dirty && this.main?.draft) this.main.run(this);
+    else if (this.dirty) this.discard();
   }
   peek() {
     const open = this.docTitle;
@@ -1037,6 +1101,7 @@ class PipeFace implements Face {
   card(id: string, live: HTMLElement): CardFace {
     const { board } = this.desk,
       def = board.def(id),
+      action = this.desk.pipe.cardAction?.(id, this.desk),
       power = this.desk.power(id),
       words = h("div", { class: "words" }),
       on = () => board.node(id)!.params[power!] === true,
@@ -1050,10 +1115,11 @@ class PipeFace implements Face {
             onclick: () => board.setParam(id, power, !on()),
           })
         : undefined;
-    fill(live, words, this.desk.pictures?.of(id));
+    fill(live, words, this.desk.pictures?.of(id), action?.el);
     return {
       ...(flip ? { button: flip } : {}),
       update: () => {
+        action?.update();
         const text = this.desk.says(id);
         if (words.textContent !== text) words.textContent = text;
         flip?.setAttribute("aria-checked", String(on()));
@@ -1061,6 +1127,8 @@ class PipeFace implements Face {
     };
   }
   foot(id: string): ReturnType<Face["foot"]> {
+    const meter = this.desk.capture?.meter(id);
+    if (meter !== undefined) return [meter, ""];
     const { reading, run } = this.desk,
       done = run?.says.get(id);
     if (done) return done;

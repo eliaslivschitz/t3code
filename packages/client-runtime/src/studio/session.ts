@@ -31,7 +31,7 @@ import {
 } from "./host.ts";
 import { magicOps, magicTopics } from "./magicHandlers.ts";
 import { memoryOps, memoryTopics } from "./memoryHandlers.ts";
-import type { StudioOps, StudioPlace, StudioTopics, ToStudio } from "./protocol.ts";
+import type { StudioOps, StudioPlace, StudioToolbar, StudioTopics, ToStudio } from "./protocol.ts";
 import { taskOps, taskTopics } from "./tasksHandlers.ts";
 
 const VERSION = 1;
@@ -86,6 +86,16 @@ const Message = Schema.Union([
     input: Schema.optionalKey(Schema.Unknown),
   }),
   Schema.Struct({ t: Schema.Literal("stop"), id: Schema.Int }),
+  Schema.Struct({
+    t: Schema.Literal("toolbar"),
+    revision: Schema.Int,
+    picker: Schema.String,
+    title: Schema.String,
+    label: Schema.String,
+    icon: Schema.String,
+    disabled: Schema.Boolean,
+    stopping: Schema.Boolean,
+  }),
   Schema.Struct({ t: Schema.Literal("covered"), covered: Schema.Boolean }),
 ]);
 const isMessage = Schema.is(Message);
@@ -112,6 +122,12 @@ function messageOf(cause: Cause.Cause<unknown>) {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface ThreadStudioControls extends StudioToolbar {
+  readonly choose: () => void;
+  readonly go: () => void;
+}
+export type PublishStudioControls = (controls: ThreadStudioControls | null) => void;
+
 export interface StudioSession {
   /** Takes one message as it came, as an object or as JSON. Anything else is ignored. */
   readonly receive: (message: unknown) => void;
@@ -128,6 +144,7 @@ export function openStudioSession(
   host: StudioHost,
   send: (message: ToStudio) => void,
   place?: StudioPlace,
+  publish?: PublishStudioControls,
 ): StudioSession {
   const asks = new Map<number, AbortController>();
   const watches = new Map<number, { readonly start: () => void; readonly stop: () => void }>();
@@ -267,6 +284,7 @@ export function openStudioSession(
           // The page loaded again: whatever the last one waited for is gone.
           forget();
           covered = false;
+          publish?.(null);
           met = true;
           ({ page } = message);
         }
@@ -277,11 +295,19 @@ export function openStudioSession(
           topics: offered(topics),
           env: host.preferredEnvironment(),
           sound: host.sound,
+          ...(publish ? { toolbar: true } : {}),
           ...(first ? { place: first } : {}),
           ...(again ? { again } : {}),
         });
         first = undefined;
         if (!active) send({ t: "active", active: false });
+      } else if (message.t === "toolbar") {
+        const owner = page;
+        const invoke = (action: "choose" | "go") => {
+          if (!closed && active && page === owner)
+            send({ t: "toolbar", action, revision: message.revision });
+        };
+        if (met) publish?.({ ...message, choose: () => invoke("choose"), go: () => invoke("go") });
       } else if (message.t === "covered") covered = message.covered;
       else if (message.t === "ask") void ask(message);
       else watch(message);
@@ -310,6 +336,7 @@ export function openStudioSession(
       if (closed) return;
       forget();
       closed = true;
+      publish?.(null);
     },
   };
 }

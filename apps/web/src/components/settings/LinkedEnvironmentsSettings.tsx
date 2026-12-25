@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { peerLinkOverview, peerLinkRow } from "@t3tools/client-runtime/peer-link-presentation";
 import { peerLinkRoutes } from "@t3tools/client-runtime/connection";
 import {
   linkBackBlockLabel,
@@ -27,7 +28,14 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { CheckIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  RefreshCwIcon,
+} from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
@@ -50,7 +58,7 @@ import {
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
-import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { connectionPhaseDotClassName, ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -66,11 +74,11 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow } from "./settingsLayout";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -113,10 +121,8 @@ export function LinkedEnvironmentsSettings({
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const links = useEnvironmentQuery(
-    peerLinkEnvironment.list({ environmentId, input: {} }),
-    useMessages(),
-  );
+  const m = useMessages();
+  const links = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }), m);
   // Links made outside this client bump nothing the shared list reads, so showing the panel
   // asks again. Listing probes every linked environment, too costly for a timer nobody asked for.
   // A list still loading counts as read now, so the next return to the window asks again.
@@ -134,17 +140,32 @@ export function LinkedEnvironmentsSettings({
   const search = searchableSetting("linked-environments");
   // A batch needs at least two other machines this app has saved.
   const otherMachines = useEnvironments().environments.length - 1;
+  const now = useNowMinute();
+  const overview = peerLinkOverview(
+    links.data?.links,
+    DateTime.toEpochMillis(DateTime.makeUnsafe(now)),
+    links.isPending,
+    !!links.error,
+    m,
+  );
   return (
-    <SettingsSection
-      {...(isSearchTarget ? { id: search.id } : {})}
+    <FoldedSettingsSection
+      id={isSearchTarget ? search.id : `${search.id}-${environmentId}`}
       title={
-        <>
-          {search.title}
-          {" · "}
-          <span dir={textDirection(environmentLabel)}>{environmentLabel}</span>
-        </>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="wrap-anywhere">{gt`Linked from ${{ environment: environmentLabel }}`}</span>
+          <span
+            className={
+              overview.attention
+                ? "text-xs text-warning-foreground"
+                : "text-xs text-muted-foreground"
+            }
+          >
+            {overview.label}
+          </span>
+        </span>
       }
-      headerAction={
+      control={
         <div className="flex items-center gap-2">
           <Button
             size="icon-xs"
@@ -182,7 +203,7 @@ export function LinkedEnvironmentsSettings({
           />
         ))
       )}
-    </SettingsSection>
+    </FoldedSettingsSection>
   );
 }
 
@@ -201,39 +222,46 @@ function LinkedEnvironmentRow({
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
-  const status = checking ? gt`Checking…` : peerLinkStatusText(health, gt);
+  const [expanded, setExpanded] = useState(false);
+  const { caption, phase } = peerLinkRow(
+    link,
+    DateTime.toEpochMillis(DateTime.makeUnsafe(nowMinute)),
+    checking,
+    m,
+  );
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <div className={ITEM_ROW_CLASSNAME}>
-      <div className={ITEM_ROW_INNER_CLASSNAME}>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <ConnectionStatusDot
-              tooltipText={status}
-              dotClassName={
-                checking || health.kind === "unreachable"
-                  ? "bg-muted-foreground/30"
-                  : health.kind !== "reachable"
-                    ? "bg-destructive"
-                    : health.expiresInDays === null
-                      ? "bg-success"
-                      : "bg-warning"
-              }
-              pingClassName={null}
-            />
-            <h3
-              className="text-sm font-medium wrap-anywhere text-foreground"
-              dir={textDirection(link.label)}
-            >
-              {link.label}
-            </h3>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {m(accessConfig[link.access].label)} · {status}
-          </p>
+    <div className="px-3 sm:px-4">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="flex w-full items-center gap-2 rounded-md py-2.5 text-start outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <ArrowRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <ConnectionStatusDot dotClassName={connectionPhaseDotClassName(phase)} />
+        <span className="min-w-0 flex-1">
+          <span
+            className="block text-sm font-medium wrap-anywhere text-foreground"
+            dir={textDirection(link.label)}
+          >
+            {link.label}
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            {caption} · {m(accessConfig[link.access].label)}
+          </span>
+        </span>
+        <Chevron aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      </button>
+      {expanded ? (
+        <div className="space-y-2 pb-3 ps-5">
+          {!checking && (health.kind !== "reachable" || health.expiresInDays !== null) ? (
+            <p className="text-xs wrap-anywhere text-warning-foreground">
+              {peerLinkStatusText(health, gt)}
+            </p>
+          ) : null}
           <PeerLinkAddresses link={link} showResponse={!checking && health.kind !== "expired"} />
-        </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          {canUnlink ? (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -242,9 +270,9 @@ function LinkedEnvironmentRow({
             >
               {busy ? gt`Forgetting…` : gt`Forget`}
             </Button>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

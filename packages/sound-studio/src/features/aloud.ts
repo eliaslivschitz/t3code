@@ -336,7 +336,25 @@ const TRY: Tab = {
       el: h(
         "div",
         {},
-        h("div", { class: "field" }, h("label", { for: "aloud-text" }, "מה להקריא"), text),
+        h(
+          "div",
+          { class: "field" },
+          h(
+            "div",
+            { class: "row" },
+            h("label", { for: "aloud-text", class: "grow" }, "מה להקריא"),
+            button(
+              "ברירת מחדל",
+              "undo",
+              () => {
+                text.value = SAMPLE;
+                text.focus();
+              },
+              { class: "b quiet small", "aria-label": "איפוס הטקסט להקראה לברירת מחדל" },
+            ),
+          ),
+          text,
+        ),
         actions,
         note,
       ),
@@ -491,6 +509,7 @@ export const aloud: Pipe = {
   below,
   tabs: [TRY],
   main: {
+    draft: true,
     label: "לשמוע דוגמה",
     icon: "play",
     offered: (desk) => placeOf(desk.reading.values) !== "off",

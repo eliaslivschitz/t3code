@@ -84,6 +84,15 @@ class Link {
   home: string | null;
   onPlace: ((place: StudioPlace) => void) | undefined;
   onBack: (() => void) | undefined;
+  onToolbar: ((message: Extract<ToStudio, { t: "toolbar" }>) => void) | undefined;
+  private controls: Extract<FromStudio, { t: "toolbar" }> | undefined;
+  private toolbar: boolean;
+  publish(controls: Extract<FromStudio, { t: "toolbar" }>) {
+    this.controls = controls;
+    if (this.toolbar) this.send(controls);
+  }
+  active = true;
+  onActive: ((active: boolean) => void) | undefined;
   private readonly send: (message: FromStudio) => void;
   private offers: ReadonlySet<string>;
   private readonly waiting = new Map<number, Waiting>();
@@ -94,6 +103,8 @@ class Link {
   constructor(send: (message: FromStudio) => void, ready: Ready) {
     this.send = send;
     this.sound = ready.sound;
+    this.toolbar = !!ready.toolbar;
+    document.documentElement.toggleAttribute("data-toolbar", this.toolbar);
     this.offers = new Set([...ready.ops, ...ready.topics]);
     this.home = ready.env;
   }
@@ -123,8 +134,14 @@ class Link {
       this.watching.delete(message.id);
       w?.lost?.(new Refusal(message.code, message.message));
     } else if (message.t === "place") this.onPlace?.(message.place);
-    else if (message.t === "back") this.onBack?.();
-    else if (message.t === "ready" && !message.again) {
+    else if (message.t === "toolbar") {
+      if (this.active && this.toolbar && message.revision === this.controls?.revision)
+        this.onToolbar?.(message);
+    } else if (message.t === "back") this.onBack?.();
+    else if (message.t === "active") {
+      this.active = message.active;
+      this.onActive?.(message.active);
+    } else if (message.t === "ready" && !message.again) {
       // The app started over and forgot what this page follows, and what it asked.
       this.offers = new Set([...message.ops, ...message.topics]);
       for (const w of this.waiting.values()) {
@@ -133,6 +150,9 @@ class Link {
       }
       this.waiting.clear();
       for (const w of this.watching.values()) w.start();
+      this.toolbar = !!message.toolbar;
+      document.documentElement.toggleAttribute("data-toolbar", this.toolbar);
+      if (this.controls) this.publish(this.controls);
       this.covered(this.isCovered);
     }
   }
@@ -237,7 +257,21 @@ export class Server {
   set onPlace(f: (place: StudioPlace) => void) {
     this.link.onPlace = f;
   }
-  set onBack(f: () => void) {
+  get active() {
+    return this.link.active;
+  }
+  set onActive(f: (active: boolean) => void) {
+    this.link.onActive = f;
+    if (!this.link.active) f(false);
+  }
+  publish = (controls: Extract<FromStudio, { t: "toolbar" }>) => this.link.publish(controls);
+  set onToolbar(f: Link["onToolbar"]) {
+    this.link.onToolbar = f;
+  }
+  get onBack() {
+    return this.link.onBack;
+  }
+  set onBack(f: (() => void) | undefined) {
     this.link.onBack = f;
   }
   /** Whether this app knows an op or a topic. */

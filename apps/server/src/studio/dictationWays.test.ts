@@ -16,6 +16,8 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { openDictationWays, type DictationWaysView } from "@t3tools/sound-studio/ways";
+import { graphOf, shapeWithOwnEar } from "@t3tools/sound-studio/steps";
+import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
 const between = (type: string, params = {}) => ({
@@ -172,6 +174,40 @@ function open(saved: Partial<typeof ServerSettings.Encoded>) {
   };
 }
 afterEach(() => void vi.unstubAllGlobals());
+
+it("keeps the chosen recognizer on the phone through a pipeline change", async () => {
+  const menu = open({ speechSteps: between("whisper", { lang: "en" }) });
+  try {
+    await menu.first();
+    expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(true);
+    await menu.next();
+    const steps = menu.settings().speechSteps;
+    expect(hasDrawnSteps(steps)).toBe(true);
+    const { graph, problems } = shapeWithOwnEar(graphOf(steps!), "zipformer");
+    expect(problems).toEqual([]);
+    expect(graph.nodes.find((n) => n.id === "whisper")).toMatchObject({
+      type: "whisper",
+      params: { lang: "he" },
+    });
+    expect(graph.wires.map((w) => [w.from, w.to])).toEqual([
+      ["mic", "whisper"],
+      ["whisper", "draft"],
+    ]);
+    expect(menu.settings().speechEngine).toBe("hex");
+
+    expect(await menu.choose("made:עברית עם ניקוי רעשים")).toBe(true);
+    await menu.next();
+    const cleaned = shapeWithOwnEar(graphOf(menu.settings().speechSteps!), "zipformer");
+    expect(cleaned.problems).toEqual([]);
+    expect(cleaned.graph.wires.map((w) => [w.from, w.to])).toEqual([
+      ["mic", "dpdfnet"],
+      ["dpdfnet", "zipformer"],
+      ["zipformer", "draft"],
+    ]);
+  } finally {
+    menu.close();
+  }
+});
 
 it("keeps the way that nobody saved when another one is chosen", async () => {
   const menu = open({

@@ -61,7 +61,6 @@ export const studioVoice: StudioVoice = {
     if (correction !== undefined) chooseDraftCorrection(correction);
     for (const tell of saved) tell();
   },
-  // The switch for corrections tells nobody. It is on another screen, and coming back reads it again.
   onChanged: (listener) => {
     saved.add(listener);
     const stops = [

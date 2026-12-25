@@ -4,6 +4,7 @@ import {
   isFixed,
   portName,
   type Board,
+  type Field,
   type Graph,
   type Near,
   type Port,
@@ -74,6 +75,7 @@ export class CanvasView {
   private x = 0;
   private y = 0;
   private zoom = 1;
+  private fitted: readonly string[] | "all" | undefined;
   private held: Held | undefined;
   private loose: { x: number; y: number } | undefined;
   /** Where each canvas was left, so coming back to it shows the same part. */
@@ -84,12 +86,22 @@ export class CanvasView {
     this.board = board;
     this.face = face;
     this.pointers();
-    new ResizeObserver(() => this.drawWires()).observe(this.view);
+    // A thread can change width without crossing a media breakpoint, even while Studio is hidden.
+    let width = this.view.clientWidth;
+    new ResizeObserver(() => {
+      const next = this.view.clientWidth;
+      if (next && next !== width) {
+        width = next;
+        this.resize();
+      }
+      this.drawWires();
+    }).observe(this.view);
   }
   /** Shows another canvas. Answers false when it was never on screen, so it has no place yet. */
   show(board: Board, face: Face) {
     this.places.set(this.board, { x: this.x, y: this.y, zoom: this.zoom });
     this.board = board;
+    this.fitted = undefined;
     this.face = face;
     this.held = undefined;
     this.loose = undefined;
@@ -97,6 +109,30 @@ export class CanvasView {
     if (place) ({ x: this.x, y: this.y, zoom: this.zoom } = place);
     this.render();
     return place !== undefined;
+  }
+
+  private slider(id: string, field: Extract<Field, { type: "range" }>) {
+    const value = this.board.node(id)!.params[field.id],
+      output = h("span", { class: "num" }),
+      input = h("input", {
+        type: "range",
+        dir: "ltr",
+        min: field.min,
+        max: field.max,
+        step: field.step,
+        "aria-label": field.label,
+        oninput: () => show(),
+        onchange: () => this.board.setParam(id, field.id, Number(input.value)),
+      }),
+      show = () => {
+        output.textContent =
+          field.id === "volume"
+            ? Math.round(Number(input.value) * 100) + "%"
+            : input.value + (field.unit ? ` ${field.unit}` : "");
+      };
+    input.value = String(value ?? field.value);
+    show();
+    return h("div", { class: "dial", "data-act": "" }, output, input);
   }
 
   render() {
@@ -109,8 +145,24 @@ export class CanvasView {
       this.cards,
       graph.nodes.map((n) => {
         const def = this.board.def(n.id),
+          solo = !graph.nodes.some(
+            (other) =>
+              other !== n && Math.abs(other.y - n.y) < 100 && Math.abs(other.x - n.x) < 282,
+          ),
+          port = def.outputs[0] ?? def.inputs[0],
+          tone = port ? this.board.kit.kinds[port.kind]!.color : "--text",
           live = h("div", { class: "live" }),
           foot = h("footer"),
+          range = def.fields.find(
+            (f) =>
+              f.type === "range" &&
+              (!f.when || f.when(n.params)) &&
+              (n.type === "shader_effect" ||
+                n.type === "vision_model" ||
+                n.type === "highpass" ||
+                n.type === "listen" ||
+                (n.type === "gain" && !n.params.auto)),
+          ),
           face = this.face.card(n.id, live),
           ports = (side: "in" | "out", list = this.portsOf(n.id, side)) =>
             h(
@@ -137,18 +189,24 @@ export class CanvasView {
           el = h(
             "div",
             {
-              class: "card",
+              class: solo ? "card solo" : "card",
               "data-id": n.id,
               tabindex: "0",
-              style: `left:${n.x}px;top:${n.y}px`,
+              style: `left:${n.x}px;top:${n.y}px;--tone:var(${tone})`,
               onkeydown: (e: Event) => {
-                if ((e as KeyboardEvent).key === "Enter" && e.target === e.currentTarget)
+                if ((e as KeyboardEvent).key === "Enter" && e.target === e.currentTarget) {
+                  this.board.wire = undefined;
+                  this.held = undefined;
+                  this.board.selected = n.id;
+                  this.board.tell("select");
                   this.act.inspect(n.id);
+                }
               },
             },
             ports("in"),
             h("header", {}, icon(def.icon), h("h2", {}, this.face.title(n.id)), face.button),
             live,
+            range?.type === "range" ? this.slider(n.id, range) : undefined,
             foot,
             ports("out"),
           );
@@ -190,7 +248,7 @@ export class CanvasView {
     const list = this.portsOf(id, side),
       i = list.findIndex((p) => p.id === port),
       // Matches `justify-content: space-around` of the port row, without asking for a layout.
-      x = n.x + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
+      x = el.offsetLeft + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
     return { x, y: side === "in" ? n.y : n.y + el.offsetHeight };
   }
   private curve(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -204,7 +262,8 @@ export class CanvasView {
       const el = this.parts.get(n.id)?.el,
         from = stops.at(-1)!;
       if (!el || n.id === w.from || n.id === w.to) continue;
-      const right = n.x + el.offsetWidth,
+      const left = el.offsetLeft,
+        right = left + el.offsetWidth,
         bottom = n.y + el.offsetHeight;
       if (n.y < from.y || bottom > b.y) continue;
       // Close enough to the curve that `curve` draws between these two ends.
@@ -213,8 +272,8 @@ export class CanvasView {
           return from.x + (b.x - from.x) * at * at * (3 - 2 * at);
         },
         x = xAt((n.y + bottom) / 2);
-      if ([xAt(n.y), x, xAt(bottom)].every((at) => at < n.x - 6 || at > right + 6)) continue;
-      const side = x < (n.x + right) / 2 ? n.x - 16 : right + 16;
+      if ([xAt(n.y), x, xAt(bottom)].every((at) => at < left - 6 || at > right + 6)) continue;
+      const side = x < (left + right) / 2 ? left - 16 : right + 16;
       stops.push({ x: side, y: n.y }, { x: side, y: bottom });
     }
     return [...stops, b]
@@ -374,7 +433,7 @@ export class CanvasView {
   private apply() {
     this.world.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`;
     this.world.classList.toggle("far", this.zoom < 0.5);
-    const dot = 24 * this.zoom * (this.zoom < 0.5 ? 2 : 1);
+    const dot = 20 * this.zoom * (this.zoom < 0.5 ? 2 : 1);
     this.view.style.backgroundSize = `${dot}px ${dot}px`;
     this.view.style.backgroundPosition = `${this.x}px ${this.y}px`;
   }
@@ -392,6 +451,7 @@ export class CanvasView {
       next = Math.min(2, Math.max(0.22, this.zoom * f));
     this.x = px - ((px - this.x) * next) / this.zoom;
     this.y = py - ((py - this.y) * next) / this.zoom;
+    this.fitted = undefined;
     this.zoom = next;
     this.apply();
   }
@@ -405,15 +465,25 @@ export class CanvasView {
     this.y += BELOW_HINT - top;
     this.apply();
   }
-  fit() {
-    const { nodes } = this.board.graph;
+  resize() {
+    const fitted = this.fitted;
+    if (fitted === "all") return this.fit();
+    if (fitted) {
+      const targets = this.board.graph.nodes.filter((n) => fitted.includes(n.id));
+      if (targets.length) return this.fit(targets);
+    }
+    this.begin();
+  }
+  fit(nodes = this.board.graph.nodes) {
+    this.fitted = nodes === this.board.graph.nodes ? "all" : nodes.map((n) => n.id);
     if (!nodes.length) return;
     const r = this.view.getBoundingClientRect(),
-      left = Math.min(...nodes.map((n) => n.x)),
-      right = Math.max(...nodes.map((n) => n.x + 208)),
+      cards = nodes.map((n) => this.parts.get(n.id)!.el),
+      left = Math.min(...cards.map((el) => el.offsetLeft)),
+      right = Math.max(...cards.map((el) => el.offsetLeft + el.offsetWidth)),
       top = Math.min(...nodes.map((n) => n.y)),
       bottom = Math.max(...nodes.map((n) => n.y + this.height(n.id))),
-      zoom = Math.min((r.width - 36) / (right - left), (r.height - 56) / (bottom - top), 1.1),
+      zoom = Math.min((r.width - 24) / (right - left), (r.height - 56) / (bottom - top), 1.1),
       above = Math.max(...nodes.map((n) => this.clear(n.id) - (n.y - top) * zoom));
     this.zoom = Math.max(0.22, Math.min(zoom, (r.height - above - 28) / (bottom - top)));
     this.x = (r.width - (left + right) * this.zoom) / 2;
@@ -424,17 +494,23 @@ export class CanvasView {
   begin() {
     this.fit();
     const { nodes } = this.board.graph,
-      { width } = this.view.getBoundingClientRect(),
-      across = Math.max(...nodes.map((n) => n.x)) - Math.min(...nodes.map((n) => n.x)) + 208,
-      // A phone is held near and shows few cards anyway, so there the words come first.
-      readable = width >= 760 ? 0.75 : Math.min(1, Math.max(0.9, (width - 36) / across));
+      { width, height } = this.view.getBoundingClientRect(),
+      top = Math.min(...nodes.map((n) => n.y)),
+      visible = nodes.filter((n) => n.y < top + Math.max(160, height - 96)),
+      left = Math.min(...visible.map((n) => n.x)),
+      across = Math.max(...visible.map((n) => n.x)) - left + 208,
+      readable = width >= 760 ? 0.86 : Math.min(1, Math.max(0.73, (width - 24) / across));
     if (this.zoom >= readable || !nodes.length) return;
-    const top = Math.min(...nodes.map((n) => n.y)),
-      first = nodes.filter((n) => n.y < top + 40),
-      middle = first.reduce((a, n) => a + n.x + 104, 0) / first.length;
-    this.zoom = readable;
-    this.x = width / 2 - middle * readable;
-    this.y = 28 - top * readable;
+    const first = nodes.filter((n) => n.y < top + 40),
+      middle =
+        across * readable <= width - 23
+          ? left + across / 2
+          : first.reduce((a, n) => a + n.x + 104, 0) / first.length;
+    const extent = Math.max(...visible.map((n) => n.y + this.height(n.id))) - top;
+    this.fitted = undefined;
+    this.zoom = Math.min(readable, Math.max(0.8, (height - 38) / extent));
+    this.x = width / 2 - middle * this.zoom;
+    this.y = 18 - top * this.zoom;
     this.apply();
   }
   /** Where a new node goes when nothing says otherwise. */
@@ -461,9 +537,10 @@ export class CanvasView {
     const n = this.board.node(id);
     if (!n) return;
     const r = this.view.getBoundingClientRect(),
-      x = n.x * this.zoom + this.x,
+      card = this.parts.get(id)!.el,
+      x = card.offsetLeft * this.zoom + this.x,
       y = n.y * this.zoom + this.y,
-      w = 208 * this.zoom,
+      w = card.offsetWidth * this.zoom,
       t = this.height(id) * this.zoom,
       above = this.clear(id);
     if (x < 8) this.x += 8 - x;
@@ -558,6 +635,7 @@ export class CanvasView {
       if (!moved && Math.hypot(dx, dy) < 8) return;
       moved = true;
       if (mode === "pan") {
+        this.fitted = undefined;
         this.x = origin.x + dx;
         this.y = origin.y + dy;
         this.apply();

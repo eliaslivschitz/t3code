@@ -302,10 +302,17 @@ export class App extends Board<GraphNode, NodeDef> {
     await this.rejoining;
     return this.engine.phase === "live";
   }
-  async record() {
+  async record(current: () => boolean) {
     if (await this.recording()) return;
     this.player.stop();
-    await this.engine.live(this.graph, nameAt(Date.now()), await this.clips(this.graph));
+    await this.engine.live(
+      this.graph,
+      nameAt(Date.now()),
+      await this.clips(this.graph),
+      undefined,
+      current,
+    );
+    if (!current()) return;
     this.at = 0;
     this.names = {};
     this.followed();

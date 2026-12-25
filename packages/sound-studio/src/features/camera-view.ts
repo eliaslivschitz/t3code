@@ -9,9 +9,10 @@ export interface CameraView {
   /** The picture after the pipeline's effect, or as the camera sees it. */
   readonly effect: boolean;
 }
-type State = StudioLiveCamera["state"] | "nowhere";
+type State = StudioLiveCamera["state"] | "nowhere" | "paused";
 
 const SAID: Record<State, string> = {
+  paused: "התצוגה נעצרה",
   starting: "מתחיל",
   on: "",
   busy: "המצלמה בשימוש",
@@ -98,11 +99,14 @@ export class CameraViews {
     this.state = server?.has("camera.live") ? "starting" : "nowhere";
     document.addEventListener("visibilitychange", () => this.turn());
   }
-  /** Leaving the canvas ends the camera at once. The cards keep their last picture. */
+  get showing() {
+    return this.looked && this.cards.size > 0;
+  }
   look(on: boolean) {
     this.looked = on;
     if (!on) this.shrink();
     this.turn();
+    this.say();
   }
   /** Runs the camera while somebody can see a view, and only then. */
   private turn() {
@@ -181,7 +185,7 @@ export class CameraViews {
     this.say();
   }
   private say() {
-    for (const screen of this.screens()) screen.say(this.state, this.text);
+    for (const screen of this.screens()) screen.say(this.looked ? this.state : "paused", this.text);
   }
   private screens() {
     return this.large ? [...this.cards.values(), this.large] : [...this.cards.values()];
@@ -265,6 +269,7 @@ export class CameraViews {
     (large.el as HTMLDialogElement).close();
     large.el.remove();
     this.restore?.();
+    this.restore = undefined;
   }
 }
 

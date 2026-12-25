@@ -10,11 +10,13 @@ import { addable, shownOf, Steps, written } from "./agent-steps.ts";
 import { defaults, portName, type BoardNode, type Graph } from "./board.ts";
 import { differences } from "./differences.ts";
 import { OWN } from "./extras.ts";
-import { OF_DEVICE, PIPES } from "./features/pipes.ts";
+import { OF_DEVICE, PIPES as pipelines } from "./features/pipes.ts";
+import { savedSound } from "./features/sound-saved.ts";
 import { PipeEdit } from "./pipe-edit.ts";
 import type { Doc, Note, Pipe, Values } from "./pipe.ts";
 import { Refusal, Server, type Line } from "./server.ts";
 
+const PIPES = [...pipelines, savedSound];
 const SECONDS = 12,
   LONG = 240,
   LISTED = 12;
@@ -166,9 +168,7 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
     const found = PIPES.find((p) => p.id === feature || p.title === feature);
     if (found) return found;
     throw new Impossible(
-      feature === "sound"
-        ? "The canvases of Sound cannot be edited from here yet."
-        : `The studio has no "${feature}".`,
+      `The studio has no "${feature}".`,
       PIPES.map((p) => `${p.id} (${p.title})`),
     );
   };
@@ -187,7 +187,8 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
           : `"${pipe.title}" is one canvas, so leave "canvas" out.`,
         listed(docs ?? []),
       );
-    else if (!edit.base) throw new Impossible('It needs "canvas".', listed(docs ?? []));
+    else if (!edit.base || (pipe === savedSound && !edit.doc))
+      throw new Impossible('It needs "canvas".', listed(docs ?? []));
     return edit;
   }
   /**
@@ -212,10 +213,7 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
   return {
     async list(feature) {
       const features = [],
-        elsewhere = [
-          "Sound",
-          ...OF_DEVICE.map(({ title }) => `"${title}" (every device has its own)`),
-        ];
+        elsewhere = OF_DEVICE.map(({ title }) => `"${title}" (every device has its own)`);
       for (const pipe of feature ? [pipeOf(feature)] : PIPES) {
         const edit = await enter(pipe),
           docs = docsOf(edit),

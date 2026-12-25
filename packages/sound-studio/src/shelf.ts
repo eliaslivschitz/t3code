@@ -18,8 +18,7 @@ const json = (canvases: Canvases) => JSON.parse(JSON.stringify(canvases)) as Stu
 
 /**
  * What a person saved under a name in one feature. It is on this device and on the computers, and
- * from there on the other devices. A canvas here never changes after it was saved, so only what came
- * and what went has to travel.
+ * from there on the other devices. Local saves create copies. The server may update a saved graph.
  */
 export class Shelf {
   canvases: Canvases = [];
@@ -58,6 +57,10 @@ export class Shelf {
     // The phone app runs this too, and its engine has no `structuredClone`.
     const copy = JSON.parse(JSON.stringify(graph)) as Graph,
       canvas = { id: Date.now().toString(36), name, graph: copy };
+    // Named canvases travel between devices. Cleanup instructions and the spoken cue stay local.
+    if (this.feature === "dictation")
+      for (const node of copy.nodes)
+        if (node.type === "cleanup") node.params = { model: node.params.model };
     await this.keep((was) => [canvas, ...was]);
     return canvas;
   }
@@ -69,8 +72,9 @@ export class Shelf {
     return false;
   }
   /** Answers what a person has to know about it, if anything. */
-  async add(name: string, graph: Graph) {
+  async add(name: string, graph: Graph, saved?: (canvas: SavedCanvas) => void) {
     const canvas = await this.put(name, graph);
+    saved?.(canvas);
     if (this.server && !isSmall(canvas))
       return "הוא גדול מדי כדי לעבור למכשירים האחרים, אז הוא רק כאן";
     const late = new Promise<undefined>((resolve) => setTimeout(resolve, PATIENCE)),

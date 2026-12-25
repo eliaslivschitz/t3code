@@ -30,7 +30,7 @@ import {
   shownQuestion,
   sureFields,
 } from "./magic-questions.ts";
-import { DESTINATIONS, ENDS, PREFIX, STARTS, TAIL } from "./magic-stages.ts";
+import { DESTINATIONS, ENDS, PREFIX, STARTS, TAIL, TRIAL } from "./magic-stages.ts";
 
 export const WAY = "way",
   KNOW = "know";
@@ -541,11 +541,15 @@ export function savedWay(values: Values): MagicComposerFlow {
   };
 }
 /** The way that the cards on a canvas make. A start or an end that nothing is wired to is no part. */
-export function wayOn({ nodes, wires }: Graph, base: Values): MagicComposerFlow {
+export function wayOn({ nodes, wires: all }: Graph, base: Values): MagicComposerFlow {
   const saved = savedWay(base),
+    sample = nodes.find((n) => n.type === TRIAL),
+    wires = all.filter((w) => w.from !== sample?.id),
     parts = nodes.filter(
       ({ id, type }) =>
-        !TAIL.has(type) && (!EDGES.has(type) || wires.some((w) => w.from === id || w.to === id)),
+        type !== TRIAL &&
+        !TAIL.has(type) &&
+        (!EDGES.has(type) || wires.some((w) => w.from === id || w.to === id)),
     ),
     ids = new Set(parts.map((n) => n.id));
   return {

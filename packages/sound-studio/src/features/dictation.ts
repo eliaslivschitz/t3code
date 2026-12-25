@@ -2,8 +2,10 @@ import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { bind, readFrom, shownOn } from "../bind.ts";
 import {
   defaults,
+  freshId,
   kindOfStop,
   kitOf,
+  ROW,
   wiresOf,
   type BoardNode,
   type Graph,
@@ -11,12 +13,14 @@ import {
 } from "../board.ts";
 import { focusWay, personalVoice } from "../focus.ts";
 import { button, h } from "../dom.ts";
+import { select } from "../fields.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Pipe, PipeDesk, Values } from "../pipe.ts";
 import { DEFS, downloadOf, GROUPS, KIT, VOICES } from "../registry.ts";
 import type { See } from "../see.ts";
 import { ALWAYS, cardsOn, DOUBTFUL, DRAFT, needsVoice, voiceKind } from "./dictation-cards.ts";
 import {
+  attachCleanup,
   drawn,
   enter,
   entersOnce,
@@ -35,6 +39,8 @@ import { STEPS, voicesOf } from "./dictation-voices.ts";
 import {
   CLEANUP,
   CORRECTION,
+  CUE,
+  PROMPT,
   engineSays,
   MODEL,
   onDevice,
@@ -62,8 +68,7 @@ const ENGINE_PATHS = [
   BINDS = [
     ...ENGINE_PATHS.map((path) => bind("engine", path, path)),
     bind("engine", "words", WORDS, linesOf, wordsOf),
-    bind("draft", "clean", CLEANUP),
-    bind("draft", "model", MODEL),
+    bind("cleanup", "model", MODEL),
     // Fixing every phrase is having no card that checks, so there it has nothing to show.
     bind(
       "check",
@@ -78,13 +83,37 @@ const ENGINE_PATHS = [
   ],
   AFTER = ["draft", "check", "correct"];
 
-/** Which cards there are decides the wires from the draft on. */
-function arrange(graph: Graph) {
+function cleanupFields(values: Values) {
+  const prompt = values[PROMPT];
+  if (!prompt || typeof prompt !== "object" || !("mode" in prompt)) return {};
+  return { mode: prompt.mode, instructions: prompt.customInstructions, cue: values[CUE] ?? "" };
+}
+
+function arrange(graph: Graph, base: Values = {}) {
+  // Older canvases kept cleanup on the draft card.
+  const draft = graph.nodes.find((n) => n.type === "draft");
+  if (draft && "clean" in draft.params) {
+    const { clean, model, ...params } = draft.params;
+    draft.params = params;
+    if (clean === true && !graph.nodes.some((n) => n.type === "cleanup"))
+      graph.nodes.push({
+        id: "cleanup",
+        type: "cleanup",
+        x: draft.x,
+        y: draft.y - ROW,
+        params: { model },
+      });
+  }
+  const cleanup = graph.nodes.find((n) => n.type === "cleanup");
+  if (cleanup && !cleanup.params.mode)
+    cleanup.params = { ...cleanup.params, ...cleanupFields(base) };
+
   const line = AFTER.filter((id) => graph.nodes.some((n) => n.id === id));
   graph.wires = [
     ...graph.wires.filter((w) => w.out !== DRAFT),
     ...line.slice(1).map((to, i) => ({ from: line[i]!, out: DRAFT, to, in: DRAFT })),
   ];
+  if (cleanup) attachCleanup(graph);
   showEnter(graph);
 }
 function draw(values: Values): Graph {
@@ -104,13 +133,14 @@ function draw(values: Values): Graph {
         card("mic"),
         ...(recognizes ? [card("engine")] : []),
         ...nodes,
+        ...(values[CLEANUP] === true ? [card("cleanup")] : []),
         card("draft"),
         ...(values[THRESHOLD] === ALWAYS ? [] : [card("check")]),
         card("correct"),
       ],
       wires,
     };
-  arrange(graph);
+  arrange(graph, values);
   return graph;
 }
 /** What a new card begins with: what is saved for it, or the first voice that it can listen for. */
@@ -126,6 +156,7 @@ function known({ type }: Pick<BoardNode, "type">, base: Values, see: See): Param
 
 interface Made {
   readonly title: string;
+  readonly local?: true;
   readonly note: string;
   /** What differs from the usual on each card. */
   readonly cards?: Readonly<Record<string, Params>>;
@@ -206,8 +237,22 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "בלי Hex",
-      note: "מודל קטן לעברית שכותב תוך כדי דיבור, גם במחשב בלי כרטיס מסך",
+      local: true,
+      note: "Zipformer של ivrit.ai · עברית תוך כדי דיבור",
       way: ["mic > zipformer > draft"],
+    },
+    {
+      title: "עברית עם ניקוי רעשים",
+      local: true,
+      note: "DPDFNet מנקה את השמע לפני התמלול החי ב־Zipformer",
+      way: ["mic > dpdfnet > zipformer > draft"],
+    },
+    {
+      title: "תמלול מדויק בעברית",
+      local: true,
+      note: "Whisper Turbo של ivrit.ai · כותב אחרי הפסקה בדיבור ודורש יותר זיכרון",
+      cards: { whisper: { lang: "he" } },
+      way: ["mic > whisper > draft"],
     },
     {
       title: "המנוע המובנה",
@@ -221,12 +266,16 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
   const verified = cards.voiceprint?.verify === true,
     who = verified ? personalVoice(voicesOf(see, "person")) : undefined,
     wires = wiresOf(way),
-    stay = graph.nodes.filter((n) => n.type === "check" || kit.defs.get(n.type)!.fixed),
+    stay = graph.nodes.filter(
+      (n) => n.type === "cleanup" || n.type === "check" || kit.defs.get(n.type)!.fixed,
+    ),
     ids = new Set([...stay.map((n) => n.id), ...wires.flatMap((w) => [w.from, w.to])]),
     next: Graph = {
       nodes: [...ids].map((id) => {
         const type = kindOfStop(id),
-          like = graph.nodes.find((n) => n.id === id) ?? graph.nodes.find((n) => n.type === type);
+          like =
+            graph.nodes.find((n) => n.id === id && n.type === type) ??
+            graph.nodes.find((n) => n.type === type);
         return {
           id,
           type,
@@ -244,8 +293,79 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
       }),
       wires: [...wires],
     };
-  arrange(next);
+  arrange(next, base);
   return next;
+}
+
+const recognizers = ["engine", "zipformer", "whisper"];
+
+/** Only the regular recognizer has a reserved id. Its settings live outside speechSteps. */
+function switchRecognizer(desk: PipeEdit, id: string, type: string) {
+  const { board, see } = desk,
+    node = board.node(id),
+    def = board.kit.defs.get(type);
+  if (
+    !node ||
+    !def ||
+    node.type === type ||
+    !recognizers.includes(node.type) ||
+    !recognizers.includes(type) ||
+    (type === "engine" && board.node("engine")) ||
+    (type !== "engine" && lacking(type, see))
+  )
+    return;
+  const nextId = type === "engine" ? "engine" : node.type === "engine" ? freshId() : id;
+  const params = type === "engine" ? shownOn(BINDS, type, desk.base ?? {}) : defaults(def);
+  board.change((graph) => {
+    graph.nodes = graph.nodes.map((n) => (n.id === id ? { ...n, type, id: nextId, params } : n));
+    if (nextId !== id)
+      graph.wires = graph.wires.map((w) => ({
+        ...w,
+        from: w.from === id ? nextId : w.from,
+        to: w.to === id ? nextId : w.to,
+      }));
+  });
+  return nextId;
+}
+
+function recognizerPicker(node: BoardNode, desk: PipeDesk) {
+  if (!recognizers.includes(node.type)) return;
+  const { board, see } = desk,
+    device = see.get("voice.device"),
+    local = onDevice(see);
+  if (device?.route === "device" && !local)
+    return h(
+      "p",
+      { class: "said warn" },
+      "בגרסה הזו ההכתבה במכשיר משתמשת במנוע המערכת. כדי להריץ את הקנבס אפשר לבחור מחשב בהגדרות.",
+    );
+  const options = (
+    [
+      ["engine", local ? "ברירת המחדל במכשיר" : "המנוע של המחשב"],
+      ["zipformer", "Zipformer · עברית חיה"],
+      ["whisper", "Whisper Turbo · לפי שפה"],
+    ] as const
+  ).filter(
+    ([type]) =>
+      type === node.type || (type === "engine" ? !board.node("engine") : !lacking(type, see)),
+  );
+  if (options.length < 2) return;
+  return h(
+    "div",
+    { class: "field" },
+    h("label", { for: "dictation-recognizer" }, "מנוע התמלול בפייפליין"),
+    select("dictation-recognizer", options, node.type, (type) => {
+      const next = switchRecognizer(desk, node.id, type);
+      if (next) desk.shell.show(next);
+    }),
+    h(
+      "small",
+      {},
+      local
+        ? "התמלול מתבצע במכשיר. בשימוש הראשון ייתכן שתידרש הורדת מודל. השמירה מעדכנת את הפייפליין המשותף."
+        : "ההחלפה שומרת על החיבורים. בחירת המכשיר שמקבל את הקול נשארת בהגדרות.",
+    ),
+  );
 }
 
 /** The middle of a card between the microphone and the draft: what was chosen on it. */
@@ -278,6 +398,10 @@ function below(node: BoardNode, desk: PipeDesk) {
           : undefined,
         act(toSettings(desk, "לבחור מי שומע")),
       );
+    case "listen":
+      return say(
+        "בניסיון כאן מחברים ישירות למיקרופון. להשמעה אחרי עיבוד מחברים את היציאה באולפן הקול. כדאי לחבר אוזניות לפני ההקלטה.",
+      );
     case "engine": {
       const { idle } = otherSays(reading.values, see),
         second = node.params.speechEngine === "hex" && node.params.hexOtherModelEnabled === true;
@@ -285,9 +409,7 @@ function below(node: BoardNode, desk: PipeDesk) {
         return say(
           own
             ? "מה שנבחר כאן שייך למחשב. במכשיר הזה Zipformer לעברית עושה את זה, ואם צריך עוד שפות אפשר לשים במקום הכרטיס הזה תמלול אחר."
-            : onDevice(see)
-              ? "מה שנבחר כאן שייך למחשב. כדי שהמכשיר הזה יעבוד לפי הקנבס, שמים כאן כרטיס, למשל תמלול עברית חי."
-              : "מה שנבחר כאן שייך למחשב. הקנבס עובד כשמחשב שומע, ולא כשהמכשיר הזה מתמלל בעצמו.",
+            : "הגדרות המנוע של המחשב ייכנסו לתוקף כשבוחרים להכתיב דרך המחשב.",
         );
       return h(
         "div",
@@ -345,12 +467,16 @@ export const dictation: Pipe = {
   note: "מהמיקרופון ועד הטקסט בהודעה",
   icon: "mic",
   about:
-    "הדרך של מה שאומרים, מהמיקרופון ועד הטיוטה של ההודעה. באמצע אפשר לשים כל כרטיס שמתאים: ניקוי, זיהוי, תנאי, תמלול אחר או ניסוח מחדש. מה שנשמר כאן עובד מכל המכשירים שלך. רק מה שקורה אחרי שהטקסט בטיוטה נדלק בכל מכשיר לעצמו.",
+    "הדרך של מה שאומרים, מהמיקרופון ועד הטיוטה של ההודעה. באמצע אפשר לשים כל כרטיס שמתאים: ניקוי, זיהוי, תנאי, תמלול אחר או ניסוח מחדש. מה שנשמר כאן עובד מכל המכשירים שלך. ניקוי התמלול ותיקון הטיוטה מופעלים בכל מכשיר בנפרד.",
   settings: "voice",
   voices: true,
   sources: (_doc, server) => [
     { from: "settings", paths: [...ENGINE_PATHS, MODEL, THRESHOLD, WORDS, STEPS] },
-    ...(server.has("voice.save") ? [{ from: "voice", paths: [CORRECTION, CLEANUP] } as const] : []),
+    ...(server.has("voice.preferences")
+      ? [{ from: "voice.preferences", paths: [CORRECTION, CLEANUP, PROMPT, CUE] } as const]
+      : server.has("voice.save")
+        ? [{ from: "voice", paths: [CORRECTION, CLEANUP] } as const]
+        : []),
   ],
   // What the sound goes through is what counts, so the canvas is about the computer that gets it.
   on: ({ see }) => see.get("voice.device")?.computer ?? undefined,
@@ -367,6 +493,7 @@ export const dictation: Pipe = {
       between: KIT.between!,
       end: "draft",
     }),
+  offers: (def, desk) => def.type !== "cleanup" || typeof desk.base?.[CLEANUP] === "boolean",
   extra(def) {
     const sound = DEFS.get(def.type);
     return sound && downloadOf(sound);
@@ -377,6 +504,18 @@ export const dictation: Pipe = {
       ...readFrom(BINDS, graph, base),
       [STEPS]: stepsOf(graph, draw(base), base, see),
     };
+    const cleanup = graph.nodes.find((n) => n.type === "cleanup");
+    if (typeof base[CLEANUP] === "boolean") values[CLEANUP] = cleanup !== undefined;
+    const issues = [];
+    if (cleanup && base[PROMPT] && cleanup.params.mode) {
+      const { mode, instructions, cue } = cleanup.params;
+      values[PROMPT] = { mode: String(mode), customInstructions: String(instructions ?? "") };
+      values[CUE] = String(cue ?? "");
+      if (String(instructions ?? "").length > 10_000)
+        issues.push({ node: "cleanup", text: "אפשר לכתוב עד 10,000 תווים בהוראות" });
+      if (String(cue ?? "").length > 50)
+        issues.push({ node: "cleanup", text: "אפשר לכתוב עד 50 תווים במילת התיקון" });
+    }
     // A canvas from another device can ask for what this one does not do.
     for (const path of [CORRECTION, CLEANUP]) if (base[path] === null) values[path] = null;
     if (!graph.nodes.some((n) => n.type === "check")) values[THRESHOLD] = ALWAYS;
@@ -384,6 +523,7 @@ export const dictation: Pipe = {
     return {
       values,
       problems: [
+        ...issues,
         ...stepProblems(graph, values, base, see),
         ...(words === undefined ? [] : [{ node: "engine", text: words }]),
       ],
@@ -394,22 +534,40 @@ export const dictation: Pipe = {
     };
   },
   settle(graph, node, key, base, see) {
-    if (key === "") node.params = { ...node.params, ...known(node, base ?? {}, see) };
-    else if (node.type === "draft" && key === "enter") enter(graph, node);
+    if (key === "") {
+      node.params = { ...node.params, ...known(node, base ?? {}, see) };
+      if (node.type === "cleanup") {
+        node.params = {
+          ...node.params,
+          model: graph.nodes.find((n) => n.type === "correct")?.params.model ?? null,
+        };
+      }
+    } else if (node.type === "draft" && key === "enter") enter(graph, node);
     // One setting, on two cards.
-    else if (key === "model" && AFTER.includes(node.type))
+    else if (key === "model" && (node.type === "cleanup" || node.type === "correct"))
       for (const n of graph.nodes)
-        if (AFTER.includes(n.type) && "model" in n.params)
+        if (n.type === "cleanup" || n.type === "correct")
           n.params = { ...n.params, model: node.params.model };
   },
   arrange,
-  lacks: ({ type }, see) => lacking(type, see),
+  name(node) {
+    if (node.type === "zipformer") return "עברית חיה · Zipformer";
+    if (node.type === "whisper") return "תמלול מדויק · Whisper Turbo";
+    return undefined;
+  },
+  lacks: ({ type }, see) => (type === "listen" ? undefined : lacking(type, see)),
   code: "packages/sound-studio/src/steps.ts, apps/server/src/speech/steps",
   idle(node, desk) {
     const { device, elsewhere, stepsElsewhere, unfixed } = wayOf(desk.reading.values, desk.see);
     switch (node.type) {
       case "mic":
         return device?.route === "off" ? "כבוי במכשיר הזה" : undefined;
+      case "cleanup":
+        return typeof desk.base?.[CLEANUP] !== "boolean"
+          ? "לא זמין במכשיר הזה"
+          : wayOf(desk.reading.values, desk.see).live
+            ? "רק כשהתמלול מתחיל בסוף ההקלטה"
+            : undefined;
       case "draft":
         return undefined;
       case "check":
@@ -417,9 +575,11 @@ export const dictation: Pipe = {
         return unfixed;
       default:
         return onTheWay(desk.board.graph).has(node.id)
-          ? node.type === "engine"
-            ? elsewhere
-            : stepsElsewhere
+          ? node.type === "engine" && onDevice(desk.see)
+            ? undefined
+            : node.type === "engine"
+              ? elsewhere
+              : stepsElsewhere
           : "לא מחובר לדרך, אז הוא לא עושה כלום";
     }
   },
@@ -427,10 +587,16 @@ export const dictation: Pipe = {
     const { values } = desk.reading,
       { live, cleaned } = wayOf(values, see);
     switch (node.type) {
+      case "listen":
+        return desk.board.graph.wires.some((w) => w.from === "mic" && w.to === node.id)
+          ? "השמעה בניסיון בלבד · מומלץ לחבר אוזניות"
+          : "לחבר ישירות למיקרופון או לעבור לאולפן הקול";
       case "mic":
         return routeSays(values, see);
       case "engine":
         return engineSays(values, see);
+      case "cleanup":
+        return node.params.mode === "custom" ? "לפי ההוראות שלי" : "פיסוק, מספרים ותיקונים בקול";
       case "draft":
         return live
           ? ({
@@ -456,14 +622,20 @@ export const dictation: Pipe = {
     return live && !entersOnce(values) ? "תוך כדי דיבור" : "אחרי שמסיימים";
   },
   presets: (desk) =>
-    MADE.filter((m) => !m.cards?.rewrite || lacking("rewrite", desk.see) === undefined).map(
-      (m) => ({
+    MADE.filter((m) => !m.cards?.rewrite || lacking("rewrite", desk.see) === undefined)
+      .sort((a, b) => (onDevice(desk.see) ? Number(!!b.local) - Number(!!a.local) : 0))
+      .map((m) => ({
         title: m.title,
         note: m.note,
         graph: () => made(m, desk),
-      }),
-    ),
+      })),
+  above: recognizerPicker,
   below,
   tabs: [TRY],
-  main: { label: "להקליט ולנסות", icon: "mic", offered: canHear, run: record },
+  main: {
+    draft: true,
+    label: "להקליט ולנסות",
+    icon: "mic",
+    run: (desk) => (canHear(desk) ? record(desk) : desk.openTab(TRY.id)),
+  },
 };

@@ -138,9 +138,6 @@ export function bindAudioGrant(id: string) {
   }
 }
 
-export function useCleanupGrant() {
-  return useLocalStorage(CLEANUP_KEY, null, CleanupGrant)[0];
-}
 export function readCleanupGrant() {
   return readLocalStorageValue(CLEANUP_KEY, null, CleanupGrant);
 }
@@ -148,9 +145,6 @@ export function chooseTranscriptCleanup(enabled: boolean) {
   writeLocalStorageValue(CLEANUP_KEY, enabled ? randomUUID() : null, null, CleanupGrant);
 }
 
-export function useDraftCorrectionGrant() {
-  return useLocalStorage(CORRECTION_KEY, null, CleanupGrant)[0];
-}
 export function readDraftCorrectionGrant() {
   return readLocalStorageValue(CORRECTION_KEY, null, CleanupGrant);
 }

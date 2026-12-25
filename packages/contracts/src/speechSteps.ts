@@ -51,6 +51,13 @@ export type SpeechStepFailure = typeof SpeechStepFailure.Type;
 /** What a step did with a recording that tries a drawn way. */
 export const SpeechStepCard = Schema.Struct({
   id: Schema.String,
+  /** Local models that returned output during a trial, independent of the graph's requested route. */
+  localRun: Schema.optionalKey(
+    Schema.Struct({
+      device: Schema.Literals(["cpu", "gpu", "npu"]),
+      models: Schema.Array(Name),
+    }),
+  ),
   /** What it wrote. */
   text: Schema.optionalKey(Schema.String),
   /** The part of the time that its gate was on, from 0 to 1. */

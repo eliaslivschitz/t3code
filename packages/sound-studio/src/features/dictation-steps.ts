@@ -32,7 +32,19 @@ export const TIDY = "לסדר את מה שנאמר לטקסט כתוב וקצר,
 /** The words wait for the end, and enter the draft together. */
 export const entersOnce = (values: Values) =>
   savedSteps(values)?.nodes.some((n) => n.type === END && n.params.enter === "once") === true;
-const intoDraft = ({ wires }: Graph) => wires.find((w) => w.to === END && w.out !== DRAFT);
+const intoDraft = ({ wires }: Graph) => {
+  const last = wires.find((w) => w.to === END && w.out !== DRAFT);
+  return last?.from === "cleanup" ? wires.find((w) => w.to === "cleanup") : last;
+};
+
+/** Cleanup runs in the composer after the shared transcription steps. */
+export function attachCleanup(graph: Graph) {
+  if (graph.wires.some((w) => w.from === "cleanup" || w.to === "cleanup")) return;
+  const wire = intoDraft(graph);
+  if (!wire) return;
+  graph.wires = graph.wires.map((w) => (w === wire ? { ...w, to: "cleanup" } : w));
+  graph.wires.push({ from: "cleanup", out: "out", to: END, in: "in" });
+}
 /** The card that replaces the words right before they enter. */
 export const lastRewrite = (graph: Graph) =>
   graph.nodes.find((n) => n.type === "rewrite" && n.id === intoDraft(graph)?.from);
@@ -42,7 +54,7 @@ export function enter(graph: Graph, draft: BoardNode) {
     wire = intoDraft(graph);
   if (draft.params.enter === "redo" && !last && wire) {
     const id = freshId(),
-      { x, y } = draft;
+      { x, y } = graph.nodes.find((n) => n.id === wire.to) ?? draft;
     for (const n of graph.nodes) if (n.y >= y) n.y += ROW;
     const params = { ...defaults(MIDDLE.get("rewrite")!), ask: TIDY };
     graph.nodes.push({ id, type: "rewrite", x, y, params });
@@ -54,7 +66,7 @@ export function enter(graph: Graph, draft: BoardNode) {
   } else if (draft.params.enter === "live" && last && wire) {
     const before = graph.wires.find((w) => w.to === last.id);
     graph.nodes = graph.nodes.filter((n) => n !== last);
-    if (draft.y >= last.y + ROW) for (const n of graph.nodes) if (n.y >= draft.y) n.y -= ROW;
+    if (draft.y >= last.y + ROW) for (const n of graph.nodes) if (n.y > last.y) n.y -= ROW;
     graph.wires = [
       ...graph.wires.filter((w) => w.from !== last.id && w.to !== last.id),
       ...(before ? [{ ...before, to: wire.to, in: wire.in }] : []),
@@ -93,7 +105,9 @@ const between = ({ nodes, wires }: Graph) => ({
           ? [{ id, type, params: params as Record<string, Json> }]
           : [],
   ),
-  wires: wires.filter((w) => w.out !== DRAFT),
+  wires: wires
+    .filter((w) => w.out !== DRAFT && w.from !== "cleanup")
+    .map((w) => (w.to === "cleanup" ? { ...w, to: END } : w)),
 });
 
 /** What to save for the way on a canvas. `before` is the canvas of what is saved now. */
@@ -169,6 +183,13 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     )
       problems.push({ text: "חסר חיבור בדרך לאימות הקול." });
   }
+  if (
+    graph.nodes.some((n) => n.type === "cleanup") &&
+    (!way.has("cleanup") ||
+      !graph.wires.some((w) => w.from === "cleanup" && w.to === END) ||
+      graph.wires.some((w) => w.from === "cleanup" && w.to !== END))
+  )
+    problems.push({ node: "cleanup", text: "את ניקוי התמלול מחברים ישירות לפני הטיוטה" });
   if (!way.has("draft"))
     problems.push({ node: "draft", text: "המילים לא מגיעות לכאן. צריך לחבר כרטיס שמוציא טקסט" });
   if (between(graph).nodes.length > MOST)

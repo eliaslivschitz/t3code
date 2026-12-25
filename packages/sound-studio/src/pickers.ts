@@ -207,6 +207,7 @@ export function threadField(
   { value, params, set }: FieldEdit,
   see: See,
   server: Server,
+  reset?: HTMLButtonElement,
 ): HTMLElement {
   const id = `f-${f.id}`,
     projectId = f.project && params[f.project],
@@ -276,7 +277,7 @@ export function threadField(
       "div",
       { class: "row" },
       h("span", { class: "grow" }, chosen),
-      now ? iconButton(f.none, "close", () => set("", true)) : undefined,
+      reset ?? (now ? iconButton(f.none, "close", () => set("", true)) : undefined),
     ),
     search,
     found,

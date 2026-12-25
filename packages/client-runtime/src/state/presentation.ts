@@ -1,3 +1,4 @@
+import { type M, msg } from "gt-i18n";
 import type { MarkedText } from "../errors/translatable.ts";
 import {
   resolveEnvironmentMachineKind,
@@ -271,6 +272,46 @@ export interface EnvironmentConnectionSummary {
    */
   readonly isExpectedOffline?: boolean;
   readonly awaitingApproval?: true;
+}
+
+/** Add-route screens still offer a relay for a machine already saved over LAN or Tailscale. */
+export function unsavedRelayMachines<
+  T extends { readonly environment: { readonly environmentId: EnvironmentId } },
+>(discovered: ReadonlyArray<T>, savedIds: ReadonlyArray<EnvironmentId> | undefined) {
+  if (!savedIds) return discovered;
+  const saved = new Set(savedIds);
+  return discovered.filter(({ environment }) => !saved.has(environment.environmentId));
+}
+
+export function connectionOverview(
+  environments: ReadonlyArray<EnvironmentConnectionSummary>,
+  resolve: M,
+) {
+  const connected = environments.filter(
+    (item) => item.isEnabled && item.connectionState === "connected",
+  ).length;
+  const attention = environments.filter(
+    (item) =>
+      item.isEnabled &&
+      !item.isExpectedOffline &&
+      (item.connectionState === "offline" ||
+        item.connectionState === "error" ||
+        item.connectionState === "unsupported" ||
+        item.awaitingApproval ||
+        (item.connectionState === "reconnecting" && item.connectionError !== null)),
+  );
+  return {
+    label: resolve(msg`${{ connected }} of ${{ total: environments.length }} connected`),
+    attention:
+      attention.length === 0
+        ? null
+        : [
+            resolve(msg("Needs attention")),
+            ...(attention.length > 2
+              ? [attention.length]
+              : attention.map((item) => item.environmentLabel)),
+          ].join(" · "),
+  };
 }
 
 export function projectEnvironmentConnectionSummary(

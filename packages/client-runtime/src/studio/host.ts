@@ -4,6 +4,7 @@ import {
   type EnvironmentSpeechStepsTryResult,
   type ReadAloudSettings,
   type ScopedThreadRef,
+  type SpeechPostProcessingPromptSettings,
   type SpeechSteps,
 } from "@t3tools/contracts";
 import * as Data from "effect/Data";
@@ -73,12 +74,16 @@ export interface StudioVoice {
        * write these in another language.
        */
       readonly terms?: readonly string[];
+      readonly cleanupPrompt?: SpeechPostProcessingPromptSettings;
+      readonly correctionCue?: string;
     }
   >;
-  /** What the switches of the voice page do. Left out where nobody is there to agree to it. */
+  /** Choices made on the dictation canvas. Left out where nobody is there to agree to it. */
   readonly save?: (choice: {
     readonly correction?: boolean;
     readonly cleanup?: boolean;
+    readonly cleanupPrompt?: SpeechPostProcessingPromptSettings;
+    readonly correctionCue?: string;
   }) => Promise<void>;
   readonly onChanged: (listener: () => void) => () => void;
   /** Sends a speech request the way the app's own dictation does. */

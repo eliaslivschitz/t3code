@@ -3,6 +3,8 @@ import {
   CLOUD_SPEECH_LABELS,
   EnvironmentDraftCorrectionRequest,
   EnvironmentSpeechStepsTryRequest,
+  SpeechCorrectionCue,
+  SpeechPostProcessingPromptSettings,
   SpeechSteps,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -44,13 +46,20 @@ const decodeTryHere = Schema.decodeUnknownPromise(TryHere);
 const connectionOf = ({ host, environmentId }: StudioCall) =>
   host.session.preparedConnectionValueAtom(environmentId);
 
-const CHOICES = { "voice.correction": "correction", "voice.cleanup": "cleanup" } as const;
-const isChoice = (path: string): path is keyof typeof CHOICES => path in CHOICES;
+const CHOICES = {
+  "voice.correction": "correction",
+  "voice.cleanup": "cleanup",
+  "voice.cleanupPrompt": "cleanupPrompt",
+  "voice.correctionCue": "correctionCue",
+} as const;
+const isPrompt = Schema.is(SpeechPostProcessingPromptSettings);
+const isCue = Schema.is(SpeechCorrectionCue);
+const isChoice = (path: string): path is keyof typeof CHOICES => Object.hasOwn(CHOICES, path);
 const choicesOf = (choice: Choice, paths: readonly string[]): StudioValues =>
   Object.fromEntries(
     paths.map((path) => {
       if (!isChoice(path)) throw new StudioError("unsupported", `The studio has no ${path}`);
-      return [path, choice[CHOICES[path]]];
+      return [path, choice[CHOICES[path]] ?? null];
     }),
   );
 
@@ -60,12 +69,21 @@ async function saveChoices(voice: StudioVoice, changes: readonly StudioChange[])
     merged = applyChanges(current, changes);
   if (merged.conflicts)
     throw new StudioError("conflict", "Someone changed this meanwhile", current);
-  const next: { correction?: boolean; cleanup?: boolean } = {};
+  const next: {
+    correction?: boolean;
+    cleanup?: boolean;
+    cleanupPrompt?: SpeechPostProcessingPromptSettings;
+    correctionCue?: string;
+  } = {};
   for (const path of paths.filter(isChoice)) {
-    const value = merged.values[path];
-    if (current[path] === null || typeof value !== "boolean")
-      throw new StudioError("unsupported", "This app does not do that");
-    next[CHOICES[path]] = value;
+    const value = merged.values[path],
+      key = CHOICES[path];
+    if (current[path] === null) throw new StudioError("unsupported", "This app does not do that");
+    if (key === "cleanupPrompt" && isPrompt(value)) next.cleanupPrompt = value;
+    else if (key === "correctionCue" && isCue(value)) next.correctionCue = value;
+    else if ((key === "cleanup" || key === "correction") && typeof value === "boolean")
+      next[key] = value;
+    else throw new StudioError("unsupported", "Invalid dictation preference");
   }
   await voice.save!(next);
   return choicesOf(await voice.read(), paths);
@@ -97,7 +115,10 @@ function followChoice(
   };
 }
 
-function deviceOf(host: StudioHost, { destination, terms: _, ...rest }: Choice): StudioVoiceDevice {
+function deviceOf(
+  host: StudioHost,
+  { destination, terms: _, cleanupPrompt: _prompt, correctionCue: _cue, ...rest }: Choice,
+): StudioVoiceDevice {
   const route = (part: Pick<StudioVoiceDevice, "route"> & Partial<StudioVoiceDevice>) => ({
       computer: null,
       computerLive: false,
@@ -259,17 +280,20 @@ export const dictationOps: OpHandlers<StudioDictationOps> = {
   },
 };
 
-export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
-  voice: {
-    local: true,
-    offered: (host) => host.voice?.save !== undefined,
-    input: Paths,
-    watch: ({ host }, { paths }, emit) => {
-      if (!paths.every(isChoice))
-        throw new StudioError("unsupported", "The studio has no such choice");
-      return followChoice(host.voice!, (choice) => emit(choicesOf(choice, paths)), emit.lose);
-    },
+const voicePreferences: TopicHandlers<StudioDictationTopics>["voice"] = {
+  local: true,
+  offered: (host) => host.voice?.save !== undefined,
+  input: Paths,
+  watch: ({ host }, { paths }, emit) => {
+    if (!paths.every(isChoice))
+      throw new StudioError("unsupported", "The studio has no such choice");
+    return followChoice(host.voice!, (choice) => emit(choicesOf(choice, paths)), emit.lose);
   },
+};
+
+export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
+  voice: voicePreferences,
+  "voice.preferences": voicePreferences,
   "voice.device": {
     local: true,
     offered: hasVoice,

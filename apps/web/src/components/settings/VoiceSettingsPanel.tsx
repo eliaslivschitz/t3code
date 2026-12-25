@@ -23,10 +23,8 @@ import {
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  SPEECH_CORRECTION_THRESHOLDS,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
   type ProjectId,
@@ -37,8 +35,6 @@ import {
   type VoiceShortcutMode,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
   cloudSpeechLanguages,
   chooseSetupSpeechModel,
@@ -81,40 +77,22 @@ import {
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
-import {
-  chooseAudioDestination,
-  chooseDraftCorrection,
-  chooseTranscriptCleanup,
-  useCleanupGrant,
-  useDraftCorrectionGrant,
-  useRawAudioChoice,
-} from "../../speech/voiceConsent";
+import { chooseAudioDestination, useRawAudioChoice } from "../../speech/voiceConsent";
 import {
   updateClientSettings,
   useClientSettings,
   useEnvironmentSettings,
 } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-} from "../../modelSelection";
-import { useTextGenerationTargets } from "../../textGenerators";
-import {
-  useEnvironmentProvidersIgnoringCheckedAt,
-  useEnvironments,
-} from "../../state/environments";
+import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import {
   useEnvironmentSpeechInput,
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
-import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
-import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -146,7 +124,6 @@ import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingsInertControl,
   SettingsPageContainer,
   SettingsRow,
@@ -156,8 +133,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { StudioSettingsRow } from "./StudioSettingsRow";
-import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -576,176 +552,6 @@ function ProjectDictionaryRow() {
         />
       </div>
     </SettingsRow>
-  );
-}
-
-/** Cleanup runs on the draft's environment, so its model is an environment setting there. */
-function CleanupModelRow() {
-  const setting = useSearchableSetting();
-  const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
-  const providers =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  const targets = useTextGenerationTargets({
-    environmentId: environment?.environmentId ?? null,
-    settings,
-    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
-    projectId: null,
-    selections: [
-      settings.speechPostProcessingModelSelection,
-      settings.textGenerationModelSelection,
-    ],
-  });
-  const textGenerationProviders = targets.providers;
-  const instanceEntries = targets.entries;
-  const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.speechPostProcessingModelSelection !== null;
-  const selection = resolveAppModelSelectionState(
-    {
-      ...settings,
-      textGenerationModelSelection: resolveSpeechPostProcessingModelSelection(
-        settings,
-        textGenerationProviders,
-      ),
-    },
-    textGenerationProviders,
-  );
-  const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
-    settings,
-    textGenerationProviders,
-    selection.instanceId,
-    selection.model,
-  );
-  const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
-  const setModel = (next: ReturnType<typeof createModelSelection>) => {
-    const reason = modelDisabledReason(next.instanceId, next.model);
-    if (reason) {
-      toastManager.add({
-        type: "error",
-        title: gt`Cleanup model not saved`,
-        description: reason,
-      });
-      return;
-    }
-    updateSettings({ speechPostProcessingModelSelection: next });
-  };
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["speechPostProcessingModelSelection"]}
-      {...setting("speech-post-processing-model")}
-      title={gt`Cleanup model`}
-      description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
-      control={
-        connectedEnvironments.length === 0 ? (
-          <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
-          </span>
-        ) : (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {dedicated && (!hasProvider || !instanceEntry) ? (
-              <span className="text-sm text-muted-foreground">
-                <T>No text generation providers available.</T>
-              </span>
-            ) : null}
-            {dedicated && hasProvider && instanceEntry ? (
-              <>
-                <ProviderModelPicker
-                  environmentId={environment?.environmentId ?? null}
-                  activeInstanceId={selection.instanceId}
-                  model={selection.model}
-                  lockedProvider={null}
-                  instanceEntries={instanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  getModelDisabledReason={modelDisabledReason}
-                  onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
-                  }
-                />
-                <TraitsPicker
-                  provider={instanceEntry.driverKind}
-                  models={instanceEntry.models}
-                  model={selection.model}
-                  modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-                  }
-                />
-              </>
-            ) : null}
-            <Switch
-              checked={dedicated}
-              disabled={!dedicated && !hasProvider}
-              onCheckedChange={(checked) =>
-                updateSettings({
-                  speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                })
-              }
-              aria-label={gt`Use a separate cleanup model`}
-            />
-          </div>
-        )
-      }
-    />
-  );
-}
-
-/** The check runs on the draft's environment, so its strictness is an environment setting there. */
-function CorrectionCheckRow() {
-  const gt = useGT();
-  const { connectedEnvironments } = useSettingsScope();
-  const threshold = useScopedSettings().speechCorrectionThreshold;
-  const updateSettings = useUpdateScopedSettings();
-  const choices: readonly (readonly [number, string])[] = [
-    [SPEECH_CORRECTION_THRESHOLDS.always, gt`Fix every phrase`],
-    [SPEECH_CORRECTION_THRESHOLDS.doubtful, gt`When a mistake is likely`],
-    [SPEECH_CORRECTION_THRESHOLDS.certain, gt`Only a clear mistake`],
-  ];
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["speechCorrectionThreshold"]}
-      title={gt`Check before fixing`}
-      description={gt`How sure the check must be of a mistake before a phrase goes to the model.`}
-      control={
-        <Select
-          value={String(threshold)}
-          disabled={connectedEnvironments.length === 0}
-          onValueChange={(value) => {
-            if (value) updateSettings({ speechCorrectionThreshold: Number(value) });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Check before fixing`} className="max-w-72">
-            <SelectValue>
-              {choices.find(([value]) => value === threshold)?.[1] ??
-                gt`From ${{ percent: Math.round(threshold * 100) }}% likely`}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {choices.map(([value, label]) => (
-              <SelectItem key={value} value={String(value)}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      }
-    />
   );
 }
 
@@ -1486,8 +1292,6 @@ export function VoiceSettingsPanel() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
-  const cleanupEnabled = useCleanupGrant() !== null;
-  const draftCorrectionEnabled = useDraftCorrectionGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
@@ -1614,8 +1418,6 @@ export function VoiceSettingsPanel() {
     "transcription-test",
     "voice-dictionary",
     "speech-project-dictionary",
-    "speech-post-processing-model",
-    "speech-correction-word",
   ];
 
   return (
@@ -1633,9 +1435,6 @@ export function VoiceSettingsPanel() {
           : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
-        "speech-post-processing-model":
-          cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
-        "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
@@ -1908,19 +1707,6 @@ export function VoiceSettingsPanel() {
           </div>
         </SettingsRow>
         <SettingsRow
-          {...setting("speech-post-processing")}
-          title={gt`Clean up transcripts`}
-          devicePreference
-          description={gt`Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.`}
-          control={
-            <Switch
-              aria-label={gt`Clean up transcripts`}
-              checked={cleanupEnabled}
-              onCheckedChange={chooseTranscriptCleanup}
-            />
-          }
-        />
-        <SettingsRow
           {...setting("voice-raw-audio")}
           devicePreference
           description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
@@ -1932,6 +1718,9 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        {studioEnvironmentId ? (
+          <StudioSettingsRow feature="dictation" environmentId={studioEnvironmentId} />
+        ) : null}
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
@@ -2090,115 +1879,7 @@ export function VoiceSettingsPanel() {
               <ProjectDictionaryRow />
             </AdvancedGroup>
           ) : null}
-          {cleanupEnabled ? (
-            <AdvancedGroup title={gt`Cleanup`}>
-              <SettingsRow
-                title={gt`Instructions`}
-                devicePreference
-                description={
-                  settings.speechPostProcessingPrompt.mode === "custom"
-                    ? gt`Your own instructions for cleanup.`
-                    : gt`Fix punctuation, numbers, lists, and spoken corrections.`
-                }
-                control={
-                  <Select
-                    value={settings.speechPostProcessingPrompt.mode}
-                    onValueChange={(value) => {
-                      if (value === "default" || value === "custom")
-                        void updateClientSettings({
-                          speechPostProcessingPrompt: {
-                            mode: value,
-                            customInstructions:
-                              value === "custom" &&
-                              !settings.speechPostProcessingPrompt.customInstructions.trim()
-                                ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
-                                : settings.speechPostProcessingPrompt.customInstructions,
-                          },
-                        });
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Cleanup instructions`}>
-                      <SelectValue>
-                        {settings.speechPostProcessingPrompt.mode === "custom"
-                          ? gt`Custom`
-                          : gt`Built-in`}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      <SelectItem value="default">
-                        <T>Built-in</T>
-                      </SelectItem>
-                      <SelectItem value="custom">
-                        <T>Custom</T>
-                      </SelectItem>
-                    </SelectPopup>
-                  </Select>
-                }
-              >
-                {settings.speechPostProcessingPrompt.mode === "custom" ? (
-                  <div className="mt-3 pb-2">
-                    <DeviceEditorLock>
-                      <Textarea
-                        aria-label={gt`Custom cleanup instructions`}
-                        maxLength={10_000}
-                        value={settings.speechPostProcessingPrompt.customInstructions}
-                        onChange={(event) =>
-                          void updateClientSettings({
-                            speechPostProcessingPrompt: {
-                              mode: "custom",
-                              customInstructions: event.target.value,
-                            },
-                          })
-                        }
-                      />
-                    </DeviceEditorLock>
-                  </div>
-                ) : null}
-              </SettingsRow>
-              {settingsScope !== null ? <CleanupModelRow /> : null}
-              <SettingsRow
-                {...setting("speech-correction-word")}
-                title={gt`Correction cue`}
-                devicePreference
-                description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
-                control={
-                  <Input
-                    key={settings.speechCorrectionWord}
-                    defaultValue={settings.speechCorrectionWord}
-                    maxLength={50}
-                    placeholder="sorry"
-                    aria-label={gt`Correction cue`}
-                    className="@min-[32rem]/settings-row:w-40"
-                    onBlur={(event) => {
-                      const next = event.target.value.trim();
-                      if (next !== settings.speechCorrectionWord)
-                        void updateClientSettings({ speechCorrectionWord: next });
-                    }}
-                  />
-                }
-              />
-            </AdvancedGroup>
-          ) : null}
         </AdvancedSettings>
-      </SettingsSection>
-
-      <SettingsSection title={gt`Dictation fixes`}>
-        <SettingsRow
-          {...setting("speech-draft-correction")}
-          title={gt`Fix dictated phrases`}
-          description={gt`Off by default. After a phrase settles, a direct model API can replace a mistaken word in the composer. The unsent draft around that phrase is sent. Code, paths, and mentions stay put.`}
-          control={
-            <Switch
-              aria-label={gt`Fix dictated phrases`}
-              checked={draftCorrectionEnabled}
-              onCheckedChange={chooseDraftCorrection}
-            />
-          }
-        />
-        {draftCorrectionEnabled && settingsScope !== null ? <CorrectionCheckRow /> : null}
-        {studioEnvironmentId ? (
-          <StudioSettingsRow feature="dictation" environmentId={studioEnvironmentId} />
-        ) : null}
       </SettingsSection>
       <ReadAloudSettingsSection />
     </SettingsPageContainer>

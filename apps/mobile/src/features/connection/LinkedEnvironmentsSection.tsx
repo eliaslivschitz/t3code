@@ -1,7 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { connectionRoutes, routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
-import { peerLinkMetadata, peerLinkRow } from "@t3tools/client-runtime/peer-link-presentation";
+import {
+  peerLinkMetadata,
+  peerLinkOverview,
+  peerLinkRow,
+} from "@t3tools/client-runtime/peer-link-presentation";
 import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useContext, useState } from "react";
@@ -19,15 +23,51 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
-import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
+import {
+  LinkSeveralEnvironmentsAction,
+  useCanLinkSeveralEnvironments,
+} from "./LinkSeveralEnvironments";
 import { useRetryEnvironment } from "./useRetryEnvironment";
 
-export function LinkedEnvironmentsSection(props: {
+export function LinkedEnvironmentsSection({
+  hosts,
+}: {
+  readonly hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
+}) {
+  const gt = useGT();
+  if (hosts.length === 0) return null;
+  return (
+    <View className="mt-5 gap-2">
+      <View className="gap-1 px-1">
+        <Text
+          accessibilityRole="header"
+          className="text-lg font-t3-bold text-foreground"
+        >{gt`Agent links`}</Text>
+        <Text className="text-sm text-foreground-muted">{gt`Arrows show where agents on each machine can work.`}</Text>
+      </View>
+      <SettingsSection separated>
+        {hosts.map((host, index) => (
+          <LinkBranch
+            key={host.environmentId}
+            environmentId={host.environmentId}
+            environmentLabel={host.label}
+            initiallyOpen={index === 0}
+          />
+        ))}
+      </SettingsSection>
+    </View>
+  );
+}
+
+function LinkBranch(props: {
+  readonly initiallyOpen: boolean;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
 }) {
   const gt = useGT();
   const { environmentId, environmentLabel } = props;
+  const [open, setOpen] = useState<boolean | null>(null);
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const links = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }));
   const focused = useIsFocused();
@@ -44,46 +84,96 @@ export function LinkedEnvironmentsSection(props: {
     }, [environmentId, registry]),
   );
 
+  const overview = peerLinkOverview(links.data?.links, nowMs, links.isPending, !!links.error, m);
+  const canLinkSeveral = useCanLinkSeveralEnvironments(environmentId);
+  const hasDetails = canLinkSeveral || !!links.error || !!links.data?.links.length;
+  const expanded =
+    hasDetails && (open ?? (props.initiallyOpen && (links.data?.links.length ?? 0) <= 4));
   return (
-    <View className="mt-5">
-      <SettingsSection
-        title={gt`Linked from ${{ environment: environmentLabel }}`}
-        {...(links.data?.links.length
-          ? {
-              footer: gt`Agents on ${{ environment: environmentLabel }} can use these links even when this device is disconnected from those machines.`,
-            }
-          : {})}
+    <View>
+      <Pressable
+        disabled={!hasDetails}
+        accessibilityRole={hasDetails ? "button" : "text"}
+        accessibilityLabel={gt`Linked from ${{ environment: environmentLabel }}`}
+        accessibilityValue={{ text: overview.label }}
+        accessibilityState={hasDetails ? { expanded } : {}}
+        className="flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+        onPress={() => setOpen(!expanded)}
       >
-        {links.error ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={links.isPending}
-            onPress={links.refresh}
-            className="gap-1 p-4 active:opacity-70"
+        <SymbolView
+          name="point.3.connected.trianglepath.dotted"
+          size={18}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <View className="flex-1 gap-0.5">
+          <Text
+            className="text-base font-t3-bold text-foreground"
+            numberOfLines={expanded ? undefined : 1}
           >
-            <Text className="text-sm text-danger-foreground">{gt`Could not load linked environments`}</Text>
-            <Text className="text-xs text-foreground-muted">{links.error}</Text>
-            <Text className="text-sm text-primary-text">
-              {links.isPending ? gt`Checking…` : gt`Retry`}
-            </Text>
-          </Pressable>
-        ) : !links.data || links.data.links.length === 0 ? (
-          <Text className="p-4 text-sm text-foreground-muted">
-            {links.isPending ? gt`Loading linked environments…` : gt`No linked environments`}
+            {environmentLabel}
           </Text>
-        ) : (
-          links.data.links.map((link) => (
-            <LinkedEnvironmentRow
-              key={link.environmentId}
-              viaEnvironmentId={environmentId}
-              link={link}
-              nowMs={nowMs}
-              checking={links.isPending}
-            />
-          ))
-        )}
-      </SettingsSection>
-      <LinkSeveralEnvironmentsAction {...props} />
+          <Text
+            className={cn(
+              "text-xs",
+              overview.attention ? "text-warning-foreground" : "text-foreground-muted",
+            )}
+          >
+            {overview.label}
+          </Text>
+        </View>
+        {hasDetails ? (
+          <SymbolView
+            name={expanded ? "chevron.up" : "chevron.down"}
+            size={14}
+            tintColorClassName="accent-icon-subtle"
+          />
+        ) : null}
+      </Pressable>
+      {expanded ? (
+        <View className="pb-3">
+          {links.error ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={links.isPending}
+              onPress={links.refresh}
+              className="gap-1 p-4 active:opacity-70"
+            >
+              <Text className="text-xs text-foreground-muted">{links.error}</Text>
+              <Text className="text-sm text-primary-text">
+                {links.isPending ? gt`Checking…` : gt`Retry`}
+              </Text>
+            </Pressable>
+          ) : (
+            links.data?.links.map((link, index, all) => (
+              <View key={link.environmentId} className="flex-row pl-6">
+                <View className="w-4">
+                  <View className="absolute left-0 top-0 h-6 w-3 rounded-bl-lg border-b border-l border-icon-muted" />
+                  {index < all.length - 1 ? (
+                    <View className="absolute left-0 top-0 bottom-0 w-px bg-icon-muted" />
+                  ) : null}
+                  <View className="absolute left-2 top-5 size-1.5 rotate-45 border-r border-t border-icon-muted" />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <LinkedEnvironmentRow
+                    viaEnvironmentId={environmentId}
+                    link={link}
+                    nowMs={nowMs}
+                    checking={links.isPending}
+                  />
+                </View>
+              </View>
+            ))
+          )}
+          {canLinkSeveral ? (
+            <View className="px-4">
+              <LinkSeveralEnvironmentsAction
+                environmentId={environmentId}
+                environmentLabel={environmentLabel}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -104,15 +194,14 @@ function LinkedEnvironmentRow(props: {
         accessibilityRole="button"
         accessibilityLabel={`${link.label}, ${caption}`}
         accessibilityState={{ expanded }}
-        className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
+        className="flex-row items-center gap-3 pl-1.5 pr-4 py-2 active:opacity-70"
         onPress={() => setExpanded(!expanded)}
       >
         <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row items-center gap-1.5">
             <ConnectionStatusDot state={phase} pulse={false} size={8} />
-            <SymbolView name="link" size={14} tintColorClassName="accent-foreground-muted" />
             <Text
-              className="shrink text-base font-t3-bold leading-snug text-foreground"
+              className="shrink text-sm font-t3-medium leading-snug text-foreground"
               numberOfLines={expanded ? undefined : 1}
             >
               {link.label}

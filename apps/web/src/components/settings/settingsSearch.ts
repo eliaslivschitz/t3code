@@ -1023,28 +1023,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "speech-draft-correction",
-    title: msg("Fix dictated phrases"),
-    to: "/settings/voice",
-    searchTerms: [
-      msg("Check before fixing"),
-      msg("speech voice dictation spelling correction composer"),
-    ],
-  },
-  {
-    id: "speech-post-processing-model",
-    title: msg("Cleanup model"),
-    to: "/settings/voice",
-    scope: "environment",
-    searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
-  },
-  {
-    id: "speech-correction-word",
-    title: msg("Correction cue"),
-    to: "/settings/voice",
-    searchTerms: [msg("speech voice cleanup sorry scratch that fix mistake")],
-  },
-  {
     id: "speech-silence-filtering",
     title: msg("Silence filtering"),
     to: "/settings/voice",
@@ -1055,15 +1033,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Remove filler words"),
     to: "/settings/voice",
     searchTerms: [msg("voice speech transcription hesitation um uh cleanup")],
-  },
-  {
-    id: "speech-post-processing",
-    title: msg("Clean up transcripts"),
-    to: "/settings/voice",
-    searchTerms: [
-      msg("Cleanup"),
-      msg("speech transcription polish clean provider prompt post-processing"),
-    ],
   },
   {
     id: "speech-engine",

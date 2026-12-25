@@ -108,6 +108,7 @@ const PATHS: Record<string, string> = {
   keyboard:
     '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.500h.01M10.500 10.500h.01M14 10.500h.01M17.500 10.500h.01M8.500 14h7"/>',
   retry: '<path d="M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
   zoomin: '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M11 8.500v5M8.500 11h5"/>',
   zoomout: '<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20M8.500 11h5"/>',
 };

@@ -105,18 +105,6 @@ const CXX_BLOCK = [
   "}",
 ].join("\n");
 
-// AGP drops CMake-imported libraries from the package when the checkout path has a space, and
-// libNitroPdfJsi.so then fails to load at launch. Package PDFium from the app instead.
-const PDFIUM_BLOCK = [
-  "android {",
-  "    // t3PlusPdfium: libNitroPdfJsi.so needs libpdfn.so at launch.",
-  '    def t3PlusPdfium = new File(project(":react-native-pdf-jsi").projectDir, "third_party/pdfium/lib")',
-  '    if (!t3PlusPdfium.isDirectory()) throw new GradleException("Missing PDFium libraries: ${t3PlusPdfium}")',
-  "    sourceSets.main.jniLibs.srcDir(t3PlusPdfium)",
-  '    packagingOptions.jniLibs.pickFirsts += ["**/libpdfn.so"]',
-  "}",
-].join("\n");
-
 function replaceOwnedSubprojects(contents) {
   const marker = contents.indexOf("t3PlusShortCxxDir");
   if (marker < 0) return contents;
@@ -152,15 +140,13 @@ function patchProjectBuildGradle(contents) {
 }
 
 module.exports = function withT3PlusAndroidBuildPaths(config) {
+  config = require("./withAndroidPdfium.cjs")(config);
   config = withAppBuildGradle(config, (mod) => {
     // Incremental prebuilds retain the old Gradle override that suppressed the embedded manifest.
     mod.modResults.contents = mod.modResults.contents.replace(
       /^\/\/ t3PlusNoUpdatesResources:[^\n]*\r?\ntasks\.matching[^\n]*createReleaseUpdatesResources[^\n]*\r?\n[\s\S]*?^\}\r?$/m,
       "",
     );
-    if (!mod.modResults.contents.includes("t3PlusPdfium")) {
-      mod.modResults.contents = `${mod.modResults.contents.trimEnd()}\n\n${PDFIUM_BLOCK}\n`;
-    }
     const contents = mod.modResults.contents;
     if (contents.includes("T3CODE_ANDROID_HERMES_COMMAND")) return mod;
     if (!HERMES_COMMAND.test(contents)) {

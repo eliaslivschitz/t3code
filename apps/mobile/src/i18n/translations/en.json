@@ -16690,5 +16690,52 @@
   "8df3adb9d37ce999": "Just started",
   "98459ebed82668f6": ["Last answer took ", ["duration"]],
   "2fac535123d52615": ["Last answer failed after ", ["duration"]],
-  "323d9cb42776e520": ["Last answer stopped after ", ["duration"]]
+  "323d9cb42776e520": ["Last answer stopped after ", ["duration"]],
+  "ba3326582f0c8fff": "Runs the dictation pipeline from your studio. The first time, this device downloads its models.",
+  "a161a2d3d321e8b9": "Choose a dictation pipeline",
+  "70628666ce18f541": [
+    "Downloading the speech models, ",
+    { "i": 1, "v": "v" },
+    "%. You can keep talking."
+  ],
+  "f8275ea4c77b176c": "Dictation pipeline",
+  "6c3fa636e9237148": "Your choice works on all your devices. A pipeline that you drew and did not save is saved first, so it stays in this list.",
+  "9746fe3afef31a43": "This step does not say what to do with the text.",
+  "d7ffa98f49d08389": "The computer with the text model is not connected.",
+  "6e6e45c11fc4bb88": "The model answered nothing.",
+  "a8e513c4f43f6211": "Transcription on this device stopped. Try again.",
+  "6d348b19ef59fa26": [["name"], " cannot run: ", ["problem"]],
+  "83c2f8bf0ce7a74c": "AI pipelines",
+  "985bcaf19d13313d": "AI models on this phone",
+  "30cfb4875e1e5b7a": "Pipelines",
+  "1bbf198d39844845": "Close pipelines",
+  "78bc05766264f863": "Mine",
+  "4f5de61c1fddf073": [["step"], " gets no picture. Connect the camera to it."],
+  "8e53113615de3b13": [["step"], " leads nowhere. Connect it to an output."],
+  "27daf804fbec1006": "This effect has no code yet. Ask an agent in a chat to write it.",
+  "b8419a81dedaae3f": [
+    ["step"],
+    " changes nothing. Pick what it does to the picture, or connect it to Take notes."
+  ],
+  "60e7977193579c24": [["step"], " waits for Gemma 4, the only step it is connected to."],
+  "e58548626bfa36b0": [["step"], " cannot run: ", ["problem"]],
+  "55be855688d30fa4": [["step"], " did not start. Turn the pipeline off and on to try again."],
+  "712ce60976ec45b0": [
+    ["step"],
+    " waits: the picture takes one effect, and ",
+    ["name"],
+    " has it."
+  ],
+  "0939eff130c6897b": [["step"], " waits: ", ["name"], " uses what it needs."],
+  "65f73f15fbc5bd8d": "No step does anything yet. Add one in the studio.",
+  "a531e50043860f28": ["Needs ", ["size"], ". Turn it off and on to download again."],
+  "e707750fd574e086": [["size"], " to download first"],
+  "4082b737e571700a": ["Downloading: ", ["progress"]],
+  "975ffa612a780293": ["Download ", ["size"], "?"],
+  "8fb0f46b4b99f2a9": [["name"], " needs this once, and starts when it is on the phone."],
+  "60f0c858baeb68f6": "Agent links",
+  "a5d534393985b2b4": "Arrows show where agents on each machine can work.",
+  "af62f47adc48f93d": "Public",
+  "97fbdbbff412a096": [["connected"], " of ", ["total"], " connected"],
+  "07f3fda0c3f835b7": [["reachable"], " of ", ["total"], " reachable"]
 }

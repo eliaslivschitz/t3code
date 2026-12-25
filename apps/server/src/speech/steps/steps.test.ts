@@ -1,7 +1,7 @@
 import type { Tensors } from "@t3tools/sound-studio/chain";
 import { expect, it } from "vite-plus/test";
 
-import { concat, StepsDictation } from "@t3tools/sound-studio/steps";
+import { concat, shape, StepsDictation } from "@t3tools/sound-studio/steps";
 
 const nobody = () => Promise.reject(new Error("no model was expected"));
 const node = (id: string, type = id, params = {}) => ({ id, type, params });
@@ -10,6 +10,24 @@ const wire = (from: string, to: string) => {
   const [b = "", into = "in"] = to.split(".");
   return { from: a, out, to: b, in: into };
 };
+it("keeps the selected recognizer when the Studio also monitors the microphone locally", () => {
+  for (const type of ["zipformer", "whisper"]) {
+    const recognizer = {
+      nodes: [node("words", type)],
+      wires: [wire("mic", "words"), wire("words", "draft")],
+    };
+    const expected = shape(recognizer);
+    expect(expected.problems).toEqual([]);
+    expect(expected.graph.nodes.some((n) => n.type === type)).toBe(true);
+    expect(
+      shape({
+        nodes: [...recognizer.nodes, node("phones", "listen")],
+        wires: [...recognizer.wires, wire("mic", "phones")],
+      }),
+    ).toEqual(expected);
+  }
+});
+
 const FRAME = 3_200;
 const spoken = Float32Array.from({ length: 20 * FRAME }, (_, i) => (i % 997) / 1_000);
 
@@ -21,6 +39,46 @@ const vadUntil = (calls: number) => {
     return { output: { type: "float32", data: Float32Array.of(1), dims: [1, 1] } };
   };
 };
+
+it("reports local inference only for a model that returned during the trial", async () => {
+  const graph = {
+    nodes: [node("voice", "vad"), node("gate", "gate-audio")],
+    wires: [
+      wire("mic", "voice"),
+      wire("mic", "gate"),
+      wire("voice", "gate.gate"),
+      wire("gate", "engine"),
+      wire("engine", "draft"),
+    ],
+  };
+  for (const success of [true, false]) {
+    const trial = new StepsDictation(
+      graph,
+      "trial",
+      {
+        localDevice: "cpu",
+        run: vadUntil(success ? 100 : 0),
+        bytes: nobody,
+        rewrite: nobody,
+        drop: () => undefined,
+      },
+      [],
+      true,
+    );
+    try {
+      const result = await trial.sound(spoken.slice(0, FRAME), true);
+      const ran = result.cards?.filter((c) => c.localRun);
+      if (success)
+        expect(ran).toMatchObject([{ id: "voice", localRun: { device: "cpu", models: ["vad"] } }]);
+      else {
+        expect(result.problems.some((p) => p.id === "voice")).toBe(true);
+        expect(ran).toEqual([]);
+      }
+    } finally {
+      await trial.close();
+    }
+  }
+});
 
 it("hears again what a step held when it failed in the middle of a dictation", async () => {
   // The gate holds a second back, so it dies with sound that nobody else has.

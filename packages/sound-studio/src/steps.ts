@@ -69,7 +69,8 @@ export const requiresVoice = (graph: ChainGraph) =>
 export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainProblem[] } {
   const nodes = [
     ...Object.keys(ENDS).map((id) => ({ id, type: id, params: {} })),
-    ...given.nodes.filter((n) => isStep(n) && !Object.hasOwn(ENDS, n.id)),
+    // Studio monitors the microphone locally. Playback never belongs in the recognition graph.
+    ...given.nodes.filter((n) => n.type !== "listen" && isStep(n) && !Object.hasOwn(ENDS, n.id)),
   ];
   const first = plan({ nodes, wires: given.wires }, ENDS, "engine");
   let wires = [...first.graph.wires];
@@ -129,6 +130,7 @@ export const hasTextSteps = (graph: ChainGraph) =>
 
 export type StepsHost = {
   readonly profile?: VoiceProfile | undefined;
+  readonly localDevice?: NonNullable<SpeechStepCard["localRun"]>["device"];
   readonly run: (
     key: string,
     model: string,
@@ -172,6 +174,18 @@ export const triedCards = (
 
 /** What the nodes of a tried way gave, in short. */
 class Trace {
+  private readonly models = new Map<string, Set<string>>();
+
+  private readonly device: StepsHost["localDevice"];
+  constructor(device: StepsHost["localDevice"]) {
+    this.device = device;
+  }
+
+  ran(id: string, model: string) {
+    const models = this.models.get(id) ?? new Set<string>();
+    this.models.set(id, models.add(model));
+  }
+
   private readonly texts = new Map<string, Map<string, string>>();
   private readonly gates = new Map<string, { on: number; until: number }>();
   private readonly labels = new Map<string, Set<string>>();
@@ -198,7 +212,8 @@ class Trace {
     }
   }
   card(id: string): SpeechStepCard {
-    const text = this.texts.get(id),
+    const models = this.models.get(id),
+      text = this.texts.get(id),
       gate = this.gates.get(id),
       speakers = this.speakers.get(id),
       labels =
@@ -206,6 +221,7 @@ class Trace {
         (speakers && new Set([...speakers.values()].sort((a, b) => a - b).map((n) => `${n + 1}`)));
     return {
       id,
+      ...(this.device && models && { localRun: { device: this.device, models: [...models] } }),
       ...(text && { text: words([...text.values()]) }),
       ...(gate && { share: gate.until ? gate.on / gate.until : 0 }),
       ...(labels && { labels: [...labels] }),
@@ -295,7 +311,7 @@ export class StepsDictation {
     left: Iterable<string> = [],
     tried = false,
   ) {
-    this.trace = tried ? new Trace() : undefined;
+    this.trace = tried ? new Trace(host.localDevice) : undefined;
     this.base = graph;
     this.key = key;
     this.host = host;
@@ -498,7 +514,14 @@ export class StepsDictation {
     }
     return new Chain(this.graph, ENDS, {
       profile: this.host.profile,
-      run: (node, model, feeds, options) => this.host.run(prefix + node, model, feeds, options),
+      run: (node, model, feeds, options) => {
+        const running = this.host.run(prefix + node, model, feeds, options);
+        if (!this.trace || !this.host.localDevice) return running;
+        return running.then((output) => {
+          if (turn === this.turn) this.trace?.ran(node, model);
+          return output;
+        });
+      },
       bytes: (file) => this.host.bytes(file),
       take: (node, _port, kind, item) => {
         if (turn === this.turn) this.received(node, kind, item);

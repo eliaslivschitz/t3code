@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- the studio reads a little of many services; only the settings, where a save arrives, matter here */
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -14,6 +15,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema } from "effect/ai";
 
+import * as ServerConfig from "../../../config.ts";
 import * as ContinuityMemory from "../../../continuityMemory/ContinuityMemoryService.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as Keybindings from "../../../keybindings.ts";
@@ -89,7 +91,7 @@ const environment = (
             label: "Here",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true },
+            capabilities: { repositoryIdentity: true, studioCanvases: true },
           }),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -130,9 +132,13 @@ const environment = (
         }),
         Layer.mock(SkillLibrary.SkillLibrary)({}),
         Layer.mock(ContinuityMemory.ContinuityMemoryService)({}),
-        Layer.mock(StudioCanvases.StudioCanvases)({
-          changes: Stream.make({ type: "snapshot" as const, canvases: [] }),
-        }),
+        StudioCanvases.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-studio-agent-" }).pipe(
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ),
+        ),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("environment:studio"),
           requestNamespace: "thread:studio",
@@ -197,6 +203,48 @@ it.effect("every field of a card can be read", () =>
     const card = { cards: [{ id: "guide", fields: expect.arrayContaining([expect.anything()]) }] };
     const { result } = yield* call({ action: "read", feature: "magic", cards: ["guide"] });
     expect(result).toMatchObject(card);
+  }).pipe(Effect.provide(environment())),
+);
+
+it.effect("opens development versions and requires owner approval for a new sound graph", () =>
+  Effect.gen(function* () {
+    const development = yield* call({
+      action: "read",
+      feature: "development",
+      canvas: "adaptive-development",
+    });
+    expect(development.result).toMatchObject({
+      canvas: "adaptive-development",
+      cards: expect.arrayContaining([expect.objectContaining({ id: "step/plan" })]),
+    });
+    const input = {
+      feature: "sound",
+      steps: [{ do: "create" as const, title: "תמלול חי עם דוברים" }],
+    };
+    expect((yield* edit(input)).result).toMatchObject({
+      saved: false,
+      problems: [],
+      feature: "sound",
+    });
+    const { asked } = yield* edit({ ...input, save: true }, canAsk);
+    expect(asked?.inputRequests).toBeDefined();
+    const answer = (action: "accept" | "decline") =>
+      edit(
+        { ...input, save: true },
+        {
+          ...canAsk,
+          inputResponses: { "studio-edit": { action } },
+          requestState: asked?.requestState,
+        },
+      );
+    expect((yield* answer("decline")).result).toMatchObject({ saved: false });
+    const accepted = yield* answer("accept");
+    expect(accepted.result).toMatchObject({ saved: true, canvas: expect.any(String) });
+    const { canvas } = accepted.result as { canvas: string };
+    expect((yield* call({ action: "read", feature: "sound", canvas })).result).toMatchObject({
+      canvas,
+      cards: expect.arrayContaining([expect.anything()]),
+    });
   }).pipe(Effect.provide(environment())),
 );
 

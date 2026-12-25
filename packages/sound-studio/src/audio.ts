@@ -19,7 +19,7 @@ export interface MicHooks {
 }
 export interface Mic {
   /** Settles when the last of the sound has been handed over, and fails when some of it was not. */
-  stop(): Promise<void>;
+  stop(drain?: boolean): Promise<void>;
 }
 const WORKLET = `registerProcessor("tap", class extends AudioWorkletProcessor {
   constructor() {
@@ -64,59 +64,77 @@ export async function openMic(
             : `אין הרשאה למיקרופון. מאשרים אותה בהגדרות ${onPhone ? "של T3Code+\u200e" : "הדפדפן"} ומנסים שוב.`,
       );
     });
-  // Large buffers: a busy moment must not cost sound, and nothing is played from here.
-  const context = new AudioContext({ sampleRate: SR, latencyHint: "playback" }),
-    module = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+  let opened: AudioContext | undefined;
   try {
-    await context.audioWorklet.addModule(module);
-  } finally {
-    URL.revokeObjectURL(module);
-  }
-  const node = new AudioWorkletNode(context, "tap", { numberOfOutputs: 1 }),
-    source = context.createMediaStreamSource(stream);
-  let on = true,
-    drained = () => {};
-  const end = () => {
-    on = false;
-    source.disconnect();
-    node.port.close();
-    for (const t of stream.getTracks()) t.stop();
-    void context.close();
-  };
-  node.port.addEventListener("message", (e: MessageEvent<Float32Array | null>) => {
-    if (!e.data) drained();
-    else if (e.data.length) hooks.hear(e.data);
-  });
-  node.port.start();
-  // The output stays silent; without a path to the speakers some engines never run the worklet.
-  source.connect(node).connect(context.destination);
-  for (const t of stream.getTracks()) {
-    t.addEventListener(
-      "ended",
-      () => on && hooks.lost("המיקרופון נותק או נתפס על ידי אפליקציה אחרת."),
-    );
-    t.addEventListener("mute", () => on && hooks.silenced(true));
-    t.addEventListener("unmute", () => on && hooks.silenced(false));
-  }
-  context.addEventListener("statechange", () => {
-    if (on && context.state !== "running") void context.resume();
-  });
-  await context.resume();
-  return {
-    stop: async () => {
-      if (!on) return;
+    // Large buffers: a busy moment must not cost sound, and nothing is played from here.
+    const context = (opened = new AudioContext({ sampleRate: SR, latencyHint: "playback" })),
+      module = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    try {
+      await context.audioWorklet.addModule(module);
+    } finally {
+      URL.revokeObjectURL(module);
+    }
+    const node = new AudioWorkletNode(context, "tap", { numberOfOutputs: 1 }),
+      source = context.createMediaStreamSource(stream);
+    let on = true,
+      drained = () => {};
+    const end = () => {
       on = false;
-      const last = new Promise<void>((resolve) => {
-        drained = resolve;
-        // A context that the system suspended never answers.
-        setTimeout(resolve, 1000);
-      });
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort has no target origin.
-      node.port.postMessage("end");
-      await last;
+      source.disconnect();
+      node.disconnect();
+      node.port.close();
+      for (const t of stream.getTracks()) t.stop();
+      void context.close().catch(() => undefined);
+    };
+    node.port.addEventListener("message", (e: MessageEvent<Float32Array | null>) => {
+      if (!e.data) drained();
+      else if (e.data.length) hooks.hear(e.data);
+    });
+    node.port.start();
+    // The output stays silent; without a path to the speakers some engines never run the worklet.
+    source.connect(node).connect(context.destination);
+    for (const t of stream.getTracks()) {
+      t.addEventListener(
+        "ended",
+        () => on && hooks.lost("המיקרופון נותק או נתפס על ידי אפליקציה אחרת."),
+      );
+      t.addEventListener("mute", () => on && hooks.silenced(true));
+      t.addEventListener("unmute", () => on && hooks.silenced(false));
+    }
+    context.addEventListener("statechange", () => {
+      if (on && context.state === "suspended") void context.resume().catch(() => undefined);
+    });
+    await context.resume();
+    if (!on || stream.getAudioTracks().some((t) => t.readyState === "ended")) {
       end();
-    },
-  };
+      throw new Error("המיקרופון נותק בזמן הפתיחה.");
+    }
+    return {
+      stop: async (drain = true) => {
+        if (!on) return;
+        on = false;
+        if (!drain) return end();
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const last = new Promise<void>((resolve) => {
+          drained = resolve;
+          // A context that the system suspended never answers.
+          timeout = setTimeout(resolve, 1000);
+        });
+        try {
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort has no target origin.
+          node.port.postMessage("end");
+          await last;
+        } finally {
+          clearTimeout(timeout);
+          end();
+        }
+      },
+    };
+  } catch (error) {
+    for (const track of stream.getTracks()) track.stop();
+    await opened?.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function decodeFile(bytes: ArrayBuffer) {
@@ -235,31 +253,45 @@ export class Player {
 /** Plays a node's output as it is made. Skips ahead when it falls behind, so it never drifts. */
 export class Monitor {
   private readonly context = new AudioContext({ latencyHint: "interactive" });
+  private readonly gain = this.context.createGain();
   private next = 0;
-  volume: number;
+  private readonly resume = () => {
+    if (this.context.state === "suspended") void this.context.resume().catch(() => undefined);
+  };
   constructor(volume: number) {
     this.volume = volume;
-    void this.context.resume();
+    this.gain.connect(this.context.destination);
+    this.context.addEventListener("statechange", this.resume);
+    this.resume();
+  }
+  set volume(value: number) {
+    const level = Number.isFinite(value) ? Math.min(1.5, Math.max(0, value)) : 0;
+    if (this.gain.gain.value !== level) this.gain.gain.value = level;
+  }
+  get volume() {
+    return this.gain.gain.value;
   }
   push({ x: heard, full }: AudioItem) {
     const c = this.context,
       x = full ?? heard,
       rate = full ? FULL : SR,
       now = c.currentTime;
+    if (!x.length || c.state !== "running") return false;
     if (this.next < now) this.next = now + 0.12;
-    if (this.next > now + 1.5) return;
+    if (this.next > now + 1.5) return false;
     const b = c.createBuffer(1, x.length, rate),
-      s = c.createBufferSource(),
-      g = c.createGain();
+      s = c.createBufferSource();
     b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
-    g.gain.value = this.volume;
     s.buffer = b;
-    s.connect(g).connect(c.destination);
+    s.connect(this.gain);
     s.start(this.next);
     this.next += x.length / rate;
+    return true;
   }
   close() {
-    void this.context.close();
+    this.context.removeEventListener("statechange", this.resume);
+    this.gain.disconnect();
+    void this.context.close().catch(() => undefined);
   }
 }
 

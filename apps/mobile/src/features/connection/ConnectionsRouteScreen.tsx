@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 import { useNavigation } from "@react-navigation/native";
@@ -8,7 +8,6 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text } from "../../components/ui/AppText";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -26,8 +25,6 @@ export function ConnectionsRouteScreen() {
     onSetEnvironmentPinned,
     onUpdateEnvironment,
   } = useRemoteConnections();
-  const pinnedEnvironments = connectedEnvironments.filter((environment) => environment.isPinned);
-  const unpinnedEnvironments = connectedEnvironments.filter((environment) => !environment.isPinned);
   const navigation = useNavigation();
   const linkHosts = usePeerLinkHosts();
   const insets = useSafeAreaInsets();
@@ -72,63 +69,20 @@ export function ConnectionsRouteScreen() {
           paddingTop: 16,
         }}
       >
-        <View collapsable={false} className="gap-5">
-          {pinnedEnvironments.length > 0 ? (
-            <View collapsable={false} className="gap-3">
-              <View className="px-1">
-                <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
-                </Text>
-              </View>
-              <LocalEnvironmentList
-                environments={pinnedEnvironments}
-                expandedId={expandedId}
-                draftUrls={draftUrls}
-                onDraftUrlChange={handleDraftUrlChange}
-                onToggle={handleToggle}
-                onReconnect={onReconnectEnvironment}
-                onRemove={onRemoveEnvironmentPress}
-                onSetEnabled={onSetEnvironmentEnabled}
-                onSetPinned={onSetEnvironmentPinned}
-                onUpdate={onUpdateEnvironment}
-              />
-            </View>
-          ) : null}
-          {unpinnedEnvironments.length > 0 || pinnedEnvironments.length === 0 ? (
-            <View
-              collapsable={false}
-              className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}
-            >
-              {pinnedEnvironments.length > 0 ? (
-                <View className="px-1">
-                  <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
-                  </Text>
-                </View>
-              ) : null}
-              <LocalEnvironmentList
-                environments={unpinnedEnvironments}
-                expandedId={expandedId}
-                draftUrls={draftUrls}
-                onDraftUrlChange={handleDraftUrlChange}
-                onToggle={handleToggle}
-                onReconnect={onReconnectEnvironment}
-                onRemove={onRemoveEnvironmentPress}
-                onSetEnabled={onSetEnvironmentEnabled}
-                onSetPinned={onSetEnvironmentPinned}
-                onUpdate={onUpdateEnvironment}
-              />
-            </View>
-          ) : null}
-        </View>
-        <TailscaleSection />
-        {linkHosts.map((host) => (
-          <LinkedEnvironmentsSection
-            key={host.environmentId}
-            environmentId={host.environmentId}
-            environmentLabel={host.label}
-          />
-        ))}
+        <LocalEnvironmentList
+          environments={connectedEnvironments}
+          expandedId={expandedId}
+          draftUrls={draftUrls}
+          onDraftUrlChange={handleDraftUrlChange}
+          onToggle={handleToggle}
+          onReconnect={onReconnectEnvironment}
+          onRemove={onRemoveEnvironmentPress}
+          onSetEnabled={onSetEnvironmentEnabled}
+          onSetPinned={onSetEnvironmentPinned}
+          onUpdate={onUpdateEnvironment}
+        />
+        <LinkedEnvironmentsSection hosts={linkHosts} />
+        <TailscaleSection title={gt`Advanced`} />
         <PullRequestRoutingSettings />
       </ScrollView>
     </View>

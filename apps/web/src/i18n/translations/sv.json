@@ -25581,5 +25581,8 @@
   "fe80ed08abc9a707": "When to use this model",
   "fe9b2d624c222bf5": "Git",
   "feb661ccf1178210": "Bas-ref",
-  "ffbf84901b2c3ae3": "Also send it to the agent"
+  "ffbf84901b2c3ae3": "Also send it to the agent",
+  "a069b8e067b76254": "Väntar på dig",
+  "78258a630e2c20fe": ["Länkad från ", ["environment"]],
+  "07f3fda0c3f835b7": [["reachable"], " av ", ["total"], " nåbara"]
 }
