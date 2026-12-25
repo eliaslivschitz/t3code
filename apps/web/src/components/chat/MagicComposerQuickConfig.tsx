@@ -1,3 +1,4 @@
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, MagicComposerSettingsPatch } from "@t3tools/contracts";
 import {
@@ -24,6 +25,7 @@ export function MagicComposerQuickConfig({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const openInChat = useStudioOpener();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canUpdate = useAtomValue(magicComposerSync.machinesAtom).some(
     (machine) => machine.environmentId === environmentId,
@@ -91,6 +93,16 @@ export function MagicComposerQuickConfig({
             variant="ghost"
             render={
               <Link
+                onClick={(event) => {
+                  if (
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey &&
+                    openInChat({ feature: "magic", env: environmentId })
+                  )
+                    event.preventDefault();
+                }}
                 to="/studio/{-$feature}"
                 params={{ feature: "magic" }}
                 search={{ env: environmentId }}

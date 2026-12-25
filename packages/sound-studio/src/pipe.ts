@@ -182,6 +182,8 @@ export interface Pipe {
     readonly label: string;
     readonly icon: string;
     readonly draft?: boolean;
+    /** Keep Play in the thread header even while the draft has a separate Save button. */
+    readonly playWhileEditing?: boolean;
     stopping?(desk: PipeDesk): boolean;
     /** Whether it can be done with this canvas, here. Without it, always. */
     offered?(desk: PipeDesk): boolean;
@@ -480,7 +482,8 @@ export class PipeDesk extends PipeEdit implements Desk {
   /** Gives the cards their places and the view its start, once they are on screen to be measured. */
   private settleView() {
     if (!this.unseen || !this.base || this.shell.desk !== this) return;
-    if (this.unseen === "place") this.board.tidy(this.shell.canvas.height, false);
+    if (this.unseen === "place" || this.shell.canvas.overlaps())
+      this.board.tidy(this.shell.canvas.height, false);
     this.unseen = undefined;
     this.shell.canvas.begin();
     if (this.wanted !== undefined) this.goTo(this.wanted);
@@ -1033,7 +1036,7 @@ export class PipeDesk extends PipeEdit implements Desk {
         if (away) return [`${away}. הטיוטה שמורה כאן`, "warn"];
         if (!this.allowed) return ["לחיבור הזה אין הרשאה לשנות את זה", "warn"];
         if (this.clashes.length) return ["חלק מזה השתנה בינתיים גם במקום אחר", "warn"];
-        return ["יש שינויים שעוד לא נשמרו", "warn"];
+        return ["טיוטה · מה השתנה?", ""];
       }
       if (warnings.length) return [warnings[0]!.text, "warn"];
       return [`הכול שמור${this.ofDevice ? " במכשיר הזה" : ""}`, ""];
@@ -1043,11 +1046,15 @@ export class PipeDesk extends PipeEdit implements Desk {
       saveLabel = this.pipe.saveLabel?.(this) ?? "לשמור",
       ready = !this.saving && (problems.length > 0 || (this.allowed && !away));
     return {
+      inspect:
+        !idle && !this.saving && this.base && (tone || this.dirty)
+          ? () => this.openTab("state")
+          : undefined,
       go: stopping
         ? { label: "עצירת התצוגה", icon: "stop", look: "stop" }
         : idle
           ? { label: "לבחור או להתחיל", icon: "boards" }
-          : this.dirty
+          : this.dirty && !main?.playWhileEditing
             ? {
                 label: saveLabel,
                 icon: "check",
@@ -1064,22 +1071,31 @@ export class PipeDesk extends PipeEdit implements Desk {
           ? saveLabel
           : ""
         : this.dirty && !this.saving
-          ? main?.draft
-            ? main.label
-            : "לבטל שינויים"
+          ? main?.playWhileEditing
+            ? ready
+              ? saveLabel
+              : ""
+            : main?.draft
+              ? main.label
+              : "לבטל שינויים"
           : "",
     };
   }
   go() {
     if (this.capture) return this.capture.finish();
-    if (this.main?.stopping?.(this)) return this.main.run(this);
+    if (
+      this.main &&
+      (this.main.stopping?.(this) ||
+        (this.sources.length && this.base && this.main.playWhileEditing))
+    )
+      return this.main.run(this);
     if (!this.sources.length) this.shell.boards();
     else if (this.dirty) void this.save();
     else this.main?.run(this);
   }
   second() {
     if (this.capture) return this.capture.cancel();
-    if (this.main?.stopping?.(this)) return void this.save();
+    if (this.main?.stopping?.(this) || this.main?.playWhileEditing) return void this.save();
     if (this.dirty && this.main?.draft) this.main.run(this);
     else if (this.dirty) this.discard();
   }

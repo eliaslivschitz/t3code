@@ -20,6 +20,7 @@ import {
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
+  CommonActions,
   useIsFocused,
   useNavigation,
   useRoute,
@@ -249,6 +250,7 @@ function OpeningThreadLoadingScreen() {
 type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly environmentId?: string;
   readonly threadId?: string;
+  readonly studio?: import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest | undefined;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
   readonly prompt?: string | string[];
@@ -799,13 +801,21 @@ function ThreadRouteContent(
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
-  const [studioThread, setStudioThread] = useState<string | null>(null);
-  const studioKey =
-    selectedThread && !props.inspectorPresentation && hasStudio()
-      ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
-      : null;
-  const studioOpen = studioThread !== null && studioThread === studioKey;
-  if (studioThread !== null && !studioOpen) setStudioThread(null);
+  const route = props.route;
+  const canShowStudio =
+    selectedThread &&
+    !props.inspectorPresentation &&
+    hasStudio() &&
+    selectedThread.id === route.params?.threadId &&
+    selectedThread.environmentId === route.params.environmentId;
+  const studioOpen = canShowStudio && route.params?.studio !== undefined;
+  const setStudio = (open: boolean) =>
+    navigation.dispatch(
+      CommonActions.setParams({
+        studio: open ? { env: selectedThread?.environmentId } : undefined,
+      }),
+    );
+  const closeStudio = () => setStudio(false);
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
@@ -1808,17 +1818,18 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
+        studioPlace={route.params?.studio}
         publishStudio={publishStudio}
-        onCloseStudio={studioOpen ? () => setStudioThread(null) : undefined}
+        onCloseStudio={studioOpen ? closeStudio : undefined}
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
               studio={
                 studioOpen && studioControls
-                  ? { controls: studioControls, close: () => setStudioThread(null) }
+                  ? { controls: studioControls, close: closeStudio }
                   : undefined
               }
-              onOpenStudio={studioKey && !studioOpen ? () => setStudioThread(studioKey) : undefined}
+              onOpenStudio={canShowStudio && !studioOpen ? () => setStudio(true) : undefined}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}

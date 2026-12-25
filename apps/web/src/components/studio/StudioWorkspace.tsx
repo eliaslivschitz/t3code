@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
+import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import {
   CheckIcon,
@@ -23,7 +24,37 @@ const StudioPage = lazy(async () => ({
   default: (await import("./StudioPage")).StudioPage,
 }));
 
-const StudioSlot = createContext<((slot: HTMLDivElement | null) => void) | null>(null);
+type OpenStudio = (place?: StudioPlace) => boolean;
+function activeChatTarget() {
+  let current: OpenStudio | undefined;
+  return {
+    show: (place?: StudioPlace) => current?.(place) ?? false,
+    attach(open: OpenStudio) {
+      current = open;
+      return () => {
+        if (current === open) current = undefined;
+      };
+    },
+  };
+}
+const ActiveChat = createContext<ReturnType<typeof activeChatTarget> | null>(null);
+
+export function useStudioOpener() {
+  const active = use(ActiveChat);
+  return (place?: StudioPlace) => active?.show(place) ?? false;
+}
+
+export function useStudioTarget(available: boolean, open: OpenStudio) {
+  const active = use(ActiveChat);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Route workspace commands only to the chat on screen.
+  useLayoutEffect(() => {
+    if (!active || !available) return;
+    return active.attach(open);
+  }, [active, available, open]);
+}
+
+type Slot = { node: HTMLDivElement; place?: StudioPlace | undefined };
+const StudioSlot = createContext<((slot: Slot | null) => void) | null>(null);
 
 const Toolbar = createContext<ThreadStudioControls | null>(null);
 
@@ -82,15 +113,19 @@ export function ThreadStudioToolbar() {
   );
 }
 
-export function ThreadStudioSlot() {
-  const attach = use(StudioSlot);
+export function ThreadStudioSlot({ place }: { place?: StudioPlace | undefined }) {
+  const mount = use(StudioSlot);
+  const attach = (node: HTMLDivElement | null) => mount?.(node ? { node, place } : null);
   return <div ref={attach} className="min-h-0 flex-1" />;
 }
 
 /** Moving an iframe between parents reloads it, interrupting recordings and unsaved edits. */
 export function StudioWorkspace({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [chat] = useState(activeChatTarget);
+
   const [controls, publish] = useState<ThreadStudioControls | null>(null);
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [mount, setSlot] = useState<Slot | null>(null);
+  const slot = mount?.node ?? null;
   const [bounds, setBounds] = useState<DOMRect | null>(null);
   const active = visible || slot !== null;
   const [visited, setVisited] = useState(active);
@@ -122,11 +157,18 @@ export function StudioWorkspace({ visible, children }: { visible: boolean; child
           }
         >
           <Suspense fallback={null}>
-            <StudioPage visible={active} embedded={embedded} publish={publish} />
+            <StudioPage
+              place={embedded ? mount?.place : undefined}
+              visible={active}
+              embedded={embedded}
+              publish={publish}
+            />
           </Suspense>
         </div>
       ) : null}
-      <Toolbar value={embedded ? controls : null}>{children}</Toolbar>
+      <ActiveChat value={chat}>
+        <Toolbar value={embedded ? controls : null}>{children}</Toolbar>
+      </ActiveChat>
     </StudioSlot>
   );
 }

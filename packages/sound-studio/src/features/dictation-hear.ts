@@ -71,7 +71,6 @@ function whyDeaf({
   const { node, text } = problem;
   return [`הדרך עוד לא שלמה. ${node === undefined ? text : `${title(node)}: ${text}`}.`];
 }
-export const canHear = (desk: PipeDesk) => whyDeaf(desk) === undefined;
 
 /** The cards on the way by name, each after the ones that it waits for. */
 function wayName({ board: { graph }, title }: PipeDesk) {
@@ -197,6 +196,7 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
 export function recording(desk: PipeDesk) {
   let state: "idle" | "opening" | "on" | "sending" | "fixing" = "idle",
     /** Counts the recordings, so that a microphone that opens late cannot join another one. */
+    preview = false,
     turn = 0,
     mic: Mic | undefined,
     monitor: Monitor | undefined,
@@ -238,24 +238,26 @@ export function recording(desk: PipeDesk) {
       again = kept() !== undefined,
       key = JSON.stringify([state, again, no]);
     note.textContent = (
-      no && state !== "on"
-        ? [no[0]]
-        : [
-            "מדברים עד דקה, וההקלטה עוברת בדרך שמצוירת כאן עכשיו, גם אם היא עוד לא שמורה. אחר כך אפשר לשנות משהו ולהעביר שוב את אותה הקלטה.",
-            desk.changes.some((c) => c.path !== STEPS)
-              ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
-              : "",
-            !here()
-              ? ""
-              : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
-                  (unfixed === undefined && canFix(desk))
-                ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
-                : "הקול לא יוצא מהמכשיר הזה.",
-            device?.route === "cloud"
-              ? "בהכתבה עצמה מתמלל שירות בענן, ובניסיון התמלול הרגיל במקומו."
-              : "",
-            cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
-          ]
+      preview && busy
+        ? ["המיקרופון פתוח למדידת עוצמה בלבד. אין שמירה או שליחה לתמלול."]
+        : no && state !== "on"
+          ? [no[0]]
+          : [
+              "מדברים עד דקה, וההקלטה עוברת בדרך שמצוירת כאן עכשיו, גם אם היא עוד לא שמורה. אחר כך אפשר לשנות משהו ולהעביר שוב את אותה הקלטה.",
+              desk.changes.some((c) => c.path !== STEPS)
+                ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
+                : "",
+              !here()
+                ? ""
+                : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
+                    (unfixed === undefined && canFix(desk))
+                  ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
+                  : "הקול לא יוצא מהמכשיר הזה.",
+              device?.route === "cloud"
+                ? "בהכתבה עצמה מתמלל שירות בענן, ובניסיון התמלול הרגיל במקומו."
+                : "",
+              cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
+            ]
     )
       .filter(Boolean)
       .join(" ");
@@ -266,7 +268,9 @@ export function recording(desk: PipeDesk) {
     fill(
       acts,
       state === "on"
-        ? button("לסיים", "stop", () => void finish(), { class: "b main" })
+        ? button(preview ? "סגירת מיקרופון" : "לסיים", "stop", () => void finish(), {
+            class: "b main",
+          })
         : state === "sending" && asked
           ? button("לבטל", "close", () => asked?.abort(), { class: "b" })
           : no
@@ -340,7 +344,8 @@ export function recording(desk: PipeDesk) {
   };
   const capture = {
     meter(id: string) {
-      if (id === "mic") return state === "on" ? levelText : this.bar.text;
+      if (id === "mic")
+        return state === "on" && preview ? `בדיקת מיקרופון · ${levelText}` : this.bar.text;
       if (id === listening) return outputLevel;
       return undefined;
     },
@@ -348,11 +353,11 @@ export function recording(desk: PipeDesk) {
       const live = state === "on";
       return {
         go: live
-          ? { label: "עצירה וניסיון", icon: "stop", look: "stop" }
+          ? { label: preview ? "סגירת מיקרופון" : "עצירה וניסיון", icon: "stop", look: "stop" }
           : { label: state === "opening" ? "פותח מיקרופון" : "מעבד", icon: "mic", look: "off" },
         text: live ? levelText : state === "opening" ? "ממתין למיקרופון" : "הניסיון בטיוטה",
         time: clock(length / SR),
-        second: "ביטול",
+        second: live && preview ? "" : "ביטול",
       };
     },
     finish: () => void finish(),
@@ -369,8 +374,9 @@ export function recording(desk: PipeDesk) {
       void open?.stop(false).catch(() => undefined);
     },
   };
-  const start = async () => {
-    if (state !== "idle" || whyDeaf(desk) || !desk.server.active) return;
+  const start = async (monitorOnly = false) => {
+    if (state !== "idle" || (!monitorOnly && whyDeaf(desk)) || !desk.server.active) return;
+    preview = monitorOnly;
     const mine = ++turn;
     parts = [];
     length = 0;
@@ -389,7 +395,7 @@ export function recording(desk: PipeDesk) {
         {
           hear(x) {
             if (mine !== turn) return;
-            parts.push(x);
+            if (!preview) parts.push(x);
             length += x.length;
             time.textContent = clock(length / SR);
             const power = rms(x);
@@ -418,7 +424,7 @@ export function recording(desk: PipeDesk) {
                 toast("ההשמעה נכשלה. ההקלטה נמשכת.");
               }
             }
-            if (length >= LONGEST * SR) void finish();
+            if (!preview && length >= LONGEST * SR) void finish();
           },
           lost: (reason) => {
             if (mine !== turn) return;
@@ -443,6 +449,7 @@ export function recording(desk: PipeDesk) {
   };
   const finish = async () => {
     if (state !== "on") return;
+    if (preview) return capture.cancel();
     const open = mic,
       mine = turn;
     mic = undefined;
@@ -533,6 +540,6 @@ export function recording(desk: PipeDesk) {
   return {
     el,
     update: draw,
-    start: () => void start(),
+    preview: () => void start(true),
   };
 }

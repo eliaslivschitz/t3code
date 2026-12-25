@@ -1,3 +1,4 @@
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { HEX_LANGUAGES, type EnvironmentId, type HexLanguage } from "@t3tools/contracts";
@@ -324,6 +325,7 @@ function SpeechMoreOptionsSub({
   onClose(): void;
 }) {
   const navigate = useNavigate();
+  const openInChat = useStudioOpener();
   return (
     <MenuSub>
       <MenuSubTrigger>
@@ -339,7 +341,8 @@ function SpeechMoreOptionsSub({
         <MenuItem
           onClick={() => {
             onClose();
-            void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
+            if (!openInChat({ feature: "dictation" }))
+              void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
           }}
         >
           <T>Open the canvas</T>

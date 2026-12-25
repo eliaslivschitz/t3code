@@ -26,6 +26,6 @@ export const TRY: Tab = {
     };
   },
 };
-export function record(desk: PipeDesk) {
-  session(desk).start();
+export function previewMic(desk: PipeDesk) {
+  session(desk).preview();
 }

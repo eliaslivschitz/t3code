@@ -5,7 +5,7 @@ See how T3 Code does something from start to end on one canvas, and change it th
 - **Web and desktop**: Open **Studio** from the sidebar or the command palette.
 - **Mobile**: Open **Studio** from the apps menu or the command palette.
 
-To work on a canvas while chatting, open an existing thread. On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, tap the thread title, choose **Studio**, then use the studio’s back arrow to return. Your draft stays in the composer throughout.
+From a chat, the dictation shortcut opens the canvas in that same thread. In T3Code+ with no matching chat open, choose a thread by name and server, or choose **Open the canvas** to work alone. On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, tap the thread title, choose **Studio**, then tap the chat icon to return in T3Code+. Your draft stays in the composer throughout.
 
 Tap the name at the top to choose what to work on:
 
@@ -18,7 +18,7 @@ Tap the name at the top to choose what to work on:
 - **זיכרון** (memory): What is remembered, where it is kept, and what reaches a new message. See [Continuity memory](./continuity-memory.md).
 - **פעולות של פרויקט** (project actions): The commands you can run by hand, which one prepares a new worktree, and which one runs when a thread settles. A project follows the general list until you change an action there. Saving never runs anything. See [Project settings](./project-settings.md).
 - **מעקב אחרי משימות** (task tracking with Beads): Who records a task, what moves it, and what closes it. Choose what happens to a task when its thread closes or its branch merges, whether agents may close one, and how sure the judge has to be.
-- **הכתבה** (dictation): The way from your voice to the text in the message, and when a model corrects it. Where your voice goes and what a model may see stay choices of each device. On the last card you choose how the text enters: as you speak, all at once at the end, or as you speak with a model that replaces it at the end. See [Voice input](./voice-input.md).
+- **הכתבה** (dictation): Play opens the microphone for a live level check. Stop closes it. For a transcript, open **ניסיון** and choose **להקליט**. The cards show the way from your voice to the text in the message, and when a model corrects it. Where your voice goes and what a model may see stay choices of each device. On the last card you choose how the text enters: as you speak, all at once at the end, or as you speak with a model that replaces it at the end. See [Voice input](./voice-input.md).
 - **הקראה** (read aloud): What is read from a reply, whose voice reads it, how fast, and whether a finished answer in the open thread is read by itself. This belongs to the device you hold, and you can play a sample before you save. A cloud voice is still chosen in settings, because the text leaves your devices. Not in every app. See [Composer](./composer.md).
 - **מה נכנס לשיחה** (what an agent gets): Your own instructions for every agent, and the memory, skills, and MCP servers that a new thread starts with, what an agent fetches only when it needs it, and what stays out. Set it for all projects, or differently for one. See [MCP servers and skills](./tools.md).
 
@@ -34,7 +34,7 @@ To change the recognizer while keeping the rest of a dictation pipeline, open it
 
 **When something isn't there yet**: Add **צעד משלך** (a step of your own) anywhere, and write what should happen there. It is marked as not working yet, and the rest goes on as if it weren't there. **לשלוח סוכן** opens a thread with an agent that builds it. On every other step, **לבקש שינוי** asks an agent for what its settings can't do.
 
-Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
+Nothing takes effect until you save. Until then your changes stay in a draft, also when you close the studio. Tap **טיוטה · מה השתנה?** to review or undo them. **סידור הכרטיסים** moves the cards, and **תבניות ושמירות** opens the presets and saved layouts. If something else was changed meanwhile, on another device or by an agent, the studio keeps both changes. When both changed the same thing, it asks which one to keep.
 
 On the phone that films, add a **תצוגה** (view) step to a camera pipeline to see the live picture on the canvas, before a step changes it or after. Add several to compare them, and tap one to fill the screen. Changes show in the picture before you save, and the camera stops when you leave the canvas.
 

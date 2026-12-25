@@ -33,8 +33,7 @@ import {
   stepWarnings,
   TIDY,
 } from "./dictation-steps.ts";
-import { canHear } from "./dictation-hear.ts";
-import { record, TRY } from "./dictation-try.ts";
+import { previewMic, TRY } from "./dictation-try.ts";
 import { STEPS, voicesOf } from "./dictation-voices.ts";
 import {
   CLEANUP,
@@ -633,9 +632,9 @@ export const dictation: Pipe = {
   below,
   tabs: [TRY],
   main: {
-    draft: true,
-    label: "להקליט ולנסות",
-    icon: "mic",
-    run: (desk) => (canHear(desk) ? record(desk) : desk.openTab(TRY.id)),
+    playWhileEditing: true,
+    label: "פתיחת מיקרופון",
+    icon: "play",
+    run: previewMic,
   },
 };

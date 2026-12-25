@@ -419,7 +419,8 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { ThreadStudioSlot } from "./studio/StudioWorkspace";
+import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
+import { ThreadStudioSlot, useStudioTarget } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2558,6 +2559,7 @@ export default function ChatView(props: ChatViewProps) {
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  const [studioPlace, setStudioPlace] = useState<StudioPlace>();
   const [studioThread, setStudioThread] = useState<string | null>(null);
   const canShowStudio = isServerThread && !embedded && !poppedOut && !backgroundThread;
   const studioOpen =
@@ -2566,9 +2568,17 @@ export default function ChatView(props: ChatViewProps) {
     studioThread === activeThreadKey &&
     !isThreadFindActive;
   if (studioThread !== null && !studioOpen) setStudioThread(null);
-  const toggleStudio = useStableCallback(() =>
-    setStudioThread(studioOpen ? null : activeThreadKey),
-  );
+  const openStudio = useStableCallback((place?: StudioPlace) => {
+    if (place?.env && place.env !== environmentId) return false;
+    setStudioPlace(place ? { ...place, env: environmentId } : undefined);
+    setStudioThread(activeThreadKey);
+    return true;
+  });
+  useStudioTarget(canShowStudio && !isThreadFindActive, openStudio);
+  const toggleStudio = useStableCallback(() => {
+    if (studioOpen) setStudioThread(null);
+    else openStudio();
+  });
   const detailsCardThread = embedded || studioOpen ? null : activeThreadRef;
   const defaultDetailsCardInlineOpen = !isDraftHeroState;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
@@ -4790,7 +4800,7 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {studioOpen ? <ThreadStudioSlot /> : null}
+            {studioOpen ? <ThreadStudioSlot place={studioPlace} /> : null}
             <div
               {...conversationArea}
               hidden={studioOpen}

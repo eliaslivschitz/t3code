@@ -3,6 +3,7 @@ import {
   type PublishStudioControls,
   type StudioSession,
 } from "@t3tools/client-runtime/studio/session";
+import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import { useMatch, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { AudioLinesIcon } from "lucide-react";
@@ -21,10 +22,12 @@ const paint = (frame: HTMLIFrameElement, theme: string, embedded: boolean) => {
 };
 
 export function StudioPage({
+  place,
   visible,
   embedded,
   publish,
 }: {
+  place?: StudioPlace | undefined;
   visible: boolean;
   embedded: boolean;
   publish: PublishStudioControls;
@@ -78,6 +81,10 @@ export function StudioPage({
   useLayoutEffect(() => {
     if (element) paint(element, resolvedTheme, embedded);
   }, [element, resolvedTheme, embedded]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The chat can request another pipeline without replacing its iframe.
+  useLayoutEffect(() => {
+    if (element && place) session.current?.show(place);
+  }, [element, place]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A link sends the page in the frame to one feature.
   useLayoutEffect(() => {
     if (!element || !link?.feature) return;

@@ -244,7 +244,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         (props.onClose ? (
           <AndroidHeaderIconButton
             accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
-            icon="xmark"
+            icon={props.closeIcon ?? "xmark"}
             onPress={props.onClose}
           />
         ) : undefined) ??
@@ -322,7 +322,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               props.onClose ? (
                 <ScreenHeaderButton
                   accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
-                  icon="xmark"
+                  icon={props.closeIcon ?? "xmark"}
                   onPress={props.onClose}
                 />
               ) : props.onBack ? (

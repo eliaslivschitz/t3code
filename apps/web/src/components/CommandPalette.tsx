@@ -1,3 +1,4 @@
+import { useStudioOpener } from "./studio/StudioWorkspace";
 import { WhatsAppIcon } from "./whatsapp/WhatsAppIcon";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -491,6 +492,7 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const openInChat = useStudioOpener();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -2187,7 +2189,7 @@ function OpenCommandPaletteDialog(props: {
     title: gt`Open studio`,
     icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/studio/{-$feature}" });
+      if (!openInChat()) await navigate({ to: "/studio/{-$feature}" });
     },
   });
 

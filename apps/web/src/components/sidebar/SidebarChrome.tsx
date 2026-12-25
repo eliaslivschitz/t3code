@@ -1,3 +1,4 @@
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -240,6 +241,7 @@ function SidebarUtilityItem({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
+  const openInChat = useStudioOpener();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -293,7 +295,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
   const handleStudioClick = () => {
     closeMobileSidebar();
-    void navigate({ to: "/studio/{-$feature}" });
+    if (!openInChat()) void navigate({ to: "/studio/{-$feature}" });
   };
   const handleBeadsClick = () => {
     closeMobileSidebar();

@@ -248,7 +248,7 @@ const appLinking = {
       (selection as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
       settingsLinkAction(state, current) ??
-      studioLinkAction(state) ??
+      (studioLinkAction(state) as ReturnType<typeof getActionFromState>) ??
       getActionFromState(state, options)
     );
   },

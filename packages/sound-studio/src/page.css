@@ -779,7 +779,18 @@ p {
   font-size: 12px;
   font-weight: 600;
 }
+#facts .state:enabled {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 #facts .state {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: inherit;
+  opacity: 1;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;

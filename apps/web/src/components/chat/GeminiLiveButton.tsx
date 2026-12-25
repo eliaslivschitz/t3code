@@ -1,3 +1,4 @@
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import {
   isLiveKeyFailure,
   liveCallFailureText,
@@ -84,6 +85,7 @@ export function GeminiLiveButton({
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const openInChat = useStudioOpener();
   const book = webLiveNotebook();
   const selectedProvider = useSyncExternalStore(book.subscribeCalls, book.provider);
   const running = useLiveCall();
@@ -262,7 +264,8 @@ export function GeminiLiveButton({
               <MenuItem
                 onClick={() => {
                   setPanel(false);
-                  void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
+                  if (!openInChat({ feature: "dictation" }))
+                    void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
                 }}
               >
                 <T>Open the canvas</T>

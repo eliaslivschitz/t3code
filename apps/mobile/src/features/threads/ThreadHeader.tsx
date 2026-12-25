@@ -149,7 +149,7 @@ export function ThreadBar(props: {
             interactiveTitle: (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${studio.picker} · ${studio.title}`}
+                accessibilityLabel={`${props.title} · ${studio.picker} · ${studio.title}`}
                 onPress={studio.choose}
                 className="min-h-10 flex-row items-center gap-1"
               >
@@ -160,7 +160,7 @@ export function ThreadBar(props: {
                 />
                 <View className="shrink">
                   <AppText numberOfLines={1} className="text-xs font-semibold">
-                    {studio.picker}
+                    {props.title}
                   </AppText>
                   <AppText numberOfLines={1} className="text-xs text-muted-foreground">
                     {studio.title}
@@ -171,6 +171,7 @@ export function ThreadBar(props: {
             optionsVersion: studio,
             onClose: props.studio?.close,
             closeAccessibilityLabel: gt`Return to chat`,
+            closeIcon: "bubble.left.and.bubble.right" as const,
           }
         : {
             titleMenu: { items: titleMenu, paneWidth: panes.contentPaneWidth },

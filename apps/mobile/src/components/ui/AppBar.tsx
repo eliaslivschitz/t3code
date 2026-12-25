@@ -258,7 +258,7 @@ export function AppBar(props: AppBarProps) {
       {props.onClose ? (
         <Toolbar placement="left">
           <Toolbar.Button
-            icon="xmark"
+            icon={iosIcon(props.closeIcon ?? "xmark")}
             accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             onPress={props.onClose}
           />

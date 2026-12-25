@@ -41,6 +41,8 @@ import {
   useIsSplitExpanded,
 } from "./splitView.ts";
 
+import { studioThread } from "@t3tools/client-runtime/studio/thread";
+
 type Container = ComponentRef<typeof NavigationContainer>;
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
 type NavRoute = NavState["routes"][number];
@@ -261,6 +263,12 @@ export function openVoiceSettings(): void {
 /** Opens the studio over the settings page on screen. There is one: an open one moves to `place`. */
 export function openStudio(place?: SettingsRoutes["Studio"]): void {
   if (container === null || !container.isReady()) return;
+  const current = activeTabEntry()?.stack;
+  const thread = studioThread(current, place);
+  if (current && thread) {
+    container.dispatch({ type: "POP_TO", payload: { name: "Thread", params: thread, merge: true }, target: current.key });
+    return;
+  }
   const stack = stackOf("SettingsTab");
   if (stack === undefined) {
     openTabDetail("SettingsTab", "Studio", place);

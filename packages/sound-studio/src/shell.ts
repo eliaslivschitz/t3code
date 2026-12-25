@@ -36,6 +36,7 @@ export interface Bar {
   /** Left out when what stands there stays true. */
   readonly time?: string;
   readonly text: string;
+  readonly inspect?: (() => void) | undefined;
   readonly tone?: "" | "warn" | "bad";
   /** Empty when there is no second button. */
   readonly second: string;
@@ -147,7 +148,7 @@ export class Shell {
   private editing: string | undefined;
   private readonly go = h("button", { type: "button", id: "go" });
   private readonly time = h("div", { class: "time num", "aria-live": "off" });
-  private readonly state = h("div", { class: "state" });
+  private readonly state = h("button", { type: "button", class: "state" });
   private readonly second = h("button", { type: "button", class: "b second" });
   private readonly peekText = h("span", { class: "words" });
   private readonly undo = iconButton("ביטול הפעולה", "undo", () => this.desk.board.undo());
@@ -422,7 +423,7 @@ export class Shell {
             this.undo,
             this.redo,
             button(
-              "סידור",
+              "סידור הכרטיסים",
               "tidy",
               () => {
                 void this.close();
@@ -433,7 +434,7 @@ export class Shell {
             ),
           ),
           desk.top,
-          button("קנבסים", "boards", () => this.boards(), { class: "b quiet" }),
+          button("תבניות ושמירות", "boards", () => this.boards(), { class: "b quiet" }),
         ]);
       }),
     );
@@ -758,7 +759,7 @@ export class Shell {
       more = desk.more?.(),
       name = h("input", { type: "text", placeholder: "שם", "aria-label": "שם הקנבס" });
     this.sheet(
-      "קנבסים",
+      "תבניות ושמירות",
       [
         more,
         more && desk.presets.length ? h("h3", {}, "מוכנים") : undefined,
@@ -835,7 +836,7 @@ export class Shell {
     desk.panel.mount(tabs, pane);
   }
   private drawBar() {
-    const { go, time, text, tone, second } = this.desk.bar(),
+    const { go, time, text, tone, second, inspect } = this.desk.bar(),
       look = `${go.label}|${go.icon}|${go.look ?? ""}`;
     if (this.goLook !== look) {
       this.goLook = look;
@@ -858,8 +859,10 @@ export class Shell {
     }
     if (time !== undefined) this.time.textContent = time;
     this.time.hidden = !this.desk.moving;
-    $("facts").hidden = !tone && !this.desk.moving && !second;
+    $("facts").hidden = !tone && !this.desk.moving && !second && !inspect;
     $("facts").title = text;
+    this.state.onclick = inspect ?? null;
+    this.state.disabled = !inspect;
     this.state.textContent = text;
     this.state.className = `state ${tone ?? ""}`;
     this.second.hidden = !second;

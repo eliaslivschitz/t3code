@@ -1,18 +1,27 @@
 import {
   CommonActions,
+  StackActions,
   type NavigationState,
   type PartialState,
   type StaticScreenProps,
 } from "@react-navigation/native";
 
+import { studioThread, type ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 
 export type StudioScreenProps = StaticScreenProps<
   { readonly feature?: string; readonly env?: string; readonly at?: string } | undefined
 >;
 
-// There is one studio: with `pop` it goes back to the open one instead of stacking a second.
-const goToStudio = (params?: object) => CommonActions.navigate("Studio", params, { pop: true });
+function goToStudio(params?: ThreadStudioRequest) {
+  const thread = studioThread(
+    rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined,
+    params,
+  );
+  return thread
+    ? StackActions.popTo("Thread", thread, { merge: true })
+    : CommonActions.navigate("Studio", params, { pop: true });
+}
 
 export function studioLinkAction(state: PartialState<NavigationState>) {
   const route = state.routes.at(-1);

@@ -1,3 +1,4 @@
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import type { DictationWays, DictationWaysView } from "@t3tools/sound-studio/ways";
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -30,6 +31,7 @@ export function DictationWaysMenu({
 }) {
   const gt = useGT();
   const router = useRouter();
+  const openInChat = useStudioOpener();
   const menu = useRef<DictationWays | null>(null);
   const [view, setView] = useState<DictationWaysView>({});
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The list follows the computers while it is open. Its code is large, so it is loaded with the first list.
@@ -108,9 +110,13 @@ export function DictationWaysMenu({
         <>
           <MenuSeparator />
           <MenuItem
-            onClick={() =>
-              void router.navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } })
-            }
+            onClick={() => {
+              if (!openInChat({ feature: "dictation" }))
+                void router.navigate({
+                  to: "/studio/{-$feature}",
+                  params: { feature: "dictation" },
+                });
+            }}
           >
             <T>Open the canvas</T>
           </MenuItem>

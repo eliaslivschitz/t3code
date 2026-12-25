@@ -616,6 +616,10 @@
       "types": "./src/studio/host.ts",
       "default": "./src/studio/host.ts"
     },
+    "./studio/thread": {
+      "types": "./src/studio/thread.ts",
+      "default": "./src/studio/thread.ts"
+    },
     "./studio/session": {
       "types": "./src/studio/session.ts",
       "default": "./src/studio/session.ts"

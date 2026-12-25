@@ -43,8 +43,8 @@ export function StudioScreen() {
   return <StudioContent params={params} />;
 }
 
-export function ThreadStudio({ onClose }: { readonly onClose: () => void }) {
-  return <StudioContent params={undefined} onClose={onClose} />;
+export function ThreadStudio(props: StudioContentProps) {
+  return <StudioContent {...props} />;
 }
 
 interface StudioContentProps {

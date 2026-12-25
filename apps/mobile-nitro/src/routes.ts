@@ -67,6 +67,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
   Thread: {
+    readonly studio?: import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest | undefined;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly title: string;

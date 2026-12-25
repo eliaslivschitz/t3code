@@ -218,6 +218,20 @@ export class CanvasView {
     this.tick();
     this.select();
   }
+  /** Measure once, after mounting. Saved coordinates can predate taller cards or new steps. */
+  overlaps() {
+    const boxes = Array.from(this.parts.values(), ({ el }) => ({
+      x: el.offsetLeft,
+      y: el.offsetTop,
+      w: el.offsetWidth,
+      h: el.offsetHeight,
+    }));
+    return boxes.some((a, i) =>
+      boxes.some(
+        (b, j) => j < i && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h,
+      ),
+    );
+  }
   height = (id: string) => this.parts.get(id)?.el.offsetHeight ?? 110;
   select() {
     for (const [id, p] of this.parts) p.el.classList.toggle("sel", id === this.board.selected);

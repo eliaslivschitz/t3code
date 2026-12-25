@@ -279,6 +279,9 @@ import type { PublishStudioControls } from "@t3tools/client-runtime/studio/sessi
 import { ThreadStudio } from "../studio/StudioScreen";
 
 export interface ThreadDetailScreenProps {
+  readonly studioPlace?:
+    | import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest
+    | undefined;
   readonly publishStudio?: PublishStudioControls | undefined;
   readonly onCloseStudio?: (() => void) | undefined;
   readonly draftMode?: {
@@ -1953,7 +1956,11 @@ function ThreadDetailBody(
             marginBottom: estimatedOverlayHeight,
           }}
         >
-          <ThreadStudio onClose={props.onCloseStudio} publish={props.publishStudio} />
+          <ThreadStudio
+            params={props.studioPlace}
+            onClose={props.onCloseStudio}
+            publish={props.publishStudio}
+          />
         </View>
       ) : showContent ? (
         <View

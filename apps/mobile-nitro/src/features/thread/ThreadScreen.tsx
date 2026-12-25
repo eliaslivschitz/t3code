@@ -466,8 +466,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
-  const [studioOpen, setStudioOpen] = useState(false);
-  const closeStudio = useCallback(() => setStudioOpen(false), []);
+  const studioOpen = inspectorPreview === undefined && params.studio !== undefined;
+  const closeStudio = useCallback(() => navigation.setParams({studio:undefined}), [navigation]);
   const titleMenu = {
     items: [
       ...(inspectorPreview === undefined
@@ -477,7 +477,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ...(titleActions?.items ?? []),
     ],
     onSelect: (id: string) => {
-      if (id === "studio") setStudioOpen((open) => !open);
+      if (id === "studio") navigation.setParams({studio: studioOpen ? undefined : {}});
       else if (id === "thread-page") navigation.push("ThreadWorkTree", threadRef);
       else void titleActions?.onSelect(id);
     },
@@ -1348,7 +1348,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               })}
         />
         {studioOpen ? (
-          <ThreadStudio onClose={closeStudio} />
+          <ThreadStudio params={params.studio} onClose={closeStudio} />
         ) : (
           <ThreadTimelinePane
             threadRef={threadRef}
