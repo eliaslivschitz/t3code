@@ -270,7 +270,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+  readonly usageLimitScope?: string;
+};
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -1035,7 +1038,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
     readonly threadId?: ThreadId;
-    readonly includePendingResumes?: boolean;
+    readonly includePendingResumes?: boolean | "scoped";
     readonly activeLimitsOnly?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -7294,7 +7297,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
-                  ${booleanInt(options.includePendingResumes === true)}
+                  ${
+                    options.includePendingResumes === "scoped"
+                      ? sql`json_extract(item.payload_json, '$.failure.usageLimitScope') IS NOT NULL`
+                      : booleanInt(options.includePendingResumes === true)
+                  }
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7373,6 +7380,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),
             latestRunModel: row.run_model,
+            ...(item.type === "error" &&
+            item.failure.usageLimitScope &&
+            !refusedSource &&
+            thread.modelSelection.model === row.run_model
+              ? { usageLimitScope: item.failure.usageLimitScope }
+              : {}),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,

@@ -654,6 +654,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
+    readonly usageLogin?: CodexAdapter.CodexAdapterOptions["usageLogin"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
@@ -689,6 +690,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
+    ...(options.usageLogin === undefined ? {} : { usageLogin: options.usageLogin }),
     ...(options.models === undefined ? {} : { models: options.models }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
@@ -4555,6 +4557,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         const releaseRead = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `rate-limit-snapshot-${mode}`,
+          usageLogin: () => ({ account: "test@example.org\0workspace" }),
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               controller.completeTurn({
@@ -4601,6 +4604,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
+        if (mode !== "late-reset")
+          assert.match(terminal.failure.usageLimitScope!, /^[a-f0-9]{64}$/);
         if (mode === "first-request-reset")
           assert.equal(terminal.failure.resetAt, allowanceResetAt);
         if (mode === "newer-reset-during-read") {
@@ -4617,6 +4622,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               event.turnItem.failure.resetAt === allowanceResetAt,
           );
           assert.equal(backfilled.turnItem.type, "error");
+          if (backfilled.turnItem.type === "error") {
+            assert.isDefined(backfilled.turnItem.failure.usageLimitScope);
+          }
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
