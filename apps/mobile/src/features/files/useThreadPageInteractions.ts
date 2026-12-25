@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { openThreadPageRelay } from "@t3tools/client-runtime/thread-page-relay";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadPageState } from "@t3tools/contracts";
 import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
@@ -26,10 +26,14 @@ export function useThreadPageInteractions(
     /** The app is in front too; nothing is asked of the server behind another app. */
     readonly active: boolean;
     readonly voice: RefObject<ThreadPageVoiceHandle | null>;
+    /** Cached state shown immediately before the server answers. */
+    readonly initialState?: ThreadPageState | null;
+    /** Persists new state revisions received from the server. */
+    readonly onState?: (state: ThreadPageState) => void;
   },
 ) {
   const { environmentId, threadId } = threadRef;
-  const { focused, active, voice } = options;
+  const { focused, active, voice, initialState, onState } = options;
   const canOperate = useAtomValue(
     serverEnvironment.threadPageInteract.permissionAtom(environmentId),
   );
@@ -51,6 +55,8 @@ export function useThreadPageInteractions(
         take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
         restore: (said) => voice.current?.restore(said),
       },
+      initialState: initialState ?? null,
+      ...(onState === undefined ? {} : { onState }),
     }),
   );
   const state = useSyncExternalStore(relay.subscribe, relay.shown);

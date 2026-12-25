@@ -24,7 +24,12 @@ import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import { useRefreshAssetUrl, useRefreshAssetUrlSuccess } from "../../state/assets";
+import { useRefreshAssetUrl } from "../../state/assets";
+import {
+  requestThreadPageSync,
+  saveCachedThreadPageState,
+  useCachedThreadPage,
+} from "../../state/threadPageCache";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadOverview } from "../threads/ThreadOverview";
@@ -90,17 +95,32 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     threadPage && environmentId && params.threadId
       ? { environmentId, threadId: ThreadId.make(params.threadId) }
       : null;
+  const pageEnvId = pageRef?.environmentId ?? null;
+  const pageThreadId = pageRef?.threadId ?? null;
   const pageKey = pageRef && scopedThreadKey(pageRef.environmentId, pageRef.threadId);
+  const cachedPage = useCachedThreadPage(pageRef);
+  const localPage =
+    cachedPage.entry && !cachedPage.entry.meta.missing && cachedPage.entry.html !== null
+      ? { html: cachedPage.entry.html, fileRevision: cachedPage.entry.meta.fileRevision }
+      : null;
+  const confirmedMissing =
+    cachedPage.entry?.meta.missing === true ||
+    (cachedPage.loaded && localPage === null && document.errorMissing);
   const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
   const showOverview =
-    pageKey !== null && (document.errorMissing || (overview?.key === pageKey && overview.open));
+    pageKey !== null && (confirmedMissing || (overview?.key === pageKey && overview.open));
   const [pageScripts, setPageScripts] = useState<{
     readonly uri: string;
     readonly scripts: ReadonlyArray<ProjectScript>;
   } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the scripts the thread page declares from the server each time its address is minted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers a background check for a newer page version whenever a thread page opens
   useEffect(() => {
-    if (!threadPage || !uri) return;
+    if (pageEnvId === null || pageThreadId === null) return;
+    requestThreadPageSync({ environmentId: pageEnvId, threadId: pageThreadId }, { force: true });
+  }, [pageEnvId, pageThreadId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads scripts from the remote page only when no cached copy is already on the phone
+  useEffect(() => {
+    if (!threadPage || !uri || localPage !== null || !cachedPage.loaded) return;
     let cancelled = false;
     void fetch(uri, { headers: { "Cache-Control": "no-cache" } })
       .then((response) => (response.ok ? response.text() : ""))
@@ -113,11 +133,16 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return () => {
       cancelled = true;
     };
-  }, [threadPage, uri]);
+  }, [threadPage, uri, localPage, cachedPage.loaded]);
   const terminalMenu = threadTerminalMenu(
     useThreadTerminalControls({
       enabled: threadPage,
-      threadScripts: pageScripts?.uri === uri ? pageScripts.scripts : [],
+      threadScripts:
+        localPage !== null
+          ? (cachedPage.entry?.meta.scripts ?? [])
+          : pageScripts?.uri === uri
+            ? pageScripts.scripts
+            : [],
     }),
     messages,
   );
@@ -313,8 +338,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         <PageUpdates
           key={pageKey}
           threadRef={pageRef}
-          document={document}
           onOverview={() => {
+            requestThreadPageSync(pageRef, { force: true });
             document.retry();
             setOverview(null);
           }}
@@ -325,7 +350,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         subtitle={subtitle}
         onBack={handleBack}
         actions={
-          pageKey && uri && !document.errorMissing
+          pageKey && (localPage !== null || (uri && !confirmedMissing))
             ? [
                 {
                   accessibilityLabel: showOverview ? gt`Thread page` : gt`Thread overview`,
@@ -339,13 +364,16 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         }
         menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
       />
-      {pageRef && (document.errorMissing || overview?.key === pageKey) && (
+      {pageRef && (confirmedMissing || overview?.key === pageKey) && (
         <Activity mode={showOverview ? "visible" : "hidden"}>
           <ThreadOverview
             key={pageKey}
             threadRef={pageRef}
             onBack={handleBack}
-            reload={document.retry}
+            reload={() => {
+              requestThreadPageSync(pageRef, { force: true });
+              document.retry();
+            }}
           />
         </Activity>
       )}
@@ -359,6 +387,20 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           threadPageOf={
             threadPage && environmentId && params.threadId
               ? { environmentId, threadId: ThreadId.make(params.threadId) }
+              : undefined
+          }
+          localPage={localPage}
+          localPageChecked={cachedPage.loaded}
+          localPageState={cachedPage.entry?.meta.state ?? null}
+          onThreadPageState={
+            pageRef ? (state) => saveCachedThreadPageState(pageRef, state) : undefined
+          }
+          onRetry={
+            pageRef
+              ? () => {
+                  requestThreadPageSync(pageRef, { force: true });
+                  document.retry();
+                }
               : undefined
           }
           nativeViewer={nativeViewer}
@@ -382,22 +424,19 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
 
 function PageUpdates(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly document: ReturnType<typeof useAttachmentDocument>;
   readonly onOverview: () => void;
 }) {
-  const { threadRef, document } = props;
+  const { threadRef } = props;
   const shell = useThreadShell(threadRef);
   const run = `${shell?.latestRun?.runId ?? ""}:${shell?.latestRun?.completedAt ?? ""}:${
     shell?.pendingBackgroundTasks.length ?? 0
   }`;
   const overviews = overviewRevision(useSideChats(threadRef));
-  const mint = useRefreshAssetUrlSuccess(threadRef.environmentId, document.resource);
   const previous = useRef({ run, overviews });
-  const onMoved = useEffectEvent(async (before: typeof previous.current) => {
+  const onMoved = useEffectEvent((before: typeof previous.current) => {
     if (before.overviews !== overviews) return props.onOverview();
-    if (before.run === run || document.uri === null) return;
-    const latest = await mint();
-    if (latest !== null && latest.fileRevision !== document.fileRevision) document.retry();
+    if (before.run === run) return;
+    requestThreadPageSync(threadRef, { force: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread's run, its children and its overview side chats write the page on the server
   useEffect(() => {

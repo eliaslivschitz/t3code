@@ -27,6 +27,7 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { clearEnvironmentThreadPageFiles, deleteThreadPageFile } from "../lib/threadPageFiles";
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -294,9 +295,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      return database
-        .removeCache(environmentId, "thread", threadId)
-        .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
+      return Effect.promise(() => deleteThreadPageFile({ environmentId, threadId })).pipe(
+        Effect.andThen(database.removeCache(environmentId, "thread", threadId)),
+        Effect.andThen(database.removeCache(environmentId, "thread-page", threadId)),
+        Effect.mapError(mapDatabaseError("remove-thread")),
+      );
     }),
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
       loadDecodedCache({
@@ -371,7 +374,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
+      return Effect.promise(() =>
+        Promise.all([
+          clearEnvironmentThreadPageFiles(environmentId),
+          projectFaviconDatabaseCache.clearEnvironment(environmentId),
+        ]),
+      ).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
       );

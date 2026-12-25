@@ -6,6 +6,7 @@ import { restartBackgroundThreadSync } from "../connection/background-thread-syn
 import * as MobileDatabase from "../persistence/mobile-database";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import * as Runtime from "../lib/runtime";
+import { clearThreadPageCacheMemory } from "./threadPageCache";
 
 export interface EnvironmentClientCacheSummary {
   readonly environmentId: EnvironmentId;
@@ -86,6 +87,9 @@ export const clearClientCacheAtom = clientCacheRuntime
       ),
       Effect.tap(() =>
         Effect.sync(() => {
+          clearThreadPageCacheMemory(
+            scope.type === "environment" ? scope.environmentId : undefined,
+          );
           get.refresh(clientCacheSummaryAtom);
           restartBackgroundThreadSync();
         }),

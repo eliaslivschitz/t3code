@@ -75,6 +75,7 @@ import {
   subscribeComposerDraftModelReconciliation,
   unsentComposerDraftKeysAtom,
 } from "./state/use-composer-drafts";
+import { installThreadPageSync } from "./state/threadPageCache";
 import {
   environmentThreadShells,
   installIdleThreadPages,
@@ -333,6 +334,7 @@ const appServiceDisposers = [
   installTailscaleSignIn(),
   installThreadOutboxDelivery(),
   installIdleThreadPages(savesEveryThread),
+  installThreadPageSync(savesEveryThread),
   installComposerAttachmentUploads(),
   installEditDownloads(),
   installCameraCanvases(),

@@ -76,6 +76,10 @@
       "types": "./src/threadOverview.ts",
       "default": "./src/threadOverview.ts"
     },
+    "./thread-page-cache": {
+      "types": "./src/threadPageCache.ts",
+      "default": "./src/threadPageCache.ts"
+    },
     "./thread-page-relay": {
       "types": "./src/threadPageRelay.ts",
       "default": "./src/threadPageRelay.ts"

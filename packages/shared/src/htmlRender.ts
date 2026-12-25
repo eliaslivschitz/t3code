@@ -502,6 +502,19 @@ function rootRule(theme: HtmlRenderTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
+const THEME_STYLE_BLOCK = /(<style\b[^>]*\bid\s*=\s*["']t3-theme["'][^>]*>)[\s\S]*?(<\/style>)/i;
+
+/**
+ * Replaces the bootstrap's `#t3-theme` rule for inline HTML documents (Android's
+ * `loadDataWithBaseURL` drops `#fragment` from `baseUrl`, so the URL fragment cannot carry it).
+ */
+export function injectHtmlRenderTheme(html: string, theme: HtmlRenderTheme): string {
+  const css = rootRule(theme);
+  return THEME_STYLE_BLOCK.test(html)
+    ? html.replace(THEME_STYLE_BLOCK, (_, open: string, close: string) => `${open}${css}${close}`)
+    : html;
+}
+
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.

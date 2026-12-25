@@ -275,4 +275,28 @@ describe("openThreadPageRelay", () => {
     await refusing.request({ type: "flush" });
     expect(refusing.shown()).toMatchObject({ sending: false, sendFailed: true });
   });
+
+  it("shows initialState immediately and reports new server revisions via onState", async () => {
+    const saved: Array<string> = [];
+    const initial: ThreadPageState = {
+      items: [answered("Cached")],
+      patches: [],
+      pending: 1,
+      sendFailed: false,
+      awaiting: false,
+      revision: "cached-rev",
+    };
+    const relay = setup({
+      key: "thread-cached",
+      initialState: initial,
+      onState: (state) => saved.push(state.revision),
+      read: async () => served("server-rev", [answered("Fresh")]),
+    });
+    expect(relay.shown()).toMatchObject({ revision: "cached-rev", items: [answered("Cached")] });
+    expect(relay.shown()?.unread).toBeUndefined();
+    expect(saved).toEqual([]);
+    await relay.refresh();
+    expect(relay.shown()).toMatchObject({ revision: "server-rev", items: [answered("Fresh")] });
+    expect(saved).toEqual(["server-rev"]);
+  });
 });

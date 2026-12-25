@@ -28,6 +28,10 @@ export interface ThreadPageRelayOptions {
   readonly flush: () => Promise<AtomCommandResult<ThreadPageState, unknown>>;
   readonly speech: ThreadPageSpeechSource;
   readonly wait?: (ms: number) => Promise<void>;
+  /** Previously saved state shown immediately until the server replies. */
+  readonly initialState?: ThreadPageState | null;
+  /** Called whenever the server returns a new state revision. */
+  readonly onState?: (state: ThreadPageState) => void;
 }
 
 export interface ThreadPageRelay {
@@ -120,7 +124,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
   const { key, wait = sleep } = options;
   let commands = options;
   const listeners = new Set<() => void>();
-  let served: ThreadPageState | null = null;
+  let served: ThreadPageState | null = options.initialState ?? null;
   let shown: ThreadPageShown | null = null;
   let autoSendAt: number | undefined;
   let owed: ReadonlyArray<Owed> = [];
@@ -138,13 +142,13 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
   let asked = 0;
   let applied = 0;
 
-  const publish = () => {
+  const buildShown = (): ThreadPageShown => {
     const state = served ?? UNREAD;
     const interactions = owed.filter(({ sends }) => !sends).map(({ interaction }) => interaction);
     const itemIds = [...new Set(interactions.map(({ itemId }) => itemId))];
     const sends = interactions.length < owed.length;
     const failing = tries >= TRIES_UNTIL_UNSENT;
-    shown = {
+    return {
       ...state,
       items: withAnswers(state.items, interactions),
       ...(served === null ? { unread: true } : {}),
@@ -158,6 +162,15 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       sendFailed: state.sendFailed || (sends && failing && state.pending > 0),
       place,
     };
+  };
+
+  if (served !== null) {
+    autoSendAt = served.autoSendInMs === undefined ? undefined : Date.now() + served.autoSendInMs;
+    shown = buildShown();
+  }
+
+  const publish = () => {
+    shown = buildShown();
     for (const listener of listeners) listener();
   };
 
@@ -168,6 +181,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
     if (served?.revision !== state.revision) {
       served = state;
       autoSendAt = state.autoSendInMs === undefined ? undefined : Date.now() + state.autoSendInMs;
+      commands.onState?.(state);
       publish();
     }
     return true;

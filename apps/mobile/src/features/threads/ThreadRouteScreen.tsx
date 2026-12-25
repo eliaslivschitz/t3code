@@ -1,5 +1,6 @@
 import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
+import { requestThreadPageSync, warmCachedThreadPage } from "../../state/threadPageCache";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -1060,7 +1061,13 @@ function ThreadRouteContent(
     threadPageId !== null &&
     // T3 Lite and the cover screen have no page route.
     navigation.getState()?.routeNames.includes("ThreadAttachment")
-      ? () =>
+      ? () => {
+          const ref = {
+            environmentId: selectedThread.environmentId,
+            threadId: selectedThread.id,
+          };
+          warmCachedThreadPage(ref);
+          requestThreadPageSync(ref, { force: true });
           void navigation.navigate("ThreadAttachment", {
             environmentId: String(selectedThread.environmentId),
             threadId: String(selectedThread.id),
@@ -1070,7 +1077,8 @@ function ThreadRouteContent(
             sizeBytes: "0",
             htmlRender: "1",
             threadPage: "1",
-          })
+          });
+        }
       : undefined;
   useOpenOnThreadPage(
     // The page opens over the thread itself, not over its files or a link into a preview.

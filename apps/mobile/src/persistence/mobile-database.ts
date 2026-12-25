@@ -13,6 +13,7 @@ const DATABASE_SCHEMA_VERSION = 2;
 export const ClientCacheKind = Schema.Literals([
   "shell",
   "thread",
+  "thread-page",
   "server-config",
   "vcs-refs",
   "project-favicon",

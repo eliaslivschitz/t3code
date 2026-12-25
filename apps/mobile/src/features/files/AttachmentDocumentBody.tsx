@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadPageState } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { useCallback, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
@@ -74,6 +74,11 @@ function useOpenPage(document: ShownDocument | null, failed: string | null) {
   return next;
 }
 
+export interface LocalThreadPage {
+  readonly html: string;
+  readonly fileRevision: string;
+}
+
 export function AttachmentDocumentBody(props: {
   readonly document: ShownDocument;
   readonly name: string;
@@ -82,6 +87,11 @@ export function AttachmentDocumentBody(props: {
   readonly threadPage?: boolean;
   /** The thread whose page this is; with it the page's reactions reach that thread. */
   readonly threadPageOf?: ScopedThreadRef | undefined;
+  readonly localPage?: LocalThreadPage | null;
+  readonly localPageChecked?: boolean;
+  readonly localPageState?: ThreadPageState | null;
+  readonly onThreadPageState?: (state: ThreadPageState) => void;
+  readonly onRetry?: () => void;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -91,10 +101,36 @@ export function AttachmentDocumentBody(props: {
   const headerInset = useContentTopInset();
   // The address minted fine but the server then refused it; the next load clears this.
   const [failed, setFailed] = useState<string | null>(null);
-  const page = useOpenPage(props.threadPageOf && !document.needsText ? document : null, failed);
+  const localPage =
+    props.threadPage && props.htmlRender && props.threadPageOf ? (props.localPage ?? null) : null;
+  const page = useOpenPage(
+    props.threadPageOf && !document.needsText && localPage === null ? document : null,
+    failed,
+  );
   const { uri } = page ?? document;
-  const load = loadKey(page ?? document);
+  const load =
+    localPage !== null
+      ? `local:${document.revision}:${localPage.fileRevision}`
+      : loadKey(page ?? document);
   const loadFailed = props.htmlRender && failed === load;
+  const handleRetry = props.onRetry ?? document.retry;
+  if (localPage !== null && props.threadPageOf && !loadFailed) {
+    return (
+      <InteractiveThreadPage
+        load={load}
+        html={localPage.html}
+        title={props.name}
+        top={headerInset + 8}
+        threadRef={props.threadPageOf}
+        initialState={props.localPageState ?? null}
+        onState={props.onThreadPageState}
+        onLoadError={() => setFailed(load)}
+      />
+    );
+  }
+  if (props.threadPage && props.htmlRender && props.localPageChecked === false && !loadFailed) {
+    return <FilePreviewLoading message={gt`Loading file...`} />;
+  }
   if ((page === null && document.error) || loadFailed) {
     const noPageYet = props.threadPage && document.errorMissing && !loadFailed;
     return (
@@ -113,7 +149,7 @@ export function AttachmentDocumentBody(props: {
               : (document.error ?? gt`The page could not be loaded.`)
           }
           actionLabel={noPageYet ? gt`Check again` : gt`Try again`}
-          onAction={document.retry}
+          onAction={handleRetry}
         />
       </View>
     );
@@ -164,6 +200,8 @@ export function AttachmentDocumentBody(props: {
         title={props.name}
         top={headerInset + 8}
         threadRef={props.threadPageOf}
+        initialState={props.localPageState ?? null}
+        onState={props.onThreadPageState}
         onLoadError={() => setFailed(load)}
       />
     ) : props.htmlRender ? (
@@ -207,7 +245,8 @@ const NativeTimeline =
 const ACTION_FAILED_STATUS = "הפעולה לא הגיעה למנוע הקול. נסו שוב.";
 
 function TimelineThreadPage(props: {
-  readonly uri: string;
+  readonly uri?: string;
+  readonly html?: string;
   readonly title: string;
   readonly environmentId: EnvironmentId;
   readonly onLoadError: () => void;
@@ -373,10 +412,13 @@ const readAppActive = () => AppState.currentState === "active";
 
 function InteractiveThreadPage(props: {
   readonly load: string;
-  readonly uri: string;
+  readonly uri?: string;
+  readonly html?: string;
   readonly title: string;
   readonly top: number;
   readonly threadRef: ScopedThreadRef;
+  readonly initialState?: ThreadPageState | null;
+  readonly onState?: ((state: ThreadPageState) => void) | undefined;
   readonly onLoadError: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
@@ -388,13 +430,15 @@ function InteractiveThreadPage(props: {
     focused,
     active,
     voice,
+    initialState: props.initialState ?? null,
+    ...(props.onState === undefined ? {} : { onState: props.onState }),
   });
   return (
     <View className="flex-1">
       <TimelineThreadPage
         // The page is loaded again after each change; what the reader did on it is kept out here.
         key={props.load}
-        uri={props.uri}
+        {...(props.html !== undefined ? { html: props.html } : { uri: props.uri ?? "" })}
         title={props.title}
         environmentId={environmentId}
         onLoadError={props.onLoadError}

@@ -20,6 +20,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  injectHtmlRenderTheme,
   readHtmlRenderImageRequest,
   readHtmlRenderThreadLinkRequest,
   type HtmlRenderReference,
@@ -119,8 +120,11 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
+const LOCAL_THREAD_PAGE_BASE_URL = "https://thread-page.t3.invalid/";
+
 export function HtmlRenderWebView(props: {
-  readonly uri: string;
+  readonly uri?: string;
+  readonly html?: string;
   readonly title: string;
   readonly nested: boolean;
   /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
@@ -154,7 +158,13 @@ export function HtmlRenderWebView(props: {
   const webView = props.timeline?.ref ?? localRef;
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const isLocalHtml = props.html !== undefined;
+  const source = isLocalHtml
+    ? {
+        html: injectHtmlRenderTheme(props.html!, initialTheme),
+        baseUrl: LOCAL_THREAD_PAGE_BASE_URL,
+      }
+    : { uri: (props.uri ?? "") + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -217,9 +227,14 @@ export function HtmlRenderWebView(props: {
         // vertical drags until an edge; nested pages only do so when they overflow vertically.
         nestedScrollEnabled={!props.nested || overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
+        allowFileAccess={!isLocalHtml}
+        allowFileAccessFromFileURLs={false}
         onShouldStartLoadWithRequest={(request) =>
           request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
+          (isLocalHtml
+            ? request.url === "about:blank" ||
+              withoutFragment(request.url) === withoutFragment(LOCAL_THREAD_PAGE_BASE_URL)
+            : withoutFragment(request.url) === withoutFragment(props.uri ?? ""))
         }
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
