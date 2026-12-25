@@ -89,6 +89,7 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | { readonly name: "Project"; readonly groupKey: string }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }

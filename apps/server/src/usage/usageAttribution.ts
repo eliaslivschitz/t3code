@@ -9,18 +9,20 @@ import {
   type UsageAttributionSession,
   type UsageAttributionSlice,
   type UsageAttributionThread,
+  type UsageCostSource,
   type UsageLimitSample,
 } from "@t3tools/contracts";
-import { totalTokens } from "@t3tools/provider-core/server/usage";
+import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { usageProvider } from "./projectDashboard.ts";
+import { selectTurns, turnOwners, usageProvider } from "./projectDashboard.ts";
 import type { UsageContribution } from "./usageAggregation.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_BUCKETS = 10_000;
+const encodeSessionIds = (ids: readonly string[]) => JSON.stringify(ids);
 
 /** Who used the tokens, in time buckets, so a client can split a quota percentage by thread. */
 export const readUsageAttribution = Effect.fn("UsageService.readUsageAttribution")(function* (
@@ -49,9 +51,24 @@ export const readUsageAttribution = Effect.fn("UsageService.readUsageAttribution
     });
   }
 
+  const read: Array<readonly [UsageRecord, number, UsageCostSource]> = [];
+  yield* sources.scan(sinceMs, nowMs, (record, price) => {
+    if (record.provider !== input.provider || record.timestampMs < sinceMs) return;
+    read.push([record, price.costUsd, price.costSource]);
+  });
+
   const sql = yield* SqlClient.SqlClient;
+  const sessionIds = [...new Set(read.map(([record]) => record.sessionId))];
   // Without the thread tables the usage is still listed, only not by thread.
-  const owners = yield* sql<{
+  const turns =
+    sessionIds.length === 0
+      ? []
+      : yield* selectTurns(
+          sql,
+          sql`nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds(sessionIds)}))`,
+        ).pipe(Effect.orElseSucceed(() => []));
+  const owners = turnOwners(turns);
+  const rows = yield* sql<{
     sessionId: string;
     threadId: string;
     instanceId: string | null;
@@ -67,47 +84,56 @@ export const readUsageAttribution = Effect.fn("UsageService.readUsageAttribution
     WHERE json_extract(payload_json, '$.nativeThreadId') IS NOT NULL`.pipe(
     Effect.orElseSucceed(() => []),
   );
-  const ownerBySession = new Map<string, (typeof owners)[number]>();
-  for (const owner of owners) {
-    if (usageProvider(owner.driver) !== input.provider) continue;
-    if (!ownerBySession.has(owner.sessionId)) ownerBySession.set(owner.sessionId, owner);
+  const known = new Map<string, { threadIds: Set<string>; instanceId: string | null }>();
+  for (const row of rows) {
+    if (usageProvider(row.driver) !== input.provider) continue;
+    const session = known.get(row.sessionId) ?? { threadIds: new Set(), instanceId: null };
+    session.threadIds.add(row.threadId);
+    session.instanceId ??= row.instanceId;
+    known.set(row.sessionId, session);
   }
 
   const sessions: UsageAttributionSession[] = [];
   const sessionIndexes = new Map<string, number>();
-  const slices = new Map<
-    string,
-    { -readonly [K in keyof UsageAttributionSlice]: UsageAttributionSlice[K] }
-  >();
-  yield* sources.scan(sinceMs, nowMs, (record, price) => {
-    if (record.provider !== input.provider || record.timestampMs < sinceMs) return;
-    let session = sessionIndexes.get(record.sessionId);
-    if (session === undefined) {
-      const owner = ownerBySession.get(record.sessionId);
-      session = sessions.length;
-      sessionIndexes.set(record.sessionId, session);
+  type Slice = { -readonly [K in keyof UsageAttributionSlice]: UsageAttributionSlice[K] };
+  const slices = new Map<string, Slice>();
+  for (const [record, costUsd, costSource] of read) {
+    const turn = owners.ownerOf(record);
+    const session = known.get(record.sessionId);
+    // With no turn on record, a session only one thread ran is still that thread's.
+    const threadId =
+      turn?.threadId ??
+      (!owners.ran(record) && session?.threadIds.size === 1
+        ? session.threadIds.values().next().value
+        : undefined);
+    const instanceId = turn?.instanceId ?? session?.instanceId;
+    const sessionPart = `${record.sessionId}\0${threadId ?? ""}\0${instanceId ?? ""}`;
+    let index = sessionIndexes.get(sessionPart);
+    if (index === undefined) {
+      index = sessions.length;
+      sessionIndexes.set(sessionPart, index);
       sessions.push({
         sessionId: record.sessionId,
-        ...(owner ? { threadId: ThreadId.make(owner.threadId) } : {}),
-        ...(owner?.instanceId ? { instanceId: ProviderInstanceId.make(owner.instanceId) } : {}),
+        ...(threadId ? { threadId: ThreadId.make(threadId) } : {}),
+        ...(instanceId ? { instanceId: ProviderInstanceId.make(instanceId) } : {}),
       });
     }
     const bucket = Math.floor((record.timestampMs - sinceMs) / bucketMs);
-    const key = `${session}:${bucket}:${record.model}`;
-    const slice = slices.get(key);
-    if (slice) {
-      slice.costUsd += price.costUsd;
-      slice.totalTokens += totalTokens(record.totals);
-    } else {
-      slices.set(key, {
-        session,
-        bucket,
-        model: record.model,
-        costUsd: price.costUsd,
-        totalTokens: totalTokens(record.totals),
-      });
+    const key = `${index}:${bucket}:${record.model}`;
+    let slice = slices.get(key);
+    if (!slice) {
+      slice = { session: index, bucket, model: record.model, costUsd: 0, totalTokens: 0 };
+      slices.set(key, slice);
     }
-  });
+    const tokens = totalTokens(record.totals);
+    slice.costUsd += costUsd;
+    slice.totalTokens += tokens;
+    if (costSource === "modelPriced") {
+      slice.estimatedCostUsd = (slice.estimatedCostUsd ?? 0) + costUsd;
+    } else if (costSource === "unpriced" && tokens > 0) {
+      slice.unpricedTokens = (slice.unpricedTokens ?? 0) + tokens;
+    }
+  }
 
   const threadRows = yield* sql<{
     threadId: string;

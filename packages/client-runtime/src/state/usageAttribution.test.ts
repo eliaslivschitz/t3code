@@ -94,4 +94,52 @@ describe("buildQuotaBreakdown", () => {
   it("counts only what was added inside the range", () => {
     expect(build(3_600_000)).toMatchObject({ percent: 10, elsewherePercent: 10 });
   });
+
+  it("keeps a session's part for each thread, once when two environments read it", () => {
+    // Both read one transcript directory; only the first knows the threads that ran the session.
+    const at = "2026-09-11T06:00:00Z";
+    const moved: UsageAttribution = {
+      ...attribution,
+      sessions: [
+        { sessionId: "a", threadId: ThreadId.make("build"), instanceId },
+        { sessionId: "a", threadId: ThreadId.make("docs"), instanceId },
+      ],
+      slices: [
+        { ...slice(0, at, 3), estimatedCostUsd: 3 },
+        { ...slice(1, at, 1), unpricedTokens: 5 },
+      ],
+    };
+    const result = buildQuotaBreakdown({
+      query,
+      sources: [
+        {
+          environmentId: EnvironmentId.make("pc"),
+          environmentLabel: "PC",
+          attribution: {
+            ...attribution,
+            sessions: [{ sessionId: "a" }],
+            slices: [slice(0, at, 4)],
+            samples: [],
+          },
+        },
+        { environmentId, environmentLabel: "VPS", attribution: moved },
+      ],
+      window: week,
+      instances: null,
+      now,
+      rangeMs: null,
+      pointCount: 4,
+    });
+    expect(result.projects).toMatchObject([
+      {
+        costUsd: 4,
+        estimated: true,
+        partial: true,
+        threads: [
+          { title: "Build", costUsd: 3, estimated: true, partial: false },
+          { title: "Docs", costUsd: 1, estimated: false, partial: true },
+        ],
+      },
+    ]);
+  });
 });

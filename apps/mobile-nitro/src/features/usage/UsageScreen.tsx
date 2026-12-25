@@ -9,6 +9,7 @@ import {
   formatDayShort,
   formatHourShort,
   formatPercent,
+  formatCost,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -523,16 +524,21 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
   const m = useMessages();
   const locale = useFormattingLocale();
   const sessions = sessionLabel(merged.sessions, locale, m);
+  const { modelPricedShare, providerReportedShare, unpricedShare } = merged.costQuality;
+  const costSource =
+    modelPricedShare === 0 && providerReportedShare > 0
+      ? m(msg("Reported by providers"))
+      : m(msg("API estimate"));
   return (
     <View layout={{ gap: 2 }}>
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? formatCost(merged.costUsd, modelPricedShare > 0, locale)
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
         {metric === "cost"
-          ? `${sessions} · ${m(msg("API estimate"))}`
+          ? `${sessions} · ${unpricedShare > 0 ? m(msg`${{ text: costSource }} (partial)`) : costSource}`
           : `${m(msg("Processed tokens"))} · ${sessions}`}
       </Text>
     </View>

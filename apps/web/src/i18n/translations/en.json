@@ -10865,6 +10865,7 @@
   "92347683e33e9f02": "Forward to this machine, for any app here",
   "3c7763243445b28d": "Stop server",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". See usage limits"],
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
   "16a8dea865f34121": "Destination project",
@@ -22250,6 +22251,7 @@
   "748868c96e771b99": "Select an environment to see limits.",
   "9f69134e21a5865e": "Select an environment to see usage.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Reported by providers",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24191,7 +24193,6 @@
   "2d84f2abd5fe5225": "Plan ready",
   "2e68456a45daaf5d": "Split from composer prompt:",
   "2ecdd4e2c3c8e92d": "Participants",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

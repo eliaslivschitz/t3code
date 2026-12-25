@@ -522,6 +522,72 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("attributes a session that moved between threads to the turn at work", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-01T11:00:00Z"));
+      const line = (id: number, timestamp: string) =>
+        claudeLine(id, 5).replace("2026-08-01T10:00:00Z", timestamp);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          transcript,
+          line(1, "2026-08-01T10:00:00Z") + line(2, "2026-08-01T10:30:00Z"),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const [thread, start, end] of [
+          ["first", "2026-08-01T09:59:00Z", "2026-08-01T10:01:00Z"],
+          ["second", "2026-08-01T10:29:00Z", "2026-08-01T10:31:00Z"],
+        ] as const) {
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+            (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+            VALUES (${thread},'project',${thread},'claudeAgent','default','default',${start},${end},'{}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+            (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,started_at,completed_at,payload_json)
+            VALUES (${thread},${thread},${thread},'node',1,'completed',${start},${end},'{"nativeThreadRef":{"nativeId":"session-1"},"nativeTurnRef":{"driver":"claudeAgent"}}')`;
+        }
+        const service = yield* UsageService.make;
+        const result = yield* service.attribution({
+          provider: "claude",
+          sinceTime: "2026-08-01T09:00:00Z",
+          bucketMinutes: 5,
+        });
+        assert.deepStrictEqual(
+          result.sessions.map(({ sessionId, threadId }) => [sessionId, threadId]),
+          [
+            ["session-1", "first"],
+            ["session-1", "second"],
+          ],
+        );
+        // 10 input tokens at $1 and 5 output tokens at $2, priced from list rates.
+        assert.deepStrictEqual(
+          result.slices.map((slice) => [
+            slice.session,
+            slice.totalTokens,
+            slice.costUsd,
+            slice.estimatedCostUsd,
+          ]),
+          [
+            [0, 15, 20, 20],
+            [1, 15, 20, 20],
+          ],
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "provider-usage",
+            home,
+            settings,
+            ratesDocument: {
+              "claude-fable-5": { input_cost_per_token: 1, output_cost_per_token: 2 },
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "uses the same filtered and priced transcript records for thread, project and environment usage",
     () =>

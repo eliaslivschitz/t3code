@@ -586,7 +586,7 @@ const SETTINGS_SCREENS = {
     screen: UsageLimitAccountScreen,
     options: settingsPage(),
   }),
-  // Opened from Usage only, like the account page above.
+  // Opened from Usage and from a thread's statistics.
   SettingsUsageBreakdown: createNativeStackScreen({
     screen: UsageBreakdownScreen,
     options: settingsPage(),

@@ -8,7 +8,7 @@ import {
   compactNumber,
   LANE_COLORS,
   TOPIC_TONE_COLORS,
-  usd,
+  costLabel,
   type OverviewGroup,
   type OverviewThread,
   type ProjectPulseScheduledTask,
@@ -106,8 +106,12 @@ function TopicHeader(props: {
     group.partial && labels.moreNotLoaded,
     props.showUsage && group.tokens > 0 && compactNumber(group.tokens, locale),
     props.showUsage &&
-      group.estimatedUsd !== null &&
-      `${usd(group.estimatedUsd, locale)} ${labels.estimatedWord}`,
+      group.costUsd !== null &&
+      costLabel(
+        { costUsd: group.costUsd, estimated: group.costEstimated, partial: group.costPartial },
+        locale,
+        labels.partialWord,
+      ),
   ].filter(Boolean);
   const updated =
     group.latestUpdatedAt && Number.isFinite(Date.parse(group.latestUpdatedAt))

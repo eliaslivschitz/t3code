@@ -145,7 +145,6 @@ export function projectDashboardLabels(resolve: M) {
     messages: resolve(msg("Messages")),
     messagesPerDay: resolve(msg("Messages per day")),
     tokensWord: resolve(msg("tokens")),
-    estimatedWord: resolve(msg({ context: "cost" })`estimated`),
     partialWord: resolve(msg({ context: "cost" })`partial`),
     openWord: resolve(msg({ context: "count of open threads" })`open`),
     settledWord: resolve(msg({ context: "count of settled threads" })`settled`),

@@ -21,6 +21,7 @@ import {
   enumerateHourStarts,
   formatCount,
   formatPercent,
+  formatCost,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -610,6 +611,11 @@ function UsageSummary({
   const gt = useGT();
   const locale = useFormattingLocale();
   const sessions = sessionLabel(merged.sessions, locale, m);
+  const { modelPricedShare, providerReportedShare, unpricedShare } = merged.costQuality;
+  const costSource =
+    modelPricedShare === 0 && providerReportedShare > 0
+      ? gt`Reported by providers`
+      : gt`API estimate`;
   return (
     <View
       accessible
@@ -626,12 +632,14 @@ function UsageSummary({
         numberOfLines={1}
       >
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? formatCost(merged.costUsd, modelPricedShare > 0, locale)
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
         {sessions}
-        {metric === "cost" ? ` · ${gt`API estimate`}` : null}
+        {metric === "cost"
+          ? ` · ${unpricedShare > 0 ? gt`${{ text: costSource }} (partial)` : costSource}`
+          : null}
       </Text>
     </View>
   );

@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   activeProviderThreads,
   buildQuotaBreakdown,
+  quotaAccountIndex,
   quotaChartSeries,
+  quotaCostText,
   QUOTA_ELSEWHERE_COLOR,
   usageAttributionInput,
   usageProviderOfDriver,
@@ -13,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-attribution";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId, UsageProviderKind } from "@t3tools/contracts";
-import { formatDateTimeShort, formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatDateTimeShort, formatPercent } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
   displayLimitWindows,
@@ -26,7 +28,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useLocale, plural, part } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useProjects } from "../../state/entities";
@@ -48,9 +50,16 @@ import {
 import { Spinner } from "../ui/spinner";
 import { ToggleGroup } from "../ui/toggle-group";
 import { Toggle } from "../ui/toggle";
+import type { UsageSearch } from "./usageSearch";
 
 type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
 type Range = "all" | "24h" | "6h" | "1h";
+
+/** Where the open breakdown is kept: the Usage page's URL, or else local state. */
+export const QuotaBreakdownLocation = createContext<{
+  readonly selection: UsageSearch;
+  readonly select: (selection: UsageSearch) => void;
+} | null>(null);
 
 const RANGE_MS: Record<Range, number | null> = {
   all: null,
@@ -76,6 +85,17 @@ function useCounts() {
   };
 }
 
+/** A row's cost, marked the way the thread page marks it. */
+function useCostLabel() {
+  const gt = useGT();
+  const locale = useLocale();
+  return (row: Parameters<typeof quotaCostText>[0]) => {
+    const text = quotaCostText(row, locale);
+    if (text === null) return gt`Unpriced`;
+    return row.partial ? gt`${{ text }} (partial)` : text;
+  };
+}
+
 function driverInstances(pool: LimitPool, presentations: LimitPresentations): QuotaInstance[] {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.providers ?? [])
@@ -94,7 +114,11 @@ export function QuotaBreakdownButton({
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const location = useContext(QuotaBreakdownLocation);
+  const [local, setLocal] = useState<UsageSearch>({});
+  const selection = location?.selection ?? local;
+  const select = location?.select ?? setLocal;
+  const open = selection.breakdown === pool.driver;
   const gt = useGT();
   const counts = useCounts();
   const provider = usageProviderOfDriver(pool.driver);
@@ -103,7 +127,12 @@ export function QuotaBreakdownButton({
   const active = activeProviderThreads(shells, driverInstances(pool, presentations));
   return (
     <>
-      <Button variant="ghost" size="xs" className="ms-auto" onClick={() => setOpen(true)}>
+      <Button
+        variant="ghost"
+        size="xs"
+        className="ms-auto"
+        onClick={() => select({ breakdown: pool.driver })}
+      >
         {active.threads + active.subagents > 0 ? (
           <span className="text-muted-foreground">
             {gt`${{ threads: active.threads }} working · ${{ subagents: counts.subagents(active.subagents) }}`}
@@ -118,7 +147,9 @@ export function QuotaBreakdownButton({
           provider={provider}
           presentations={presentations}
           now={now}
-          onClose={() => setOpen(false)}
+          selection={selection}
+          select={select}
+          onClose={() => select({ tab: "limits" })}
         />
       ) : null}
     </>
@@ -130,28 +161,40 @@ function QuotaBreakdownDialog({
   provider,
   presentations,
   now,
+  selection,
+  select,
   onClose,
 }: {
   readonly pool: LimitPool;
   readonly provider: UsageProviderKind;
   readonly presentations: LimitPresentations;
   readonly now: number;
+  readonly selection: UsageSearch;
+  readonly select: (selection: UsageSearch) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   // Opens on the fullest window, the one that is about to stop work.
-  const [selectedWindow, setSelectedWindow] = useState(() => {
-    const fullest = [...windows].sort((left, right) => right.usedPercent - left.usedPercent)[0];
-    return fullest ? windowKey(fullest) : "";
+  const [fullest] = useState(() => {
+    const first = [...windows].sort((left, right) => right.usedPercent - left.usedPercent)[0];
+    return first ? windowKey(first) : "";
   });
-  const [selectedAccount, setSelectedAccount] = useState(() => pool.accounts[0]?.key ?? "");
-  const [range, setRange] = useState<Range>("all");
+  const selectedWindow = selection.limit ?? fullest;
+  const linked = { environmentId: selection.environment, instanceId: selection.instance };
+  const account =
+    pool.accounts[selection.account ?? quotaAccountIndex(pool.accounts, linked)] ??
+    pool.accounts[0];
+  const range: Range = selection.range ?? "all";
   const poolWindow = windows.find((window) => windowKey(window) === selectedWindow) ?? windows[0];
   const member =
-    poolWindow?.members.find((entry) => entry.account.key === selectedAccount) ??
+    poolWindow?.members.find((entry) => entry.account.key === account?.key) ??
     poolWindow?.members[0];
+  const selectRange = (next: Range) => {
+    const { range: _, ...rest } = selection;
+    select(next === "all" ? rest : { ...rest, range: next });
+  };
 
   return (
     <Dialog
@@ -180,8 +223,10 @@ function QuotaBreakdownDialog({
               {windows.length > 1 ? (
                 <ToggleGroup
                   aria-label={gt`Limit window`}
-                  value={[selectedWindow]}
-                  onValueChange={(value) => value[0] && setSelectedWindow(value[0] as string)}
+                  value={[poolWindow ? windowKey(poolWindow) : ""]}
+                  onValueChange={(value) =>
+                    value[0] && select({ ...selection, limit: value[0] as string })
+                  }
                 >
                   {windows.map((window) => (
                     <Toggle key={windowKey(window)} value={windowKey(window)}>
@@ -194,7 +239,13 @@ function QuotaBreakdownDialog({
                 <ToggleGroup
                   aria-label={gt`Account`}
                   value={[member?.account.key ?? ""]}
-                  onValueChange={(value) => value[0] && setSelectedAccount(value[0] as string)}
+                  onValueChange={(value) =>
+                    value[0] &&
+                    select({
+                      ...selection,
+                      account: pool.accounts.findIndex((entry) => entry.key === value[0]),
+                    })
+                  }
                 >
                   {pool.accounts.map((account) => (
                     <Toggle key={account.key} value={account.key}>
@@ -206,7 +257,7 @@ function QuotaBreakdownDialog({
               <ToggleGroup
                 aria-label={gt`Time range`}
                 value={[range]}
-                onValueChange={(value) => value[0] && setRange(value[0] as Range)}
+                onValueChange={(value) => value[0] && selectRange(value[0] as Range)}
                 className="ms-auto"
               >
                 <Toggle value="all">{gt`Since reset`}</Toggle>
@@ -465,22 +516,43 @@ function ProjectRow({
   const gt = useGT();
   const counts = useCounts();
   const locale = useLocale();
+  const cost = useCostLabel();
   const [showAll, setShowAll] = useState(false);
   const openThread = useOpenThread();
+  const navigate = useNavigate();
+  const { projectId, environmentId } = project;
   const name = project.title ?? gt`Outside T3 Code`;
   const threads = showAll ? project.threads : project.threads.slice(0, THREADS_SHOWN);
+  const heading = (
+    <>
+      <Swatch color={color} />
+      <span className="min-w-0 flex-1 truncate">
+        {showEnvironment ? `${name} · ${project.environmentLabel}` : name}
+      </span>
+      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+        {cost(project)}
+      </span>
+      <span className="w-14 text-end tabular-nums">{points(project.percent, locale)}</span>
+    </>
+  );
   return (
     <li className="flex flex-col gap-1 py-2">
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <Swatch color={color} />
-        <span className="min-w-0 flex-1 truncate">
-          {showEnvironment ? `${name} · ${project.environmentLabel}` : name}
-        </span>
-        <span className="text-xs font-normal text-muted-foreground tabular-nums">
-          {formatUsd(project.costUsd, locale)}
-        </span>
-        <span className="w-14 text-end tabular-nums">{points(project.percent, locale)}</span>
-      </div>
+      {projectId === null ? (
+        <div className="flex items-center gap-2 text-sm font-medium">{heading}</div>
+      ) : (
+        <button
+          type="button"
+          className="flex cursor-pointer items-center gap-2 rounded-md text-start text-sm font-medium hover:bg-accent"
+          onClick={() =>
+            void navigate({
+              to: "/projects",
+              search: { environment: environmentId, project: projectId },
+            })
+          }
+        >
+          {heading}
+        </button>
+      )}
       {threads.map((thread) => (
         <button
           key={thread.key}
@@ -494,9 +566,7 @@ function ProjectRow({
               +{counts.subagents(thread.subagents)}
             </span>
           ) : null}
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {formatUsd(thread.costUsd, locale)}
-          </span>
+          <span className="text-xs text-muted-foreground tabular-nums">{cost(thread)}</span>
           <span className="w-14 text-end tabular-nums">{points(thread.percent, locale)}</span>
         </button>
       ))}

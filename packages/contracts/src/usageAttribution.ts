@@ -21,7 +21,10 @@ export const UsageAttributionInput = Schema.Struct({
 });
 export type UsageAttributionInput = typeof UsageAttributionInput.Type;
 
-/** A transcript session, with the thread that ran it when this server knows one. */
+/**
+ * A transcript session, with the thread that ran it when this server knows one. A session that
+ * moved between threads is listed once for each, with the usage of that thread's turns.
+ */
 export const UsageAttributionSession = Schema.Struct({
   /** Empty when the transcript names no session. */
   sessionId: Schema.String,
@@ -38,6 +41,10 @@ export const UsageAttributionSlice = Schema.Struct({
   model: TrimmedNonEmptyString,
   costUsd: Schema.Number,
   totalTokens: NonNegativeInt,
+  /** The part of `costUsd` priced from list rates rather than reported by the provider. */
+  estimatedCostUsd: Schema.optionalKey(Schema.Number),
+  /** Tokens of models without a price, which `costUsd` leaves out. */
+  unpricedTokens: Schema.optionalKey(NonNegativeInt),
 });
 export type UsageAttributionSlice = typeof UsageAttributionSlice.Type;
 

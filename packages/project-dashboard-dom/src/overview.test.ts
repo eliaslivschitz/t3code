@@ -2,20 +2,21 @@ import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { projectOverview, projectPulse, type OverviewThread } from "./overview.ts";
 
-const usage = (totalTokens: number, estimatedCostUsd: number | null) => ({
+/** One turn, priced from list rates unless `reported`; without a cost it had no price. */
+const usage = (totalTokens: number, costUsd: number | null, reported = false) => ({
   totalTokens,
   inputTokens: null,
   outputTokens: null,
   cachedInputTokens: null,
   cacheCreationTokens: null,
   reasoningTokens: null,
-  totalTurns: 0,
-  measuredTurns: 0,
-  completeTurns: 0,
-  pricedTurns: 0,
-  costUsd: null,
-  reportedCostUsd: null,
-  estimatedCostUsd,
+  totalTurns: totalTokens > 0 ? 1 : 0,
+  measuredTurns: totalTokens > 0 ? 1 : 0,
+  completeTurns: totalTokens > 0 ? 1 : 0,
+  pricedTurns: costUsd === null ? 0 : 1,
+  costUsd,
+  reportedCostUsd: reported ? costUsd : null,
+  estimatedCostUsd: reported ? null : costUsd,
 });
 
 const thread = (
@@ -85,16 +86,27 @@ describe("project overview", () => {
     expect(overview([thread("one", "App")]).groups[0]?.partial).toBe(false);
   });
 
-  it("sums a topic's tokens and only the estimates there are", () => {
+  it("sums a topic's tokens and costs, marking estimates and what had no price", () => {
     const unpriced = overview([thread("one", "App", { usage: usage(10, null) })]);
-    expect(unpriced.groups[0]).toMatchObject({ tokens: 10, estimatedUsd: null });
+    expect(unpriced.groups[0]).toMatchObject({ tokens: 10, costUsd: null, costPartial: true });
+    const reported = overview([thread("one", "App", { usage: usage(10, 1, true) })]);
+    expect(reported.groups[0]).toMatchObject({
+      costUsd: 1,
+      costEstimated: false,
+      costPartial: false,
+    });
     const mixed = overview([
       thread("one", "App", { usage: usage(10, 0.25) }),
-      thread("two", "App", { usage: usage(20, 0.5) }),
+      thread("two", "App", { usage: usage(20, 0.5, true) }),
       thread("three", "App", { usage: usage(5, null) }),
       thread("empty", "App"),
     ]);
-    expect(mixed.groups[0]).toMatchObject({ tokens: 35, estimatedUsd: 0.75 });
+    expect(mixed.groups[0]).toMatchObject({
+      tokens: 35,
+      costUsd: 0.75,
+      costEstimated: true,
+      costPartial: true,
+    });
   });
 
   it("puts topics that need the reader first and threads without a topic last", () => {
