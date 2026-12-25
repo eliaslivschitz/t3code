@@ -116,6 +116,29 @@ describe("fork migration ledger", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("preserves judgments from a build that used the response check migration id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 136 });
+      yield* sql`
+        CREATE TABLE beads_turn_judge (
+          thread_id TEXT PRIMARY KEY, run_id TEXT NOT NULL
+        ) WITHOUT ROWID
+      `;
+      yield* sql`INSERT INTO beads_turn_judge VALUES ('thread', 'run')`;
+      yield* sql`
+        INSERT INTO ${sql(FORK_MIGRATION_TABLE)} (migration_id, name) VALUES (137, 'BeadsTurnJudge')
+      `;
+
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* forkHistory, [...FORK_MIGRATION_NAMES]);
+      const saved = yield* sql`SELECT run_id FROM beads_turn_judge WHERE thread_id = 'thread'`;
+      assert.strictEqual(saved[0]?.run_id, "run");
+      assert.strictEqual((yield* sql`SELECT run_id FROM response_time_checks`).length, 0);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("resumes a partly applied fork history without re-running applied ones", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -13,17 +13,21 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import BeadsTurnJudgeMigration from "../persistence/Migrations/138_BeadsTurnJudge.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as BeadsService from "./BeadsService.ts";
@@ -91,7 +95,12 @@ const verdicts = (
 });
 
 interface HarnessOptions {
-  readonly beads?: ReadonlyArray<ReturnType<typeof openBead> & { readonly labels?: unknown }>;
+  readonly beads?: ReadonlyArray<
+    Omit<ReturnType<typeof openBead>, "assignee"> & {
+      readonly assignee: string | null;
+      readonly labels?: unknown;
+    }
+  >;
   readonly answer?: (
     input: DecisionEngineDecideInput,
   ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
@@ -107,7 +116,11 @@ const harness = (options: HarnessOptions = {}) => {
     readonly request: BeadsService.BeadsHttpRequest;
   }> = [];
   const decides: Array<DecisionEngineDecideInput> = [];
-  const shell = { ...liveThreadShell(threadId), projectId };
+  const shell = {
+    ...liveThreadShell(threadId, { activeRunId: null }),
+    projectId,
+    status: "completed" as const,
+  };
   const otherRuns = options.otherRuns ?? [];
 
   // The run under judgment is built in each test; the store reads it through this slot.
@@ -133,7 +146,7 @@ const harness = (options: HarnessOptions = {}) => {
     run !== null && options.workItems === true ? [commandItem(run)] : [];
 
   const layer = BeadsTurnJudge.layer.pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
@@ -190,6 +203,9 @@ const harness = (options: HarnessOptions = {}) => {
           beads: { enabled: true },
           decisionEngine: { engine: "jev", jevKey: "judge-key" },
         }),
+        Layer.effectDiscard(BeadsTurnJudgeMigration).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
       ),
     ),
   );
@@ -197,10 +213,11 @@ const harness = (options: HarnessOptions = {}) => {
   /** Settles a run on the thread and hands its event to the judge. */
   const finish = Effect.fn("judgeTest.finish")(function* (
     status: OrchestrationV2Run["status"] = "completed",
+    id = runId,
   ) {
     const now = yield* DateTime.now;
     const run: OrchestrationV2Run = {
-      id: runId,
+      id,
       threadId,
       ordinal: 2,
       providerInstanceId: instanceId,
@@ -217,8 +234,9 @@ const harness = (options: HarnessOptions = {}) => {
       contextHandoffId: null,
     };
     current = run;
+    shell.latestRunId = id;
     const event = {
-      id: EventId.make("event:judge-run"),
+      id: EventId.make(`event:${id}`),
       threadId,
       occurredAt: now,
       type: "run.updated",
@@ -234,10 +252,73 @@ const harness = (options: HarnessOptions = {}) => {
       (entry) => entry.request.method === "POST" && entry.request.path.endsWith(":close"),
     );
 
-  return { layer, finish, requests, decides, closes };
+  return { layer, shell, finish, requests, decides, closes };
 };
 
 const judged = (id: string) => ({ id, title: `Task ${id}`, description: "" });
+
+it.effect(
+  "ignores repeated terminal updates across restarts and closes the same claim once on resume",
+  () => {
+    const h = harness({
+      beads: [
+        { ...openBead(judged("mine")), status: "in_progress", assignee: `t3:${threadId}` },
+        { ...openBead(judged("taken")), status: "in_progress", assignee: "t3:other" },
+        { ...openBead(judged("held")), labels: ["waiting-owner"] },
+      ],
+      workItems: true,
+      answer: () =>
+        Effect.succeed(verdicts({ mine: noul(1, 1), taken: noul(1, 1), held: noul(1, 1) })),
+    });
+    return Effect.gen(function* () {
+      h.shell.pendingBackgroundTasks = [{ taskId: "build", kind: "command", awaited: true }];
+      yield* h.finish();
+      yield* TestClock.adjust("1 second");
+      yield* h.finish().pipe(Effect.provide(Layer.fresh(BeadsTurnJudge.layer)));
+      h.shell.pendingBackgroundTasks = [];
+      yield* h.finish().pipe(Effect.provide(Layer.fresh(BeadsTurnJudge.layer)));
+      h.shell.blockedOnThreadWait = true;
+      yield* h.finish("completed", RunId.make("waiting"));
+      h.shell.blockedOnThreadWait = false;
+      h.shell.pendingRuntimeRequest = {
+        id: RuntimeRequestId.make("input"),
+        kind: "user_input",
+        createdAt: yield* DateTime.now,
+      };
+      yield* h.finish("completed", RunId.make("asking"));
+      expect(h.decides).toEqual([]);
+      h.shell.pendingRuntimeRequest = null;
+      yield* h.finish("completed", RunId.make("resumed"));
+      yield* h.finish("completed", RunId.make("resumed"));
+      yield* TestClock.adjust("1 second");
+      yield* h
+        .finish("completed", RunId.make("resumed"))
+        .pipe(Effect.provide(Layer.fresh(BeadsTurnJudge.layer)));
+      expect(h.decides.map((input) => Object.keys(input.questions))).toEqual([["mine"]]);
+      expect(
+        h.requests
+          .filter(({ request }) => request.method !== "GET")
+          .map(({ request }) => request.path),
+      ).toEqual(["/issues/mine:close"]);
+    }).pipe(Effect.provide(h.layer));
+  },
+);
+
+it.effect("discards a verdict when work starts while deciding", () => {
+  const h = harness({
+    beads: [openBead(judged("app-j1"))],
+    workItems: true,
+    answer: () => {
+      h.shell.pendingBackgroundTasks = [{ taskId: "job", kind: "background_task" }];
+      return Effect.succeed(verdicts({ "app-j1": noul(1, 1) }));
+    },
+  });
+  return Effect.gen(function* () {
+    yield* h.finish();
+    expect(h.decides).toHaveLength(1);
+    expect(h.closes()).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
 
 it.effect("closes a bead the engine is sure is done and confident about", () => {
   const h = harness({
@@ -253,6 +334,7 @@ it.effect("closes a bead the engine is sure is done and confident about", () => 
         request: {
           method: "POST",
           path: "/issues/app-j1:close",
+          expectedAssignee: null,
           body: expect.objectContaining({ actor: "t3:judge" }),
         },
       },
@@ -330,6 +412,7 @@ it.effect("judges nothing on a failed or interrupted run", () => {
   return Effect.gen(function* () {
     yield* h.finish("failed");
     yield* h.finish("interrupted");
+    yield* h.finish("cancelled");
     expect(h.requests).toEqual([]);
     expect(h.decides).toEqual([]);
   }).pipe(Effect.provide(h.layer));

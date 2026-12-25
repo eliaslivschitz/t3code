@@ -1,7 +1,15 @@
-import type { EnvironmentId, StudioCanvas } from "@t3tools/contracts";
+import {
+  ADAPTIVE_DEVELOPMENT_PUBLICATIONS as PUBLISHED,
+  AdaptiveDevelopmentPipeline,
+  AdaptiveDevelopmentPublication,
+  DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE,
+  type EnvironmentId,
+  type StudioCanvas,
+} from "@t3tools/contracts";
 import { magicComposerProjectKey } from "@t3tools/shared/magicComposer";
 import { canvasesBeyond, joinCanvases, type Canvases } from "@t3tools/shared/studioCanvases";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 
 import { pipelinesFromOutside } from "../camera/pipelines.ts";
 import { environmentDisplayLabel } from "../connection/routes.ts";
@@ -31,6 +39,9 @@ import {
 type Projects = readonly EnvironmentProject[];
 
 const PIPELINES = "camera.pipelines";
+const DRAFTS = "development.drafts";
+const isDraft = Schema.is(AdaptiveDevelopmentPipeline);
+const isPublication = Schema.is(AdaptiveDevelopmentPublication);
 /** `extras.threads` as `["extras", "threads"]`. The second part can hold more dots. */
 const partsOf = (path: string) => {
   const dot = path.indexOf(".");
@@ -55,6 +66,9 @@ function namesOf(canvas: string, { environmentId }: StudioCall, projects: Projec
 }
 function valueAt(all: Canvases, path: string, call: StudioCall, projects: Projects): unknown {
   if (path === PIPELINES) return pipelinesOf(all);
+  if (path === "development.template") return DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE;
+  if (path === DRAFTS) return namedOf(all, DRAFTS).canvases.filter(isDraft);
+  if (path === PUBLISHED) return namedOf(all, PUBLISHED).canvases.filter(isPublication);
   const [part, name] = partsOf(path);
   if (part === "named") return namedOf(all, name).canvases;
   if (part === "gone") return namedOf(all, name).deleted;
@@ -106,6 +120,15 @@ async function save(call: StudioCall, writer: Writer, changes: readonly StudioCh
       if (!pipelines)
         throw new StudioError("unsupported", "The camera cannot run one of these pipelines");
       next = withPipelines(next, pipelinesOf(all), pipelines, made);
+    } else if (path === DRAFTS || path === PUBLISHED) {
+      const valid = path === DRAFTS ? isDraft : isPublication;
+      if (!isItems(value) || !value.every(valid))
+        throw new StudioError("unsupported", "Invalid development pipeline");
+      // A newer client may have saved a definition this version cannot open.
+      const unknown = namedOf(all, path).canvases.filter((item) => !valid(item));
+      if (unknown.some((item) => value.some((v) => v.id === item.id)))
+        throw new StudioError("outdated", "This pipeline needs a newer client");
+      next = withNamed(next, path, [...value, ...unknown], made);
     } else if (part === "named" && isItems(value)) next = withNamed(next, name, value, made);
     else if (part === "extras" && isItems(value))
       next = withExtras(next, namesOf(name, call, projects), value, made);

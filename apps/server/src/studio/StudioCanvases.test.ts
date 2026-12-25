@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { STUDIO_CANVAS_MAX_LENGTH, type StudioCanvas } from "@t3tools/contracts";
+import {
+  ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
+  DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE as original,
+  STUDIO_CANVAS_MAX_LENGTH,
+  type StudioCanvas,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -32,6 +37,58 @@ const snapshot = Effect.gen(function* () {
 });
 
 it.layer(layerTest)("StudioCanvases", (it) => {
+  it.effect(
+    "serializes concurrent publications, rejects rewritten history and preserves a restore after restart",
+    () =>
+      Effect.gen(function* () {
+        const publish = (
+          versions: readonly (typeof original)[],
+          edits: StudioCanvas["edits"],
+        ): StudioCanvas => ({
+          kind: `named/${ADAPTIVE_DEVELOPMENT_PUBLICATIONS}`,
+          id: original.id,
+          value: { id: original.id, versions },
+          edits,
+          by: "Studio",
+        });
+        const second = { ...original, description: "Changed", version: 2 };
+        const third = { ...original, version: 3 };
+        yield* start(
+          Effect.gen(function* () {
+            const service = yield* StudioCanvases.StudioCanvases;
+            yield* service.put([publish([original], { a: 1 })]);
+            const results = yield* Effect.forEach(
+              ["b", "c"],
+              (who) =>
+                Effect.result(service.put([publish([original, second], { a: 1, [who]: 2 })])),
+              { concurrency: "unbounded" },
+            );
+            assert.strictEqual(results.filter((result) => result._tag === "Success").length, 1);
+            const edits = { a: 3, b: 2, c: 2 };
+            yield* Effect.flip(
+              service.put([publish([original, { ...second, description: "Rewrite" }], edits)]),
+            );
+            yield* Effect.flip(
+              service.put([publish([original, second, { ...third, entry: "missing" }], edits)]),
+            );
+            yield* service.put([publish([original, second, third], edits)]);
+          }),
+        );
+        yield* start(
+          Effect.gen(function* () {
+            const service = yield* StudioCanvases.StudioCanvases;
+            const [first] = yield* service.changes.pipe(Stream.take(1), Stream.runCollect);
+            const stored = first!.canvases.filter(
+              (c) => c.kind === `named/${ADAPTIVE_DEVELOPMENT_PUBLICATIONS}`,
+            );
+            assert.deepStrictEqual(
+              stored.map((c) => c.value),
+              [{ id: original.id, versions: [original, second, third] }],
+            );
+          }),
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
   it.effect("keeps canvases through a restart, and a broken file beside the new one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

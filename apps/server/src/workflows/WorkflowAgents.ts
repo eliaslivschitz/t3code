@@ -1,4 +1,5 @@
 import type {
+  DecisionEngineName,
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
@@ -11,6 +12,7 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { IssueAddress } from "./WorkflowForge.ts";
+import type { Candidate } from "./planBranches.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
@@ -75,6 +77,17 @@ export const isProjectPath = (project: string) =>
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
+    readonly branchResources?: (project: string) => Effect.Effect<
+      {
+        readonly projectId: string;
+        readonly heavyJob: boolean;
+        readonly available: (agent: Candidate) => boolean;
+        readonly minConfidence: number;
+        readonly composerEnabled: boolean;
+        readonly decisionEngine: DecisionEngineName | undefined;
+      },
+      WorkflowAgentError
+    >;
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly key: string;

@@ -22,6 +22,7 @@ export const FORK_MIGRATION_NAMES = [
   [135, "LifecycleHookRuns"],
   [136, "StudioChoices"],
   [137, "ResponseTimeChecks"],
+  [138, "BeadsTurnJudge"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));
@@ -80,6 +81,14 @@ export const reconcileForkMigrations = Effect.fn("reconcileForkMigrations")(func
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       if (!(yield* ledgerExists(sql, "effect_sql_migrations"))) return [];
+      // Early Studio builds claimed 137 before ResponseTimeChecks landed. Replay both
+      // idempotent migrations without touching the judgments already stored on disk.
+      if (yield* ledgerExists(sql, FORK_MIGRATION_TABLE)) {
+        yield* sql`
+          DELETE FROM ${sql(FORK_MIGRATION_TABLE)}
+          WHERE migration_id = 137 AND name = 'BeadsTurnJudge'
+        `;
+      }
       const shared = yield* sql<{ readonly migration_id: number; readonly name: string }>`
         SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= ${FORK_MIGRATION_NAMES[0][0]}
       `;

@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import {
+  ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
+  DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE as base,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -16,6 +20,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as ServerConfig from "../config.ts";
+import * as StudioCanvases from "../studio/StudioCanvases.ts";
+import { adaptiveDevelopment } from "./adaptiveDevelopment.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
@@ -27,6 +34,7 @@ import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_Workflow
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
+import type { WorkflowDefinition } from "./workflow.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -105,10 +113,11 @@ const setup = Effect.fn("setup")(function* (
     readonly wrap?: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem;
     readonly agents?: WorkflowAgents["Service"];
     readonly store?: typeof WorkflowStore.layer;
+    readonly builtIns?: ReadonlyArray<WorkflowDefinition>;
   } = {},
 ) {
   const { fileSystem, path, home, directory, at } = yield* makeFolder();
-  yield* fileSystem.writeFileString(at("hold.ts"), hold);
+  if (!options.builtIns) yield* fileSystem.writeFileString(at("hold.ts"), hold);
   const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
@@ -131,7 +140,8 @@ const setup = Effect.fn("setup")(function* (
       ),
     ),
     directory,
-    Effect.succeed(true),
+    Effect.succeed(!options.builtIns),
+    options.builtIns,
   ).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -140,6 +150,252 @@ const setup = Effect.fn("setup")(function* (
   );
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
+
+it.effect(
+  "a published development edit affects new agent steps but not a waiting run across restart",
+  () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioCanvases.StudioCanvases;
+      const first = {
+        ...base,
+        id: "checks",
+        description: "Check a release",
+        steps: [{ id: "plan", title: "Check", action: "plan" as const, next: null }],
+      };
+      const second = {
+        ...first,
+        version: 2,
+        steps: [{ id: "plan", title: "Verify", action: "verify" as const, next: null }],
+      };
+      const publish = (versions: readonly (typeof base)[]) =>
+        studio.put([
+          {
+            kind: `named/${ADAPTIVE_DEVELOPMENT_PUBLICATIONS}`,
+            id: first.id,
+            by: "Studio",
+            edits: { editor: versions.length },
+            value: { id: first.id, versions },
+          },
+        ]);
+      yield* publish([first]);
+      const prompts: string[] = [];
+      const agents = WorkflowAgents.of({
+        ...makeInMemoryAgents(),
+        start: (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt);
+            return { threadId: input.thread ?? "worker", turnId: input.key };
+          }),
+        result: () =>
+          Effect.succeed({
+            ending: "completed",
+            detail: "",
+            reply: "",
+            output: { outcome: prompts.length === 1 ? "blocked" : "next", evidence: "checked" },
+          }),
+      });
+      const builtIns = yield* adaptiveDevelopment;
+      const { made, directory } = yield* setup({ builtIns, agents });
+      const input = {
+        project: "p",
+        goal: "check",
+        pipeline: first.id,
+        matchedDescription: "different",
+      };
+      const { name } = builtIns[0];
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const w = Context.get(context, Workflows.Workflows);
+      const start = w.start(name, input, { idempotencyKey: "held" });
+      assert.equal((yield* Effect.flip(start)).message, Workflows.OFF);
+      yield* turn(true);
+      const { runId: held } = yield* start;
+      yield* w.waitFor(held, (run) => run.status === "waiting" || run.status === "paused");
+      yield* turn(false);
+      yield* publish([first, second]);
+      yield* TestClock.adjust("1 second");
+      yield* turn(true);
+      const retry = yield* start;
+      assert.equal(retry.runId, held);
+      yield* w.signal({ runId: held, wait: "review-1-plan" }, { choice: "Continue" }, { id: "ok" });
+      const finished = (id: string) =>
+        w.waitFor(id, (run) => run.status === "completed" || run.status === "paused");
+      assert.equal((yield* finished(held)).result, "checked");
+      const fresh = yield* w.start(
+        name,
+        { project: "p", goal: "check", matchedDescription: second.description },
+        { idempotencyKey: "fresh" },
+      );
+      assert.equal((yield* finished(fresh.runId)).result, "checked");
+      assert.deepStrictEqual(
+        prompts.map((s) => s.split("\n")[0]),
+        [
+          "Adaptive development · checks@1 · plan",
+          "Adaptive development · checks@1 · plan",
+          "Adaptive development · checks@2 · verify",
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        StudioCanvases.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-adaptive-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    ),
+);
+
+it.effect("adaptive development waits for every approved owner before reviewing the work", () =>
+  Effect.gen(function* () {
+    const builtIns = yield* adaptiveDevelopment;
+    const last = yield* Deferred.make<AgentResult>();
+    const owners: string[] = [];
+    const stages: string[] = [];
+    const agents = WorkflowAgents.of({
+      ...makeInMemoryAgents(),
+      branchResources: (projectId) =>
+        Effect.succeed({
+          projectId,
+          heavyJob: false,
+          minConfidence: 0.8,
+          composerEnabled: true,
+          decisionEngine: "jev",
+          available: (candidate) => candidate.id !== "offline",
+        }),
+      start: (input) =>
+        Effect.sync(() => {
+          if (input.model) owners.push(input.model.model);
+          else stages.push(input.origin.step);
+          return { threadId: input.model?.model ?? "coordinator", turnId: input.key };
+        }),
+      result: ({ threadId }) =>
+        threadId === "second"
+          ? Deferred.await(last)
+          : Effect.succeed({
+              ending: "completed",
+              detail: "",
+              reply: "",
+              output:
+                threadId === "coordinator"
+                  ? { outcome: "next", evidence: "reviewed" }
+                  : { completed: true, evidence: "first done" },
+            }),
+    });
+    const { runtime } = yield* setup({ builtIns, agents });
+    yield* Effect.gen(function* () {
+      const w = yield* Workflows.Workflows;
+      const { runId } = yield* w.start(
+        builtIns[0].name,
+        {
+          project: "p",
+          goal: "check",
+          approvedBranches: {
+            maxParallel: 2,
+            tasks: ["first", "second"].map((id) => ({
+              id,
+              brief: id,
+              dependsOn: [],
+              owner: { id, instanceId: "test", model: id },
+            })),
+          },
+        },
+        { idempotencyKey: "approved" },
+      );
+      const pending = yield* w.waitFor(
+        runId,
+        (run) =>
+          run.status === "paused" || run.status === "completed" || run.detail === "branch/second",
+      );
+      assert.equal(pending.status, "waiting", pending.detail ?? "");
+      assert.deepStrictEqual(stages, ["1-plan"]);
+      yield* Deferred.succeed(last, {
+        ending: "completed",
+        detail: "",
+        reply: "",
+        output: { completed: true, evidence: "second done" },
+      });
+      const done = yield* w.waitFor(
+        runId,
+        (run) => run.status === "completed" || run.status === "paused",
+      );
+      assert.equal(done.result, "reviewed", done.detail ?? "");
+      assert.deepStrictEqual(owners.toSorted(), ["first", "second"]);
+      assert.deepStrictEqual(stages, ["1-plan", "2-work", "3-review", "4-verify"]);
+
+      const candidate = (id: string) => ({ id, instanceId: "test", model: id });
+      const task = (id: string) => ({
+        id,
+        brief: id,
+        dependsOn: [],
+        candidates: [candidate("offline"), candidate(id), candidate(id + "-alt")],
+      });
+      const tasks = [task("a"), task("b"), task("c"), task("d")];
+      const composer = {
+        status: "consulted",
+        tasks: [
+          {
+            id: "a",
+            status: "proposed",
+            confidence: 0.9,
+            modelSelection: { instanceId: "test", model: "a-alt" },
+          },
+        ],
+      };
+      const decision = {
+        engine: "jev",
+        answers: {
+          b: { type: "choice", choice: "b-alt", confidence: 1 },
+          c: { type: "choice", choice: "offline", confidence: 1 },
+          d: { type: "choice", choice: "d-alt", confidence: 0.3 },
+        },
+      };
+      const start = (key: string, overrides: Record<string, unknown> = {}) =>
+        w.start(
+          builtIns[0].name,
+          {
+            project: "p",
+            goal: "choose approved owners",
+            approvedBranches: { maxParallel: 4, tasks, composer, decision, ...overrides },
+          },
+          { idempotencyKey: key },
+        );
+      const advised = yield* start("advised");
+      const reviewed = yield* w.waitFor(
+        advised.runId,
+        (run) => run.status === "completed" || run.status === "paused",
+      );
+      assert.equal(reviewed.result, "reviewed", reviewed.detail ?? "");
+      assert.equal((yield* start("advised")).runId, advised.runId);
+      assert.deepStrictEqual(owners.slice(2).toSorted(), ["a-alt", "b-alt", "c", "d"]);
+      const unavailable = yield* start("unavailable", {
+        tasks: [{ id: "a", brief: "fixed", dependsOn: [], owner: candidate("offline") }],
+        decision: { engine: "jev", answers: { a: decision.answers.b } },
+      });
+      const capacity = yield* w.waitFor(
+        unavailable.runId,
+        (run) =>
+          run.detail === "capacity-1" || run.status === "paused" || run.status === "completed",
+      );
+      assert.equal(capacity.status, "waiting", capacity.detail ?? "");
+      yield* w.answer(unavailable.runId, "capacity-1", { choice: "Stop" });
+      yield* w.waitFor(unavailable.runId, (run) => run.status === "stopped");
+      assert.lengthOf(owners, 6);
+      yield* Effect.flip(start("delivered", { composer: { ...composer, status: "partial" } }));
+      yield* Effect.flip(start("extra", { decision: { ...decision, settings: {} } }));
+      yield* Effect.flip(start("ambiguous", { tasks: [{ ...task("a"), owner: candidate("a") }] }));
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(
+    Effect.provide(
+      StudioCanvases.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-branches-" })),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+    Effect.scoped,
+    Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+  ),
+);
 
 it.effect(
   "every file in the folder defines workflows, and a saved file is verified before it runs",
@@ -500,7 +756,7 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 // on a missing helper must count that helper as imported for its creation to be seen.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
-    const { at, fileSystem } = yield* makeFolder();
+    const { at, fileSystem, path } = yield* makeFolder();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(
       at("demo.ts"),
@@ -546,8 +802,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       stdout.trim(),
       JSON.stringify([
         "WorkflowDefinitionsLoadError",
-        ["helpers/value.ts"],
-        ["helpers/value.ts"],
+        [path.join("helpers", "value.ts")],
+        [path.join("helpers", "value.ts")],
         1,
       ]),
       stderr,

@@ -374,6 +374,10 @@ it.effect("runs a rule's script once when the same settled run is dispatched twi
     yield* hooks.dispatch(threadId, run.id);
     yield* hooks.dispatch(threadId, run.id);
     yield* awaitNotice((notice) => notice.status === "completed");
+    yield* Effect.gen(function* () {
+      const restarted = yield* LifecycleHooks.LifecycleHooks;
+      yield* restarted.dispatch(threadId, run.id);
+    }).pipe(Effect.provide(Layer.fresh(LifecycleHooks.layer)));
 
     assert.strictEqual(scriptCalls.length, 1);
     const rows = yield* rowsOf;

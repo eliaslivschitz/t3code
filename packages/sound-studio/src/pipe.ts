@@ -171,6 +171,7 @@ export interface Pipe {
   readonly code?: string;
   /** A word or two on how it stands, such as "פועל". */
   headline?(values: Values, see: See): string;
+  saveLabel?(edit: PipeEdit): string | undefined;
   presets?(now: PipeEdit): readonly Preset[];
   readonly tabs: readonly Tab[];
   /** The main button while there is nothing to save. */
@@ -996,7 +997,11 @@ export class PipeDesk extends PipeEdit implements Desk {
       go: idle
         ? { label: "לבחור או להתחיל", icon: "boards" }
         : this.dirty
-          ? { label: "לשמור", icon: "check", ...(ready ? {} : { look: "off" as const }) }
+          ? {
+              label: this.pipe.saveLabel?.(this) ?? "לשמור",
+              icon: "check",
+              ...(ready ? {} : { look: "off" as const }),
+            }
           : main && this.base
             ? { label: main.label, icon: main.icon }
             : { label: "לשמור", icon: "check", look: "off" },

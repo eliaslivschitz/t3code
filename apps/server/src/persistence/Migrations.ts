@@ -534,6 +534,7 @@ const forkMigrationLoaders = {
   135: () => import("./Migrations/135_LifecycleHookRuns.ts"),
   136: () => import("./Migrations/136_StudioChoices.ts"),
   137: () => import("./Migrations/137_ResponseTimeChecks.ts"),
+  138: () => import("./Migrations/138_BeadsTurnJudge.ts"),
 };
 
 // Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.

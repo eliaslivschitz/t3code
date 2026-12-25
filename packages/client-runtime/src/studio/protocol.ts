@@ -10,6 +10,7 @@ import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";
 import type { StudioCanvasOps, StudioCanvasTopics } from "./canvasesProtocol.ts";
 import type { StudioToolOps, StudioToolTopics } from "./contextProtocol.ts";
 import type { StudioCoreOps, StudioCoreTopics } from "./coreProtocol.ts";
+import type { StudioDevelopmentOps } from "./developmentProtocol.ts";
 import type { StudioDictationOps, StudioDictationTopics } from "./dictationProtocol.ts";
 import type { StudioHookOps, StudioHookTopics } from "./hooksProtocol.ts";
 import type { StudioMagicOps, StudioMagicTopics } from "./magicProtocol.ts";
@@ -50,6 +51,7 @@ export interface StudioOps
     StudioHookOps,
     StudioCameraOps,
     StudioCanvasOps,
+    StudioDevelopmentOps,
     StudioTaskOps,
     StudioMemoryOps,
     StudioDictationOps,

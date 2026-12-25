@@ -15,6 +15,7 @@ import { cameraOps, cameraTopics } from "./cameraHandlers.ts";
 import { canvasOps, canvasTopics } from "./canvasesHandlers.ts";
 import { toolOps, toolTopics } from "./contextHandlers.ts";
 import { coreOps, coreTopics } from "./coreHandlers.ts";
+import { developmentOps } from "./developmentHandlers.ts";
 import { ensureConnected } from "./environments.ts";
 import { dictationOps, dictationTopics } from "./dictationHandlers.ts";
 import { hookOps, hookTopics } from "./hooksHandlers.ts";
@@ -41,6 +42,7 @@ const allOps: OpHandlers<StudioOps> = {
   ...hookOps,
   ...cameraOps,
   ...canvasOps,
+  ...developmentOps,
   ...taskOps,
   ...memoryOps,
   ...dictationOps,

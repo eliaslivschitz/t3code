@@ -1,4 +1,9 @@
 import {
+  ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
+  AdaptiveDevelopmentPipeline,
+  AdaptiveDevelopmentPublication,
+  DEFAULT_ADAPTIVE_DEVELOPMENT_PIPELINE as original,
+  reviseAdaptiveDevelopmentPipeline,
   STUDIO_CANVAS_MAX_LENGTH,
   StudioCanvas,
   StudioCanvasesError,
@@ -16,6 +21,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -52,6 +58,41 @@ const encodeFile = Schema.encodeEffect(File);
 const decodeCanvas = Schema.decodeUnknownOption(StudioCanvas);
 
 const fail = (message: string, cause?: unknown) => new StudioCanvasesError({ message, cause });
+
+const isPublication = Schema.is(AdaptiveDevelopmentPublication);
+const sameVersion = Schema.toEquivalence(AdaptiveDevelopmentPipeline);
+
+// An executable history cannot fork into a second, automatically named canvas on a race.
+function acceptsPublication(was: StudioCanvas | undefined, next: StudioCanvas) {
+  if (was && Equal.equals(was.edits, next.edits)) return Equal.equals(was.value, next.value);
+  if (was && Object.entries(was.edits).some(([who, at]) => (next.edits[who] ?? -1) < at))
+    return false;
+  const incoming = next.value;
+  if (incoming === null) return next.id !== original.id;
+  if (!isPublication(incoming) || incoming.id !== next.id) return false;
+  const latest = incoming.versions.at(-1)!;
+  if (!was?.value && next.id !== original.id)
+    return incoming.versions.length === 1 && latest.version === 1;
+  const previous = was?.value ?? { id: original.id, versions: [original] };
+  if (!isPublication(previous) || previous.id !== next.id) return false;
+  const past = previous.versions;
+  if (
+    past.length > incoming.versions.length ||
+    past.some((p, i) => !sameVersion(p, incoming.versions[i]!))
+  )
+    return false;
+  if (past.length === incoming.versions.length) return true;
+  const current = past.at(-1)!;
+  const expected = reviseAdaptiveDevelopmentPipeline(current, {
+    ...latest,
+    version: current.version,
+  });
+  return (
+    incoming.versions.length === past.length + 1 &&
+    expected !== undefined &&
+    sameVersion(latest, expected)
+  );
+}
 
 /** How many there are. A deleted one leaves only a mark behind, for the devices that still have it. */
 const countOf = (canvases: Canvases) =>
@@ -101,6 +142,18 @@ const make = Effect.gen(function* () {
       return yield* SubscriptionRef.modifyEffect(saved, (known) =>
         Effect.gen(function* () {
           const before = known ?? new Map<string, StudioCanvas>();
+          const published = new Set<string>();
+          for (const canvas of arriving) {
+            if (canvas.kind !== `named/${ADAPTIVE_DEVELOPMENT_PUBLICATIONS}`) continue;
+            if (
+              published.has(canvas.id) ||
+              !acceptsPublication(before.get(canvasKey(canvas)), canvas)
+            )
+              return yield* fail(
+                "Invalid or stale development version. Reload the current pipeline before publishing.",
+              );
+            published.add(canvas.id);
+          }
           const all = withoutLongDeleted(
             joinCanvases(before, arriving),
             yield* Clock.currentTimeMillis,

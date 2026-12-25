@@ -6,6 +6,7 @@ import {
   EventId,
   type OrchestrationV2AppThread,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -22,6 +23,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BeadsService from "./BeadsService.ts";
 import * as BeadsThreadSync from "./BeadsThreadSync.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("thread:sync");
 const otherThreadId = ThreadId.make("thread:other");
@@ -148,7 +150,12 @@ const appThread = (id: ThreadId, unsettledAt: string | null = null): Orchestrati
 
 const harness = (beads: ReadonlyArray<Bead>, settings: BeadsSettingsPatch = {}) => {
   const bd = fakeBeads(beads);
+  const shell: OrchestrationV2ThreadShell = {
+    ...liveThreadShell(threadId, { activeRunId: null }),
+    status: "completed",
+  };
   const state = {
+    shell,
     latest: 0,
     prunedThrough: 0,
     events: [] as Array<OrchestrationV2StoredEvent>,
@@ -185,6 +192,7 @@ const harness = (beads: ReadonlyArray<Bead>, settings: BeadsSettingsPatch = {}) 
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(Orchestrator.OrchestratorV2, {
+          getThreadShell: () => Effect.succeed(state.shell),
           latestEventSequence: Effect.sync(() => state.latest),
           streamStoredEventsOfTypes: ({
             afterSequence,
@@ -272,6 +280,32 @@ it.effect(
     }).pipe(Effect.provide(h.layer));
   },
 );
+
+it.effect("replaying a settlement after a wait cannot close or reopen a still claimed task", () => {
+  const claim = { ...bead("claimed", "in_progress"), assignee: `t3:${threadId}` };
+  const h = harness([claim, bead("blocked", "blocked")]);
+  return Effect.gen(function* () {
+    h.state.shell = { ...h.state.shell, blockedOnThreadWait: true };
+    h.push("thread.settled", AGENT);
+    yield* h.run;
+    h.state.shell = { ...h.state.shell, blockedOnThreadWait: false };
+    yield* h.run;
+    h.state.shell = { ...h.state.shell, status: "cancelled" };
+    h.push("thread.settled", AGENT);
+    yield* h.run;
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.writes).toEqual([]);
+    expect(h.bd.byId.get("claimed")).toMatchObject({
+      status: "in_progress",
+      assignee: `t3:${threadId}`,
+    });
+    h.state.shell = { ...h.state.shell, status: "completed" };
+    h.push("thread.settled", AGENT);
+    yield* h.run;
+    expect(h.bd.writes).toEqual(["claimed:close"]);
+  }).pipe(Effect.provide(h.layer));
+});
 
 it.effect("only the owner taking the thread back reopens, and only what the sync closed", () => {
   const h = harness([

@@ -25,3 +25,5 @@ export {
   workflow,
 } from "./workflow.ts";
 export { agent, ask } from "./workflowAgent.ts";
+export { planBranches } from "./planBranches.ts";
+export { BranchAssignment, scheduleBranches } from "./scheduleBranches.ts";

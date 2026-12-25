@@ -762,6 +762,24 @@ const simulatorBuild = [
   "generic/platform=iOS Simulator",
 ];
 
+const assembleAndroid = Effect.fn("nativeClient.assembleAndroid")(function* (
+  android: string,
+  abiFlag: string,
+) {
+  const path = yield* Path.Path;
+  const { repo } = yield* roots;
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const init = windows
+    ? ["--init-script", path.join(repo, "scripts/mobile-android-windows.gradle")]
+    : [];
+  yield* command(
+    path.join(android, windows ? "gradlew.bat" : "gradlew"),
+    [":app:assembleDebug", abiFlag, ...init],
+    true,
+    android,
+  );
+});
+
 const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   platform: NativePlatform,
   abi: string | null,
@@ -785,12 +803,9 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   if (platform === "android") {
     yield* prebuildAndroid(app, prebuild);
     const android = path.join(app, "android");
-    yield* command(
-      path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
-      true,
-      android,
-    ).pipe(withHeavyTurn("android", "development app"));
+    yield* assembleAndroid(android, `-PreactNativeArchitectures=${abi}`).pipe(
+      withHeavyTurn("android", "development app"),
+    );
     return yield* fs.copyFile(
       path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),
@@ -840,12 +855,9 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
   yield* command("vp", ["run", "prepare:native"], true);
   if (platform === "android") {
     const android = path.join(app, "android");
-    yield* command(
-      path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
-      true,
-      android,
-    ).pipe(withHeavyTurn("android", "Nitro development app"));
+    yield* assembleAndroid(android, `-PnitroUIAbis=${abi}`).pipe(
+      withHeavyTurn("android", "Nitro development app"),
+    );
     return yield* fs.copyFile(
       path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),
@@ -948,9 +960,18 @@ export type NativeBuildMode = "default" | "local" | "remote";
 export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const marker = yield* fs
-    .exists(path.join(home, remoteOnlyMarker))
-    .pipe(Effect.orElseSucceed(() => null));
+  const marker = yield* Effect.gen(function* () {
+    const file = path.join(home, remoteOnlyMarker);
+    if (yield* fs.exists(file)) return true;
+    // Windows reports a missing file even when a non-directory blocks the lookup.
+    const cache = path.dirname(file);
+    for (const directory of [cache, path.dirname(cache)]) {
+      if (yield* fs.exists(directory)) {
+        return (yield* fs.stat(directory)).type === "Directory" ? false : null;
+      }
+    }
+    return false;
+  }).pipe(Effect.orElseSucceed(() => null));
   if (marker !== false)
     return {
       mode: "remote" as const,

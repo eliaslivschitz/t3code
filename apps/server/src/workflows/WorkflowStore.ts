@@ -26,6 +26,10 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
+type BranchRun = Pick<RunSummaryRow, "run_id" | "workflow" | "idempotency_key" | "status"> & {
+  readonly agent_id: string | null;
+};
+
 /** Where a signal goes: one wait of one run, or whichever run of a workflow waits on a channel. */
 export type SignalAddress =
   | { readonly runId: string; readonly wait: string }
@@ -498,6 +502,7 @@ export class WorkflowStore extends Context.Service<
     readonly runExists: (runId: string) => Effect.Effect<boolean>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
+    readonly branchRuns: (scope: string) => Effect.Effect<ReadonlyArray<BranchRun>>;
     /** Whether a run was started under `key`, including a skipped one the sweep has deleted. */
     readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
     /** Whether the run started under `key` was a skipped one the sweep has deleted. */
@@ -1809,6 +1814,15 @@ export const make = Effect.gen(function* () {
         ORDER BY started_at LIMIT 1
       `.pipe(Effect.orDie);
       return rows[0];
+    }),
+    branchRuns: Effect.fn("WorkflowStore.branchRuns")(function* (scope) {
+      // Finished siblings resolve dependencies. Other scopes only matter while holding capacity.
+      return yield* sql<BranchRun>`
+        SELECT run_id, workflow, idempotency_key, status,
+          CASE WHEN ended_at IS NULL THEN json_extract(input_json, '$.agentId') END AS agent_id
+        FROM workflow_runs WHERE idempotency_key GLOB '@branch/*'
+          AND (ended_at IS NULL OR substr(idempotency_key, 1, length(${scope})) = ${scope})
+      `.pipe(Effect.orDie);
     }),
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
       const prefix = filter.keyPrefix ?? null;

@@ -7,6 +7,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as BeadBranches from "../persistence/BeadBranches.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -28,6 +29,7 @@ export class BeadsBranchMerge extends Context.Service<
 
 const make = Effect.gen(function* () {
   const beads = yield* BeadsService.BeadsService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const branches = yield* BeadBranchStatus.BeadBranchStatus;
   const repository = yield* BeadBranches.BeadBranchesRepository;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -48,18 +50,23 @@ const make = Effect.gen(function* () {
     if (bead !== undefined && bead.status !== "closed") {
       // Another chat has it now, and its work is not on these branches.
       const elsewhere =
-        bead.status === "in_progress" &&
-        bead.assignee !== null &&
-        !landed.threadIds.some((threadId) => bead.assignee === `t3:${threadId}`);
+        !!bead.assignee && !landed.threadIds.some((threadId) => bead.assignee === `t3:${threadId}`);
       if (elsewhere) return;
       const path = `/issues/${encodeURIComponent(bead.id)}`;
       const reason = `Its branch was merged: ${landed.branches.join(", ")}`;
       if (!bead.ownerCloses) {
-        yield* beads.request(projectId, {
+        if (bead.waitingOwner || bead.status === "blocked" || bead.status === "deferred") return;
+        for (const threadId of new Set(landed.threadIds)) {
+          const shell = yield* projections.getThreadShell(threadId);
+          if (shell !== null && BeadsService.hasUnfinishedWork(shell)) return;
+        }
+        const result = yield* beads.request(projectId, {
+          expectedAssignee: bead.assignee,
           method: "POST",
           path: `${path}:close`,
           body: { actor: MERGE_ACTOR, reason },
         });
+        if (result === BeadsService.AUTO_CLOSE_SKIPPED) return;
       } else if (!bead.waitingOwner) {
         yield* beads.request(projectId, {
           method: "POST",

@@ -21,11 +21,17 @@ import {
   type BeadsThreadIssue,
   DEFAULT_BEADS_SETTINGS,
   MessageId,
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  type OrchestrationV2ThreadShell,
   ThreadId,
   TrimmedNonEmptyString,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -81,6 +87,8 @@ const PLAIN_BEAD_ID = /^[\w.-]+$/;
 export type BeadsQueryValue = string | number | boolean | ReadonlyArray<string> | undefined;
 
 export interface BeadsHttpRequest {
+  /** Automatic closes must still belong to the claimant seen when the work was evaluated. */
+  readonly expectedAssignee?: string | null;
   readonly method: "GET" | "POST" | "PATCH";
   /** Under `/v0/beads`, e.g. `/issues/proj-1:claim`. */
   readonly path: string;
@@ -467,6 +475,19 @@ export const ownerOnlyTarget = (
 };
 
 const OWNER_ACTOR = "t3:owner";
+
+export const hasUnfinishedWork = (shell: OrchestrationV2ThreadShell) =>
+  shell.activeRunId !== null ||
+  shell.activityRunStatus != null ||
+  shell.handoffBlocked === true ||
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => shell.status === status) ||
+  shell.blockedOnThreadWait === true ||
+  shell.pendingRuntimeRequest !== null ||
+  (shell.runningSubagentCount ?? 0) > 0 ||
+  backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+  backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []);
+
+export const AUTO_CLOSE_SKIPPED = Symbol("auto-close-skipped");
 
 /**
  * A thread's beads in the order clients show them: in progress, open by priority, blocked,
@@ -1330,11 +1351,28 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     const issueId = ownerOnlyTarget(httpRequest, ownerLabel);
     if (issueId !== null) {
       const issue = asRecord(
-        await call(target, { method: "GET", path: `/issues/${encodeURIComponent(issueId)}` }),
+        await call(target, {
+          method: "GET",
+          path: `/issues/${encodeURIComponent(issueId)}`,
+          ...(httpRequest.expectedAssignee === undefined ? {} : { query: { brief_deps: true } }),
+        }),
       );
       // Unreadable is refused rather than let through, since the label decides.
       if (issue?.id !== issueId) {
         throw new BeadsError({ message: `Could not read ${issueId} to check who may close it.` });
+      }
+      if (httpRequest.expectedAssignee !== undefined) {
+        const dependencies = Array.isArray(issue.dependencies) ? issue.dependencies : [];
+        if (
+          (issue.status !== "open" && issue.status !== "in_progress") ||
+          (issue.assignee || null) !== (httpRequest.expectedAssignee || null) ||
+          hasWaitingOwner(issue) ||
+          dependencies.some((entry: unknown) => {
+            const dependency = asRecord(entry);
+            return dependency?.dependency_type === "blocks" && dependency.status !== "closed";
+          })
+        )
+          return AUTO_CLOSE_SKIPPED;
       }
       const label = Array.isArray(issue.labels) && issue.labels.find(isOwnerLabel(ownerLabel));
       if (label) {

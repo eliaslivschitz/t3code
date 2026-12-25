@@ -33,6 +33,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { adaptiveDevelopment } from "./adaptiveDevelopment.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
@@ -340,6 +341,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtIns: ReadonlyArray<WorkflowDefinition> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -434,9 +436,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
       engineScope = undefined;
       running = [];
-      if (definitions.length === 0 && !imported && !(yield* kept)) {
-        yield* Deferred.succeed(next, Workflows.disabled);
-        return null;
+      if (definitions.length === 0 && !imported) {
+        if (!(yield* kept)) {
+          yield* Deferred.succeed(next, Workflows.disabled);
+          return null;
+        }
+        definitions = builtIns;
       }
       const built = yield* build(definitions);
       if (Exit.isSuccess(built)) {
@@ -497,10 +502,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       : ({ problem: { ...twice.problem, file: name }, helpers } as const);
   });
   /** What would run with these files, in the folder's order. */
-  const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
-    [...files]
+  const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) => {
+    const loaded = [...files]
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, definitions]) => ({ name, definitions }));
+    if (builtIns.length) loaded.push({ name: "T3 Code", definitions: builtIns });
+    return loaded;
+  };
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
   let retryLater: Effect.Effect<void> = Effect.void;
@@ -703,6 +711,17 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     );
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
+      // Keep the engine cold on servers with neither definitions nor previous runs.
+      if (!imported && builtIns.some((definition) => definition.name === input[0])) {
+        yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (imported) return;
+            const problem = yield* boot(builtIns);
+            if (problem) return yield* new Workflows.WorkflowInputError({ problem });
+            yield* report;
+          }),
+        );
+      }
       return yield* (yield* current).start(...input);
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
@@ -1066,6 +1085,7 @@ export const layer = Layer.effectContext(
     const override = yield* definitionsOverride;
     const config = yield* ServerConfig.ServerConfig;
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
+    const development = yield* adaptiveDevelopment;
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
@@ -1084,6 +1104,7 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+        development,
       ),
       where,
     );

@@ -8,6 +8,18 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 Turn on **Settings → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.t3/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
 
+## Run an adaptive development pipeline
+
+With Workflows enabled, ask an agent that has the [adaptive development skill](../../skills/adaptive-development/SKILL.md) to use a published Studio method. You can also start the built-in workflow directly. Replace the example project ID and use a different key for each new request.
+
+```sh
+t3 workflow start t3-adaptive-development --input '{"project":"project-1","goal":"Check the import fix","pipeline":"adaptive-development"}' --key import-check-1
+```
+
+The run uses the project's default agent. To pin an older publication, include its numeric `version`. Otherwise a new run takes the latest version on that server. Publishing a change in Studio leaves existing runs on their original version, even after a restart. Retrying the same key returns the same run.
+
+Work proceeds one step at a time unless you explicitly authorize parallel assignments. Check **Needs you** when work is blocked. After two revisions the workflow asks before repeating again.
+
 ## Create a workflow
 
 Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.

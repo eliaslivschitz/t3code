@@ -1,0 +1,27 @@
+// CMake's compiler probes and Ninja's object paths can exceed MAX_PATH inside pnpm.
+// Keep intermediate files separate for each checkout, app and native dependency.
+gradle.beforeProject { project ->
+    def key = "${project.rootDir}:${project.path}".toString().digest("SHA-256").take(16)
+    def output = new File(gradle.gradleUserHomeDir, "t3-cxx/${key}")
+    // AGP runs Prefab batch files from build/, outside the CMake staging directory.
+    // Leave React Native's codegen-only projects at their expected source paths.
+    def batch = new File(project.projectDir, "build/intermediates/cxx/Debug/00000000/logs/arm64-v8a/build_command_${project.name}.bat")
+    if (batch.path.length() >= 260 && project.buildFile.isFile() &&
+        project.buildFile.getText("UTF-8").contains("externalNativeBuild")) {
+        project.layout.buildDirectory.set(new File(output, "build"))
+    }
+    ["com.android.application", "com.android.library"].each { plugin ->
+        project.pluginManager.withPlugin(plugin) {
+            project.androidComponents.finalizeDsl { android ->
+                if (android.externalNativeBuild.cmake.path == null && plugin != "com.android.application") return
+                android.externalNativeBuild.cmake.buildStagingDirectory = output
+                def args = ["-DCMAKE_OBJECT_PATH_MAX=235"]
+                def ninja = new File(System.getProperty("user.home"), ".cache/t3code/tools/ninja.exe")
+                if (ninja.isFile()) {
+                    args << "-DCMAKE_MAKE_PROGRAM=${ninja.absolutePath.replace('\\', '/')}".toString()
+                }
+                android.defaultConfig.externalNativeBuild.cmake.arguments(*args)
+            }
+        }
+    }
+}

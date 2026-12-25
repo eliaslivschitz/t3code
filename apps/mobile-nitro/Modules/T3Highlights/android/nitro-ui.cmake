@@ -1,7 +1,8 @@
-set(T3H_LEXER "${CMAKE_CURRENT_LIST_DIR}/../lexer")
+# Git on Windows can check out the Swift package's lexer symlinks as plain text.
+get_filename_component(T3H_LEXER "${CMAKE_CURRENT_LIST_DIR}/../../../../mobile/modules/t3-highlights" ABSOLUTE)
 
 add_library(T3HighlightsLexer STATIC
-  "${T3H_LEXER}/t3_highlights.c"
+  "${T3H_LEXER}/cpp/t3_highlights.c"
   "${T3H_LEXER}/Vendor/highlights/highlights.c"
   "${T3H_LEXER}/Vendor/wasm2c/wasm-rt-impl.c"
   "${T3H_LEXER}/Vendor/wasm2c/wasm-rt-mem-impl.c"
@@ -13,9 +14,8 @@ set_target_properties(T3HighlightsLexer PROPERTIES
 )
 
 target_include_directories(T3HighlightsLexer
-  PUBLIC "${T3H_LEXER}/include"
+  PUBLIC "${T3H_LEXER}/cpp"
   PRIVATE
-    "${T3H_LEXER}"
     "${T3H_LEXER}/Vendor"
     "${T3H_LEXER}/Vendor/highlights"
     "${T3H_LEXER}/Vendor/wasm2c"

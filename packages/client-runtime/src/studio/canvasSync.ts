@@ -3,6 +3,7 @@
  * The computers need not know each other, so each app carries over what one of them lacks.
  */
 import {
+  ADAPTIVE_DEVELOPMENT_PUBLICATIONS,
   STUDIO_CANVAS_MAX_LENGTH,
   type EnvironmentId,
   type StudioCanvas,
@@ -14,6 +15,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "../state/runtime.ts";
 import type { DeviceCanvases } from "./cameraCanvases.ts";
 import type { StudioHost } from "./host.ts";
+
+// Publishing on one server must not change another server's workflow catalog.
+const portable = (canvas: StudioCanvas) =>
+  canvas.kind !== `named/${ADAPTIVE_DEVELOPMENT_PUBLICATIONS}`;
 
 export function syncCanvases(
   host: Pick<StudioHost, "registry" | "presentations"> & {
@@ -54,8 +59,8 @@ export function syncCanvases(
     registry
       .get(computersAtom)
       .reduce<Canvases>(
-        (all, { theirs }) => joinCanvases(all, theirs.values()),
-        mine?.snapshot() ?? new Map(),
+        (all, { theirs }) => joinCanvases(all, [...theirs.values()].filter(portable)),
+        mine ? new Map([...mine.snapshot()].filter(([, canvas]) => portable(canvas))) : new Map(),
       );
   function send() {
     const computers = registry.get(computersAtom),

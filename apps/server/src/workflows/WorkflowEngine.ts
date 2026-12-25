@@ -346,6 +346,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         });
       }
       const [definition, engine] = found;
+      if (definition.childOnly && !options.parent) {
+        return yield* new WorkflowInputError({
+          problem: "This worker requires a parent workflow.",
+        });
+      }
       // A key is one run of the workflow: the engine's own id also counts the version, so a
       // start after a new version would otherwise begin the same work again.
       const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
@@ -365,7 +370,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // An ended run's journal may be pruned, so executing it again would start the work over.
       if (
         earlier !== undefined &&
-        (earlier.engine_tag !== engineTag(definition) || earlier.ended_at !== null)
+        (definition.prepareInput !== undefined ||
+          earlier.engine_tag !== engineTag(definition) ||
+          earlier.ended_at !== null)
       ) {
         return yield* other(earlier);
       }
@@ -376,9 +383,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           problem: `The run of ${name} under this key was skipped and has since been deleted, so it is not started again. Give the start a key of its own.`,
         });
       }
+      const prepared = definition.prepareInput ? yield* definition.prepareInput(input) : input;
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const encode = Schema.encodeUnknownEffect(payloadCodec);
-      const encoded = yield* encode(input).pipe(
+      const encoded = yield* encode(prepared).pipe(
         Effect.mapError(
           (error) =>
             new WorkflowInputError({
@@ -405,7 +413,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
-      yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
+      // Concurrent starts can select different revisions. Only dispatch the snapshot that won.
+      yield* handOver(
+        runId,
+        definition.prepareInput && holder !== undefined
+          ? dispatch(holder)
+          : withEngine(engine.execute(payload, { discard: true })),
+      );
       if (options.parent !== undefined) {
         // The key named a run that someone else started: it would never tell this parent.
         const row = yield* store.run(runId);
@@ -1084,25 +1098,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         : ""
     }`;
   };
-  const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
-    (name) => {
-      const found = latest(name);
-      return found === undefined
-        ? []
-        : [
-            {
-              name,
-              version: found[0].version,
-              triggers: found[0].triggers.map(triggerText),
-              ...(Object.keys(found[0].asks).length === 0
-                ? {}
-                : {
-                    asks: Object.entries(found[0].asks).map(([kind, label]) => ({ kind, label })),
-                  }),
-            },
-          ];
-    },
-  );
+  const summaries = [
+    ...new Set(
+      registered
+        .filter(([definition]) => !definition.childOnly)
+        .map(([definition]) => definition.name),
+    ),
+  ].flatMap((name) => {
+    const found = latest(name);
+    return found === undefined
+      ? []
+      : [
+          {
+            name,
+            version: found[0].version,
+            triggers: found[0].triggers.map(triggerText),
+            ...(Object.keys(found[0].asks).length === 0
+              ? {}
+              : {
+                  asks: Object.entries(found[0].asks).map(([kind, label]) => ({ kind, label })),
+                }),
+          },
+        ];
+  });
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.

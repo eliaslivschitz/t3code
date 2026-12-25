@@ -913,6 +913,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(BeadsBranchMerge.layer),
+    Layer.provide(ProjectionStoreV2.layer),
     Layer.provide(BeadsService.layer),
     Layer.provide(BeadBranchStatus.layer),
     Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),

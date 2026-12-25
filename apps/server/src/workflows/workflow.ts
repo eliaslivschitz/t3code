@@ -31,6 +31,7 @@ import {
   type WebhookTrigger,
 } from "./triggers.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
+import type { WorkflowInputError } from "./Workflows.ts";
 import {
   type SubjectInput,
   subjectReference,
@@ -890,6 +891,9 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly name: string;
   readonly version: number;
   readonly payload: Schema.Codec<unknown, unknown>;
+  /** Server-defined workflows can pin a published configuration before the run is persisted. */
+  readonly prepareInput?: (input: unknown) => Effect.Effect<unknown, WorkflowInputError>;
+  readonly childOnly?: boolean;
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
   readonly resumeAfter: ReadonlyArray<Duration.Input>;

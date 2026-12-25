@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   ProjectId,
   ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -25,6 +26,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
+import { isExecSelectionAvailable } from "../magicComposer/routing.ts";
+import { settingsFlags } from "../mcp/InProcessToolbox.ts";
+import { branchLoad } from "./branchLoad.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -69,6 +73,7 @@ const make = Effect.gen(function* () {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const busy = yield* branchLoad;
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
@@ -379,6 +384,27 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    branchResources: Effect.fn("WorkflowAgentThreads.branchResources")(function* (project) {
+      const projectId = yield* projectIdOf(project);
+      const current = yield* projectDefaults(projectId);
+      const flags = yield* settingsFlags(settings);
+      const catalog = yield* providers.getProviders;
+      const now = yield* Clock.currentTimeMillis;
+      return {
+        projectId,
+        heavyJob: yield* busy,
+        minConfidence: current.magicComposer.autoConfidence,
+        composerEnabled: flags.magicComposer,
+        decisionEngine: flags.decisionEngine ? current.decisionEngine.engine : undefined,
+        available: (agent) => {
+          const instanceId = ProviderInstanceId.make(agent.instanceId);
+          return (
+            resolveProjectProviderInstanceEnabled(current, projectId, instanceId) &&
+            isExecSelectionAvailable(catalog, { instanceId, model: agent.model }, now)
+          );
+        },
+      };
+    }),
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),

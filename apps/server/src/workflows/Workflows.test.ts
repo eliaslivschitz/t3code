@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,6 +21,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import { BranchAssignment, planBranches, scheduleBranches } from "./api.ts";
+import { branchLoad } from "./branchLoad.ts";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
@@ -3870,6 +3874,168 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect(
+  "branch scheduling serializes competitors and reads ownership and dependencies after restart",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const path = yield* Path.Path;
+      const queue = NodeSqliteClient.layer({ filename: path.join(directory, "queue.sqlite") });
+      const setBuild = (busy: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`CREATE TABLE IF NOT EXISTS jobs (seenAt INTEGER)`;
+          if (busy) yield* sql`INSERT INTO jobs VALUES (${yield* Clock.currentTimeMillis})`;
+          else yield* sql`DELETE FROM jobs`;
+        }).pipe(Effect.provide(queue));
+      const busy = yield* branchLoad.pipe(
+        Effect.provideService(HostProcess.Environment, { T3_HEAVY_QUEUE_DIR: directory }),
+        Effect.provideService(HostProcess.AvailableMemoryBytes, () => 100),
+        Effect.provideService(HostProcess.TotalMemoryBytes, () => 100),
+      );
+      const { boot } = yield* harness(undefined, ({ service }) => ({
+        ...service,
+        branchResources: () =>
+          Effect.map(busy, (heavyJob) => ({
+            projectId: "project",
+            heavyJob,
+            minConfidence: 0.8,
+            composerEnabled: true,
+            decisionEngine: "jev" as const,
+            available: (agent) => agent.id !== "disabled",
+          })),
+      }));
+      const worker = workflow("branch", { version: 1, payload: BranchAssignment }, () =>
+        Effect.asVoid(wait("finish", { returns: Schema.Null })),
+      );
+      const instanceId = ProviderInstanceId.make("codex");
+      const candidates = ["disabled", "one", "two", "three"].map((id) => ({
+        id,
+        model: id,
+        instanceId,
+      }));
+      const coordinator = workflow(
+        "schedule",
+        {
+          version: 1,
+          payload: Schema.Array(Schema.String),
+          returns: Schema.Array(Schema.String),
+        },
+        (withdraw) =>
+          Effect.gen(function* () {
+            const round = yield* scheduleBranches("allocate", {
+              worker,
+              scope: "release",
+              project: "project",
+              maxParallel: 3,
+              withdraw,
+              branches: [
+                { id: "a", brief: "A", dependsOn: [], candidates },
+                { id: "b", brief: "B", dependsOn: [], candidates },
+                {
+                  id: "join",
+                  brief: "Join",
+                  dependsOn: withdraw.length ? ["b"] : ["a", "b"],
+                  candidates,
+                },
+              ],
+              composer: {
+                status: "consulted",
+                tasks: [
+                  {
+                    id: "a",
+                    status: "proposed",
+                    targetKind: "current",
+                    targetId: "thread",
+                    confidence: 0.96,
+                    modelSelection: { instanceId, model: "two" },
+                  },
+                ],
+              },
+              decision: {
+                engine: "jev",
+                model: "test",
+                ms: 0,
+                answers: {
+                  b: { type: "choice", choice: "three", confidence: 0.99, probabilities: {} },
+                  join: { type: "choice", choice: "disabled", confidence: 1, probabilities: {} },
+                },
+              },
+            });
+            return round.started.map(({ branchId, agentId }) => branchId + "/" + agentId);
+          }),
+      );
+      const run = Effect.fnUntraced(function* (key: string, withdraw: string[] = []) {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("schedule", withdraw, { idempotencyKey: key });
+        const result = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.equal(result.status, "completed", result.detail ?? "");
+        return result.result;
+      });
+      const definitions = [worker, coordinator];
+      const left = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* setBuild(true);
+          assert.deepStrictEqual(yield* run("busy"), []);
+          yield* setBuild(false);
+          const attempts = yield* Effect.all([run("first"), run("second")], { concurrency: 2 });
+          assert.deepStrictEqual(attempts.flat(), ["a/two", "b/three"]);
+          const workers = (yield* workflows.list()).filter((row) => row.workflow === "branch");
+          assert.lengthOf(workers, 2);
+          const a = workers.find((row) => row.title.endsWith("/a"))!;
+          const b = workers.find((row) => row.title.endsWith("/b"))!;
+          yield* workflows.waitFor(a.runId, status("waiting"));
+          yield* workflows.signal({ runId: b.runId, wait: "finish" }, null, { id: "b" });
+          yield* workflows.waitFor(b.runId, status("completed"));
+          return a.runId;
+        }),
+        definitions,
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          assert.deepStrictEqual(yield* run("unchanged"), []);
+          assert.equal((yield* workflows.get(left)).run.status, "waiting");
+          assert.deepStrictEqual(yield* run("revised", [left]), ["join/one"]);
+          assert.equal((yield* workflows.get(left)).run.status, "cancelled");
+          assert.deepStrictEqual(yield* run("again", [left]), []);
+        }),
+        definitions,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("branch scheduling limits recommendations to eligible, available agents and free capacity", () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const candidates = [
+    { id: "default", instanceId, model: "one" },
+    { id: "other", instanceId, model: "two" },
+  ];
+  const a = { id: "a", state: "pending", dependsOn: [], candidates } as const;
+  const b = { ...a, id: "b", candidates: candidates.slice(0, 1) };
+  const limits = { maxParallel: 2, minConfidence: 0.8, heavyJob: false };
+  for (const decision of [
+    undefined,
+    { choice: "other", confidence: 0.1 },
+    { choice: "forbidden", confidence: 1 },
+  ]) {
+    const branches = [decision ? { ...a, decision } : a, b];
+    assert.deepStrictEqual(planBranches({ ...limits, branches }).start, [
+      { branchId: "a", agentId: "default" },
+    ]);
+  }
+  const branches = [{ ...a, decision: { choice: "other", confidence: 1 } }, b];
+  assert.deepStrictEqual(planBranches({ ...limits, branches, maxParallel: 1 }).start, [
+    { branchId: "a", agentId: "other" },
+  ]);
+  assert.deepStrictEqual(planBranches({ ...limits, branches, heavyJob: true }).start, []);
+  assert.throws(() => planBranches({ ...limits, branches: [a, a] }), /Duplicate branch/);
+  const live = { id: "a", state: "running", runId: "keep", agentId: "other" } as const;
+  const stale = { ...live, id: "b", state: "withdrawn" } as const;
+  assert.throws(() => planBranches({ ...limits, branches: [live, stale] }), /Duplicate run/);
+});
 
 it.effect(
   "a pool lets in as many as it holds, in the order they came, through cancels and restarts",

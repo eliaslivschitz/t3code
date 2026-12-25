@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- BeadsService tests with a fake `bd` child and fetch.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
+import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -23,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { BeadsMode } from "./binary.ts";
 import {
+  AUTO_CLOSE_SKIPPED,
   BeadsService,
   type BeadsHttpRequest,
   type BeadsMagicComposerTaskInput,
@@ -107,6 +109,7 @@ function fakeBeads(
     readonly threadIssues?: ReadonlyArray<unknown>;
     /** Labels `GET /issues/<id>` answers with, by id. */
     readonly labels?: Record<string, ReadonlyArray<string>>;
+    readonly details?: Record<string, Record<string, unknown>>;
     /** Text the nth `bd serve` (from 0) exits with instead of answering. */
     readonly serveFails?: (nth: number) => string | undefined;
     /** The beads `GET /issues` by status and `GET /issues:query` answer from. */
@@ -273,7 +276,12 @@ function fakeBeads(
       const labeled = /^\/issues\/([^/:]+)$/.exec(path)?.[1];
       if (method === "GET" && labeled !== undefined && options.labels?.[labeled] !== undefined) {
         // Like bd 1.3.4: the issue itself, with its labels at the top level.
-        return json({ id: labeled, title: labeled, labels: options.labels[labeled] });
+        return json({
+          id: labeled,
+          title: labeled,
+          labels: options.labels[labeled],
+          ...options.details?.[labeled],
+        });
       }
       if (path === "/issues/x-missing") {
         return json(
@@ -434,7 +442,10 @@ it.effect("initializes nothing on its own; a project without .beads asks for Set
   return Effect.gen(function* () {
     const beads = yield* BeadsService;
     const project = yield* beads.projectStatus(alpha);
-    expect(project).toMatchObject({ state: "not-initialized", beadsDir: `${ALPHA_ROOT}\\.beads` });
+    expect(project).toMatchObject({
+      state: "not-initialized",
+      beadsDir: NodePath.join(ALPHA_ROOT, ".beads"),
+    });
     const failure = yield* beads
       .request(alpha, { method: "GET", path: "/ready" })
       .pipe(Effect.asVoid, Effect.flip);
@@ -447,7 +458,7 @@ it.effect("initializes nothing on its own; a project without .beads asks for Set
       name: "beta",
       state: "not-initialized",
       error: null,
-      beadsDir: `${BETA_ROOT}\\.beads`,
+      beadsDir: NodePath.join(BETA_ROOT, ".beads"),
     });
     expect(fake.spawned.filter((entry) => entry.args[0] !== "version")).toEqual([]);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
@@ -1153,6 +1164,44 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
     expect(fake.requests().filter((request) => request.method === "PATCH")[1]?.body).toMatchObject({
       patch: { remove_labels: ["Waiting-Owner"] },
     });
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("checks current ownership and blocking dependencies just before automatic close", () => {
+  const issue = {
+    status: "in_progress",
+    assignee: "t3:other",
+    dependencies: [
+      { dependency_type: "blocks", status: "open" },
+      { dependency_type: "related", status: "open" },
+    ],
+  };
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    labels: { task: [] },
+    details: { task: issue },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const close = beads.request(alpha, {
+      method: "POST",
+      path: "/issues/task:close",
+      expectedAssignee: "t3:mine",
+    });
+    expect(yield* close).toBe(AUTO_CLOSE_SKIPPED);
+    issue.dependencies[0]!.status = "closed";
+    expect(yield* close).toBe(AUTO_CLOSE_SKIPPED);
+    issue.assignee = "t3:mine";
+    issue.dependencies[0]!.status = "in_progress";
+    expect(yield* close).toBe(AUTO_CLOSE_SKIPPED);
+    issue.dependencies[0]!.status = "closed";
+    yield* close;
+    expect(
+      fake
+        .requests()
+        .filter((r) => r.method === "POST")
+        .map((r) => r.path),
+    ).toEqual(["/issues/task:close"]);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
 });
 

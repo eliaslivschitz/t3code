@@ -8,16 +8,17 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
@@ -103,6 +104,7 @@ const keepNewest = (newestFirst: ReadonlyArray<string>, max: number, olderUnread
 };
 
 interface OpenBead {
+  readonly assignee: string | null;
   readonly id: string;
   readonly title: string;
   readonly description: string;
@@ -135,7 +137,8 @@ const make = Effect.gen(function* () {
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  // A restart replays settled runs; only those settled since this server started are judged.
+  const sql = yield* SqlClient.SqlClient;
+  // Recovery can publish terminal updates for work that predates this server.
   const since = yield* DateTime.now;
 
   const settledRun = (event: OrchestrationV2DomainEvent): OrchestrationV2Run | null => {
@@ -172,8 +175,15 @@ const make = Effect.gen(function* () {
           }
           // Only the owner closes these, so judging them would cost a call for nothing.
           return BeadsService.toThreadIssues(items, ownerLabel)
-            .filter((issue) => !issue.ownerCloses)
+            .filter(
+              (issue) =>
+                !issue.ownerCloses &&
+                !issue.waitingOwner &&
+                (issue.status === "open" || issue.status === "in_progress") &&
+                (!issue.assignee || issue.assignee === `t3:${threadId}`),
+            )
             .map((issue): OpenBead => ({
+              assignee: issue.assignee,
               id: issue.id,
               title: issue.title,
               description: descriptions.get(issue.id) ?? "",
@@ -276,23 +286,41 @@ const make = Effect.gen(function* () {
     ].join("\n\n");
   });
 
+  const readyThread = Effect.fn("BeadsTurnJudge.readyThread")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    phase: "claim" | "recheck",
+  ) {
+    const shell = yield* projections.getThreadShell(threadId);
+    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
+    if (shell.lineage.relationshipToParent === "subagent") return;
+    if (shell.latestRunId !== runId || shell.status !== "completed") return;
+    if (phase === "claim") {
+      // A blocked turn is consumed too. Only a new run can supply evidence after the wait.
+      const claimed = yield* sql`
+        INSERT INTO beads_turn_judge (thread_id, run_id) VALUES (${threadId}, ${runId})
+        ON CONFLICT(thread_id) DO UPDATE SET run_id = excluded.run_id
+        WHERE beads_turn_judge.run_id <> excluded.run_id
+        RETURNING run_id
+      `;
+      if (claimed.length === 0) return;
+    }
+    if (BeadsService.hasUnfinishedWork(shell)) return;
+    const active = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ACTIVE_RUN_STATUSES,
+    });
+    if (active.runs.length === 0) return shell;
+  });
+
   const judge = Effect.fn("BeadsTurnJudge.judge")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !hasDecisionKey(settings.decisionEngine)) return;
-    const { enabled, judgeEnabled, judgeDoneThreshold, judgeConfidence } = settings.beads;
-    if (!enabled || !judgeEnabled) return;
-
-    const shell = yield* projections.getThreadShell(threadId);
-    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
-    if (shell.lineage.relationshipToParent === "subagent") return;
-    if (hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, run.providerInstanceId)) return;
-    const active = yield* projections.getThreadRecords(threadId, ["runs"], {
-      runStatuses: ACTIVE_RUN_STATUSES,
-    });
-    if (active.runs.some((other) => other.id !== run.id)) return;
+    if (!settings.beads.enabled || !settings.beads.judgeEnabled) return;
+    const shell = yield* readyThread(threadId, run.id, "claim");
+    if (!shell) return;
 
     const work = yield* projections.getTurnItemTail(threadId, {
       runIds: [run.id],
@@ -318,38 +346,40 @@ const make = Effect.gen(function* () {
     );
     if (result === null) return;
 
-    yield* Effect.forEach(
-      open,
-      (bead) => {
-        const answer = result.answers[bead.id];
-        if (
-          answer?.type !== "noul" ||
-          answer.noul < judgeDoneThreshold ||
-          answer.confidence < judgeConfidence
-        ) {
-          return Effect.void;
-        }
-        return beads
-          .request(shell.projectId, {
-            method: "POST",
-            path: `/issues/${encodeURIComponent(bead.id)}:close`,
-            body: {
-              actor: JUDGE_ACTOR,
-              reason: `Judged done after this thread's turn (${result.engine} ${result.model}, ${answer.noul.toFixed(2)})`,
-            },
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("closing a judged bead failed", {
-                threadId,
-                beadId: bead.id,
-                cause,
-              }),
-            ),
-          );
-      },
-      { discard: true },
-    );
+    const current = yield* serverSettings.getSettings;
+    const { enabled, judgeEnabled, judgeDoneThreshold, judgeConfidence } = current.beads;
+    if (!enabled || !judgeEnabled) return;
+    for (const bead of open) {
+      const answer = result.answers[bead.id];
+      if (
+        answer?.type !== "noul" ||
+        answer.noul < judgeDoneThreshold ||
+        answer.confidence < judgeConfidence
+      ) {
+        continue;
+      }
+      // A decision can take 30 seconds, during which the thread can resume or change projects.
+      if ((yield* readyThread(threadId, run.id, "recheck"))?.projectId !== shell.projectId) return;
+      yield* beads
+        .request(shell.projectId, {
+          expectedAssignee: bead.assignee,
+          method: "POST",
+          path: `/issues/${encodeURIComponent(bead.id)}:close`,
+          body: {
+            actor: JUDGE_ACTOR,
+            reason: `Judged done after this thread's turn (${result.engine} ${result.model}, ${answer.noul.toFixed(2)})`,
+          },
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("closing a judged bead failed", {
+              threadId,
+              beadId: bead.id,
+              cause,
+            }),
+          ),
+        );
+    }
   });
 
   const handle: BeadsTurnJudge["Service"]["handle"] = Effect.fn("BeadsTurnJudge.handle")(

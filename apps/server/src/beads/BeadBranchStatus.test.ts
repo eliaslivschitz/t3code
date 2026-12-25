@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BeadBranches from "../persistence/BeadBranches.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -210,12 +211,13 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
 
 it.effect("a merge closes a bead once, only for work of its own and only once chosen", () => {
   const closed: Array<string> = [];
+  let status = "blocked";
   const beads = {
     canServe: () => Effect.succeed(true),
     request: (_project: ProjectId, request: BeadsService.BeadsHttpRequest) => {
       if (request.method === "POST") closed.push(request.path);
       const id = /id="([^"]+)"/.exec(String(request.query?.q))?.[1] ?? "";
-      return Effect.succeed({ items: [{ id, title: id, status: "open", priority: 2 }] });
+      return Effect.succeed({ items: [{ id, title: id, status, priority: 2 }] });
     },
   } as unknown as BeadsService.BeadsService["Service"];
   return Effect.gen(function* () {
@@ -239,12 +241,16 @@ it.effect("a merge closes a bead once, only for work of its own and only once ch
     // No commit of its own: it was only brought up to date, so its work has not begun.
     yield* git("branch", "-f", "moved", "main");
     yield* sweep();
+    assert.deepStrictEqual(closed, []);
+    status = "open";
+    yield* sweep();
     yield* sweep();
     assert.deepStrictEqual(yield* states, { before: "merged", after: "merged", moved: "merged" });
     assert.deepStrictEqual(closed, ["/issues/app-after:close"]);
   }).pipe(
     Effect.provide(
       BeadsBranchMerge.layer.pipe(
+        Layer.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
         Layer.provide(Layer.succeed(BeadsService.BeadsService, beads)),
         Layer.provideMerge(ServerSettings.layerTest({ beads: { enabled: true } })),
         Layer.provideMerge(layer),

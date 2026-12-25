@@ -127,10 +127,7 @@ const isEnd = (step: SyncStep): step is End => Object.hasOwn(CLOSE_REASONS, step
 
 /** Claimed by another thread (a claim assigns `t3:<threadId>`) and still being worked on there. */
 const workedOnElsewhere = (bead: ThreadBead, threadId: ThreadId) =>
-  bead.status === "in_progress" &&
-  bead.assignee !== null &&
-  bead.assignee !== "" &&
-  bead.assignee !== `t3:${threadId}`;
+  bead.assignee !== null && bead.assignee !== "" && bead.assignee !== `t3:${threadId}`;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
@@ -262,6 +259,7 @@ const make = Effect.gen(function* () {
     settings: BeadsSettings,
     /** Unarchiving a settled thread leaves it settled. */
     staysSettled: boolean,
+    ownerCommand: boolean,
   ) {
     const ends = beadsThreadEnds(settings);
     const forget = sql`
@@ -343,6 +341,7 @@ const make = Effect.gen(function* () {
             .request(projectId, {
               method: "POST",
               path: issuePath(bead.id, ":close"),
+              expectedAssignee: bead.assignee,
               body: { actor: SYNC_ACTOR, reason },
             })
             .pipe(
@@ -354,6 +353,7 @@ const make = Effect.gen(function* () {
         ),
         // The turn judge closed it first: the judge's close is not this sync's to undo.
         Effect.flatMap((response) =>
+          response === BeadsService.AUTO_CLOSE_SKIPPED ||
           asRecord(response)?.already_closed === true
             ? Effect.asVoid(untrack(bead.id))
             : Effect.void,
@@ -365,6 +365,14 @@ const make = Effect.gen(function* () {
       case "archived":
       case "deleted": {
         const what = `${CLOSE_REASONS[step]} ${link}`;
+        const shell =
+          ends[step] === "close" && open.length > 0 ? yield* engine.getThreadShell(threadId) : null;
+        const pending =
+          (shell !== null && BeadsService.hasUnfinishedWork(shell)) ||
+          (step === "settled" &&
+            !ownerCommand &&
+            shell?.status !== "completed" &&
+            shell?.status !== "idle");
         yield* forEachBead(open, (bead) =>
           ends[step] === "wait"
             ? holdForOwner(projectId, bead, `${what}. This task stays open and waits for you.`)
@@ -380,7 +388,12 @@ const make = Effect.gen(function* () {
                     bead,
                     `${what}, but ${bead.assignee} is still working on it, so it stays open and waits for you.`,
                   )
-                : closeWith(bead, what),
+                : pending ||
+                    bead.waitingLabels.length > 0 ||
+                    bead.status === "blocked" ||
+                    bead.status === "deferred"
+                  ? Effect.void
+                  : closeWith(bead, what),
         );
         if (step === "deleted") yield* forget;
         return;
@@ -455,9 +468,15 @@ const make = Effect.gen(function* () {
       const staysSettled =
         event.type === "thread.unarchived" &&
         (event.payload.settledAt !== null || event.payload.settledOverride === "settled");
-      yield* apply(step, projectId, event.threadId, link, settings.beads, staysSettled).pipe(
-        Effect.retry({ times: ATTEMPTS - 1, schedule: Schedule.spaced(RETRY_SPACING) }),
-      );
+      yield* apply(
+        step,
+        projectId,
+        event.threadId,
+        link,
+        settings.beads,
+        staysSettled,
+        isOwnerCommand(stored.commandId),
+      ).pipe(Effect.retry({ times: ATTEMPTS - 1, schedule: Schedule.spaced(RETRY_SPACING) }));
     },
     (effect, stored) =>
       effect.pipe(

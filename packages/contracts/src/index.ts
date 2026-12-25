@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./adaptiveDevelopment.ts";
 export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
