@@ -61,11 +61,11 @@ class T3VoiceTranscriptionModule : Module() {
     Name("T3VoiceTranscription")
     Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation")
 
-    AsyncFunction("listenForDictation") { enabled: Boolean ->
+    AsyncFunction("listenForDictation") { enabled: Boolean, ticket: String? ->
       if (Build.VERSION.SDK_INT >= 33) {
         DictationService.listen(if (enabled) { id, action ->
           sendEvent("onFloatingDictation", mapOf("id" to id, "action" to action))
-        } else null)
+        } else null, ticket)
       }
     }.runOnQueue(Queues.MAIN)
 

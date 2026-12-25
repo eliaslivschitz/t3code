@@ -30,8 +30,10 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.UUID
 
-internal fun acceptsDictation(info: EditorInfo, ownPackage: String): Boolean {
-  if (info.packageName.isNullOrBlank() || info.packageName == ownPackage) return false
+internal fun Context.acceptsDictation(info: EditorInfo): Boolean {
+  if (info.packageName.isNullOrBlank() || info.packageName == packageName) return false
+  val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
+  if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked) return false
   if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
   return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
     InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
@@ -53,7 +55,6 @@ private const val PANEL_FLAGS = LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.
 class DictationService : AccessibilityService() {
   private val main = Handler(Looper.getMainLooper())
   private val overlayManager by lazy { requireNotNull(getSystemService(WindowManager::class.java)) }
-  private val locked get() = getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
   private var offset = 0
   private var bubble: ImageButton? = null
   private var ticket: String? = null
@@ -86,8 +87,8 @@ class DictationService : AccessibilityService() {
     super.onDestroy()
   }
 
-  private fun eligible() = instance === this && !locked &&
-    inputMethod?.currentInputEditorInfo?.let { acceptsDictation(it, packageName) } == true &&
+  private fun eligible() = instance === this &&
+    inputMethod?.currentInputEditorInfo?.let { acceptsDictation(it) } == true &&
     inputMethod?.currentInputConnection != null
 
   private fun showButton() {
@@ -98,7 +99,7 @@ class DictationService : AccessibilityService() {
       background = pill(0xff263647.toInt())
       elevation = dp(4).toFloat()
       setPadding(0, 0, 0, 0)
-      setOnClickListener { launch() }
+      setOnClickListener { if (bubble === this) launch() }
     }
     val params = LayoutParams(dp(48), dp(48), LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
       PANEL_FLAGS, PixelFormat.TRANSLUCENT).apply {
@@ -183,13 +184,15 @@ class DictationService : AccessibilityService() {
     bubble?.visibility = View.VISIBLE
   }
 
-  private fun attach(activity: Activity) {
+  private fun attach(activity: Activity, hostAvailable: Boolean) {
     val id = ticket
-    if (id == null || activity.intent.getStringExtra("ticket") != id || !eligible()) {
+    if (id == null || activity.intent.getStringExtra("ticket") != id) {
       activity.finish()
       return
     }
     panel = activity
+    if (!eligible()) return clearEditor()
+    if (!hostAvailable) return unavailable()
     val width = minOf(dp(300), (overlayManager.currentWindowMetrics.bounds.width() - dp(16)).coerceAtLeast(dp(104)))
     activity.window.apply {
       addFlags(PANEL_FLAGS or LayoutParams.FLAG_SECURE or LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -207,7 +210,7 @@ class DictationService : AccessibilityService() {
       setTextColor(Color.WHITE)
       gravity = Gravity.CENTER
       contentDescription = getString(description)
-      setOnClickListener { action() }
+      setOnClickListener { if (ticket == id && panel === activity) action() }
       row.addView(this, dp(52), dp(52))
     }
     control("×", android.R.string.cancel) { end() }
@@ -230,11 +233,11 @@ class DictationService : AccessibilityService() {
     connect()
   }
 
-  private fun connect() {
+  private fun connect(next: ((String, String) -> Unit)? = receiver) {
     val id = ticket ?: return
     if (panel == null || listener != null) return
     if (!eligible()) return clearEditor()
-    listener = receiver ?: return
+    listener = next ?: return
     listener?.invoke(id, "start")
   }
 
@@ -264,12 +267,18 @@ class DictationService : AccessibilityService() {
     private var instance: DictationService? = null
     private var receiver: ((String, String) -> Unit)? = null
 
-    fun listen(next: ((String, String) -> Unit)?) {
-      receiver = next
-      instance?.let { if (next == null) it.end() else it.connect() }
+    fun listen(next: ((String, String) -> Unit)?, ticket: String? = null) {
+      // Nitro listens across panels. A React root belongs to exactly one editor, even during teardown.
+      if (ticket == null) receiver = next
+      instance?.let {
+        if (ticket != null && it.ticket != ticket) return
+        if (next != null) it.connect(next)
+        else if (it.listener != null) it.end()
+      }
     }
 
-    fun show(activity: Activity) = instance?.attach(activity) ?: activity.finish()
+    fun show(activity: Activity, hostAvailable: Boolean = true) =
+      instance?.attach(activity, hostAvailable) ?: activity.finish()
     fun close(activity: Activity) {
       instance?.takeIf { it.panel === activity }?.end()
     }

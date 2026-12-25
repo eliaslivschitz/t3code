@@ -175,13 +175,17 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
         break;
       case "rewrite":
         input.rewrite(message, input.signal).then(
-          (text) => post({ op: "rewritten", ask: message.ask, text }),
-          (error: unknown) =>
+          (text) => {
+            if (!closed) post({ op: "rewritten", ask: message.ask, text });
+          },
+          (error: unknown) => {
+            if (closed) return;
             post({
               op: "rewritten",
               ask: message.ask,
               error: error instanceof Error ? error.message : String(error),
-            }),
+            });
+          },
         );
         break;
       case "finished":

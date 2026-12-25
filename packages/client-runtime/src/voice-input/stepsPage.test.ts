@@ -26,3 +26,26 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
   receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [] });
   expect(await result).toMatchObject({ text: "ok", verifiedQuiet: true, cards: [] });
 });
+
+it("never delivers a late rewrite to the next page, which can reuse the request number", async () => {
+  const post = vi.fn();
+  const pending = Promise.withResolvers<string>();
+  const { stream, receive } = openStepsPageStream({
+    key: "external",
+    steps: { nodes: [], wires: [] },
+    signal: new AbortController().signal,
+    post,
+    encodeBase64: () => "",
+    rewrite: () => pending.promise,
+    onUpdate: vi.fn(),
+    onQuietLimit: vi.fn(),
+    onLoading: vi.fn(),
+    onProblem: vi.fn(),
+    onError: vi.fn(),
+  });
+  receive({ op: "rewrite", key: "external", ask: 1, text: "private", wants: "edit", model: null });
+  stream.cancel();
+  pending.resolve("private words");
+  await pending.promise;
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ op: "rewritten" }));
+});

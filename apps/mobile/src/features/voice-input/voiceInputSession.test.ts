@@ -83,6 +83,7 @@ describe("global voice input", () => {
     let started: Promise<void> | undefined;
     let stopped: Promise<void> | undefined;
     const update = vi.fn();
+    const release = vi.fn();
     const bridge = createFloatingDictation({
       session: () => ({
         subscribe: session.subscribe,
@@ -92,6 +93,7 @@ describe("global voice input", () => {
           stopped = session.controller.stop();
         },
         cancel: (key) => session.cancel(key),
+        release,
       }),
       describe: (state) => state.phase,
       update,
@@ -101,6 +103,7 @@ describe("global voice input", () => {
     bridge.receive("old", "stop");
     await transcribing.promise;
     bridge.receive("old", "cancel");
+    expect(release).toHaveBeenCalledWith("floating:old");
     waiting.resolve("private words");
     await stopped;
     bridge.receive("new", "start");
@@ -113,6 +116,7 @@ describe("global voice input", () => {
       ["new", "idle", "spoken text"],
     ]);
     bridge.dispose();
+    expect(release.mock.calls).toEqual([["floating:old"], ["floating:new"]]);
   });
 
   it.each(["complete"])(
