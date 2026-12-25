@@ -246,6 +246,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly confirmAction: DefaultBranchConfirmableAction;
   };
+  ThreadWorkTree: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** apps/mobile's thread sheets, pushed: this turn's agents, background work, linked PRs, guest link. */
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

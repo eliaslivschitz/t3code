@@ -6,6 +6,7 @@ import {
   overviewHistory,
   overviewPage,
   threadOverview,
+  threadWorkTree,
 } from "@t3tools/client-runtime/thread-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useMessages, useGT } from "gt-react-native";
@@ -15,7 +16,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadResponseTimes } from "./ThreadResponseTimes";
@@ -24,6 +25,7 @@ import { useStartSideChat } from "./useStartSideChat";
 import { BeadsTaskRow } from "../beads/ThreadBeadsPane";
 import { useThreadBeads, useThreadBeadsLabels } from "../beads/useThreadBeads";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
+import { ThreadWorkTreeView } from "./ThreadWorkTreeView";
 
 const icons = {
   waiting: "questionmark.bubble",
@@ -58,6 +60,7 @@ export function ThreadOverview({
 }) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const status = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
   const inset = useContentTopInset();
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -76,7 +79,7 @@ export function ThreadOverview({
   const m = useMessages();
   const locale = useFormattingLocale();
   const copy = overviewCopy(m);
-  const shell = useThreadShell(threadRef);
+  const shell = useQuietThreadShell(threadRef);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const startSideChat = useStartSideChat();
@@ -105,8 +108,8 @@ export function ThreadOverview({
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const load = useAtomCommand(threadEnvironment.loadEarlierHistory);
-  const data = projection ? threadOverview(projection, m, locale) : null;
-  if (!data) return null;
+  if (!projection) return null;
+  const data = threadOverview(projection, m, locale);
   const { section, rows, more } = overviewPage(data, sectionId, search, limit);
   const requests = overviewHistory(history, data.anchors);
   const select = (id: string) => {
@@ -196,6 +199,16 @@ export function ThreadOverview({
 
       {!sectionId ? (
         <>
+          <ThreadWorkTreeView
+            tree={threadWorkTree(
+              projection,
+              m,
+              locale,
+              requests.length > 0,
+              shell,
+              status !== "live",
+            )}
+          />
           <View className="gap-3 rounded-2xl bg-card-alt p-3">
             <View className="flex-row items-center gap-2">
               <SymbolView

@@ -5,11 +5,14 @@ See how T3 Code does something from start to end on one canvas, and change it th
 - **Web and desktop**: Open **Studio** from the sidebar or the command palette.
 - **Mobile**: Open **Studio** from the apps menu or the command palette.
 
+To work on a canvas while chatting, open an existing thread. On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, tap the thread title, choose **Studio**, then use the studio’s back arrow to return. Your draft stays in the composer throughout.
+
 Tap the name at the top to choose what to work on:
 
 - **אולפן קול** (sound): Your own paths for recording, noise removal, speakers, and transcription. See [Sound studio](./sound-studio.md).
 - **מצלמה ותוכן** (camera and content): What the camera does with the picture while you record, and what happens to a take after it reaches your computer. The pipelines that the camera runs are the same on all your devices, so you can also build them on a computer. On the phone that films, tap **AI** in the camera to see them all and turn them on or off.
 - **Magic Composer**: How a message is split into tasks, and how the destination and the model of each one are chosen. See [Magic Composer](./composer.md#magic-composer).
+- **שיטת הפיתוח** (development method) lets you edit the adaptive pipeline or start another one. Connect **המשך** to the next step or the finish. For a revision that goes back to an earlier step, connect **נדרש תיקון** to **חזרה לשלב** and choose the destination. Use **ניסוי מקומי** to walk the route without running tools. Choose **פרסום גרסה** to make the change available to new runs on the selected server. Existing runs keep their version. Under **גרסאות**, choose an earlier version to try or edit it, then publish to restore it as a new version.
 - **שיחות והוקים** (threads and hooks): What happens by itself during a thread, which model a new thread starts with and what happens when its usage runs out or an agent stops moving, and your own rules: at which moment they start, what is asked first, and what they do one after another. Rules that start at other moments or take several steps show only here, not in **Settings → Hooks**.
 - **משימות מתוזמנות** (scheduled tasks): What starts each task, what is checked first, and where the result goes. See [Scheduled tasks](./project-settings.md).
 - **זיכרון** (memory): What is remembered, where it is kept, and what reaches a new message. See [Continuity memory](./continuity-memory.md).

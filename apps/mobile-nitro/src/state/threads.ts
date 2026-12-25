@@ -38,9 +38,8 @@ import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shar
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
+import { nitroForegroundWakeupsAtom } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -129,20 +128,6 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 
-// Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
-let foregroundReturns = 0;
-const foregroundReturnsAtom = Atom.make((get) => {
-  const returned = createForegroundReturnTracker(currentAppState());
-  get.addFinalizer(
-    onAppStateChange((state) => {
-      if (!returned(state)) return;
-      foregroundReturns += 1;
-      get.setSelf(foregroundReturns);
-    }),
-  );
-  return foregroundReturns;
-}).pipe(Atom.keepAlive, Atom.withLabel("nitro:foreground-returns"));
-
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -169,7 +154,7 @@ const steadyShells = createSteadyShellAtoms({
   rowActionsAtom: threadEnvironment.rowActionsAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  foregroundAtom: foregroundReturnsAtom,
+  foregroundAtom: nitroForegroundWakeupsAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 
@@ -179,12 +164,6 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
-/** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
-export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
-/** The same, for hosts checking in rather than retrying: the header's syncing status. */
-export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
-/** The environment's socket has not answered since the app came back. */
-export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 /** The environments `steadyShellsHoldingAtom` holds rows for. */
 export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
 

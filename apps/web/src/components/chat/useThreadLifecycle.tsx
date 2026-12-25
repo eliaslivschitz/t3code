@@ -4,7 +4,10 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import {
+  hasUnseenCompletion,
+  linkedThreadActivityLabel,
+} from "@t3tools/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -52,7 +55,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { AlarmClockIcon } from "lucide-react";
+import { AlarmClockIcon, GitBranchIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -708,6 +711,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         messages,
       )
     : null;
+  const linkedActivity = linkedThreadActivityLabel(activeThreadShell, messages);
+  const linkedWorkNow =
+    linkedActivity === null
+      ? null
+      : {
+          id: "linked-thread",
+          icon: <GitBranchIcon className="size-3.5" />,
+          title: linkedActivity,
+        };
   const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
   const settledAt = activeThreadShell?.settledAt ?? null;
   const threadStatusLine = activeThreadSnoozed ? (
@@ -852,7 +864,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       runStop?.state === "unresponsive"
         ? runStopNow
         : (backgroundWorkNow?.userAction ?? childInputNow),
-    workNow: runStop?.state === "stopping" ? runStopNow : (backgroundWorkNow?.background ?? null),
+    workNow:
+      runStop?.state === "stopping" ? runStopNow : (backgroundWorkNow?.background ?? linkedWorkNow),
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,

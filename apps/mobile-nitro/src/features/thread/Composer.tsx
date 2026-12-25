@@ -642,6 +642,7 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
+  readonly inline?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
   /**
@@ -1864,14 +1865,23 @@ export const Composer = memo(function Composer(props: {
     </>
   );
   const outerLayout = useMemo(
-    () => ({
-      position: "absolute" as const,
-      left: sides.left + 12,
-      right: sides.right + 12,
-      bottom: composerBottom,
-      gap: 6,
-    }),
-    [sides.left, sides.right, composerBottom],
+    () =>
+      props.inline
+        ? {
+            marginLeft: sides.left + 12,
+            marginRight: sides.right + 12,
+            marginTop: 6,
+            marginBottom: composerBottom,
+            gap: 6,
+          }
+        : {
+            position: "absolute" as const,
+            left: sides.left + 12,
+            right: sides.right + 12,
+            bottom: composerBottom,
+            gap: 6,
+          },
+    [sides.left, sides.right, composerBottom, props.inline],
   );
   const pillContainerLayout = useMemo(
     () => ({

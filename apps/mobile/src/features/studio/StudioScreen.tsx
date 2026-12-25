@@ -63,17 +63,23 @@ function placeOf(params: StudioScreenProps["route"]["params"]): StudioPlace | un
 }
 
 export function StudioScreen(props: StudioScreenProps) {
+  return <StudioContent params={props.route.params} />;
+}
+
+export function ThreadStudio({ onClose }: { readonly onClose: () => void }) {
+  return <StudioContent params={undefined} onClose={onClose} />;
+}
+
+function StudioContent(props: {
+  readonly params: StudioScreenProps["route"]["params"];
+  readonly onClose?: (() => void) | undefined;
+}) {
   const [attempt, setAttempt] = useState(0);
-  return (
-    <StudioPage
-      key={attempt}
-      params={props.route.params}
-      onRetry={() => setAttempt((count) => count + 1)}
-    />
-  );
+  return <StudioPage key={attempt} {...props} onRetry={() => setAttempt((count) => count + 1)} />;
 }
 
 function StudioPage(props: {
+  readonly onClose?: (() => void) | undefined;
   readonly params: StudioScreenProps["route"]["params"];
   readonly onRetry: () => void;
 }) {
@@ -96,7 +102,11 @@ function StudioPage(props: {
   const { themeAppearance } = useAppearancePreferences();
   // The keyboard covers the bar at the bottom of the screen.
   const frame = frameScript(
-    keyboardShowing ? { ...safeArea, bottom: 0 } : safeArea,
+    props.onClose
+      ? { ...safeArea, top: 0, bottom: 0 }
+      : keyboardShowing
+        ? { ...safeArea, bottom: 0 }
+        : safeArea,
     themeAppearance,
   );
 
@@ -146,6 +156,7 @@ function StudioPage(props: {
         linking,
         chosenEnvironment: () => chosenEnvironment(),
         chooseSettingsEnvironment: chooseEnvironment,
+        onClose: props.onClose,
       }),
       (message) => {
         if (message.t === "ready") setReady(true);
@@ -189,7 +200,12 @@ function StudioPage(props: {
   useEffect(() => {
     if (ready) view.current?.injectJavaScript(frame);
   }, [ready, frame]);
-  useHardwareBack(!failed, () => session.current?.back() ?? false);
+  useHardwareBack(!failed || !!props.onClose, () => {
+    if (session.current?.back()) return true;
+    if (!props.onClose) return false;
+    props.onClose();
+    return true;
+  });
 
   if (failed)
     return (
@@ -198,7 +214,11 @@ function StudioPage(props: {
           <T>The studio did not open.</T>
         </AppText>
         <Button label={gt`Retry`} onPress={props.onRetry} />
-        <Button tone="text" label={gt`Close`} onPress={() => navigation.goBack()} />
+        <Button
+          tone="text"
+          label={gt`Close`}
+          onPress={props.onClose ?? (() => navigation.goBack())}
+        />
       </View>
     );
   return (

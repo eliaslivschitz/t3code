@@ -143,8 +143,7 @@ import {
   environmentProjects,
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
-  staleThreadRowEnvironmentIdsAtom,
-  syncingThreadsEnvironmentIdsAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
   useSidebarRowThreadKey,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
@@ -563,13 +562,7 @@ const STATUS_SHOW_DELAY_MS = 800;
  */
 function useConnectionStatus() {
   const m = useMessages();
-  // The syncing set is already delayed, so it shows without the delay below.
-  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
-  const presentation = workspaceConnectionStatusPresentation(
-    useAtomValue(workspaceStateAtom),
-    m,
-    syncingRows,
-  );
+  const presentation = workspaceConnectionStatusPresentation(useAtomValue(workspaceStateAtom), m);
   const hasStatus = presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
@@ -578,7 +571,7 @@ function useConnectionStatus() {
   const shown = useDeadlinePassed(
     effectiveSince === null ? null : effectiveSince + STATUS_SHOW_DELAY_MS,
   );
-  return shown || presentation?.syncing === true ? presentation : null;
+  return shown ? presentation : null;
 }
 
 export function HomeScreen() {
@@ -1188,7 +1181,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
-  const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
+  const heldEnvironmentIds = useAtomValueWhileVisible(steadyShellsHoldingEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1232,7 +1225,7 @@ function ChatsContent() {
         onStartMultiSelect: startMultiSelect,
         onToggleMultiSelect: toggleMultiSelect,
         sidebarPane: inSidebar,
-        syncing: syncingEnvironmentIds.has(environmentId),
+        syncing: heldEnvironmentIds.has(environmentId),
       };
     },
     [
@@ -1260,7 +1253,7 @@ function ChatsContent() {
       startMultiSelect,
       toggleMultiSelect,
       inSidebar,
-      syncingEnvironmentIds,
+      heldEnvironmentIds,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -1766,7 +1759,6 @@ function ChatsContent() {
                 status: {
                   label: connectionStatus.label,
                   progress: connectionStatus.showsProgress,
-                  syncing: connectionStatus.syncing,
                   onPress: openEnvironments,
                 },
               }),

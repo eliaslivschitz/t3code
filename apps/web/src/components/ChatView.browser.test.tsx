@@ -29,6 +29,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import "~/components/studio/StudioPage";
 import {
   composerFileNeedsReattach,
   DraftId,
@@ -399,6 +400,52 @@ it.each(["new", "existing"] as const)(
     launch.release();
   },
 );
+
+it("switching to Studio and back keeps the thread and its unsent draft", async () => {
+  await page.viewport(1280, 840);
+  const thread = threadWithHistory("thread-studio", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(answer).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("keep this draft");
+  const original = editor.element();
+  const open = page.getByRole("button", { name: "Studio", exact: true });
+  await open.click();
+  await expect.element(editor).toHaveTextContent("keep this draft");
+  const frame = page.getByTitle("Studio", { exact: true });
+  await expect.element(frame).toBeVisible();
+  const canvas = (frame.element() as HTMLIFrameElement).contentWindow;
+  await expect.element(answer).not.toBeVisible();
+  const details = page.getByRole("button", { name: "Toggle thread details panel" });
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await details.click();
+  await expect.element(details).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{End} here");
+  const back = page.getByRole("button", { name: "Messages", exact: true });
+  await back.click();
+  await expect.element(answer).toBeVisible();
+  expect(editor.element()).toBe(original);
+  await expect.element(editor).toHaveTextContent("keep this draft here");
+  expect(router.state.location.pathname).toBe(path);
+  await page.viewport(390, 844);
+  await open.click();
+  await expect.element(frame).toBeVisible();
+  expect((frame.element() as HTMLIFrameElement).contentWindow).toBe(canvas);
+  await back.click();
+});
 
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);

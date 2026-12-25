@@ -1,4 +1,7 @@
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  linkedThreadActivityLabel,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -20,10 +23,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentProject,
-  SYNCING_SHOW_DELAY_MS,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
@@ -33,10 +33,7 @@ import {
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  threadErrorText,
-} from "@t3tools/client-runtime/state/threads";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -64,8 +61,6 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -111,16 +106,14 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
-  threadStateAtom,
-  unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { ThreadStudio } from "../studio/StudioScreen.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -261,7 +254,6 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
-  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -406,35 +398,6 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
-/**
- * apps/mobile's thread sync status: cached messages are checking in while the environment is
- * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
- * still be behind while its socket has not answered since the app came back.
- */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
-  const { environmentId, threadId } = threadRef;
-  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
-    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
-  });
-  const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const connected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const checkingIn =
-    hasDetail &&
-    connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
-  useEffect(() => {
-    if (!checkingIn) return;
-    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return checkingIn && shown;
-}
-
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const bottomInset = useBottomInset();
@@ -459,9 +422,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const titleActions = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -504,6 +466,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
+  const [studioOpen, setStudioOpen] = useState(false);
+  const closeStudio = useCallback(() => setStudioOpen(false), []);
+  const titleMenu = {
+    items: [
+      ...(inspectorPreview === undefined
+        ? [{ id: "studio", title: m(msg("Studio")), group: "thread", on: studioOpen }]
+        : []),
+      { id: "thread-page", title: m(msg("Thread page")), group: "thread", on: false },
+      ...(titleActions?.items ?? []),
+    ],
+    onSelect: (id: string) => {
+      if (id === "studio") setStudioOpen((open) => !open);
+      else if (id === "thread-page") navigation.push("ThreadWorkTree", threadRef);
+      else void titleActions?.onSelect(id);
+    },
+  };
   // A stable selector runs once per change to the project list, not once per render.
   const selectProjectTitle = useCallback(
     (projects: ReadonlyArray<EnvironmentProject>) =>
@@ -1180,13 +1158,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+    linkedThreadActivityLabel(shell, m) ??
+    (environmentLabel !== undefined ? `${projectTitle} · ${environmentLabel}` : projectTitle);
   const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
+    Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
           title,
           subtitle,
@@ -1316,7 +1291,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title={{
             text: header.title,
             subtitle: header.subtitle,
-            ...(titleMenu ? { menu: titleMenu } : {}),
+            menu: titleMenu,
           }}
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
@@ -1372,24 +1347,27 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 },
               })}
         />
-        <ThreadTimelinePane
-          threadRef={threadRef}
-          projection={projection}
-          guestShare={guestShare}
-          shellPreparing={shell?.runtime?.status === "preparing"}
-          hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages}
-          latestRun={latestRun}
-          runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
-          hasSubagents={hasSubagents}
-          cwd={cwd}
-          canQuoteBase={hasComposer && canOperate}
-          openAgents={openAgents}
-          contentSidesLeft={contentSides.left}
-          contentSidesRight={contentSides.right}
-        />
-        {inspectorPreview === undefined && serverBrowserEnabled ? (
+        {studioOpen ? (
+          <ThreadStudio onClose={closeStudio} />
+        ) : (
+          <ThreadTimelinePane
+            threadRef={threadRef}
+            projection={projection}
+            guestShare={guestShare}
+            shellPreparing={shell?.runtime?.status === "preparing"}
+            hasWorktree={shell?.worktreePath != null}
+            latestRun={latestRun}
+            runlessWorkStartedAt={runlessWorkStartedAt}
+            activeWorkStartedAt={activeWorkStartedAt}
+            hasSubagents={hasSubagents}
+            cwd={cwd}
+            canQuoteBase={hasComposer && canOperate}
+            openAgents={openAgents}
+            contentSidesLeft={contentSides.left}
+            contentSidesRight={contentSides.right}
+          />
+        )}
+        {!studioOpen && inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
             environmentId={environmentId}
             threadId={threadId}
@@ -1456,6 +1434,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           </View>
         ) : (
           <Composer
+            inline={studioOpen}
             threadRef={threadRef}
             bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
@@ -1474,7 +1453,6 @@ interface ThreadTimelinePaneProps {
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
-  readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
@@ -1499,7 +1477,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
-    syncingMessages,
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
@@ -1745,7 +1722,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           showAssistantMeta,
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1952,7 +1928,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    syncingMessages,
     theme,
     threadId,
     toolCallVisibility,

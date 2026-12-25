@@ -263,8 +263,9 @@ function RootRouteBranch() {
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <WhatsAppWorkspace visible={pathname === "/whatsapp"} />
-        <StudioWorkspace visible={isStudioPage(pathname)} />
-        <Outlet />
+        <StudioWorkspace visible={isStudioPage(pathname)}>
+          <Outlet />
+        </StudioWorkspace>
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
       <ThreadPopoutHost />

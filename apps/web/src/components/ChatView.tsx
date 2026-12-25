@@ -419,6 +419,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { ThreadStudioSlot } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2555,7 +2556,20 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-  const detailsCardThread = embedded ? null : activeThreadRef;
+  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  const [studioThread, setStudioThread] = useState<string | null>(null);
+  const canShowStudio = isServerThread && !embedded && !poppedOut && !backgroundThread;
+  const studioOpen =
+    canShowStudio &&
+    studioThread !== null &&
+    studioThread === activeThreadKey &&
+    !isThreadFindActive;
+  if (studioThread !== null && !studioOpen) setStudioThread(null);
+  const toggleStudio = useStableCallback(() =>
+    setStudioThread(studioOpen ? null : activeThreadKey),
+  );
+  const detailsCardThread = embedded || studioOpen ? null : activeThreadRef;
   const defaultDetailsCardInlineOpen = !isDraftHeroState;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(
@@ -3551,8 +3565,6 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
-  const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4708,6 +4720,8 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
+              studioOpen={studioOpen}
+              onToggleStudio={canShowStudio && !isThreadFindActive ? toggleStudio : undefined}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
@@ -4776,13 +4790,17 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
+            {studioOpen ? <ThreadStudioSlot /> : null}
             <div
               {...conversationArea}
+              hidden={studioOpen}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
                 lockSelectionDuringTimelineDrag(composerOverlayElement, view);
               }}
-              className="relative flex min-h-0 flex-1 flex-col bg-background"
+              className={
+                studioOpen ? "hidden" : "relative flex min-h-0 flex-1 flex-col bg-background"
+              }
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
@@ -4855,7 +4873,11 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  announcedRun={announcedRun(
+                    activeActivityRun,
+                    serverProjection?.runs ?? [],
+                    serverThreadShell,
+                  )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,
@@ -4931,9 +4953,11 @@ export default function ChatView(props: ChatViewProps) {
               data-chat-composer-overlay="true"
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
-                isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+                studioOpen
+                  ? "relative z-20 shrink-0 pt-1.5 sm:pt-2"
+                  : isDraftHeroState
+                    ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                    : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -5108,7 +5132,9 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
+                                scrollToEndShown={
+                                  showScrollToBottom && !isThreadFindActive && !studioOpen
+                                }
                                 bannerItems={
                                   isDraftHeroState || allComposerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

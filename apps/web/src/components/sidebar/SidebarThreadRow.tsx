@@ -112,6 +112,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
+  threadStatusTimerStart,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -120,7 +121,6 @@ import {
   type SidebarDropVerb,
   type SidebarSection,
   resolveThreadLastVisitedAt,
-  resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
@@ -851,15 +851,10 @@ export function resolveSidebarThreadStatus(
 export function ThreadTopStatusLabel(props: {
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
-  thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime" | "remoteWork">;
 }) {
   const { topStatus, status, thread } = props;
-  const durationStart =
-    status === "preparing" || status === "working"
-      ? resolveWorkingStartedAt(thread)
-      : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
-        : null;
+  const durationStart = threadStatusTimerStart(thread, status);
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
       <TopStatusIcon icon={topStatus.icon} />

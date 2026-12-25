@@ -151,10 +151,17 @@ export function threadFollowsConnection(
 }
 
 export function resolveThreadConnectionStatus(
-  thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
+  thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime" | "remoteWork"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
+  if (
+    thread.remoteWork === "offline" ||
+    thread.remoteWork === "connecting" ||
+    thread.remoteWork === "reconnecting"
+  ) {
+    return thread.remoteWork;
+  }
   if (!threadFollowsConnection(thread)) return null;
   switch (thread.connectionPhase) {
     case "connecting":
@@ -190,12 +197,20 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
   );
 }
 
+export type RemoteWorkStatus =
+  | "working"
+  | "waiting"
+  | "cached"
+  | "connecting"
+  | "reconnecting"
+  | "offline";
+
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
-  /** A task it delegated to a linked environment is at work while it has no state of its own. */
-  readonly remoteWorking?: boolean | undefined;
+  /** Open work on a linked environment while this thread has no activity of its own. */
+  readonly remoteWork?: RemoteWorkStatus | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -295,7 +310,19 @@ export function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
 
 /** Whether a delegated child's thread is at work now, read the way its own row reads. */
 export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
-  return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
+  return delegatedChildActivity(thread) === "working";
+}
+
+export function delegatedChildActivity(thread: OrchestrationV2ThreadShell) {
+  const runtime = shellRuntime(thread);
+  if (
+    runtime?.status === "idle" &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+  ) {
+    return "waiting";
+  }
+  if (!threadRuntimeIsActive(runtime)) return null;
+  return thread.blockedOnThreadWait ? "waiting" : "working";
 }
 
 // Only work the agent waits on holds it: commands and monitors it left running
@@ -341,6 +368,7 @@ export function presentThreadShell(
   environmentId: EnvironmentId,
   thread: OrchestrationV2ThreadShell,
   pendingSubagentRequest: PendingSubagentRequest | null = null,
+  remoteWork?: RemoteWorkStatus,
 ): EnvironmentThreadShell {
   const updatedAt = iso(thread.updatedAt);
   const latestRun =
@@ -360,6 +388,9 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
+  // The parent's own run, background wait or failure takes precedence over a linked task.
+  const ownState =
+    threadRuntimeIsActive(runtime) || runtime?.status === "idle" || runtime?.status === "failed";
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
   // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
   // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
@@ -378,6 +409,7 @@ export function presentThreadShell(
   const branchPullRequest = thread.branchPullRequest ?? null;
   return {
     environmentId,
+    remoteWork: ownState ? undefined : remoteWork,
     id: thread.id,
     projectId: thread.projectId,
     title:

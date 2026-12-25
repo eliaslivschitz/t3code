@@ -18,7 +18,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { AudioLinesIcon, ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
+import { Button } from "../ui/button";
 import {
   memo,
   useEffect,
@@ -58,6 +59,8 @@ import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
+  studioOpen?: boolean;
+  onToggleStudio?: (() => void) | undefined;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -87,6 +90,8 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  studioOpen,
+  onToggleStudio,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -461,6 +466,21 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onToggleStudio ? (
+        <SharedTooltipTrigger
+          label={studioOpen ? gt`Messages` : gt`Studio`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={studioOpen ? gt`Messages` : gt`Studio`}
+              onClick={onToggleStudio}
+            />
+          }
+        >
+          {studioOpen ? <MessagesSquareIcon /> : <AudioLinesIcon />}
+        </SharedTooltipTrigger>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

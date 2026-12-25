@@ -2,6 +2,12 @@ import * as DateTime from "effect/DateTime";
 import { msg, type M } from "gt-i18n";
 import type { EnvironmentThreadShell, ThreadStructure } from "./state/models.ts";
 import type { ThreadHistoryMeta } from "./state/threadHistoryMerge.ts";
+export {
+  threadWorkTree,
+  type WorkBranch,
+  type ThreadWorkTree,
+  type WorkTone,
+} from "./threadWorkTree.ts";
 
 export function overviewCopy(m: M) {
   return {

@@ -209,13 +209,11 @@ export function NavigationBar(props: {
     };
     /**
      * apps/mobile's workspace connection status, shown in the title's place (fading in when it
-     * appears); `progress` shows a spinner instead of the offline symbol, and `syncing` shows
-     * the label in the accent color with a sync symbol.
+     * appears). `progress` shows a spinner instead of the offline symbol.
      */
     readonly status?: {
       readonly label: string;
       readonly progress: boolean;
-      readonly syncing: boolean;
       readonly onPress: () => void;
     };
   };
@@ -441,9 +439,9 @@ export function NavigationBar(props: {
         (title?.status === undefined || title.status.label === "" ? undefined : title.status.label)
       }
       statusProgress={confirm?.busyLabel !== undefined || (title?.status?.progress ?? false)}
-      statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
-      statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
-      statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
+      statusSymbol=""
+      statusColor={theme.muted}
+      statusIconColor={theme.iconMuted}
       ref={bindBar}
     />
   );

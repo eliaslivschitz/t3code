@@ -1,13 +1,10 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  resolveThreadConnectionStatus,
-  resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
+  type ThreadListRowStatusInput,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -881,26 +878,8 @@ export interface ThreadStatusPill {
   pulse: boolean;
 }
 
-type ThreadStatusInput = Pick<
-  SidebarThreadSummary,
-  | "hasActionableProposedPlan"
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
-  | "interactionMode"
-  | "latestRun"
-  | "runtime"
-  | "connectionPhase"
-  | "remoteWorking"
-> & {
-  lastVisitedAt?: string | null | undefined;
-  pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
-  source?:
-    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
-    | undefined;
-  blockedOnThreadWait?: boolean | undefined;
-};
+type ThreadStatusInput = ThreadListRowStatusInput &
+  Pick<SidebarThreadSummary, "hasActionableProposedPlan" | "interactionMode">;
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
 export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
@@ -1258,12 +1237,6 @@ export function reduceSidebarProjectScopeMenuState(
   }
 }
 
-export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
-): string | null {
-  return resolveThreadWorkingStartedAt(thread);
-}
-
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
 }): ThreadStatusPill | null {
@@ -1296,13 +1269,13 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const connectionStatus = resolveThreadConnectionStatus(thread);
-  if (connectionStatus !== null) {
+  const status = resolveThreadListStatus(thread);
+  if (status === "connecting" || status === "reconnecting" || status === "offline") {
     return {
       label:
-        connectionStatus === "connecting"
+        status === "connecting"
           ? msg("Connecting")
-          : connectionStatus === "reconnecting"
+          : status === "reconnecting"
             ? msg("Reconnecting")
             : msg("Offline"),
       colorClass: "text-sidebar-muted-foreground",
@@ -1312,9 +1285,9 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (
-    thread.remoteWorking ||
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
+    status === "working" &&
+    thread.runtime?.status !== "starting" &&
+    thread.runtime?.status !== "queued"
   ) {
     return {
       label: msg("Working"),
@@ -1343,7 +1316,7 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (status === "waiting" && thread.runtime?.status !== "idle") return waiting;
 
   // A failed run goes to the inbox even while background work holds the thread.
   if (hasUnseenRunFailure(thread)) {

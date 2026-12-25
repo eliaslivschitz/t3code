@@ -17,13 +17,24 @@ import { describe, expect, it } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
-import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import {
+  v2Now,
+  v2Projection,
+  v2ShellSnapshot,
+  v2ThreadShell,
+} from "./orchestrationV2TestFixtures.ts";
+import { mSource } from "gt-i18n";
+import { threadWorkTree } from "../threadWorkTree.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import {
+  isThreadDoneForBadge,
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+} from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -756,6 +767,63 @@ describe("v2 thread shell lists", () => {
     expect(isThreadWorking(registry.get(parent)!)).toBe(true);
     disposeInputs();
     disposeParent();
+    registry.dispose();
+  });
+
+  it("keeps a finished parent out of Done until a remote wait clears on a live shell", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom, shellStateAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const parent = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      latestRunId: RunId.make("parent-run"),
+      latestRunCompletedAt: v2Now,
+      lastVisitedAt: DateTime.subtract(v2Now, { minutes: 1 }),
+    };
+    const task = {
+      ...parent,
+      id: ThreadId.make("remote-task"),
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    const remote = (child: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [child] });
+    const row = threads.quietThreadShellAtom({ environmentId, threadId: parent.id });
+    const dispose = registry.mount(row);
+    const check = (status: string, treeStatus: string) => {
+      const shell = registry.get(row)!;
+      expect(resolveThreadListRowStatus(shell)).toBe(status);
+      expect(isThreadDoneForBadge(shell, { now: DateTime.formatIso(v2Now) })).toBe(
+        status === "ready",
+      );
+      expect(threadWorkTree(v2Projection, mSource, "en", false, shell).status).toBe(treeStatus);
+    };
+    remote({ ...task, activityRunStatus: "running" });
+    check("working", "Working");
+    remote({ ...task, activityRunStatus: "running", blockedOnThreadWait: true });
+    check("waiting", "Waiting on a thread");
+    remote({
+      ...task,
+      pendingBackgroundTasks: [{ taskId: "test", kind: "command", awaited: true }],
+    });
+    check("waiting", "Waiting on a thread");
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "offline");
+    check("offline", "Last known state");
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
+    check("reconnecting", "Last known state");
+    registry.set(shellStateAtom(remoteEnvironmentId), {
+      status: "synchronizing",
+      removedAt: new Map(),
+    });
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
+    check("waiting", "Last known state");
+    registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
+    check("waiting", "Waiting on a thread");
+    remote({ ...task, pendingBackgroundTasks: [{ taskId: "server", kind: "command" }] });
+    check("ready", "Idle");
+    dispose();
     registry.dispose();
   });
 

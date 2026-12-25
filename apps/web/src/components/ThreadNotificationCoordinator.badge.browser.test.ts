@@ -62,6 +62,9 @@ vi.mock(import("../state/threads"), async (original) => {
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      get remoteWorkAtom() {
+        return remoteWorkAtom as never;
+      },
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -108,6 +111,7 @@ let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
+const remoteWorkAtom = Atom.make<ReadonlyMap<string, string>>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -457,6 +461,27 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     ]);
   },
 );
+
+it("waits for a remote task to settle before notifying even if only the child changes", async () => {
+  await using app = setup();
+  app.start();
+  const key = "one\u0000thread";
+  registry.set(remoteWorkAtom, new Map([[key, "waiting"]]));
+  state.shells.set(
+    "one",
+    shell({
+      lastVisitedAt: "2026-09-13T07:00:00.000Z",
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  registry.set(remoteWorkAtom, new Map([[key, "offline"]]));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  registry.set(remoteWorkAtom, new Map());
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+});
 
 it("closes a completion notification once the thread is read on another client", async () => {
   await using app = setup();

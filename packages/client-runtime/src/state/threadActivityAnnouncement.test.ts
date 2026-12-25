@@ -3,6 +3,7 @@ import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  announcedRun,
   nextThreadAnnouncement,
   offeredPromptSuggestion,
   type ThreadActivitySnapshot,
@@ -35,6 +36,30 @@ function speak(snapshots: ReadonlyArray<ThreadActivitySnapshot>) {
 }
 
 describe("nextThreadAnnouncement", () => {
+  it("announces Done once after awaited work clears, even across a remote reconnect", () => {
+    const ended = {
+      runId: secondRun,
+      status: "completed" as const,
+      startedAt: "2026-12-25T06:00:00Z",
+    };
+    const frames = [idle(firstRun, "completed"), busy()];
+    for (const work of [
+      { pendingBackgroundTasks: [{ kind: "command", taskId: "test", awaited: true }] },
+      { pendingBackgroundTasks: [], remoteWork: "waiting" },
+      { pendingBackgroundTasks: [], remoteWork: "offline" },
+      { pendingBackgroundTasks: [], remoteWork: "cached" },
+    ] as const) {
+      const run = announcedRun(ended, [], work);
+      frames.push(idle(run?.runId ?? null, run?.status ?? null));
+    }
+    expect(speak(frames)).toEqual(["Working"]);
+    const final = announcedRun(ended, [], {
+      pendingBackgroundTasks: [{ kind: "command", taskId: "dev-server" }],
+    });
+    const done = idle(final?.runId ?? null, final?.status ?? null);
+    expect(speak([...frames, done, done])).toEqual(["Working", "Done"]);
+  });
+
   it("follows a turn from start to finish", () => {
     expect(
       speak([idle(firstRun, "completed"), busy(), busy(), idle(secondRun, "completed")]),

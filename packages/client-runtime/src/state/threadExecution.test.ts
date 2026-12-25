@@ -1,6 +1,8 @@
 import {
   TurnItemId,
   NodeId,
+  PlanId,
+  EnvironmentId,
   MessageId,
   ProviderThreadId,
   ProviderSessionId,
@@ -21,7 +23,10 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { mSource } from "gt-i18n";
+import { threadWorkTree } from "../threadWorkTree.ts";
+import { presentThreadShell } from "./models.ts";
+import { v2Projection, v2MessageRow, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
@@ -75,6 +80,120 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
 }
 
 describe("thread execution presentation", () => {
+  it("keeps awaited work visible after a turn finishes and marks a cached snapshot", () => {
+    const ended = { ...run("studio", 1, "completed"), completedAt: now };
+    const thread = { ...v2Projection, runs: [ended] };
+    const shell = presentThreadShell(EnvironmentId.make("test"), {
+      ...v2ThreadShell,
+      pendingBackgroundTasks: [
+        {
+          kind: "subagent",
+          taskId: "listen",
+          description: "Check headphone output",
+          awaited: true,
+        },
+      ],
+    });
+    const tree = threadWorkTree(thread, mSource, "en", false, shell);
+    expect(tree.tone).toBe("waiting");
+    expect(tree.detail).toContain("Turn finished");
+    expect(tree.branches[0]?.children[0]?.text).toContain("Check headphone output");
+    expect(threadWorkTree(thread, mSource, "en", false, shell, true).status).toBe(
+      "Last known state",
+    );
+    expect(threadWorkTree(thread, mSource, "en", false).status).toBe("Turn finished");
+    const linked = { ...shell, pendingBackgroundTasks: [] };
+    const remoteTree = (remoteWork: "waiting" | "offline" | "cached") =>
+      threadWorkTree(thread, mSource, "en", false, { ...linked, remoteWork });
+    expect(remoteTree("waiting").detail).not.toContain("Turn finished");
+    expect(remoteTree("offline").detail).toBe("Offline");
+    expect(remoteTree("cached").detail).not.toContain("Turn finished");
+  });
+
+  it("replays studio choices across compaction without duplicating a step or resurfacing superseded work", () => {
+    const active = run("audio", 1, "running");
+    const row = (n: number) => {
+      const event = v2MessageRow("event-" + n, n);
+      if (event.item.type !== "user_message") throw new Error("Expected user message");
+      return { ...event, item: event.item };
+    };
+    const plan = {
+      ...row(2),
+      item: {
+        ...row(2).item,
+        runId: active.id,
+        type: "todo_list" as const,
+        planId: PlanId.make("routing"),
+        explanation: "Split monitoring from transcription",
+        steps: [{ id: "listen", text: "Monitor in headphones", status: "running" as const }],
+      },
+    };
+    const compact = {
+      ...row(3),
+      item: { ...row(3).item, type: "compaction" as const, driver: null },
+    };
+    const answer = {
+      ...row(4),
+      item: {
+        ...row(4).item,
+        type: "user_input_request" as const,
+        requestId: RuntimeRequestId.make("listen"),
+        questions: [{ id: "mode", header: "Output", question: "Keep monitoring?", options: [] }],
+        questionAnswer: {
+          requestId: "listen",
+          answers: { mode: "Transcription only" },
+          attachmentsByQuestionId: {},
+        },
+      },
+    };
+    const waiting = {
+      ...row(6),
+      item: {
+        ...row(6).item,
+        runId: active.id,
+        type: "dynamic_tool" as const,
+        toolName: "t3_thread_wait",
+        input: { threadId: "audio-review" },
+        status: "running" as const,
+        completedAt: null,
+      },
+    };
+    const visibleTurnItems = [
+      v2MessageRow("Route microphone to headphones", 1),
+      plan,
+      compact,
+      compact,
+      answer,
+      v2MessageRow("Stop monitoring", 5),
+      waiting,
+    ];
+    const tree = threadWorkTree(
+      { ...v2Projection, runs: [active], visibleTurnItems },
+      mSource,
+      "en",
+      false,
+    );
+    expect(tree.status).toBe("Waiting on a thread");
+    expect(tree.detail).toContain("audio-review");
+    expect(tree.branches.find((b) => b.id === "decisions")?.text).toBe("Transcription only");
+    const history = tree.branches.find((b) => b.id === "resume");
+    expect(history?.children).toHaveLength(1);
+    expect(history?.children[0]?.children.map((n) => n.text)).toEqual([
+      "Split monitoring from transcription",
+      "Transcription only",
+    ]);
+    expect(tree.branches.some((b) => b.label === "Next steps")).toBe(false);
+    const priorPlan = tree.branches.find((b) => b.text === "Stop monitoring")?.children[0]
+      ?.children[0];
+    expect(priorPlan?.children[0]).toMatchObject({
+      text: "Monitor in headphones",
+      tone: "neutral",
+    });
+    expect(tree.detail).not.toContain("Working");
+    expect(tree.branches.find((b) => b.text === "Stop monitoring")?.children[0]?.text).toBe(
+      "Route microphone to headphones",
+    );
+  });
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {

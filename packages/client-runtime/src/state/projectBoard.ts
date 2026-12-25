@@ -28,7 +28,7 @@ type ProjectBoardShell = Pick<
       EnvironmentThreadShell,
       | "pendingGuestMessageCount"
       | "pendingSubagentRequest"
-      | "remoteWorking"
+      | "remoteWork"
       | "pullRequests"
       | "issues"
       | "lineage"

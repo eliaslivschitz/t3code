@@ -275,7 +275,10 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
+import { ThreadStudio } from "../studio/StudioScreen";
+
 export interface ThreadDetailScreenProps {
+  readonly onCloseStudio?: (() => void) | undefined;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
@@ -1940,6 +1943,16 @@ function ThreadDetailBody(
           liveKeyboardHeight + estimatedOverlayHeight + 24,
           draftViewportHeight,
         )
+      ) : showContent && props.onCloseStudio ? (
+        <View
+          style={{
+            flex: 1,
+            marginTop: navigationHeaderHeight,
+            marginBottom: estimatedOverlayHeight,
+          }}
+        >
+          <ThreadStudio onClose={props.onCloseStudio} />
+        </View>
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -1987,7 +2000,7 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent ? (
+      {showContent && !props.onCloseStudio ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}

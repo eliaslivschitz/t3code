@@ -1,5 +1,10 @@
 import * as DateTime from "effect/DateTime";
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { msg, type M } from "gt-i18n";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { effectiveSnoozed, hasUnseenRunFailure, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -26,7 +31,7 @@ export type ThreadListStatusInput = Pick<
   | "runtime"
   | "blockedOnThreadWait"
   | "connectionPhase"
-  | "remoteWorking"
+  | "remoteWork"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
@@ -38,6 +43,42 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+
+export function threadStatusTimerStart(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "latestRun" | "remoteWork">,
+  status: ThreadListStatus,
+) {
+  // The parent's completedAt can predate a reopened child by days.
+  if (thread.remoteWork) return null;
+  if (status === "waiting") return thread.latestRun?.completedAt ?? null;
+  return status === "preparing" || status === "working"
+    ? resolveThreadWorkingStartedAt(thread)
+    : null;
+}
+
+export function linkedThreadActivityLabel(thread: ThreadListStatusInput | null | undefined, m: M) {
+  if (
+    !thread ||
+    (!thread.remoteWork && !thread.blockedOnThreadWait) ||
+    resolveThreadRequest(thread)
+  )
+    return null;
+  if (thread.remoteWork === "cached") return m(msg`Last known state`);
+  switch (resolveThreadListStatus(thread)) {
+    case "waiting":
+      return m(msg`Waiting on a thread`);
+    case "working":
+      return m(msg("Working"));
+    case "connecting":
+      return m(msg("Connecting"));
+    case "reconnecting":
+      return m(msg("Reconnecting"));
+    case "offline":
+      return m(msg("Offline"));
+    default:
+      return null;
+  }
+}
 
 export type ThreadDoneBadgeInput = ThreadListRowStatusInput &
   ThreadSnoozeShell &
@@ -107,7 +148,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (thread.runtime?.status === "idle") {
     return "waiting";
   }
-  if (thread.remoteWorking) return "working";
+  if (thread.remoteWork) return thread.remoteWork === "cached" ? "waiting" : thread.remoteWork;
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }

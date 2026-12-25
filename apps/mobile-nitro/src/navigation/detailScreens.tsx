@@ -51,6 +51,7 @@ import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScree
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
+import { ThreadWorkTreeScreen } from "../features/thread/ThreadWorkTreeScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
@@ -264,6 +265,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadWorkTree"
+        component={ThreadWorkTreeScreen}
+        options={{ title: m(msg("Thread page")) }}
       />
       <DetailStack.Screen
         name="ThreadAgents"

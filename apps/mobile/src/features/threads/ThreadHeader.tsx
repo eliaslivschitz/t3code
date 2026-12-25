@@ -47,6 +47,7 @@ import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItem
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
 export function ThreadBar(props: {
+  readonly onOpenStudio?: (() => void) | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
@@ -73,6 +74,14 @@ export function ThreadBar(props: {
   const snoozeKey = thread && menu?.snooze ? `${thread.environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
+  if (props.onOpenStudio) {
+    titleMenu.push({
+      id: "studio",
+      title: gt`Studio`,
+      icon: "waveform",
+      onPress: props.onOpenStudio,
+    });
+  }
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
@@ -184,6 +193,7 @@ export function useOpenInDevinRow(
 
 /** A saved thread's bar: Beads, the thread page, and the Thread actions pane. */
 export function ThreadHeader(props: {
+  readonly onOpenStudio?: (() => void) | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
@@ -235,6 +245,7 @@ export function ThreadHeader(props: {
 
   return (
     <ThreadBar
+      onOpenStudio={props.onOpenStudio}
       thread={props.thread}
       title={props.title}
       subtitle={props.subtitle}

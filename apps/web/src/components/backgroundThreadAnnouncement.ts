@@ -1,14 +1,12 @@
 import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
-import {
-  backgroundWorkHoldsCompletion,
-  monitorHoldsWakeCompletion,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
 import {
+  holdsDoneAnnouncement,
   runOutcomeText,
   THREAD_STATUS_TEXT,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -48,6 +46,7 @@ export function resolveBackgroundThreadRequest(
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
+  readonly remoteWork?: SidebarThreadSummary["remoteWork"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
     | "latestRunBackgroundWake"
@@ -61,7 +60,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
+      holdsDoneAnnouncement(thread) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {
     return null;

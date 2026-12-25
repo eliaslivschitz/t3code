@@ -13,7 +13,10 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  linkedThreadActivityLabel,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
@@ -161,6 +164,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { hasStudio } from "../studio/openStudio";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -793,6 +797,13 @@ function ThreadRouteContent(
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
+  const [studioThread, setStudioThread] = useState<string | null>(null);
+  const studioKey =
+    selectedThread && !props.inspectorPresentation && hasStudio()
+      ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
+      : null;
+  const studioOpen = studioThread !== null && studioThread === studioKey;
+  if (studioThread !== null && !studioOpen) setStudioThread(null);
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
@@ -1580,7 +1591,8 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel);
-  const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  const threadStatusLabel =
+    delayedConnectionLabel ?? delayedSyncLabel ?? linkedThreadActivityLabel(selectedThread, m);
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const tasks = selectedThread?.pendingBackgroundTasks ?? [];
@@ -1794,9 +1806,11 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
+        onCloseStudio={studioOpen ? () => setStudioThread(null) : undefined}
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              onOpenStudio={studioKey && !studioOpen ? () => setStudioThread(studioKey) : undefined}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}

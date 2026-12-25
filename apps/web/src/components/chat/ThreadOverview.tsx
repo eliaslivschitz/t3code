@@ -5,6 +5,7 @@ import {
   overviewHistory,
   overviewPage,
   threadOverview,
+  threadWorkTree,
 } from "@t3tools/client-runtime/thread-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
@@ -41,7 +42,13 @@ import { ThreadResponseTimes } from "./ThreadResponseTimes";
 import { ThreadStatistics } from "./ThreadStatistics";
 import { useSideChat } from "./useSideChat";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { useQuietThreadProjection, useThreadHistory, useThreadShell } from "../../state/entities";
+import {
+  useQuietThreadProjection,
+  useThreadHistory,
+  useQuietThreadShell,
+  useThreadStatus,
+} from "../../state/entities";
+import { ThreadWorkTreeView } from "./ThreadWorkTreeView";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useBeadsPrimary } from "../beads/BeadsThreadControl";
@@ -94,7 +101,8 @@ export function ThreadOverview({
   const m = useMessages();
   const locale = useFormattingLocale();
   const copy = overviewCopy(m);
-  const shell = useThreadShell(threadRef);
+  const shell = useQuietThreadShell(threadRef);
+  const cached = useThreadStatus(threadRef) !== "live";
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [sendError, setSendError] = useState("");
@@ -131,7 +139,7 @@ export function ThreadOverview({
   const [failed, setFailed] = useState(false);
   const load = useAtomCommand(threadEnvironment.loadEarlierHistory);
   const data = projection ? threadOverview(projection, m, locale) : null;
-  if (!data) return null;
+  if (!data || !projection) return null;
   const { section, rows, more } = overviewPage(data, sectionId, search, limit);
   const requests = overviewHistory(history, data.anchors);
   const select = (id: string) => {
@@ -204,6 +212,9 @@ export function ThreadOverview({
 
         {!sectionId ? (
           <>
+            <ThreadWorkTreeView
+              tree={threadWorkTree(projection, m, locale, requests.length > 0, shell, cached)}
+            />
             <section className="rounded-2xl bg-muted/50 p-3">
               <h3 className="mb-3 flex items-center gap-2 px-1 font-medium">
                 <BotIcon className="size-4 text-primary" />

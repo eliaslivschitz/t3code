@@ -33,6 +33,7 @@ import { isSettingsRoute } from "../settings/settings-navigation";
 import { studioVoice } from "../voice-input/studioVoice";
 
 export function createStudioHost(app: {
+  readonly onClose?: (() => void) | undefined;
   readonly navigation: {
     readonly dispatch: (action: NavigationAction) => void;
     readonly canGoBack: () => boolean;
@@ -81,9 +82,11 @@ export function createStudioHost(app: {
         if (environmentId) app.chooseSettingsEnvironment(environmentId);
       }
     },
-    leave: () => {
-      if (navigation.canGoBack()) navigation.goBack();
-      else navigation.dispatch(StackActions.replace("Home"));
-    },
+    leave:
+      app.onClose ??
+      (() => {
+        if (navigation.canGoBack()) navigation.goBack();
+        else navigation.dispatch(StackActions.replace("Home"));
+      }),
   };
 }

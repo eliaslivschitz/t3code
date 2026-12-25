@@ -178,7 +178,7 @@ export type PartitionableThread = Pick<
   | "pinOrderKey"
   | "pinnedAt"
   | "projectId"
-  | "remoteWorking"
+  | "remoteWork"
   | "runtime"
   | "settledAt"
   | "settledOverride"

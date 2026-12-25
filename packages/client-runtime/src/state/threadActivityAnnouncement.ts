@@ -1,7 +1,9 @@
 import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { EnvironmentThreadShell } from "./models.ts";
 
 export type ThreadActivityStatus = "working" | "approval" | "input" | "idle";
 
@@ -83,6 +85,14 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
   );
 }
 
+type AnnouncementWork = Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "remoteWork">;
+
+export function holdsDoneAnnouncement(thread: AnnouncementWork) {
+  return (
+    thread.remoteWork !== undefined || backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)
+  );
+}
+
 /**
  * A queued message cancelled before it started keeps its place in line, so it
  * shows up as the thread's latest run. It never ran, so the turn ended however
@@ -91,10 +101,14 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
 export function announcedRun(
   activityRun: (RunState & { readonly startedAt: string | null }) | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  thread?: AnnouncementWork | null,
 ): RunState | null {
-  if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
-  const run = latestExecutedRun(runs);
-  return run === null ? null : { runId: run.id, status: run.status };
+  let result: RunState | null = activityRun;
+  if (activityRun?.status === "cancelled" && activityRun.startedAt === null) {
+    const run = latestExecutedRun(runs);
+    result = run === null ? null : { runId: run.id, status: run.status };
+  }
+  return result?.status === "completed" && thread && holdsDoneAnnouncement(thread) ? null : result;
 }
 
 /**

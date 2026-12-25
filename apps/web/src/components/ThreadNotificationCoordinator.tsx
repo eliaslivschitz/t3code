@@ -59,6 +59,7 @@ import { useUiStateStore } from "../uiStateStore";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
+  readonly remoteWork: EnvironmentThreadShell["remoteWork"];
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
@@ -353,6 +354,7 @@ export function startThreadNotifications(
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
+    const remoteTasks = registry.get(environmentThreadShells.remoteWorkAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
@@ -366,16 +368,20 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
+      const remoteWork = remoteTasks.size
+        ? remoteTasks.get(threadKey({ environmentId, threadId: rawThread.id }))
+        : undefined;
       const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
       if (
         !entry.reconnecting &&
         prior?.raw === rawThread &&
+        prior.remoteWork === remoteWork &&
         prior.subagentRequest === subagentRequest
       ) {
         next.set(rawThread.id, prior);
         continue;
       }
-      const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
+      const thread = presentThreadShell(environmentId, rawThread, subagentRequest, remoteWork);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
@@ -399,6 +405,7 @@ export function startThreadNotifications(
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
         raw: rawThread,
+        remoteWork,
         subagentRequest,
         thread,
         status,
@@ -439,7 +446,11 @@ export function startThreadNotifications(
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+          if (
+            current &&
+            (kind !== "completion" || current.completedAt === state.completedAt) &&
+            visitedAtMs(current.thread) <= visitedAtMs(state.thread)
+          ) {
             present(environmentId, state, kind, m);
           }
         });
@@ -479,7 +490,12 @@ export function startThreadNotifications(
       environmentThreadShells.delegatedUnderParentAtom,
       reobserve,
     );
+    const unsubscribeRemoteWork = registry.subscribe(
+      environmentThreadShells.remoteWorkAtom,
+      reobserve,
+    );
     entry.unsubscribe = () => {
+      unsubscribeRemoteWork();
       unsubscribeShell();
       unsubscribeRequests();
       unsubscribeDelegated();

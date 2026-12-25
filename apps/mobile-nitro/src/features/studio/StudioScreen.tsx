@@ -39,15 +39,29 @@ function placeOf(params: Params): StudioPlace | undefined {
 }
 
 export function StudioScreen() {
-  const [attempt, setAttempt] = useState(0);
-  return <StudioPage key={attempt} onRetry={() => setAttempt((count) => count + 1)} />;
+  const params = useRoute().params as Params;
+  return <StudioContent params={params} />;
 }
 
-function StudioPage(props: { readonly onRetry: () => void }) {
+export function ThreadStudio({ onClose }: { readonly onClose: () => void }) {
+  return <StudioContent params={undefined} onClose={onClose} />;
+}
+
+interface StudioContentProps {
+  readonly params: Params;
+  readonly onClose?: () => void;
+}
+
+function StudioContent(props: StudioContentProps) {
+  const [attempt, setAttempt] = useState(0);
+  return <StudioPage key={attempt} {...props} onRetry={() => setAttempt((count) => count + 1)} />;
+}
+
+function StudioPage(props: StudioContentProps & { readonly onRetry: () => void }) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const params = useRoute().params as Params;
+  const { params, onClose } = props;
   const focused = useIsFocused();
   const visible = useAppForeground() && focused;
   const safeArea = useSafeArea("top", "left", "right");
@@ -55,7 +69,7 @@ function StudioPage(props: { readonly onRetry: () => void }) {
   const keyboard = useKeyboardInset();
   // The keyboard covers the bar at the bottom of the screen.
   const frame = frameScript(
-    { ...safeArea, bottom: keyboard > 0 ? 0 : bottom },
+    { ...safeArea, bottom: onClose || keyboard > 0 ? 0 : bottom },
     theme.appearance,
   );
 
@@ -83,15 +97,23 @@ function StudioPage(props: { readonly onRetry: () => void }) {
     if (ready) run.current?.(frame);
   }, [ready, frame]);
   useEffect(() => {
-    if (failed) return;
+    if (failed && !onClose) return;
     navigation.setOptions({
       onAndroidBackPress: () => {
-        if (!session.current?.back()) navigation.goBack();
+        if (!session.current?.back()) {
+          if (onClose) onClose();
+          else navigation.goBack();
+        }
       },
     });
     return () => navigation.setOptions({ onAndroidBackPress: undefined });
-  }, [navigation, failed]);
-  useHardwareKeyboardCommand("back", () => session.current?.back() ?? false);
+  }, [navigation, failed, onClose]);
+  useHardwareKeyboardCommand("back", () => {
+    if (session.current?.back()) return true;
+    if (!onClose) return false;
+    onClose();
+    return true;
+  });
 
   if (failed)
     return (
@@ -101,7 +123,7 @@ function StudioPage(props: { readonly onRetry: () => void }) {
         </Text>
         <View layout={{ flexDirection: "row", gap: 12 }}>
           <Button label={m(msg("Retry"))} onPress={props.onRetry} />
-          <Button tone="text" label={m(msg("Close"))} onPress={() => navigation.goBack()} />
+          <Button tone="text" label={m(msg("Close"))} onPress={onClose ?? (() => navigation.goBack())} />
         </View>
       </View>
     );
@@ -122,7 +144,7 @@ function StudioPage(props: { readonly onRetry: () => void }) {
         injectedScript={frame}
         onAttach={(_post, runScript) => {
           const opened = openStudioSession(
-            createStudioHost(() => navigation.goBack()),
+            createStudioHost(onClose ?? (() => navigation.goBack())),
             (message) => {
               if (message.t === "ready") setReady(true);
               // `postToPage` leaves out the source on Android, and the page takes nothing without it.
