@@ -666,7 +666,7 @@ it("shares the last exchange with ChatGPT Live and caps it around 3k characters"
     thread: "Release plan",
     visibleThread: rows,
     preferences: defaultLivePreferences,
-    threadFeed: { read: () => agentNow, rows: () => rows, subscribe: () => {} },
+    threadFeed: { read: () => agentNow, rows: () => rows, queue: () => [], subscribe: () => {} },
   };
   const google = buildGeminiLiveSetupMessage(options).setup;
   const context = JSON.parse(google.systemInstruction!.parts.at(-1)!.text);
