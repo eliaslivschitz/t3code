@@ -1,0 +1,13 @@
+<resources>
+  <string name="t3_key_open">Type with T3</string>
+  <string name="t3_key_float">Float keyboard</string>
+  <string name="t3_key_dock">Dock keyboard</string>
+  <string name="t3_key_hide">Return to floating microphone</string>
+  <string name="t3_key_move">Drag to move</string>
+  <string name="t3_key_resize">Drag to resize</string>
+  <string name="t3_key_opacity">Keyboard opacity %1$d%%</string>
+  <string name="t3_key_shift">Shift</string>
+  <string name="t3_key_space">Space</string>
+  <string name="t3_key_delete">Backspace</string>
+  <string name="t3_key_enter">Enter</string>
+</resources>

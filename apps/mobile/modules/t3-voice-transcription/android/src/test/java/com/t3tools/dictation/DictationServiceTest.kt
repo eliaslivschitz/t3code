@@ -1,6 +1,7 @@
 package com.t3tools.dictation
 
 import android.app.KeyguardManager
+import android.graphics.Rect
 import android.text.InputType
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -18,6 +19,40 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [33])
 class DictationServiceTest {
+  @Test fun floatingPlacementSurvivesDockingRotationAndFolding() {
+    val app = RuntimeEnvironment.getApplication()
+    val cover = Rect(0, 0, 1080, 2520)
+    val layout = KeyboardLayout(app, cover)
+    layout.expanded = true
+    layout.floating = true
+    layout.opacity = 70
+    layout.drag(layout.bounds(1080, 2100), 1080, 2100, -180, -300, false)
+    val moved = layout.bounds(1080, 2100)
+    layout.drag(moved, 1080, 2100, 100, -90, true)
+    val resized = layout.bounds(1080, 2100)
+    assertEquals(moved.left, resized.left)
+    assertEquals(moved.bottom, resized.bottom)
+    assertTrue(resized.width() > moved.width())
+    assertTrue(resized.height() > moved.height())
+    layout.floating = false
+    layout.drag(layout.bounds(1080, 2100), 1080, 2100, 0, -60, true)
+    val docked = layout.bounds(1080, 2100)
+    layout.save()
+
+    for (other in listOf(Rect(0, 0, 2520, 1080), Rect(0, 0, 1812, 2176), Rect(0, 0, 2176, 1812))) {
+      assertFalse(KeyboardLayout(app, other).expanded)
+    }
+    val restored = KeyboardLayout(app, cover)
+    assertTrue(restored.expanded)
+    assertFalse(restored.floating)
+    assertEquals(docked, restored.bounds(1080, 2100))
+    assertEquals(70, restored.opacity)
+    restored.floating = true
+    assertEquals(resized, restored.bounds(1080, 2100))
+    assertEquals(Rect(0, 0, 170, 95), restored.bounds(170, 95))
+    assertEquals(resized, restored.bounds(1080, 2100))
+  }
+
   @Test fun provisionalWordsAreReplacedAndOnlyTheFinalTranscriptIsCommitted() {
     val connection = BaseInputConnection(View(RuntimeEnvironment.getApplication()), true)
     connection.commitText("Before  after", 1)

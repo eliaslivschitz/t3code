@@ -1,0 +1,13 @@
+<resources>
+  <string name="t3_key_open">הקלדה עם T3</string>
+  <string name="t3_key_float">מקלדת צפה</string>
+  <string name="t3_key_dock">עגינת המקלדת</string>
+  <string name="t3_key_hide">חזרה למיקרופון הצף</string>
+  <string name="t3_key_move">גרירה להזזה</string>
+  <string name="t3_key_resize">גרירה לשינוי הגודל</string>
+  <string name="t3_key_opacity">אטימות המקלדת %1$d%%</string>
+  <string name="t3_key_shift">אות גדולה</string>
+  <string name="t3_key_space">רווח</string>
+  <string name="t3_key_delete">מחיקה</string>
+  <string name="t3_key_enter">אישור או מעבר שורה</string>
+</resources>

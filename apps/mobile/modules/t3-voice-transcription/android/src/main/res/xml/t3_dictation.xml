@@ -1,4 +1,5 @@
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:supportsSwitchingToNextInputMethod="true">
+  <subtype android:imeSubtypeMode="keyboard" android:isAsciiCapable="true" />
   <subtype android:imeSubtypeMode="voice" android:isAuxiliary="true" />
 </input-method>

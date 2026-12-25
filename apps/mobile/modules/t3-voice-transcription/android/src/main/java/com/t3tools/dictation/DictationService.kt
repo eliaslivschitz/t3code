@@ -21,7 +21,6 @@ import android.view.WindowManager.LayoutParams
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
 import android.widget.Toast
 import java.util.UUID
 
@@ -72,6 +71,7 @@ class DictationService : InputMethodService() {
   private val main = Handler(Looper.getMainLooper())
   private val inputMethods by lazy { requireNotNull(getSystemService(InputMethodManager::class.java)) }
   private var bubble: DictationBubble? = null
+  private var keyboard: KeyboardSurface? = null
   private var draft: DictationDraft? = null
   private var selectionStart = -1
   private var selectionEnd = -1
@@ -97,11 +97,12 @@ class DictationService : InputMethodService() {
 
   override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
     super.onStartInputView(info, restarting)
-    bubble?.primary?.visibility = if (eligible()) View.VISIBLE else View.GONE
+    keyboard?.start(info, eligible())
   }
 
   override fun onFinishInputView(finishingInput: Boolean) {
     end()
+    keyboard?.finish()
     super.onFinishInputView(finishingInput)
   }
 
@@ -131,31 +132,19 @@ class DictationService : InputMethodService() {
   private fun eligible() = instance === this && currentInputEditorInfo?.let { acceptsDictation(it) } == true &&
     currentInputConnection != null
 
-  // Keep the app at its normal size and pass touches outside the buttons to its editor.
   override fun onComputeInsets(outInsets: Insets) {
     super.onComputeInsets(outInsets)
-    val height = window.window?.decorView?.height ?: return
-    outInsets.contentTopInsets = height
-    outInsets.visibleTopInsets = height
-    outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-    outInsets.touchableRegion.setEmpty()
-    val view = bubble?.takeIf { it.isShown } ?: return
-    val pos = IntArray(2)
-    view.getLocationInWindow(pos)
-    outInsets.touchableRegion.set(pos[0], pos[1], pos[0] + view.width, pos[1] + view.height)
+    keyboard?.insets(outInsets, window.window?.decorView?.height ?: return)
   }
 
   override fun onCreateInputView(): View {
     window.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-    val surface = FrameLayout(this)
     val bar = DictationBubble(this).apply { ready() }
     bubble = bar
-    surface.minimumHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
-    surface.addView(bar, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-      Gravity.END or Gravity.BOTTOM).apply { setMargins(dp(12), dp(12), dp(12), dp(24)) })
-    bar.secondary.setOnClickListener {
-      if (!switchToPreviousInputMethod()) inputMethods.showInputMethodPicker()
-    }
+    val surface = KeyboardSurface(this, bar, { if (bubble === bar) launch() }, inputMethods::showInputMethodPicker)
+    keyboard = surface
+    bar.secondary.contentDescription = getString(DictationStrings.t3_key_open)
+    bar.secondary.setOnClickListener { surface.expand() }
     bar.secondary.setOnLongClickListener { inputMethods.showInputMethodPicker(); true }
     bar.primary.setOnClickListener { if (bubble === bar) launch() }
     allowDragging(bar.primary, bar, surface)
@@ -212,7 +201,7 @@ class DictationService : InputMethodService() {
     // Replacing a selection in a preview would lose the selected text on cancellation.
     draft = DictationDraft(connection, selectionStart, selectionEnd)
     ticket = id
-    bubble?.visibility = View.INVISIBLE
+    keyboard?.setRecording(true)
     main.postDelayed(timeout, 15000)
     try {
       startActivity(Intent(this, DictationActivity::class.java).apply {
@@ -241,7 +230,7 @@ class DictationService : InputMethodService() {
     controls = null
     panel?.finish()
     panel = null
-    bubble?.visibility = View.VISIBLE
+    keyboard?.setRecording(false)
   }
 
   private fun attach(activity: Activity, hostAvailable: Boolean) {
@@ -332,7 +321,7 @@ class DictationService : InputMethodService() {
     internal fun startFromAssist(): Boolean {
       val service = instance ?: return false
       if (service.ticket != null) return true
-      if (!service.isInputViewShown || service.bubble?.primary?.isShown != true ||
+      if (!service.isInputViewShown || service.keyboard?.microphoneShown != true ||
         !service.eligible()) return false
       service.launch()
       return true
