@@ -15,6 +15,7 @@ import type { EnvironmentProject } from "./models.ts";
 import {
   chooseLoadBalancedEnvironment,
   chooseVerifiedLoadBalancedEnvironment,
+  routeVerifiedProviderExecution,
   type VerifiedLoadBalanceCandidate,
 } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
@@ -253,6 +254,59 @@ describe("verified Magic Composer load balancing", () => {
         candidate("unauthorized", {}, { authorized: false }),
       ]),
     ).toBeNull();
+  });
+
+  it("prefers only the selected provider's proven cloud and never sends twice", () => {
+    const cloud = {
+      sourceEnvironmentId: source.environmentId,
+      modelSelection: selection,
+      repositoryKeyHash: "a".repeat(64),
+      branch: "main",
+      head: "b".repeat(40),
+      capabilityVerified: true,
+      revisionAccessible: true,
+      capacityAvailable: true,
+      receivedAt: now,
+    };
+    const base = {
+      automatic: true,
+      enabled: true,
+      source,
+      sourceAuthorized: true,
+      sourceProofReceivedAt: now,
+      candidates: [candidate("vps")],
+      machinePinned: false,
+      hasLocalDependencies: false,
+      priorDispatch: "not-sent" as const,
+      cloud,
+    };
+    const kind = (overrides: Partial<Parameters<typeof routeVerifiedProviderExecution>[0]>) =>
+      routeVerifiedProviderExecution({ ...base, ...overrides }, now).kind;
+
+    expect(kind({})).toBe("vendor-cloud");
+    for (const overrides of [
+      { cloud: null },
+      { cloud: { ...cloud, sourceEnvironmentId: EnvironmentId.make("another-host") } },
+      {
+        cloud: {
+          ...cloud,
+          modelSelection: { ...selection, instanceId: ProviderInstanceId.make("codex-work") },
+        },
+      },
+      { cloud: { ...cloud, capabilityVerified: false } },
+      { cloud: { ...cloud, revisionAccessible: false } },
+      { cloud: { ...cloud, capacityAvailable: false } },
+      { cloud: { ...cloud, head: "d".repeat(40) } },
+      { cloud: { ...cloud, receivedAt: now - 15_001 } },
+      { priorDispatch: "rejected" as const },
+    ]) {
+      expect(kind(overrides)).toBe("environment");
+    }
+    expect(kind({ machinePinned: true })).toBe("unchanged");
+    expect(kind({ hasLocalDependencies: true })).toBe("unchanged");
+    expect(kind({ automatic: false })).toBe("unchanged");
+    expect(kind({ priorDispatch: "uncertain" })).toBe("hold");
+    expect(kind({ priorDispatch: "accepted" })).toBe("hold");
   });
 
   it("uses existing weights after proof checks", () => {
