@@ -1,5 +1,10 @@
 import * as DateTime from "effect/DateTime";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProviderUsageLimits,
+} from "@t3tools/contracts";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,10 +12,69 @@ import {
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
+  codexUsageLimitReopened,
+  codexUsageLimitScope,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
+
+it("requires a live post-failure read of the exhausted Codex window for this login and model", () => {
+  const now = Date.parse(checkedAt);
+  const model = "gpt-6.3-astra";
+  const account = { email: "owner@example.org", workspaceId: "test-workspace" };
+  const resetAt = "2026-07-20T10:00:00.000Z";
+  const secondary = { usedPercent: 100, resetsAt: Date.parse(resetAt) / 1000 };
+  const scope = codexUsageLimitScope(
+    `${account.email}\0${account.workspaceId}`,
+    model,
+    { secondary },
+    resetAt,
+  )!;
+  const check = (usageLimits: ServerProviderUsageLimits, failedAt = now - 1, selection = model) =>
+    codexUsageLimitReopened(
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated", ...account },
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits,
+      },
+      scope,
+      selection,
+      failedAt,
+      now,
+    );
+  const available = { ...secondary, usedPercent: 2 };
+  const read = { checkedAt, ...account, snapshot: { secondary: available } };
+  const open = codexRateLimitsToLimits(read);
+  expect(check(open)).toBe(true);
+  expect(check(open, now)).toBe(false);
+  expect(check(open, now - 1, "another-model")).toBe(false);
+  expect(check(structuredClone(open))).toBe(false);
+  expect(check(codexRateLimitsToLimits({ ...read, workspaceId: "other" }))).toBe(false);
+  for (const snapshot of [
+    { primary: available },
+    { primary: secondary, secondary: available },
+    { limitId: "codex_bengalfox", secondary: available },
+    { rateLimitReachedType: "rate_limit_reached", secondary: available },
+  ])
+    expect(check(codexRateLimitsToLimits({ ...read, snapshot }))).toBe(false);
+  const blocked = codexRateLimitsToLimits({ ...read, snapshot: { secondary } });
+  expect(check(applyUsageLimitsUpdate({ previous: blocked, checkedAt, update: open })!)).toBe(
+    false,
+  );
+  expect(check(applyUsageLimitsUpdate({ previous: open, checkedAt, update: blocked })!)).toBe(
+    false,
+  );
+});
 
 describe("codexRateLimitsToLimits", () => {
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {

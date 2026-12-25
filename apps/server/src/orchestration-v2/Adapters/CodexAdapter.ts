@@ -46,6 +46,7 @@ import {
   codexMessageResetAt,
   codexTimeZone,
   codexUsageLimitResetAt,
+  codexUsageLimitScope,
   activeCodexUsageLimit,
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
@@ -2762,8 +2763,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
         const rateLimitSnapshot = yield* Ref.make<CodexRateLimitSnapshot | undefined>(undefined);
         const limitedTurnItems = yield* Ref.make(
-          new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
+          new Map<
+            ProviderThreadId,
+            {
+              item: Extract<OrchestrationV2TurnItem, { type: "error" }>;
+              model: string;
+            }
+          >(),
         );
+        const recoveryScope = (
+          model: string,
+          snapshot: CodexRateLimitSnapshot | undefined,
+          resetAt: string | null | undefined,
+        ) => {
+          const usageLimitScope = codexUsageLimitScope(
+            isUsageLoginCurrent() ? usageLogin?.account : undefined,
+            model,
+            snapshot,
+            resetAt,
+          );
+          return usageLimitScope ? { usageLimitScope } : {};
+        };
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
@@ -6182,16 +6202,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mergeCodexRateLimits(previous, payload.rateLimits),
             );
             const snapshot = yield* Ref.get(rateLimitSnapshot);
-            for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
+            for (const { item, model } of (yield* Ref.get(limitedTurnItems)).values()) {
               const resetAt = failureResetAt(item.failure, snapshot);
               if (resetAt === null || item.failure.resetAt != null) continue;
               const updated = {
                 ...item,
                 updatedAt: yield* DateTime.now,
-                failure: { ...item.failure, resetAt },
+                failure: { ...item.failure, resetAt, ...recoveryScope(model, snapshot, resetAt) },
               };
               yield* Ref.update(limitedTurnItems, (current) =>
-                new Map(current).set(item.providerThreadId!, updated),
+                new Map(current).set(item.providerThreadId!, { item: updated, model }),
               );
               yield* emitProviderEvent({
                 type: "turn_item.updated",
@@ -7974,6 +7994,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             };
           }
+          const model = context.input.modelSelection.model;
+          if (current.status === "failed" && current.failure.class === "usage_limit") {
+            current = {
+              ...current,
+              failure: {
+                ...current.failure,
+                ...recoveryScope(model, yield* Ref.get(rateLimitSnapshot), current.failure.resetAt),
+              },
+            };
+          }
           yield* emitProviderEvent(current);
           if (current.status === "failed" && current.failure.class === "usage_limit") {
             const item = makeProviderFailureTurnItem({
@@ -7989,7 +8019,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               occurredAt: yield* DateTime.now,
             });
             yield* Ref.update(limitedTurnItems, (items) =>
-              new Map(items).set(context.providerThread.id, item),
+              new Map(items).set(context.providerThread.id, { item, model }),
             );
           }
         });

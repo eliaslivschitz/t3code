@@ -1088,6 +1088,8 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
         const label = codexAccountAuthLabel(accountResponse.account, rateLimits.snapshot.planType);
         return {
           usageLimits: codexRateLimitsToLimits({
+            email: email ?? undefined,
+            workspaceId,
             snapshot: rateLimits.snapshot,
             rateLimitsByLimitId: rateLimits.rateLimitsByLimitId,
             resetCredits: rateLimits.resetCredits,
@@ -1361,6 +1363,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             ...(snapshot.rateLimits ? { message: snapshot.rateLimits.failure } : {}),
           })
         : codexRateLimitsToLimits({
+            email: accountStatus.auth.email,
+            workspaceId: accountStatus.auth.workspaceId,
             snapshot: snapshot.rateLimits.snapshot,
             rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
             resetCredits: snapshot.rateLimits.resetCredits,

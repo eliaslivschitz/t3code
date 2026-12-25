@@ -2,14 +2,18 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -29,6 +33,9 @@ import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { codexRateLimitsToLimits, codexUsageLimitScope } from "../provider/codexUsageLimits.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -82,6 +89,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     const workerDeps = Layer.mergeAll(
       baseRuntime,
       observedProjectionStore,
+      ProviderRegistry.layerEmpty,
       Scheduler.layer,
       ServerSettings.layerTest(settings),
     );
@@ -173,6 +181,253 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 
 const HOUR_MS = 60 * 60 * 1000;
 const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
+
+it.effect(
+  "a fresh Codex refill resumes each waiting project once, including after a worker restart",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 2 }));
+      const instanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const modelSelection = { instanceId, model: "gpt-6.3-astra" };
+      const auth = {
+        status: "authenticated",
+        email: "test@example.org",
+        workspaceId: "workspace",
+      } as const;
+      const exhausted = {
+        limitId: "codex",
+        secondary: { usedPercent: 100, resetsAt: Date.parse(resetAt) / 1000 },
+      };
+      const usageLimitScope = codexUsageLimitScope(
+        `${auth.email}\0${auth.workspaceId}`,
+        modelSelection.model,
+        exhausted,
+        resetAt,
+      )!;
+      const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      let snapshots: ReadonlyArray<ServerProvider> = [];
+      let probes = 0;
+      const registry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.gen(function* () {
+          const empty = yield* ProviderRegistry.ProviderRegistry;
+          return ProviderRegistry.ProviderRegistry.of({
+            ...empty,
+            getProviders: Effect.sync(() => snapshots),
+            streamChanges: Stream.fromQueue(changes),
+            refreshUsageLimits: () =>
+              Effect.gen(function* () {
+                probes++;
+                const checkedAt = DateTime.formatIso(yield* DateTime.now);
+                snapshots = [
+                  {
+                    instanceId,
+                    driver,
+                    enabled: true,
+                    installed: true,
+                    version: null,
+                    status: "ready",
+                    checkedAt,
+                    auth,
+                    models: [],
+                    skills: [],
+                    slashCommands: [],
+                    usageLimits: codexRateLimitsToLimits({
+                      ...auth,
+                      checkedAt,
+                      snapshot:
+                        probes === 1
+                          ? exhausted
+                          : {
+                              limitId: "codex",
+                              secondary: { ...exhausted.secondary, usedPercent: 1 },
+                            },
+                    }),
+                  },
+                ];
+                yield* Queue.offer(changes, snapshots);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+      const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+        instanceId,
+        driver,
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        cwd: yield* checkpointWorkspace("early-quota"),
+        turns: [],
+      });
+      const settings = { autoResumeLimitedThreads: true, snoozeLimitedThreads: true };
+      const base = ProviderReplayHarness.layerWithRegistry(
+        { name: "early-quota" },
+        ProviderAdapterRegistry.layerSingle(adapter),
+        { runEffectWorker: false, settings },
+      ).pipe(Layer.provideMerge(registry));
+      let sweep: Effect.Effect<void> = Effect.die("worker did not register");
+      const scheduler = Layer.succeed(Scheduler.Scheduler, {
+        register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+          Effect.gen(function* () {
+            const context = yield* Effect.context<R>();
+            sweep = work.pipe(Effect.provideContext(context), Effect.orDie);
+          }),
+      });
+      const deps = Layer.mergeAll(base, ServerSettings.layerTest(settings), scheduler);
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const ids = [
+          "first",
+          "second",
+          "manual",
+          "cancelled",
+          "other-login",
+          "archived",
+          "approval",
+          "continued",
+          "opt-out",
+          "other-error",
+        ].map((name) => ThreadId.make(name));
+        for (const id of ids) {
+          const runId = RunId.make(`run:${id}`);
+          const thread = makeThread(id, now, {
+            modelSelection,
+            ...(id === "archived" ? { archivedAt: now } : {}),
+            ...(id === "opt-out" ? { limitRecovery: { runId, resetAt, autoResume: false } } : {}),
+          });
+          yield* sink.write({
+            events: [
+              threadCreatedEvent(`create:${id}`, thread, now),
+              runEvent(
+                `fail:${id}`,
+                "run.created",
+                makeRun(id, runId, now, {
+                  modelSelection,
+                  status: "failed",
+                  completedAt: now,
+                }),
+              ),
+              turnItemUpdatedEvent(
+                `error:${id}`,
+                {
+                  id: TurnItemId.make(`item:${id}`),
+                  threadId: id,
+                  runId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "error",
+                  failure: {
+                    class: id === "other-error" ? "provider_error" : "usage_limit",
+                    code: "usageLimitExceeded",
+                    message: "Limit reached",
+                    retryable: null,
+                    resetAt,
+                    usageLimitScope: id === "other-login" ? "different" : usageLimitScope,
+                  },
+                },
+                now,
+              ),
+            ],
+          });
+        }
+        yield* Layer.build(UsageLimitRecoveryWorker.layer);
+        yield* sweep;
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(ids[0]!)).thread.limitRecovery?.autoResume,
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* sweep;
+        assert.equal(probes, 1);
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          threadId: ThreadId.make("manual"),
+          commandId: CommandId.make("manual-snooze"),
+          snoozedUntil: resetAt,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId: ThreadId.make("cancelled"),
+          commandId: CommandId.make("cancel"),
+        });
+        const nodeId = NodeId.make("pending");
+        const continued = ThreadId.make("continued");
+        yield* sink.write({
+          events: [
+            {
+              type: "runtime-request.updated",
+              id: EventId.make("approval"),
+              threadId: ThreadId.make("approval"),
+              nodeId,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("approval"),
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            runEvent(
+              "manual-run",
+              "run.created",
+              makeRun(continued, RunId.make("manual-run"), yield* DateTime.now, {
+                modelSelection,
+                ordinal: 2,
+              }),
+            ),
+          ],
+        });
+        const continuations = Effect.fnUntraced(function* (id: ThreadId) {
+          const projection = yield* orchestrator.getThreadProjection(id);
+          return projection.runs.filter((run) => run.usageLimitContinuationOfRunId === `run:${id}`);
+        });
+        yield* TestClock.adjust("25 seconds");
+        yield* sweep;
+        for (const id of ids) assert.isEmpty(yield* continuations(id));
+        yield* TestClock.adjust("5 seconds");
+        yield* sweep;
+        yield* TestClock.adjust("5 seconds");
+        yield* sweep;
+        assert.equal(probes, 2);
+        for (const id of ids) {
+          const runs = yield* continuations(id);
+          if (id === "first" || id === "second") {
+            assert.lengthOf(runs, 1, id);
+            assert.deepEqual(runs[0]?.modelSelection, modelSelection);
+            assert.isNull((yield* orchestrator.getThreadProjection(id)).thread.snoozedUntil);
+          } else assert.isEmpty(runs, id);
+        }
+        yield* Queue.offer(changes, snapshots);
+        yield* sweep;
+        yield* Layer.build(UsageLimitRecoveryWorker.layer);
+        yield* sweep;
+        yield* TestClock.adjust("90 seconds");
+        yield* sweep;
+        for (const id of ids)
+          assert.lengthOf(
+            yield* continuations(id),
+            ["first", "second", "manual", "other-login"].includes(id) ? 1 : 0,
+            id,
+          );
+      }).pipe(Effect.provide(deps));
+    }),
+);
 
 const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);

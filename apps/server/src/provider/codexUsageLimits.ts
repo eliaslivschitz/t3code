@@ -1,5 +1,8 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous window matching must not yield between the login and quota checks.
+import * as NodeCrypto from "node:crypto";
 import type {
   ProviderUsageLimitsUpdate,
+  ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -8,7 +11,11 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import type * as CodexErrors from "effect-codex-app-server/errors";
 
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  clampPercent,
+  makeUsageLimits,
+  usageReports,
+} from "@t3tools/provider-core/server/usageLimits";
 import { planUsageWindows } from "@t3tools/shared/usageLimits";
 
 interface CodexRateLimitWindow {
@@ -114,7 +121,81 @@ function codexResetCreditsToContract(
   };
 }
 
+// Only a live account read can attest to a refill. Cached snapshots and session
+// notifications can have identical display fields, including the check time.
+const accountReads = new WeakMap<
+  ServerProviderUsageLimits["windows"],
+  {
+    readonly account: string;
+    readonly checkedAt: number;
+  }
+>();
+
+function windowScope(account: string, model: string, window: ServerProviderUsageWindow) {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([account, model, window.id, window.windowDurationMins]))
+    .digest("hex");
+}
+
+export function codexUsageLimitScope(
+  account: string | undefined,
+  model: string,
+  snapshot: CodexRateLimitSnapshot | undefined,
+  resetAt: string | null | undefined,
+) {
+  // Spark spends a different allowance. An error's text alone cannot identify a window.
+  if (!account || !snapshot || !resetAt || /spark/i.test(model)) return undefined;
+  const window = planUsageWindows("codex", codexRateLimitsToWindows(snapshot)).find(
+    (window) => window.usedPercent === 100 && window.resetsAt === resetAt,
+  );
+  return window && windowScope(account, model, window);
+}
+
+export function codexUsageLimitReopened(
+  provider: ServerProvider | undefined,
+  scope: string,
+  model: string,
+  failedAtMs: number,
+  nowMs: number,
+) {
+  if (
+    provider?.driver !== "codex" ||
+    !provider.enabled ||
+    provider.status !== "ready" ||
+    provider.auth.status !== "authenticated" ||
+    !provider.auth.email ||
+    !provider.auth.workspaceId ||
+    !provider.usageLimits ||
+    provider.usageLimits.unavailable
+  )
+    return false;
+  const [read] = usageReports(provider);
+  const limits = read?.usageLimits;
+  if (!limits || read.partial || limits.unavailable) return false;
+  const proof = accountReads.get(limits.windows);
+  if (!proof) return false;
+  const { account, checkedAt } = proof;
+  if (
+    account !== `${provider.auth.email}\0${provider.auth.workspaceId}` ||
+    !(checkedAt > failedAtMs && checkedAt <= nowMs && nowMs - checkedAt <= 60_000)
+  )
+    return false;
+  const windows = planUsageWindows("codex", limits.windows);
+  return (
+    windows.some((window) => windowScope(account, model, window) === scope) &&
+    windows.every(
+      (window) =>
+        window.usedPercent < 100 && (!window.resetsAt || Date.parse(window.resetsAt) > nowMs),
+    ) &&
+    planUsageWindows("codex", provider.usageLimits.windows).every(
+      (window) => window.usedPercent < 100,
+    )
+  );
+}
+
 export function codexRateLimitsToLimits(input: {
+  readonly email?: string | undefined;
+  readonly workspaceId?: string | undefined;
   readonly snapshot: CodexRateLimitSnapshot;
   readonly rateLimitsByLimitId?:
     | Readonly<Record<string, CodexRateLimitSnapshot>>
@@ -124,12 +205,19 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const limits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: codexRateLimitsToWindows(snapshot),
+  });
+  if (input.email && input.workspaceId && !snapshot.rateLimitReachedType) {
+    accountReads.set(limits.windows, {
+      account: `${input.email}\0${input.workspaceId}`,
+      checkedAt: Date.parse(input.checkedAt),
+    });
+  }
   return {
-    ...makeUsageLimits({
-      checkedAt: input.checkedAt,
-      windows,
-    }),
+    ...limits,
     ...(resetCredits ? { resetCredits } : {}),
   };
 }

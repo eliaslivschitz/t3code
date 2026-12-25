@@ -1,14 +1,36 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2LimitRecovery,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+export function recoverySnoozed(
+  thread: { readonly id: ThreadId; readonly snoozedUntil?: DateTime.Utc | null | undefined },
+  recovery: OrchestrationV2LimitRecovery,
+  nowMs: number,
+) {
+  if (!thread.snoozedUntil || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) return false;
+  const resetMs = Date.parse(recovery.resetAt);
+  // The banner can also snooze until this exact time. Only the worker's arm may wake early.
+  return (
+    !recovery.snooze ||
+    DateTime.toEpochMillis(thread.snoozedUntil) !== resetMs ||
+    recovery.requestId !== `limit-arm:${thread.id}:${recovery.runId}:${resetMs}`
+  );
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  reopened = false,
 ): OrchestrationV2Command | null {
   if (
     thread.status !== "failed" ||
@@ -53,8 +75,8 @@ export function limitRecoveryCommand(
   }
   if (
     !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+    (resetMs > nowMs && !reopened) ||
+    recoverySnoozed(thread, recovery, nowMs)
   )
     return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
