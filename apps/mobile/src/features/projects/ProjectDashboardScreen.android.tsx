@@ -39,6 +39,7 @@ import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveProjectIconGlyph } from "../../lib/projectIcon";
 import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
+import type { ProjectDirectoryRow } from "@t3tools/client-runtime/state/project-directory";
 import {
   useEnvironmentServerConfig,
   useProjects,
@@ -54,6 +55,12 @@ import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import { ProjectTopicThreadList } from "./ProjectTopicThreadList";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useT3ProjectFile } from "./useT3ProjectFile";
+import { ProjectDirectoryFilterBar } from "./ProjectDirectoryFilterBar";
+import {
+  useProjectDirectoryThreadFilter,
+  type ProjectDirectoryThreadFilter,
+} from "./projectDirectoryFilter";
+import { useProjectDirectoryRows } from "./useProjectDirectoryRows";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
@@ -293,46 +300,50 @@ export function ProjectPickerDirectory({
 }
 
 function useDirectoryPage(
-  projects: ReadonlyArray<EnvironmentProject>,
+  rows: ReadonlyArray<ProjectDirectoryRow<EnvironmentProject>>,
   query: string,
   sort: ProjectDirectorySort,
-  density?: ProjectDirectoryDensity,
+  density: ProjectDirectoryDensity | undefined,
+  filter: ProjectDirectoryThreadFilter,
 ): ProjectPage {
   const gt = useGT();
-  const labels = projectDashboardLabels(useMessages());
+  const m = useMessages();
+  const labels = projectDashboardLabels(m);
+  const counts = projectCountLabels(m);
   const { environments, state } = useWorkspaceState();
   const card = useDirectoryCard();
-  const groups = new Map<
-    string,
-    {
-      environmentId: string;
-      label: string;
-      projects: ReturnType<typeof card>[];
-    }
-  >();
-  for (const project of projects) {
-    let group = groups.get(project.environmentId);
-    if (!group) {
-      group = {
-        environmentId: project.environmentId,
-        label:
-          environments.find((e) => e.environmentId === project.environmentId)?.environmentLabel ??
-          project.environmentId,
-        projects: [],
-      };
-      groups.set(project.environmentId, group);
-    }
-    group.projects.push(card(project));
-  }
+  const machineLabel = (environmentId: EnvironmentId) =>
+    environments.find((e) => e.environmentId === environmentId)?.environmentLabel ?? environmentId;
   return {
     kind: "directory",
     content: {
-      groups: [...groups.values()],
+      projects: rows.map((row) => ({
+        ...card(row.representative),
+        title: row.title,
+        environmentId: row.representative.environmentId,
+        selectionKey: row.key,
+        createdAt: row.createdAt,
+        checkoutPaths: row.members.map((member) => member.workspaceRoot),
+        machines: row.environmentIds.map(machineLabel),
+        threadCount: row.threadCount,
+        activeCount: row.activeCount,
+        waitingCount: row.waitingCount,
+        lastActiveAt: row.lastActiveAt,
+        activeLabel: counts.activeNow(row.activeCount),
+        waitingLabel: counts.needsYou(row.waitingCount),
+      })),
       labels,
       query,
       sort,
       density,
-      emptyMessage: groups.size
+      // The rail of bare icons has no room for a tick beside each project.
+      ...(density === "icon"
+        ? {}
+        : {
+            selected: rows.filter((row) => filter.isSelected(row)).map((row) => row.key),
+            selectLabel: gt`Filter threads to`,
+          }),
+      emptyMessage: rows.length
         ? undefined
         : state.isLoadingConnections
           ? gt`Loading…`
@@ -341,16 +352,24 @@ function useDirectoryPage(
   };
 }
 
-function projectActionHandler(
-  projects: ReadonlyArray<EnvironmentProject>,
+function directoryActionHandler(
+  rows: ReadonlyArray<ProjectDirectoryRow<EnvironmentProject>>,
   onSelect: (project: EnvironmentProject) => void,
+  filter: ProjectDirectoryThreadFilter,
 ) {
   return (action: ProjectPageAction) => {
+    if (action.kind === "toggle-project") {
+      const row = rows.find((candidate) => candidate.key === action.selectionKey);
+      if (row) filter.toggle(row);
+      return;
+    }
     if (action.kind !== "project") return;
-    const target = projects.find(
-      (p) => p.environmentId === action.environmentId && p.id === action.projectId,
+    const row = rows.find(
+      ({ representative }) =>
+        representative.environmentId === action.environmentId &&
+        representative.id === action.projectId,
     );
-    if (target) onSelect(target);
+    if (row) onSelect(row.representative);
   };
 }
 
@@ -372,14 +391,17 @@ export function ProjectDirectoryList({
   readonly onSelect: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
-  const page = useDirectoryPage(projects, query, sort, density);
+  const rows = useProjectDirectoryRows(projects);
+  const filter = useProjectDirectoryThreadFilter();
+  const page = useDirectoryPage(rows, query, sort, density, filter);
   return (
     <>
       {header}
+      {density === "icon" ? null : <ProjectDirectoryFilterBar filter={filter} />}
       <ProjectPageBody
         title={gt`Projects`}
         page={page}
-        onAction={projectActionHandler(projects, onSelect)}
+        onAction={directoryActionHandler(rows, onSelect, filter)}
       />
     </>
   );

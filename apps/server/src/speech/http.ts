@@ -44,6 +44,7 @@ import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as GeminiKey from "./GeminiKey.ts";
 import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
 import { isLiveCallKey } from "./liveCall.ts";
+import * as LiveActions from "./liveActions.ts";
 import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
@@ -325,6 +326,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       (exit) => (Exit.isSuccess(exit) ? "1 hour" : 0),
     );
     const threadAsk = yield* LiveThreadAsk.LiveThreadAsk;
+    const liveActions = yield* LiveActions.LiveActions;
     return handlers
       .handle(
         "geminiLiveVoices",
@@ -360,6 +362,41 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               LiveThreadAskNotFoundError: () =>
                 Effect.succeed({ answer: "The thread was not found." }),
               LiveThreadAskError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
+        }),
+      )
+      .handle(
+        "searchLiveActions",
+        Effect.fn("environment.voice.searchLiveActions")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          yield* Effect.annotateCurrentSpan({ threadId: args.payload.threadId });
+          const { sessionId, scopes } = yield* EnvironmentAuthenticatedPrincipal;
+          return yield* liveActions.search({ ...args.payload, caller: { sessionId, scopes } }).pipe(
+            Effect.map((actions) => ({ actions })),
+            Effect.catchTags({
+              LiveActionsThreadNotFoundError: () => Effect.succeed({ actions: [] }),
+              LiveActionsUnavailableError: (error) =>
+                failEnvironmentInternal("internal_error", error),
+            }),
+          );
+        }),
+      )
+      .handle(
+        "runLiveAction",
+        Effect.fn("environment.voice.runLiveAction")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          yield* Effect.annotateCurrentSpan({
+            threadId: args.payload.threadId,
+            action: args.payload.action,
+          });
+          const { sessionId, scopes } = yield* EnvironmentAuthenticatedPrincipal;
+          return yield* liveActions.run({ ...args.payload, caller: { sessionId, scopes } }).pipe(
+            Effect.catchTags({
+              LiveActionsThreadNotFoundError: (error) =>
+                Effect.succeed({ success: false, output: "", error: error.message }),
+              LiveActionsUnavailableError: (error) =>
+                Effect.succeed({ success: false, output: "", error: error.message }),
             }),
           );
         }),

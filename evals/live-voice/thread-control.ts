@@ -53,7 +53,7 @@ async function call(clip: string) {
     signal: controller.signal,
     thread: "Voice settings refactor",
     visibleThread: rows,
-    threadFeed: { read: () => running, rows: () => rows, subscribe: () => {} },
+    threadFeed: { read: () => running, rows: () => rows, queue: () => [], subscribe: () => {} },
     allowThreadSearch: threadSearch,
     askThread: (question) => answerEvalThread(rows, question).then((result) => result.answer),
     onReady() {

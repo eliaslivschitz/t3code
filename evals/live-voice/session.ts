@@ -262,6 +262,7 @@ export function productSetup(options: {
           threadFeed: {
             read: () => options.feed ?? runningThread,
             rows: () => [],
+            queue: () => [],
             subscribe: () => {},
           },
           allowThreadSearch: options.search === true,

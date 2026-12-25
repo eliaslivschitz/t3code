@@ -296,31 +296,27 @@ it("opens projects by recent activity and searches folder names without exposing
         <ProjectDirectoryDom
           query={query ?? ""}
           sort={sort}
-          groups={[
+          projects={[
             {
               environmentId: "local",
-              label: "Legion",
-              projects: [
-                {
-                  id: "a",
-                  title: "Archive",
-                  workspaceRoot: "/private/research",
-                  createdAt: "2024-01-01",
-                  threadCount: 0,
-                },
-                {
-                  id: "b",
-                  title: "Studio",
-                  workspaceRoot: "/private/work",
-                  lastActiveAt: "2026-01-01",
-                  threadCount: 7,
-                  activeCount: 2,
-                  waitingCount: 1,
-                  activeLabel: counts.activeNow(2),
-                  waitingLabel: counts.needsYou(1),
-                  iconDataUrl: icon,
-                },
-              ],
+              id: "a",
+              title: "Archive",
+              workspaceRoot: "/private/research",
+              createdAt: "2024-01-01",
+              threadCount: 0,
+            },
+            {
+              environmentId: "local",
+              id: "b",
+              title: "Studio",
+              workspaceRoot: "/private/work",
+              lastActiveAt: "2026-01-01",
+              threadCount: 7,
+              activeCount: 2,
+              waitingCount: 1,
+              activeLabel: counts.activeNow(2),
+              waitingLabel: counts.needsYou(1),
+              iconDataUrl: icon,
             },
           ]}
           locale="en-US"
@@ -335,6 +331,9 @@ it("opens projects by recent activity and searches folder names without exposing
     );
   }
   await using screen = await render(<Directory />);
+  // Both projects were last worked on long ago, so they wait under the collapsed Earlier section.
+  await expect.element(screen.getByRole("link").first()).not.toBeInTheDocument();
+  await screen.getByText("Earlier").click();
   const first = screen.getByRole("link").first();
   await expect.element(first).toHaveAttribute("href", "#b");
   expect(first.element().textContent).toMatch(/2 active now/);
@@ -409,15 +408,14 @@ it("matches project names the way the reader's language folds case", async () =>
     <ProjectDirectoryDom
       query="izmir"
       sort="recent"
-      groups={[
+      projects={[
         {
           environmentId: "local",
-          label: "Legion",
-          projects: [
-            { id: "izmir", title: "İzmir ofisi", workspaceRoot: "/work/office" },
-            { id: "other", title: "Ankara", workspaceRoot: "/work/ankara" },
-          ],
+          id: "izmir",
+          title: "İzmir ofisi",
+          workspaceRoot: "/work/office",
         },
+        { environmentId: "local", id: "other", title: "Ankara", workspaceRoot: "/work/ankara" },
       ]}
       locale="tr"
       labels={projectDashboardLabels(mSource)}

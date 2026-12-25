@@ -113,6 +113,7 @@ export type SettingsLinkScreen =
         | "McpServerVariable"
         | "Studio"
         | "Project"
+        | "MachineDetail"
         | "LicenseDetail"
         | "Skill"
         | "OverflowChats"

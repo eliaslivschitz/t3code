@@ -869,7 +869,7 @@ const operateThreadTools = [
   {
     name: "send_thread_message",
     description:
-      "Give the coding agent in this T3 Code thread new work, only when the caller clearly asks for work to be done. Use the caller's own words. Never for a question about status or progress. Report success only after the tool succeeds.",
+      "Give the coding agent in this T3 Code thread new work, only when the caller clearly asks for work to be done. Use the caller's own words. Never for a question about status or progress, and never to change the queue or operate the T3 Code screen: those have their own tools. Report success only after the tool succeeds.",
     parameters: {
       type: "OBJECT",
       properties: { text: { type: "STRING" } },
@@ -880,6 +880,95 @@ const operateThreadTools = [
     name: "stop_thread",
     description:
       "Stop the coding agent's running work in this thread, only when the caller asks to stop, cancel or halt it.",
+  },
+  {
+    name: "list_queue",
+    description:
+      "List the messages waiting in this thread's queue, in the order they will run. Each has a stable id, a 1-based position (1 runs first) and its text. Call it before removing, editing, reordering or promoting a queued message, again after acting to check the result, and for any question about what is queued. A request by position, such as the second one, means the item at that position in this list; act on its id.",
+  },
+  {
+    name: "reorder_queued_message",
+    description:
+      "Move one waiting message to a new place in this thread's queue. Pass its id and before_id, the id of the queued message it should run before; leave before_id empty to move it to the end. Both ids come from list_queue. It fails when either is no longer queued, and never sends anything to the coding agent.",
+    parameters: {
+      type: "OBJECT",
+      properties: { id: { type: "STRING" }, before_id: { type: "STRING" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "promote_queued_message",
+    description:
+      "Deliver one waiting message to the coding agent's current run right now, as steering, instead of waiting for its turn. Use it only when the caller asks to send that queued message now or to steer the running work with it. Pass its id from list_queue. It fails when the message is no longer queued.",
+    parameters: {
+      type: "OBJECT",
+      properties: { id: { type: "STRING" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "resume_queue",
+    description:
+      "Start the waiting messages of this thread's queue when it is paused, the same as the resume button. Pass id from list_queue to start only that message now; leave it empty to resume the whole queue.",
+    parameters: {
+      type: "OBJECT",
+      properties: { id: { type: "STRING" } },
+    },
+  },
+  {
+    name: "remove_queued_message",
+    description:
+      "Remove one waiting message from this thread's queue, the same as the remove button on it. Use it when the caller asks to remove, delete, cancel or drop something from the queue. It never sends anything to the coding agent. Pass the id from a list_queue you just called; it fails when that message is no longer queued, so call list_queue again to check the result.",
+    parameters: {
+      type: "OBJECT",
+      properties: { id: { type: "STRING" } },
+      required: ["id"],
+    },
+  },
+  {
+    name: "edit_queued_message",
+    description:
+      "Replace the text of one waiting message in this thread's queue, the same as editing it on screen. It never sends anything to the coding agent. Pass the id from list_queue and the complete new text.",
+    parameters: {
+      type: "OBJECT",
+      properties: { id: { type: "STRING" }, text: { type: "STRING" } },
+      required: ["id", "text"],
+    },
+  },
+  {
+    name: "list_ui_actions",
+    description:
+      "List what you can do on the caller's T3 Code screen right now: open a thread, project or settings, search threads, archive, settle, snooze or mark this thread unread, resume its queue, and more. Each has an id and what it takes. Call it before run_ui_action when you do not know the id.",
+  },
+  {
+    name: "run_ui_action",
+    description:
+      "Operate the T3 Code screen for the caller, the same as pressing the matching button or menu item: navigate, open threads, projects or settings, change a filter. Use it whenever the caller asks you to go somewhere or change something on screen. It never sends anything to the coding agent. Pass an id from list_ui_actions and, when that action takes one, its value.",
+    parameters: {
+      type: "OBJECT",
+      properties: { action: { type: "STRING" }, value: { type: "STRING" } },
+      required: ["action"],
+    },
+  },
+  {
+    name: "find_t3_actions",
+    description:
+      "Search the T3 Code agent tools by what they do, for anything the dedicated tools cannot do: manage other threads, projects, worktrees, pull requests, scheduled tasks, previews, or delegated background agents. Pass a few English search words, even when the caller speaks Hebrew or another language. Returns up to ten matching actions, each with a name, what it does and the arguments it takes. Never use it for T3 Code screen navigation or for simple queue changes: list_ui_actions, run_ui_action and the queue tools do those.",
+    parameters: {
+      type: "OBJECT",
+      properties: { query: { type: "STRING" } },
+      required: ["query"],
+    },
+  },
+  {
+    name: "run_t3_action",
+    description:
+      "Run one action found with find_t3_actions, with the caller's permissions in this thread. Pass its exact name and its arguments as one JSON object text that follows the schema find_t3_actions returned. Report success only after it succeeds. Use delegate_task only when the caller explicitly asks for a background agent to do work. Never for screen navigation or simple queue changes when a dedicated tool exists.",
+    parameters: {
+      type: "OBJECT",
+      properties: { action: { type: "STRING" }, arguments: { type: "STRING" } },
+      required: ["action"],
+    },
   },
 ] as const;
 
@@ -918,6 +1007,39 @@ export const GeminiLiveVoice = Schema.Struct({
   language: Schema.String,
 });
 export type GeminiLiveVoice = typeof GeminiLiveVoice.Type;
+
+export const LIVE_ACTION_MAX_ARGUMENT_CHARS = 20_000;
+// Let the server report a timeout before the HTTP request or model turn times out.
+export const LIVE_ACTION_TIMEOUT_MS = 15_000;
+
+export const LiveActionsSearchRequest = Schema.Struct({
+  threadId: ThreadId,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+});
+
+/** At most ten, and together with their schemas well under 10 KB. */
+export const LiveActionsSearchResult = Schema.Struct({
+  actions: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      description: Schema.String,
+      inputSchema: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+});
+
+export const LiveActionRunRequest = Schema.Struct({
+  threadId: ThreadId,
+  action: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  /** One JSON object, as text. */
+  arguments: Schema.String.check(Schema.isMaxLength(LIVE_ACTION_MAX_ARGUMENT_CHARS)),
+});
+
+export const LiveActionRunResult = Schema.Struct({
+  success: Schema.Boolean,
+  output: Schema.String,
+  error: Schema.optionalKey(Schema.String),
+});
 
 export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
   .add(
@@ -966,6 +1088,22 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       success: Schema.Struct({
         answer: Schema.String.check(Schema.isMaxLength(500)),
       }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("searchLiveActions", "/api/voice/live-actions/search", {
+      headers: OptionalBearerHeaders,
+      payload: LiveActionsSearchRequest,
+      success: LiveActionsSearchResult,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("runLiveAction", "/api/voice/live-actions/run", {
+      headers: OptionalBearerHeaders,
+      payload: LiveActionRunRequest,
+      success: LiveActionRunResult,
       error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   createInboxReturnTracker,
   environmentWorkingThreadCounts,
+  environmentWorkingThreads,
   isThreadWorking,
   projectDirectoryActivity,
   projectNeedsAttention,
@@ -88,6 +89,8 @@ it("counts the threads the list shows, and those that need you apart from ones s
     lastActiveAt: "2026-06-03T00:00:00.000Z",
   });
   expect(environmentWorkingThreadCounts(threads)).toEqual(new Map([[environmentId, 1]]));
+  expect(environmentWorkingThreads(threads, environmentId).map((t) => t.id)).toEqual(["run"]);
+  expect(environmentWorkingThreads(threads, EnvironmentId.make("other"))).toEqual([]);
 });
 
 describe("createInboxReturnTracker", () => {

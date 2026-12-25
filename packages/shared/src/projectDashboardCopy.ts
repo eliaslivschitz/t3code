@@ -11,6 +11,8 @@ export function projectDashboardLabels(resolve: M) {
     projectSearch: resolve(msg("Search projects")),
     newestFirst: resolve(msg("Newest first")),
     projectName: resolve(msg("Project name")),
+    recentProjects: resolve(msg("Recent")),
+    earlierProjects: resolve(msg("Earlier")),
     noProjectsMatch: resolve(msg("No matching projects.")),
     sortBy: resolve(msg("Sort by")),
     nextRun: resolve(msg("Next run")),

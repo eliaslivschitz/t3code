@@ -67,7 +67,18 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   for (const [name, value] of Object.entries(theme.variables))
     element.style.setProperty(name, value);
   if (page.kind === "directory") {
-    root.render(<ProjectDirectoryDom {...page.content} locale={locale} renderLink={link} />);
+    const { selected, ...content } = page.content;
+    root.render(
+      <ProjectDirectoryDom
+        {...content}
+        locale={locale}
+        renderLink={link}
+        {...(selected && {
+          selected: new Set(selected),
+          onToggleSelect: ({ selectionKey }) => send({ kind: "toggle-project", selectionKey }),
+        })}
+      />,
+    );
     return;
   }
   if (page.kind === "picker") {

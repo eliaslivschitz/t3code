@@ -1,19 +1,30 @@
 import { Link } from "@tanstack/react-router";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { buildProjectDirectoryRows } from "@t3tools/client-runtime/state/project-directory";
 import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
 import { ProjectDirectoryDom, type ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
+import { XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isElectron } from "../../env";
 import {
   useAllEnvironmentShellsBootstrapped,
   useProjects,
   useQuietThreadShells,
 } from "../../state/entities";
-import { useEnvironmentIdentities } from "../../state/environments";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
+import { useUiStateStore } from "../../uiStateStore";
+import {
+  resolveSidebarProjectScope,
+  toggleSidebarProjectScopeKey,
+} from "../../sidebarProjectGrouping";
+import { Button } from "../ui/button";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -21,8 +32,9 @@ import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
 import { ProjectsFleetStrip } from "./ProjectsFleetStrip";
 
 /**
- * Every machine and its projects: the Projects page, and home while no thread is open. It ignores
- * the sidebar's filters, and opening a project leaves them alone.
+ * Every project once, however many machines have it: the Projects page, and home while no thread
+ * is open. It lists every project whatever the sidebar filters; the projects ticked here are the
+ * sidebar's project filter itself, and opening a project leaves it alone.
  */
 export function ProjectDirectory() {
   const gt = useGT();
@@ -30,36 +42,92 @@ export function ProjectDirectory() {
   const resolve = useMessages();
   const [query, setQuery] = useState<string | null>(null);
   const [sort, setSort] = useState<ProjectDirectorySort>("recent");
+  const [clearedScope, setClearedScope] = useState<readonly string[] | null>(null);
   const projects = useProjects();
+  const projectGroups = useSidebarProjectGroups();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const scopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
   const threads = useQuietThreadShells();
   const environments = useEnvironmentIdentities();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const labels = projectDashboardLabels(resolve);
   const counts = projectCountLabels(resolve);
   const activity = projectDirectoryActivity(threads);
-  const groups = environments.flatMap(({ environmentId, label }) => {
-    const members = projects.filter(
-      (project) => project.environmentId === environmentId && project.archivedAt == null,
-    );
-    if (members.length === 0) return [];
-    return {
-      environmentId,
-      label,
-      projects: members.map((project) => {
-        const signals = activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id)));
-        return {
-          ...project,
-          ...signals,
-          activeLabel: counts.activeNow(signals?.activeCount ?? 0),
-          waitingLabel: counts.needsYou(signals?.waitingCount ?? 0),
-        };
-      }),
-    };
+  const scoped = resolveSidebarProjectScope({
+    groups: projectGroups,
+    keys: scopeKeys,
+    settings: groupingSettings,
   });
+  const selected = new Set(scoped.projectScopeKeys);
+  const setScope = (keys: readonly string[]) => {
+    useThreadSelectionStore.getState().clearSelection();
+    useUiStateStore.getState().setSidebarProjectScopeKeys(keys);
+  };
+  const toggleProject = ({ selectionKey }: { selectionKey: string }) =>
+    setScope(
+      toggleSidebarProjectScopeKey({
+        groups: projectGroups,
+        keys: scopeKeys,
+        key: selectionKey,
+        settings: groupingSettings,
+      }),
+    );
+  const machineLabels = new Map(
+    environments.map(({ environmentId, label }) => [environmentId, label] as const),
+  );
+  const rows = buildProjectDirectoryRows(
+    {
+      projects,
+      settings: groupingSettings,
+      preferredEnvironmentId: primaryEnvironmentId,
+      activity,
+    },
+    resolve,
+  );
+  const directoryProjects = rows.map((row) => ({
+    ...row.representative,
+    environmentId: row.representative.environmentId,
+    selectionKey: row.key,
+    createdAt: row.createdAt,
+    checkoutPaths: row.members.map((member) => member.workspaceRoot),
+    title: row.title,
+    threadCount: row.threadCount,
+    activeCount: row.activeCount,
+    waitingCount: row.waitingCount,
+    lastActiveAt: row.lastActiveAt,
+    activeLabel: counts.activeNow(row.activeCount),
+    waitingLabel: counts.needsYou(row.waitingCount),
+    machines: row.environmentIds.map((id) => machineLabels.get(id) ?? id),
+  }));
   return (
     <>
       <WorkspacePageHeader electron={isElectron} className="border-b">
         <h1 className="truncate text-sm font-medium">{gt`Projects`}</h1>
+        {scoped.projectGroups.length > 0 ? (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setClearedScope(scopeKeys);
+              setScope([]);
+            }}
+          >
+            <XIcon aria-hidden />
+            {gt`Clear sidebar filter`}
+          </Button>
+        ) : clearedScope ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              setScope(clearedScope);
+              setClearedScope(null);
+            }}
+          >
+            {gt`Restore sidebar filter`}
+          </Button>
+        ) : null}
         <ProjectDirectoryActions
           labels={labels}
           query={query}
@@ -75,11 +143,18 @@ export function ProjectDirectory() {
             query={query ?? ""}
             sort={sort}
             locale={locale}
-            groups={groups}
+            projects={directoryProjects}
             emptyMessage={
-              groups.length > 0 ? undefined : bootstrapped ? gt`No projects yet.` : gt`Loading…`
+              directoryProjects.length > 0
+                ? undefined
+                : bootstrapped
+                  ? gt`No projects yet.`
+                  : gt`Loading…`
             }
             labels={labels}
+            selected={selected}
+            onToggleSelect={toggleProject}
+            selectLabel={gt`Filter sidebar threads to`}
             renderIcon={(_, project) => <ProjectFavicon project={project} className="size-6" />}
             renderLink={(target, children, className) => (
               <Link

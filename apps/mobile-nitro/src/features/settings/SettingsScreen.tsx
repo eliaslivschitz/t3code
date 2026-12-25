@@ -120,6 +120,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
+    case "ManageProjects":
+    case "MachineDetail":
     case "Project":
       return "projects";
     case "Labs":

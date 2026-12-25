@@ -79,6 +79,8 @@ export type LiveCaptionStatus =
   | { kind: "notSent" }
   | { kind: "stopped" }
   | { kind: "notStopped" }
+  | { kind: "acted" }
+  | { kind: "notActed" }
   | { kind: "update" }
   | { kind: "checked" }
   | { kind: "notChecked" }
@@ -96,6 +98,10 @@ export function liveCaptionStatus(captions: LiveCaptions): LiveCaptionStatus | n
         return done ? { kind: "sent" } : { kind: "notSent" };
       case "stop":
         return done ? { kind: "stopped" } : { kind: "notStopped" };
+      case "queue":
+      case "ui":
+      case "agent":
+        return done ? { kind: "acted" } : { kind: "notActed" };
       case "update":
         return { kind: "update" };
       default:
@@ -131,6 +137,10 @@ export function liveCaptionStatusText(
       return resolve(msg`Stopped the agent`);
     case "notStopped":
       return resolve(msg`Could not stop the agent`);
+    case "acted":
+      return resolve(msg`Done in T3 Code`);
+    case "notActed":
+      return resolve(msg`Could not do that in T3 Code`);
     case "update":
       return resolve(msg`Update from the thread`);
     case "checked":

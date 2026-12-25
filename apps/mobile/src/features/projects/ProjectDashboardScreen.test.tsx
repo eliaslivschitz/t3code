@@ -323,7 +323,7 @@ vi.mock("../../state/entities", () => ({
       environmentId: "local",
       title: "Alpha",
       workspaceRoot: "/work/alpha",
-      createdAt: "2024-01-01",
+      createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
       scripts: [],
     },
     {
@@ -331,10 +331,26 @@ vi.mock("../../state/entities", () => ({
       environmentId: "local",
       title: "Zulu",
       workspaceRoot: "/work/bee",
-      createdAt: "2025-01-01",
+      createdAt: new Date(Date.now() - 86_400_000).toISOString(),
       scripts: [],
     },
   ],
+}));
+vi.mock("../../state/project-grouping", () => ({
+  useMobileProjectGroupingSettings: () => ({
+    sidebarProjectGroupingMode: "separate",
+    sidebarProjectGroupingOverrides: {},
+  }),
+}));
+vi.mock("./projectDirectoryFilter", () => ({
+  useProjectDirectoryThreadFilter: () => ({
+    activeTitle: null,
+    canRestore: false,
+    isSelected: () => false,
+    toggle: () => undefined,
+    clear: () => undefined,
+    restore: () => undefined,
+  }),
 }));
 vi.mock("../../state/preview", () => ({ previewEnvironment: { list: readPreview } }));
 vi.mock("../../state/query", () => ({
@@ -583,7 +599,11 @@ it("filters and orders project rows from the directory app bar", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
-  const titles = () => Array.from(container.querySelectorAll("button"), (row) => row.textContent);
+  const titles = () =>
+    Array.from(
+      container.querySelectorAll('button:not([aria-label^="Filter threads to"])'),
+      (row) => row.textContent,
+    );
   try {
     await act(() => root.render(<ProjectDirectoryScreen />));
     expect(titles()).toEqual(["Zulu", "Alpha"]);

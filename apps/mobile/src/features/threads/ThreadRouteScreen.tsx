@@ -43,7 +43,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type ProjectId,
-  type RunId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -71,7 +71,7 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useQuietThreadShell, useThreadShell } from "../../state/entities";
+import { readVisibleThreadShells, useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -118,11 +118,26 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
+import {
+  liveQueueControl,
+  liveRunReceipt,
+  liveThreadFeed,
+  matchLiveThread,
+  type LiveUiControl,
+} from "@t3tools/client-runtime/voice-input";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useHomeListOptions } from "../home/home-list-options";
+import { environmentProjects } from "../../state/projects";
+import {
+  buildProjectDirectoryRows,
+  liveProjectActions,
+} from "@t3tools/client-runtime/state/project-directory";
+import {
+  readMobileProjectGroupingSettings,
+  useMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -158,6 +173,7 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
@@ -803,6 +819,21 @@ function ThreadRouteContent(
     detailBehind: composer.selectedThreadDetailBehindShell,
   });
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
+  const cancelQueuedRunForCall = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
+  const editQueuedRunForCall = useAtomCommand(threadEnvironment.editQueuedRun, {
+    reportFailure: false,
+  });
+  const reorderQueuedRunForCall = useAtomCommand(threadEnvironment.reorderQueuedRun, {
+    reportFailure: false,
+  });
+  const promoteQueuedRunForCall = useAtomCommand(threadEnvironment.promoteQueuedRun, {
+    reportFailure: false,
+  });
+  const resumeQueueForCall = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+    reportFailure: false,
+  });
   const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -869,6 +900,15 @@ function ThreadRouteContent(
   })();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
+  const selectTab = useSelectWorkspaceTab();
+  const listFilters = useHomeListOptions(
+    new Set(
+      appAtomRegistry
+        .get(workspaceConnections.environmentsAtom)
+        .filter((entry) => entry.isEnabled)
+        .map((entry) => entry.environmentId),
+    ),
+  );
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
@@ -1608,6 +1648,132 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const liveFeed =
+    selectedThreadCreation === null
+      ? liveThreadFeed(
+          appAtomRegistry,
+          environmentThreadDetails.quietThreadAtom({
+            environmentId: selectedThread.environmentId,
+            threadId: selectedThread.id,
+          }),
+        )
+      : undefined;
+  // The screens a call can open are the app's own routes, reached the way a tap would reach them.
+  const projectActions = liveProjectActions({
+    match: matchLiveThread,
+    readProjects: () =>
+      buildProjectDirectoryRows(
+        {
+          projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+          activity: new Map(),
+          settings: readMobileProjectGroupingSettings(),
+        },
+        m,
+      ),
+    readMachines: () =>
+      appAtomRegistry
+        .get(workspaceConnections.environmentsAtom)
+        .filter((machine) => machine.isEnabled)
+        .map((machine) => ({
+          title: machine.environmentLabel,
+          environmentId: machine.environmentId,
+        })),
+    setFilter: (row) => {
+      const current = listFilters.options.selectedEnvironmentId;
+      if (row && current !== null && !row.environmentIds.includes(current)) {
+        listFilters.setSelectedEnvironmentId(null);
+      }
+      listFilters.setSelectedProjectKey(row?.key ?? null);
+    },
+    openProject: (project) =>
+      navigation.dispatch(
+        StackActions.push("ProjectDashboard", {
+          environmentId: project.environmentId,
+          projectId: project.id,
+        }),
+      ),
+    openMachine: (machine) =>
+      navigation.dispatch(StackActions.push("MachineDetail", { environmentId: machine })),
+  });
+  /* oxlint-disable t3code/no-untranslated-copy -- live model actions and receipts */
+  const liveUi: LiveUiControl = {
+    list: () => [
+      ...projectActions.map(({ id, description, value }) => ({ id, description, value })),
+      { id: "open_projects", description: "Open the Projects page" },
+      {
+        id: "open_home",
+        description: "Go to the thread list",
+      },
+      {
+        id: "open_settings",
+        description: "Open the settings list",
+      },
+      {
+        id: "open_connections",
+        description: "Open the connections screen",
+      },
+      {
+        id: "open_thread",
+        description: "Open a thread by its title",
+        value: "the thread's title, or part of it",
+      },
+      {
+        id: "new_thread_in_project",
+        description: "Start a new thread in the project of the current thread",
+      },
+    ],
+    run: async (id, value) => {
+      // Each opens through the workspace's own selection, so the call survives the move.
+      const action = projectActions.find((candidate) => candidate.id === id);
+      if (action) return action.run(value);
+      if (id === "open_projects") {
+        navigation.dispatch(StackActions.push("ProjectDirectory"));
+        return "Opened projects.";
+      }
+      if (id === "open_home") {
+        selectTab("threads");
+        return "Opened home.";
+      }
+      if (id === "open_settings") {
+        selectTab("settings");
+        return "Opened settings.";
+      }
+      if (id === "open_connections") {
+        if (!navigation.getState()?.routeNames.includes("Connections"))
+          throw new Error("The connections screen is not available here.");
+        void navigation.navigate("Connections");
+        return "Opened connections.";
+      }
+      if (id === "open_thread") {
+        const thread = matchLiveThread(readVisibleThreadShells(), value ?? "");
+        if (thread === null) throw new Error("No thread has that title.");
+        if (thread === "many") throw new Error("Several threads match. Ask the caller which one.");
+        selectDetail({
+          name: "Thread",
+          params: {
+            environmentId: String(thread.environmentId),
+            threadId: String(thread.id),
+          },
+        });
+        return `Opened ${thread.title}.`;
+      }
+      if (id === "new_thread_in_project") {
+        selectDetail({
+          name: "Thread",
+          params: {
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(selectedThread.environmentId),
+              projectId: String(selectedThread.projectId),
+            },
+          },
+        });
+        return "Started a new thread in this project.";
+      }
+      throw new Error("Unknown action. Call list_ui_actions.");
+    },
+  };
+  /* oxlint-enable t3code/no-untranslated-copy */
   return (
     <>
       {inspectorHeader}
@@ -1735,17 +1901,61 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
-        liveThreadFeed={
-          selectedThreadCreation === null
-            ? liveThreadFeed(
-                appAtomRegistry,
-                environmentThreadDetails.quietThreadAtom({
-                  environmentId: selectedThread.environmentId,
-                  threadId: selectedThread.id,
-                }),
-              )
+        liveThreadFeed={liveFeed}
+        onLiveQueue={
+          liveFeed && !missingWorkspace
+            ? liveQueueControl({
+                list: liveFeed.queue,
+                cancel: async (runId) => {
+                  const result = await cancelQueuedRunForCall({
+                    environmentId: selectedThread.environmentId,
+                    input: { threadId: selectedThread.id, runId: RunId.make(runId) },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                },
+                edit: async (runId, text) => {
+                  const result = await editQueuedRunForCall({
+                    environmentId: selectedThread.environmentId,
+                    input: { threadId: selectedThread.id, runId: RunId.make(runId), text },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                },
+                reorder: async (runId, beforeRunId) => {
+                  const result = await reorderQueuedRunForCall({
+                    environmentId: selectedThread.environmentId,
+                    input: {
+                      threadId: selectedThread.id,
+                      runId: RunId.make(runId),
+                      beforeRunId: beforeRunId === null ? null : RunId.make(beforeRunId),
+                    },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                },
+                promote: async (runId) => {
+                  const result = await promoteQueuedRunForCall({
+                    environmentId: selectedThread.environmentId,
+                    input: {
+                      threadId: selectedThread.id,
+                      queuedRunId: RunId.make(runId),
+                      targetRunId: liveFeed.queueSteerTarget(),
+                    },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                },
+                resume: async (runId) => {
+                  const result = await resumeQueueForCall({
+                    environmentId: selectedThread.environmentId,
+                    input: {
+                      threadId: selectedThread.id,
+                      ...(runId ? { runId: RunId.make(runId) } : {}),
+                    },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                },
+              })
             : undefined
         }
+        onLiveUi={liveUi}
         onLiveStop={
           selectedThreadCreation === null
             ? async () => {

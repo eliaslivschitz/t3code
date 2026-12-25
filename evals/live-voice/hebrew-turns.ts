@@ -117,7 +117,7 @@ async function call(
     thread: "Background windows",
     visibleThread: rows,
     readVisibleThread: () => rows,
-    threadFeed: { read: () => state, rows: () => rows, subscribe: () => {} },
+    threadFeed: { read: () => state, rows: () => rows, queue: () => [], subscribe: () => {} },
     allowThreadSearch: true,
     onSendMessage: async () => {},
     onReady: () => {

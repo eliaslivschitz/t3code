@@ -37,7 +37,9 @@ import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx"
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
-import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
+import { ManageProjectsScreen, ProjectScreen } from "./ProjectsScreen.tsx";
+import { MachineDetailScreen } from "../projects/MachineDetailScreen.tsx";
+import { ProjectDirectoryScreen } from "../projects/ProjectDirectoryScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -89,7 +91,8 @@ const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
-const StandardProjectsScreen = standardSettings(ProjectsScreen);
+const StandardManageProjectsScreen = standardSettings(ManageProjectsScreen);
+const StandardMachineDetailScreen = standardSettings(MachineDetailScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
 const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
@@ -284,9 +287,20 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Projects"
-        component={StandardProjectsScreen}
+        component={ProjectDirectoryScreen}
         getId={() => "Projects"}
         options={{ title: m(msg("Projects")) }}
+      />
+      <SettingsStack.Screen
+        name="ManageProjects"
+        component={StandardManageProjectsScreen}
+        getId={() => "ManageProjects"}
+        options={{ title: m(msg("Manage projects")) }}
+      />
+      <SettingsStack.Screen
+        name="MachineDetail"
+        component={StandardMachineDetailScreen}
+        options={{ title: m(msg("Machine")) }}
       />
       <SettingsStack.Screen
         name="Project"

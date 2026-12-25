@@ -628,6 +628,8 @@ export interface ChatComposerProps {
   onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
   liveThreadFeed?: import("@t3tools/client-runtime/voice-input").LiveThreadFeed | undefined;
+  liveQueue?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["queue"];
+  liveUi?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["uiActions"];
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },
@@ -832,6 +834,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onLiveMessage,
     onLiveStop,
     liveThreadFeed,
+    liveQueue,
+    liveUi,
     onSend,
     onMagicComposerDraftChange,
     onSteerNextQueuedMessage,
@@ -5614,6 +5618,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         threadFeed: liveThreadFeed,
                         onSendMessage: onLiveMessage,
                         onStopThread: onLiveStop,
+                        queue: liveQueue,
+                        uiActions: liveUi,
                       })}
                     />
                   ) : null}

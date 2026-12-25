@@ -64,6 +64,7 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as InProcessToolbox from "./InProcessToolbox.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
@@ -368,43 +369,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     { error: "linked_environments_off", message: linksDisabled },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
-  const settingsFlags = serverSettings.getSettings.pipe(
-    Effect.map((settings) => {
-      const activeKey =
-        settings.decisionEngine.engine === "jev"
-          ? settings.decisionEngine.jevKey
-          : settings.decisionEngine.geminiKey;
-      const decisionEngine = typeof activeKey !== "string" || activeKey.length > 0;
-      const composer = settings.magicComposer;
-      const pipeline = composer.pipeline;
-      const agentOnlyPipeline =
-        pipeline !== undefined &&
-        pipeline.length > 0 &&
-        pipeline.every((stage) => stage === "agent");
-      const agentModel = composer.agentModelSelection;
-      return {
-        agentFeedback: settings.agentFeedback.mode,
-        workflows: settings.workflowsEnabled,
-        threadGroups: settings.threadGroupsEnabled,
-        continuityMemory: settings.enableContinuityMemory,
-        decisionEngine,
-        beads: settings.beads.enabled,
-        magicComposer:
-          composer.enabled &&
-          (decisionEngine ||
-            (agentOnlyPipeline && agentModel !== undefined && agentModel !== null)),
-      };
-    }),
-    Effect.orElseSucceed(() => ({
-      agentFeedback: "off" as const,
-      workflows: false,
-      continuityMemory: false,
-      decisionEngine: false,
-      beads: false,
-      magicComposer: false,
-      threadGroups: false,
-    })),
-  );
+  const settingsFlags = InProcessToolbox.settingsFlags(serverSettings);
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
@@ -2079,6 +2044,57 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 });
 
 /**
+ * Lets server code call the registered tools as a scope it builds, as `tool_call` does for an
+ * agent: the live voice call reaches the toolkit through it. Nothing is exposed over HTTP.
+ */
+const registerInProcessToolbox = Effect.fn("McpHttpServer.registerInProcessToolbox")(function* () {
+  const server = yield* McpServer.McpServer;
+  const client = McpSchema.McpServerClient.of({
+    clientId: 0,
+    clientCapabilities: {},
+    clientInfo: enabledWhenFallbackClient.clientInfo,
+    protocolVersion: enabledWhenFallbackClient.protocolVersion,
+    initializePayload: enabledWhenFallbackClient,
+    getClient: Effect.die("In-process MCP calls do not expose a client RPC handle."),
+  });
+  const enabledEntries = (scope: McpInvocationContext.McpInvocationScope) =>
+    Effect.sync(() =>
+      server.tools.filter((entry) =>
+        isToolRegistrationEnabled(entry.annotations, client.initializePayload),
+      ),
+    ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+  const toolbox: InProcessToolbox.InProcessToolbox = {
+    visibleTools: (scope) =>
+      Effect.map(enabledEntries(scope), (entries) =>
+        entries.map(({ tool, annotations }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchema: tool.inputSchema,
+          keywords: Context.getOrUndefined(annotations, McpToolExposure.SearchKeywords),
+        })),
+      ),
+    call: (scope, name, args) =>
+      Effect.flatMap(enabledEntries(scope), (entries) =>
+        entries.some((entry) => entry.tool.name === name)
+          ? server.callTool({ name, arguments: args }).pipe(
+              Effect.provideService(McpSchema.McpServerClient, client),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.mapError((error): McpSchema.InternalError | McpSchema.InvalidParams =>
+                isMcpInvalidParams(error) || isMcpInternalError(error)
+                  ? error
+                  : new McpSchema.InternalError({ message: error.message }),
+              ),
+            )
+          : Effect.fail(new McpSchema.InvalidParams({ message: `Tool '${name}' not found` })),
+      ),
+  };
+  const registry = yield* InProcessToolbox.Registry;
+  yield* Effect.acquireRelease(Ref.set(registry, toolbox), () =>
+    Ref.update(registry, (current) => (current === toolbox ? undefined : current)),
+  );
+});
+
+/**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
  * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
@@ -2177,7 +2193,10 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    Layer.effectDiscard(registerInProcessToolbox()),
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );

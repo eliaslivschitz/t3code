@@ -45,7 +45,7 @@ const checkoutCount = (count: number, m: MessageResolver) =>
     msg`${plural({ count }, { one: part`${{ count }} checkout`, other: part`${{ count }} checkouts` })}`,
   );
 
-export function ProjectsScreen() {
+export function ManageProjectsScreen() {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const groups = useAtomValue(projectGroupsAtom);

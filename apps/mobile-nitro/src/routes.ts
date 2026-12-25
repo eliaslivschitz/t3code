@@ -367,7 +367,11 @@ export type SettingsRoutes = {
   };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
+  /** The project directory; `ManageProjects` is the rename, pin, archive and remove list. */
   Projects: undefined;
+  ManageProjects: undefined;
+  /** A host machine in full; client-only devices have no page. */
+  MachineDetail: { readonly environmentId: EnvironmentId };
   Project: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;

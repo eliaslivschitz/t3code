@@ -22,6 +22,8 @@ export {
   getCloudSpeechKeys,
   mintGeminiLiveToken,
   askLiveThread,
+  searchLiveActions,
+  runLiveAction,
   liveCallRequests,
   getCloudSpeechModels,
   requireCloudSpeechKey,
@@ -133,6 +135,17 @@ export {
 
 export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
+export {
+  liveQueueControl,
+  matchLiveThread,
+  liveQueueEntries,
+  liveQueueListing,
+  type LiveQueueListing,
+  type LiveQueueControl,
+  type LiveQueueEntry,
+  type LiveUiActionInfo,
+  type LiveUiControl,
+} from "./liveControl.ts";
 export {
   createLiveCaptionsStore,
   liveCaptionPlaceholder,

@@ -385,6 +385,8 @@ export interface ThreadDetailScreenProps {
   ) => Promise<MessageId | null>;
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly onLiveQueue?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["queue"];
+  readonly onLiveUi?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["uiActions"];
   readonly liveThreadFeed?:
     | import("@t3tools/client-runtime/voice-input").LiveThreadFeed
     | undefined;
@@ -2341,6 +2343,8 @@ function ThreadDetailBody(
                         readLiveThread={() => readShownThread(selectedThreadKey)}
                         onLiveMessage={props.canOperateThread ? props.onLiveMessage : undefined}
                         onLiveStop={props.canOperateThread ? props.onLiveStop : undefined}
+                        onLiveQueue={props.canOperateThread ? props.onLiveQueue : undefined}
+                        onLiveUi={props.onLiveUi}
                         liveThreadFeed={props.liveThreadFeed}
                         isDraft={Boolean(props.draftMode)}
                         magicComposerChoices={props.draftMode?.magicComposerChoices}

@@ -125,6 +125,24 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
+/** Adds a project to the scope, or drops it, whichever stored key names it. */
+export function toggleSidebarProjectScopeKey(input: {
+  readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
+  readonly keys: ReadonlyArray<string>;
+  readonly key: string;
+  readonly settings?: ProjectGroupingSettings;
+}): string[] {
+  const scoped = (candidate: string) =>
+    resolveSidebarProjectScopeKey({
+      groups: input.groups,
+      key: candidate,
+      ...(input.settings ? { settings: input.settings } : {}),
+    }) === input.key;
+  return input.keys.some(scoped)
+    ? input.keys.filter((candidate) => !scoped(candidate))
+    : [...input.keys, input.key];
+}
+
 export function filterSidebarProjectScopeKeysByEnvironment(input: {
   readonly groups: readonly SidebarProjectSnapshot[];
   readonly environmentIds: readonly EnvironmentId[];

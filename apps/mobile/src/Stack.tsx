@@ -93,6 +93,7 @@ import {
   ProjectDashboardScreen,
   ProjectDirectoryScreen,
 } from "./features/projects/ProjectDashboardScreen";
+import { MachineDetailScreen } from "./features/projects/MachineDetailScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import {
   AddProjectLocalRoute,
@@ -276,6 +277,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   CameraTakes: msg("Takes"),
   Studio: msg("Studio"),
   ProjectDashboard: msg("Project dashboard"),
+  MachineDetail: msg("Machine"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
@@ -872,6 +874,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ProjectDashboard: createNativeStackScreen({
       screen: ProjectDashboardScreen,
       linking: "projects/:environmentId/:projectId",
+      options: pageRoute(),
+    }),
+    MachineDetail: createNativeStackScreen({
+      screen: MachineDetailScreen,
+      linking: "machines/:environmentId",
       options: pageRoute(),
     }),
     AddProject: createNativeStackScreen({

@@ -291,3 +291,8 @@ export function useThreadReportedModelSelection(ref: ScopedThreadRef | null) {
     selectReportedModelSelection,
   );
 }
+
+/** The threads the lists show, read once, for a caller that acts on a spoken title. */
+export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+}

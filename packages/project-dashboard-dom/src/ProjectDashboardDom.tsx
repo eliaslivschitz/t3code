@@ -1,6 +1,11 @@
 import type { ProjectDashboard, ProjectScript, T3ProjectFileLink } from "@t3tools/contracts";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
+  searchAndSortProjects,
+  splitProjectsByRecency,
+  type ProjectDirectorySort,
+} from "@t3tools/client-runtime/state/project-recency";
+import {
   laneWord,
   stateWord,
   type ProjectDashboardLabels,
@@ -88,6 +93,11 @@ interface DirectoryProject {
   readonly activeLabel?: string | undefined;
   readonly waitingLabel?: string | undefined;
   readonly archivedAt?: string | null | undefined;
+  /** What a selection toggles; a logical project spans machines, so no single checkout names it. */
+  readonly selectionKey?: string | undefined;
+  /** Search by host without adding machine labels to every row. */
+  readonly machines?: readonly string[] | undefined;
+  readonly checkoutPaths?: readonly string[] | undefined;
 }
 
 function lastActivity(project: DirectoryProject) {
@@ -108,27 +118,36 @@ function ProjectInitial({ title }: { title: string }) {
   );
 }
 
-export type ProjectDirectorySort = "recent" | "name" | "newest";
+export type { ProjectDirectorySort } from "@t3tools/client-runtime/state/project-recency";
 export type ProjectDirectoryDensity = "full" | "compact" | "icon";
 
 export interface ProjectDirectoryDomProps<Project extends DirectoryProject = DirectoryProject> {
   readonly query?: string;
   readonly sort?: ProjectDirectorySort;
   readonly density?: ProjectDirectoryDensity | undefined;
-  readonly groups: ReadonlyArray<{
-    environmentId: string;
-    label: string;
-    projects: readonly Project[];
-  }>;
+  /** One row per logical project; `environmentId` and `id` name the checkout a click opens. */
+  readonly projects: ReadonlyArray<Project & { readonly environmentId: string }>;
   readonly labels: ProjectDashboardLabels;
   readonly renderLink: DomLink<Extract<ProjectDashboardTarget, { kind: "project" }>>;
   readonly emptyMessage?: string | undefined;
   readonly locale?: string | undefined;
   readonly renderIcon?: (environmentId: string, project: Project) => ReactNode;
+  /** Projects to mark selected, as `projectSelectionKey`s. Omit both props for a plain list. */
+  readonly selected?: ReadonlySet<string> | undefined;
+  readonly onToggleSelect?:
+    | ((target: { environmentId: string; projectId: string; selectionKey: string }) => void)
+    | undefined;
+  readonly selectLabel?: string | undefined;
 }
 
+export const projectSelectionKey = (environmentId: string, projectId: string) =>
+  JSON.stringify([environmentId, projectId]);
+
+const selectionKeyOf = (environmentId: string, project: DirectoryProject) =>
+  project.selectionKey ?? projectSelectionKey(environmentId, project.id);
+
 export function ProjectDirectoryDom<Project extends DirectoryProject>({
-  groups,
+  projects,
   query = "",
   sort = "recent",
   density,
@@ -137,32 +156,43 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   emptyMessage,
   renderIcon,
   locale,
+  selected,
+  onToggleSelect,
+  selectLabel,
 }: ProjectDirectoryDomProps<Project>) {
   const now = useCoarseNow();
-  const showGroups = groups.length > 1;
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const needle = query.trim().toLocaleLowerCase(locale);
-  const visible = groups
-    .map((group) => ({
-      ...group,
-      projects: group.projects
-        .filter((project) =>
-          [project.title, project.workspaceRoot, group.label].some((value) =>
-            value.toLocaleLowerCase(locale).includes(needle),
-          ),
-        )
-        .sort(
-          (a, b) =>
-            (sort === "recent"
-              ? (lastActivity(b) ?? "").localeCompare(lastActivity(a) ?? "")
-              : 0) ||
-            (sort === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
-            a.title.localeCompare(b.title, locale),
-        ),
-    }))
-    .filter((group) => group.projects.length > 0);
+  const rows = searchAndSortProjects(projects, {
+    query,
+    locale,
+    sort,
+    searchTerms: (project) => [
+      ...(project.checkoutPaths ?? [project.workspaceRoot]),
+      ...(project.machines ?? []),
+    ],
+  }).map((project) => ({ project, environmentId: project.environmentId }));
+  const { recent, earlier } = splitProjectsByRecency(
+    rows,
+    ({ project }) => lastActivity(project),
+    now,
+  );
+  const board = (list: typeof rows) => (
+    <ProjectDirectoryBoard
+      rows={list}
+      labels={labels}
+      renderLink={renderLink}
+      renderIcon={renderIcon}
+      locale={locale}
+      now={now}
+      selected={selected}
+      onToggleSelect={onToggleSelect}
+      selectLabel={selectLabel}
+    />
+  );
   return (
     <div className="t3-projects pd-directory" data-density={density}>
-      {!visible.length && groups.length > 0 && (
+      {!rows.length && projects.length > 0 && (
         <p role="status" className="pd-muted">
           {labels.noProjectsMatch}
         </p>
@@ -172,27 +202,31 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
           {emptyMessage}
         </p>
       )}
-      {visible.map((group) => (
-        <section key={group.environmentId}>
-          {showGroups && (
-            <h2 className="pd-group-heading">
-              <span dir="auto">{group.label}</span>
-              <small>{group.projects.length.toLocaleString(locale)}</small>
-            </h2>
-          )}
-          <ProjectDirectoryBoard
-            rows={group.projects.map((project) => ({
-              project,
-              environmentId: group.environmentId,
-            }))}
-            labels={labels}
-            renderLink={renderLink}
-            renderIcon={renderIcon}
-            locale={locale}
-            now={now}
-          />
+      {recent.length > 0 && (
+        <section>
+          <h2 className="pd-group-heading">
+            <span>{labels.recentProjects}</span>
+            <small>{recent.length.toLocaleString(locale)}</small>
+          </h2>
+          {board(recent)}
         </section>
-      ))}
+      )}
+      {earlier.length > 0 && (
+        <details
+          className="pd-earlier"
+          open={earlierOpen || needle !== ""}
+          onToggle={(event) => {
+            // A search opens the section for its results only; it closes again with the search.
+            if (needle === "") setEarlierOpen(event.currentTarget.open);
+          }}
+        >
+          <summary className="pd-group-heading">
+            <span>{labels.earlierProjects}</span>
+            <small>{earlier.length.toLocaleString(locale)}</small>
+          </summary>
+          {board(earlier)}
+        </details>
+      )}
     </div>
   );
 }
@@ -204,7 +238,13 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   renderIcon,
   locale,
   now,
-}: Pick<ProjectDirectoryDomProps<Project>, "labels" | "renderLink"> & {
+  selected,
+  onToggleSelect,
+  selectLabel,
+}: Pick<
+  ProjectDirectoryDomProps<Project>,
+  "labels" | "renderLink" | "selected" | "onToggleSelect" | "selectLabel"
+> & {
   readonly rows: ReadonlyArray<{
     readonly project: Project;
     readonly environmentId: string;
@@ -226,7 +266,8 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
         const threadCount = project.threadCount ?? 0;
         return (
           <li
-            key={JSON.stringify([environmentId, project.id])}
+            key={selectionKeyOf(environmentId, project)}
+            data-selected={selected?.has(selectionKeyOf(environmentId, project)) || undefined}
             data-tone={
               Array.from(project.title).reduce((v, c) => (v * 31 + c.charCodeAt(0)) >>> 0, 0) % 5
             }
@@ -277,6 +318,21 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                 </span>
               </>,
               "pd-project-link",
+            )}
+            {onToggleSelect && (
+              <button
+                type="button"
+                className="pd-select"
+                aria-pressed={selected?.has(selectionKeyOf(environmentId, project)) ?? false}
+                aria-label={`${selectLabel ?? ""} ${project.title}`.trim()}
+                onClick={() =>
+                  onToggleSelect({
+                    environmentId,
+                    projectId: project.id,
+                    selectionKey: selectionKeyOf(environmentId, project),
+                  })
+                }
+              />
             )}
           </li>
         );

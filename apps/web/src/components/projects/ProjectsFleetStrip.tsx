@@ -47,7 +47,7 @@ const NO_PHONES_ATOM = Atom.make<ReadonlyArray<ConnectedPhone>>([]);
 const OpenMachinesSchema = Schema.Array(Schema.String);
 
 /** Nothing here is polled for a tab nobody sees. */
-const useTabVisible = () =>
+export const useTabVisible = () =>
   useSyncExternalStore(subscribeDocumentActivity, () => getDocumentActivity().visible);
 
 /** The connected machines and phones above the projects: load, running work and processes. */
@@ -158,10 +158,20 @@ function MachineCard({
       }
     />
   );
-  if (!connected) return <div className="rounded-xl border bg-card pb-2.5">{header}</div>;
+  const headerLink = (
+    <Link
+      to="/projects"
+      search={{ machine: environmentId }}
+      aria-label={gt`Open ${{ name: label }}`}
+      className="block rounded-t-xl pb-1 outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      {header}
+    </Link>
+  );
+  if (!connected) return <div className="rounded-xl border bg-card pb-2.5">{headerLink}</div>;
   return (
     <div className="rounded-xl border bg-card">
-      {header}
+      {headerLink}
       {/* The load appears with its first sample; the room is kept so the projects do not jump. */}
       <div className="min-h-22.5">
         <ThreadDetailsMachineLoad environmentId={environmentId} />
@@ -192,7 +202,7 @@ function MachineCard({
   );
 }
 
-function MachineProcesses({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function MachineProcesses({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const visible = useTabVisible();
   const diagnostics = useEnvironmentQuery(

@@ -50,6 +50,7 @@ import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as LiveActions from "./liveActions.ts";
 import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -175,6 +176,10 @@ const baseDependencies = Layer.mergeAll(
   GeminiKey.layerEnvironment,
   Layer.mock(DecisionEngine.DecisionEngine)({}),
   Layer.mock(LiveThreadAsk.LiveThreadAsk)({ answer: () => Effect.die("not used") }),
+  Layer.succeed(LiveActions.LiveActions, {
+    search: () => Effect.die("unused"),
+    run: () => Effect.die("unused"),
+  }),
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
   MathSpeech.layer,
@@ -984,7 +989,15 @@ effectIt.effect(
         Layer.provide(
           Layer.mock(LiveThreadAsk.LiveThreadAsk)({ answer: () => Effect.die("not used") }),
         ),
-        Layer.provide(ProviderRegistry.layerEmpty),
+        Layer.provide(
+          Layer.merge(
+            ProviderRegistry.layerEmpty,
+            Layer.succeed(LiveActions.LiveActions, {
+              search: () => Effect.die("unused"),
+              run: () => Effect.die("unused"),
+            }),
+          ),
+        ),
         Layer.provide(hexSettingsLayer),
         Layer.provide(MathSpeech.layer),
         Layer.provide(

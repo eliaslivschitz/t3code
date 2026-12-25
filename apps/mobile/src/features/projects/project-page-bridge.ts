@@ -28,8 +28,11 @@ export type ProjectPage =
       readonly kind: "directory";
       readonly content: Pick<
         Directory,
-        "groups" | "labels" | "emptyMessage" | "query" | "sort" | "density"
-      >;
+        "projects" | "labels" | "emptyMessage" | "query" | "sort" | "density" | "selectLabel"
+      > & {
+        /** The selection keys ticked, as the thread list filter has them. Absent: no ticks. */
+        readonly selected?: ReadonlyArray<string>;
+      };
     }
   | {
       readonly kind: "picker";
@@ -77,6 +80,7 @@ export type ProjectPageAction =
   | ProjectTasksAction
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "settings" }
+  | { readonly kind: "toggle-project"; readonly selectionKey: string }
   | { readonly kind: "open-only"; readonly openOnly: boolean }
   | { readonly kind: "pulse-filter"; readonly filter: ProjectPulseFilter }
   | { readonly kind: "open-scheduled-task"; readonly taskId: string }
@@ -117,6 +121,12 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
         "projectId" in message &&
         typeof message.projectId === "string"
         ? { kind: "project", environmentId: message.environmentId, projectId: message.projectId }
+        : null;
+    case "toggle-project":
+      return "selectionKey" in message &&
+        typeof message.selectionKey === "string" &&
+        message.selectionKey !== ""
+        ? { kind: "toggle-project", selectionKey: message.selectionKey }
         : null;
     case "thread":
       return "threadId" in message && typeof message.threadId === "string"

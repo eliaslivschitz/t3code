@@ -1,4 +1,5 @@
 import { liveLanguageCode, recentCallerLanguage } from "./liveSpeechLanguage.ts";
+import { liveToolArgument } from "./liveToolArguments.ts";
 import type {
   buildGeminiLiveSetupMessage,
   GeminiLiveInboundEvent,
@@ -57,7 +58,9 @@ export function buildOpenAIRealtimeSetup(
       tools:
         setup.tools?.flatMap(({ functionDeclarations }) =>
           functionDeclarations.map((declaration) => {
-            const required = "parameters" in declaration ? declaration.parameters.required : [];
+            const parameters = "parameters" in declaration ? declaration.parameters : undefined;
+            const required = parameters && "required" in parameters ? parameters.required : [];
+            const fields = parameters ? Object.keys(parameters.properties) : [];
             return {
               type: "function",
               name: declaration.name,
@@ -65,7 +68,7 @@ export function buildOpenAIRealtimeSetup(
               parameters: {
                 type: "object",
                 required,
-                properties: Object.fromEntries(required.map((key) => [key, { type: "string" }])),
+                properties: Object.fromEntries(fields.map((key) => [key, { type: "string" }])),
               },
             };
           }),
@@ -237,15 +240,12 @@ export function createOpenAIRealtimeWire(
           } catch {
             args = null;
           }
-          const value = isRecord(args)
-            ? args[item.name === "ask_thread" ? "question" : "text"]
-            : null;
           pendingTools.add(item.call_id);
           events.push({
             type: "tool",
             id: item.call_id,
             name: item.name,
-            text: typeof value === "string" ? value.trim() : "",
+            text: isRecord(args) ? liveToolArgument(item.name, args) : "",
           });
         }
         continueAfterTools();

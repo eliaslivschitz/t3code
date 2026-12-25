@@ -1875,3 +1875,35 @@ button.pd-automation-row:active {
     width: 100%;
   }
 }
+
+.pd-board > li {
+  position: relative;
+}
+.pd-select {
+  position: absolute;
+  inset-block-start: 0.45rem;
+  inset-inline-end: 0.45rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+  border: 1.5px solid var(--pd-border);
+  border-radius: 0.3rem;
+  background: var(--pd-paper);
+  cursor: pointer;
+}
+.pd-select[aria-pressed="true"] {
+  border-color: var(--pd-tone);
+  background: var(--pd-tone);
+}
+.pd-select:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 2px;
+}
+.pd-board > li[data-selected] .pd-project-link {
+  border-color: color-mix(in srgb, var(--pd-tone) 55%, var(--pd-border));
+  background: color-mix(in srgb, var(--pd-tone) 10%, var(--pd-paper));
+}
+.pd-earlier > summary {
+  cursor: pointer;
+  margin-block-end: 0.5rem;
+}

@@ -16,17 +16,20 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SidebarInset } from "../ui/sidebar";
 import { ProjectDashboardView } from "./ProjectDashboardView";
+import { MachineDetail } from "./MachineDetail";
 import { ProjectDirectory } from "./ProjectDirectory";
 
 export function ProjectsPage() {
   const search = useSearch({ from: "/_chat/projects" });
   const projectOpen = search.environment !== undefined || search.project !== undefined;
+  const machineOpen = !projectOpen && search.machine !== undefined;
   return (
     <SidebarInset {...workspaceAreaProps("projects", 1)} className="h-dvh min-h-0 overflow-hidden">
       {/* Kept while a project is open, so Back returns to the same search, order and place. */}
-      <Activity mode={projectOpen ? "hidden" : "visible"}>
+      <Activity mode={projectOpen || machineOpen ? "hidden" : "visible"}>
         <ProjectDirectory />
       </Activity>
+      {machineOpen ? <MachineDetail environmentId={search.machine!} /> : null}
       {projectOpen ? (
         <ProjectDetail environment={search.environment} projectId={search.project} />
       ) : null}

@@ -83,3 +83,13 @@ What the three-sample run found, and what the scripts check:
 - A `NON_BLOCKING` result with `scheduling: WHEN_IDLE` is spoken once and does not cut the model off. `INTERRUPT` cuts the current speech and is spoken once. `SILENT` is not spoken.
 - After a reconnect with the session resumption handle, a `toolResponse` for the original pending call id is spoken. The resumed session does not have to repeat the call.
 - A three-turn Hebrew call does not loop on "checking". Starting the next clip while the model is speaking sets `interrupted` once.
+
+## Queue control
+
+A call used to treat "remove one from the queue" as work for the coding agent and queued a third message. This case gives the call a thread with three queued messages and plays one clip asking to remove the second, ideally the Hebrew "תורידי את השנייה מהתור". The model has to call `list_queue`, read position 2 (`queued-2`), then call `remove_queued_message` with that id. Passing requires exactly that removal, the other two still queued, and nothing sent to the coding agent. Not yet run for the new queue and agent tools; further clips worth recording: a request to move the last message first (`reorder_queued_message`), "send the second one now" (`promote_queued_message`), a status question about the queue (reads `list_queue` and changes nothing), and "archive the threads about X" in Hebrew, where the model must call `find_t3_actions` with English words before `run_t3_action`.
+
+Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "Remove the second message from the queue.", and configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/queue-control.ts --remove /path/to/remove.pcm --out evals/runs/live-voice-queue-control
+```

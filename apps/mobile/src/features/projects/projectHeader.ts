@@ -4,7 +4,11 @@ import {
   buildHomeProjectScopes,
   resolveHomeProjectFilterScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  buildProjectGroups,
+  isPickableProjectMember,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { projectDashboardLabels, projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
@@ -15,6 +19,7 @@ import { useEffect } from "react";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -42,7 +47,31 @@ export function useProjectHeaderData(input: {
   readonly shells: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const { environmentId, projectId, workspaceRoot, environmentLabel, connected, shells } = input;
-  const counts = projectCountLabels(useMessages());
+  const resolve = useMessages();
+  const counts = projectCountLabels(resolve);
+  const projects = useProjects();
+  const settings = useMobileProjectGroupingSettings();
+  const environments = useWorkspaceEnvironments();
+  const group = buildProjectGroups(
+    { projects, settings, groupScratchProjects: true },
+    resolve,
+  ).find((candidate) =>
+    candidate.memberProjectRefs.some(
+      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+    ),
+  );
+  const hosts = new Set(
+    group?.members
+      .filter(({ project }) => isPickableProjectMember(project))
+      .map(({ project }) => project.environmentId),
+  );
+  hosts.delete(environmentId);
+  const machineLabels = [
+    environmentLabel,
+    ...environments
+      .filter((entry) => hosts.has(entry.environmentId))
+      .map((entry) => entry.environmentLabel),
+  ];
   const status = useEnvironmentQuery(
     connected && workspaceRoot
       ? vcsEnvironment.status({
@@ -65,7 +94,7 @@ export function useProjectHeaderData(input: {
     openPullRequests,
     worktreeCount,
     subtitle: formatProjectHeaderSubtitle({
-      environmentLabel,
+      environmentLabel: machineLabels.join(" · "),
       ...repo,
       labels: counts,
     }),

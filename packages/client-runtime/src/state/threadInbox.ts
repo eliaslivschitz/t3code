@@ -115,6 +115,19 @@ export function environmentWorkingThreadCounts(threads: readonly EnvironmentThre
   return counts;
 }
 
+/** The threads running on one machine, most recently updated first. */
+export function environmentWorkingThreads(
+  threads: readonly EnvironmentThreadShell[],
+  environmentId: EnvironmentId,
+) {
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId && hasListRow(thread) && isThreadWorking(thread),
+    )
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
 /** Current work is derived from the shell rather than the historical dashboard snapshot. */
 export function projectLiveThreads(
   threads: readonly EnvironmentThreadShell[],

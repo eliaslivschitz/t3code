@@ -3,10 +3,13 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
+  RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { Atom, AtomRegistry } from "effect/reactivity";
+import { resolveActiveThreadRun } from "../state/threadWorkflows.ts";
 import { terminalRunStatus, type ThreadStructureTurnItem } from "../state/models.ts";
+import { liveQueueEntries, type LiveQueueEntry } from "./liveControl.ts";
 import {
   liveMessageAuthor,
   visibleLiveMessage,
@@ -178,6 +181,8 @@ function liveThreadRows(projection: LiveThreadProjection | null | undefined): re
 export type LiveThreadFeed = {
   read: () => LiveThreadState;
   rows: LiveThreadReader;
+  /** The messages waiting in the thread's queue, in the order they run. */
+  queue: () => readonly LiveQueueEntry[];
   /** Calls back with each changed state until the signal aborts. */
   subscribe: (listener: (state: LiveThreadState) => void, signal: AbortSignal) => void;
 };
@@ -185,11 +190,17 @@ export type LiveThreadFeed = {
 export function liveThreadFeed<T extends { projection: LiveThreadProjection } | null>(
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<T>,
-): LiveThreadFeed {
+): LiveThreadFeed & { queueSteerTarget: () => RunId } {
   const read = () => liveThreadState(registry.get(atom)?.projection);
   return {
     read,
     rows: () => liveThreadRows(registry.get(atom)?.projection),
+    queue: () => liveQueueEntries(registry.get(atom)?.projection),
+    queueSteerTarget: () => {
+      const activeRun = resolveActiveThreadRun(registry.get(atom)?.projection ?? { runs: [] });
+      if (activeRun === null) throw new Error("Nothing is running, so there is no run to steer.");
+      return activeRun.id;
+    },
     subscribe(listener, signal) {
       if (signal.aborted) return;
       let last = JSON.stringify({ ...read(), runningFor: null });

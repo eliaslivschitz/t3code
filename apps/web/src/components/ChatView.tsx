@@ -129,6 +129,7 @@ import {
   type ModelSelection,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
+  RunId,
   type ServerProvider,
   type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
@@ -348,7 +349,13 @@ import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
-import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
+import {
+  liveQueueControl,
+  liveRunReceipt,
+  liveThreadFeed,
+} from "@t3tools/client-runtime/voice-input";
+import { webLiveUiControl } from "../speech/liveUiActions";
+import { useLiveThreadActions, type LiveAction } from "../speech/useLiveThreadActions";
 import {
   resolveProviderMentionSkillsForCwd,
   resolveProvidersForCwd,
@@ -382,6 +389,7 @@ import {
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
+  readVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -688,6 +696,20 @@ export default function ChatView(props: ChatViewProps) {
     refresh: true,
   });
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const liveThreadActions = useLiveThreadActions();
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
+  const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, { reportFailure: false });
+  const reorderQueuedRun = useAtomCommand(threadEnvironment.reorderQueuedRun, {
+    reportFailure: false,
+  });
+  const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun, {
+    reportFailure: false,
+  });
+  const resumeQueueForCall = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
@@ -2334,6 +2356,89 @@ export default function ChatView(props: ChatViewProps) {
     // The stop must fail loudly to the model, not show a thread error banner.
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   };
+  // A live call acts on the queue through the commands its on-screen controls use.
+  const queueFromCall = (threadId: ThreadId, feed: NonNullable<typeof liveFeed>) =>
+    liveQueueControl({
+      list: feed.queue,
+      cancel: async (runId) => {
+        const result = await cancelQueuedRun({
+          environmentId,
+          input: { threadId, runId: RunId.make(runId) },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+      edit: async (runId, text) => {
+        const result = await editQueuedRun({
+          environmentId,
+          input: { threadId, runId: RunId.make(runId), text },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+      reorder: async (runId, beforeRunId) => {
+        const result = await reorderQueuedRun({
+          environmentId,
+          input: {
+            threadId,
+            runId: RunId.make(runId),
+            beforeRunId: beforeRunId === null ? null : RunId.make(beforeRunId),
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+      promote: async (runId) => {
+        const result = await promoteQueuedRun({
+          environmentId,
+          input: { threadId, queuedRunId: RunId.make(runId), targetRunId: feed.queueSteerTarget() },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+      resume: async (runId) => {
+        const result = await resumeQueueForCall({
+          environmentId,
+          input: { threadId, ...(runId ? { runId: RunId.make(runId) } : {}) },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      },
+    });
+  // Actions on this screen's composer. None sends; clearing is the only one that drops text.
+  const liveComposerActions: ReadonlyArray<LiveAction> = [
+    {
+      id: "focus_composer",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
+      description: "Put the cursor in the message box without changing what is typed",
+      run: async () => {
+        const composer = composerRef.current;
+        if (!composer) throw new Error("The message box is not ready.");
+        composer.focusAtEnd();
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- receipt sent to the voice model
+        return "Focused the message box.";
+      },
+    },
+    {
+      id: "clear_message_draft",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
+      description: "Erase the typed message and its attachments. Confirm with the caller first",
+      run: async () => {
+        useComposerDraftStore.getState().clearComposerPromptAndImages(composerDraftTarget);
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- receipt sent to the voice model
+        return "Cleared the message draft.";
+      },
+    },
+    ...(activeProjectRef
+      ? [
+          {
+            id: "new_thread_in_project",
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
+            description: "Start a new thread in the project of the current thread",
+            run: async () => {
+              startNewThreadForProject(activeProjectRef, handleNewThread);
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- receipt sent to the voice model
+              return "Started a new thread in this project.";
+            },
+          },
+        ]
+      : []),
+  ];
   const readShownThread = useStableCallback((threadId: ThreadId | null) =>
     threadId === activeThreadId ? (liveThreadRef.current?.() ?? null) : null,
   );
@@ -4913,6 +5018,35 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 liveThreadFeed={liveFeed}
+                                liveQueue={
+                                  liveFeed &&
+                                  isServerThread &&
+                                  canOperateThread &&
+                                  activeThreadId !== null
+                                    ? queueFromCall(activeThreadId, liveFeed)
+                                    : undefined
+                                }
+                                liveUi={webLiveUiControl({
+                                  navigate: (to) => navigate({ to }),
+                                  openProject: (environment, project) =>
+                                    navigate({ to: "/projects", search: { environment, project } }),
+                                  openMachine: (machine) =>
+                                    navigate({ to: "/projects", search: { machine } }),
+                                  openThread: (ref) =>
+                                    navigate({
+                                      to: "/$environmentId/$threadId",
+                                      params: buildThreadRouteParams(ref),
+                                    }),
+                                  readThreads: readVisibleThreadShells,
+                                  threadActions: [
+                                    ...(isServerThread &&
+                                    canOperateThread &&
+                                    activeThreadId !== null
+                                      ? liveThreadActions(environmentId, activeThreadId)
+                                      : []),
+                                    ...liveComposerActions,
+                                  ],
+                                })}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

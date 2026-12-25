@@ -13,6 +13,7 @@ import {
   EnvironmentInternalError,
   EnvironmentRequestInvalidError,
   LiveCallError,
+  LIVE_ACTION_TIMEOUT_MS,
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
@@ -158,6 +159,39 @@ export const askLiveThread = (
   });
 };
 
+export const searchLiveActions = (
+  prepared: PreparedConnection,
+  threadId: ThreadId,
+  query: string,
+) => {
+  const payload = { threadId, query: query.trim().slice(0, 200) };
+  return request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    timeoutMs: 15_000,
+    path: (urls) => urls.searchLiveActions(),
+    run: ({ client, headers }) => client.searchLiveActions({ headers, payload }),
+  });
+};
+
+export const runLiveAction = (
+  prepared: PreparedConnection,
+  threadId: ThreadId,
+  action: string,
+  argumentsJson: string,
+) => {
+  const payload = { threadId, action: action.trim(), arguments: argumentsJson };
+  return request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    timeoutMs: LIVE_ACTION_TIMEOUT_MS + 3_000,
+    path: (urls) => urls.runLiveAction(),
+    run: ({ client, headers }) => client.runLiveAction({ headers, payload }),
+  });
+};
+
 /**
  * What a call asks the server that hosts its thread. The connection is read for every request,
  * because a call outlives the route it started on.
@@ -166,7 +200,7 @@ export function liveCallRequests(
   call: LiveCallOptions,
   prepared: () => PreparedConnection | null,
   run: <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) => Promise<A>,
-): Pick<LiveCallOptions, "mintToken" | "askThread"> {
+): Pick<LiveCallOptions, "mintToken" | "askThread" | "agentActions"> {
   const { threadId } = call;
   const ask = <A, E>(
     effect: (connection: PreparedConnection) => Effect.Effect<A, E, HttpClient.HttpClient>,
@@ -190,6 +224,13 @@ export function liveCallRequests(
         ask((connection) =>
           askLiveThread(connection, threadId, question, call.preferences?.language),
         ).then(({ answer }) => answer)),
+    agentActions: threadId
+      ? {
+          search: (query) => ask((connection) => searchLiveActions(connection, threadId, query)),
+          run: (action, argumentsJson) =>
+            ask((connection) => runLiveAction(connection, threadId, action, argumentsJson)),
+        }
+      : undefined,
   };
 }
 

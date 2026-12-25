@@ -1,4 +1,4 @@
-import { useIsFocused } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { percentOf, summarizeHostStorage } from "@t3tools/client-runtime/host-storage";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
@@ -64,13 +64,10 @@ export function ProjectsFleetStrip({ compact = false }: { readonly compact?: boo
   // The page stays mounted under a thread or another tab, where nothing should be polled.
   const live = focused && foreground && tabActive;
   const phones = useAtomValueWhileVisible(connectedPhonesAtom, live);
-  const [openId, setOpenId] = useState<EnvironmentId | null>(null);
+  const navigation = useNavigation();
   const working = environmentWorkingThreadCounts(threads);
   const machines = environments.filter((environment) => environment.entry.enabled);
   if (machines.length === 0) return null;
-  const openMachine = machines.find(
-    ({ environmentId, connection }) => environmentId === openId && connection.phase === "connected",
-  );
   const labels = new Map(
     machines.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -84,7 +81,6 @@ export function ProjectsFleetStrip({ compact = false }: { readonly compact?: boo
       >
         {machines.map((environment) => {
           const { environmentId } = environment;
-          const open = environmentId === openMachine?.environmentId;
           return (
             <MachineCard
               key={environmentId}
@@ -93,8 +89,9 @@ export function ProjectsFleetStrip({ compact = false }: { readonly compact?: boo
               pressure={configs.get(environmentId)?.hostPressure}
               workingCount={working.get(environmentId) ?? 0}
               live={live}
-              open={open}
-              onPress={() => setOpenId(open ? null : environmentId)}
+              onPress={() =>
+                navigation.dispatch(StackActions.push("MachineDetail", { environmentId }))
+              }
             />
           );
         })}
@@ -107,21 +104,15 @@ export function ProjectsFleetStrip({ compact = false }: { readonly compact?: boo
           />
         ))}
       </ScrollView>
-      {openMachine ? (
-        <View className="mt-1" style={{ marginHorizontal: gutter }}>
-          <MachineProcesses
-            key={openMachine.environmentId}
-            environmentId={openMachine.environmentId}
-            live={live}
-          />
-        </View>
-      ) : null}
     </View>
   );
 }
 
 /** A query read only while `live`. Its last answer stays until the next one arrives. */
-function useLiveQuery<A>(atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>, live: boolean) {
+export function useLiveQuery<A>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+  live: boolean,
+) {
   const { data, error } = useEnvironmentQuery(live ? atom : null);
   const [held, setHeld] = useState(data);
   if (data !== null && data !== held) setHeld(data);
@@ -161,7 +152,6 @@ function MachineCard({
   pressure,
   workingCount,
   live,
-  open,
   onPress,
 }: {
   readonly width: number;
@@ -169,26 +159,18 @@ function MachineCard({
   readonly pressure: HostPressure | undefined;
   readonly workingCount: number;
   readonly live: boolean;
-  readonly open: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const { environmentId, connection, label, serverConfig } = environment;
-  const canReadProcesses = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
   const connected = connection.phase === "connected";
-  const expandable = connected && canReadProcesses;
   return (
     <Pressable
-      accessibilityRole={expandable ? "button" : undefined}
-      accessibilityState={expandable ? { expanded: open } : undefined}
-      accessibilityHint={expandable ? gt`T3 Code processes` : undefined}
-      disabled={!expandable}
+      accessibilityRole="button"
+      accessibilityHint={gt`Open machine`}
       onPress={onPress}
-      className={cn(
-        "gap-1.5 rounded-xl border bg-card px-3 py-2.5 active:opacity-70",
-        open ? "border-primary" : "border-border-subtle",
-      )}
+      className="gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-70"
       style={{ width }}
     >
       <CardHeader
@@ -207,13 +189,7 @@ function MachineCard({
             {projectCountLabels(resolve).activeNow(workingCount)}
           </Text>
         ) : null}
-        {expandable ? (
-          <SymbolView
-            name={open ? "chevron.up" : "chevron.down"}
-            size={13}
-            tintColorClassName="accent-icon-muted"
-          />
-        ) : null}
+        <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" />
       </CardHeader>
       {connected ? (
         <MachineLoad environmentId={environmentId} pressure={pressure} live={live} />
@@ -226,7 +202,7 @@ function MachineCard({
   );
 }
 
-function MachineLoad({
+export function MachineLoad({
   environmentId,
   pressure,
   live,
@@ -306,7 +282,7 @@ function LoadRow({
   );
 }
 
-function MachineProcesses({
+export function MachineProcesses({
   environmentId,
   live,
 }: {

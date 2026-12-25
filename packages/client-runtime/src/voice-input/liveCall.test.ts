@@ -9,6 +9,7 @@ import {
   type LiveCallOptions,
 } from "./geminiLive.ts";
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+import { liveToolArgument } from "./liveToolArguments.ts";
 import { defaultLivePreferences } from "./geminiLiveHistory.ts";
 import {
   liveThreadNote,
@@ -72,6 +73,7 @@ function fakeFeed(initial: LiveThreadState) {
   const feed: LiveThreadFeed = {
     read: () => state,
     rows: () => ["user: hello"],
+    queue: () => [],
     subscribe: (next) => {
       listener = next;
     },
@@ -234,6 +236,328 @@ it("does not let a thread update start work before the caller speaks", () => {
   socket.receive({ serverContent: { inputTranscription: { text: "yes, run them" } } });
   socket.receive(toolCall("asked", "send_thread_message", { text: "run the tests" }));
   expect(send).toHaveBeenCalledOnce();
+});
+
+it("removes a queued message from the queue without sending the agent anything", async () => {
+  const send = vi.fn(async () => {});
+  const remove = vi.fn(async () => {});
+  const queue = {
+    list: () => [
+      { id: "q1", text: "first" },
+      { id: "q2", text: "second" },
+    ],
+    remove,
+    edit: vi.fn(async () => {}),
+  };
+  const { socket, events } = call({ onSendMessage: send, queue });
+  socket.receive(toolCall("list", "list_queue"));
+  expect(socket.json(-1).toolResponse.functionResponses[0].response).toMatchObject({
+    success: true,
+    queue: [{ id: "q1" }, { id: "q2" }],
+  });
+  socket.receive(toolCall("drop", "remove_queued_message", { id: "q2" }));
+  await Promise.resolve();
+  expect(remove).toHaveBeenCalledWith("q2");
+  expect(send).not.toHaveBeenCalled();
+  expect(socket.json(-1).toolResponse.functionResponses[0]).toMatchObject({
+    id: "drop",
+    response: { success: true },
+  });
+  expect(events).toContainEqual({ type: "action", action: "queue", state: "done" });
+});
+
+it("edits a queued message and reports a queue change that failed", async () => {
+  const send = vi.fn(async () => {});
+  const edit = vi.fn(async () => {});
+  const queue = {
+    list: () => [{ id: "q1", text: "first" }],
+    remove: vi.fn(async () => {
+      throw new Error("That message is not in the queue.");
+    }),
+    edit,
+  };
+  const { socket } = call({ onSendMessage: send, queue });
+  socket.receive(toolCall("edit", "edit_queued_message", { id: "q1", text: "better" }));
+  await Promise.resolve();
+  expect(edit).toHaveBeenCalledWith("q1", "better");
+  socket.receive(toolCall("gone", "remove_queued_message", { id: "q9" }));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(socket.json(-1).toolResponse.functionResponses[0].response).toMatchObject({
+    success: false,
+    error: "That message is no longer queued. Call list_queue again.",
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("operates the screen through the client's own actions and sends the agent nothing", async () => {
+  const send = vi.fn(async () => {});
+  const run = vi.fn(async () => "Opened settings.");
+  const uiActions = {
+    list: () => [{ id: "open_settings", description: "Open settings" }],
+    run,
+  };
+  const { socket } = call({ onSendMessage: send, uiActions });
+  socket.receive(toolCall("what", "list_ui_actions"));
+  expect(socket.json(-1).toolResponse.functionResponses[0].response).toMatchObject({
+    success: true,
+    actions: [{ id: "open_settings" }],
+  });
+  socket.receive(toolCall("go", "run_ui_action", { action: "open_settings" }));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(run).toHaveBeenCalledWith("open_settings", undefined);
+  expect(send).not.toHaveBeenCalled();
+  expect(socket.json(-1).toolResponse.functionResponses[0].response).toMatchObject({
+    success: true,
+    note: "Opened settings.",
+  });
+});
+
+const response = (socket: FakeSocket) => socket.json(-1).toolResponse.functionResponses[0].response;
+const flush = async () => {
+  for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+};
+
+function fullQueue(initial = ["q1", "q2", "q3"]) {
+  let ids = initial;
+  const queue = {
+    list: () => ids.map((id) => ({ id, text: "text " + id })),
+    remove: vi.fn(async (id: string) => {
+      ids = ids.filter((candidate) => candidate !== id);
+    }),
+    edit: vi.fn(async () => {}),
+    reorder: vi.fn(async () => {}),
+    promote: vi.fn(async () => {}),
+    resume: vi.fn(async () => {}),
+  };
+  return { queue, drop: (id: string) => (ids = ids.filter((candidate) => candidate !== id)) };
+}
+
+it("lists the queue in delivery order with 1-based positions", () => {
+  const { queue } = fullQueue();
+  const { socket } = call({ queue });
+  socket.receive(toolCall("list", "list_queue"));
+  expect(response(socket)).toMatchObject({
+    success: true,
+    queue: [
+      { position: 1, id: "q1" },
+      { position: 2, id: "q2" },
+      { position: 3, id: "q3" },
+    ],
+  });
+});
+
+it("fails a queue change whose id vanished after the list, and removes and sends nothing", async () => {
+  const send = vi.fn(async () => {});
+  const { queue, drop } = fullQueue();
+  const { socket } = call({ onSendMessage: send, queue });
+  socket.receive(toolCall("list", "list_queue"));
+  drop("q2");
+  for (const [id, name, args] of [
+    ["rm", "remove_queued_message", { id: "q2" }],
+    ["ed", "edit_queued_message", { id: "q2", text: "x" }],
+    ["re", "reorder_queued_message", { id: "q1", before_id: "q2" }],
+    ["pr", "promote_queued_message", { id: "q2" }],
+    ["rs", "resume_queue", { id: "q2" }],
+  ] as const) {
+    socket.receive(toolCall(id, name, args));
+    await flush();
+    expect(response(socket)).toMatchObject({
+      success: false,
+      error: expect.stringContaining("no longer queued"),
+    });
+  }
+  expect(queue.remove).not.toHaveBeenCalled();
+  expect(queue.edit).not.toHaveBeenCalled();
+  expect(queue.reorder).not.toHaveBeenCalled();
+  expect(queue.promote).not.toHaveBeenCalled();
+  expect(queue.resume).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("reorders, promotes and resumes by id without sending the agent a message", async () => {
+  const send = vi.fn(async () => {});
+  const { queue } = fullQueue();
+  const { socket, events } = call({ onSendMessage: send, queue });
+  socket.receive(toolCall("a", "reorder_queued_message", { id: "q3", before_id: "q1" }));
+  await flush();
+  expect(queue.reorder).toHaveBeenCalledWith("q3", "q1");
+  expect(response(socket)).toMatchObject({ success: true });
+  socket.receive(toolCall("b", "reorder_queued_message", { id: "q1" }));
+  await flush();
+  expect(queue.reorder).toHaveBeenLastCalledWith("q1", null);
+  socket.receive(toolCall("c", "promote_queued_message", { id: "q2" }));
+  await flush();
+  expect(queue.promote).toHaveBeenCalledWith("q2");
+  socket.receive(toolCall("d", "resume_queue"));
+  await flush();
+  expect(queue.resume).toHaveBeenCalledWith(undefined);
+  expect(send).not.toHaveBeenCalled();
+  expect(
+    events.filter((e) => e.type === "action" && e.action === "queue" && e.state === "done"),
+  ).toHaveLength(4);
+});
+
+it("reports a queue operation the client cannot do instead of pretending", async () => {
+  const { queue } = fullQueue();
+  const { reorder: _reorder, ...partial } = queue;
+  const { socket } = call({ onSendMessage: vi.fn(async () => {}), queue: partial });
+  socket.receive(toolCall("a", "reorder_queued_message", { id: "q1" }));
+  await flush();
+  expect(response(socket)).toMatchObject({ success: false });
+});
+
+it("searches T3 agent actions as a lookup and bounds the answer", async () => {
+  const send = vi.fn(async () => {});
+  const search = vi.fn(async () => ({
+    actions: Array.from({ length: 14 }, (_, index) => ({
+      name: "action_" + index,
+      description: "d".repeat(900),
+      inputSchema: { type: "object", big: "s".repeat(3_000) },
+    })),
+  }));
+  const { socket, events } = call({ onSendMessage: send, agentActions: { search, run: vi.fn() } });
+  socket.receive(toolCall("find", "find_t3_actions", { query: " list threads " }));
+  await flush();
+  expect(search).toHaveBeenCalledWith("list threads");
+  const found = response(socket);
+  expect(found.success).toBe(true);
+  expect(found.actions).toHaveLength(10);
+  expect(found.actions[0].description).toHaveLength(400);
+  expect(JSON.stringify(found.actions).length).toBeLessThanOrEqual(10_000);
+  expect(send).not.toHaveBeenCalled();
+  expect(events).toContainEqual({ type: "action", action: "agent", state: "done" });
+});
+
+it("passes a failed agent action search on as an error", async () => {
+  const { socket, events } = call({
+    onSendMessage: vi.fn(async () => {}),
+    agentActions: { search: vi.fn(async () => Promise.reject(new Error("boom"))), run: vi.fn() },
+  });
+  socket.receive(toolCall("find", "find_t3_actions", { query: "threads" }));
+  await flush();
+  expect(response(socket)).toMatchObject({ success: false });
+  expect(events).toContainEqual({ type: "action", action: "agent", state: "failed" });
+});
+
+it("runs a found T3 action with its JSON arguments, bounded, and sends the agent nothing", async () => {
+  const send = vi.fn(async () => {});
+  const run = vi.fn(async () => ({ success: true, output: "x".repeat(9_000) }));
+  const { socket } = call({
+    onSendMessage: send,
+    agentActions: { search: vi.fn(), run },
+  });
+  socket.receive(
+    toolCall("go", "run_t3_action", { action: "t3_thread_list", arguments: '{"limit":"5"}' }),
+  );
+  await flush();
+  expect(run).toHaveBeenCalledWith("t3_thread_list", '{"limit":"5"}');
+  expect(response(socket)).toMatchObject({ success: true });
+  expect(response(socket).note).toHaveLength(4_000);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("never reports success for a T3 action that failed or had bad arguments", async () => {
+  const run = vi.fn(async () => ({ success: false, output: "", error: "No permission." }));
+  const { socket } = call({
+    onSendMessage: vi.fn(async () => {}),
+    agentActions: { search: vi.fn(), run },
+  });
+  socket.receive(toolCall("a", "run_t3_action", { action: "t3_thread_update", arguments: "{}" }));
+  await flush();
+  expect(response(socket)).toMatchObject({ success: false, error: "No permission." });
+  socket.receive(toolCall("b", "run_t3_action", { action: "t3_thread_update", arguments: "[1]" }));
+  await flush();
+  socket.receive(
+    toolCall("c", "run_t3_action", { action: "t3_thread_update", arguments: "{oops" }),
+  );
+  await flush();
+  expect(run).toHaveBeenCalledOnce();
+  expect(response(socket)).toMatchObject({ success: false });
+});
+
+it("reports a timed-out T3 action once even if success arrives late", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = Promise.withResolvers<{ success: boolean; output: string }>();
+    const { socket, events } = call({
+      onSendMessage: vi.fn(async () => {}),
+      agentActions: { search: vi.fn(), run: vi.fn(() => pending.promise) },
+    });
+    socket.receive(
+      toolCall("slow", "run_t3_action", { action: "t3_thread_list", arguments: "{}" }),
+    );
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(response(socket)).toMatchObject({
+      success: false,
+      error: expect.stringContaining("did not confirm"),
+    });
+    pending.resolve({ success: true, output: "late" });
+    await flush();
+    expect(events).not.toContainEqual({ type: "action", action: "agent", state: "done" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("blocks every acting tool right after a T3 update note, but not lookups", async () => {
+  const thread = fakeFeed(idle);
+  const { queue } = fullQueue();
+  const run = vi.fn(async () => ({ success: true, output: "ok" }));
+  const search = vi.fn(async () => ({ actions: [] }));
+  const { socket } = call({
+    threadFeed: thread.feed,
+    onSendMessage: vi.fn(async () => {}),
+    queue,
+    agentActions: { search, run },
+  });
+  thread.push({ ...idle, status: "completed", runId: "r", reply: "Done." });
+  for (const [name, args] of [
+    ["remove_queued_message", { id: "q1" }],
+    ["reorder_queued_message", { id: "q1" }],
+    ["promote_queued_message", { id: "q1" }],
+    ["resume_queue", {}],
+    ["run_t3_action", { action: "t3_thread_list", arguments: "{}" }],
+  ] as const) {
+    socket.receive(toolCall(name, name, args));
+    expect(response(socket)).toMatchObject({ success: false });
+  }
+  expect(queue.remove).not.toHaveBeenCalled();
+  expect(queue.promote).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+  socket.receive(toolCall("find", "find_t3_actions", { query: "threads" }));
+  await flush();
+  expect(search).toHaveBeenCalled();
+  expect(response(socket)).toMatchObject({ success: true });
+});
+
+it("flattens the new tools' arguments the same on both providers", () => {
+  expect(liveToolArgument("reorder_queued_message", { id: " q1 ", before_id: "", n: 3 })).toBe(
+    '{"id":"q1","before_id":""}',
+  );
+  expect(liveToolArgument("resume_queue", {})).toBe("");
+  expect(liveToolArgument("promote_queued_message", { id: "q2" })).toBe('{"id":"q2"}');
+  expect(liveToolArgument("find_t3_actions", { query: "pull requests" })).toBe(
+    '{"query":"pull requests"}',
+  );
+  const options = { allowThreadSearch: true, onSendMessage: async () => {} };
+  const setup = buildOpenAIRealtimeSetup(options, buildGeminiLiveSetupMessage(options).setup);
+  const tools = setup.session.tools as Array<{
+    name: string;
+    parameters: { required: string[]; properties: Record<string, { type: string }> };
+  }>;
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  expect(Object.keys(byName.get("reorder_queued_message")!.parameters.properties)).toEqual([
+    "id",
+    "before_id",
+  ]);
+  expect(byName.get("reorder_queued_message")!.parameters.required).toEqual(["id"]);
+  expect(byName.get("resume_queue")!.parameters.required).toEqual([]);
+  expect(byName.get("promote_queued_message")!.parameters.properties.id).toEqual({
+    type: "string",
+  });
+  expect(byName.has("run_t3_action")).toBe(true);
 });
 
 it("answers a status question from the live state and sends nothing to the agent", () => {

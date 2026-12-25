@@ -55,6 +55,10 @@ import type {
 } from "@t3tools/project-dashboard-dom";
 import { projectPulse } from "@t3tools/project-dashboard-dom/overview";
 import { useGT, useLocale, useMessages } from "gt-react-native";
+import {
+  splitProjectDirectoryRows,
+  visibleDirectoryRows,
+} from "@t3tools/client-runtime/state/project-directory";
 import { useRef, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,10 +78,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  projectDirectoryActivity,
-  projectLiveThreads,
-} from "@t3tools/client-runtime/state/thread-inbox";
+import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -104,7 +105,10 @@ import {
   useProjectHeaderData,
   useProjectThreadFilter,
 } from "./projectHeader";
+import { ProjectDirectoryFilterBar } from "./ProjectDirectoryFilterBar";
+import { useProjectDirectoryThreadFilter } from "./projectDirectoryFilter";
 import { ProjectsFleetStrip } from "./ProjectsFleetStrip";
+import { useProjectDirectoryRows } from "./useProjectDirectoryRows";
 import { projectTasksSummary } from "./project-pulse-data";
 import { ProjectTasksSection } from "./ProjectTasksSection";
 import { useProjectWork } from "./useProjectWork";
@@ -274,119 +278,133 @@ export function ProjectDirectoryList({
   const m = useMessages();
   const locale = useLocale();
   const { environments, isReady } = useEnvironments();
-  const shells = useQuietThreadShells();
   const now = useNowMinuteMs(useIsFocused());
   const labels = projectDashboardLabels(m);
   const counts = projectCountLabels(m);
-  const activity = projectDirectoryActivity(shells);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const groups = new Map<EnvironmentId, EnvironmentProject[]>();
-  const activityAt = (p: EnvironmentProject) =>
-    activity.get(scopedProjectKey(scopeProjectRef(p.environmentId, p.id)))?.lastActiveAt ??
-    p.createdAt;
-  for (const project of projects) {
-    const environmentTitle =
-      environments.find((env) => env.environmentId === project.environmentId)?.label ??
-      project.environmentId;
-    if (
-      needle &&
-      ![project.title, project.workspaceRoot, environmentTitle].some((value) =>
-        value.toLocaleLowerCase(locale).includes(needle),
-      )
-    )
-      continue;
-    const group = groups.get(project.environmentId);
-    if (group) group.push(project);
-    else groups.set(project.environmentId, [project]);
-  }
-  for (const members of groups.values()) {
-    members.sort(
-      (a, b) =>
-        (sort === "recent" ? activityAt(b).localeCompare(activityAt(a)) : 0) ||
-        (sort === "newest" ? b.createdAt.localeCompare(a.createdAt) : 0) ||
-        a.title.localeCompare(b.title, locale),
+  const rows = useProjectDirectoryRows(projects);
+  const filter = useProjectDirectoryThreadFilter();
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const needle = query.trim();
+  const machineLabel = (environmentId: EnvironmentId) =>
+    environments.find((env) => env.environmentId === environmentId)?.label ?? environmentId;
+  const matches = visibleDirectoryRows(rows, { query, sort, locale, machineLabel });
+  const { recent, earlier } = splitProjectDirectoryRows(matches, now);
+  // A search shows its matches, wherever they fall; otherwise earlier projects wait to be asked for.
+  const earlierShown = earlierOpen || needle !== "";
+  const renderRow = (row: (typeof rows)[number]) => {
+    const project = row.representative;
+    if (density === "icon") {
+      return (
+        <Pressable
+          key={row.key}
+          accessibilityRole="button"
+          accessibilityLabel={isolateText(row.title)}
+          onPress={() => onSelect(project)}
+          className="min-h-12 items-center justify-center active:opacity-70"
+        >
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={24}
+          />
+        </Pressable>
+      );
+    }
+    const signals = directorySignals(row.createdAt, row, now, relative);
+    const threadCount = counts.threads(signals.count);
+    const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
+    const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
+    const selected = filter.isSelected(row);
+    return (
+      <View key={row.key} className="flex-row items-stretch bg-grouped-card">
+        <View className="min-w-0 flex-1">
+          <ProjectDirectoryRow
+            project={project}
+            title={row.title}
+            description={density === "compact" ? undefined : (signals.relative ?? undefined)}
+            accessibilityLabel={[
+              isolateText(row.title),
+              signals.relative,
+              threadCount,
+              waiting,
+              active,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            meta={
+              density === "compact" ? undefined : (
+                <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+                  <AppText textRole="caption" className="text-foreground-muted">
+                    {threadCount}
+                  </AppText>
+                  {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
+                  {active ? <AppText textRole="caption">{active}</AppText> : null}
+                </View>
+              )
+            }
+            onPress={() => onSelect(project)}
+          />
+        </View>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: selected }}
+          accessibilityLabel={gt`Filter threads to ${{ project: isolateText(row.title) }}`}
+          onPress={() => filter.toggle(row)}
+          className="w-12 items-center justify-center active:opacity-70"
+        >
+          <SymbolView
+            name={selected ? "checkmark.circle.fill" : "circle"}
+            size={22}
+            tintColorClassName={selected ? "accent-primary" : "accent-icon-muted"}
+          />
+        </Pressable>
+      </View>
     );
-  }
+  };
+  const earlierToggle = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: earlierShown }}
+      accessibilityLabel={
+        earlierShown
+          ? gt`Hide ${{ title: labels.earlierProjects }}`
+          : gt`Show ${{ title: labels.earlierProjects }}`
+      }
+      hitSlop={8}
+      onPress={() => setEarlierOpen(!earlierOpen)}
+      className="min-h-8 justify-center px-4 active:opacity-70"
+    >
+      <AppText textRole="caption" className="text-foreground-muted">
+        {earlierShown ? gt`Hide` : gt`Show ${{ count: earlier.length }}`}
+      </AppText>
+    </Pressable>
+  );
   return (
     <Content>
       {header ? <View className="-mx-4 -mt-4">{header}</View> : null}
+      {density === "icon" ? null : <ProjectDirectoryFilterBar filter={filter} />}
       {projects.length === 0 ? (
         <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
       ) : null}
-      {projects.length > 0 && !groups.size && <Notice>{labels.noProjectsMatch}</Notice>}
-      {Array.from(groups, ([environmentId, members]) => (
-        <ListSection
-          key={environmentId}
-          title={
-            groups.size > 1 && density !== "icon"
-              ? (environments.find((env) => env.environmentId === environmentId)?.label ??
-                environmentId)
-              : undefined
-          }
-        >
-          {members.map((project) => {
-            if (density === "icon") {
-              return (
-                <Pressable
-                  key={project.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={isolateText(project.title)}
-                  onPress={() => onSelect(project)}
-                  className="min-h-12 items-center justify-center active:opacity-70"
-                >
-                  <ProjectFavicon
-                    environmentId={project.environmentId}
-                    projectTitle={project.title}
-                    workspaceRoot={project.workspaceRoot}
-                    faviconPath={project.faviconPath}
-                    projectIcon={project.projectIcon}
-                    size={24}
-                  />
-                </Pressable>
-              );
-            }
-            const signals = directorySignals(
-              project.createdAt,
-              activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
-              now,
-              relative,
-            );
-            const threadCount = counts.threads(signals.count);
-            const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
-            const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
-            return (
-              <ProjectDirectoryRow
-                key={project.id}
-                project={project}
-                title={project.title}
-                description={density === "compact" ? undefined : (signals.relative ?? undefined)}
-                accessibilityLabel={[
-                  isolateText(project.title),
-                  signals.relative,
-                  threadCount,
-                  waiting,
-                  active,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-                meta={
-                  density === "compact" ? undefined : (
-                    <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                      <AppText textRole="caption" className="text-foreground-muted">
-                        {threadCount}
-                      </AppText>
-                      {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
-                      {active ? <AppText textRole="caption">{active}</AppText> : null}
-                    </View>
-                  )
-                }
-                onPress={() => onSelect(project)}
-              />
-            );
-          })}
+      {projects.length > 0 && matches.length === 0 && <Notice>{labels.noProjectsMatch}</Notice>}
+      {recent.length > 0 ? (
+        <ListSection title={density === "icon" ? undefined : labels.recentProjects}>
+          {recent.map(renderRow)}
         </ListSection>
-      ))}
+      ) : null}
+      {earlier.length > 0 ? (
+        <ListSection
+          title={density === "icon" ? undefined : labels.earlierProjects}
+          trailing={density !== "icon" && needle === "" ? earlierToggle : undefined}
+        >
+          {density === "icon" && needle === "" ? earlierToggle : null}
+          {earlierShown ? earlier.map(renderRow) : null}
+        </ListSection>
+      ) : null}
     </Content>
   );
 }

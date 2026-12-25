@@ -425,6 +425,13 @@ function OpenCommandPaletteContent() {
         run: () => openStudio(),
       },
       {
+        key: "projects",
+        kind: "action",
+        title: m(msg("Projects")),
+        searchTerms: ["machines", "fleet", "directory", "folders", "repositories"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Projects" } }),
+      },
+      {
         key: "settings",
         kind: "action",
         title: m(msg("Open settings")),

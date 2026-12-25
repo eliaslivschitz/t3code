@@ -267,6 +267,8 @@ export interface ThreadComposerProps {
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["readVisibleThread"];
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly onLiveQueue?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["queue"];
+  readonly onLiveUi?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["uiActions"];
   readonly liveThreadFeed?:
     | import("@t3tools/client-runtime/voice-input").LiveThreadFeed
     | undefined;
@@ -2334,6 +2336,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       threadFeed: props.liveThreadFeed,
                       onSendMessage: props.onLiveMessage,
                       onStopThread: props.onLiveStop,
+                      queue: props.onLiveQueue,
+                      uiActions: props.onLiveUi,
                     })}
                     size={usesLargeControls ? "large" : "regular"}
                     disabled={isSubmissionLocked || voiceInput.busyElsewhere}

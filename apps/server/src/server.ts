@@ -88,6 +88,7 @@ import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import * as GeminiKey from "./speech/GeminiKey.ts";
+import * as LiveActions from "./speech/liveActions.ts";
 import * as LiveThreadAsk from "./speech/liveThreadAsk.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
@@ -136,6 +137,7 @@ import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts"
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as InProcessToolbox from "./mcp/InProcessToolbox.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -1129,6 +1131,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(
         speechHttpApiLayer.pipe(
           Layer.provide(LiveThreadAsk.layer),
+          Layer.provide(LiveActions.layer),
           Layer.provide(GeminiKey.layer.pipe(Layer.provide(SecretResolver.layer))),
         ),
       ),
@@ -1226,10 +1229,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(ThreadPageInteractions.layer.pipe(Layer.provideMerge(PreviewBrowser.layer))),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
-    ),
+    Layer.mergeAll(
+      PeerForwarding.layer,
+      PeerThreadRelay.layer,
+      PeerClientPairing.layer,
+      InProcessToolbox.layer,
+    ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
