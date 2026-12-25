@@ -258,7 +258,7 @@ describe("verified Magic Composer load balancing", () => {
 
   it("prefers only the selected provider's proven cloud and never sends twice", () => {
     const cloud = {
-      driver: "codex",
+      sourceEnvironmentId: source.environmentId,
       modelSelection: selection,
       repositoryKeyHash: "a".repeat(64),
       branch: "main",
@@ -275,7 +275,6 @@ describe("verified Magic Composer load balancing", () => {
       sourceAuthorized: true,
       sourceProofReceivedAt: now,
       candidates: [candidate("vps")],
-      driver: "codex",
       machinePinned: false,
       hasLocalDependencies: false,
       priorDispatch: "not-sent" as const,
@@ -284,13 +283,10 @@ describe("verified Magic Composer load balancing", () => {
     const kind = (overrides: Partial<Parameters<typeof routeVerifiedProviderExecution>[0]>) =>
       routeVerifiedProviderExecution({ ...base, ...overrides }, now).kind;
 
-    for (const driver of ["codex", "claudeAgent", "cursor", "grok", "antigravity"]) {
-      expect(kind({ driver, cloud: { ...cloud, driver } })).toBe("vendor-cloud");
-    }
+    expect(kind({})).toBe("vendor-cloud");
     for (const overrides of [
       { cloud: null },
-      { driver: "opencode", cloud: { ...cloud, driver: "opencode" } },
-      { cloud: { ...cloud, driver: "claudeAgent" } },
+      { cloud: { ...cloud, sourceEnvironmentId: EnvironmentId.make("another-host") } },
       {
         cloud: {
           ...cloud,
@@ -302,12 +298,12 @@ describe("verified Magic Composer load balancing", () => {
       { cloud: { ...cloud, capacityAvailable: false } },
       { cloud: { ...cloud, head: "d".repeat(40) } },
       { cloud: { ...cloud, receivedAt: now - 15_001 } },
-      { hasLocalDependencies: true },
       { priorDispatch: "rejected" as const },
     ]) {
       expect(kind(overrides)).toBe("environment");
     }
     expect(kind({ machinePinned: true })).toBe("unchanged");
+    expect(kind({ hasLocalDependencies: true })).toBe("unchanged");
     expect(kind({ automatic: false })).toBe("unchanged");
     expect(kind({ priorDispatch: "uncertain" })).toBe("hold");
     expect(kind({ priorDispatch: "accepted" })).toBe("hold");

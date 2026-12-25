@@ -163,18 +163,9 @@ export function isVerifiedManualLoadBalanceCandidate(input: {
   );
 }
 
-/** Drivers whose vendors run their own cloud. Membership alone never makes one eligible. */
-const VENDOR_CLOUD_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "antigravity",
-]);
-
 /** What the selected provider instance proved about its own cloud. */
 export interface VerifiedProviderCloudProof {
-  readonly driver: string;
+  readonly sourceEnvironmentId: MagicComposerCandidateResult["environmentId"];
   readonly modelSelection: ModelSelection;
   readonly repositoryKeyHash: string;
   readonly branch: string;
@@ -195,7 +186,6 @@ export type ProviderExecutionRoute =
 /** Prefers the selected provider's own cloud, then the usual verified machine routing. */
 export function routeVerifiedProviderExecution(
   input: Parameters<typeof chooseVerifiedLoadBalancedEnvironment>[0] & {
-    readonly driver: string;
     readonly machinePinned: boolean;
     readonly hasLocalDependencies: boolean;
     /** Only "not-sent" and a definite "rejected" allow another dispatch. */
@@ -207,7 +197,7 @@ export function routeVerifiedProviderExecution(
   if (input.priorDispatch === "uncertain" || input.priorDispatch === "accepted") {
     return { kind: "hold" };
   }
-  if (input.machinePinned) return { kind: "unchanged" };
+  if (input.machinePinned || input.hasLocalDependencies) return { kind: "unchanged" };
   const { source, cloud } = input;
   // A rejected send goes to a machine, so a cloud that refuses is not asked again.
   if (
@@ -216,9 +206,7 @@ export function routeVerifiedProviderExecution(
     input.automatic &&
     input.enabled &&
     input.sourceAuthorized &&
-    !input.hasLocalDependencies &&
-    VENDOR_CLOUD_DRIVERS.has(input.driver) &&
-    cloud.driver === input.driver &&
+    cloud.sourceEnvironmentId === source.environmentId &&
     sameSelection(cloud.modelSelection, source.modelSelection) &&
     freshReceipt(input.sourceProofReceivedAt, now) &&
     freshReceipt(cloud.receivedAt, now) &&
@@ -228,6 +216,9 @@ export function routeVerifiedProviderExecution(
     cloud.capabilityVerified &&
     cloud.revisionAccessible &&
     cloud.capacityAvailable &&
+    source.repositoryKeyHash &&
+    source.branch &&
+    source.head &&
     cloud.repositoryKeyHash === source.repositoryKeyHash &&
     cloud.branch === source.branch &&
     cloud.head === source.head
