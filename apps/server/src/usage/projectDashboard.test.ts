@@ -75,7 +75,7 @@ it.effect(
       const result = yield* readProjectDashboard(
         { projectId, timeZone: "UTC" },
         false,
-        (_start, _end, visit) =>
+        (_since, { accepts, visit }) =>
           Effect.sync(() => {
             const aggregator = new UsageAggregator({
               timeZone: "UTC",
@@ -100,19 +100,22 @@ it.effect(
               reportedCostUsd: 0.75,
               dedupeKey: "response",
             };
-            aggregator.add({
-              ...record,
-              timestampMs: Date.parse(date + "T01:08:00Z"),
-              dedupeKey: "shared",
-            });
-            aggregator.add(record);
-            aggregator.add(record);
-            aggregator.add({ ...record, sessionId: "elsewhere", dedupeKey: null });
-            aggregator.add({
-              ...record,
-              timestampMs: Date.parse(date + "T02:00:00Z"),
-              dedupeKey: null,
-            });
+            const records = [
+              {
+                ...record,
+                timestampMs: Date.parse(date + "T01:08:00Z"),
+                dedupeKey: "shared",
+              },
+              record,
+              record,
+              { ...record, sessionId: "elsewhere", dedupeKey: null },
+              {
+                ...record,
+                timestampMs: Date.parse(date + "T02:00:00Z"),
+                dedupeKey: null,
+              },
+            ];
+            for (const owned of records.filter(accepts)) aggregator.add(owned);
             aggregator.finish();
           }),
       );

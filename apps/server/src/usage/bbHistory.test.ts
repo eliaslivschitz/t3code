@@ -108,7 +108,7 @@ it.effect(
         }
         yield* importBbProjectHistory(frozen);
         const dashboard = (id = projectId, allowed = true) =>
-          readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed, (_start, _end, visit) =>
+          readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed, (_since, { visit }) =>
             Effect.sync(() =>
               visit(
                 {

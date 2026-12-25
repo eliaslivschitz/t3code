@@ -293,6 +293,7 @@ import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
 import * as ProcessGroupMetrics from "./resourceTelemetry/ProcessGroupMetrics.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as ResponseTimes from "./responseTimes/ResponseTimes.ts";
 import * as AntigravityUsage from "./provider/Drivers/AntigravityUsage.ts";
 import * as MuseUsageHome from "@t3tools/provider-muse/server/MuseUsageHome";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
@@ -1259,6 +1260,7 @@ const layerMakeRoutes = Layer.mergeAll(
       BeadBranchStatus.layer.pipe(
         Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),
       ),
+      ResponseTimes.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
     ).pipe(Layer.provide(layerServerSettings)),
   ),
   Layer.provide(layerServerSettings),

@@ -21,6 +21,7 @@ export const FORK_MIGRATION_NAMES = [
   [134, "BeadsThreadSync"],
   [135, "LifecycleHookRuns"],
   [136, "StudioChoices"],
+  [137, "ResponseTimeChecks"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));

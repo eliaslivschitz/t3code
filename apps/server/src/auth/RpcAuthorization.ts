@@ -334,6 +334,9 @@ export const RPC_REQUIRED_SCOPES = {
   // Both put the reader's words in front of the thread's agent, as sending a message does.
   [WS_METHODS.threadPageInteract]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadPageFlush]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadsResponseTimes]: AuthOrchestrationReadScope,
+  [WS_METHODS.threadsStatistics]: AuthOrchestrationReadScope,
+  [WS_METHODS.threadsCheckResponseTime]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

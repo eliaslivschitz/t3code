@@ -340,6 +340,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as ResponseTimes from "./responseTimes/ResponseTimes.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -3651,6 +3652,7 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const stallWatchdog = yield* StallWatchdog.StallWatchdog;
         const threadPage = yield* ThreadPageInteractions.ThreadPageInteractions;
+        const responseTimes = yield* ResponseTimes.ResponseTimes;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -5443,6 +5445,12 @@ const layerWsRpc = (
           [WS_METHODS.threadPageState]: ({ threadId }) => threadPage.state(threadId),
           [WS_METHODS.threadPageInteract]: (input) => threadPage.interact(input),
           [WS_METHODS.threadPageFlush]: ({ threadId }) => threadPage.flush(threadId),
+          [WS_METHODS.threadsStatistics]: (input) =>
+            usage
+              .threadStatistics(input, currentSession.scopes.includes(AuthDiagnosticsReadScope))
+              .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+          [WS_METHODS.threadsResponseTimes]: ({ threadId }) => responseTimes.list(threadId),
+          [WS_METHODS.threadsCheckResponseTime]: (input) => responseTimes.check(input),
           [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
           [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
           [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
@@ -5699,6 +5707,7 @@ export const layer = Layer.unwrap(
     const beads = yield* BeadsService.BeadsService;
     const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
     const threadPageInteractions = yield* ThreadPageInteractions.ThreadPageInteractions;
+    const responseTimes = yield* ResponseTimes.ResponseTimes;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5761,6 +5770,7 @@ export const layer = Layer.unwrap(
                     ThreadPageInteractions.ThreadPageInteractions,
                     threadPageInteractions,
                   ),
+                  Layer.succeed(ResponseTimes.ResponseTimes, responseTimes),
                 ),
               ),
               Layer.provide(

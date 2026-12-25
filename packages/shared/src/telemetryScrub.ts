@@ -55,6 +55,9 @@ const entropy = (value: string) => {
 const looksRandom = (value: string) =>
   (value.match(/\d/gu)?.length ?? 0) >= 2 && /[A-Za-z]/u.test(value) && entropy(value) >= 3.5;
 
+const redactLongRun = (run: string) =>
+  run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run;
+
 /** Replaces the union of what the patterns and values match, so overlaps redact whole. */
 const redactAll = (text: string, patterns: ReadonlyArray<RegExp>) => {
   const spans = patterns
@@ -120,9 +123,7 @@ export function scrubFeedbackText(
     .replaceAll(REDACTED_URL_QUERY_OR_HASH, "$1")
     .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}${quoted[0]}`)
     .replaceAll(PATH, REDACTED)
-    .replaceAll(LONG_RUN, (run) =>
-      run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run,
-    );
+    .replaceAll(LONG_RUN, redactLongRun);
   const chars = Array.from(scrubbed);
   return {
     text: chars.slice(0, maxChars).join(""),
@@ -135,6 +136,10 @@ export const scrubFeedback = (
   sensitive: ReadonlyArray<string>,
   maxChars = FEEDBACK_TEXT_MAX_CHARS,
 ): string => scrubFeedbackText(text, sensitive, maxChars).text;
+
+/** Removes only what is shaped like a secret, so a command or a message stays readable. */
+export const scrubSecrets = (text: string): string =>
+  redactAll(text, [CREDENTIAL_URL, TOKEN_PREFIX, JWT]).replaceAll(LONG_RUN, redactLongRun);
 
 const LOCAL_MODEL_PATH = /^(?:file:\/\/|~[\\/]|\.\.?[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/u;
 const MODEL_FILE = /[\\/][^\\/]+\.(?:gguf|ggml|safetensors|onnx|pt|pth|ckpt|bin)$/iu;

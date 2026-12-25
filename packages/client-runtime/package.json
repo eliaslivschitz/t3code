@@ -84,6 +84,14 @@
       "types": "./src/threadPageRelay.ts",
       "default": "./src/threadPageRelay.ts"
     },
+    "./response-times": {
+      "types": "./src/responseTimes.ts",
+      "default": "./src/responseTimes.ts"
+    },
+    "./thread-statistics": {
+      "types": "./src/threadStatistics.ts",
+      "default": "./src/threadStatistics.ts"
+    },
     "./relative-time": {
       "types": "./src/relativeTime.ts",
       "default": "./src/relativeTime.ts"

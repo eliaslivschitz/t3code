@@ -8,18 +8,19 @@ import { calculateDevHours } from "@t3tools/shared/devHours";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import { emptyBbHistory } from "./bbHistory.ts";
 import { readImportedProjectHistory } from "./bbProjectImport.ts";
 import { listedThread, topicTagColumn } from "../project/threadTopicSql.ts";
 
-import type { UsageContribution } from "./usageAggregation.ts";
-import { totalTokens } from "@t3tools/provider-core/server/usage";
+import type { OwnedUsage } from "./usageAggregation.ts";
+import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 
 const encodeSessionIds = (ids: readonly string[]) => JSON.stringify(ids);
 
 const isoDate = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
-const emptyUsage = () => ({
+export const emptyUsage = () => ({
   totalTokens: 0,
   inputTokens: null as number | null,
   outputTokens: null as number | null,
@@ -35,9 +36,12 @@ const emptyUsage = () => ({
   estimatedCostUsd: null as number | null,
 });
 
-interface Turn {
+export interface Turn {
   startedAt?: string | null | undefined;
   completedAt?: string | null | undefined;
+  /** 1 while it works. Its usage is its own already and counts once it ends. */
+  running?: number;
+  turnId?: string;
   nativeSessionId?: string | null;
   nativeTurnId?: string | null;
   providerId?: string | null;
@@ -58,10 +62,11 @@ function nativeTurnKey(turn: Pick<Turn, "providerId" | "nativeSessionId" | "nati
   return tupleKey(usageProvider(turn.providerId), turn.nativeSessionId, turn.nativeTurnId);
 }
 
-type ScanUsage = (
-  start: number,
-  end: number,
-  visit: UsageContribution,
+/** Reads the usage since `sinceMs`. Files read after `freshSinceMs` are not looked at again. */
+export type ScanUsage = (
+  sinceMs: number,
+  owned: OwnedUsage,
+  freshSinceMs?: number,
 ) => Effect.Effect<void, UsageReadError>;
 
 interface TurnSpan {
@@ -71,6 +76,11 @@ interface TurnSpan {
   turn: Turn;
 }
 
+/**
+ * The turn at work then, or else the last one to have started: a turn's final request and the
+ * helpers it left in the background are recorded after it ended. Undefined while two were at
+ * work, because nothing tells their usage apart.
+ */
 function ownerAt(spans: readonly TurnSpan[], time: number): Turn | undefined {
   let lo = 0;
   let hi = spans.length;
@@ -82,13 +92,20 @@ function ownerAt(spans: readonly TurnSpan[], time: number): Turn | undefined {
   let owner: Turn | undefined;
   for (let i = lo - 1; i >= 0 && spans[i]!.latestEnd >= time; i--) {
     if (spans[i]!.end < time) continue;
+    // A turn left open is over once its session went on to another.
+    if (owner && spans[i]!.end === Infinity) continue;
     if (owner) return undefined;
     owner = spans[i]!.turn;
   }
-  return owner;
+  return owner ?? spans[lo - 1]?.turn;
 }
 
-const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals")(function* (
+const sessionKey = (provider: string, sessionId: string) => `${provider}\0${sessionId}`;
+
+const sessionOf = ({ providerId, nativeSessionId }: Turn) =>
+  providerId && nativeSessionId ? sessionKey(usageProvider(providerId), nativeSessionId) : null;
+
+export const transcriptTotals = Effect.fn("UsageService.transcriptTotals")(function* (
   turns: readonly Turn[],
   messages: readonly {
     nativeSessionId: string | null;
@@ -112,8 +129,8 @@ const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals"
   }
   const sessions = new Map<string, TurnSpan[]>();
   let first = Infinity;
-  let last = -Infinity;
-  for (const turn of turns) {
+  const counted = new Set(turns.filter((turn) => !turn.running));
+  for (const turn of counted) {
     const thread = threads.get(turn.threadId) ?? emptyUsage();
     threads.set(turn.threadId, thread);
     thread.totalTurns++;
@@ -121,28 +138,26 @@ const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals"
   }
   if (!scan) return { project, threads };
   for (const turn of [...turns, ...foreignTurns]) {
-    if (!turn.nativeSessionId || !turn.providerId) continue;
+    const session = sessionOf(turn);
+    if (session === null) continue;
     const archive = ranges.get(
       tupleKey(turn.threadId.replace(/^bb-history:/, ""), turn.nativeSessionId, turn.nativeTurnId),
     );
     const start = turn.startedAt ? Date.parse(turn.startedAt) : archive?.start;
-    const end = turn.completedAt ? Date.parse(turn.completedAt) : archive?.end;
+    const ended = turn.completedAt ? Date.parse(turn.completedAt) : archive?.end;
+    const end = turn.running ? Infinity : ended;
     if (
       start === undefined ||
       end === undefined ||
-      !Number.isFinite(start) ||
-      !Number.isFinite(end) ||
+      Number.isNaN(start) ||
+      Number.isNaN(end) ||
       start > end
     )
       continue;
-    const key = tupleKey(usageProvider(turn.providerId), turn.nativeSessionId);
-    const group = sessions.get(key) ?? [];
+    const group = sessions.get(session) ?? [];
     group.push({ start, end, latestEnd: end, turn });
-    sessions.set(key, group);
-    if (threads.has(turn.threadId)) {
-      first = Math.min(first, start);
-      last = Math.max(last, end);
-    }
+    sessions.set(session, group);
+    if (counted.has(turn)) first = Math.min(first, start);
   }
   for (const spans of sessions.values()) {
     spans.sort((a, b) => a.start - b.start);
@@ -152,13 +167,19 @@ const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals"
       span.latestEnd = latest;
     }
   }
-  const seen = new Set<Turn>();
+  const ownerOf = (record: UsageRecord) => {
+    const spans = sessions.get(sessionKey(record.provider, record.sessionId));
+    const turn = spans && ownerAt(spans, record.timestampMs);
+    return turn && counted.has(turn) ? turn : undefined;
+  };
+  const measured = new Set<string | null>();
   const unpriced = new Set<Turn>();
-  if (first <= last)
-    yield* scan(first, last, (record, price) => {
-      const spans = sessions.get(tupleKey(record.provider, record.sessionId));
-      const turn = spans && ownerAt(spans, record.timestampMs);
-      if (!turn || !threads.has(turn.threadId)) return;
+  if (first < Infinity) {
+    const sessionIds = new Set([...counted].flatMap((turn) => turn.nativeSessionId ?? []));
+    const accepts = (record: UsageRecord) => ownerOf(record) !== undefined;
+    const visit: OwnedUsage["visit"] = (record, price) => {
+      const turn = ownerOf(record);
+      if (!turn) return;
       const t = record.totals;
       for (const dest of [project, threads.get(turn.threadId)!]) {
         dest.totalTokens += totalTokens(t);
@@ -178,10 +199,14 @@ const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals"
           dest[field] = (dest[field] ?? 0) + price.costUsd;
         }
       }
-      seen.add(turn);
+      measured.add(sessionOf(turn));
       if (price.costSource === "unpriced") unpriced.add(turn);
-    });
-  for (const turn of seen) {
+    };
+    yield* scan(first, { sessionIds, accepts, visit });
+  }
+  for (const turn of counted) {
+    // Beside turns with usage, one without any stopped before its first request.
+    if (!measured.has(sessionOf(turn))) continue;
     for (const dest of [project, threads.get(turn.threadId)!]) {
       dest.measuredTurns++;
       dest.completeTurns++;
@@ -190,6 +215,70 @@ const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals"
   }
   return { project, threads };
 });
+
+/**
+ * The turns of the threads `where` picks as `t`. Rolled-back and archived work still incurred
+ * usage. A fork's inherited history is referenced by the UI, while each provider turn has exactly
+ * one owning thread here. A turn that a crash left open ended with its run.
+ */
+export const selectTurns = (sql: SqlClient.SqlClient, where: Statement.Fragment) => sql<Turn>`
+  SELECT t.thread_id AS threadId, a.run_id AS runId, p.provider_turn_id AS turnId,
+    p.started_at AS startedAt, coalesce(p.completed_at, r.completed_at) AS completedAt,
+    p.status = 'running' AND r.completed_at IS NULL AS running,
+    coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
+    coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),
+      json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId,
+    json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId
+  FROM orchestration_v2_projection_threads t
+  JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
+  LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = p.provider_thread_id
+  LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = p.run_attempt_id
+  LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
+  WHERE ${where} AND p.status <> 'pending'
+    AND json_extract(p.payload_json,'$.turnTokenUsage.localCommand') IS NOT 1
+    AND json_extract(p.payload_json,'$.promptDropped') IS NOT 1`;
+
+/** A native session can be resumed in another thread, whose turns then own their part of its usage. */
+export const selectForeignTurns = Effect.fn("UsageService.selectForeignTurns")(function* (
+  sql: SqlClient.SqlClient,
+  where: Statement.Fragment,
+  turns: readonly Turn[],
+) {
+  const sessionIds = new Set(turns.flatMap((turn) => turn.nativeSessionId ?? []));
+  if (sessionIds.size === 0) return [];
+  // Checked first, because it spares most other turns from having their JSON read.
+  const first = turns.map((turn) => turn.startedAt ?? "").toSorted()[0];
+  return yield* selectTurns(
+    sql,
+    sql`NOT (${where}) AND (p.completed_at IS NULL OR p.completed_at >= ${first})
+      AND nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds([...sessionIds])}))`,
+  );
+});
+
+/** What the person wrote in the threads `where` picks as `t`, and the replies to it. */
+export const selectMessages = (sql: SqlClient.SqlClient, where: Statement.Fragment) => sql<{
+  threadId: string;
+  role: "user" | "assistant";
+  timestamp: string;
+  runId: string | null;
+}>`
+  SELECT t.thread_id AS threadId, m.role, m.run_id AS runId,
+    CASE m.role WHEN 'assistant' THEN m.updated_at ELSE m.created_at END AS timestamp
+  FROM orchestration_v2_projection_threads t
+  JOIN orchestration_v2_projection_messages m ON m.thread_id = t.thread_id
+  LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id
+  LEFT JOIN orchestration_v2_projection_messages origin ON origin.message_id = json_extract(r.payload_json,'$.userMessageId')
+  WHERE ${where} AND m.streaming = 0 AND m.role IN ('user','assistant')
+    AND json_extract(m.payload_json,'$.notification') IS NULL
+    AND json_extract(m.payload_json,'$.scheduledTaskId') IS NULL
+    AND json_extract(m.payload_json,'$.idleCompaction') IS NULL
+    AND json_extract(m.payload_json,'$.delegatedCompletion') IS NULL
+    AND (m.role <> 'user' OR coalesce(json_extract(m.payload_json,'$.createdBy'),'user') = 'user')
+    AND (m.role = 'user' OR (
+      coalesce(json_extract(origin.payload_json,'$.createdBy'),'user') = 'user'
+      AND json_extract(origin.payload_json,'$.scheduledTaskId') IS NULL
+      AND json_extract(origin.payload_json,'$.notification') IS NULL
+    ))`;
 
 export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard")(function* (
   input: ProjectDashboardInput,
@@ -216,44 +305,8 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
         json_extract(t.payload_json,'$.settledOverride') = 'settled' AS settled
       FROM orchestration_v2_projection_threads t WHERE ${selected} AND ${listedThread(sql)}
       ORDER BY t.updated_at DESC, t.thread_id`;
-    // Rolled-back and archived work still incurred usage. A fork's inherited history is
-    // referenced by the UI, while each provider turn has exactly one owning thread here.
-    const turns = yield* sql<Turn>`
-      SELECT p.started_at AS startedAt, p.completed_at AS completedAt, t.thread_id AS threadId, a.run_id AS runId,
-        coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
-        coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),
-          json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId,
-        json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId
-      FROM orchestration_v2_projection_threads t
-      JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
-      LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = p.provider_thread_id
-      LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = p.run_attempt_id
-      WHERE ${selected} AND p.status NOT IN ('running','pending')
-        AND json_extract(p.payload_json,'$.turnTokenUsage.localCommand') IS NOT 1
-        AND json_extract(p.payload_json,'$.promptDropped') IS NOT 1`;
-    const messages = yield* sql<{
-      threadId: string;
-      role: "user" | "assistant";
-      timestamp: string;
-      runId: string | null;
-    }>`
-      SELECT t.thread_id AS threadId, m.role, m.run_id AS runId,
-        CASE m.role WHEN 'assistant' THEN m.updated_at ELSE m.created_at END AS timestamp
-      FROM orchestration_v2_projection_threads t
-      JOIN orchestration_v2_projection_messages m ON m.thread_id = t.thread_id
-      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id
-      LEFT JOIN orchestration_v2_projection_messages origin ON origin.message_id = json_extract(r.payload_json,'$.userMessageId')
-      WHERE ${selected} AND m.streaming = 0 AND m.role IN ('user','assistant')
-        AND json_extract(m.payload_json,'$.notification') IS NULL
-        AND json_extract(m.payload_json,'$.scheduledTaskId') IS NULL
-        AND json_extract(m.payload_json,'$.idleCompaction') IS NULL
-        AND json_extract(m.payload_json,'$.delegatedCompletion') IS NULL
-        AND (m.role <> 'user' OR coalesce(json_extract(m.payload_json,'$.createdBy'),'user') = 'user')
-        AND (m.role = 'user' OR (
-          coalesce(json_extract(origin.payload_json,'$.createdBy'),'user') = 'user'
-          AND json_extract(origin.payload_json,'$.scheduledTaskId') IS NULL
-          AND json_extract(origin.payload_json,'$.notification') IS NULL
-        ))`;
+    const turns = yield* selectTurns(sql, selected);
+    const messages = yield* selectMessages(sql, selected);
     return { threads, turns, messages };
   });
   const data = yield* sql.withTransaction(read).pipe(
@@ -301,32 +354,19 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
       turns.push(turn);
     }
   }
-  // A native session can be resumed in another project. Its overlapping turns cannot own the same usage twice.
-  const sessionIds = [
-    ...new Set(turns.flatMap((turn) => (turn.nativeSessionId ? [turn.nativeSessionId] : []))),
-  ];
-  const foreignTurns =
-    scanUsage && sessionIds.length
-      ? yield* sql<Turn>`
-    SELECT p.thread_id AS threadId, p.started_at AS startedAt, p.completed_at AS completedAt,
-      coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
-      coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId
-    FROM orchestration_v2_projection_provider_turns p
-    JOIN orchestration_v2_projection_threads t ON t.thread_id=p.thread_id
-    LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id=p.provider_thread_id
-    WHERE t.project_id <> ${input.projectId} AND nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds(sessionIds)}))
-    AND p.started_at IS NOT NULL AND p.completed_at IS NOT NULL`.pipe(
-          Effect.mapError(
-            (cause) =>
-              new UsageReadError({
-                reason: "scanFailed",
-                detail: "Project usage ownership could not be read.",
-                cause,
-              }),
-          ),
-        )
-      : [];
-  const usage = yield* projectTranscriptTotals(turns, archive.messages, scanUsage, foreignTurns);
+  const foreignTurns = scanUsage
+    ? yield* selectForeignTurns(sql, selected, turns).pipe(
+        Effect.mapError(
+          (cause) =>
+            new UsageReadError({
+              reason: "scanFailed",
+              detail: "Project usage ownership could not be read.",
+              cause,
+            }),
+        ),
+      )
+    : [];
+  const usage = yield* transcriptTotals(turns, archive.messages, scanUsage, foreignTurns);
   const activities = data.messages.map(({ threadId, role, timestamp }) => ({
     threadId,
     role,

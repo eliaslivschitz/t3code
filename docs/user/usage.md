@@ -7,9 +7,13 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 
 ## Inspect one project
 
-Open **Projects** and choose the project on the environment where you worked. The dashboard shows the recorded date range. T3 imports matching BB project history once and keeps it in its own database. Its time and tokens count toward the project totals, but its threads are not listed. After import, the dashboard works even if you remove BB. New T3 activity continues to count toward the project totals. Project tokens and costs come from the same provider records as Usage, including your model filters and price overrides. A record counts when its provider session and timestamp match a single project turn. Expand usage to check coverage. Older threads can contribute to development time even when their provider recorded no token counts.
+Open **Projects** and choose the project on the environment where you worked. The dashboard shows the recorded date range. T3 imports matching BB project history once and keeps it in its own database. Its time and tokens count toward the project totals, but its threads are not listed. After import, the dashboard works even if you remove BB. New T3 activity continues to count toward the project totals. Project tokens and costs come from the same provider records as Usage, including your model filters and price overrides. A record counts toward the turn that was running in its provider session, or the last one before it. Expand usage to check coverage. Older threads can contribute to development time even when their provider recorded no token counts.
 
 The 30-minute session estimate groups nearby prompts and replies. Compare it with the union of overlapping thread windows or the span from the first prompt to the last message each day. Project time accounts for work happening in parallel across threads. Select an interval in the activity chart to inspect it.
+
+## Inspect one thread
+
+Open the thread's page. Its overview starts with when the thread began, how long the agent worked, its tokens and estimated cost, and the development time that your messages show. A page that an agent wrote has the main numbers in one line at the top. Helper agents that ran in their own session are counted in their own line only.
 
 ## Understand your usage
 

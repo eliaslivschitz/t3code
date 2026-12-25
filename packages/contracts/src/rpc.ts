@@ -282,6 +282,13 @@ import {
   ThreadPageState,
   ThreadPageStateInput,
 } from "./threadPage.ts";
+import {
+  CheckResponseTimeInput,
+  ResponseTimeCheck,
+  ResponseTimesError,
+  ThreadResponseTimes,
+  ThreadResponseTimesInput,
+} from "./responseTimes.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -576,6 +583,7 @@ import {
 } from "./whatsapp.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
+import { ThreadStatistics, ThreadStatisticsInput } from "./threadStatistics.ts";
 import {
   ProjectTopicRenameInput,
   ProjectTopicRenameResult,
@@ -1048,6 +1056,10 @@ export const WS_METHODS = {
   threadPageState: "threadPage.state",
   threadPageInteract: "threadPage.interact",
   threadPageFlush: "threadPage.flush",
+
+  threadsResponseTimes: "threads.responseTimes",
+  threadsCheckResponseTime: "threads.checkResponseTime",
+  threadsStatistics: "threads.statistics",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3003,6 +3015,27 @@ const WsThreadPageFlushRpc = Rpc.make(WS_METHODS.threadPageFlush, {
   error: threadPageRpcError,
 });
 
+const responseTimesRpcError = Schema.Union([ResponseTimesError, EnvironmentAuthorizationError]);
+
+const WsThreadsResponseTimesRpc = Rpc.make(WS_METHODS.threadsResponseTimes, {
+  payload: ThreadResponseTimesInput,
+  success: ThreadResponseTimes,
+  error: responseTimesRpcError,
+});
+
+/** Runs a model on this environment's providers; asking while one runs joins it. */
+const WsThreadsCheckResponseTimeRpc = Rpc.make(WS_METHODS.threadsCheckResponseTime, {
+  payload: CheckResponseTimeInput,
+  success: ResponseTimeCheck,
+  error: responseTimesRpcError,
+});
+
+const WsThreadsStatisticsRpc = Rpc.make(WS_METHODS.threadsStatistics, {
+  payload: ThreadStatisticsInput,
+  success: ThreadStatistics,
+  error: Schema.Union([UsageReadError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3878,6 +3911,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadPageStateRpc,
   WsThreadPageInteractRpc,
   WsThreadPageFlushRpc,
+  WsThreadsResponseTimesRpc,
+  WsThreadsCheckResponseTimeRpc,
+  WsThreadsStatisticsRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
