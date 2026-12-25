@@ -32,16 +32,9 @@ export type ProjectPage =
       readonly kind: "directory";
       readonly content: Pick<
         Directory,
-        | "projects"
-        | "labels"
-        | "emptyMessage"
-        | "query"
-        | "sort"
-        | "density"
-        | "rail"
-        | "selectLabel"
+        "projects" | "labels" | "emptyMessage" | "query" | "sort" | "density" | "rail"
       > & {
-        /** The selection keys ticked, as the thread list filter has them. Absent: no ticks. */
+        /** The selection key matching the thread list's active project filter. */
         readonly selected?: ReadonlyArray<string>;
         /** Enables in-document two-finger pinch and ctrl/cmd-wheel density zoom. */
         readonly zoomable?: boolean;
@@ -93,7 +86,6 @@ export type ProjectPageAction =
   | ProjectTasksAction
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "settings" }
-  | { readonly kind: "toggle-project"; readonly selectionKey: string }
   | { readonly kind: "density"; readonly density: ProjectDirectoryDensity }
   | { readonly kind: "open-only"; readonly openOnly: boolean }
   | { readonly kind: "pulse-filter"; readonly filter: ProjectPulseFilter }
@@ -135,12 +127,6 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
         "projectId" in message &&
         typeof message.projectId === "string"
         ? { kind: "project", environmentId: message.environmentId, projectId: message.projectId }
-        : null;
-    case "toggle-project":
-      return "selectionKey" in message &&
-        typeof message.selectionKey === "string" &&
-        message.selectionKey !== ""
-        ? { kind: "toggle-project", selectionKey: message.selectionKey }
         : null;
     case "density":
       return "density" in message && isProjectDirectoryDensity(message.density)

@@ -120,17 +120,6 @@ it("takes the tasks view's actions only whole, with a one-line reason the server
   }
 });
 
-it("takes a project selection toggle only with a selection key", () => {
-  const parse = (action: object) => parseProjectPageAction(JSON.stringify(action));
-  expect(parse({ kind: "toggle-project", selectionKey: "scope-1" })).toEqual({
-    kind: "toggle-project",
-    selectionKey: "scope-1",
-  });
-  expect(parse({ kind: "toggle-project" })).toBe(null);
-  expect(parse({ kind: "toggle-project", selectionKey: "" })).toBe(null);
-  expect(parse({ kind: "toggle-project", selectionKey: 3 })).toBe(null);
-});
-
 it("accepts only known project directory densities", () => {
   const parse = (action: object) => parseProjectPageAction(JSON.stringify(action));
   for (const density of ["icon", "compact", "full", "expanded"]) {

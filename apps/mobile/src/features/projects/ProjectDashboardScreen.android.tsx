@@ -341,12 +341,10 @@ function useDirectoryPage(
       density,
       rail,
       zoomable,
-      // The narrow rail of bare icons has no room for a tick beside each project.
       ...(rail
         ? {}
         : {
             selected: rows.filter((row) => filter.isSelected(row)).map((row) => row.key),
-            selectLabel: gt`Filter threads to`,
           }),
       emptyMessage: rows.length
         ? undefined
@@ -368,18 +366,16 @@ function directoryActionHandler(
       onDensityChange?.(action.density);
       return;
     }
-    if (action.kind === "toggle-project") {
-      const row = rows.find((candidate) => candidate.key === action.selectionKey);
-      if (row) filter.toggle(row);
-      return;
-    }
     if (action.kind !== "project") return;
     const row = rows.find(
       ({ representative }) =>
         representative.environmentId === action.environmentId &&
         representative.id === action.projectId,
     );
-    if (row) onSelect(row.representative);
+    if (row) {
+      filter.select(row);
+      onSelect(row.representative);
+    }
   };
 }
 

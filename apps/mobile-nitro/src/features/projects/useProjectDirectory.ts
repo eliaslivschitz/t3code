@@ -47,7 +47,6 @@ export interface ProjectDirectoryThreadFilter {
   readonly activeTitle: string | null;
   readonly canRestore: boolean;
   readonly isSelected: (row: FilterRow) => boolean;
-  readonly toggle: (row: FilterRow) => void;
   /** Filters the thread list to the row, whether or not it already is. */
   readonly select: (row: FilterRow) => void;
   readonly clear: () => void;
@@ -63,8 +62,7 @@ const saveThreadListFilters = (
 
 /**
  * The Chats list's own project filter (`preferences.threadListFilters`), driven from the
- * Projects page: a ticked row is that filter, not a copy. The list filters one project at a
- * time, so choosing another replaces it.
+ * Projects page. The list filters one project at a time, so opening another replaces it.
  */
 export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter {
   const m = useMessages();
@@ -101,14 +99,6 @@ export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter 
     canRestore: active === null && cleared !== null,
     isSelected,
     select,
-    toggle: (row) => {
-      if (isSelected(row)) {
-        setCleared(null);
-        saveThreadListFilters({ projectKey: null });
-        return;
-      }
-      select(row);
-    },
     clear: () => {
       if (active === null) return;
       setCleared({ environmentId: selectedEnvironmentId, projectKey: threadListFilters.projectKey });

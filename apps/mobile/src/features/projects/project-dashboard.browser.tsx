@@ -74,10 +74,7 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
         locale={locale}
         renderLink={link}
         {...(zoomable ? { onDensityChange: (density) => send({ kind: "density", density }) } : {})}
-        {...(selected && {
-          selected: new Set(selected),
-          onToggleSelect: ({ selectionKey }) => send({ kind: "toggle-project", selectionKey }),
-        })}
+        {...(selected ? { selected: new Set(selected) } : {})}
       />,
     );
     return;

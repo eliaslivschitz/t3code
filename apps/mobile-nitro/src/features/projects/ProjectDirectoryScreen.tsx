@@ -23,7 +23,6 @@ import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { environmentProjects, steadyNavigationThreadShellsAtom } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
@@ -41,7 +40,7 @@ import {
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
-/** Open the project and its checkouts, or use the adjacent control to filter Chats in place. */
+/** Open the project and its checkouts, filtering Chats to it. */
 export function ProjectDirectoryScreen() {
   const m = useMessages();
   const theme = useTheme();
@@ -103,8 +102,8 @@ export function ProjectDirectoryScreen() {
   ]);
 
   const openProject = (row: ProjectDirectoryRow) => {
+    filter.select(row);
     if (row.representative.isScratch) {
-      filter.select(row);
       openAppLink({ kind: "chats" });
     } else {
       navigation.push("Project", { groupKey: row.key });
@@ -202,97 +201,71 @@ export function ProjectDirectoryScreen() {
     const stats = [relative, counts.threads(row.threadCount), waiting, active]
       .filter(Boolean)
       .join(" · ");
-    const selected = filter.isSelected(row);
     const iconSize = density === "compact" ? 20 : density === "expanded" ? 38 : 26;
     const rowPaddingY = density === "compact" ? 8 : density === "expanded" ? 14 : 11;
     const machineNames = row.environmentIds.map(machineLabel).join(" · ");
     return (
-      <View key={row.key} layout={{ flexDirection: "row", alignItems: "center" }}>
-        <Pressable
-          layout={{
-            flex: 1,
-            flexDirection: "row",
-            alignItems: density === "expanded" ? "flex-start" : "center",
-            gap: density === "expanded" ? 12 : 10,
-            paddingLeft: 14,
-            paddingRight: 8,
-            paddingTop: rowPaddingY,
-            paddingBottom: rowPaddingY,
-          }}
-          onPress={() => openProject(row)}
-        >
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            projectTitle={row.title}
-            workspaceRoot={project.workspaceRoot}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={iconSize}
-          />
-          <View layout={{ flex: 1, gap: density === "expanded" ? 4 : 2 }}>
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text
-                fontSize={density === "expanded" ? size("body") + 1 : size("body")}
-                fontWeight={density === "expanded" ? "semibold" : "medium"}
-                color={theme.foreground}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                layout={{ flex: 1 }}
-              >
-                {row.title}
-              </Text>
-              {density === "compact" && row.threadCount > 0 ? (
-                <Text fontSize={size("caption")} color={theme.muted}>
-                  {String(row.threadCount)}
-                </Text>
-              ) : null}
-            </View>
-            {density !== "compact" ? (
-              <Text
-                fontSize={size("footnote")}
-                color={theme.muted}
-                numberOfLines={density === "expanded" ? 2 : 1}
-                ellipsizeMode="tail"
-              >
-                {stats}
-              </Text>
-            ) : null}
-            {density === "expanded" ? (
-              <Text
-                fontSize={size("caption")}
-                color={theme.tertiary}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-              >
-                {[machineNames, project.workspaceRoot].filter(Boolean).join(" · ")}
+      <Pressable
+        key={row.key}
+        layout={{
+          flexDirection: "row",
+          alignItems: density === "expanded" ? "flex-start" : "center",
+          gap: density === "expanded" ? 12 : 10,
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: rowPaddingY,
+          paddingBottom: rowPaddingY,
+        }}
+        onPress={() => openProject(row)}
+      >
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          projectTitle={row.title}
+          workspaceRoot={project.workspaceRoot}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={iconSize}
+        />
+        <View layout={{ flex: 1, gap: density === "expanded" ? 4 : 2 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text
+              fontSize={density === "expanded" ? size("body") + 1 : size("body")}
+              fontWeight={density === "expanded" ? "semibold" : "medium"}
+              color={theme.foreground}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flex: 1 }}
+            >
+              {row.title}
+            </Text>
+            {density === "compact" && row.threadCount > 0 ? (
+              <Text fontSize={size("caption")} color={theme.muted}>
+                {String(row.threadCount)}
               </Text>
             ) : null}
           </View>
-        </Pressable>
-        <Pressable
-          layout={{
-            minWidth: 52,
-            paddingLeft: 6,
-            paddingRight: 6,
-            alignSelf: "stretch",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 2,
-          }}
-          onPress={() => filter.toggle(row)}
-        >
-          <Icon
-            name={selected ? "checkmark.circle.fill" : "circle"}
-            size={22}
-            color={selected ? theme.primaryText : theme.chevron}
-          />
           {density !== "compact" ? (
-            <Text fontSize={size("caption")} color={selected ? theme.primaryText : theme.muted}>
-              {selected ? m(msg("Clear")) : m(msg("Filter"))}
+            <Text
+              fontSize={size("footnote")}
+              color={theme.muted}
+              numberOfLines={density === "expanded" ? 2 : 1}
+              ellipsizeMode="tail"
+            >
+              {stats}
             </Text>
           ) : null}
-        </Pressable>
-      </View>
+          {density === "expanded" ? (
+            <Text
+              fontSize={size("caption")}
+              color={theme.tertiary}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {[machineNames, project.workspaceRoot].filter(Boolean).join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
     );
   };
 

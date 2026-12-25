@@ -160,8 +160,8 @@ export function useNewProjectThread(environmentId: string, projectId: string, em
 }
 
 /**
- * Turns the thread list's own project filter on or off for this project, which opening its page
- * never does. Null for an archived project, which the list has no filter for.
+ * Turns the thread list's own project filter on or off for this project.
+ * Null for an archived project, which the list has no filter for.
  */
 export function useProjectThreadFilter(
   environmentId: string,

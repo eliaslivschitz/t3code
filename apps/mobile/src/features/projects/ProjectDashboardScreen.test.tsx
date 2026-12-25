@@ -353,7 +353,7 @@ vi.mock("./projectDirectoryFilter", () => ({
     activeTitle: null,
     canRestore: false,
     isSelected: () => false,
-    toggle: () => undefined,
+    select: () => undefined,
     clear: () => undefined,
     restore: () => undefined,
   }),
@@ -605,11 +605,7 @@ it("filters and orders project rows from the directory app bar", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
-  const titles = () =>
-    Array.from(
-      container.querySelectorAll('button:not([aria-label^="Filter threads to"])'),
-      (row) => row.textContent,
-    );
+  const titles = () => Array.from(container.querySelectorAll("button"), (row) => row.textContent);
   try {
     await act(() => root.render(<ProjectDirectoryScreen />));
     expect(titles()).toEqual(["Zulu", "Alpha"]);

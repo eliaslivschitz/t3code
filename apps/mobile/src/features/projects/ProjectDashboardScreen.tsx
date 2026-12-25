@@ -275,7 +275,7 @@ function ProjectDirectoryIconGrid({
 }: {
   readonly rows: ReturnType<typeof useProjectDirectoryRows>;
   readonly isSelected: (row: ReturnType<typeof useProjectDirectoryRows>[number]) => boolean;
-  readonly onSelect: (project: EnvironmentProject) => void;
+  readonly onSelect: (row: ReturnType<typeof useProjectDirectoryRows>[number]) => void;
 }) {
   return (
     <View className="flex-row flex-wrap gap-2.5">
@@ -289,7 +289,7 @@ function ProjectDirectoryIconGrid({
             key={row.key}
             accessibilityRole="button"
             accessibilityLabel={isolateText(row.title)}
-            onPress={() => onSelect(project)}
+            onPress={() => onSelect(row)}
             className={cn(
               "min-w-[78px] grow basis-[22%] items-center gap-1.5 rounded-2xl bg-grouped-card px-2 py-3 active:opacity-70",
               selected && "border border-primary",
@@ -363,6 +363,10 @@ export function ProjectDirectoryList({
   // A search shows its matches, wherever they fall; otherwise earlier projects wait to be asked for.
   const earlierShown = earlierOpen || needle !== "";
   const iconGrid = density === "icon" && !rail;
+  const selectRow = (row: (typeof rows)[number]) => {
+    filter.select(row);
+    onSelect(row.representative);
+  };
   const renderRow = (row: (typeof rows)[number]) => {
     const project = row.representative;
     if (density === "icon" && rail) {
@@ -371,7 +375,7 @@ export function ProjectDirectoryList({
           key={row.key}
           accessibilityRole="button"
           accessibilityLabel={isolateText(row.title)}
-          onPress={() => onSelect(project)}
+          onPress={() => selectRow(row)}
           className="min-h-12 items-center justify-center active:opacity-70"
         >
           <ProjectFavicon
@@ -389,7 +393,6 @@ export function ProjectDirectoryList({
     const threadCount = counts.threads(signals.count);
     const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
     const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
-    const selected = filter.isSelected(row);
     const iconSize = density === "compact" ? 20 : density === "expanded" ? 38 : 22;
     const expandedContext =
       density === "expanded"
@@ -398,62 +401,40 @@ export function ProjectDirectoryList({
             .join(" · ")
         : undefined;
     return (
-      <View key={row.key} className="flex-row items-stretch bg-grouped-card">
-        <View className="min-w-0 flex-1">
-          <ProjectDirectoryRow
-            project={project}
-            title={row.title}
-            iconSize={iconSize}
-            description={
-              density === "compact"
-                ? undefined
-                : density === "expanded"
-                  ? [signals.relative, expandedContext].filter(Boolean).join(" · ")
-                  : (signals.relative ?? undefined)
-            }
-            accessibilityLabel={[
-              isolateText(row.title),
-              signals.relative,
-              threadCount,
-              waiting,
-              active,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            meta={
-              density === "compact" ? (
-                signals.count > 0 ? (
-                  <AppText textRole="caption" className="text-foreground-muted">
-                    {signals.count.toLocaleString(locale)}
-                  </AppText>
-                ) : undefined
-              ) : (
-                <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                  <AppText textRole="caption" className="text-foreground-muted">
-                    {threadCount}
-                  </AppText>
-                  {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
-                  {active ? <AppText textRole="caption">{active}</AppText> : null}
-                </View>
-              )
-            }
-            onPress={() => onSelect(project)}
-          />
-        </View>
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: selected }}
-          accessibilityLabel={gt`Filter threads to ${{ project: isolateText(row.title) }}`}
-          onPress={() => filter.toggle(row)}
-          className="w-12 items-center justify-center active:opacity-70"
-        >
-          <SymbolView
-            name={selected ? "checkmark.circle.fill" : "circle"}
-            size={22}
-            tintColorClassName={selected ? "accent-primary" : "accent-icon-muted"}
-          />
-        </Pressable>
-      </View>
+      <ProjectDirectoryRow
+        key={row.key}
+        project={project}
+        title={row.title}
+        iconSize={iconSize}
+        description={
+          density === "compact"
+            ? undefined
+            : density === "expanded"
+              ? [signals.relative, expandedContext].filter(Boolean).join(" · ")
+              : (signals.relative ?? undefined)
+        }
+        accessibilityLabel={[isolateText(row.title), signals.relative, threadCount, waiting, active]
+          .filter(Boolean)
+          .join(", ")}
+        meta={
+          density === "compact" ? (
+            signals.count > 0 ? (
+              <AppText textRole="caption" className="text-foreground-muted">
+                {signals.count.toLocaleString(locale)}
+              </AppText>
+            ) : undefined
+          ) : (
+            <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+              <AppText textRole="caption" className="text-foreground-muted">
+                {threadCount}
+              </AppText>
+              {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
+              {active ? <AppText textRole="caption">{active}</AppText> : null}
+            </View>
+          )
+        }
+        onPress={() => selectRow(row)}
+      />
     );
   };
   const earlierToggle = (
@@ -498,7 +479,7 @@ export function ProjectDirectoryList({
               <ProjectDirectoryIconGrid
                 rows={recent}
                 isSelected={filter.isSelected}
-                onSelect={onSelect}
+                onSelect={selectRow}
               />
             </View>
           ) : (
@@ -520,7 +501,7 @@ export function ProjectDirectoryList({
                 <ProjectDirectoryIconGrid
                   rows={earlier}
                   isSelected={filter.isSelected}
-                  onSelect={onSelect}
+                  onSelect={selectRow}
                 />
               ) : null}
             </View>

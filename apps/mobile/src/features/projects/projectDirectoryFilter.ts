@@ -19,14 +19,15 @@ export interface ProjectDirectoryThreadFilter {
   readonly activeTitle: string | null;
   readonly canRestore: boolean;
   readonly isSelected: (row: FilterRow) => boolean;
-  readonly toggle: (row: FilterRow) => void;
+  /** Filters the thread list to the row, whether or not it already is. */
+  readonly select: (row: FilterRow) => void;
   readonly clear: () => void;
   readonly restore: () => void;
 }
 
 /**
- * The mobile thread list's own project filter, driven from the Projects page: a ticked row is
- * that filter, not a copy. The list holds one project at a time, so ticking another replaces it.
+ * The mobile thread list's own project filter, driven from the Projects page.
+ * The list holds one project at a time, so opening another replaces it.
  */
 export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter {
   const resolve = useMessages();
@@ -54,12 +55,7 @@ export function useProjectDirectoryThreadFilter(): ProjectDirectoryThreadFilter 
     activeTitle: active?.title ?? null,
     canRestore: active === null && cleared !== null,
     isSelected,
-    toggle: (row) => {
-      if (isSelected(row)) {
-        setCleared(null);
-        setSelectedProjectKey(null);
-        return;
-      }
+    select: (row) => {
       const scope = filterScopeForRow(scopes, row);
       if (scope === null) return;
       setCleared(null);
