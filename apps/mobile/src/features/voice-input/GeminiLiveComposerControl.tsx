@@ -6,6 +6,7 @@ import {
   liveProviderNames,
   type LiveCallOptions,
   type LiveCaptionsStore,
+  type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,26 +14,40 @@ import { useFocusEffect } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
+import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import {
+  use,
   useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type Ref,
 } from "react";
-import { AppState, Linking, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  AppState,
+  Keyboard,
+  Linking,
+  Pressable,
+  useWindowDimensions,
+  View,
+  type ViewInstance,
+} from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { environmentSession } from "../../state/session";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { hasStudio, openStudioAt } from "../studio/openStudio";
+import { DictationPipelinesList, useDictationPipelines } from "./DictationPipelinesList";
 import {
   GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS,
   LIVE_CALL_PRESENTER,
@@ -46,6 +61,15 @@ import {
 import { mobileLiveNotebook } from "./geminiLiveNotebook";
 import { LiveCallOrb, useLiveCallErrorText } from "./LiveCallPill";
 import { isLiveDuplexAudioAvailable } from "./liveDuplexAudio";
+import {
+  PopupChoiceRow,
+  PopupDivider,
+  PopupMoreRow,
+  PopupRow,
+  PopupSectionLabel,
+  VoiceButtonPopup,
+  type VoicePopupAnchor,
+} from "./VoiceButtonPopup";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
 type CameraFacing = "front" | "back";
@@ -85,9 +109,11 @@ export function useGeminiLiveCall(ownerKey: string, hidden: boolean): GeminiLive
 }
 
 function LiveIconButton(props: {
+  readonly buttonRef?: Ref<ViewInstance> | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly accessibilityHint?: string;
+  readonly accessibilityActionLabel?: string | undefined;
   readonly icon: AppSymbolName;
   readonly active?: boolean;
   readonly disabled?: boolean;
@@ -98,9 +124,13 @@ function LiveIconButton(props: {
   readonly onLongPress?: () => void;
 }) {
   const { scale } = useAndroidControlSizing();
+  const longPressed = useRef(false);
   const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
+  const { onLongPress, onPress, onTouchStart } = props;
   return (
     <Pressable
+      ref={props.buttonRef}
+      collapsable={false}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
       accessibilityRole="button"
@@ -109,14 +139,45 @@ function LiveIconButton(props: {
         disabled: props.disabled,
         selected: props.active,
       }}
+      accessibilityActions={
+        onLongPress && props.accessibilityActionLabel
+          ? [{ name: "options", label: props.accessibilityActionLabel }]
+          : undefined
+      }
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "options") onLongPress?.();
+      }}
       className={cn(
         "size-[44px] shrink-0 items-center justify-center",
         !props.disabled && "active:opacity-70",
       )}
       disabled={props.disabled}
-      onTouchStart={props.onTouchStart}
-      onPress={props.onPress}
-      onLongPress={props.onLongPress}
+      onPressIn={() => {
+        longPressed.current = false;
+      }}
+      onTouchStart={(event) => {
+        longPressed.current = false;
+        onTouchStart?.(event);
+      }}
+      onPress={
+        onPress
+          ? () => {
+              if (longPressed.current) {
+                longPressed.current = false;
+                return;
+              }
+              onPress();
+            }
+          : undefined
+      }
+      onLongPress={
+        onLongPress
+          ? () => {
+              longPressed.current = true;
+              onLongPress();
+            }
+          : undefined
+      }
       style={{ opacity: props.disabled ? 0.4 : 1 }}
     >
       <View
@@ -143,6 +204,161 @@ function LiveIconButton(props: {
   );
 }
 
+/** T3 Lite and the cover screen show this composer without the settings pages. */
+const hasLiveSettings = () =>
+  rootNavigationRef.isReady() &&
+  rootNavigationRef.getRootState()?.routeNames.includes("SettingsGeminiLive") === true;
+
+const hasVoiceSettings = () =>
+  rootNavigationRef.isReady() &&
+  rootNavigationRef.getRootState()?.routeNames.includes("SettingsVoice") === true;
+
+function GeminiLiveButtonPopup(props: {
+  readonly anchor: VoicePopupAnchor;
+  readonly idle: boolean;
+  readonly provider: LiveProvider;
+  readonly camera: boolean;
+  readonly screen: boolean;
+  readonly session: GeminiLiveMobileSession;
+  readonly onSelectProvider: (provider: LiveProvider) => void;
+  readonly onFlipCamera: () => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const pipelines = useDictationPipelines(props.idle);
+  const canOpenStudio = hasStudio();
+  const canOpenLiveSettings = hasLiveSettings();
+  const canOpenVoiceSettings = hasVoiceSettings();
+  const showMore = canOpenStudio || canOpenLiveSettings || canOpenVoiceSettings;
+
+  const navigateOut = (close: () => void, go: () => void) => {
+    close();
+    Keyboard.dismiss();
+    if (closeInspectorSheet) closeInspectorSheet(go);
+    else go();
+  };
+
+  return (
+    <VoiceButtonPopup
+      anchor={props.anchor}
+      title={gt`Live voice`}
+      onClose={props.onClose}
+      renderMain={(controls) =>
+        props.idle ? (
+          <>
+            <PopupSectionLabel>{gt`Voice provider`}</PopupSectionLabel>
+            <PopupChoiceRow
+              label={liveProviderNames.gemini}
+              selected={props.provider === "gemini"}
+              onPress={() => {
+                props.onSelectProvider("gemini");
+                controls.close();
+              }}
+            />
+            <PopupChoiceRow
+              label={liveProviderNames.openai}
+              selected={props.provider === "openai"}
+              onPress={() => {
+                props.onSelectProvider("openai");
+                controls.close();
+              }}
+            />
+            <DictationPipelinesList state={pipelines} separated onChosen={controls.close} />
+            {showMore ? (
+              <>
+                <PopupDivider />
+                <PopupMoreRow onPress={controls.openMore} />
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <PopupRow
+              icon="photo"
+              label={gt`Send image`}
+              onPress={() => {
+                controls.close();
+                void props.session.shareImage();
+              }}
+            />
+            <PopupRow
+              icon={props.screen ? "eye.slash" : "eye"}
+              label={props.screen ? gt`Stop sharing screen` : gt`Share T3 screen`}
+              onPress={() => {
+                controls.close();
+                props.session.toggleScreenShare();
+              }}
+            />
+            <PopupRow
+              icon="camera"
+              label={props.camera ? gt`Turn camera off` : gt`Turn camera on`}
+              onPress={() => {
+                controls.close();
+                if (props.camera) props.session.stopCamera();
+                else void props.session.startCamera();
+              }}
+            />
+            {props.camera ? (
+              <PopupRow
+                icon="arrow.triangle.2.circlepath.camera"
+                label={gt`Switch camera`}
+                onPress={() => {
+                  controls.close();
+                  props.onFlipCamera();
+                }}
+              />
+            ) : null}
+            {showMore ? (
+              <>
+                <PopupDivider />
+                <PopupMoreRow onPress={controls.openMore} />
+              </>
+            ) : null}
+          </>
+        )
+      }
+      renderMore={
+        showMore
+          ? (controls) => (
+              <>
+                {canOpenStudio ? (
+                  <PopupRow
+                    icon="waveform"
+                    label={gt`Open the canvas`}
+                    onPress={() =>
+                      navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
+                    }
+                  />
+                ) : null}
+                {canOpenLiveSettings ? (
+                  <PopupRow
+                    icon="phone"
+                    label={gt`Live voice settings`}
+                    onPress={() =>
+                      navigateOut(controls.close, () =>
+                        rootNavigationRef.navigate("SettingsGeminiLive"),
+                      )
+                    }
+                  />
+                ) : null}
+                {canOpenVoiceSettings ? (
+                  <PopupRow
+                    icon="mic"
+                    label={gt`Dictation settings`}
+                    onPress={() =>
+                      navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
+                    }
+                  />
+                ) : null}
+              </>
+            )
+          : undefined
+      }
+    />
+  );
+}
+
 /** Phone button beside the dictation mic: start, cancel while connecting, or hang up. */
 export function GeminiLiveComposerControl(props: {
   readonly call: GeminiLiveCall;
@@ -153,6 +369,9 @@ export function GeminiLiveComposerControl(props: {
   readonly disabled?: boolean;
 }) {
   const gt = useGT();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const phoneButtonRef = useRef<ViewInstance>(null);
+  const [popupAnchor, setPopupAnchor] = useState<VoicePopupAnchor | null>(null);
   const prepared = useAtomValue(
     environmentSession.preparedConnectionValueAtom(props.owner.environmentId),
   );
@@ -165,6 +384,14 @@ export function GeminiLiveComposerControl(props: {
   const screen = snapshot.visual === "screen";
   if (idle && (Option.isNone(prepared) || !isLiveDuplexAudioAvailable())) return null;
   const name = liveProviderNames[provider];
+  const openPopup = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    phoneButtonRef.current?.measureInWindow((x, y, width, height) => {
+      if (width === 0 && height === 0) return;
+      setPopupAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
+    });
+  };
+
   return (
     <>
       {screen || camera ? (
@@ -176,81 +403,53 @@ export function GeminiLiveComposerControl(props: {
           onPress={screen ? session.toggleScreenShare : session.stopCamera}
         />
       ) : null}
-      <Menu
-        shouldOpenOnLongPress
-        actions={
-          idle
-            ? [
-                {
-                  id: "gemini",
-                  title: liveProviderNames.gemini,
-                  state: provider === "gemini" ? "on" : "off",
-                },
-                {
-                  id: "openai",
-                  title: liveProviderNames.openai,
-                  state: provider === "openai" ? "on" : "off",
-                },
-              ]
-            : [
-                { id: "image", title: gt`Send image` },
-                { id: "screen", title: screen ? gt`Stop sharing screen` : gt`Share T3 screen` },
-                { id: "camera", title: camera ? gt`Turn camera off` : gt`Turn camera on` },
-                ...(camera ? [{ id: "flip", title: gt`Switch camera` }] : []),
-              ]
+      <LiveIconButton
+        buttonRef={phoneButtonRef}
+        size={props.size}
+        icon="phone"
+        active={snapshot.phase === "active"}
+        loading={snapshot.phase === "connecting"}
+        disabled={idle && props.disabled === true}
+        accessibilityLabel={idle ? gt`Talk to ${{ name }}` : gt`End ${{ name }} call`}
+        accessibilityHint={idle ? gt`Hold to choose a voice provider` : gt`Hold for call options`}
+        accessibilityActionLabel={
+          idle ? gt`Hold to choose a voice provider` : gt`Hold for call options`
         }
-        onPressAction={({ nativeEvent }) => {
-          switch (nativeEvent.event) {
-            case "gemini":
-            case "openai":
-              book.selectProvider(nativeEvent.event);
-              break;
-            case "image":
-              void session.shareImage();
-              break;
-            case "screen":
-              session.toggleScreenShare();
-              break;
-            case "camera":
-              if (camera) session.stopCamera();
-              else void session.startCamera();
-              break;
-            case "flip":
-              flipCamera();
-              break;
+        onLongPress={openPopup}
+        onPress={() => {
+          if (!idle) {
+            session.hangUp();
+            return;
           }
+          void session.start(
+            props.owner,
+            {
+              ...props.options(),
+              provider,
+              preferences: book.preferences(provider),
+              onRecord: book.saveCall,
+            },
+            { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
+          );
         }}
       >
-        <LiveIconButton
-          size={props.size}
-          icon="phone"
-          active={snapshot.phase === "active"}
-          loading={snapshot.phase === "connecting"}
-          disabled={idle && props.disabled === true}
-          accessibilityLabel={idle ? gt`Talk to ${{ name }}` : gt`End ${{ name }} call`}
-          accessibilityHint={idle ? gt`Hold to choose a voice provider` : gt`Hold for call options`}
-          onPress={() => {
-            if (!idle) {
-              session.hangUp();
-              return;
-            }
-            void session.start(
-              props.owner,
-              {
-                ...props.options(),
-                provider,
-                preferences: book.preferences(provider),
-                onRecord: book.saveCall,
-              },
-              { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
-            );
-          }}
-        >
-          {snapshot.phase === "active" && snapshot.call ? (
-            <LiveCallOrb phase={snapshot.phase} levels={snapshot.call.levels} />
-          ) : undefined}
-        </LiveIconButton>
-      </Menu>
+        {snapshot.phase === "active" && snapshot.call ? (
+          <LiveCallOrb phase={snapshot.phase} levels={snapshot.call.levels} />
+        ) : undefined}
+      </LiveIconButton>
+      {popupAnchor ? (
+        <GeminiLiveButtonPopup
+          anchor={popupAnchor}
+          idle={idle}
+          provider={provider}
+          camera={camera}
+          screen={screen}
+          session={session}
+          onSelectProvider={book.selectProvider}
+          onFlipCamera={flipCamera}
+          onClose={() => setPopupAnchor(null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -337,10 +536,6 @@ function GeminiLiveCameraPreview(props: {
     </Pressable>
   );
 }
-
-/** T3 Lite and the cover screen show this composer without the settings pages. */
-const hasLiveSettings = () =>
-  rootNavigationRef.getRootState()?.routeNames.includes("SettingsGeminiLive") === true;
 
 /** Why the last call from this composer ended, or what the running one says and sees. */
 export function GeminiLiveCallPanel(props: {

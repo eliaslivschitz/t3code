@@ -3,6 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import {
   MenuGroup,
   MenuGroupLabel,
@@ -14,8 +15,19 @@ import {
 } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 
+const loadDictationWays = () =>
+  Promise.all([import("@t3tools/sound-studio/ways"), import("../studio/studioHost")]);
+
 /** The canvases of dictation, saved and ready-made. The one that is chosen works everywhere. */
-export function DictationWaysMenu(props: { onChosen(): void }) {
+export function DictationWaysMenu({
+  onChosen,
+  showOpenCanvas = true,
+  maxListHeight,
+}: {
+  onChosen(): void;
+  showOpenCanvas?: boolean;
+  maxListHeight?: string | number;
+}) {
   const gt = useGT();
   const router = useRouter();
   const menu = useRef<DictationWays | null>(null);
@@ -23,7 +35,7 @@ export function DictationWaysMenu(props: { onChosen(): void }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The list follows the computers while it is open. Its code is large, so it is loaded with the first list.
   useEffect(() => {
     let open = true;
-    void Promise.all([import("@t3tools/sound-studio/ways"), import("../studio/studioHost")]).then(
+    void loadDictationWays().then(
       ([{ openDictationWays }, { createStudioHost }]) => {
         if (open) menu.current = openDictationWays(createStudioHost(router), setView);
       },
@@ -39,7 +51,7 @@ export function DictationWaysMenu(props: { onChosen(): void }) {
   }, [router]);
 
   const choose = async (id: string) => {
-    if (await menu.current?.choose(id)) props.onChosen();
+    if (await menu.current?.choose(id)) onChosen();
   };
   const { ways, choosing, trouble } = view;
   const group = (label: string, saved: boolean) => {
@@ -75,26 +87,35 @@ export function DictationWaysMenu(props: { onChosen(): void }) {
         </p>
       )}
       {ways ? (
-        <MenuRadioGroup
-          value={choosing ?? ways.find((way) => way.current)?.id ?? ""}
-          onValueChange={(id) => void choose(String(id))}
+        <div
+          className={cn("overflow-y-auto", maxListHeight === undefined && "max-h-72")}
+          style={maxListHeight === undefined ? undefined : { maxHeight: maxListHeight }}
         >
-          {group(gt`Saved`, true)}
-          {group(gt`Ready-made`, false)}
-        </MenuRadioGroup>
+          <MenuRadioGroup
+            value={choosing ?? ways.find((way) => way.current)?.id ?? ""}
+            onValueChange={(id) => void choose(String(id))}
+          >
+            {group(gt`Saved`, true)}
+            {group(gt`Ready-made`, false)}
+          </MenuRadioGroup>
+        </div>
       ) : trouble === undefined ? (
         <div className="flex justify-center py-3">
           <Spinner aria-label={gt`Loading…`} size="sm" />
         </div>
       ) : null}
-      <MenuSeparator />
-      <MenuItem
-        onClick={() =>
-          void router.navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } })
-        }
-      >
-        <T>Open the canvas</T>
-      </MenuItem>
+      {showOpenCanvas ? (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            onClick={() =>
+              void router.navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } })
+            }
+          >
+            <T>Open the canvas</T>
+          </MenuItem>
+        </>
+      ) : null}
     </>
   );
 }

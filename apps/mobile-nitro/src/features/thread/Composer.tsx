@@ -83,7 +83,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
-import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { openStudio, openVoiceSettings } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -326,6 +326,7 @@ function DictationButton(props: {
   readonly onStart: () => void;
   readonly onStop: () => void;
 }) {
+  const m = useMessages();
   const { phase } = props;
   const recording = phase === "recording";
   const pending = phase === "preparing" || phase === "transcribing";
@@ -342,6 +343,22 @@ function DictationButton(props: {
       large={props.large}
       enabled={holdsIcon || props.enabled}
       busy={(pending && !holdsIcon) || phase === "post-processing"}
+      menu={
+        props.enabled && phase === "idle" ? (
+          <MenuOverlay
+            accessibilityTitle={m(msg("Start dictation"))}
+            items={[
+              { id: "studio", title: m(msg("Open the canvas")), group: "", on: false },
+              { id: "settings", title: m(msg("Dictation settings")), group: "", on: false },
+            ]}
+            onSelect={(id) => {
+              if (id === "studio") openStudio({ feature: "dictation" });
+              if (id === "settings") openVoiceSettings();
+            }}
+            onPress={props.onStart}
+          />
+        ) : null
+      }
     />
   );
 }
@@ -1149,7 +1166,7 @@ export const Composer = memo(function Composer(props: {
           { title: m(msg("Start dictation")) },
         ],
       );
-      if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+      if (choice === 1) openVoiceSettings();
       if (choice === 2) dictation.start();
     } finally {
       showingAudioHint.current = false;

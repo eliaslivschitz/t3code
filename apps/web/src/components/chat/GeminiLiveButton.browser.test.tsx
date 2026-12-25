@@ -2,6 +2,7 @@ import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { render, act } from "../../../test/render";
 import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
 import { endLiveCall, useLiveCall } from "~/speech/liveCall";
@@ -50,27 +51,29 @@ it("ends screen sharing independently and carries the call on past its composer"
   callButton
     .element()
     .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-  expect(screen.getByRole("dialog").query()).toBeNull();
+  expect(page.getByRole("menu").query()).toBeNull();
   const openOptions = async () => {
     const button = callButton.element() as HTMLButtonElement;
     button.dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
     );
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     await act(() => {
       button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
       button.click();
     });
     expect(callSignal.aborted).toBe(false);
   };
+  const pressMenuItem = (name: string) =>
+    act(() => (page.getByRole("menuitem", { name, exact: true }).element() as HTMLElement).click());
   await openOptions();
-  await press("Share your screen with Gemini Live");
+  await pressMenuItem("Share your screen with Gemini Live");
   const first = vi.mocked(shareGeminiScreen).mock.calls[0]![0];
   await press("Stop sharing your screen");
   expect(first.aborted).toBe(true);
   expect(callSignal.aborted).toBe(false);
   await openOptions();
-  await press("Share your screen with Gemini Live");
+  await pressMenuItem("Share your screen with Gemini Live");
   const second = vi.mocked(shareGeminiScreen).mock.calls[1]![0];
   await screen.unmount();
   expect(callSignal.aborted).toBe(false);
@@ -99,16 +102,16 @@ it("selects the provider on an idle primary hold and uses it on the next short p
     phone.dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
     );
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     await act(() => {
       phone.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
       phone.click();
     });
     await act(() =>
       (
-        screen
-          .getByRole("button", { name: "ChatGPT Live", exact: true })
-          .element() as HTMLButtonElement
+        page
+          .getByRole("menuitemradio", { name: "ChatGPT Live", exact: true })
+          .element() as HTMLElement
       ).click(),
     );
     expect(book.provider()).toBe("openai");

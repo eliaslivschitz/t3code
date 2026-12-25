@@ -1,9 +1,10 @@
 import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, Var } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, use, useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -12,7 +13,9 @@ import {
   Pressable,
   View,
   type LayoutChangeEvent,
+  type ViewInstance,
 } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -27,10 +30,23 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { DictationWaysSheet } from "./DictationWaysSheet";
+import { hasStudio, openStudioAt } from "../studio/openStudio";
+import { DictationPipelinesList, useDictationPipelines } from "./DictationPipelinesList";
 import { phoneSteps } from "./phoneSteps";
+import {
+  PopupChoiceRow,
+  PopupDivider,
+  PopupMoreRow,
+  PopupRow,
+  VoiceButtonPopup,
+  type VoicePopupAnchor,
+} from "./VoiceButtonPopup";
+import { hasEnvironmentVoiceCapture } from "./voiceDestination";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -179,6 +195,7 @@ function PhoneModelsNotice() {
 }
 
 function VoiceActionButton(props: {
+  readonly buttonRef?: Ref<ViewInstance> | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
@@ -195,10 +212,14 @@ function VoiceActionButton(props: {
   const gt = useGT();
   const loading = props.loading === true;
   const touchIcon = useRef<AppSymbolName | null>(null);
+  const longPressed = useRef(false);
   const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
+  const longPressAction = props.onCancel ?? props.onChoose;
 
   return (
     <Pressable
+      ref={props.buttonRef}
+      collapsable={false}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled && !loading }}
@@ -217,12 +238,27 @@ function VoiceActionButton(props: {
         if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
         else if (event.nativeEvent.actionName === "choose") props.onChoose?.();
       }}
-      onLongPress={props.onCancel ?? props.onChoose}
+      onPressIn={() => {
+        longPressed.current = false;
+      }}
+      onLongPress={
+        longPressAction
+          ? () => {
+              longPressed.current = true;
+              longPressAction();
+            }
+          : undefined
+      }
       disabled={props.disabled && !loading}
       onTouchStart={() => {
+        longPressed.current = false;
         touchIcon.current = props.disabled ? null : props.icon;
       }}
       onPress={(event) => {
+        if (longPressed.current) {
+          longPressed.current = false;
+          return;
+        }
         // Keep the native button focused, but never let a cancelled Stop gesture start the mic.
         if (typeof event.nativeEvent.identifier === "number" && touchIcon.current !== props.icon)
           return;
@@ -302,6 +338,113 @@ export function ComposerDictationError(props: {
   );
 }
 
+const hasVoiceSettings = () =>
+  rootNavigationRef.isReady() &&
+  rootNavigationRef.getRootState()?.routeNames.includes("SettingsVoice") === true;
+
+function DictationButtonPopup(props: {
+  readonly anchor: VoicePopupAnchor;
+  readonly rawAudio?: boolean | undefined;
+  readonly onQuietStart?: (() => void) | undefined;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const pipelines = useDictationPipelines();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const rawAudioEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true;
+  const offersRawAudio = props.rawAudio !== undefined && hasEnvironmentVoiceCapture;
+  const canQuietStart = Boolean(props.onQuietStart && pipelines.offersQuietStart);
+  const canOpenStudio = hasStudio();
+  const canOpenSettings = hasVoiceSettings();
+  const showMore = canQuietStart || offersRawAudio || canOpenStudio || canOpenSettings;
+
+  const navigateOut = (close: () => void, go: () => void) => {
+    close();
+    Keyboard.dismiss();
+    if (closeInspectorSheet) closeInspectorSheet(go);
+    else go();
+  };
+
+  return (
+    <VoiceButtonPopup
+      anchor={props.anchor}
+      title={gt`Dictation`}
+      onClose={props.onClose}
+      renderMain={(controls) => (
+        <>
+          <DictationPipelinesList
+            state={pipelines}
+            onChosen={() => {
+              if (props.rawAudio) void savePreferences({ rawAudioEnabled: false });
+              controls.close();
+            }}
+          />
+          {showMore ? (
+            <>
+              <PopupDivider />
+              <PopupMoreRow onPress={controls.openMore} />
+            </>
+          ) : null}
+        </>
+      )}
+      renderMore={
+        showMore
+          ? (controls) => (
+              <>
+                {canQuietStart ? (
+                  <PopupRow
+                    icon="waveform"
+                    label={gt`Dictate once and send after 2 seconds of silence`}
+                    disabled={pipelines.view.choosing !== undefined}
+                    onPress={() => {
+                      if (pipelines.view.choosing !== undefined) return;
+                      controls.close();
+                      props.onQuietStart?.();
+                    }}
+                  />
+                ) : null}
+                {offersRawAudio ? (
+                  <PopupChoiceRow
+                    icon="mic"
+                    label={gt`Raw audio`}
+                    description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+                    selected={rawAudioEnabled}
+                    disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+                    onPress={() => {
+                      void savePreferences({ rawAudioEnabled: !rawAudioEnabled });
+                      controls.close();
+                    }}
+                  />
+                ) : null}
+                {canOpenStudio ? (
+                  <PopupRow
+                    icon="waveform"
+                    label={gt`Open the canvas`}
+                    onPress={() =>
+                      navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
+                    }
+                  />
+                ) : null}
+                {canOpenSettings ? (
+                  <PopupRow
+                    icon="gearshape"
+                    label={gt`Dictation settings`}
+                    onPress={() =>
+                      navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
+                    }
+                  />
+                ) : null}
+              </>
+            )
+          : undefined
+      }
+    />
+  );
+}
+
 /**
  * Single-slot dictation button: mic when idle or errored, stop while recording,
  * and a non-tappable spinner while preparing or finishing. A preparing or transcribing phase too
@@ -321,19 +464,21 @@ export function ComposerDictationButton(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const buttonRef = useRef<ViewInstance>(null);
+  const [popupAnchor, setPopupAnchor] = useState<VoicePopupAnchor | null>(null);
   const phase = props.state.phase;
   const pending = phase === "preparing" || phase === "transcribing";
   const shownPending = useDelayedStatus(phase, pending ? phase : null);
   // Sending while live dictation prepares goes to transcribing without recording first, so the
   // phase alone cannot tell which icon was up.
   const [lastIcon, setLastIcon] = useState<"mic" | "stop.fill">("mic");
-  const [choosing, setChoosing] = useState(false);
   const icon =
     phase === "recording" ? "stop.fill" : phase === "idle" || phase === "error" ? "mic" : lastIcon;
   if (icon !== lastIcon) setLastIcon(icon);
   if (!props.isAvailable) {
     if (phase !== "error" || props.state.errorCode === "no-speech") return null;
-    const closeInspectorSheet = use(InspectorSheetContext);
     const openVoice = () => navigation.navigate("SettingsVoice");
     return (
       <VoiceActionButton
@@ -349,8 +494,17 @@ export function ComposerDictationButton(props: {
   const busy = pending || phase === "post-processing";
   const recording = phase === "recording";
 
+  const openPopup = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    buttonRef.current?.measureInWindow((x, y, width, height) => {
+      if (width === 0 && height === 0) return;
+      setPopupAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
+    });
+  };
+
   const button = (
     <VoiceActionButton
+      buttonRef={buttonRef}
       size={props.size}
       accessibilityLabel={
         busy
@@ -368,16 +522,7 @@ export function ComposerDictationButton(props: {
       loading={busy}
       holdsIcon={pending && shownPending === null}
       onCancel={busy || recording ? props.onCancel : undefined}
-      // An audio recording goes to the model as it is, and through no pipeline.
-      onChoose={
-        props.rawAudio
-          ? undefined
-          : () => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
-              Keyboard.dismiss();
-              setChoosing(true);
-            }
-      }
+      onChoose={busy || recording ? undefined : openPopup}
       onPress={
         recording
           ? props.onStop
@@ -393,8 +538,13 @@ export function ComposerDictationButton(props: {
   return (
     <>
       {button}
-      {choosing ? (
-        <DictationWaysSheet onQuietStart={props.onQuietStart} onClose={() => setChoosing(false)} />
+      {popupAnchor ? (
+        <DictationButtonPopup
+          anchor={popupAnchor}
+          rawAudio={props.rawAudio}
+          onQuietStart={props.onQuietStart}
+          onClose={() => setPopupAnchor(null)}
+        />
       ) : null}
     </>
   );

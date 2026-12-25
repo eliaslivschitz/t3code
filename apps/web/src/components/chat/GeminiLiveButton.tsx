@@ -8,7 +8,7 @@ import {
   type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ImageIcon, PhoneIcon, ScreenShareIcon, VideoIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -24,9 +24,23 @@ import {
 } from "../../speech/liveCall";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { presentVoiceOwner } from "../../speech/voiceInputSession";
-import { Dialog, DialogHeader, DialogTitle, DialogPanel, DialogPopup } from "../ui/dialog";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { DictationWaysMenu } from "./DictationWaysMenu";
 import { LiveCallOrb } from "./LiveCallOrb";
 import { LiveSharingButton } from "./LiveSharingButton";
 
@@ -77,6 +91,7 @@ export function GeminiLiveButton({
   const provider = call?.provider ?? selectedProvider;
   const name = liveProviderNames[provider];
   const [panel, setPanel] = useState(false);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -144,13 +159,14 @@ export function GeminiLiveButton({
     <>
       {call?.sharing && <LiveSharingButton source={call.sharing} />}
       <Button
+        ref={anchorRef}
         type="button"
         variant={call?.phase === "active" ? "secondary" : "ghost"}
         size="icon-sm-pill"
         disabled={call === null && disabled}
         title={label + " · " + hint}
         aria-label={label}
-        aria-haspopup="dialog"
+        aria-haspopup="menu"
         onPointerDown={(e) => {
           held.current = false;
           if (e.button === 0)
@@ -180,62 +196,97 @@ export function GeminiLiveButton({
       >
         {call ? <LiveCallOrb phase={call.phase} levels={call.levels} /> : <PhoneIcon />}
       </Button>
-      {panel && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setPanel(false);
-          }}
-        >
-          <DialogPopup>
-            <DialogHeader>
-              <DialogTitle>{call ? name : gt`Voice`}</DialogTitle>
-            </DialogHeader>
-            <DialogPanel>
-              <div className="flex flex-col gap-2">
-                {!call &&
-                  liveProviders.map((id) => (
-                    <Button
-                      key={id}
-                      variant={provider === id ? "secondary" : "ghost"}
-                      aria-pressed={provider === id}
-                      onClick={() => {
-                        book.selectProvider(id);
-                        setPanel(false);
-                      }}
-                    >
-                      {liveProviderNames[id]}
-                    </Button>
+      <Menu open={panel} onOpenChange={setPanel}>
+        <MenuPopup anchor={anchorRef} side="top" align="end">
+          {!call ? (
+            <>
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Voice</T>
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  value={provider}
+                  onValueChange={(value) => {
+                    const next = liveProviders.find((id) => id === value);
+                    if (next) {
+                      book.selectProvider(next);
+                      setPanel(false);
+                    }
+                  }}
+                >
+                  {liveProviders.map((id) => (
+                    <MenuRadioItem key={id} value={id} closeOnClick>
+                      <span className="flex items-center justify-between gap-3">
+                        <span>{liveProviderNames[id]}</span>
+                        <MenuRadioItemIndicator />
+                      </span>
+                    </MenuRadioItem>
                   ))}
-                {call && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void toggleShare("screen")}
-                    >
-                      <ScreenShareIcon />
-                      {screenLabel}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void toggleShare("camera")}
-                    >
-                      <VideoIcon />
-                      {call.sharing === "camera" ? gt`Turn camera off` : gt`Turn camera on`}
-                    </Button>
-                    <Button type="button" variant="outline" onClick={() => picker.current?.click()}>
-                      <ImageIcon />
-                      {gt`Send image`}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </DialogPanel>
-          </DialogPopup>
-        </Dialog>
-      )}
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Dictation pipeline</T>
+                </MenuGroupLabel>
+                <DictationWaysMenu
+                  showOpenCanvas={false}
+                  maxListHeight="14rem"
+                  onChosen={() => setPanel(false)}
+                />
+              </MenuGroup>
+            </>
+          ) : (
+            <MenuGroup>
+              <MenuGroupLabel>{name}</MenuGroupLabel>
+              <MenuItem onClick={() => void toggleShare("screen")}>
+                <ScreenShareIcon />
+                {screenLabel}
+              </MenuItem>
+              <MenuItem onClick={() => void toggleShare("camera")}>
+                <VideoIcon />
+                {call.sharing === "camera" ? gt`Turn camera off` : gt`Turn camera on`}
+              </MenuItem>
+              <MenuItem onClick={() => picker.current?.click()}>
+                <ImageIcon />
+                {gt`Send image`}
+              </MenuItem>
+            </MenuGroup>
+          )}
+          <MenuSeparator />
+          <MenuSub>
+            <MenuSubTrigger>
+              <T>More options</T>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuItem
+                onClick={() => {
+                  setPanel(false);
+                  void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
+                }}
+              >
+                <T>Open the canvas</T>
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setPanel(false);
+                  void navigate({ to: "/settings/gemini-live" });
+                }}
+              >
+                <T>Live voice settings</T>
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setPanel(false);
+                  void navigate({ to: "/settings/voice" });
+                }}
+              >
+                <T>Dictation settings</T>
+              </MenuItem>
+            </MenuSubPopup>
+          </MenuSub>
+        </MenuPopup>
+      </Menu>
       <input
         ref={picker}
         type="file"

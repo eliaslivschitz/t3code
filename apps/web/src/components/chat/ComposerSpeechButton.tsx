@@ -1,6 +1,7 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { HEX_LANGUAGES, type EnvironmentId, type HexLanguage } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
 import {
@@ -34,6 +35,7 @@ import {
   MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
+  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -239,7 +241,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   };
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!quickMenu) return;
-    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+    if (
+      (event.shiftKey && event.key === "F10") ||
+      event.key === "ContextMenu" ||
+      event.key === "ArrowDown"
+    ) {
       event.preventDefault();
       setMenuOpen(true);
     }
@@ -254,6 +260,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
           aria-label={label}
+          aria-haspopup={quickMenu ? "menu" : undefined}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording && !brief ? true : undefined}
           disabled={idle && props.disabled}
@@ -297,20 +304,56 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuPopup anchor={anchorRef} side="top" align="end">
           {props.choosesWay ? (
-            <MenuSub>
-              <MenuSubTrigger>
-                <T>Dictation pipeline</T>
-              </MenuSubTrigger>
-              <MenuSubPopup>
-                <DictationWaysMenu onChosen={() => setMenuOpen(false)} />
-              </MenuSubPopup>
-            </MenuSub>
+            <>
+              <DictationWaysMenu showOpenCanvas={false} onChosen={() => setMenuOpen(false)} />
+              <MenuSeparator />
+            </>
           ) : null}
-          {props.choosesWay && hexMenu ? <MenuSeparator /> : null}
-          {hexMenu ? <HexMenuItems config={hexMenu} /> : null}
+          <SpeechMoreOptionsSub hexMenu={hexMenu} onClose={() => setMenuOpen(false)} />
         </MenuPopup>
       </Menu>
     </>
+  );
+}
+
+function SpeechMoreOptionsSub({
+  hexMenu,
+  onClose,
+}: {
+  hexMenu: HexQuickMenuConfig | null;
+  onClose(): void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <MenuSub>
+      <MenuSubTrigger>
+        <T>More options</T>
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        {hexMenu ? (
+          <>
+            <HexMenuItems config={hexMenu} />
+            <MenuSeparator />
+          </>
+        ) : null}
+        <MenuItem
+          onClick={() => {
+            onClose();
+            void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
+          }}
+        >
+          <T>Open the canvas</T>
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            onClose();
+            void navigate({ to: "/settings/voice" });
+          }}
+        >
+          <T>Dictation settings</T>
+        </MenuItem>
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 

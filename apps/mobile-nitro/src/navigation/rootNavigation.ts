@@ -254,6 +254,10 @@ export function openScheduledTask(environmentId: EnvironmentId, taskId: Schedule
   );
 }
 
+export function openVoiceSettings(): void {
+  openAppLink({ kind: "settings", screen: { name: "Voice" } });
+}
+
 /** Opens the studio over the settings page on screen. There is one: an open one moves to `place`. */
 export function openStudio(place?: SettingsRoutes["Studio"]): void {
   if (container === null || !container.isReady()) return;
