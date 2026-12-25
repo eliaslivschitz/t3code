@@ -17,12 +17,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { selectTurns, turnOwners, usageProvider } from "./projectDashboard.ts";
+import { ranIn, selectTurns, turnOwners, usageProvider } from "./projectDashboard.ts";
 import type { UsageContribution } from "./usageAggregation.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_BUCKETS = 10_000;
-const encodeSessionIds = (ids: readonly string[]) => JSON.stringify(ids);
 
 /** Who used the tokens, in time buckets, so a client can split a quota percentage by thread. */
 export const readUsageAttribution = Effect.fn("UsageService.readUsageAttribution")(function* (
@@ -63,10 +62,7 @@ export const readUsageAttribution = Effect.fn("UsageService.readUsageAttribution
   const turns =
     sessionIds.length === 0
       ? []
-      : yield* selectTurns(
-          sql,
-          sql`nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds(sessionIds)}))`,
-        ).pipe(Effect.orElseSucceed(() => []));
+      : yield* selectTurns(sql, ranIn(sql, sessionIds)).pipe(Effect.orElseSucceed(() => []));
   const owners = turnOwners(turns);
   const rows = yield* sql<{
     sessionId: string;

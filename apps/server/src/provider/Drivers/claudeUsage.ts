@@ -39,6 +39,7 @@ function cacheCreation1h(usage: Record<string, unknown>): { cacheCreation1hToken
 }
 
 const isOutputTokenDetails = Schema.is(Schema.Struct({ thinking_tokens: Schema.Number }));
+const isForkSource = Schema.is(Schema.Struct({ sessionId: Schema.String }));
 
 function tokenTotals(usage: Record<string, unknown>) {
   const outputTokens = tokenCount(usage["output_tokens"]);
@@ -82,12 +83,15 @@ function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
     messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`;
 
   const cost = record["costUSD"];
+  // A forked session starts with copies of its parent's messages. The parent spent their usage.
+  const forkedFrom = record["forkedFrom"];
+  const sessionId = isForkSource(forkedFrom) ? forkedFrom.sessionId : record["sessionId"];
 
   const executor: UsageRecord = {
     provider: "claude",
     timestampMs,
     model,
-    sessionId: typeof record["sessionId"] === "string" ? record["sessionId"] : "",
+    sessionId: typeof sessionId === "string" ? sessionId : "",
     totals: tokenTotals(usageRecord),
     ...cacheCreation1h(usageRecord),
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
@@ -130,6 +134,7 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
     timestamp: true,
     requestId: true,
     sessionId: true,
+    forkedFrom: { sessionId: true },
     costUSD: true,
     message: { id: true, model: true, usage: true },
   },

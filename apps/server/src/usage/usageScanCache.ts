@@ -93,6 +93,7 @@ interface SerializedFile {
 interface SerializedCache {
   readonly grokTurnFallback?: boolean;
   readonly piCacheWrite1h?: boolean;
+  readonly claudeForkSource?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -180,6 +181,7 @@ export function makeScanCacheWriter(): (
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
       piCacheWrite1h: true,
+      claudeForkSource: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -405,10 +407,10 @@ export function decodeScanCache(
     }
     // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
     // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
-    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
-    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
+    // modelCalls, v19 Claude thinking, v21 Grok negative costs, `grokTurnFallback` all-zero Grok
+    // counts, `piCacheWrite1h` Pi 1h cache writes, `claudeForkSource` usage copied into forks.
     const legacy =
-      (entry.p === "claude" && version < 19) ||
+      (entry.p === "claude" && (version < 19 || root.claudeForkSource !== true)) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
