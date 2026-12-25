@@ -116,6 +116,7 @@ const NEWER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   hooks: ["lifecycleHooks.flows"],
   instructions: ["agentInstructions.linkPullRequests", "agentInstructions.own"],
   memory: ["continuityMemory"],
+  posts: ["cameraTakes.post", "cameraTakes.instagram"],
   watchdog: ["stallWatchdog.nudgeText", "stallWatchdog.response"],
 };
 function checkVersion(call: StudioCall, paths: readonly string[]) {
@@ -479,8 +480,16 @@ export const coreOps: OpHandlers<StudioCoreOps> = {
     }),
     run: async (call, { text, ids, projectId, limit }) => {
       const words = (text ?? "").toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-      return call.host.registry
-        .get(call.host.threads.threadShellsAtom)
+      const { registry, threads } = call.host,
+        { environmentId } = call,
+        one = threads.threadShellAtom,
+        shells =
+          ids && one
+            ? ids.flatMap(
+                (id) => registry.get(one({ environmentId, threadId: ThreadId.make(id) })) ?? [],
+              )
+            : registry.get(threads.threadShellsAtom);
+      return shells
         .filter(
           (thread) =>
             thread.environmentId === call.environmentId &&

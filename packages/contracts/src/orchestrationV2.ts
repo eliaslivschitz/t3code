@@ -4484,6 +4484,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
     feedbackStatus: AgentFeedbackRequestStatus,
   }),
+  /** A question of the server itself. Its answer arrives as a message, however late. */
+  Schema.Struct({
+    type: Schema.Literal("user_input_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    requestId: RuntimeRequestId,
+    questions: Schema.Array(OrchestrationV2UserInputQuestion),
+  }),
   /** Internal so no client can mark a move accepted without the move starting. */
   Schema.Struct({
     type: Schema.Literal("handoff_request.record"),

@@ -105,7 +105,7 @@ export function startThreadNotifications(
     const threads: Array<EnvironmentThreadShell> = [];
     for (const [environmentId, entry] of watched) {
       for (const { thread } of entry.previous.values()) {
-        if (thread.deletedAt !== null) continue;
+        if (thread.deletedAt !== null || isCameraThread(thread.id)) continue;
         if (hidden.has(threadKey({ environmentId, threadId: thread.id }))) continue;
         threads.push(thread);
       }
@@ -358,7 +358,6 @@ export function startThreadNotifications(
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
-        isCameraThread(rawThread.id) ||
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
@@ -367,6 +366,8 @@ export function startThreadNotifications(
       ) {
         continue;
       }
+      // No list shows a camera thread, so it announces only what it asks the owner.
+      const camera = isCameraThread(rawThread.id);
       const prior = previous.get(rawThread.id);
       const remoteWork = remoteTasks.size
         ? remoteTasks.get(threadKey({ environmentId, threadId: rawThread.id }))
@@ -394,13 +395,14 @@ export function startThreadNotifications(
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
-      const attention = !needsAttention
-        ? null
-        : requestId !== null
-          ? `${status}:${requestId}`
-          : `${thread.latestRun?.runId ?? ""}:${status}`;
+      const attention =
+        !needsAttention || (camera && requestId === null)
+          ? null
+          : requestId !== null
+            ? `${status}:${requestId}`
+            : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
-      const settled = completed && !monitorHoldsWakeCompletion(rawThread);
+      const settled = completed && !camera && !monitorHoldsWakeCompletion(rawThread);
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {

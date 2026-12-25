@@ -140,6 +140,26 @@ export const CameraAgentStep = Schema.Struct({
 });
 export type CameraAgentStep = typeof CameraAgentStep.Type;
 
+export const CameraPostStep = Schema.Struct({
+  /** How to write the text of a post. Empty leaves it to the agent. */
+  prompt: Schema.String.check(Schema.isMaxLength(CAMERA_AGENT_PROMPT_MAX_LENGTH)),
+  modelSelection: Schema.NullOr(ModelSelection),
+});
+export type CameraPostStep = typeof CameraPostStep.Type;
+
+/** The networks a video can be posted to. Each is one step, and each post needs its own approval. */
+export const CameraNetwork = Schema.Literals(["instagram"]);
+export type CameraNetwork = typeof CameraNetwork.Type;
+
+export const CameraNetworkStep = Schema.Struct({
+  account: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** The phone whose app uploads it, by the name or id that the device list shows. */
+  phone: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  /** False leaves the last tap in the app to the owner. */
+  share: Schema.Boolean,
+});
+export type CameraNetworkStep = typeof CameraNetworkStep.Type;
+
 /**
  * What the computer does with a video that arrived. A step is on when it is not null. A step this
  * version cannot read is null too, so a client saves only the steps it changed.
@@ -161,10 +181,23 @@ export const CameraTakesSettings = Schema.Struct({
   agent: ForwardCompatibleNullable(CameraAgentStep).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  post: ForwardCompatibleNullable(CameraPostStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  instagram: ForwardCompatibleNullable(CameraNetworkStep).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type CameraTakesSettings = typeof CameraTakesSettings.Type;
 
 export const DEFAULT_CAMERA_TAKES_SETTINGS = Schema.decodeSync(CameraTakesSettings)({});
+
+/** The steps that start an agent on every video, so turning one on takes the right to start work. */
+export const CAMERA_AGENT_STEPS = [
+  "agent",
+  "post",
+  "instagram",
+] as const satisfies readonly (keyof CameraTakesSettings)[];
 
 export const CameraTakesSettingsPatch = Schema.Struct({
   transcribe: Schema.optionalKey(Schema.NullOr(CameraTranscribeStep)),
@@ -173,6 +206,8 @@ export const CameraTakesSettingsPatch = Schema.Struct({
   sound: Schema.optionalKey(Schema.NullOr(CameraSoundStep)),
   captions: Schema.optionalKey(Schema.NullOr(CameraCaptionsStep)),
   agent: Schema.optionalKey(Schema.NullOr(CameraAgentStep)),
+  post: Schema.optionalKey(Schema.NullOr(CameraPostStep)),
+  instagram: Schema.optionalKey(Schema.NullOr(CameraNetworkStep)),
 });
 export type CameraTakesSettingsPatch = typeof CameraTakesSettingsPatch.Type;
 
@@ -228,6 +263,27 @@ export const CameraTakeStepRun = Schema.Struct({
 });
 export type CameraTakeStepRun = typeof CameraTakeStepRun.Type;
 
+/**
+ * Where the post of a take stands. `asked` waits for the owner, and `ready` waits in the app for the
+ * owner's own tap.
+ */
+export const CameraTakePost = Schema.Struct({
+  status: Schema.Literals([
+    "waiting",
+    "writing",
+    "asked",
+    "approved",
+    "declined",
+    "uploading",
+    "ready",
+    "published",
+    "failed",
+  ]),
+  url: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+});
+export type CameraTakePost = typeof CameraTakePost.Type;
+
 /** What happened to one take. Never holds its transcript: clients read the list every few seconds. */
 export const CameraTakeRun = Schema.Struct({
   takeId: CameraTakeId,
@@ -248,6 +304,10 @@ export const CameraTakeRun = Schema.Struct({
   timeline: ForwardCompatibleArray(CameraTakeStepRun),
   /** Whether the agent got its message. Absent when the take has no agent step. */
   agentStarted: Schema.optionalKey(Schema.Boolean),
+  /** Null when nothing was asked to be posted, and from a server that does not post. */
+  instagram: ForwardCompatibleNullable(CameraTakePost).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type CameraTakeRun = typeof CameraTakeRun.Type;
 

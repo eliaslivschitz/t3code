@@ -5,6 +5,7 @@ import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as CameraEdit from "./cameraTakes/CameraEdit.ts";
 import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
+import * as CameraPosts from "./cameraTakes/CameraPosts.ts";
 import * as CameraThreads from "./cameraTakes/CameraThreads.ts";
 import * as CameraTakesHttp from "./cameraTakes/CameraTakesHttp.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
@@ -961,7 +962,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ),
 ).pipe(
-  Layer.provideMerge(layerOrchestrationApplication),
+  Layer.provideMerge(CameraPosts.layer.pipe(Layer.provideMerge(layerOrchestrationApplication))),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),

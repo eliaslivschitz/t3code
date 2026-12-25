@@ -25,6 +25,20 @@ const LIMIT = 30,
     ready: "ערוך ומוכן",
     failed: "נכשל",
   };
+type PostStatus = NonNullable<Take["instagram"]>["status"];
+/** What the post of a video waits for, or how it ended. */
+const POST: Readonly<Record<PostStatus, Say>> = {
+  waiting: ["מחכה שהשלבים יסתיימו", ""],
+  writing: ["הטקסט עוד נכתב", ""],
+  asked: ["מחכה לאישור שלך", "slow"],
+  approved: ["אישרת, והסוכן מתחיל", ""],
+  declined: ["לא אושר, ולא עולה", ""],
+  uploading: ["הסוכן מכין אותו עכשיו בטלפון", ""],
+  ready: ["מוכן בטלפון, ומחכה שתלחץ על שיתוף", "slow"],
+  published: ["עלה", ""],
+  failed: ["לא עלה", "failed"],
+};
+const POST_MOVES: readonly PostStatus[] = ["waiting", "writing", "asked", "approved", "uploading"];
 /** The server writes its reasons in English. */
 const REASONS: readonly (readonly [RegExp, string])[] = [
   [/does not transcribe/, "המחשב שקיבל אותו לא מתמלל"],
@@ -38,7 +52,11 @@ const known = (text: string) => REASONS.find(([reason]) => reason.test(text))?.[
   reason = (text: string) => known(text) ?? text,
   works = ({ status }: Take) => !["transcribed", "ready", "failed"].includes(status),
   /** One that failed may still get its second try, and an agent starts a moment after the steps. */
-  moves = (take: Take) => works(take) || take.status === "failed" || take.agentStarted === false,
+  moves = (take: Take) =>
+    works(take) ||
+    take.status === "failed" ||
+    take.agentStarted === false ||
+    (take.instagram !== null && POST_MOVES.includes(take.instagram.status)),
   lasted = (ms: number) => (ms < 60_000 ? `${count(ms / 1000)} שניות` : `${clock(ms / 1000)} דקות`),
   titleOf = (step: string) => CONTENT.find((d) => d.type === step)!.title;
 
@@ -46,7 +64,7 @@ const known = (text: string) => REASONS.find(([reason]) => reason.test(text))?.[
 function differences({ steps }: Take, now: Values) {
   if (!steps) return [];
   return STEPS.flatMap((step) => {
-    const then = steps[step] as unknown as Values[string],
+    const then = (steps[step] ?? null) as unknown as Values[string],
       today = now[at(step)] ?? null;
     if (equalJson(then, today)) return [];
     const how = today === null ? "היה אז, ועכשיו לא" : then === null ? "לא היה אז" : "הוגדר אחרת";
@@ -71,6 +89,18 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
     render = ran("render"),
     /** Archived or deleted, and then nothing is sent there. */
     gone = desk.see.threads.get(take.threadId) === null,
+    /** Why an agent has nothing to do yet. */
+    held = (): Say =>
+      works(take)
+        ? POST.waiting
+        : [
+            status === "failed" || error !== null
+              ? "לא התחיל, כי שלב לפניו נכשל"
+              : gone
+                ? "לא התחיל, כי השיחה בארכיון או נמחקה"
+                : "הסרטון עוד לא נשלח אליו",
+            "slow",
+          ],
     say = (step: Step, run: Take["timeline"][number] | undefined, done: (ms: number) => string) => {
       if (!run) return;
       path.add(step);
@@ -95,21 +125,22 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
   if (steps?.captions && wordless) says.set("captions", ["אין כתוביות, כי אין תמלול", "slow"]);
   if (steps?.agent && has("agent")) {
     if (take.agentStarted) path.add("agent");
+    says.set("agent", take.agentStarted ? ["קיבל את הסרטון", ""] : held());
+  }
+  const { instagram: post } = take;
+  if (post && has("post")) {
+    const { status: now } = post,
+      written = now !== "waiting" && now !== "writing";
+    if (now !== "waiting") path.add("post");
     says.set(
-      "agent",
-      take.agentStarted
-        ? ["קיבל את הסרטון", ""]
-        : works(take)
-          ? ["מחכה שהשלבים יסתיימו", ""]
-          : [
-              status === "failed" || error !== null
-                ? "לא התחיל, כי שלב לפניו נכשל"
-                : gone
-                  ? "לא התחיל, כי השיחה בארכיון או נמחקה"
-                  : "הסרטון עוד לא נשלח אליו",
-              "slow",
-            ],
+      "post",
+      written ? ["הטקסט מוכן", ""] : now === "writing" ? ["נכתב בשיחה", ""] : held(),
     );
+  }
+  if (post && has("instagram")) {
+    if (["uploading", "ready", "published", "failed"].includes(post.status)) path.add("instagram");
+    says.set("instagram", post.status === "waiting" ? held() : POST[post.status]);
+    if (post.error !== undefined) why.set("instagram", post.error);
   }
   return {
     title,
@@ -118,13 +149,18 @@ function paint(desk: PipeDesk, take: Take, title: string): Run {
     above: (id) => {
       const failed = id === "upload" ? error : why.get(id),
         differ = id === "upload" ? differences(take, desk.reading.values) : [];
-      if (id === "chat")
+      if (id === "chat" || (id === "instagram" && post?.status === "asked"))
         return gone
           ? h("p", { class: "said warn" }, "השיחה הזאת בארכיון או נמחקה")
           : h(
               "div",
               { class: "actions" },
-              button("לפתוח את השיחה", "chat", () => openChat(desk, take), { class: "b" }),
+              button(
+                id === "chat" ? "לפתוח את השיחה" : "לראות ולאשר בשיחה",
+                "chat",
+                () => openChat(desk, take),
+                { class: "b" },
+              ),
             );
       if (!failed && !differ.length) return;
       return h(
@@ -168,6 +204,9 @@ export const TAKES: Tab = {
           take.timeline.some((t) => t.step === "transcribe" && t.error === undefined)
             ? "תומלל"
             : STATUS[take.status],
+          take.instagram && take.instagram.status !== "waiting"
+            ? `אינסטגרם: ${POST[take.instagram.status][0]}`
+            : undefined,
           see.nameOf(take.env),
         ]
           .filter(Boolean)
@@ -196,7 +235,7 @@ export const TAKES: Tab = {
           );
         look(take);
         void desk.shell.close();
-        for (const id of ["chat", "agent", "upload"]) desk.shell.canvas.reveal(id);
+        for (const id of ["chat", "agent", "instagram", "upload"]) desk.shell.canvas.reveal(id);
       },
       row = (take: Take) =>
         h(

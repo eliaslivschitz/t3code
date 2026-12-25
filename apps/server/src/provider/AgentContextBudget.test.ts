@@ -35,6 +35,7 @@ import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemorySe
 import * as BeadBranchStatus from "../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as Keybindings from "../keybindings.ts";
+import * as CameraPosts from "../cameraTakes/CameraPosts.ts";
 import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
@@ -201,6 +202,7 @@ const layerRoot = Layer.mergeAll(
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(DecisionEngine.DecisionEngine)({}),
   Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: "/camera" }),
+  Layer.mock(CameraPosts.CameraPosts)({}),
   Layer.mock(MagicComposer.MagicComposer)({}),
   Layer.mock(LifecycleHooks.LifecycleHooks)({}),
   Layer.mock(SkillLibrary.SkillLibrary)({}),

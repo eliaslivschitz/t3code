@@ -7,12 +7,26 @@ import type { Chosen, See } from "../see.ts";
 import { WAY, wayIn, wayOut } from "./camera-live.ts";
 
 /** What a computer does with every new video. A step is on the canvas exactly when it is on. */
-export const STEPS = ["transcribe", "silence", "sound", "captions", "agent"] as const;
+export const STEPS = [
+  "transcribe",
+  "silence",
+  "sound",
+  "captions",
+  "agent",
+  "post",
+  "instagram",
+] as const;
 export type Step = (typeof STEPS)[number];
 export const isStep = (type: string): type is Step => STEPS.includes(type as Step);
+/** What can make another version of the video. */
+const EDITS = ["silence", "sound", "captions", "agent"] as const;
+/** These come after the version that is there in the end, next to its way back to the phone. */
+const POSTING = ["post", "instagram"] as const;
 export const at = (key: string) => `cameraTakes.${key}`,
   TITLE = at("title"),
-  STEP_PATHS = [...STEPS.map(at), TITLE];
+  STEP_PATHS = [...STEPS.map(at), TITLE],
+  /** These start an agent, so turning one on takes the permission for that. */
+  AGENT_PATHS: readonly string[] = ["agent", ...POSTING].map(at);
 
 /** The words of a video with their times. They are not the live text of the phone. */
 export const WORDS = "words";
@@ -40,7 +54,10 @@ const USUAL: Readonly<Record<Step, Values>> = {
   sound: { denoise: true, loudness: true },
   captions: { style: "classic", position: null },
   agent: { prompt: "", modelSelection: null },
+  post: { prompt: "", modelSelection: null },
+  instagram: { account: "", phone: "", share: true },
 };
+const trimmed = (shown: Json) => String(shown).trim();
 /** The fields of the steps. A path is a key of what is saved for that step. */
 const BINDS: readonly Bind[] = [
   bind("transcribe", "language", "language"),
@@ -57,14 +74,19 @@ const BINDS: readonly Bind[] = [
     (saved) => (saved === null ? null : Math.round(Number(saved) * 1000) / 10),
     (shown) => (shown === null ? null : Number(shown) / 100),
   ),
-  bind(
-    "agent",
-    "prompt",
-    "prompt",
-    (saved) => saved,
-    (shown) => String(shown).trim(),
-  ),
+  bind("agent", "prompt", "prompt", (saved) => saved, trimmed),
   bind("agent", "model", "modelSelection"),
+  bind("post", "prompt", "prompt", (saved) => saved, trimmed),
+  bind("post", "model", "modelSelection"),
+  bind(
+    "instagram",
+    "account",
+    "account",
+    (saved) => saved,
+    (shown) => trimmed(shown).replace(/^@/u, ""),
+  ),
+  bind("instagram", "phone", "phone", (saved) => saved, trimmed),
+  bind("instagram", "share", "share"),
 ];
 /** The cards that are always there. On a computer the settings of the phone are missing. */
 const ALWAYS: readonly Bind[] = [
@@ -278,6 +300,56 @@ export const CONTENT: readonly NodeDef[] = [
     power: "on",
     fields: [{ id: "on", type: "toggle", label: "להוריד לבד", value: false }],
   }),
+  step({
+    type: "post",
+    group: "post",
+    title: "הטקסט של הפוסט",
+    hint: "סוכן כותב אותו בשיחה של הסרטון, לפי מה שנאמר בו. בלי הנחיה הוא מחליט לבד איך.",
+    icon: "edit",
+    fields: [
+      {
+        id: "prompt",
+        type: "area",
+        label: "איך לכתוב",
+        placeholder: "למשל: קצר ובגוף ראשון, עם שאלה בסוף ועד שלושה האשטגים",
+        value: "",
+      },
+      { id: "model", type: "model", label: "המודל", none: "המודל הרגיל", value: null },
+    ],
+  }),
+  step({
+    type: "instagram",
+    group: "post",
+    title: "אינסטגרם",
+    hint: "הסוכן מראה את הפוסט בשיחה ומחכה. רק אחרי אישור שלך הוא פותח את אינסטגרם בטלפון ומעלה, כמו שמעלים ביד.",
+    icon: "send",
+    outputs: [],
+    fields: [
+      {
+        id: "account",
+        type: "text",
+        label: "החשבון",
+        hint: "צריך להיות מחובר כבר באפליקציה. הסוכן לא מתחבר לחשבונות.",
+        placeholder: "השם באינסטגרם",
+        value: "",
+      },
+      {
+        id: "phone",
+        type: "text",
+        label: "הטלפון שמעלה",
+        hint: "טלפון שמחובר למחשב. המסך שלו תפוס לכמה דקות בזמן ההעלאה.",
+        placeholder: "למשל: Note20 Ultra",
+        value: "",
+      },
+      {
+        id: "share",
+        type: "toggle",
+        label: "לשתף לבד אחרי האישור",
+        hint: "כשזה כבוי הסוכן מכין הכול ועוצר, והלחיצה על שיתוף נשארת לך.",
+        value: true,
+      },
+    ],
+  }),
 ];
 
 const card = (type: string, params: BoardNode["params"]): BoardNode => ({
@@ -357,6 +429,18 @@ export const WAYS: readonly Way[] = [
     },
   },
   {
+    title: "עד אינסטגרם",
+    note: "מוכן לפרסום, ואז סוכן כותב פוסט, מחכה לאישור שלך ומעלה מהטלפון",
+    steps: {
+      transcribe: {},
+      silence: { mode: "edges" },
+      sound: {},
+      captions: {},
+      post: {},
+      instagram: {},
+    },
+  },
+  {
     title: "סיכום של מה שנאמר",
     note: "סוכן קורא את התמלול וכותב מה הוחלט ומה צריך לעשות. הסרטון לא משתנה, וההנחיה שכתובה לסוכן מתחלפת",
     steps: { transcribe: {}, agent: { prompt: SUM_UP } },
@@ -403,33 +487,44 @@ export function withSteps(graph: Graph, { steps }: Way): Graph {
 export function arrange(graph: Graph) {
   const has = (type: string) => graph.nodes.some((n) => n.type === type),
     wire = (from: string, to: string, kind = WAY) => ({ from, out: kind, to, in: kind }),
-    line = ["record", "upload", "chat", ...STEPS, "home"].filter(has);
+    after = POSTING.filter(has),
+    line = ["record", "upload", "chat", "transcribe", ...EDITS].filter(has);
   line.unshift(has("preview_out") ? "preview_out" : "phone");
   graph.wires = [
     ...graph.wires.filter((w) => w.out !== WAY && w.out !== WORDS),
     ...(has("camera_video") ? [wire("phone", "camera_video")] : []),
     ...line.slice(1).map((type, i) => wire(line[i]!, type)),
+    ...(has("home") ? [wire(line.at(-1)!, "home")] : []),
+    ...after.map((type, i) => wire(after[i - 1] ?? line.at(-1)!, type)),
     ...(has("transcribe") && has("captions") ? [wire("transcribe", "captions", WORDS)] : []),
   ];
 }
 
 export function stepProblems(graph: Graph, base: Values): readonly Note[] {
-  const agent = graph.nodes.find((n) => n.type === "agent"),
-    prompt = String(agent?.params.prompt ?? "").trim(),
+  const out: Note[] = [],
+    card = (type: Step) => graph.nodes.find((n) => n.type === type)?.params,
+    written = (type: Step, field: string) => String(card(type)?.[field] ?? "").trim(),
+    agent = written("agent", "prompt"),
     was = base[at("agent")] as { readonly prompt?: Json } | null | undefined;
-  if (!agent || equalJson(prompt, was?.prompt ?? null)) return [];
-  if (!prompt) return [{ text: "צריך לכתוב לסוכן מה לעשות", node: "agent" }];
-  if (prompt.length > PROMPT_LIMIT)
-    return [{ text: "ההנחיה לסוכן ארוכה מדי. עד 4,000 תווים", node: "agent" }];
-  return [];
+  if (card("agent") && !equalJson(agent, was?.prompt ?? null)) {
+    if (!agent) out.push({ text: "צריך לכתוב לסוכן מה לעשות", node: "agent" });
+    if (agent.length > PROMPT_LIMIT)
+      out.push({ text: "ההנחיה לסוכן ארוכה מדי. עד 4,000 תווים", node: "agent" });
+  }
+  if (written("post", "prompt").length > PROMPT_LIMIT)
+    out.push({ text: "ההנחיה לטקסט ארוכה מדי. עד 4,000 תווים", node: "post" });
+  if (card("instagram")) {
+    if (!written("instagram", "account"))
+      out.push({ text: "צריך לכתוב לאיזה חשבון מעלים", node: "instagram" });
+    if (!written("instagram", "phone"))
+      out.push({ text: "צריך לכתוב מאיזה טלפון מעלים", node: "instagram" });
+  }
+  return out;
 }
 export function stepNotes(values: Values, see: See): readonly Note[] {
   const out: Note[] = [],
     on = (type: Step) => (values[at(type)] ?? null) !== null,
-    sound = values[at("sound")] as { readonly denoise: boolean; readonly loudness: boolean } | null,
-    { modelSelection: model = null } = (values[at("agent")] ?? {}) as {
-      readonly modelSelection?: Chosen | null;
-    };
+    sound = values[at("sound")] as { readonly denoise: boolean; readonly loudness: boolean } | null;
   if (!on("transcribe")) {
     if (on("captions"))
       out.push({ text: "בלי שלב של תמלול אין מילים, אז לא יהיו כתוביות", node: "captions" });
@@ -438,9 +533,15 @@ export function stepNotes(values: Values, see: See): readonly Note[] {
   }
   if (sound && !sound.denoise && !sound.loudness)
     out.push({ text: "לא נבחר מה לתקן, אז השלב הזה לא עושה כלום", node: "sound" });
-  if (model && see.providers.length && !see.providers.some((p) => p.id === model.instanceId))
-    out.push({ text: `המודל שנבחר לא זמין ${see.at}`, node: "agent" });
-  if (values["camera.autoDownload"] === true && !STEPS.slice(1).some(on))
+  for (const node of ["agent", "post"] as const) {
+    const model = (values[at(node)] as { readonly modelSelection?: Chosen | null } | null)
+      ?.modelSelection;
+    if (model && see.providers.length && !see.providers.some((p) => p.id === model.instanceId))
+      out.push({ text: `המודל שנבחר לא זמין ${see.at}`, node });
+  }
+  if (on("post") && !on("instagram"))
+    out.push({ text: "עוד לא נבחר לאן לפרסם, אז לא נכתב פוסט", node: "post" });
+  if (values["camera.autoDownload"] === true && !EDITS.some(on))
     out.push({ text: "אף שלב לא מכין גרסה ערוכה, אז אין מה להוריד", node: "home" });
   return out;
 }
@@ -461,6 +562,19 @@ export function saysStep({ type, params }: BoardNode, see: See): string | undefi
       return params.model === null
         ? String(params.prompt)
         : `${see.model(params.model as unknown as Chosen)} · ${params.prompt}`;
+    case "post": {
+      const how = String(params.prompt).trim() || "לפי מה שנאמר בסרטון";
+      return params.model === null
+        ? how
+        : `${see.model(params.model as unknown as Chosen)} · ${how}`;
+    }
+    case "instagram":
+      return [
+        params.share === true ? "רק אחרי אישור שלך" : "מכין, והשיתוף נשאר לך",
+        String(params.account).trim(),
+      ]
+        .filter(Boolean)
+        .join(" · ");
     case "home":
       return params.on === true ? "כל גרסה ערוכה יורדת לבד" : "מורידים ביד, מהסרטונים במצלמה";
     default:
@@ -470,6 +584,7 @@ export function saysStep({ type, params }: BoardNode, see: See): string | undefi
 /** What happens on the computer by itself, in a word or two. */
 export const summary = (values: Values) => {
   const on = (type: Step) => (values[at(type)] ?? null) !== null;
+  if (on("instagram")) return "עד אינסטגרם";
   if (on("agent")) return "עם סוכן";
   if (on("silence") || on("sound") || on("captions")) return "עורך לבד";
   return on("transcribe") ? "רק מתמלל" : "רק מעלה";

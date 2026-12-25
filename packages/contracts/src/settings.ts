@@ -49,7 +49,11 @@ import {
   ContinuityMemorySettingsPatch,
   DEFAULT_CONTINUITY_MEMORY_SETTINGS,
 } from "./continuityMemory.ts";
-import { CameraTakesSettings, CameraTakesSettingsPatch } from "./cameraTakes.ts";
+import {
+  CAMERA_AGENT_STEPS,
+  CameraTakesSettings,
+  CameraTakesSettingsPatch,
+} from "./cameraTakes.ts";
 import {
   DEFAULT_LIFECYCLE_HOOK_SETTINGS,
   LifecycleHookSettings,
@@ -2753,9 +2757,9 @@ function carriesHookActions(patch: ServerSettingsPatch): boolean {
   return [...rules, ...flows].some(lifecycleHookRuleStartsWork);
 }
 
-/** The host sends this prompt to an agent for every video that arrives. */
+/** The host starts an agent for every video that arrives. */
 function carriesCameraAgent(patch: ServerSettingsPatch): boolean {
-  return patch.cameraTakes?.agent !== undefined && patch.cameraTakes.agent !== null;
+  return CAMERA_AGENT_STEPS.some((step) => (patch.cameraTakes?.[step] ?? null) !== null);
 }
 
 export function requiredScopesForServerSettingsPatch(

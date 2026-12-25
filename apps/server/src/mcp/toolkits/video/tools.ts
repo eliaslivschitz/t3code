@@ -29,6 +29,19 @@ const videoTool = <const Name extends string, P extends Schema.Struct.Fields>(
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const PostInput = Schema.Struct({
+  action: Schema.Literals(["draft", "upload", "done", "failed"]),
+  text: Schema.optional(Schema.String),
+  source: Schema.optional(Schema.String),
+  account: Schema.optional(
+    Schema.String.annotate({ description: "draft: only if the owner named another." }),
+  ),
+  phone: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type PostInput = typeof PostInput.Type;
+
 /** The receiving half of `video_transcribe` on a machine whose transcription runs on this one. */
 const TranscribeUploadTool = Tool.make("t3_transcribe_upload", {
   description:
@@ -113,5 +126,10 @@ export const VideoToolkit = Toolkit.make(
     "video_plan",
     Video.Plan,
     "Read or save this take's edit plan. Pass fields to store a new revision. rollback restores the previous one and ignores other fields. Subtitle times stay on the source timeline unless timed is output. clearSubtitles drops them.",
+  ),
+  videoTool(
+    "video_post",
+    PostInput,
+    "Post this take to Instagram through the owner's phone. draft shows the owner text (and source, default the edited video) and asks; end your turn, the answer arrives as a message. upload, only once approved, returns the file, text and steps for the phone. done (with url) or failed (with error) reports the end. Never post another way.",
   ),
 );

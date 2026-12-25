@@ -1,6 +1,7 @@
 import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import * as CameraPosts from "../../../cameraTakes/CameraPosts.ts";
 import * as CameraTakes from "../../../cameraTakes/CameraTakes.ts";
 import { transcriptionHost } from "../../../cameraTakes/edit/transcribe.ts";
 import { mediaPath, type VideoRequest } from "../../../cameraTakes/edit/video.ts";
@@ -50,6 +51,7 @@ export const layer = McpToolAccess.toLayer(
         >
       >();
     const transcribeUpload = yield* makeUploadTranscriber;
+    const posts = yield* CameraPosts.CameraPosts;
     return {
       video_probe: McpToolAccess.readsAsCaller((input) => run({ ...input, op: "probe" })),
       t3_transcribe_upload: McpToolAccess.writesWithCapability(({ attachmentId }) =>
@@ -86,6 +88,39 @@ export const layer = McpToolAccess.toLayer(
       video_frames: McpToolAccess.actsAsCaller((input) => run({ ...input, op: "frames" })),
       video_render: McpToolAccess.actsAsCaller((input) => run({ ...input, op: "render" })),
       video_plan: McpToolAccess.actsAsCaller((input) => run({ ...input, op: "plan" })),
+      video_post: McpToolAccess.actsAsCaller((input) =>
+        Effect.gen(function* () {
+          const threadId = yield* authorize();
+          switch (input.action) {
+            case "draft": {
+              const { file } = yield* posts.draft(threadId, { ...input, text: input.text ?? "" });
+              return {
+                asked: true,
+                file,
+                next: "The owner sees the text with two buttons. End your turn now, with one short line and the video as ![video](file). Their answer arrives as a message. Approved: call upload. Changes: fix the text or the video and call draft again.",
+              };
+            }
+            case "upload":
+              return yield* posts.upload(threadId);
+            case "done":
+              return yield* posts.finish(threadId, { url: input.url });
+            case "failed":
+              return yield* posts.finish(threadId, {
+                error: input.error || "No reason was given.",
+              });
+          }
+        }).pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorMcpFailure"
+              ? error
+              : new OrchestratorMcpFailure({
+                  code:
+                    error._tag === "CameraPostRefused" ? "invalid_request" : "orchestration_error",
+                  message: error.message,
+                }),
+          ),
+        ),
+      ),
     };
   }),
 );

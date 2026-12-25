@@ -25,7 +25,9 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CameraPosts from "./CameraPosts.ts";
 import * as CameraTakes from "./CameraTakes.ts";
+import { postRequest } from "./postText.ts";
 import {
   extractCompactFrameDataUris,
   listTakeOutputs,
@@ -55,6 +57,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const posts = yield* CameraPosts.CameraPosts;
 
   const ensureCameraProject = Effect.fn("CameraThreads.ensureCameraProject")(function* () {
     const workspaceRoot = takes.mediaRoot;
@@ -188,35 +191,46 @@ export const make = Effect.gen(function* () {
    * The command that sends a take to its agent, or null once one was accepted. A rejected command
    * is rejected again on every replay, so the next try has an id of its own.
    */
-  const agentCommand = Effect.fnUntraced(function* (takeId: string) {
+  const nextCommand = Effect.fnUntraced(function* (takeId: string, step: "agent" | "post") {
     for (let attempt = 1; ; attempt++) {
       const commandId = CommandId.make(
-        `camera:agent:${takeId}${attempt === 1 ? "" : `:${attempt}`}`,
+        `camera:${step}:${takeId}${attempt === 1 ? "" : `:${attempt}`}`,
       );
       // In this order: a command that is accepted between the two questions is not a rejected one.
       if (!(yield* threads.hasReceipt(commandId))) return commandId;
       if (yield* threads.hasAcceptedReceipt(commandId)) return null;
     }
   });
+  /** What the agent is told, in the order that it does it. */
+  const messagesFor = ({ steps }: CameraTakeRecord) => [
+    ...(steps?.agent
+      ? [{ step: "agent" as const, text: steps.agent.prompt, by: steps.agent }]
+      : []),
+    ...(steps?.instagram
+      ? [{ step: "post" as const, text: postRequest(steps.instagram, steps.post), by: steps.post }]
+      : []),
+  ];
 
   const startAgent = Effect.fn("CameraThreads.startAgent")(
     function* (take: CameraTakeRecord) {
-      const agent = take.steps?.agent;
-      const commandId = agent ? yield* agentCommand(take.takeId) : null;
-      const thread = yield* threads.getThreadShell(cameraThreadId(take.takeId));
-      if (!agent || !commandId || !thread || thread.deletedAt || thread.archivedAt) return;
-      yield* threads.sendToThread({
-        projectId: thread.projectId,
-        threadId: thread.id,
-        commandId,
-        messageId: MessageId.make(commandId),
-        text: agent.prompt,
-        attachments: [],
-        ...(agent.modelSelection ? { modelSelection: agent.modelSelection } : {}),
-        mode: "queue",
-        createdBy: "system",
-        creationSource: "server",
-      });
+      for (const { step, text, by } of messagesFor(take)) {
+        const commandId = yield* nextCommand(take.takeId, step);
+        const thread = yield* threads.getThreadShell(cameraThreadId(take.takeId));
+        if (!thread || thread.deletedAt || thread.archivedAt) return;
+        if (!commandId) continue;
+        yield* threads.sendToThread({
+          projectId: thread.projectId,
+          threadId: thread.id,
+          commandId,
+          messageId: MessageId.make(commandId),
+          text,
+          attachments: [],
+          ...(by?.modelSelection ? { modelSelection: by.modelSelection } : {}),
+          mode: "queue",
+          createdBy: "system",
+          creationSource: "server",
+        });
+      }
     },
     Effect.retry({ times: 3, schedule: Schedule.spaced("5 seconds") }),
     Effect.catch((cause) => Effect.logWarning("Could not start the agent on a video", cause)),
@@ -256,12 +270,32 @@ export const make = Effect.gen(function* () {
   return {
     read,
     list: Effect.fn("CameraThreads.list")(function* (input: CameraTakeListInput) {
-      return yield* Effect.forEach(yield* takes.list(input), (run) =>
-        run.steps?.agent
-          ? agentCommand(run.takeId).pipe(
-              Effect.map((next) => ({ ...run, agentStarted: next === null })),
-            )
-          : Effect.succeed(run),
+      return yield* Effect.forEach(
+        yield* takes.list(input),
+        Effect.fnUntraced(function* (run) {
+          const sent = (step: "agent" | "post") =>
+            nextCommand(run.takeId, step).pipe(Effect.map((next) => next === null));
+          // An owner can also ask for a post in the conversation of a video that has no such step.
+          const post = yield* posts
+            .status(run.threadId)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read the post of a video", cause).pipe(
+                  Effect.as({ status: "failed" as const, error: cause.message }),
+                ),
+              ),
+            );
+          return {
+            ...run,
+            ...(run.steps?.agent ? { agentStarted: yield* sent("agent") } : {}),
+            instagram:
+              post ??
+              (run.steps?.instagram
+                ? { status: (yield* sent("post")) ? ("writing" as const) : ("waiting" as const) }
+                : null),
+          };
+        }),
+        { concurrency: 8 },
       );
     }),
     retranscribe: Effect.fn("CameraThreads.retranscribe")(function* (takeId: string) {
@@ -289,9 +323,11 @@ export const make = Effect.gen(function* () {
     resume: Effect.gen(function* () {
       const since = (yield* Clock.currentTimeMillis) - RESUME_WINDOW_MS;
       const waiting = yield* Effect.filter(yield* takes.received, (take) =>
-        take.receivedAt >= since || !take.steps?.agent
-          ? Effect.succeed(take.receivedAt >= since)
-          : agentCommand(take.takeId).pipe(Effect.map((next) => next !== null)),
+        take.receivedAt >= since
+          ? Effect.succeed(true)
+          : Effect.forEach(messagesFor(take), ({ step }) => nextCommand(take.takeId, step)).pipe(
+              Effect.map((next) => next.some((commandId) => commandId !== null)),
+            ),
       );
       yield* Effect.forEach(
         waiting,
