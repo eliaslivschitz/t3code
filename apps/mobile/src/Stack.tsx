@@ -170,6 +170,7 @@ import {
 import { GeminiLiveSettings } from "./features/settings/GeminiLiveSettings";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsAndroidRouteScreen } from "./features/settings/SettingsAndroidRouteScreen";
+import { SettingsAndroidHistoryRouteScreen } from "./features/settings/SettingsAndroidHistoryRouteScreen";
 import { SettingsAndroidPermissionsRouteScreen } from "./features/settings/SettingsAndroidPermissionsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -250,6 +251,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsAndroid: msg("Android integration"),
   SettingsAndroidPermissions: msg("Permissions & privacy"),
+  SettingsAndroidHistory: msg("Action history"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsMagicComposer: msg("Magic Composer"),
   SettingsApiKeys: msg("API keys"),
@@ -498,6 +500,11 @@ const SETTINGS_SCREENS = {
   SettingsAndroidPermissions: createNativeStackScreen({
     screen: SettingsAndroidPermissionsRouteScreen,
     linking: "settings/android/permissions",
+    options: settingsPage(),
+  }),
+  SettingsAndroidHistory: createNativeStackScreen({
+    screen: SettingsAndroidHistoryRouteScreen,
+    linking: "settings/android/history",
     options: settingsPage(),
   }),
   SettingsVoiceAdvanced: createNativeStackScreen({

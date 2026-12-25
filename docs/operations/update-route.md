@@ -37,9 +37,9 @@ A push to GitHub or a commit on another machine builds nothing for the phone. Th
 Expo chooses the version when the app's process starts, and background work can keep that process alive for days. So the app restarts itself into an update that waits:
 
 - **Half a minute after it left the screen**, and only from a chat or one of the main lists, which it can open again, with no other page under it. It waits while the app records, transcribes, plays, uploads, downloads or carries out a command of an agent, while a dialog is open, and while something was typed or chosen but not sent. `UpdateStart.kt` sees the windows and their text fields, and `private-updates.ts` the rest. Text in a web page inside a chat is not seen; closing the chat loses it too. A screen that would lose something else holds `beginForegroundHandoff()` while it does. The home screen and the Sound part of the studio are windows of their own: a restart leaves them alone, and the studio shows its new page the next time it opens.
-- **When the owner asks**, from the notification or from the notice that appears on the pages the update changes, and only there. While a restart would lose something, a tap on the notification brings up that notice on any page. `phonePage` in `update-route.ts` names the page of a file.
+- **When the owner asks** from Settings → Android integration → Updates. If restarting would interrupt work, the app asks again before reloading.
 
-An update posts one notification. It says what changed since the running commit, from a list that the packer writes into the update.
+T3Code+ shows one notice for a build shared by Plus and Lite. It appears in the app while T3Code+ is in use and in Android otherwise. Either opens the Updates screen with the release notes and actions for each app. Opening the notice never starts an installation.
 
 ## Which version runs
 

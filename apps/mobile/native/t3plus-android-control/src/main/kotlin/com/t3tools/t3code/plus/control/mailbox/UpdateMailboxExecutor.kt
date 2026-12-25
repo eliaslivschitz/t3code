@@ -33,8 +33,7 @@ internal interface MailboxArtifactApplier {
     fun stageApk(context: Context, file: File, sha256: String, lite: Boolean): JSONObject
     fun importPlusOta(context: Context, file: File, sha256: String): String
     fun importLiteOta(context: Context, file: File, sha256: String): String
-    fun postOtaReadyNotification(context: Context, lite: Boolean, sha256: String, changes: List<String>?): Boolean
-    fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean
+    fun repostStagedApkNotification(context: Context, staged: StagedPendingApk): Boolean
     fun installedStagedVersion(context: Context, packageName: String, versionCode: Long): Long?
     fun stagedApkExists(context: Context, stagedFileName: String): Boolean
     fun deleteStagedApkFile(context: Context, stagedFileName: String)
@@ -50,11 +49,8 @@ internal object DefaultMailboxArtifactApplier : MailboxArtifactApplier {
     override fun importLiteOta(context: Context, file: File, sha256: String): String =
         PlusUpdateArchive.importLite(context, file, sha256)
 
-    override fun postOtaReadyNotification(context: Context, lite: Boolean, sha256: String, changes: List<String>?): Boolean =
-        InstallDoor(context).postOtaReadyNotification(lite, sha256, changes)
-
-    override fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean =
-        InstallDoor(context).repostStagedApkNotification(stagedFileName, lite)
+    override fun repostStagedApkNotification(context: Context, staged: StagedPendingApk): Boolean =
+        InstallDoor(context).repostStagedApkNotification(staged)
 
     override fun installedStagedVersion(context: Context, packageName: String, versionCode: Long): Long? =
         InstallDoor(context).installedStagedVersion(packageName, versionCode)
@@ -236,11 +232,7 @@ object UpdateMailboxExecutor {
                                 val existingStaged = MailboxEnrollmentStore.getStagedApk(appCtx, nextJob.updateTarget)
                                 if (existingStaged != null && existingStaged.jobId == nextJob.jobId) {
                                     handledInEnv.add(nextJob.jobId)
-                                    val reposted = applier.repostStagedApkNotification(
-                                        appCtx,
-                                        existingStaged.stagedFileName,
-                                        existingStaged.target == "lite",
-                                    )
+                                    val reposted = applier.repostStagedApkNotification(appCtx, existingStaged)
                                     if (reposted) {
                                         MailboxEnrollmentStore.saveStagedApk(
                                             appCtx,
@@ -508,11 +500,7 @@ object UpdateMailboxExecutor {
                     applier.importPlusOta(context, partFile, job.sha256)
                 }
                 val normalizedStatus = if (imported == "already-imported") "already_imported" else "imported"
-                val notified = UpdateNews.tell(context, job.updateTarget, partFile) { changes ->
-                    // An update that was imported before was told before too, unless its list has something new.
-                    (imported != "already-imported" || changes != null) &&
-                        applier.postOtaReadyNotification(context, lite, job.sha256, changes)
-                }
+                val notified = UpdateNews.ota(context, job.updateTarget, partFile, job.sha256, imported)
                 partFile.delete()
                 MailboxEnrollmentStore.updateTelemetry(context) {
                     it.copy(lastError = null, lastJobId = job.jobId, lastOutcome = normalizedStatus)

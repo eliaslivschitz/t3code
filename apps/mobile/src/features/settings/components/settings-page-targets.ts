@@ -39,6 +39,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsUsage",
   "SettingsAndroid",
   "SettingsAndroidPermissions",
+  "SettingsAndroidHistory",
 ] as const;
 
 export type SettingsPageTarget = (typeof SETTINGS_PAGE_TARGETS)[number];

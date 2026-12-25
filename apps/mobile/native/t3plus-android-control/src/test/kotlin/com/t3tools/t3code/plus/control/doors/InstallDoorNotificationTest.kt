@@ -3,18 +3,23 @@ package com.t3tools.t3code.plus.control.doors
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
+import android.widget.Button
+import androidx.core.view.allViews
+import com.t3tools.t3code.plus.control.LitePairGate
+import com.t3tools.t3code.plus.control.R
+import com.t3tools.t3code.plus.control.UpdatesActivity
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
+import com.t3tools.updates.UpdateStart
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
-import com.t3tools.t3code.plus.control.LitePairGate
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -26,35 +31,54 @@ class InstallDoorNotificationTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val manager: NotificationManager get() = app.getSystemService(NotificationManager::class.java)
 
+    private fun offer(lite: Boolean = false, build: String = "abc123") =
+        UpdateNews.apk(app, lite, "2.6.2+$build", 37, File(app.filesDir, "$build.apk"), "$lite-$build")
+
     @Test
-    fun replacesTheNotificationAndPointsToTheExactNewApk() {
+    fun bothApksAndServerSummariesShareOneReviewDestination() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(manager).setNotificationsEnabled(true)
-        assertTrue(InstallDoor(app).postReadyNotification(updateUri("first.apk")))
-        assertTrue(InstallDoor(app).postReadyNotification(updateUri("second.apk")))
-
-        val actions = manager.activeNotifications.single().notification.actions
-        assertEquals(2, actions.size)
-        val settings = shadowOf(actions[0].actionIntent).savedIntent
-        assertTrue(settings.action == Settings.ACTION_SECURITY_SETTINGS || settings.action == Settings.ACTION_SETTINGS)
-        val install = shadowOf(actions[1].actionIntent).savedIntent
-        assertEquals(Intent.ACTION_VIEW, install.action)
-        assertEquals("application/vnd.android.package-archive", install.type)
-        assertEquals(updateUri("second.apk"), install.data)
-        assertTrue(install.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertTrue(offer())
+        assertTrue(offer(lite = true))
+        for (target in listOf("plus", "lite")) {
+            NotifyDoor(app).handle("post", JSONObject().put("id", "release-apk-$target")
+                .put("title", "APK vc37 ready to install").put("text", "New camera\nWhy an APK: Native changes"))
+            assertEquals("New camera", UpdateNews.latest(app, target)!!.getJSONArray("changes").getString(0))
+        }
+        UpdateNews.details(app, "plus", JSONObject().put("title", "APK vc36 ready to install").put("text", "Old release"))
+        assertEquals("New camera", UpdateNews.latest(app, "plus")!!.getJSONArray("changes").getString(0))
+        val notice = manager.activeNotifications.single().notification
+        assertTrue(notice.actions.isNullOrEmpty())
+        assertEquals(UpdatesActivity::class.java.name, shadowOf(notice.contentIntent).savedIntent.component?.className)
+        val staged = File(app.filesDir, InstallDoor.MAILBOX_STAGED_DIR).apply { mkdirs() }
+        File(staged, "abc123.apk").writeText("fixture")
+        val screen = Robolectric.buildActivity(UpdatesActivity::class.java).setup().get()
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(null, shadowOf(screen).nextStartedActivity)
+        val install = screen.window.decorView.allViews.filterIsInstance<Button>()
+            .single { it.text == screen.getString(R.string.plus_update_install, "T3Code+") }
+        assertTrue(install.isEnabled)
+        assertTrue(offer())
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test
-    fun liteKeepsItsOwnNotificationAndInstallerUri() {
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        shadowOf(manager).setNotificationsEnabled(true)
-        val door = InstallDoor(app)
-        assertTrue(door.postReadyNotification(updateUri("plus.apk")))
-        assertTrue(door.postReadyNotification(updateUri("lite.apk"), lite = true))
-        val lite = manager.activeNotifications.single { it.tag == "lite-apk-updates" }.notification
-        assertEquals(2, lite.actions.size)
-        assertEquals(updateUri("lite.apk"), shadowOf(lite.actions[1].actionIntent).savedIntent.data)
-        assertEquals(2, manager.activeNotifications.size)
+    fun foregroundOfferOpensTheSameReviewWithoutAnAndroidNotification() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val lifecycle = UpdateStart({ null })
+        lifecycle.onActivityResumed(activity)
+        try {
+            shadowOf(manager).setNotificationsEnabled(false)
+            assertTrue(offer())
+            assertTrue(offer(lite = true))
+            assertTrue(manager.activeNotifications.isEmpty())
+            val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            assertTrue(content.findViewWithTag<android.view.View>("t3-update-notice").performClick())
+            assertEquals(UpdatesActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+            assertEquals(null, content.findViewWithTag<android.view.View>("t3-update-notice"))
+        } finally {
+            lifecycle.onActivityPaused(activity)
+        }
     }
 
     @Test
@@ -93,12 +117,10 @@ class InstallDoorNotificationTest {
         }
     }
 
-    private fun updateUri(name: String): Uri = Uri.parse("content://${app.packageName}.updates/updates/$name")
-
     @Test
     fun reportsDisabledNotificationsWithoutPosting() {
         shadowOf(manager).setNotificationsEnabled(false)
-        assertFalse(InstallDoor(app).postReadyNotification(updateUri("unused.apk")))
+        assertFalse(offer())
         assertTrue(manager.activeNotifications.isEmpty())
     }
 }

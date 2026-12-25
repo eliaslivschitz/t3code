@@ -6,19 +6,23 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
+import { environmentWorkingThreadCounts } from "@t3tools/client-runtime/state/thread-inbox";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
+  AuthDiagnosticsReadScope,
   AuthSourceControlWriteScope,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
+  type HostPressure,
 } from "@t3tools/contracts";
+import { projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 
 import { useRef, useState, type ReactNode } from "react";
@@ -32,7 +36,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { useAppForeground } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
@@ -53,6 +59,7 @@ import {
   useConnectionDiagnosis,
 } from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
+import { MachineLoad, MachineProcesses } from "../projects/ProjectsFleetStrip";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;
 
@@ -63,6 +70,9 @@ function EnvironmentPickerRow(props: {
   selected: boolean;
   disabled: boolean;
   isLast: boolean;
+  pressure: HostPressure | undefined;
+  workingCount: number;
+  live: boolean;
   onPress: () => void;
   onTogglePinned: () => void;
 }) {
@@ -72,16 +82,26 @@ function EnvironmentPickerRow(props: {
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
+  const canReadProcesses = useEnvironmentScope(props.environmentId, AuthDiagnosticsReadScope);
   const connection = presentation?.connection;
+  const connected = connection?.phase === "connected";
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
+  const activeLabel =
+    connected && props.workingCount > 0
+      ? projectCountLabels(messages).activeNow(props.workingCount)
+      : null;
+  const canExpand = !connected || diagnosis !== null || canReadProcesses;
+  const showExpanded = expanded && canExpand;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
         <Pressable
           accessibilityRole="radio"
-          accessibilityLabel={`${props.title}, ${status}`}
+          accessibilityLabel={
+            activeLabel ? `${props.title}, ${status}, ${activeLabel}` : `${props.title}, ${status}`
+          }
           accessibilityState={{ checked: props.selected }}
           disabled={props.disabled}
           onPress={props.onPress}
@@ -99,7 +119,7 @@ function EnvironmentPickerRow(props: {
             <View className="flex-row items-center gap-1.5">
               <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
               <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
-                {status}
+                {activeLabel ? `${status} · ${activeLabel}` : status}
               </Text>
             </View>
           </View>
@@ -122,28 +142,48 @@ function EnvironmentPickerRow(props: {
             tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
           />
         </Pressable>
+        {canExpand ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              showExpanded
+                ? gt`Hide connection details for ${{ title: props.title }}`
+                : gt`Show connection details for ${{ title: props.title }}`
+            }
+            accessibilityState={{ expanded: showExpanded }}
+            onPress={() => setExpanded(!expanded)}
+            className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
+          >
+            <SymbolView
+              name={showExpanded ? "chevron.up" : "chevron.down"}
+              size={13}
+              tintColorClassName="accent-icon-muted"
+            />
+          </Pressable>
+        ) : null}
+      </View>
+      {connected ? (
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            expanded
-              ? gt`Hide connection details for ${{ title: props.title }}`
-              : gt`Show connection details for ${{ title: props.title }}`
-          }
-          accessibilityState={{ expanded }}
-          onPress={() => setExpanded(!expanded)}
-          className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
+          disabled={props.disabled}
+          onPress={props.onPress}
+          className="px-4 pb-3 active:bg-subtle"
         >
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={13}
-            tintColorClassName="accent-icon-muted"
+          <MachineLoad
+            environmentId={props.environmentId}
+            pressure={props.pressure}
+            live={props.live}
           />
         </Pressable>
-      </View>
-      {expanded ? (
+      ) : null}
+      {showExpanded ? (
         <View className="gap-3 px-4 pb-4">
           {diagnosis ? (
             <ConnectionDiagnosisDetails hostLabel={props.title} diagnosis={diagnosis} />
+          ) : connected ? (
+            <MachineProcesses
+              environmentId={props.environmentId}
+              live={props.live && showExpanded}
+            />
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
@@ -154,7 +194,7 @@ function EnvironmentPickerRow(props: {
               </T>
             </Text>
           ) : null}
-          {connection?.phase !== "connected" ? (
+          {!connected ? (
             <Button
               label={gt`Reconnect now`}
               onPress={() => onReconnectEnvironment(props.environmentId)}
@@ -211,6 +251,12 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const live = focused && foreground;
+  const configs = useServerConfigs();
+  const threads = useQuietThreadShells();
+  const working = environmentWorkingThreadCounts(threads);
   const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
   const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
   const renderRows = (environments: typeof flow.environments) => (
@@ -222,6 +268,9 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           pinned={environment.isPinned}
           isLast={index === environments.length - 1}
           disabled={flow.switchingToEnvironmentId !== null}
+          pressure={configs.get(environment.environmentId)?.hostPressure}
+          workingCount={working.get(environment.environmentId) ?? 0}
+          live={live}
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {

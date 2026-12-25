@@ -18,6 +18,7 @@ import {
   missingCommonAndroidPermissions,
   type AndroidControlStatusSummary,
 } from "../../lib/native/android-control";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -305,7 +306,11 @@ export function SettingsAndroidPermissionsRouteScreen() {
           {renderSpecial(ALL_FILES)}
         </SettingsSection>
 
-        <SettingsSection title={gt`Personal data & health (optional)`}>
+        <SettingsSection
+          title={gt`Personal data & health (optional)`}
+          footer={gt`Background reads of this data are listed in Action history.`}
+        >
+          <SettingsRow icon="clock" label={gt`Action history`} target="SettingsAndroidHistory" />
           {PERSONAL_ITEMS.map(renderRuntime)}
         </SettingsSection>
 

@@ -86,7 +86,7 @@ export function installPrivateUpdates(): () => void {
     if (!Updates.latestContext.isUpdatePending) return;
     if (!asked) void startWhileIdle();
     else if (restartLosesNothing()) void startUpdateNow();
-    // A tap on the notification must not cut a call or a recording: the notice asks once more.
+    // A restart from the update screen must not cut a call or a recording: the notice asks once more.
     else appAtomRegistry.set(updateAskedAtom, true);
   });
   return () => subscription.remove();

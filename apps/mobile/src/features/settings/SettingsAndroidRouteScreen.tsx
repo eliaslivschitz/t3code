@@ -1,6 +1,4 @@
 import { useFocusEffect } from "@react-navigation/native";
-import Constants from "expo-constants";
-import * as Updates from "expo-updates";
 import { useGT } from "gt-react-native";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { Alert, AppState, Linking, View } from "react-native";
@@ -34,7 +32,6 @@ import {
   isThreadSyncHolding,
   missingCommonAndroidPermissions,
   openAndroidControlScreen,
-  openStagedAndroidUpdateInstaller,
   requestAndroidRole,
   runAndroidMailboxSelfTest,
   setAndroidControlConsentPaused,
@@ -44,8 +41,6 @@ import {
   type AndroidMailboxStatusSummary,
 } from "../../lib/native/android-control";
 import { useEnvironments } from "../../state/environments";
-import { updateChanges } from "../updates/private-update-rules";
-import { startUpdateNow } from "../updates/private-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -94,10 +89,6 @@ export function SettingsAndroidRouteScreen() {
   const threadSyncAvailable = isThreadSyncControlAvailable();
   const [threadSync, setThreadSync] = useState(readThreadSync);
   const [threadSyncStarting, setThreadSyncStarting] = useState(false);
-  const { downloadedUpdate, isRestarting, isUpdatePending } = Updates.useUpdates();
-  const waitingChanges = updateChanges(downloadedUpdate?.manifest, Constants.expoConfig?.version)
-    .map((change) => change.subject)
-    .join(" · ");
 
   const refresh = useCallback(async () => {
     if (!available) return;
@@ -337,56 +328,14 @@ export function SettingsAndroidRouteScreen() {
 
         {mailboxSupported ? (
           <SettingsSection
-            title={gt`Updates`}
             footer={gt`Background delivery is best-effort. APK installs always need your confirmation in Android.`}
           >
-            {(mailboxStatus?.stagedApks ?? []).map((staged) => (
-              <ListActionRow
-                key={`${staged.target}:${staged.jobId}`}
-                icon="tray.and.arrow.down"
-                label={
-                  staged.target === "lite"
-                    ? gt`Install staged T3 Lite update`
-                    : gt`Install staged T3Code+ update`
-                }
-                description={
-                  staged.notificationsDisabled
-                    ? gt`Version ${{ version: staged.versionName ?? String(staged.versionCode) }} is verified. Notifications are off, so tap here to open the Android installer.`
-                    : gt`Version ${{ version: staged.versionName ?? String(staged.versionCode) }} is verified. Tap to review it in the Android installer.`
-                }
-                detail={gt`Install`}
-                loading={busyKey === `install:${staged.target}`}
-                onPress={() => {
-                  void runAction(`install:${staged.target}`, async () =>
-                    (await openStagedAndroidUpdateInstaller(staged.target))
-                      ? null
-                      : gt`Could not open the Android installer.`,
-                  );
-                }}
-              />
-            ))}
-            {isUpdatePending ? (
-              <ListActionRow
-                icon="arrow.down.circle"
-                label={gt`T3Code+ update ready`}
-                description={waitingChanges || gt`Reload to apply the update.`}
-                detail={gt({
-                  context: "button, reloads the app to apply a downloaded update",
-                })`Reload`}
-                loading={busyKey === "update:start" || isRestarting}
-                onPress={() => {
-                  void runAction("update:start", async () => {
-                    let failure: string | null = null;
-                    await startUpdateNow({
-                      onFailure: (message) => {
-                        failure = message;
-                      },
-                    });
-                    return failure;
-                  });
-                }}
-              />
-            ) : null}
+            <ListActionRow
+              icon="tray.and.arrow.down"
+              label={gt`Updates`}
+              detail={mailboxStatus?.stagedApks?.length ? gt`Update ready` : undefined}
+              onPress={() => openAndroidControlScreen("updates")}
+            />
             <SettingsSwitchRow
               icon="arrow.down.circle"
               label={gt`Background updates`}
@@ -446,6 +395,7 @@ export function SettingsAndroidRouteScreen() {
             value={permissionsSummary}
             target="SettingsAndroidPermissions"
           />
+          <SettingsRow icon="clock" label={gt`Action history`} target="SettingsAndroidHistory" />
         </SettingsSection>
 
         <SettingsSection title={gt`Launcher & apps`}>

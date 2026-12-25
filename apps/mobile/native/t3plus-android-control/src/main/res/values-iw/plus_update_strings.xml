@@ -1,12 +1,25 @@
 <resources>
-    <string name="plus_update_channel">עדכוני אפליקציה</string>
-    <string name="plus_update_ready">עדכון T3Code+ מוכן</string>
-    <string name="plus_update_guidance">אפשר לבדוק ולאשר את העדכון במתקין של Android.</string>
-    <string name="plus_update_samsung_guidance">במכשירי Galaxy, חסימה אוטומטית נמצאת בהגדרות תחת אבטחה ופרטיות. שינוי ההגדרה נתון לבחירתך.</string>
-    <string name="plus_update_auto_blocker">הגדרות חסימה אוטומטית</string>
-    <string name="plus_update_install">התקנת העדכון</string>
-    <string name="lite_update_ready">עדכון T3 Lite מוכן</string>
-    <string name="plus_ota_ready">מה חדש ב־T3Code+</string>
-    <string name="lite_ota_ready">מה חדש ב־T3 Lite</string>
-    <string name="ota_ready_body">גרסה חדשה מוכנה. היא תתחיל אחרי היציאה מהאפליקציה.</string>
+    <string name="plus_update_channel">עדכוני אפליקציות</string>
+    <string name="update_available">הגיע עדכון</string>
+    <string name="update_ready">מוכן להתקנה</string>
+    <string name="update_installed">מותקן</string>
+    <string name="update_received">התקבל ב־%1$s</string>
+    <string name="update_empty">אין עדכונים שממתינים להתקנה</string>
+    <string name="update_current">גרסה נוכחית  ·  %1$s</string>
+    <string name="update_changes">מה חדש</string>
+    <string name="update_no_changes">לא צורף פירוט שינויים לעדכון הזה.</string>
+    <string name="update_reason">למה נדרש APK?</string>
+    <string name="plus_update_install">התקנת עדכון ל־%1$s</string>
+    <string name="plus_update_guidance">Android יבקש אישור לפני ההתקנה.</string>
+    <string name="update_ota">העדכון יופעל אוטומטית כשהאפליקציה לא בשימוש.</string>
+    <string name="update_restart">הפעלה מחדש ועדכון</string>
+    <string name="update_open">פתיחת %1$s</string>
+    <string name="update_downloaded">הורד למכשיר</string>
+    <string name="update_error">לא ניתן לפתוח את העדכון. אפשר לבדוק שוב בהגדרות שילוב Android.</string>
+    <string name="update_back">חזרה</string>
+    <string name="update_close">סגירה</string>
+    <string name="update_expired">לא זמין</string>
+    <string name="update_missing">הקובץ אינו זמין. אפשר לבדוק שוב בהגדרות שילוב Android.</string>
+    <string name="update_more">כל השינויים (%1$d)</string>
+    <string name="update_less">הצגת פחות</string>
 </resources>

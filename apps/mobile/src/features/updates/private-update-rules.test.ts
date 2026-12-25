@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   coversPage,
-  pagesOnScreen,
   restartReturnsTo,
   restartWhileIdle,
   updateChanges,
@@ -49,7 +48,7 @@ describe("a restart nobody asked for", () => {
   });
 });
 
-it("tells what an update adds to the running version, by the page it changes", () => {
+it("tells what an update adds to the running version", () => {
   const manifest = {
     extra: {
       t3Changes: [
@@ -70,7 +69,4 @@ it("tells what an update adds to the running version, by the page it changes", (
   expect(subjects("2.6.2+000000000")).toHaveLength(3);
   expect(subjects(undefined)).toHaveLength(3);
   expect(updateChanges({ extra: {} }, "2.6.2")).toEqual([]);
-
-  expect(pagesOnScreen("/", "pullRequests")).toEqual(["pull-requests"]);
-  expect(pagesOnScreen("/threads/environment/thread/files", "threads")).toContain("files");
 });

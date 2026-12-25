@@ -20,6 +20,7 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.common.LifecycleState
 import com.facebook.react.views.textinput.ReactEditText
 import expo.modules.updates.UpdatesController
+import java.lang.ref.WeakReference
 
 /**
  * An imported update reaches the next start of the app, and background sync can keep this process
@@ -51,7 +52,7 @@ class UpdateStart internal constructor(
         // Android freezes hidden apps. What woke this one so late is its returning user, whose window
         // shows within a moment, or background work, which does not last long.
         val late = SystemClock.uptimeMillis() - dueAt >= LATE_MS
-        if (!late && !holdsInput()) offer(false)
+        if (!late && foreground.get() == null && !holdsInput()) offer(false)
         // JavaScript may have been busy, so ask again until the new version is there.
         schedule(if (late) LATE_MS else AWAY_MS)
     }
@@ -133,12 +134,20 @@ class UpdateStart internal constructor(
         schedule(AWAY_MS)
     }
 
-    override fun onActivityResumed(activity: Activity) {}
-    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityResumed(activity: Activity) {
+        foreground = WeakReference(activity)
+    }
+    override fun onActivityPaused(activity: Activity) {
+        if (foreground.get() === activity) foreground.clear()
+    }
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
     override fun onActivityDestroyed(activity: Activity) {}
 
     companion object {
+        @Volatile
+        internal var foreground = WeakReference<Activity>(null)
+            private set
+
         /** Listened to in `private-updates.ts`; the argument says whether the user asked for it. */
         private const val EVENT = "t3UpdateCanStart"
         private const val AWAY_MS = 30_000L
@@ -147,7 +156,7 @@ class UpdateStart internal constructor(
         private val DIALOGS = LayoutParams.TYPE_BASE_APPLICATION + 1..LayoutParams.LAST_SUB_WINDOW
 
         /**
-         * Extra on a notification's launch intent: start the waiting update at once. It holds the digest of
+         * Extra from the update screen: start the waiting update at once. It holds the digest of
          * an update that arrived, because any app can send that intent.
          */
         const val START_NOW = "t3StartUpdate"

@@ -69,10 +69,12 @@ object ControlConsent {
             fun fromJson(obj: JSONObject?): CallerInfo? {
                 if (obj == null) return null
                 fun str(key: String, max: Int) = if (obj.isNull(key)) null else sanitize(obj.optString(key), max)
+                // A shortened identifier can point to a different thread.
+                fun id(key: String) = (obj.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 val info = CallerInfo(
-                    threadId = str("threadId", 80),
+                    threadId = id("threadId"),
                     threadTitle = str("threadTitle", 100),
-                    environmentId = str("environmentId", 80),
+                    environmentId = id("environmentId"),
                     environmentName = str("environmentName", 80),
                     provider = str("provider", 80),
                     model = str("model", 80),

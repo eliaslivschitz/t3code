@@ -7,7 +7,13 @@ import { NativeModules, Platform } from "react-native";
 
 import { nativeImageGen } from "../../features/image-gen/nativeImageGen";
 
-export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps" | "sound-studio";
+export type AndroidControlScreen =
+  | "updates"
+  | "roles"
+  | "permissions"
+  | "apps"
+  | "webapps"
+  | "sound-studio";
 
 export interface AndroidControlStatusSummary {
   readonly app: string;
@@ -98,6 +104,8 @@ interface NativeT3PlusAndroidControl {
   getControlConsentStatus?(): Promise<string>;
   stopControlConsent?(): Promise<string>;
   setControlConsentPaused?(paused: boolean): Promise<string>;
+  getAccessHistory?(): Promise<string>;
+  clearAccessHistory?(): Promise<string>;
   getStatus(): Promise<string>;
   importExpoUpdate?(
     target: "plus" | "lite",
@@ -298,6 +306,77 @@ function parseConsentStatus(raw: string | undefined): AndroidControlConsentStatu
 
 export async function getAndroidControlConsentStatus(): Promise<AndroidControlConsentStatus | null> {
   return parseConsentStatus(await getNativeModule()?.getControlConsentStatus?.());
+}
+
+export const ANDROID_ACCESS_HISTORY_KINDS = [
+  "media",
+  "contacts",
+  "calendar",
+  "messages",
+  "call_log",
+  "location",
+  "health",
+  "notifications",
+  "files",
+  "clipboard",
+  "calendar_write",
+] as const;
+
+export type AndroidAccessHistoryKind = (typeof ANDROID_ACCESS_HISTORY_KINDS)[number];
+
+export interface AndroidAccessHistoryEntry {
+  readonly id: string;
+  readonly kind: AndroidAccessHistoryKind;
+  readonly atMs: number;
+  readonly thread?: { readonly environmentId: string; readonly threadId: string };
+  readonly threadTitle?: string;
+  readonly environmentName?: string;
+  readonly localPage?: boolean;
+}
+
+function parseAccessHistory(raw: string | undefined): AndroidAccessHistoryEntry[] | null {
+  if (raw === undefined) return null;
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((entry, index) => {
+    if (entry === null || typeof entry !== "object") return [];
+    const row = entry as Record<string, unknown>;
+    if (
+      typeof row.kind !== "string" ||
+      !(ANDROID_ACCESS_HISTORY_KINDS as readonly string[]).includes(row.kind) ||
+      typeof row.atMs !== "number"
+    ) {
+      return [];
+    }
+    const environmentId = typeof row.environmentId === "string" ? row.environmentId.trim() : "";
+    const threadId = typeof row.threadId === "string" ? row.threadId.trim() : "";
+    return [
+      {
+        id:
+          typeof row.id === "string" && row.id.length > 0
+            ? row.id
+            : `${row.atMs}:${row.kind}:${index}`,
+        kind: row.kind as AndroidAccessHistoryKind,
+        atMs: row.atMs,
+        thread:
+          row.localPage !== true && environmentId && threadId
+            ? { environmentId, threadId }
+            : undefined,
+        threadTitle: typeof row.threadTitle === "string" ? row.threadTitle : undefined,
+        environmentName: typeof row.environmentName === "string" ? row.environmentName : undefined,
+        localPage: row.localPage === true,
+      },
+    ];
+  });
+}
+
+/** `null` when this native build predates the history. */
+export async function getAndroidAccessHistory(): Promise<AndroidAccessHistoryEntry[] | null> {
+  return parseAccessHistory(await getNativeModule()?.getAccessHistory?.());
+}
+
+export async function clearAndroidAccessHistory(): Promise<AndroidAccessHistoryEntry[] | null> {
+  return parseAccessHistory(await getNativeModule()?.clearAccessHistory?.());
 }
 
 export async function stopAndroidControlConsent(): Promise<AndroidControlConsentStatus | null> {

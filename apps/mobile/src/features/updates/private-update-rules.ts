@@ -84,9 +84,3 @@ export function updateChanges(
     s === undefined ? [] : [{ subject: s, pages: p ?? [] }],
   );
 }
-
-/** The names `t3Changes` uses for the page on screen: its path, or the selected main list. */
-export function pagesOnScreen(pathname: string, tab: NavigationTab): readonly string[] {
-  if (pathname !== "/") return pathname.split("/");
-  return [tab.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)];
-}

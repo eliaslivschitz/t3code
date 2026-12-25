@@ -1,15 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentWorkingThreadCounts } from "@t3tools/client-runtime/state/thread-inbox";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { projectCountLabels } from "@t3tools/shared/projectDashboardCopy";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useAtomValueWhileVisible } from "../../lib/useAtomValueWhileVisible.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { steadyNavigationThreadShellsAtom } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -19,6 +24,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
+import { MachineLoad } from "../projects/FleetStrip.tsx";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -37,6 +43,8 @@ function EnvironmentRow(props: {
   readonly title: string;
   readonly pinned: boolean;
   readonly selected: boolean;
+  readonly workingCount: number;
+  readonly live: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -46,6 +54,7 @@ function EnvironmentRow(props: {
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
   const diagnosis = connectionDiagnosis(presentation, state, m);
   const connection = presentation?.connection;
+  const connected = connection?.phase === "connected";
   const status =
     diagnosis?.headline ??
     (connection === undefined
@@ -55,6 +64,12 @@ function EnvironmentRow(props: {
           connection.phase === "unsupported" ? connection : { ...connection, error: null },
           m,
         ));
+  const activeLabel =
+    connected && props.workingCount > 0
+      ? projectCountLabels(m).activeNow(props.workingCount)
+      : null;
+  const canExpand = !connected || diagnosis !== null;
+  const showExpanded = expanded && canExpand;
   return (
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -100,7 +115,7 @@ function EnvironmentRow(props: {
                 }}
               />
               <Text fontSize={12} color={theme.muted} numberOfLines={2} layout={{ flexShrink: 1 }}>
-                {status}
+                {activeLabel ? `${status} · ${activeLabel}` : status}
               </Text>
             </View>
           </View>
@@ -112,14 +127,32 @@ function EnvironmentRow(props: {
         >
           <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
         </Pressable>
-        <Pressable
-          onPress={() => setExpanded(!expanded)}
-          layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />
-        </Pressable>
+        {canExpand ? (
+          <Pressable
+            onPress={() => setExpanded(!expanded)}
+            layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon
+              name={showExpanded ? "chevron.up" : "chevron.down"}
+              size={13}
+              color={theme.iconMuted}
+            />
+          </Pressable>
+        ) : null}
       </View>
-      {expanded ? (
+      {connected ? (
+        <Pressable
+          onPress={props.onPress}
+          layout={{ paddingLeft: 14, paddingRight: 16, paddingBottom: 12 }}
+        >
+          <MachineLoad
+            environmentId={props.environmentId}
+            pressure={presentation?.serverConfig?.hostPressure}
+            live={props.live}
+          />
+        </Pressable>
+      ) : null}
+      {showExpanded ? (
         <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
           {diagnosis === null ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
@@ -133,7 +166,7 @@ function EnvironmentRow(props: {
               {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
             </Text>
           ) : null}
-          {connection?.phase === "connected" ? null : (
+          {connected ? null : (
             <Button
               label={m(msg("Reconnect now"))}
               onPress={() => reconnectEnvironment(props.environmentId)}
@@ -149,6 +182,9 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
+  const focused = useIsFocused();
+  const threads = useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, focused);
+  const working = environmentWorkingThreadCounts(threads);
   const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
     props.draft,
   );
@@ -198,6 +234,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         title={target.label}
         pinned={target.pinned}
         selected={target.environmentId === environmentId}
+        workingCount={working.get(target.environmentId) ?? 0}
+        live={focused}
         onPress={() => select(target.environmentId)}
       />
     ));

@@ -3,6 +3,7 @@ package com.t3tools.t3code.plus.control
 import android.content.Context
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.updates.UpdatePeer
 import java.io.File
@@ -10,7 +11,9 @@ import java.io.IOException
 
 object PlusUpdateArchive {
     fun importRelease(context: Context, target: String, url: String, sha256: String, size: Long): String {
-        if (target == "plus") return UpdateArchiveImporter.importRelease(context, url, sha256, size)
+        if (target == "plus") return UpdateArchiveImporter.importRelease(context, url, sha256, size) { file, status ->
+            UpdateNews.ota(context, target, file, sha256, status)
+        }
         require(target == "lite") { "Unknown update target" }
         require(size in 1L..256L * 1024 * 1024) { "Invalid release size (maximum 256 MiB)" }
         val file = File.createTempFile("lite-", ".t3update", context.cacheDir)
@@ -29,7 +32,9 @@ object PlusUpdateArchive {
                     check(count == size) { "Incomplete Lite update archive" }
                 }
             }
-            return importLite(context, file, sha256)
+            val status = importLite(context, file, sha256)
+            UpdateNews.ota(context, target, file, sha256, status)
+            return status
         } finally {
             file.delete()
         }

@@ -59,6 +59,7 @@ object BridgeDispatcher {
                 val live = (context as? android.app.Activity)?.takeIf { it.isFinishing || it.isDestroyed }?.let { appCtx } ?: context
                 val result = acquired.refusal?.let { AndroidBridge.error(request.id, it) } ?: route(live, appCtx, request)
                 ok = acquired.refusal == null && runCatching { JSONObject(result).optBoolean("ok", false) }.getOrDefault(false)
+                if (ok) runCatching { AccessHistory.noteSuccess(appCtx, request, result, caller) }
                 result
             } catch (e: CancellationException) {
                 ControlConsent.finishAction(actionId, false)

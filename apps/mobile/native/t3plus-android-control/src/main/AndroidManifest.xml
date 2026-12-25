@@ -69,6 +69,7 @@
         <package android:name="com.google.android.apps.healthdata" />
     </queries>
     <application>
+        <activity android:name="com.t3tools.t3code.plus.control.UpdatesActivity" android:exported="false" android:launchMode="singleTop" android:label="@string/plus_update_channel" />
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <uses-native-library android:name="libadsprpc.so" android:required="false" />
         <service android:name="com.t3tools.t3code.plus.control.BbNotificationListener" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">

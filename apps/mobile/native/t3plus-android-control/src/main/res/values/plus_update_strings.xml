@@ -1,12 +1,25 @@
 <resources>
     <string name="plus_update_channel">App updates</string>
-    <string name="plus_update_ready">T3Code+ update ready</string>
-    <string name="plus_update_guidance">Review and confirm the update in the Android installer.</string>
-    <string name="plus_update_samsung_guidance">On Galaxy, find Auto Blocker in Settings under Security and privacy. Only change it if you choose to.</string>
-    <string name="plus_update_auto_blocker">Auto Blocker settings</string>
-    <string name="plus_update_install">Install update</string>
-    <string name="lite_update_ready">T3 Lite update ready</string>
-    <string name="plus_ota_ready">What\'s new in T3Code+</string>
-    <string name="lite_ota_ready">What\'s new in T3 Lite</string>
-    <string name="ota_ready_body">A new version is ready. It starts after you leave the app.</string>
+    <string name="update_available">Update available</string>
+    <string name="update_ready">Ready to install</string>
+    <string name="update_installed">Installed</string>
+    <string name="update_received">Received %1$s</string>
+    <string name="update_empty">No updates waiting</string>
+    <string name="update_current">Current version  ·  %1$s</string>
+    <string name="update_changes">What\'s new</string>
+    <string name="update_no_changes">No release notes were provided.</string>
+    <string name="update_reason">Why an APK?</string>
+    <string name="plus_update_install">Install %1$s update</string>
+    <string name="plus_update_guidance">Android will ask you to confirm the installation.</string>
+    <string name="update_ota">Starts automatically when the app is idle.</string>
+    <string name="update_restart">Restart to apply</string>
+    <string name="update_open">Open %1$s</string>
+    <string name="update_downloaded">Downloaded</string>
+    <string name="update_error">Could not open this update. Check for updates again in Android integration.</string>
+    <string name="update_back">Back</string>
+    <string name="update_close">Dismiss</string>
+    <string name="update_expired">Unavailable</string>
+    <string name="update_missing">File unavailable. Check for updates again in Android integration.</string>
+    <string name="update_more">Show all changes (%1$d)</string>
+    <string name="update_less">Show less</string>
 </resources>

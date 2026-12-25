@@ -102,6 +102,26 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
+    fun getAccessHistory(promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { AccessHistory.snapshot(reactContext.applicationContext) }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("ACCESS_HISTORY", it) }
+        }
+    }
+
+    @ReactMethod
+    fun clearAccessHistory(promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                AccessHistory.clear(reactContext.applicationContext)
+                AccessHistory.snapshot(reactContext.applicationContext)
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("ACCESS_HISTORY", it) }
+        }
+    }
+
+    @ReactMethod
     fun getControlConsentStatus(promise: Promise) = resolveControlConsent(promise) {}
 
     @ReactMethod
@@ -145,6 +165,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     fun openNativeScreen(screen: String) {
         val activity = reactContext.currentActivity ?: return
         val target = when (screen) {
+            "updates" -> Intent(activity, UpdatesActivity::class.java)
             "roles" -> Intent(activity, RolesActivity::class.java)
             "permissions" -> Intent(activity, PermissionsActivity::class.java)
             "apps" -> Intent(activity, AppsActivity::class.java)

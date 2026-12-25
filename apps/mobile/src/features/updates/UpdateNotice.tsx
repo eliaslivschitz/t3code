@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Toast } from "../../components/ui/Toast";
 import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
-import { coversPage, pagesOnScreen, updateChanges } from "./private-update-rules";
+import { coversPage, updateChanges } from "./private-update-rules";
 import { startUpdateNow, updateAskedAtom } from "./private-updates";
 import { reportPlaceOnScreen } from "./restart-place";
 import { PRIVATE_UPDATES } from "./start-waiting-update";
@@ -16,28 +16,20 @@ import { PRIVATE_UPDATES } from "./start-waiting-update";
 /** Below a page's own header, whose height this layer above the pages does not know. */
 const HEADER_HEIGHT = 64;
 
-/**
- * Offers a waiting update on the pages it changes, or on every page once the user asked for it.
- * Everywhere else it starts by itself later.
- */
-export function UpdateNotice(props: { readonly pages: readonly string[] }) {
-  return PRIVATE_UPDATES ? <PrivateUpdateNotice {...props} /> : null;
+/** An explicit restart from Android settings needs confirmation if work could be lost. */
+export function UpdateNotice() {
+  return PRIVATE_UPDATES ? <PrivateUpdateNotice /> : null;
 }
 
-function PrivateUpdateNotice(props: { readonly pages: readonly string[] }) {
+function PrivateUpdateNotice() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { downloadedUpdate, isUpdatePending, isRestarting } = Updates.useUpdates();
   const [asked, setAsked] = useAtom(updateAskedAtom);
-  const [dismissedId, setDismissedId] = useState<string>();
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string>();
-  if (!isUpdatePending || !downloadedUpdate) return null;
-  if (!asked && downloadedUpdate.updateId === dismissedId) return null;
-  const changes = updateChanges(downloadedUpdate.manifest, Constants.expoConfig?.version).filter(
-    (change) => asked || change.pages.some((page) => props.pages.includes(page)),
-  );
-  if (!asked && changes.length === 0) return null;
+  if (!asked || !isUpdatePending || !downloadedUpdate) return null;
+  const changes = updateChanges(downloadedUpdate.manifest, Constants.expoConfig?.version);
   return (
     <View
       className="absolute inset-x-3 z-[100] items-center"
@@ -69,7 +61,6 @@ function PrivateUpdateNotice(props: { readonly pages: readonly string[] }) {
           dismissMode="swipe"
           onDismiss={() => {
             setAsked(false);
-            setDismissedId(downloadedUpdate.updateId);
           }}
         />
       </View>
@@ -77,10 +68,7 @@ function PrivateUpdateNotice(props: { readonly pages: readonly string[] }) {
   );
 }
 
-/**
- * The notice for the main workspace, whose pages are named by their path and, on the main list, by
- * the selected tab. It also reports that place, so that a restart can come back to it.
- */
+/** Remember the visible workspace so a restart can return to it. */
 export function WorkspaceUpdateNotice(props: {
   readonly pathname: string;
   readonly stack: Parameters<typeof coversPage>[0];
@@ -91,5 +79,5 @@ export function WorkspaceUpdateNotice(props: {
   const inUse = coversPage(props.stack) || (tab === "whatsapp" && conversationOpen === true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a restart into an update reads the place outside React, while the app is hidden
   useEffect(() => reportPlaceOnScreen({ pathname, tab, inUse }), [pathname, tab, inUse]);
-  return <UpdateNotice pages={pagesOnScreen(pathname, tab)} />;
+  return <UpdateNotice />;
 }

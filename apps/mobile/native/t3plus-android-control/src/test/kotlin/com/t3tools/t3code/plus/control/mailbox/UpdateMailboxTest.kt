@@ -267,37 +267,45 @@ class UpdateMailboxTest {
             override fun importLiteOta(context: android.content.Context, file: File, sha256: String): String =
                 "imported".also { assertEquals(sha256, hex(file.readBytes())) }
         }
-        fun told() = manager.activeNotifications.associate {
-            it.tag to it.notification.extras.getCharSequence(NotificationCompat.EXTRA_BIG_TEXT).toString()
+        fun notes(target: String): List<String> {
+            val notice = manager.activeNotifications.single().notification
+            assertFalse(notice.extras.containsKey(NotificationCompat.EXTRA_BIG_TEXT))
+            val list = UpdateNews.latest(app, target)!!.getJSONArray("changes")
+            return (0 until list.length()).map(list::getString)
         }
 
         jobs["plus-1"] = "plus" to updateArchive("b" to "second", "a" to "first")
         jobs["lite-1"] = "lite" to updateArchive("b" to "second", "a" to "first")
         assertEquals(2, UpdateMailboxExecutor.drainAll(app).processedJobs)
         assertEquals(listOf("plus-1 downloaded", "plus-1 imported", "lite-1 downloaded", "lite-1 imported"), receipts)
-        assertEquals(mapOf("plus-ota-updates" to "• second\n• first"), told())
+        assertEquals(listOf("second", "first"), notes("plus"))
+        assertEquals(listOf("second", "first"), notes("lite"))
 
-        // Not opened yet, so the next notice replaces it and repeats what it said.
+        manager.cancelAll()
+        jobs["lite-retry"] = "lite" to updateArchive("b" to "second", "a" to "first", "older" to null)
+        UpdateMailboxExecutor.drainAll(app)
+        assertTrue(manager.activeNotifications.isEmpty())
+
         jobs["plus-2"] = "plus" to updateArchive("d" to null, "c" to "third", "b" to "second", "a" to "first")
         UpdateMailboxExecutor.drainAll(app)
-        assertEquals(mapOf("plus-ota-updates" to "• third\n• second\n• first"), told())
+        assertEquals(listOf("third", "second", "first"), notes("plus"))
 
         manager.cancelAll()
         jobs["lite-3"] = "lite" to updateArchive("d" to "only in Lite", "c" to "third")
         UpdateMailboxExecutor.drainAll(app)
-        assertEquals(mapOf("lite-ota-updates" to "• only in Lite"), told())
+        assertEquals(listOf("only in Lite", "third"), notes("lite"))
 
         // The app was killed between the import and the notice.
         manager.cancelAll()
         plusStatus = "already-imported"
         jobs["plus-4"] = "plus" to updateArchive("e" to "told late", "c" to "third")
         UpdateMailboxExecutor.drainAll(app)
-        assertEquals(mapOf("plus-ota-updates" to "• told late"), told())
+        assertEquals(listOf("told late", "third"), notes("plus"))
 
         manager.cancelAll()
         jobs["plus-5"] = "plus" to updateArchive("e" to "told late", "c" to "third")
         UpdateMailboxExecutor.drainAll(app)
-        assertEquals(emptyMap<String, String>(), told())
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 
     private fun updateArchive(vararg changes: Pair<String, String?>): ByteArray {

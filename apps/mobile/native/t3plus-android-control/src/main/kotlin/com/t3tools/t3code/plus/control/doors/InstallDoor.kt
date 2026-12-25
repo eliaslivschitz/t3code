@@ -1,20 +1,13 @@
 package com.t3tools.t3code.plus.control.doors
 
 import com.t3tools.updates.UpdatePeer
-import com.t3tools.updates.UpdateStart
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
+import com.t3tools.t3code.plus.control.mailbox.StagedPendingApk
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.provider.Settings
-import androidx.core.app.NotificationCompat
-import com.t3tools.t3code.plus.control.R
 import androidx.core.content.FileProvider
 import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.t3code.plus.control.BbLog
@@ -47,7 +40,9 @@ class InstallDoor(private val context: Context) {
         // Older paired servers deliver signed archives through the file-transfer install action.
         if (source is InstallSource.Path && source.path.endsWith(".t3update")) {
             val file = FilesDoor(context).resolve(source.path).file
-            val status = UpdateArchiveImporter.importRelease(context, file, requireNotNull(source.sha256))
+            val digest = requireNotNull(source.sha256)
+            val status = UpdateArchiveImporter.importRelease(context, file, digest)
+            if (status == "imported") UpdateNews.ota(context, "plus", file, digest, status)
             return@withContext JSONObject().put("status", status).put("downloaded", true).put("activatesOnNextLaunch", true)
         }
         stageApk(source, serverUrl, lite = false)
@@ -84,8 +79,7 @@ class InstallDoor(private val context: Context) {
                     if (!existing.delete()) BbLog.w(TAG, "Could not remove old staged update ${existing.name}")
                 }
             }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", finalStaging)
-            val notified = postReadyNotification(uri, effectiveLite)
+            val notified = UpdateNews.apk(context, effectiveLite, archive.versionName, archive.longVersionCode, finalStaging, stagedSha)
             JSONObject()
                 .put("status", if (notified) "staged_notified" else "notifications_disabled")
                 .put("target", if (effectiveLite) "lite" else "plus")
@@ -132,14 +126,17 @@ class InstallDoor(private val context: Context) {
         }.getOrNull()
     }
 
-    internal fun repostStagedApkNotification(stagedFileName: String, lite: Boolean): Boolean {
-        val staged = stagedApkFile(stagedFileName) ?: return false
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
-        return postReadyNotification(uri, lite)
+    internal fun repostStagedApkNotification(staged: StagedPendingApk): Boolean {
+        val file = stagedApkFile(staged.stagedFileName) ?: return false
+        return UpdateNews.apk(context, staged.target == "lite", staged.versionName, staged.versionCode, file, staged.sha256)
     }
 
     internal fun openStagedApkInstaller(stagedFileName: String): Boolean {
         val staged = stagedApkFile(stagedFileName) ?: return false
+        return openInstaller(staged)
+    }
+
+    internal fun openInstaller(staged: File): Boolean {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
         val install = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
@@ -163,8 +160,7 @@ class InstallDoor(private val context: Context) {
             InstallSource.checkSha(source.sha256, stagedSha)
             staging.setReadOnly()
             val archive = verify(staging, installedLite)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staging)
-            val notified = postReadyNotification(uri, lite)
+            val notified = UpdateNews.apk(context, lite, archive.versionName, archive.longVersionCode, staging, stagedSha, direct = true)
             JSONObject()
                 .put("status", if (notified) "ready-to-install" else "notifications-disabled")
                 .put("downloaded", true)
@@ -231,90 +227,6 @@ class InstallDoor(private val context: Context) {
         return installed
     }
 
-    internal fun postReadyNotification(uri: Uri, lite: Boolean = false): Boolean {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        if (!manager.areNotificationsEnabled() ||
-            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
-        ) return false
-
-        val install = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val security = Intent(Settings.ACTION_SECURITY_SETTINGS)
-        val settings = if (security.resolveActivity(context.packageManager) != null) security else Intent(Settings.ACTION_SETTINGS)
-        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val installAction = PendingIntent.getActivity(context, 0, install, flags)
-        val settingsAction = PendingIntent.getActivity(context, 0, settings, flags)
-        val guidance = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
-            R.string.plus_update_samsung_guidance
-        } else {
-            R.string.plus_update_guidance
-        }
-        val body = context.getString(guidance)
-        manager.notify(
-            if (lite) "lite-apk-updates" else CHANNEL,
-            0,
-            NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(context.getString(if (lite) R.string.lite_update_ready else R.string.plus_update_ready))
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setOnlyAlertOnce(true)
-                .setTimeoutAfter(RETENTION_MS)
-                .addAction(0, context.getString(R.string.plus_update_auto_blocker), settingsAction)
-                .addAction(0, context.getString(R.string.plus_update_install), installAction)
-                .build(),
-        )
-        return true
-    }
-
-    /** Says what the update brings. An archive that does not say it gets the general text. */
-    internal fun postOtaReadyNotification(lite: Boolean, sha256: String, changes: List<String>?): Boolean {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        if (!manager.areNotificationsEnabled() ||
-            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
-        ) return false
-        val tag = if (lite) "lite-ota-updates" else "plus-ota-updates"
-        // This replaces a notice that was not opened yet, so it repeats what that one said.
-        val unread = manager.activeNotifications.firstOrNull { it.tag == tag }
-            ?.notification?.extras?.getStringArray(EXTRA_CHANGES).orEmpty()
-        val told = (changes.orEmpty() + unread).distinct().take(MAX_CHANGES)
-        val general = context.getString(R.string.ota_ready_body)
-        val contentIntent = context.packageManager
-            .getLaunchIntentForPackage(if (lite) LitePairGate.PACKAGE else context.packageName)
-            ?.let {
-                PendingIntent.getActivity(
-                    context,
-                    if (lite) 12 else 11,
-                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(UpdateStart.START_NOW, sha256),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            }
-        manager.notify(
-            tag,
-            0,
-            NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(context.getString(if (lite) R.string.lite_ota_ready else R.string.plus_ota_ready))
-                .setContentText(told.joinToString(" · ").ifEmpty { general })
-                .setStyle(NotificationCompat.BigTextStyle().bigText(told.joinToString("\n") { "• $it" }.ifEmpty { general }))
-                .addExtras(Bundle().apply { putStringArray(EXTRA_CHANGES, told.toTypedArray()) })
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setOnlyAlertOnce(true)
-                .setAutoCancel(true)
-                .setContentIntent(contentIntent)
-                .build(),
-        )
-        return true
-    }
-
     @Suppress("DEPRECATION")
     private fun archiveInfo(pm: PackageManager, apk: File): PackageInfo? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -336,9 +248,6 @@ class InstallDoor(private val context: Context) {
 
     companion object {
         private const val TAG = "InstallDoor"
-        private const val CHANNEL = "plus-apk-updates"
-        private const val EXTRA_CHANGES = "t3Changes"
-        private const val MAX_CHANGES = 40
         internal const val MAILBOX_STAGED_DIR = "update-mailbox-staged"
         private const val RETENTION_MS = 24 * 60 * 60 * 1000L
         private const val MAILBOX_STAGED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000L

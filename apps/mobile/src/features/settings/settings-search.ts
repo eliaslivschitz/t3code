@@ -403,6 +403,8 @@ const SETTINGS_SEARCH_TERMS = {
     "thread sync",
     "privacy",
     "control consent",
+    "action history",
+    "media",
   ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;
 const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(

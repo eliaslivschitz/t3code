@@ -18,6 +18,7 @@ import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.BbLog
 import com.t3tools.t3code.plus.control.EntryPages
 import com.t3tools.t3code.plus.control.NativeEvents
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import org.json.JSONObject
 
 class NotifyDoor(private val context: Context) {
@@ -25,12 +26,16 @@ class NotifyDoor(private val context: Context) {
         val manager = NotificationManagerCompat.from(context)
         return when (action) {
             "post" -> {
+                val id = p.requiredString("id").take(MAX_ID)
+                if (id == "release-apk-plus" || id == "release-apk-lite") {
+                    UpdateNews.details(context, id.removePrefix("release-apk-"), p)
+                    return JSONObject().put("posted", true).put("id", id)
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {
                     throw FilesDoor.Failure("T3Code+ may not post notifications: ask with requestPermissions android.permission.POST_NOTIFICATIONS")
                 }
-                val id = p.requiredString("id").take(MAX_ID)
                 val title = p.requiredString("title").take(MAX_TEXT)
                 val channel = p.optString("channel", "default").takeIf { it in CHANNELS } ?: "default"
                 ensureChannels()

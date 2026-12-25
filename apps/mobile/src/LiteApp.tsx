@@ -77,8 +77,6 @@ const LiteStack = createNativeStackNavigator({
 
 const Navigation = createStaticNavigation(LiteStack);
 
-const LITE_PAGES = ["threads"];
-
 function Splash() {
   const { isReady } = useAppearancePreferences();
   const [waitEnded, setWaitEnded] = useState(false);
@@ -129,7 +127,7 @@ function LiteContent() {
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
                 <Navigation ref={attachRootNavigation} theme={navigationTheme} />
-                <UpdateNotice pages={LITE_PAGES} />
+                <UpdateNotice />
                 <Dialog.Host />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>

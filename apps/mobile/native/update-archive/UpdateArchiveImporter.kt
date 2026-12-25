@@ -2,7 +2,6 @@ package com.t3tools.updates
 
 import android.app.Application
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -58,8 +57,10 @@ object UpdateArchiveImporter {
         Handler(Looper.getMainLooper()).post { if (!start.sawWindow) exit() }
     }
 
-    fun importRelease(context: Context, url: String, sha256: String, size: Long): String =
-        importRelease(context, sha256, size) { download(url) }
+    fun importRelease(
+        context: Context, url: String, sha256: String, size: Long,
+        onImported: (File, String) -> Unit = { _, _ -> },
+    ): String = importRelease(context, sha256, size, onImported) { download(url) }
 
     fun importRelease(context: Context, file: File, sha256: String): String =
         importRelease(context, sha256, file.length()) { file.inputStream() }
@@ -67,7 +68,11 @@ object UpdateArchiveImporter {
     fun importRelease(context: Context, archive: ParcelFileDescriptor, sha256: String, size: Long): String =
         importRelease(context, sha256, size) { ParcelFileDescriptor.AutoCloseInputStream(archive) }
 
-    private fun importRelease(context: Context, sha256: String, size: Long, open: () -> InputStream): String {
+    private fun importRelease(
+        context: Context, sha256: String, size: Long,
+        onImported: (File, String) -> Unit = { _, _ -> },
+        open: () -> InputStream,
+    ): String {
         val runtime = context.assets.open("fingerprint").bufferedReader().use { it.readText().trim() }
         require(runtime.isNotEmpty()) { "Missing native runtime fingerprint" }
         return staging.importRelease(sha256, size, runtime, open, { archive ->
@@ -90,7 +95,7 @@ object UpdateArchiveImporter {
                 }
                 is FetchUpdateResult.ErrorResult -> throw result.error
                 else -> throw IOException("Expo did not accept this update for the installed runtime")
-            }
+            }.also { status -> staging.active?.let { onImported(it, status) } }
         }
     }
 
@@ -111,8 +116,8 @@ object UpdateArchiveImporter {
         if (waiting != null) {
             File(controller.updatesDirectory, waiting.getString("key") + waiting.getString("fileExtension")).inputStream()
         } else {
-            expo.localAssetFiles?.entries?.firstOrNull { it.key.key?.startsWith(key) == true }
-                ?.let { File(Uri.parse(it.value).path!!).inputStream() }
+            expo.localAssetFiles?.keys?.firstOrNull { it.key?.startsWith(key) == true }
+                ?.relativePath?.let { File(controller.updatesDirectory, it).inputStream() }
         }
     }.getOrNull()
 
