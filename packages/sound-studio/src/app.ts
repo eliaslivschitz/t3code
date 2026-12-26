@@ -520,8 +520,7 @@ export class App extends Board<GraphNode, NodeDef> {
       (s) => s.speaker === speaker,
     );
     if (!summary) return;
-    const spans =
-      mode === "solo" && summary.soloSpans.length ? summary.soloSpans : summary.allSpans;
+    const spans = mode === "solo" ? summary.soloSpans : summary.allSpans;
     if (!spans.length) {
       toast("אין קטעים זמינים לדובר הזה.");
       return;

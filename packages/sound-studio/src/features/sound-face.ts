@@ -271,7 +271,7 @@ export class SoundFace implements Face {
               (
                 [
                   ["all", "הכול"],
-                  ["solo", "נקי בלבד"],
+                  ["solo", "ללא חפיפות"],
                 ] as const
               ).map(([value, label]) =>
                 h(
@@ -282,6 +282,8 @@ export class SoundFace implements Face {
                     "aria-pressed": String(mode === value),
                     onclick: (e: Event) => {
                       e.stopPropagation();
+                      if (mode !== value && this.app.hearing?.startsWith(`speaker:${id}:`))
+                        this.app.player.stop();
                       this.playModes.set(id, value);
                       shown = "";
                       paint(at, moving);
@@ -308,8 +310,7 @@ export class SoundFace implements Face {
           { class: "speaker-rows" },
           state.speakers.map((s) => {
             const name = this.app.speakerName(s.speaker, s.me);
-            const useMode: SpeakerPlayMode =
-              mode === "solo" && s.soloSpans.length > 0 ? "solo" : "all";
+            const useMode = mode;
             const hearKey = speakerHearKey(id, s.speaker, useMode);
             const playing = this.app.hearing === hearKey;
             const duration = useMode === "solo" ? s.soloSeconds : s.totalSeconds;
@@ -318,9 +319,11 @@ export class SoundFace implements Face {
               ? `האזנה ל${name} אחרי עצירה`
               : !hasAudio
                 ? `אין שמע זמין ל${name}`
-                : playing
-                  ? `השהיית ${name}`
-                  : `האזנה ל${name}`;
+                : noSoloLeft
+                  ? `אין קטעים ללא חפיפה ל${name}`
+                  : playing
+                    ? `השהיית ${name}`
+                    : `האזנה ל${name}`;
             const playBtn = iconButton(
               label,
               playing ? "pause" : "play",
@@ -331,7 +334,7 @@ export class SoundFace implements Face {
               {
                 class: `ib speaker-play${playing ? " on" : ""}`,
                 "data-act": "",
-                disabled: engine.running || !hasAudio,
+                disabled: engine.running || !hasAudio || noSoloLeft,
               },
             );
             const nameEl = this.onSpeaker

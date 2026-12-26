@@ -36,8 +36,6 @@ export interface MultiVoiceState {
 
 const MERGE_GAP = 0.08;
 const MIN_SOLO = 0.05;
-const LIVE_TAIL_GRACE = 0.6;
-const LIVE_LEAD_GRACE = 0.1;
 
 export const speakerHearKey = (nodeId: string, speaker: number, mode: SpeakerPlayMode = "all") =>
   `speaker:${nodeId}:${speaker}:${mode}`;
@@ -109,13 +107,13 @@ export function summarizeSpeakers(
 
   const mergedBySpeaker = new Map<number, SpeakerSpan[]>();
   for (const [speaker, entry] of raw) {
-    mergedBySpeaker.set(speaker, mergeSpans(entry.spans));
+    mergedBySpeaker.set(speaker, mergeSpans(entry.spans, 0));
   }
 
   const activeNow = new Map<number, boolean>();
   if (moving) {
     for (const [speaker, spans] of mergedBySpeaker) {
-      const on = spans.some((s) => s.t0 <= at + LIVE_LEAD_GRACE && s.t1 >= at - LIVE_TAIL_GRACE);
+      const on = spans.some((s) => s.t0 <= at && at < s.t1);
       if (on) activeNow.set(speaker, true);
     }
   }
@@ -133,7 +131,7 @@ export function summarizeSpeakers(
     const totalSeconds = sumDuration(allSpans);
     const soloSeconds = sumDuration(soloSpans);
     const overlapSeconds = Math.max(0, totalSeconds - soloSeconds);
-    if (overlapSeconds > MIN_SOLO) hasAnyOverlap = true;
+    if (overlapSeconds > 1e-6) hasAnyOverlap = true;
     const active = activeNow.has(speaker);
     speakers.push({
       speaker,

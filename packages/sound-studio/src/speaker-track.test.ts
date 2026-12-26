@@ -20,6 +20,19 @@ function memoryTrack(samples: Float32Array, rate = 16_000): PlayableTrack {
 }
 
 describe("speaker-track", () => {
+  it("distinguishes rapid speaker changes from actual simultaneous speech", () => {
+    const items = [
+      { id: "a1", t0: 0, t1: 1, speaker: 0 },
+      { id: "b", t0: 1, t1: 1.06, speaker: 1 },
+      { id: "a2", t0: 1.06, t1: 2, speaker: 0 },
+    ];
+    for (const at of [1, 1.02, 1.06]) {
+      const state = summarizeSpeakers(items, at, true);
+      expect(state.parallelNow).toBe(0);
+      expect(state.hasAnyOverlap).toBe(false);
+      expect(state.speakers.filter((s) => s.active)).toHaveLength(1);
+    }
+  });
   it("merges adjacent spans and subtracts overlapping intervals", () => {
     expect(
       mergeSpans([
