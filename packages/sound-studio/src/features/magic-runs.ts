@@ -50,7 +50,10 @@ const ENDED: Readonly<Record<string, string>> = {
   kept: "נשארת בתיבה",
 };
 const percent = (v: number) => `${Math.round(v * 100)}%`,
-  seconds = (ms: number) => `${(ms / 1000).toFixed(1)} שנ'`;
+  seconds = (ms: number) => `${(ms / 1000).toFixed(1)} שנ'`,
+  shortRevision = (revision: string | undefined) => revision?.slice(0, 8),
+  backtestReason = (reason: string) =>
+    reason === "draft_fill" ? "מילוי טיוטה" : reason.replaceAll("_", " ");
 
 /** One task of a message, and where it goes. */
 interface Landing {
@@ -471,6 +474,9 @@ function makeTrial(desk: PipeDesk) {
     const options = see.projectsOfAll(recent);
     return (options.find(([id]) => id === recent) ?? options[0])?.[0] ?? "";
   };
+  const backtestProject = () =>
+    threadId ? (see.threads.get(threadId)?.projectId ?? "") : project();
+  let backtestBusy = false;
   const reset = (label: string, action: () => void) =>
     button("ברירת מחדל", "undo", action, {
       class: "b quiet small",
@@ -490,7 +496,11 @@ function makeTrial(desk: PipeDesk) {
     const place = h("div"),
       draft = h("div"),
       out = h("div", { class: "story", role: "status" }),
-      go = button("לנסות", "play", () => void run(text), { class: "b main" });
+      go = button("לנסות", "play", () => void run(text), { class: "b main" }),
+      backtestOut = h("div", { class: "story", role: "status" }),
+      backtest = server.has("magic.backtest")
+        ? button("בדיקה על 3 הודעות אחרונות", "turn", () => void runBacktest(), { class: "b" })
+        : undefined;
     const drawThread = () => {
       fill(
         place,
@@ -549,6 +559,8 @@ function makeTrial(desk: PipeDesk) {
       text,
       go,
       out,
+      backtest,
+      backtestOut,
       drawThread,
       drawProject,
       el: h(
@@ -576,31 +588,85 @@ function makeTrial(desk: PipeDesk) {
         ),
         place,
         draft,
-        h("div", { class: "actions" }, go),
+        h("div", { class: "actions" }, go, backtest),
         out,
+        backtestOut,
       ),
     };
   }
   const tab = form("try"),
     card = form("sample"),
     forms = [tab, card];
+  const show = (...content: (HTMLElement | HTMLElement[])[]) => {
+    fill(tab.out, ...content);
+    card.out.replaceChildren(...Array.from(tab.out.childNodes, (node) => node.cloneNode(true)));
+  };
+  const showBacktest = (...content: (HTMLElement | HTMLElement[])[]) => {
+    fill(tab.backtestOut, ...content);
+    card.backtestOut.replaceChildren(
+      ...Array.from(tab.backtestOut.childNodes, (node) => node.cloneNode(true)),
+    );
+  };
   function chooseThread(value: string) {
     pending?.abort();
     threadId = value;
+    showBacktest();
     for (const view of forms) view.drawThread();
     update();
   }
   function chooseProject(value: string) {
     pending?.abort();
     chosenProject = value;
+    showBacktest();
     update();
   }
   function update() {
-    for (const view of forms) view.drawProject();
+    const canBacktest = backtestProject() !== "" && !backtestBusy;
+    for (const view of forms) {
+      view.drawProject();
+      if (view.backtest) view.backtest.disabled = !canBacktest;
+    }
   }
-  const show = (...content: (HTMLElement | HTMLElement[])[]) => {
-    fill(tab.out, ...content);
-    card.out.replaceChildren(...Array.from(tab.out.childNodes, (node) => node.cloneNode(true)));
+  const runBacktest = async () => {
+    const projectId = backtestProject();
+    if (!projectId || backtestBusy) return;
+    const env = see.computerOf(projectId);
+    if (!env) return toast("צריך לבחור פרויקט זמין לבדיקה");
+    backtestBusy = true;
+    update();
+    showBacktest(h("p", { class: "dim" }, "בודק עד 3 הודעות אחרונות בפרויקט…"));
+    try {
+      const got = await server.ask("magic.backtest", { projectId, limit: 3 }, { env });
+      showBacktest(
+        h(
+          "p",
+          {},
+          h(
+            "strong",
+            {},
+            `התאים ל־${got.matched} מתוך ${got.answered} שיחות שנענו · ${got.replayed} נבדקו`,
+          ),
+        ),
+        got.samples.map((sample) =>
+          h(
+            "p",
+            {},
+            h(
+              "small",
+              { dir: "auto" },
+              `${sample.match ? "✓" : "·"} ${sample.title}: ${backtestReason(sample.reason)}`,
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      showBacktest(
+        h("p", { class: "said bad" }, e instanceof Error ? e.message : "הבדיקה לא הצליחה"),
+      );
+    } finally {
+      backtestBusy = false;
+      update();
+    }
   };
   const run = async (text: HTMLTextAreaElement) => {
     const message = text.value.trim(),
@@ -685,6 +751,9 @@ function makeTrial(desk: PipeDesk) {
       desk.look(paint(desk, seen, title, true));
       show(
         h("p", {}, h("strong", {}, title)),
+        got.text !== undefined
+          ? h("p", { dir: "auto", style: "white-space: pre-wrap" }, got.text)
+          : [],
         (got.tasks ?? []).map((t, i) => {
           const landing = seen.landings[i]!;
           return h(
@@ -693,7 +762,14 @@ function makeTrial(desk: PipeDesk) {
             h(
               "strong",
               {},
-              [WHERE[landing.to](landing.name), landing.model].filter(Boolean).join(" · "),
+              [
+                WHERE[landing.to](landing.name),
+                landing.model,
+                t.workspaceStrategy?.type,
+                t.dependsOn?.length ? `תלוי ב־${t.dependsOn.join(", ")}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
             ),
             h("small", { dir: "auto" }, t.text),
           );
@@ -704,7 +780,9 @@ function makeTrial(desk: PipeDesk) {
           h(
             "small",
             {},
-            `${seconds(got.latencyMs)}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
+            `${[seconds(got.latencyMs), got.engine, shortRevision(got.rulesRevision)]
+              .filter(Boolean)
+              .join(" · ")}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
           ),
         ),
       );
@@ -791,6 +869,7 @@ export const HISTORY: Tab = {
                 WHEN.format(new Date(e.recordedAt)),
                 e.source === "agent" ? "סוכן שלח" : "",
                 seconds(e.latencyMs),
+                shortRevision(e.rulesRevision),
                 see.nameOf(e.env),
               ]
                 .filter(Boolean)

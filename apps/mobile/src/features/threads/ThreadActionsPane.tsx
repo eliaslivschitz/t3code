@@ -40,6 +40,10 @@ export function ThreadActionsPane(props: {
   readonly worktreePath: string | null;
   readonly onOpenFiles: (() => void) | null;
   readonly onOpenAgents: (() => void) | null;
+  readonly studio?: {
+    readonly shown: boolean;
+    readonly onPress: () => void;
+  } | null;
   readonly sideChats?: {
     readonly shown: boolean;
     readonly onToggle: () => void;
@@ -122,6 +126,15 @@ export function ThreadActionsPane(props: {
               title: gt`Agents`,
               icon: "person.2",
               onPress: props.onOpenAgents,
+            }
+          : null,
+        props.studio
+          ? {
+              id: "thread-studio",
+              title: gt`Studio`,
+              icon: "waveform",
+              selected: props.studio.shown,
+              onPress: props.studio.onPress,
             }
           : null,
         props.sideChats

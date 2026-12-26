@@ -1210,6 +1210,14 @@ function ThreadRouteContent(
         worktreePath={selectedThreadWorktreePath}
         onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesFromActions : null}
         onOpenAgents={hasSubagents ? handleOpenAgentsInspector : null}
+        studio={
+          canShowStudio
+            ? {
+                shown: Boolean(studioOpen),
+                onPress: () => setStudio(!studioOpen),
+              }
+            : null
+        }
         sideChats={
           canShowSideChats
             ? {

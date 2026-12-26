@@ -39,6 +39,7 @@ export const magicOps: OpHandlers<StudioMagicOps> = {
               }
             : { kind: "existing", threadId: ThreadId.make(threadId) },
         dryRun: true,
+        rewrites: true,
         ...(settings === undefined ? {} : { settings }),
       });
     },

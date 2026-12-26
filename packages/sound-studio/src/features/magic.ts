@@ -13,6 +13,7 @@ import {
   type Graph,
   type NodeDef,
 } from "../board.ts";
+import { button, complain, h } from "../dom.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Note, Pipe, Values } from "../pipe.ts";
 import type { Chosen, See } from "../see.ts";
@@ -653,7 +654,40 @@ export const magic: Pipe = {
       }),
     );
   },
-  below: (node, desk) => (node.type === TRIAL ? trialCard(desk) : undefined),
+  below(node, desk) {
+    if (node.type === TRIAL) return trialCard(desk);
+    const { server, see, reading } = desk;
+    if (!server.has("app.open")) return undefined;
+    if (
+      ["engine", "split", "question"].includes(node.type) &&
+      see.get("magic.engine")?.ready === false
+    )
+      return h(
+        "div",
+        { class: "actions" },
+        button(
+          "להגדרות מנוע ההחלטות",
+          "link",
+          () =>
+            void server
+              .ask("app.open", { to: "settings", page: "decision-engine" })
+              .catch(complain),
+          { class: "b" },
+        ),
+      );
+    if (node.type === "memory" && reading.values.enableContinuityMemory === false)
+      return h(
+        "div",
+        { class: "actions" },
+        button(
+          "להגדרות הזיכרון",
+          "link",
+          () => void server.ask("app.open", { to: "settings", page: "memory" }).catch(complain),
+          { class: "b" },
+        ),
+      );
+    return undefined;
+  },
   tabs: [TRY, HISTORY],
   main: { draft: true, label: "לנסות", icon: "play", run: (desk) => desk.openTab(TRY.id) },
 };
