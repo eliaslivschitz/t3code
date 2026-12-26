@@ -888,13 +888,115 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
   return firstLeafOffset(node.children[0]!);
 }
 
+function stripTrailingUnescapedPipe(text: string): string {
+  if (!text.endsWith("|")) return text;
+  let backslashes = 0;
+  while (text[text.length - 2 - backslashes] === "\\") backslashes += 1;
+  return backslashes % 2 === 0 ? text.slice(0, -1) : text;
+}
+
+function tableCellSource(
+  cell: Extract<MarkdownNode, { type: "tableCell" }>,
+  source: string,
+  isLast: boolean,
+  direction: "ltr" | "rtl",
+): string {
+  const start = cell.position?.start.offset;
+  const end = cell.position?.end.offset;
+  if (start === undefined || end === undefined) return "";
+  let raw = source.slice(start, end);
+  const firstOffset = firstLeafOffset(cell);
+  const first = renderedText(cell).match(/\p{L}/u)?.[0];
+  if (
+    firstOffset !== undefined &&
+    first &&
+    textDirection(first) !== direction &&
+    firstOffset >= start &&
+    firstOffset <= end
+  ) {
+    const at = firstOffset - start;
+    raw = raw.slice(0, at) + DIRECTION_MARK[direction] + raw.slice(at);
+  }
+  if (raw.startsWith("|")) raw = raw.slice(1);
+  if (isLast) raw = stripTrailingUnescapedPipe(raw);
+  return raw.trim();
+}
+
+// enriched-markdown's Android table sets TEXT_DIRECTION_LOCALE (left-aligning Hebrew on LTR
+// locales) and reverses columns only for RTL app locales; iOS never reverses columns.
+function rewriteRtlTable(
+  table: Extract<MarkdownNode, { type: "table" }>,
+  source: string,
+  reverseColumns: boolean,
+  edits: MarkdownEdit[],
+): boolean {
+  const header = table.children[0];
+  const headerEnd = header?.position?.end.offset;
+  const columnCount = table.align?.length ?? header?.children.length ?? 0;
+  if (!header || headerEnd === undefined || columnCount === 0) return false;
+  let delimStart = headerEnd;
+  while (
+    delimStart < source.length &&
+    (source[delimStart] === " " || source[delimStart] === "\t")
+  ) {
+    delimStart += 1;
+  }
+  if (source[delimStart] === "\r") delimStart += 1;
+  if (source[delimStart] === "\n") delimStart += 1;
+  else return false;
+  let delimEnd = delimStart;
+  while (delimEnd < source.length && source[delimEnd] !== "\r" && source[delimEnd] !== "\n") {
+    delimEnd += 1;
+  }
+  const delimLine = source.slice(delimStart, delimEnd);
+  const delimPrefix = /^[ \t>]*/.exec(delimLine)?.[0] ?? "";
+  if (!isTableDelimiterRow(delimLine)) return false;
+
+  const formatRow = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const rowEdits: MarkdownEdit[] = [];
+  for (let rowIndex = 0; rowIndex < table.children.length; rowIndex += 1) {
+    const row = table.children[rowIndex]!;
+    const rowStart = row.position?.start.offset;
+    const rowEnd = row.position?.end.offset;
+    if (rowStart === undefined || rowEnd === undefined) return false;
+    const lastIndex = row.children.length - 1;
+    const cells = Array.from({ length: columnCount }, (_, col) => {
+      const cell = row.children[col];
+      return cell ? tableCellSource(cell, source, col === lastIndex, "rtl") : "";
+    });
+    if (reverseColumns) cells.reverse();
+    rowEdits.push({ start: rowStart, end: rowEnd, content: formatRow(cells) });
+    if (rowIndex === 0) {
+      const align = table.align ?? [];
+      const delimiters = Array.from({ length: columnCount }, (_, col) => {
+        const value = align[col];
+        if (value === "center") return ":---:";
+        if (value === "left") return ":---";
+        return "---:";
+      });
+      if (reverseColumns) delimiters.reverse();
+      rowEdits.push({
+        start: delimStart + delimPrefix.length,
+        end: delimEnd,
+        content: formatRow(delimiters),
+      });
+    }
+  }
+  edits.push(...rowEdits);
+  return true;
+}
+
 /**
  * The native renderer gives each paragraph the direction of its first letter, so an Arabic
  * line that opens with an English name renders left to right. Like the web's
  * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
  * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
  */
-export function markdownWithTextDirection(markdown: string, math = false): string {
+export function markdownWithTextDirection(
+  markdown: string,
+  math = false,
+  reverseRtlTables = true,
+): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
   if (
     !hasRightToLeftLetter(markdown) &&
@@ -902,6 +1004,7 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
   ) {
     return markdown;
   }
+  const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
   for (const block of root.children) {
@@ -909,18 +1012,30 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
     const direction =
       textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;
-    const mark = (node: MarkdownNode) => {
+    const mark = (node: MarkdownNode, currentDirection: "ltr" | "rtl") => {
+      if (node.type === "table") {
+        const tableDirection =
+          node === block
+            ? currentDirection
+            : (textDirection(proseText(node, true)) ?? textDirection(proseText(node, false)));
+        if (tableDirection === "rtl") {
+          if (rewriteRtlTable(node, source, reverseRtlTables, edits)) return;
+        } else if (tableDirection) {
+          node.children.forEach((child) => mark(child, tableDirection));
+          return;
+        }
+      }
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offset = firstLeafOffset(node);
         const first = renderedText(node).match(/\p{L}/u)?.[0];
-        if (offset !== undefined && first && textDirection(first) !== direction) {
-          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
+        if (offset !== undefined && first && textDirection(first) !== currentDirection) {
+          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[currentDirection] });
         }
         return;
       }
-      if ("children" in node) node.children.forEach(mark);
+      if ("children" in node) node.children.forEach((child) => mark(child, currentDirection));
     };
-    mark(block);
+    mark(block, direction);
   }
   return applyMarkdownEdits(markdown, edits);
 }

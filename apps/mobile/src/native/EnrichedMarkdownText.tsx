@@ -2,7 +2,7 @@ import { decodeComposerContextFragment } from "@t3tools/shared/composerContextCl
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { I18nManager, Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -264,14 +264,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { windowsDrivePaths } = props;
+  const reverseRtlTables = Platform.OS === "ios" || !I18nManager.isRTL;
   const { markdown, fileHrefs } = useMemo(
     () =>
       nativeMarkdown(props.markdown, {
         fileLink: inlineCodeFileLinkRegexFor(windowsDrivePaths),
         math: mathEnabled,
         fileEmbedLabel,
+        reverseRtlTables,
       }),
-    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths],
+    [props.markdown, fileEmbedLabel, mathEnabled, reverseRtlTables, windowsDrivePaths],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
