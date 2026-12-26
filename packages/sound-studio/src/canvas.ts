@@ -90,6 +90,10 @@ export class CanvasView {
   private _expandedId: string | undefined;
   /** Temporary visual offsets pushing colliding cards clear of the expanded card. */
   private readonly shifts = new Map<string, { dx: number; dy: number }>();
+  private highlightedAddedNodes = new Set<string>();
+  private highlightedChangedNodes = new Set<string>();
+  private highlightedAddedWires = new Set<string>();
+  private highlightTimer: ReturnType<typeof setTimeout> | undefined;
   private layoutFrame: number | undefined;
   private readonly cardObserver: ResizeObserver;
   private observedEl: HTMLElement | undefined;
@@ -123,6 +127,10 @@ export class CanvasView {
   show(board: Board, face: Face) {
     this.places.set(this.board, { x: this.x, y: this.y, zoom: this.zoom });
     this.clearExpansion(false);
+    clearTimeout(this.highlightTimer);
+    this.highlightedAddedNodes.clear();
+    this.highlightedChangedNodes.clear();
+    this.highlightedAddedWires.clear();
     this.board = board;
     this.fitted = undefined;
     this.face = face;
@@ -134,6 +142,51 @@ export class CanvasView {
     if (place) ({ x: this.x, y: this.y, zoom: this.zoom } = place);
     this.render();
     return place !== undefined;
+  }
+
+  /** Highlights nodes and wires modified remotely (e.g. by a background Studio agent) with a finite timeout. */
+  highlightChanges(diff: {
+    readonly addedNodes: readonly string[];
+    readonly changedNodes: readonly string[];
+    readonly addedWires: readonly string[];
+  }) {
+    if (!diff.addedNodes.length && !diff.changedNodes.length && !diff.addedWires.length) return;
+    clearTimeout(this.highlightTimer);
+    this.highlightedAddedNodes = new Set(diff.addedNodes);
+    this.highlightedChangedNodes = new Set(diff.changedNodes);
+    this.highlightedAddedWires = new Set(diff.addedWires);
+    this.applyHighlights();
+    this.drawWires();
+    const first = diff.addedNodes[0] ?? diff.changedNodes[0];
+    if (first && this.parts.has(first)) this.reveal(first);
+    this.highlightTimer = setTimeout(() => {
+      this.highlightedAddedNodes.clear();
+      this.highlightedChangedNodes.clear();
+      this.highlightedAddedWires.clear();
+      this.applyHighlights();
+      this.drawWires();
+    }, 3600);
+  }
+
+  private applyHighlights() {
+    for (const [id, part] of this.parts) {
+      const added = this.highlightedAddedNodes.has(id);
+      const changed = !added && this.highlightedChangedNodes.has(id);
+      part.el.classList.toggle("agent-added", added);
+      part.el.classList.toggle("agent-changed", changed);
+      const header = part.el.querySelector("header");
+      if (!header) continue;
+      let tag = header.querySelector<HTMLElement>(".agent-tag");
+      if (added || changed) {
+        if (!tag) {
+          tag = h("span", { class: "agent-tag" });
+          header.insertBefore(tag, part.expandBtn);
+        }
+        tag.textContent = added ? "נוסף" : "עודכן";
+      } else {
+        tag?.remove();
+      }
+    }
   }
 
   private updateSettingsHeight() {
@@ -560,6 +613,7 @@ export class CanvasView {
     this.apply();
     this.tick();
     this.layoutShifts();
+    this.applyHighlights();
     this.select();
   }
 
@@ -685,8 +739,14 @@ export class CanvasView {
         d = this.route(w, a, b),
         faded = face.path
           ? !(face.path.has(w.from) && face.path.has(w.to) && (face.took?.(w) ?? true))
-          : (face.idle?.(w.from) ?? false) || (face.idle?.(w.to) ?? false);
-      add(d, `line${on ? " on" : ""}${faded ? " faded" : ""}`, `var(${kit.kinds[kind]!.color})`);
+          : (face.idle?.(w.from) ?? false) || (face.idle?.(w.to) ?? false),
+        wireKey = `${w.from}:${w.out}->${w.to}:${w.in}`,
+        wireAdded = this.highlightedAddedWires.has(wireKey);
+      add(
+        d,
+        `line${on ? " on" : ""}${faded ? " faded" : ""}${wireAdded ? " wire-added" : ""}`,
+        `var(${kit.kinds[kind]!.color})`,
+      );
       add(d, "grab").dataset.wire = String(i);
     });
     if (this.held && this.loose) {
@@ -956,7 +1016,7 @@ export class CanvasView {
     };
     this.view.addEventListener("pointerdown", (e) => {
       const el = e.target as Element;
-      if (el.closest("[data-act], .node-settings, #tools, #hint")) return;
+      if (el.closest("[data-act], .node-settings, #tools, #hint, #undo-fab")) return;
       if (e.button > 1) return;
       this.view.setPointerCapture(e.pointerId);
       down.set(e.pointerId, { x: e.clientX, y: e.clientY });

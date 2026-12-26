@@ -11120,6 +11120,7 @@
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". See usage limits"],
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
   "16a8dea865f34121": "Projet de destination",
@@ -22468,11 +22469,10 @@
     ["version"],
     " depuis le bouton de mise à jour."
   ],
-  "beb5e887d05e6b3a": "Rétablir",
   "a603eec21fd47433": "Ajuster à l'écran",
   "b0da8f3b42836ab7": "Ranger les cartes",
   "a9b9894e066d7c07": "Modèles et enregistrés",
-  "a3e7b630e7d48bcc": "Actions du canevas",
+  "f993130aa235a7c0": "Actions Studio",
   "df162abdb36b8891": "Ajouter un nœud",
   "3b8acdb14b33d855": "Nœud",
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
@@ -22656,6 +22656,7 @@
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "451292eabe8e5d5a": [["environment"], " : ", ["error"]],
+  "11899d20ebca6134": "Reported by providers",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24613,7 +24614,6 @@
   "2d84f2abd5fe5225": "Plan prêt",
   "2e68456a45daaf5d": "Divisé depuis le prompt :",
   "2ecdd4e2c3c8e92d": "Participants",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

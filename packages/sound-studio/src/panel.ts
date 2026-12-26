@@ -23,6 +23,18 @@ export interface PanelActions {
 }
 const EXAMPLE = "היום בודקים איך הטלפון שומע אותי, גם כשיש רעש ברקע וגם כשמישהו אחר מדבר";
 
+function formatStamp(ms: number) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${d.toLocaleDateString("he", { day: "numeric", month: "numeric" })} ${d.toLocaleTimeString("he", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function sourceOriginLabel(t: Recording) {
+  if (t.source === "file") return "קובץ מיובא";
+  if (t.source === "demo") return "דוגמה מובנית";
+  return t.pipeline ? `הקלטה (${t.pipeline})` : "הקלטת מיקרופון";
+}
+
 export class Panel {
   private readonly app: App;
   private readonly act: PanelActions;
@@ -153,6 +165,24 @@ export class Panel {
       ? `… ${text.slice(text.indexOf(" ", text.length - room) + 1)}`
       : text;
   }
+  private runContext(nodeLabel?: string) {
+    const r = this.app.results;
+    if (!r) return undefined;
+    const pipeline = r.pipelineName || this.app.pipelineLabel(r.graph);
+    const source = this.app.take?.name || r.sourceName;
+    const when = formatStamp(r.createdAt);
+    const parts = [
+      source ? `מקור: ${source}` : "",
+      nodeLabel ? `צומת: ${nodeLabel}` : "",
+      when ? `הורץ ${when}` : "",
+    ].filter(Boolean);
+    return h(
+      "div",
+      { class: "run-context-banner" },
+      h("strong", {}, pipeline),
+      parts.length ? h("span", {}, `· ${parts.join(" · ")}`) : undefined,
+    );
+  }
   private words() {
     const keys = this.textKeys(),
       { results } = this.app;
@@ -184,8 +214,10 @@ export class Panel {
       return;
     }
     this.list = h("div");
+    const activePath = this.app.path(results.graph, this.textKey.split(".")[0]!);
     fill(
       this.host,
+      this.runContext(activePath),
       keys.length > 1
         ? h(
             "div",
@@ -406,6 +438,7 @@ export class Panel {
     this.drag(axis);
     fill(
       this.host,
+      this.runContext(),
       h(
         "div",
         { class: "axis" },
@@ -656,6 +689,7 @@ export class Panel {
       scored = rows.some((r) => r.score);
     fill(
       this.host,
+      this.runContext(),
       h(
         "div",
         { class: "field" },
@@ -828,18 +862,37 @@ export class Panel {
       this.host,
       h(
         "div",
+        { class: "run-context-banner" },
+        h("strong", {}, "מקורות שמע להרצות אולפן קול"),
+        h("span", {}, "· בחר הקלטה כדי לראות את תוצאות ההרצה שלה או להריץ עליה את הקנבס הנוכחי"),
+      ),
+      h(
+        "div",
         { class: "actions" },
         button("להביא קובץ", "upload", () => this.act.importFile(), { class: "b" }),
         app.takes.some((t) => t.id === app.take?.id) && !app.engine.running
           ? this.renamer()
           : undefined,
       ),
-      row("demo", "דוגמה בעברית", "שני דוברים · 0:19 · Google FLEURS, CC BY 4.0", false),
+      row(
+        "demo",
+        "דוגמה בעברית",
+        "דוגמה מובנית · שני דוברים · 0:19 · Google FLEURS, CC BY 4.0",
+        false,
+      ),
       app.takes.map((t) =>
         row(
           t.id,
           t.name,
-          [clock(t.samples / SR), missing(t, false), missing(t, true)].filter(Boolean).join(" · "),
+          [
+            sourceOriginLabel(t),
+            formatStamp(t.created),
+            clock(t.samples / SR),
+            missing(t, false),
+            missing(t, true),
+          ]
+            .filter(Boolean)
+            .join(" · "),
           true,
         ),
       ),

@@ -420,6 +420,7 @@ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
+import { defaultThreadStudioPlace } from "@t3tools/client-runtime/studio/thread";
 import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -2571,7 +2572,24 @@ export default function ChatView(props: ChatViewProps) {
   if (studioThread !== null && !studioOpen) setStudioThread(null);
   const openStudio = useStableCallback((place?: StudioPlace) => {
     if (place?.env && place.env !== environmentId) return false;
-    setStudioPlace(place ? { ...place, env: environmentId } : undefined);
+    const resolved = place
+      ? { ...place, env: environmentId }
+      : activeThread
+        ? defaultThreadStudioPlace({
+            threadId: activeThread.id,
+            env: environmentId,
+            lastPlace: studioPlace,
+          })
+        : { feature: "threads", env: environmentId };
+    setStudioPlace(
+      resolved.feature
+        ? {
+            feature: resolved.feature,
+            ...(resolved.at ? { at: resolved.at } : {}),
+            env: environmentId,
+          }
+        : undefined,
+    );
     setStudioThread(activeThreadKey);
     return true;
   });
@@ -5026,6 +5044,19 @@ export default function ChatView(props: ChatViewProps) {
                               {gt`Editing: ${{ target: studioControls.focus.nodeTitle ?? studioControls.focus.canvasTitle }}`}
                             </span>
                           </button>
+                          {isWorking ? (
+                            <button
+                              type="button"
+                              onClick={toggleStudio}
+                              className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-primary hover:bg-primary/20"
+                            >
+                              <span
+                                className="size-1.5 rounded-full bg-primary"
+                                aria-hidden="true"
+                              />
+                              <span>{gt`Working…`}</span>
+                            </button>
+                          ) : null}
                           {studioControls.focus.nodeId ? (
                             <button
                               type="button"

@@ -1,6 +1,6 @@
 import * as NodeModule from "node:module";
 import { expect, it } from "vite-plus/test";
-import { studioThread } from "@t3tools/client-runtime/studio/thread";
+import { defaultThreadStudioPlace, studioThread } from "@t3tools/client-runtime/studio/thread";
 
 const native = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
@@ -40,4 +40,29 @@ it("reuses the exact chat route for microphone and settings shortcuts", () => {
     });
   }
   expect(studioThread(settings, { feature: "tasks", env: "vps" })).toBeUndefined();
+});
+
+it("scopes thread Studio opens to the thread instead of an unrelated global canvas", () => {
+  expect(defaultThreadStudioPlace({ threadId: "abc-123", env: "pc" })).toEqual({
+    feature: "threads",
+    env: "pc",
+  });
+  expect(defaultThreadStudioPlace({ threadId: "camera:take:clip-1", env: "pc" })).toEqual({
+    feature: "camera",
+    env: "pc",
+  });
+  expect(defaultThreadStudioPlace({ threadId: "studio:canvas-1", env: "pc" })).toEqual({
+    env: "pc",
+  });
+  expect(
+    defaultThreadStudioPlace({
+      threadId: "abc-123",
+      env: "pc",
+      lastPlace: { feature: "development", at: "adaptive-development" },
+    }),
+  ).toEqual({
+    feature: "development",
+    at: "adaptive-development",
+    env: "pc",
+  });
 });

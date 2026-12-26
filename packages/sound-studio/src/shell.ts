@@ -1,4 +1,8 @@
-import type { StudioFocus, StudioPlace } from "@t3tools/client-runtime/studio/protocol";
+import type {
+  StudioFocus,
+  StudioPlace,
+  StudioToolAction,
+} from "@t3tools/client-runtime/studio/protocol";
 import {
   isFixed,
   meets,
@@ -66,7 +70,10 @@ export interface Desk {
   saveAs(name: string): Promise<string | undefined>;
   drop(id: string): Promise<void>;
   /** Puts a ready-made or saved canvas in place of the current one. */
-  load(graph: Graph, savedId?: string): void;
+  load(graph: Graph, savedId?: string, label?: string): void;
+  /** Feature-specific result & tool shortcuts surfaced in host action sheets. */
+  tools?(): readonly StudioToolAction[];
+  openTool?(id: string): void;
   /** What else stands in the list of canvases, before the ready-made ones. */
   more?(): Child;
   /** Whether a node can be added here and now. */
@@ -201,6 +208,10 @@ export class Shell {
   private readonly peekText = h("span", { class: "words" });
   private readonly undo = iconButton("ביטול הפעולה", "undo", () => this.desk.board.undo());
   private readonly redo = iconButton("חזרה על הפעולה", "redo", () => this.desk.board.redo());
+  private readonly floatingUndo = iconButton("ביטול הפעולה", "undo", () => this.desk.board.undo());
+  private readonly floatingRedo = iconButton("חזרה על הפעולה", "redo", () =>
+    this.desk.board.redo(),
+  );
   private readonly runs = button("", "record", () => undefined, { class: "b quiet runs" });
   private goLook = "";
   private toolbarKey = "";
@@ -411,6 +422,7 @@ export class Shell {
     fill($("bar"), this.go, this.second);
     fill($("facts"), this.time, this.state);
     fill($("peek"), icon("page"), this.peekText, icon("up"));
+    fill($("undo-fab"), this.floatingUndo, this.floatingRedo);
     fill(
       $("tools"),
       iconButton("הוספת צומת", "plus", () => this.pick({}), { class: "ib add" }),
@@ -455,7 +467,7 @@ export class Shell {
     if (!this.server) return;
     this.server.onPlace = (place) => void this.visit(place).catch(complain);
     this.server.onBack = () => this.back();
-    this.server.onToolbar = ({ action }) => {
+    this.server.onToolbar = ({ action, tool }) => {
       if (!document.documentElement.classList.contains("thread")) return;
       switch (action) {
         case "choose":
@@ -482,6 +494,13 @@ export class Shell {
           break;
         case "boards":
           this.boards();
+          break;
+        case "results":
+          this.read();
+          break;
+        case "tool":
+          if (tool && this.desk.openTool) this.desk.openTool(tool);
+          else this.read();
           break;
         case "focus":
           if (this.canvas.expandedId) this.canvas.reveal(this.canvas.expandedId);
@@ -614,12 +633,11 @@ export class Shell {
         : h("h1", {}, feature.title),
       this.runs,
       iconButton("פעולות בקנבס", "more", () => {
+        const tools = desk.tools?.() ?? [];
         this.sheet("פעולות בקנבס", [
           h(
             "div",
             { class: "actions" },
-            this.undo,
-            this.redo,
             button(
               "סידור הכרטיסים",
               "tidy",
@@ -641,7 +659,31 @@ export class Shell {
             ),
           ),
           desk.top,
-          button("תבניות ושמירות", "boards", () => this.boards(), { class: "b quiet" }),
+          button("תבניות ושמורים", "boards", () => this.boards(), { class: "b quiet" }),
+          tools.length
+            ? [
+                h("h3", {}, "תוצאות וכלים"),
+                tools.map((t) =>
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "item",
+                      onclick: () => {
+                        void this.close();
+                        desk.openTool?.(t.id);
+                      },
+                    },
+                    h(
+                      "span",
+                      { class: "grow" },
+                      h("strong", {}, t.title),
+                      t.note ? h("small", {}, t.note) : undefined,
+                    ),
+                  ),
+                ),
+              ]
+            : undefined,
         ]);
       }),
     );
@@ -650,8 +692,14 @@ export class Shell {
   }
 
   private steps() {
-    (this.undo as HTMLButtonElement).disabled = !this.desk.board.canUndo;
-    (this.redo as HTMLButtonElement).disabled = !this.desk.board.canRedo;
+    const canUndo = this.desk.board.canUndo;
+    const canRedo = this.desk.board.canRedo;
+    (this.undo as HTMLButtonElement).disabled = !canUndo;
+    (this.redo as HTMLButtonElement).disabled = !canRedo;
+    this.floatingUndo.hidden = !canUndo;
+    this.floatingRedo.hidden = !canRedo;
+    const fab = document.getElementById("undo-fab");
+    if (fab) fab.hidden = !canUndo && !canRedo;
   }
 
   /** A recording goes on when another feature is on screen, and stays one tap away. */
@@ -1083,74 +1131,211 @@ export class Shell {
     this.canvas?.refreshExpanded(true);
   }
 
-  load(graph: Graph, savedId?: string) {
+  load(graph: Graph, savedId?: string, label?: string) {
     this.canvas.collapse();
-    this.desk.load(graph, savedId);
+    this.desk.load(graph, savedId, label);
     void this.close();
     this.desk.board.tidy(this.canvas.height);
     if (this.desk.begins) this.canvas.begin();
     else this.canvas.fit();
   }
 
-  /** The list of canvases: ready-made ones, saved ones, and those of a feature with many. */
+  /** Modern searchable Templates & Saved sheet with inline save, filter pills, and grouped cards. */
   boards() {
-    const { desk } = this,
-      more = desk.more?.(),
-      name = h("input", { type: "text", placeholder: "שם", "aria-label": "שם הקנבס" });
-    this.sheet(
-      "תבניות ושמירות",
-      [
-        more,
-        more && desk.presets.length ? h("h3", {}, "מוכנים") : undefined,
-        desk.presets.map((p) =>
+    const { desk } = this;
+    const more = desk.more?.();
+    const search = h("input", {
+      type: "search",
+      class: "nav-search",
+      placeholder: "חיפוש תבנית או קנבס שמור…",
+      "aria-label": "חיפוש תבנית או קנבס שמור",
+    }) as HTMLInputElement;
+    const nameInput = h("input", {
+      type: "text",
+      placeholder: "שם לשמירת הקנבס הנוכחי…",
+      "aria-label": "שם הקנבס לשמירה",
+    }) as HTMLInputElement;
+    let filter: "all" | "saved" | "presets" = "all";
+    const filterBar = h("div", { class: "tpl-filters" });
+    const content = h("div");
+
+    const badge = (text: string, tone: "" | "primary" | "muted" = "") =>
+      h("span", { class: `nav-badge${tone ? ` ${tone}` : ""}` }, text);
+
+    const presetTags = (p: Preset) => {
+      const tags: { text: string; tone?: "" | "primary" | "muted" }[] = [];
+      if (p.title.includes("NPU") || p.note.includes("NPU"))
+        tags.push({ text: "NPU", tone: "primary" });
+      if (p.title.includes("ניסוי") || p.title.includes("קולות אחרים"))
+        tags.push({ text: "ניסוי", tone: "muted" });
+      return tags;
+    };
+
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      fill(
+        filterBar,
+        (
+          [
+            ["all", "הכל"],
+            ["saved", `שמורים שלי (${desk.saved.length})`],
+            ["presets", `מוכנים מראש (${desk.presets.length})`],
+          ] as const
+        ).map(([id, label]) =>
           h(
             "button",
-            { type: "button", class: "item", onclick: () => this.load(p.graph()) },
-            h("span", {}, h("strong", {}, p.title), h("small", {}, p.note)),
-          ),
-        ),
-        h("h3", {}, "השמורים שלי"),
-        desk.saved.map((c) =>
-          h(
-            "div",
-            { class: "row" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "item grow",
-                onclick: () => this.load(structuredClone(c.graph), c.id),
+            {
+              type: "button",
+              class: "chip",
+              "aria-pressed": String(filter === id),
+              onclick: () => {
+                filter = id;
+                draw();
               },
-              h(
-                "span",
-                {},
-                h("strong", {}, c.name),
-                h("small", {}, `${c.graph.nodes.length} צמתים`),
-              ),
-            ),
-            iconButton("מחיקה", "trash", () => void desk.drop(c.id).then(() => this.boards())),
-          ),
-        ),
-        h(
-          "div",
-          { class: "row", style: "margin-top:8px" },
-          name,
-          button(
-            "לשמור את הנוכחי",
-            undefined,
-            () => {
-              const n = name.value.trim() || `קנבס ${desk.saved.length + 1}`;
-              void desk.saveAs(n).then((note) => {
-                void this.close();
-                toast(`"${n}" נשמר${note ? `. ${note}` : ""}`);
-              });
             },
-            { class: "b" },
+            label,
           ),
         ),
-      ],
-      true,
+      );
+
+      const matchedSaved = desk.saved.filter((c) => !q || c.name.toLowerCase().includes(q));
+      const matchedPresets = desk.presets.filter(
+        (p) => !q || `${p.title} ${p.note}`.toLowerCase().includes(q),
+      );
+
+      const sections: Child[] = [];
+      if (more && filter === "all" && !q) {
+        sections.push(
+          h("section", { class: "nav-group" }, h("div", { class: "nav-group-body" }, more)),
+        );
+      }
+
+      if (filter === "all" || filter === "saved") {
+        sections.push(
+          h(
+            "section",
+            { class: "nav-group" },
+            h(
+              "div",
+              { class: "nav-group-head" },
+              icon("boards"),
+              h("span", { class: "grow" }, "השמורים שלי"),
+              h("span", { class: "dim small" }, String(matchedSaved.length)),
+            ),
+            h(
+              "div",
+              { class: "nav-group-body" },
+              matchedSaved.length
+                ? matchedSaved.map((c) =>
+                    h(
+                      "div",
+                      { class: "tpl-row" },
+                      h(
+                        "button",
+                        {
+                          type: "button",
+                          class: "item",
+                          onclick: () => this.load(structuredClone(c.graph), c.id, c.name),
+                        },
+                        h(
+                          "span",
+                          { class: "grow" },
+                          h(
+                            "span",
+                            { class: "nav-title-row" },
+                            h("strong", {}, c.name),
+                            badge("שמור", "primary"),
+                          ),
+                          h("small", {}, `${c.graph.nodes.length} צמתים`),
+                        ),
+                      ),
+                      iconButton(
+                        "מחיקה",
+                        "trash",
+                        () => void desk.drop(c.id).then(() => this.boards()),
+                      ),
+                    ),
+                  )
+                : h(
+                    "p",
+                    { class: "empty" },
+                    q
+                      ? "אין קנבס שמור שתואם לחיפוש"
+                      : "עוד לא נשמרו קנבסים כאן. שמור למעלה כדי לחזור אליהם מהר.",
+                  ),
+            ),
+          ),
+        );
+      }
+
+      if ((filter === "all" || filter === "presets") && desk.presets.length > 0) {
+        sections.push(
+          h(
+            "section",
+            { class: "nav-group" },
+            h(
+              "div",
+              { class: "nav-group-head" },
+              icon("wand"),
+              h("span", { class: "grow" }, "תבניות מוכנות"),
+              h("span", { class: "dim small" }, String(matchedPresets.length)),
+            ),
+            h(
+              "div",
+              { class: "nav-group-body" },
+              matchedPresets.length
+                ? matchedPresets.map((p) => {
+                    const tags = presetTags(p);
+                    return h(
+                      "button",
+                      {
+                        type: "button",
+                        class: "item",
+                        onclick: () => this.load(p.graph(), undefined, p.title),
+                      },
+                      h(
+                        "span",
+                        { class: "grow" },
+                        h(
+                          "span",
+                          { class: "nav-title-row" },
+                          h("strong", {}, p.title),
+                          tags.map((t) => badge(t.text, t.tone)),
+                        ),
+                        h("small", {}, p.note),
+                      ),
+                    );
+                  })
+                : h("p", { class: "empty" }, "אין תבנית מוכנה שתואמת לחיפוש"),
+            ),
+          ),
+        );
+      }
+
+      fill(content, sections);
+    };
+
+    const saveCard = h(
+      "div",
+      { class: "tpl-save" },
+      nameInput,
+      button(
+        "שמירה",
+        "check",
+        () => {
+          const n = nameInput.value.trim() || `קנבס ${desk.saved.length + 1}`;
+          void desk.saveAs(n).then((note) => {
+            void this.close();
+            toast(`"${n}" נשמר${note ? `. ${note}` : ""}`);
+          });
+        },
+        { class: "b main" },
+      ),
     );
+
+    search.addEventListener("input", draw);
+    draw();
+    this.sheet("תבניות ושמורים", [search, saveCard, filterBar, content], true);
   }
 
   private get panelTitle() {
@@ -1206,6 +1391,7 @@ export class Shell {
     const canAdd = !this.closed;
     const disabled = go.look === "off";
     const stopping = go.look === "stop";
+    const tools = this.desk.tools?.() ?? [];
     const key = JSON.stringify([
       picker,
       title,
@@ -1217,6 +1403,7 @@ export class Shell {
       canRedo,
       canAdd,
       focus,
+      tools,
     ]);
     if (!force && this.toolbarKey === key) return;
     this.toolbarKey = key;
@@ -1234,6 +1421,7 @@ export class Shell {
       canAdd,
       editable: true,
       focus,
+      ...(tools.length ? { tools } : {}),
     });
   }
 
@@ -1249,6 +1437,7 @@ export class Shell {
       this.go.title = go.label;
       this.go.setAttribute("aria-label", go.label);
     }
+    this.steps();
     this.publishToolbar(false);
     if (time !== undefined) this.time.textContent = time;
     this.time.hidden = !this.desk.moving;

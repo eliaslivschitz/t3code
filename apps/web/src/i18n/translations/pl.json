@@ -12075,6 +12075,7 @@
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
   "3c7763243445b28d": "Zatrzymaj serwer",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". See usage limits"],
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
   "16a8dea865f34121": "Projekt docelowy",
@@ -24040,11 +24041,10 @@
     ["version"],
     " ponownie z przycisku aktualizacji."
   ],
-  "beb5e887d05e6b3a": "Ponów",
   "a603eec21fd47433": "Dopasuj do ekranu",
   "b0da8f3b42836ab7": "Uporządkuj karty",
   "a9b9894e066d7c07": "Szablony i zapisane",
-  "a3e7b630e7d48bcc": "Akcje płótna",
+  "f993130aa235a7c0": "Akcje Studio",
   "df162abdb36b8891": "Dodaj węzeł",
   "3b8acdb14b33d855": "Węzeł",
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
@@ -24219,6 +24219,7 @@
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Reported by providers",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -26225,7 +26226,6 @@
   "2d84f2abd5fe5225": "Plan gotowy",
   "2e68456a45daaf5d": "Podzielono z promptu:",
   "2ecdd4e2c3c8e92d": "Uczestnicy",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

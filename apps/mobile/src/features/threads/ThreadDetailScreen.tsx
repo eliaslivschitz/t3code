@@ -145,6 +145,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
@@ -1436,10 +1437,14 @@ function ThreadDetailBody(
   // so typing in the composer does not re-render the screen.
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
+  const [studioOverlayHeight, setStudioOverlayHeight] = useState<number | null>(null);
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
+    const overlay = Math.round(event.nativeEvent.layout.height);
+    if (props.onCloseStudio && overlay > 0) {
+      setStudioOverlayHeight((current) => (current === overlay ? current : overlay));
+    }
     if (!usageLimitsOpen) return;
-    const overlay = event.nativeEvent.layout.height;
     setUsageLimitsLayout((current) =>
       current.overlay === overlay ? current : { ...current, overlay },
     );
@@ -1956,10 +1961,10 @@ function ThreadDetailBody(
         )
       ) : (showContent || props.draftMode) && props.onCloseStudio ? (
         <View
+          className="flex-1 bg-thread-canvas"
           style={{
-            flex: 1,
             marginTop: navigationHeaderHeight,
-            marginBottom: estimatedOverlayHeight,
+            marginBottom: studioOverlayHeight ?? estimatedOverlayHeight,
           }}
         >
           <ThreadStudio
@@ -2381,6 +2386,22 @@ function ThreadDetailBody(
                               {gt`Editing: ${{ target: props.studioControls.focus.nodeTitle ?? props.studioControls.focus.canvasTitle }}`}
                             </Text>
                           </Pressable>
+                          {props.activeThreadBusy ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={gt`Show chat`}
+                              onPress={props.onCloseStudio}
+                              className="flex-row items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 active:opacity-75"
+                            >
+                              <AppActivityIndicator
+                                size="small"
+                                style={{ transform: [{ scale: 0.65 }] }}
+                              />
+                              <Text className="text-2xs font-t3-semibold text-primary">
+                                {gt`Working…`}
+                              </Text>
+                            </Pressable>
+                          ) : null}
                           {props.studioControls.focus.nodeId ? (
                             <Pressable
                               accessibilityRole="button"

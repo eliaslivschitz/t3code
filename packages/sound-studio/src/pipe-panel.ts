@@ -1,3 +1,4 @@
+import type { StudioToolAction } from "@t3tools/client-runtime/studio/protocol";
 import { differences } from "./differences.ts";
 import { button, complain, fill, h, icon } from "./dom.ts";
 import type { Note, PipeDesk } from "./pipe.ts";
@@ -119,6 +120,13 @@ export class PipePanel implements Panel {
   }
   get titles() {
     return this.tabs.map((t) => t.title).join(" · ");
+  }
+  tabsMeta(): readonly StudioToolAction[] {
+    return this.tabs.map((t) => ({
+      id: t.id,
+      title: t.title,
+      icon: t.id === "state" ? "words" : "time",
+    }));
   }
   mount(head: HTMLElement, pane: HTMLElement) {
     this.head = head;

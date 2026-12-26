@@ -45,6 +45,7 @@ import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
   isProviderNativeSubagentThread,
+  isStudioThread,
   MessageId,
   type ProjectId,
   RunId,
@@ -166,6 +167,10 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
+import {
+  defaultThreadStudioPlace,
+  type ThreadStudioRequest,
+} from "@t3tools/client-runtime/studio/thread";
 import { hasStudio } from "../studio/openStudio";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -757,14 +762,17 @@ function ThreadRouteHeader(
     readonly originLabel: string | null;
   },
 ) {
+  const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
-  const projectTitle = project
-    ? (scratchProjectDefaultLabel(project, m) ??
-      resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
-    : null;
+  const projectTitle = isStudioThread(headerProps.threadId)
+    ? gt`Studio`
+    : project
+      ? (scratchProjectDefaultLabel(project, m) ??
+        resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
+      : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return <ThreadHeader {...headerProps} subtitle={subtitle} />;
@@ -801,6 +809,8 @@ function ThreadRouteContent(
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
+  const [studioVisitedKey, setStudioVisitedKey] = useState<string | null>(null);
+  const lastStudioPlaceRef = useRef<{ threadKey: string; place: ThreadStudioRequest } | null>(null);
   const route = props.route;
   const canShowStudio =
     selectedThread &&
@@ -809,13 +819,55 @@ function ThreadRouteContent(
     selectedThread.id === route.params?.threadId &&
     selectedThread.environmentId === route.params.environmentId;
   const studioOpen = canShowStudio && route.params?.studio !== undefined;
-  const setStudio = (open: boolean) =>
+  const currentThreadStudioKey = selectedThread
+    ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
+    : null;
+  if (studioOpen && currentThreadStudioKey !== null) {
+    if (studioVisitedKey !== currentThreadStudioKey) setStudioVisitedKey(currentThreadStudioKey);
+  }
+  const setStudio = (open: boolean) => {
+    if (!selectedThread) return;
+    if (!open) {
+      if (currentThreadStudioKey !== null) {
+        const focused = studioControls?.focus;
+        if (focused?.feature) {
+          lastStudioPlaceRef.current = {
+            threadKey: currentThreadStudioKey,
+            place: {
+              feature: focused.feature,
+              ...(focused.canvasId ? { at: focused.canvasId } : {}),
+              env: selectedThread.environmentId,
+            },
+          };
+        } else if (route.params?.studio?.feature) {
+          lastStudioPlaceRef.current = {
+            threadKey: currentThreadStudioKey,
+            place: route.params.studio,
+          };
+        }
+      }
+      navigation.dispatch(CommonActions.setParams({ studio: undefined }));
+      return;
+    }
+    const remembered =
+      lastStudioPlaceRef.current?.threadKey === currentThreadStudioKey
+        ? lastStudioPlaceRef.current.place
+        : undefined;
     navigation.dispatch(
       CommonActions.setParams({
-        studio: open ? { env: selectedThread?.environmentId } : undefined,
+        studio: defaultThreadStudioPlace({
+          threadId: selectedThread.id,
+          env: selectedThread.environmentId,
+          lastPlace: remembered,
+        }),
       }),
     );
+  };
   const closeStudio = () => setStudio(false);
+  const showStudioToggleInHeader =
+    canShowStudio &&
+    !studioOpen &&
+    (isStudioThread(selectedThread.id) || studioVisitedKey === currentThreadStudioKey);
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
@@ -1840,6 +1892,7 @@ function ThreadRouteContent(
                   : undefined
               }
               onOpenStudio={canShowStudio && !studioOpen ? () => setStudio(true) : undefined}
+              showStudioToggle={Boolean(showStudioToggleInHeader)}
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}

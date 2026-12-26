@@ -366,6 +366,32 @@ p {
   height: 38px;
   margin-inline-end: -6px;
 }
+#undo-fab {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  direction: ltr;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.16);
+}
+#undo-fab .ib {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+#undo-fab .ib .i {
+  width: 17px;
+  height: 17px;
+}
 
 .card {
   position: absolute;
@@ -440,6 +466,142 @@ p {
 }
 .node-settings .actions {
   margin: 12px 0 2px;
+}
+.node-result {
+  margin: 10px 0 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  display: grid;
+  gap: 6px;
+}
+.node-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.node-result-head .ib {
+  width: 30px;
+  height: 30px;
+  margin: 0;
+}
+.node-result-meta {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  line-height: 1.35;
+}
+.node-result-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-height: 128px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-context-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  margin: 6px 0 8px;
+  border-radius: 10px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.run-context-banner strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.tpl-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+}
+.tpl-save input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  background: var(--card);
+}
+.tpl-save .b {
+  min-height: 40px;
+  padding: 0 12px;
+}
+.tpl-filters {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tpl-filters .chip {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.tpl-row:last-child {
+  border-bottom: 0;
+}
+.tpl-row .item {
+  border-bottom: 0;
+  flex: 1;
+  min-width: 0;
+}
+/* Finite one-shot highlight for live remote/agent canvas edits (cleared after timeout). */
+.card.agent-added {
+  border-color: var(--success);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--success) 38%, transparent),
+    0 8px 22px color-mix(in srgb, var(--success) 16%, transparent);
+  transition:
+    border-color 300ms ease,
+    box-shadow 300ms ease;
+}
+.card.agent-changed {
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--primary) 38%, transparent),
+    0 8px 22px color-mix(in srgb, var(--primary) 16%, transparent);
+  transition:
+    border-color 300ms ease,
+    box-shadow 300ms ease;
+}
+.card .agent-tag {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.card.agent-added .agent-tag {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+.card.agent-changed .agent-tag {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+}
+#wires .line.wire-added {
+  stroke: var(--success);
+  stroke-width: 3.4;
 }
 
 /* Dual-speaker side-by-side experimental cards ("אני + קולות אחרים") */
@@ -1030,18 +1192,26 @@ p {
     padding: 0 6px;
   }
 }
-/* In a thread, the host owns the picker and primary action in its existing header. */
+/* In a thread, the host owns the picker, primary action, and actions sheet; the canvas stays full-bleed. */
 :root.thread[data-toolbar] {
   --head: 0px;
+  #view {
+    margin-bottom: 0;
+  }
   #dock {
     display: flex;
     align-items: center;
     grid-area: view;
     align-self: end;
     direction: ltr;
-    margin: 0 9px calc(9px + var(--under));
+    margin: 0 10px calc(10px + var(--under));
     gap: 6px;
     min-width: 0;
+    z-index: 6;
+    pointer-events: none;
+  }
+  #dock > * {
+    pointer-events: auto;
   }
   #controls,
   #monitor,
@@ -1062,10 +1232,16 @@ p {
     max-width: none;
     min-width: 0;
   }
+  #peek,
+  #monitor:has(#facts[hidden]),
   #top,
   #tools,
   #go {
     display: none;
+  }
+  #toast {
+    top: 12px;
+    bottom: auto;
   }
   #top {
     border: 1px solid var(--border);

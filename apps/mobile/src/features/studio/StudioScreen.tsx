@@ -4,6 +4,7 @@ import {
   openStudioSession,
   type PublishStudioControls,
   type StudioSession,
+  type ThreadStudioControls,
 } from "@t3tools/client-runtime/studio/session";
 import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
@@ -128,6 +129,11 @@ function StudioPage(
   const view = useRef<WebView<object>>(null);
   const session = useRef<StudioSession>(null);
   const shownParams = useRef<typeof params>(undefined);
+  // Keep publish and onClose in live refs so promoting a draft Studio thread to a saved thread
+  // transfers live controls to the new host immediately without reloading the WebView.
+  const publishRef = useRef<PublishStudioControls | undefined>(props.publish);
+  const lastControlsRef = useRef<ThreadStudioControls | null>(null);
+  const onCloseRef = useRef<(() => void) | undefined>(props.onClose);
   const [source, setSource] = useState<{ html: string; baseUrl: string } | null>(null);
   // A page sees only what its WebView had before it loaded, so an empty one goes first.
   const [attached, setAttached] = useState(!hasPhoneSound);
@@ -165,26 +171,42 @@ function StudioPage(
   const gaveUp = useEffectEvent(() => source !== null && !ready);
   const openSession = useEffectEvent(() => {
     if (!ready) shownParams.current = params;
+    const forwardPublish: PublishStudioControls | undefined =
+      props.publish || props.onClose
+        ? (controls) => {
+            lastControlsRef.current = controls;
+            publishRef.current?.(controls);
+          }
+        : undefined;
     const opened = openStudioSession(
       createStudioHost({
         navigation,
         linking,
         chosenEnvironment: () => chosenEnvironment(),
         chooseSettingsEnvironment: chooseEnvironment,
-        onClose: props.onClose,
+        onClose: props.onClose ? () => onCloseRef.current?.() : undefined,
       }),
       (message) => {
         if (message.t === "ready") setReady(true);
         if (view.current) post(view.current, message);
       },
       ready ? undefined : placeOf(params),
-      props.publish,
+      forwardPublish,
     );
     // Folding the phone hides this screen: its effects end, but the page stays. A new session
     // greets that page itself, so that the page follows its things again.
     if (ready) opened.receive({ t: "hello", v: 1, page: "kept" });
     return opened;
   });
+  const { publish, onClose } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Forward live toolbar controls whenever the hosting screen changes (e.g., draft promotion to saved thread).
+  useEffect(() => {
+    publishRef.current = publish;
+    onCloseRef.current = onClose;
+    if (publish && lastControlsRef.current) {
+      publish(lastControlsRef.current);
+    }
+  }, [publish, onClose]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The session holds subscriptions for the page in the WebView and ends with it.
   useEffect(() => {
     if (gaveUp()) return retry();
@@ -218,9 +240,7 @@ function StudioPage(
   }, [ready, frame]);
   useHardwareBack(!failed || !!props.onClose, () => {
     if (session.current?.back()) return true;
-    if (!props.onClose) return false;
-    props.onClose();
-    return true;
+    return false;
   });
 
   if (failed)
@@ -237,49 +257,54 @@ function StudioPage(
         />
       </View>
     );
+  const webView = source ? (
+    <WebView<object>
+      ref={view}
+      source={attached ? source : EMPTY}
+      onLoad={
+        attached
+          ? undefined
+          : ({ nativeEvent }: { nativeEvent: { url: string; target?: number } }) =>
+              void attach(nativeEvent.target ?? -1)
+      }
+      style={{ flex: 1, backgroundColor: "transparent" }}
+      injectedJavaScriptBeforeContentLoaded={frame}
+      contentInsetAdjustmentBehavior="never"
+      decelerationRate={webViewDecelerationRate}
+      bounces={false}
+      nestedScrollEnabled
+      // Sound plays after work that takes longer than a tap counts for.
+      mediaPlaybackRequiresUserAction={false}
+      mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
+      allowFileAccess={false}
+      allowFileAccessFromFileURLs={false}
+      allowUniversalAccessFromFileURLs={false}
+      originWhitelist={["*"]}
+      mixedContentMode="never"
+      setBuiltInZoomControls={false}
+      setSupportMultipleWindows={false}
+      onShouldStartLoadWithRequest={(request) => request.url.replace(/\/$/, "") === ORIGIN}
+      onError={() => setFailed(true)}
+      onContentProcessDidTerminate={() => setFailed(true)}
+      onRenderProcessGone={() => setFailed(true)}
+      onMessage={({ nativeEvent }) => {
+        if (nativeEvent.url.replace(/\/$/, "") === ORIGIN) {
+          session.current?.receive(nativeEvent.data);
+        }
+      }}
+    />
+  ) : null;
   return (
-    <View className="flex-1 bg-screen">
-      {source ? (
-        <KeyboardPaddedBody>
-          <WebView<object>
-            ref={view}
-            source={attached ? source : EMPTY}
-            onLoad={
-              attached
-                ? undefined
-                : ({ nativeEvent }: { nativeEvent: { url: string; target?: number } }) =>
-                    void attach(nativeEvent.target ?? -1)
-            }
-            style={{ flex: 1 }}
-            injectedJavaScriptBeforeContentLoaded={frame}
-            contentInsetAdjustmentBehavior="never"
-            decelerationRate={webViewDecelerationRate}
-            bounces={false}
-            nestedScrollEnabled
-            // Sound plays after work that takes longer than a tap counts for.
-            mediaPlaybackRequiresUserAction={false}
-            mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
-            allowFileAccess={false}
-            allowFileAccessFromFileURLs={false}
-            allowUniversalAccessFromFileURLs={false}
-            originWhitelist={["*"]}
-            mixedContentMode="never"
-            setBuiltInZoomControls={false}
-            setSupportMultipleWindows={false}
-            onShouldStartLoadWithRequest={(request) => request.url.replace(/\/$/, "") === ORIGIN}
-            onError={() => setFailed(true)}
-            onContentProcessDidTerminate={() => setFailed(true)}
-            onRenderProcessGone={() => setFailed(true)}
-            onMessage={({ nativeEvent }) => {
-              if (nativeEvent.url.replace(/\/$/, "") === ORIGIN) {
-                session.current?.receive(nativeEvent.data);
-              }
-            }}
-          />
-        </KeyboardPaddedBody>
+    <View className="flex-1 bg-thread-canvas">
+      {webView ? (
+        props.onClose ? (
+          webView
+        ) : (
+          <KeyboardPaddedBody>{webView}</KeyboardPaddedBody>
+        )
       ) : null}
       {ready ? null : (
-        <View className="absolute inset-0 items-center justify-center bg-screen">
+        <View className="absolute inset-0 items-center justify-center bg-thread-canvas">
           <AppActivityIndicator />
         </View>
       )}

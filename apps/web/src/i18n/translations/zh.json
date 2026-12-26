@@ -10182,6 +10182,7 @@
   "92347683e33e9f02": "转发到本机，供这里的任何应用使用",
   "3c7763243445b28d": "停止服务器",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". See usage limits"],
   "98221e86b713e652": "正在检查…",
   "82bae19370780d87": "重新检查",
   "16a8dea865f34121": "目标项目",
@@ -20875,11 +20876,10 @@
     ["version"],
     "。"
   ],
-  "beb5e887d05e6b3a": "重做",
   "a603eec21fd47433": "适配屏幕",
   "b0da8f3b42836ab7": "整理卡片",
   "a9b9894e066d7c07": "模板与已保存",
-  "a3e7b630e7d48bcc": "画布操作",
+  "f993130aa235a7c0": "Studio 操作",
   "df162abdb36b8891": "添加节点",
   "3b8acdb14b33d855": "节点",
   "9e415f0ae5ad30e1": "提供方更新已中断",
@@ -21054,6 +21054,7 @@
   "748868c96e771b99": "选择一个环境即可查看限制。",
   "9f69134e21a5865e": "选择一个环境即可查看用量。",
   "451292eabe8e5d5a": [["environment"], "：", ["error"]],
+  "11899d20ebca6134": "Reported by providers",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -22893,7 +22894,6 @@
   "2d84f2abd5fe5225": "计划已就绪",
   "2e68456a45daaf5d": "从提示词拆分：",
   "2ecdd4e2c3c8e92d": "参与者",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

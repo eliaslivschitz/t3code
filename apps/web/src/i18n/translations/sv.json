@@ -11008,6 +11008,7 @@
   "92347683e33e9f02": "Vidarebefordra till den här datorn, för alla appar här",
   "3c7763243445b28d": "Stoppa server",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". See usage limits"],
   "98221e86b713e652": "Kontrollerar…",
   "82bae19370780d87": "Kontrollera igen",
   "16a8dea865f34121": "Målprojekt",
@@ -22233,11 +22234,10 @@
     ["version"],
     " igen med uppdateringsknappen."
   ],
-  "beb5e887d05e6b3a": "Gör om",
   "a603eec21fd47433": "Anpassa till skärmen",
   "b0da8f3b42836ab7": "Ordna kort",
   "a9b9894e066d7c07": "Mallar och sparade",
-  "a3e7b630e7d48bcc": "Åtgärder för arbetsyta",
+  "f993130aa235a7c0": "Studio-åtgärder",
   "df162abdb36b8891": "Lägg till nod",
   "3b8acdb14b33d855": "Nod",
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
@@ -22412,6 +22412,7 @@
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Reported by providers",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24332,7 +24333,6 @@
   "2d84f2abd5fe5225": "Plan klar",
   "2e68456a45daaf5d": "Delat från prompten:",
   "2ecdd4e2c3c8e92d": "Deltagare",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

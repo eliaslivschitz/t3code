@@ -93,6 +93,13 @@ const StudioFocusSchema = Schema.Struct({
   graphSummary: Schema.optionalKey(Schema.String),
 });
 
+const StudioToolActionSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  note: Schema.optionalKey(Schema.String),
+  icon: Schema.optionalKey(Schema.String),
+});
+
 const Message = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), v: Schema.Int, page: Schema.String }),
   Schema.Struct({
@@ -117,6 +124,7 @@ const Message = Schema.Union([
     canAdd: Schema.optionalKey(Schema.Boolean),
     editable: Schema.optionalKey(Schema.Boolean),
     focus: Schema.optionalKey(StudioFocusSchema),
+    tools: Schema.optionalKey(Schema.Array(StudioToolActionSchema)),
   }),
   Schema.Struct({ t: Schema.Literal("covered"), covered: Schema.Boolean }),
 ]);
@@ -153,6 +161,8 @@ export interface ThreadStudioControls extends StudioToolbar {
   readonly tidy: () => void;
   readonly add: () => void;
   readonly boards: () => void;
+  readonly results: () => void;
+  readonly openTool: (tool: string) => void;
   readonly focusNode: () => void;
   readonly unfocusNode: () => void;
 }
@@ -333,9 +343,14 @@ export function openStudioSession(
         if (!active) send({ t: "active", active: false });
       } else if (message.t === "toolbar") {
         const owner = page;
-        const invoke = (action: StudioToolbarAction) => {
+        const invoke = (action: StudioToolbarAction, tool?: string) => {
           if (!closed && active && page === owner)
-            send({ t: "toolbar", action, revision: message.revision });
+            send({
+              t: "toolbar",
+              action,
+              revision: message.revision,
+              ...(tool !== undefined ? { tool } : {}),
+            });
         };
         if (met)
           publish?.({
@@ -348,6 +363,8 @@ export function openStudioSession(
             tidy: () => invoke("tidy"),
             add: () => invoke("add"),
             boards: () => invoke("boards"),
+            results: () => invoke("results"),
+            openTool: (tool) => invoke("tool", tool),
             focusNode: () => invoke("focus"),
             unfocusNode: () => invoke("unfocus"),
           });
