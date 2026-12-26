@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, TextInput, View } from "react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -46,16 +46,22 @@ export function LiteThreadEntry() {
   const [pairedEnvironmentId, setPairedEnvironmentId] = useState<string | null>(null);
   const [pairingInput, setPairingInput] = useState("");
   const [pairingBusy, setPairingBusy] = useState(false);
+  const pairing = useRef(false);
+  const incomingLink = useRef<string | null>(null);
+  const initialLinkRead = useRef(false);
+  const canPair = !pairedEnvironmentId && session._tag === "Failure" && !session.waiting;
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [showPairingInput, setShowPairingInput] = useState(false);
   const environmentId = pairedEnvironmentId ?? (session._tag === "Success" ? session.value : null);
 
   const pairWithLink = useCallback(
     async (raw: string) => {
+      if (!canPair || pairing.current) return;
       if (!parseLitePairingInput(raw)) {
         setPairingError(gt`Paste a valid pairing link.`);
         return;
       }
+      pairing.current = true;
       setPairingBusy(true);
       setPairingError(null);
       try {
@@ -67,12 +73,14 @@ export function LiteThreadEntry() {
         );
         setPairedEnvironmentId(id);
       } catch {
+        pairing.current = false;
+        setShowPairingInput(true);
         setPairingError(gt`Could not connect with that pairing link.`);
       } finally {
         setPairingBusy(false);
       }
     },
-    [gt],
+    [canPair, gt],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- open the native thread after the saved or newly registered session is available
@@ -88,18 +96,27 @@ export function LiteThreadEntry() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- accept standalone t3code-lite://pair deep links
   useEffect(() => {
+    let active = true;
     const handle = (url: string | null) => {
-      if (!url || !parseLitePairingInput(url)) return;
-      void pairWithLink(url);
+      if (!active || pairing.current || !url || !parseLitePairingInput(url)) return;
+      initialLinkRead.current = true;
+      // Keep a warm link while Plus answers. Never replace a working session.
+      incomingLink.current = canPair ? null : url;
+      if (canPair) void pairWithLink(url);
     };
-    void Linking.getInitialURL()
-      .then(handle)
-      .catch(() => {});
     const subscription = Linking.addEventListener("url", ({ url }) => handle(url));
-    return () => subscription.remove();
-  }, [pairWithLink]);
+    if (canPair) {
+      void Linking.getInitialURL()
+        .then((url) => handle(incomingLink.current ?? (initialLinkRead.current ? null : url)))
+        .catch(() => handle(incomingLink.current));
+    }
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [canPair, pairWithLink]);
 
-  if (pairingBusy || (!pairedEnvironmentId && (session._tag !== "Failure" || session.waiting))) {
+  if (pairingBusy || !canPair) {
     return <LoadingScreen message={gt`Connecting…`} />;
   }
   const failure =

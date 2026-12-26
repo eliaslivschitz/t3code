@@ -8,6 +8,7 @@ export type TailnetStatus =
   | "login"
   | "approval"
   | "connected"
+  | "expiring"
   | "unavailable";
 
 /**

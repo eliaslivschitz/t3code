@@ -29,7 +29,7 @@ import * as ConnectionStorage from "../../connection/storage";
 import { MobileSecureStorage } from "../../persistence/mobile-secure-storage";
 import { liteEnvironmentId } from "./lite";
 import { decodeLiteRequest } from "./litePair";
-import { ensureLiteSession } from "./litePairClient";
+import { ensureLiteSession, registerLitePairingLink } from "./litePairClient";
 import { issueLiteGrant } from "./litePairHost";
 
 const nativeRequest = vi.hoisted(() => vi.fn<(request: string) => Promise<string>>());
@@ -143,7 +143,7 @@ function plusGrant(phase: "connected" | "offline", fetch: typeof globalThis.fetc
   });
 }
 
-function launch(storage: Map<string, string>, fetch: typeof globalThis.fetch) {
+function launch(storage: Map<string, string>, fetch: typeof globalThis.fetch, link?: string) {
   const disk = ConnectionStorage.layer.pipe(
     Layer.provide(
       Layer.succeed(MobileSecureStorage, {
@@ -184,12 +184,52 @@ function launch(storage: Map<string, string>, fetch: typeof globalThis.fetch) {
       createProof: ({ method, url }) => Effect.succeed(`lite-proof:${method}:${url}`),
     }),
   );
-  return ensureLiteSession().pipe(
+  const session = link === undefined ? ensureLiteSession() : registerLitePairingLink(link);
+  return session.pipe(
     Effect.provide(ConnectionOnboarding.layer.pipe(Layer.provideMerge(services))),
   );
 }
 
 describe("the Lite session handoff", () => {
+  it.effect("pairs without Plus, then renews the saved proof-bound session on restart", () =>
+    Effect.gen(function* () {
+      nativeRequest.mockReset().mockRejectedValue(new Error("plus_missing"));
+      const storage = new Map<string, string>();
+      const exchanged: (string | null)[] = [];
+      const link = "t3code-lite://pair?pairingUrl=" + encodeURIComponent(host + "pair#token=setup");
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        if (String(input) === host + ".well-known/t3/environment") return environmentResponse();
+        expect(String(input)).toBe(host + "oauth/token");
+        expect(new Headers(init?.headers).get("dpop")).toBeTruthy();
+        exchanged.push(formBody(init?.body).get("subject_token"));
+        return accessTokenResponse("saved");
+      };
+      expect(yield* launch(storage, fetch, link)).toBe(liteEnvironmentId);
+      expect(storage.get(CONNECTION_CATALOG_KEY)).not.toContain("setup");
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(exchanged).toEqual(["setup", "saved"]);
+      expect(nativeRequest).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("rejects another environment before sending the pairing code", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      const requests: string[] = [];
+      const result = yield* launch(
+        storage,
+        async (input) => {
+          requests.push(String(input));
+          return environmentResponse("different-environment");
+        },
+        host + "pair#token=setup",
+      ).pipe(Effect.exit);
+      expect(result._tag).toBe("Failure");
+      expect(requests).toEqual([host + ".well-known/t3/environment"]);
+      expect(storage.has(CONNECTION_CATALOG_KEY)).toBe(false);
+    }),
+  );
+
   it.effect(
     "exchanges one Binder grant for a signed session and restores it with Plus closed",
     () =>

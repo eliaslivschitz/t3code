@@ -65,15 +65,17 @@ function EmbeddedTailscale({ title }: { readonly title: string }) {
   const state =
     status === "connected"
       ? gt`Connected`
-      : status === "connecting"
-        ? gt`Connecting…`
-        : status === "login"
-          ? gt`Sign in once with the account that has your computers.`
-          : status === "approval"
-            ? gt`Approve this device in Tailscale.`
-            : status === "unavailable"
-              ? gt`Could not connect to Tailscale.`
-              : gt`Off. The app uses your local network and T3 Connect.`;
+      : status === "expiring"
+        ? gt`Your device key expires within 14 days. You may need to sign in again.`
+        : status === "connecting"
+          ? gt`Connecting…`
+          : status === "login"
+            ? gt`Sign in once with the account that has your computers.`
+            : status === "approval"
+              ? gt`Approve this device in Tailscale.`
+              : status === "unavailable"
+                ? gt`Could not connect to Tailscale.`
+                : gt`Off. The app uses your local network and T3 Connect.`;
   const forget = () =>
     Dialog.confirm({
       title: gt`Forget this network?`,

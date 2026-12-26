@@ -7,6 +7,27 @@ import (
 	"tailscale.com/ipn/ipnstate"
 )
 
+func TestLoginRetry(t *testing.T) {
+	var n node
+	if !n.beginLogin(0) || n.beginLogin(250*time.Millisecond) || !n.beginLogin(13*time.Second) {
+		t.Fatal("login should be requested once per poll window and retry after timeout")
+	}
+}
+
+func TestKeyExpiryWarning(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	for _, tc := range []struct {
+		remaining time.Duration
+		want      string
+	}{{14 * 24 * time.Hour, "expiring"}, {14*24*time.Hour + time.Second, "connected"}} {
+		expiry := now.Add(tc.remaining)
+		st := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{KeyExpiry: &expiry}}
+		if got := backendStatus(st, false, 0, now); got != tc.want {
+			t.Fatalf("remaining %s: got %s, want %s", tc.remaining, got, tc.want)
+		}
+	}
+}
+
 func TestBackendStatusNeedsLogin(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	past := now.Add(-time.Minute)

@@ -41,11 +41,11 @@ const (
 )
 
 type node struct {
-	server     *tsnet.Server
-	client     *local.Client
-	started    time.Time
-	loginAsked atomic.Bool
-	answers    sync.Map // an answer for each "host:port"
+	server    *tsnet.Server
+	client    *local.Client
+	started   time.Time
+	nextLogin atomic.Int64 // earliest retry, measured from node startup
+	answers   sync.Map     // an answer for each "host:port"
 }
 
 type tailnet struct {
@@ -194,13 +194,23 @@ func (t *tailnet) status(forLogin bool) string {
 	if err != nil {
 		return "unavailable"
 	}
+	uptime := time.Since(n.started)
 	if st.BackendState == "Running" {
-		n.loginAsked.Store(false)
+		n.nextLogin.Store(0)
 	}
-	if forLogin && st.BackendState == "NeedsLogin" && st.AuthURL == "" && n.loginAsked.CompareAndSwap(false, true) {
-		_ = n.client.StartLoginInteractive(ctx)
+	if forLogin && st.BackendState == "NeedsLogin" && st.AuthURL == "" && n.beginLogin(uptime) {
+		if err := n.client.StartLoginInteractive(ctx); err != nil {
+			n.nextLogin.Store(0)
+			return "unavailable"
+		}
 	}
-	return backendStatus(st, forLogin, time.Since(n.started), time.Now())
+	return backendStatus(st, forLogin, uptime, time.Now())
+}
+
+// openLogin polls every 250ms. Allow another tap to recover if no URL ever arrived.
+func (n *node) beginLogin(uptime time.Duration) bool {
+	next := n.nextLogin.Load()
+	return int64(uptime) >= next && n.nextLogin.CompareAndSwap(next, int64(uptime+12*time.Second))
 }
 
 func keyExpired(self *ipnstate.PeerStatus, now time.Time) bool {
@@ -222,6 +232,9 @@ func backendStatus(st *ipnstate.Status, forLogin bool, uptime time.Duration, now
 	case "NeedsMachineAuth":
 		return "approval"
 	case "Running":
+		if self := st.Self; self != nil && self.KeyExpiry != nil && self.KeyExpiry.After(now) && !self.KeyExpiry.After(now.Add(14*24*time.Hour)) {
+			return "expiring"
+		}
 		return "connected"
 	case "Stopped":
 		return "unavailable"

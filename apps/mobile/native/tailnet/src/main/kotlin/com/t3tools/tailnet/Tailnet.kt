@@ -125,7 +125,7 @@ object Tailnet {
     check(folder.isDirectory || folder.mkdirs())
     val manager = app.getSystemService(ConnectivityManager::class.java)
     nativeNetwork(AndroidLinks.snapshot(manager, manager.activeNetwork))
-    val hostname = if (File(folder, "tailscaled.state").exists()) name else deviceHostname(name, Build.MODEL)
+    val hostname = installationHostname(folder, name, Build.MODEL)
     nativeOpen(folder.absolutePath, hostname).also {
       if (it > 0) manager.registerDefaultNetworkCallback(networks(manager))
     }
@@ -209,6 +209,16 @@ object Tailnet {
 }
 
 private const val MAX_HOSTNAME_LENGTH = 63
+
+/** Keep legacy Plus names. A new node must still request its model suffix after tsnet writes state. */
+internal fun installationHostname(folder: File, base: String, model: String?): String {
+  val marker = File(folder, "model-hostname")
+  if (!marker.exists() && File(folder, "tailscaled.state").exists() && base == "t3plus-android") {
+    return base
+  }
+  if (!marker.exists()) marker.createNewFile()
+  return deviceHostname(base, model)
+}
 
 /** Builds a Tailscale-safe hostname with the device model so two phones are distinguishable. */
 internal fun deviceHostname(base: String, model: String?): String {
