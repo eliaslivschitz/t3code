@@ -163,7 +163,7 @@ function WorkspaceRoot() {
         )}
         {layout.usesSplitView ||
         (tab === "whatsapp" && conversationOpen) ? null : floatingTabsEnabled ? (
-          <FloatingWorkspaceTabs onNewThread={startNewTask} />
+          <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
         ) : (
           <AndroidWorkspaceNavigation onNewThread={startNewTask} />
         )}

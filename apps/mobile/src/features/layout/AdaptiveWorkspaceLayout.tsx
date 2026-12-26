@@ -1074,6 +1074,7 @@ function AdaptiveWorkspaceLayoutContent(
             {floatingTabsEnabled && !workspacePage ? (
               <FloatingWorkspaceTabs
                 paneWidth={layout.listPaneWidth}
+                fillWidth
                 onNewThread={handleStartNewTask}
                 onSelect={revealPrimarySidebar}
               />
@@ -1139,7 +1140,7 @@ function AdaptiveWorkspaceLayoutContent(
               {showContentDock ? (
                 <FloatingWorkspaceTabs
                   paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
+                  fillWidth
                   onNewThread={handleStartNewTask}
                 />
               ) : compactAndroidSettings ? (
