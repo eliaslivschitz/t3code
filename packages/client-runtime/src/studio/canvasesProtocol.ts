@@ -1,6 +1,30 @@
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
+import type { Json } from "./protocol.ts";
+
+export interface StudioLocalShelf {
+  readonly canvases: readonly Json[];
+  readonly dropped: readonly string[];
+}
+
+export interface StudioLocalShelfUpdate {
+  readonly feature: string;
+  readonly put?: readonly Json[];
+  readonly remove?: readonly string[];
+  readonly drop?: readonly string[];
+  readonly undrop?: readonly string[];
+}
 
 export interface StudioCanvasOps {
+  /** Reads the device's own copy of a feature's named canvases. */
+  "canvases.local.read": {
+    readonly input: { readonly feature: string };
+    readonly output: StudioLocalShelf | null;
+  };
+  /** Atomically updates the device's own copy of a feature's named canvases. */
+  "canvases.local.update": {
+    readonly input: StudioLocalShelfUpdate;
+    readonly output: StudioLocalShelf;
+  };
   /** Like `settings.save`, for the canvases that a computer keeps for all devices of their owner. */
   "canvases.save": {
     readonly input: { readonly changes: readonly StudioChange[] };

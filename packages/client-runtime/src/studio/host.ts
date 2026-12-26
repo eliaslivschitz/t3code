@@ -33,6 +33,8 @@ import type {
   StudioLiveView,
   StudioPhoneModel,
 } from "./cameraProtocol.ts";
+import type { StudioLocalShelf, StudioLocalShelfUpdate } from "./canvasesProtocol.ts";
+export type { StudioLocalShelf, StudioLocalShelfUpdate };
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type { StudioVoiceDevice } from "./dictationProtocol.ts";
 import type { Json, StudioErrorCode, StudioOps, ToStudio } from "./protocol.ts";
@@ -138,6 +140,12 @@ interface StudioComputer {
     | null;
 }
 
+/** Persistent device-local copy of named studio canvases, shared between Studio and native menus. */
+export interface StudioLocalCanvases {
+  readonly read: (feature: string) => Promise<StudioLocalShelf | null>;
+  readonly update: (patch: StudioLocalShelfUpdate) => Promise<StudioLocalShelf>;
+}
+
 /**
  * The app around the studio page: where its data lives and what only the app can do. The server
  * makes one too, for its agents, so nothing stands here that the studio does not use.
@@ -208,6 +216,8 @@ export interface StudioHost {
     ReturnType<typeof createStudioCanvasEnvironmentAtoms<never, unknown>>,
     "canvases" | "put"
   >;
+  /** Local-first storage for named canvases on this device, used before any server backup sync. */
+  readonly localCanvases?: StudioLocalCanvases;
   readonly projects: Pick<ReturnType<typeof createEnvironmentProjectAtoms>, "projectsAtom">;
   readonly threads: {
     readonly threadShellsAtom: Atom.Atom<

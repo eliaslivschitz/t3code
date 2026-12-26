@@ -10,47 +10,121 @@ const MOST: typeof STUDIO_CANVAS_MAX_LENGTH = 64_000;
 /** How long a person who saves waits to hear whether the computer took it too. */
 const PATIENCE = 4000;
 type Canvases = readonly SavedCanvas[];
-type Kept = Pick<Store, "get" | "update">;
-const json = (canvases: Canvases) => JSON.parse(JSON.stringify(canvases)) as StudioValues[string],
+type Kept = Pick<Store, "get" | "update"> & Partial<Pick<Store, "set" | "lasting">>;
+type LocalUpdate = {
+  readonly put?: Canvases;
+  readonly remove?: readonly string[];
+  readonly drop?: readonly string[];
+  readonly undrop?: readonly string[];
+};
+const json = <T>(value: T) => JSON.parse(JSON.stringify(value)) as StudioValues[string],
   isSmall = (canvas: SavedCanvas) => JSON.stringify(canvas).length <= MOST,
   /** An id is the time when it was saved. The ids from before that were shorter, and by chance. */
-  savedAt = ({ id }: SavedCanvas) => (id.length < 8 ? 0 : parseInt(id, 36));
+  savedAt = ({ id }: SavedCanvas) => (id.length < 8 ? 0 : parseInt(id, 36)),
+  isSavedCanvas = (value: unknown): value is SavedCanvas => {
+    const c = value as SavedCanvas | null;
+    return (
+      typeof c?.id === "string" &&
+      typeof c.name === "string" &&
+      Array.isArray(c.graph?.nodes) &&
+      Array.isArray(c.graph?.wires)
+    );
+  };
 
 /**
- * What a person saved under a name in one feature. It is on this device and on the computers, and
- * from there on the other devices. Local saves create copies. The server may update a saved graph.
+ * What a person saved under a name in one feature. It is stored locally on this device first and
+ * synced to connected computers only as backup / cross-device copy. Local saves create copies.
+ * The server may update a saved graph.
  */
 export class Shelf {
   canvases: Canvases = [];
   onChange: () => void = () => undefined;
-  /** Whether what the computers have is in, or will not come. */
-  settled = true;
   /** Deleted here, until a computer knows about it. */
   private dropped: readonly string[] = [];
+  /** True when the local store could not be read; writes are blocked so nothing is overwritten. */
+  private unreadable = false;
   /** What the computer has. An older T3 Code keeps none, and says nothing about them. */
   private theirs: Canvases | undefined;
   private deleted: readonly string[] = [];
   private readonly feature: string;
   private readonly store: Kept;
   private readonly server: Server | undefined;
+  private readonly hostLocal: Server | undefined;
 
   private constructor(feature: string, store: Kept, server: Server | undefined) {
     this.feature = feature;
     this.store = store;
+    if (server?.has("canvases.local.read") && server.has("canvases.local.update")) {
+      this.hostLocal = server;
+    }
     // Of its own, because the canvas next to it can work on another computer than the usual one.
     if (server?.has("canvases")) this.server = server.apart();
   }
   static async open(feature: string, store: Kept, server?: Server) {
     const shelf = new Shelf(feature, store, server);
-    shelf.dropped = (await store.get<string[]>(shelf.key("dropped"))) ?? [];
-    const stored = (await store.get<Canvases>(shelf.key("canvases"))) ?? [];
-    shelf.canvases = stored.filter(({ id }) => !shelf.dropped.includes(id));
+    try {
+      if (shelf.hostLocal) {
+        await shelf.loadLocal();
+      } else {
+        shelf.dropped = (await store.get<string[]>(shelf.key("dropped"))) ?? [];
+        const stored = (await store.get<Canvases>(shelf.key("canvases"))) ?? [];
+        shelf.canvases = stored.filter(({ id }) => !shelf.dropped.includes(id));
+      }
+    } catch {
+      shelf.unreadable = true;
+      shelf.canvases = [];
+      shelf.dropped = [];
+    }
     if (shelf.server) shelf.follow(shelf.server);
     return shelf;
   }
   /** Sound was here before the others, so its keys do not name it. */
   private key(what: "canvases" | "dropped") {
     return this.feature === "sound" ? what : `${what}:${this.feature}`;
+  }
+  private applySaved(saved: {
+    readonly canvases: readonly unknown[];
+    readonly dropped: readonly string[];
+  }) {
+    this.dropped = Array.isArray(saved.dropped)
+      ? saved.dropped.filter((id): id is string => typeof id === "string")
+      : [];
+    const gone = new Set(this.dropped);
+    this.canvases = Array.isArray(saved.canvases)
+      ? saved.canvases.filter(isSavedCanvas).filter(({ id }) => !gone.has(id))
+      : [];
+  }
+  private async updateHost(patch: LocalUpdate) {
+    const saved = await this.hostLocal!.ask("canvases.local.update", {
+      feature: this.feature,
+      ...(patch.put?.length ? { put: json(patch.put) as readonly StudioValues[string][] } : {}),
+      ...(patch.remove?.length ? { remove: patch.remove } : {}),
+      ...(patch.drop?.length ? { drop: patch.drop } : {}),
+      ...(patch.undrop?.length ? { undrop: patch.undrop } : {}),
+    });
+    this.applySaved(saved);
+  }
+  /** Reads the device-local shelf and migrates any legacy IndexedDB copy once. */
+  private async loadLocal() {
+    const raw = await this.hostLocal!.ask("canvases.local.read", { feature: this.feature });
+    this.applySaved(raw ?? { canvases: [], dropped: [] });
+    const flag = `migrated:shelf:${this.feature}`;
+    if (this.store.lasting && !(await this.store.get<boolean>(flag))) {
+      const [idbCanvases, idbDropped] = await Promise.all([
+        this.store.get<Canvases>(this.key("canvases")),
+        this.store.get<readonly string[]>(this.key("dropped")),
+      ]);
+      const extraDropped = (idbDropped ?? []).filter((id) => !this.dropped.includes(id));
+      const gone = new Set([...this.dropped, ...extraDropped]);
+      const known = new Set(this.canvases.map((c) => c.id));
+      const extraCanvases = (idbCanvases ?? []).filter(
+        (c) => isSavedCanvas(c) && !known.has(c.id) && !gone.has(c.id),
+      );
+      if (extraDropped.length || extraCanvases.length) {
+        await this.updateHost({ put: extraCanvases, drop: extraDropped });
+      }
+      await this.store.set?.(flag, true);
+    }
   }
 
   private async put(name: string, graph: Graph) {
@@ -61,18 +135,28 @@ export class Shelf {
     if (this.feature === "dictation")
       for (const node of copy.nodes)
         if (node.type === "cleanup") node.params = { model: node.params.model };
-    await this.keep((was) => [canvas, ...was]);
+    if (this.hostLocal) {
+      await this.updateHost({ put: [canvas] });
+    } else {
+      await this.keep((was) => [canvas, ...was]);
+    }
     return canvas;
   }
-  /** Saves it if a computer takes it, for someone who keeps nothing here. Answers whether it did. */
-  async addThere(name: string, graph: Graph) {
-    const canvas = await this.put(name, graph);
-    if (isSmall(canvas) && (await this.send()) === true) return true;
-    await this.drop(canvas.id);
-    return false;
+  /** Saves locally right away without blocking on backup when local storage is durable. */
+  async addLocal(name: string, graph: Graph): Promise<{ readonly durable: boolean }> {
+    if (this.unreadable) return { durable: false };
+    await this.put(name, graph);
+    const backed = this.send();
+    if (this.hostLocal || this.store.lasting) {
+      void backed;
+      return { durable: true };
+    }
+    const late = new Promise<false>((resolve) => setTimeout(() => resolve(false), PATIENCE));
+    return { durable: (await Promise.race([backed, late])) === true };
   }
-  /** Answers what a person has to know about it, if anything. */
+  /** Saves locally first and answers what a person has to know about backup, if anything. */
   async add(name: string, graph: Graph, saved?: (canvas: SavedCanvas) => void) {
+    if (this.unreadable) return "לא הצלחתי לקרוא את הקנבסים השמורים במכשיר הזה";
     const canvas = await this.put(name, graph);
     saved?.(canvas);
     if (this.server && !isSmall(canvas))
@@ -82,11 +166,16 @@ export class Shelf {
     return typeof refused === "string" ? `הוא רק במכשיר הזה. ${refused}` : undefined;
   }
   async drop(id: string) {
-    await this.keepDropped((was) => [...was, id]);
-    await this.keep((was) => was.filter((canvas) => canvas.id !== id));
+    if (this.unreadable) return;
+    if (this.hostLocal) {
+      await this.updateHost({ drop: [id] });
+    } else {
+      await this.keepDropped((was) => (was.includes(id) ? was : [...was, id]));
+      await this.keep((was) => was.filter((canvas) => canvas.id !== id));
+    }
     void this.send();
   }
-  /** Another window of this device may have changed them too, so what is stored is what counts. */
+  /** Another window of this device may have changed them too, so what is stored counts. */
   private async keep(change: (was: Canvases) => Canvases) {
     this.canvases = await this.store.update<Canvases>(this.key("canvases"), (was = []) =>
       change(was),
@@ -106,23 +195,30 @@ export class Shelf {
     const listen = () => {
       stop();
       this.theirs = undefined;
-      this.settled = lost = false;
+      lost = false;
       stop = server.watch(
         "canvases",
         { paths: [named, gone] },
         (values) => {
+          // A read-only computer belongs to someone else; match canvasSync.ts and do not mix it in.
+          if (server.here && !server.here.can.operate) {
+            this.onChange();
+            return;
+          }
           this.theirs = values[named] as unknown as Canvases | undefined;
           this.deleted = (values[gone] ?? []) as readonly string[];
-          if (this.theirs)
-            void this.join(this.theirs, this.deleted).then(() => {
-              this.settle();
-              return this.send();
-            });
-          else this.settle();
+          if (this.theirs && !this.unreadable)
+            void this.join(this.theirs, this.deleted)
+              .catch(() => undefined)
+              .then(() => {
+                this.onChange();
+                return this.send();
+              });
+          else this.onChange();
         },
         () => {
           lost = true;
-          this.settle();
+          this.onChange();
         },
       );
     };
@@ -132,16 +228,26 @@ export class Shelf {
     });
     listen();
   }
-  private settle() {
-    this.settled = true;
-    this.onChange();
-  }
   /** Brings what a computer has together with what is only here. */
   private async join(theirs: Canvases, deleted: readonly string[]) {
     const usable = theirs.filter(
       ({ graph }) => Array.isArray(graph?.nodes) && Array.isArray(graph.wires),
     );
-    await this.keepDropped((was) => was.filter((id) => !deleted.includes(id)));
+    const undrop = deleted.filter((id) => this.dropped.includes(id));
+    if (this.hostLocal) {
+      const gone = new Set([...this.dropped.filter((id) => !deleted.includes(id)), ...deleted]);
+      const known = new Map(this.canvases.map((c) => [c.id, c]));
+      const put = usable.filter((c) => {
+        if (gone.has(c.id)) return false;
+        const was = known.get(c.id);
+        return !was || JSON.stringify(was) !== JSON.stringify(c);
+      });
+      const remove = deleted.filter((id) => known.has(id));
+      if (!undrop.length && !put.length && !remove.length) return;
+      await this.updateHost({ put, remove, undrop });
+      return;
+    }
+    if (undrop.length) await this.keepDropped((was) => was.filter((id) => !deleted.includes(id)));
     const gone = new Set([...this.dropped, ...deleted]);
     await this.keep((was) => {
       const all = new Map([...was, ...this.canvases, ...usable].map((c) => [c.id, c]));
@@ -157,18 +263,22 @@ export class Shelf {
   private async send(): Promise<boolean | string> {
     const { server, theirs } = this,
       here = server?.here;
-    if (!server || !theirs || here?.state !== "on" || !here.can.operate) return false;
+    if (this.unreadable || !server || !theirs || here?.state !== "on" || !here.can.operate)
+      return false;
     const known = new Set([...theirs.map((c) => c.id), ...this.deleted]),
       kept = theirs.filter((c) => !this.dropped.includes(c.id)),
       // A computer refuses all of them for one that is too large, so that one stays only here.
       added = this.canvases.filter((c) => !known.has(c.id) && isSmall(c));
     if (!added.length && kept.length === theirs.length) return true;
-    const path = `named.${this.feature}`,
+    const env = server.env,
+      path = `named.${this.feature}`,
       change = { path, base: json(theirs), next: json([...added, ...kept]) };
     try {
-      const saved = await server.ask("canvases.save", { changes: [change] });
-      // The next one can go before the computer tells about this one.
-      this.theirs = (saved[path] as unknown as Canvases | null | undefined) ?? this.theirs;
+      const saved = await server.ask("canvases.save", { changes: [change] }, { env });
+      // Ignore a late answer from another computer after switching.
+      if (server.env === env) {
+        this.theirs = (saved[path] as unknown as Canvases | null | undefined) ?? this.theirs;
+      }
       return true;
     } catch (no) {
       // Whatever fails stays saved here, and goes with the next change or connection.

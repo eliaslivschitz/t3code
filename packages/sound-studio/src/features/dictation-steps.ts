@@ -195,7 +195,7 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
   if (between(graph).nodes.length > MOST)
     problems.push({ text: `אפשר לשים באמצע עד ${MOST} כרטיסים` });
   if (values[STEPS] === base[STEPS]) return problems;
-  if (values[STEPS] !== null && running(see) === null)
+  if (!onDevice(see) && values[STEPS] !== null && running(see) === null)
     problems.push({
       text: `הדרך הזאת צריכה גרסה חדשה יותר של T3 Code ${see.at}, אז אי אפשר לשמור אותה עדיין`,
     });

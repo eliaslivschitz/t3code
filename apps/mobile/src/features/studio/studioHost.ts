@@ -31,6 +31,7 @@ import { studioPhone } from "../camera/studioPhone";
 import { studioReadAloud } from "../read-aloud/studioReadAloud";
 import { isSettingsRoute } from "../settings/settings-navigation";
 import { studioVoice } from "../voice-input/studioVoice";
+import { mobileLocalCanvases } from "./localCanvases";
 
 export function createStudioHost(app: {
   readonly onClose?: (() => void) | undefined;
@@ -54,6 +55,7 @@ export function createStudioHost(app: {
     magicComposerSync,
     cameraTakes: cameraTakeEnvironment,
     canvases: studioCanvasEnvironment,
+    localCanvases: mobileLocalCanvases,
     projects: environmentProjects,
     threads: {
       threadShellsAtom: environmentThreadShells.threadShellsAtom,

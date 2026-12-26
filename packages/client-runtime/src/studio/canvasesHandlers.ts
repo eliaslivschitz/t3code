@@ -27,7 +27,7 @@ import {
 } from "./canvases.ts";
 import { applyChanges, isItems } from "./changes.ts";
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
-import { Changes, command, first, follow, Paths, valueOf } from "./coreHandlers.ts";
+import { Changes, command, first, follow, JsonValue, Paths, valueOf } from "./coreHandlers.ts";
 import {
   StudioError,
   type OpHandlers,
@@ -140,7 +140,29 @@ async function save(call: StudioCall, writer: Writer, changes: readonly StudioCh
   return values(joinCanvases(all, writer.saved), paths, call, projects);
 }
 
+const hasLocalCanvases = (host: StudioHost) => host.localCanvases !== undefined;
+const FeatureInput = Schema.Struct({ feature: Schema.String });
+const LocalShelfUpdateInput = Schema.Struct({
+  feature: Schema.String,
+  put: Schema.optionalKey(Schema.Array(JsonValue)),
+  remove: Schema.optionalKey(Schema.Array(Schema.String)),
+  drop: Schema.optionalKey(Schema.Array(Schema.String)),
+  undrop: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
 export const canvasOps: OpHandlers<StudioCanvasOps> = {
+  "canvases.local.read": {
+    local: true,
+    offered: hasLocalCanvases,
+    input: FeatureInput,
+    run: ({ host }, { feature }) => host.localCanvases!.read(feature),
+  },
+  "canvases.local.update": {
+    local: true,
+    offered: hasLocalCanvases,
+    input: LocalShelfUpdateInput,
+    run: ({ host }, patch) => host.localCanvases!.update(patch),
+  },
   "canvases.save": {
     offered,
     input: Changes,
