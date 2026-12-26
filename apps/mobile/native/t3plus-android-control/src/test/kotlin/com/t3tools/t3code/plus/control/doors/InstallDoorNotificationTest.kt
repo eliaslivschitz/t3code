@@ -8,6 +8,7 @@ import androidx.core.view.allViews
 import com.t3tools.t3code.plus.control.LitePairGate
 import com.t3tools.t3code.plus.control.R
 import com.t3tools.t3code.plus.control.UpdatesActivity
+import com.t3tools.t3code.plus.control.UpdateReview
 import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import com.t3tools.updates.UpdateStart
 import java.io.File
@@ -52,14 +53,51 @@ class InstallDoorNotificationTest {
         assertEquals(UpdatesActivity::class.java.name, shadowOf(notice.contentIntent).savedIntent.component?.className)
         val staged = File(app.filesDir, InstallDoor.MAILBOX_STAGED_DIR).apply { mkdirs() }
         File(staged, "abc123.apk").writeText("fixture")
+        assertEquals(listOf("T3Code+ #37", "T3 Lite #37"), waiting())
         val screen = Robolectric.buildActivity(UpdatesActivity::class.java).setup().get()
         assertTrue(manager.activeNotifications.isEmpty())
         assertEquals(null, shadowOf(screen).nextStartedActivity)
         val install = screen.window.decorView.allViews.filterIsInstance<Button>()
             .single { it.text == screen.getString(R.string.plus_update_install, "T3Code+") }
         assertTrue(install.isEnabled)
+        assertEquals(2, waiting().size)
         assertTrue(offer())
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    private fun waiting() = UpdateReview.read(app).filter { it.available }.map { it.summary }
+
+    @Test
+    fun settingsOnlyOffersExistingFilesNewerThanTheInstalledBuild() {
+        shadowOf(manager).setNotificationsEnabled(false)
+        offer()
+        assertTrue(waiting().isEmpty())
+        val file = File(app.filesDir, InstallDoor.MAILBOX_STAGED_DIR + "/abc123.apk")
+        file.parentFile!!.mkdirs()
+        file.writeText("fixture")
+        assertEquals(listOf("T3Code+ #37"), waiting())
+        val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+        installed.longVersionCode = 37
+        shadowOf(app.packageManager).installPackage(installed)
+        assertTrue(waiting().isEmpty())
+        assertTrue(UpdateReview.read(app).single().applied)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun onlyTheMatchingLiteLaunchClearsItsDownloadedUpdate() {
+        val lite = android.content.pm.PackageInfo().apply {
+            packageName = LitePairGate.PACKAGE
+            applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = LitePairGate.PACKAGE }
+        }
+        shadowOf(app.packageManager).installPackage(lite)
+        val item = JSONObject().put("updateId", "new").put("received", System.currentTimeMillis())
+        UpdateNews.preferences(app).edit().putString("latest-lite", item.toString()).apply()
+        UpdateNews.liteStarted(app, "previous")
+        assertEquals(listOf("T3 Lite OTA"), waiting())
+        UpdateNews.liteStarted(app, "new")
+        assertTrue(waiting().isEmpty())
+        assertTrue(UpdateReview.read(app).single().applied)
     }
 
     @Test

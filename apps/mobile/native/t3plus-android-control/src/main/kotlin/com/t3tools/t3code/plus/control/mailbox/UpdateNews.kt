@@ -25,6 +25,14 @@ internal object UpdateNews {
     fun latest(context: Context, target: String): JSONObject? =
         preferences(context).getString("latest-$target", null)?.let { JSONObject(it) }
 
+    fun runningLite(context: Context): String? = preferences(context).getString("running-lite", null)
+
+    fun liteStarted(context: Context, id: String) {
+        preferences(context).edit().putString("running-lite", id).apply()
+    }
+
+    fun changed(key: String?) = key == "running-lite" || key?.startsWith("latest-") == true
+
     @Synchronized
     fun apk(
         context: Context, lite: Boolean, version: String?, code: Long, file: File, digest: String, direct: Boolean = false,

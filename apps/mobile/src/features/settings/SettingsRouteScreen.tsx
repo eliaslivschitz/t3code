@@ -28,17 +28,16 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
-import { useFocusEffect, useNavigation, useNavigationState } from "@react-navigation/native";
-import { use, useCallback, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { use, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import {
   getAndroidBridgeConnectedCount,
   subscribeAndroidBridgeState,
 } from "../../connection/android-bridge";
 import {
-  getAndroidMailboxStatus,
+  hasAndroidUpdateNotice,
   isAndroidControlAvailable,
-  isAndroidUpdateMailboxAvailable,
   openAndroidControlScreen,
 } from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -59,6 +58,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
+import { useAndroidUpdateRow } from "./useAndroidUpdateRow";
 import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
@@ -159,12 +159,6 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt`Notifications`,
-          target: "SettingsNotifications",
-        },
       ]}
     />
   );
@@ -210,11 +204,28 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
   const androidIntegrationRow = useAndroidIntegrationRow();
-  const connectionRows = androidIntegrationRow
-    ? [...props.connections, androidIntegrationRow]
-    : props.connections;
-  const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: connectionRows }, ...indexSections],
+  const update = useAndroidUpdateRow();
+  const connectionRows = [...props.connections];
+  if (hasCloudPublicConfig() || hasAndroidUpdateNotice()) {
+    connectionRows.push({
+      id: "SettingsNotifications",
+      icon: "bell.badge",
+      label: gt`Notifications`,
+      target: "SettingsNotifications",
+    });
+  }
+  if (androidIntegrationRow) connectionRows.push(androidIntegrationRow);
+  const sections = filterSettingsSections<SettingsListRow, SettingsListSection>(
+    [
+      {
+        rows: update.available
+          ? [{ id: "update", ...update.row, terms: [gt`Updates`, update.row.value ?? ""] }]
+          : [],
+      },
+      { rows: overflowRows },
+      { title: gt`Connections`, rows: connectionRows },
+      ...indexSections,
+    ],
     query,
     m,
   );
@@ -413,28 +424,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
 function useAndroidIntegrationRow(): SettingsListRow | null {
   const gt = useGT();
   const available = isAndroidControlAvailable();
-  const [mailboxStatus, setMailboxStatus] =
-    useState<Awaited<ReturnType<typeof getAndroidMailboxStatus>>>(null);
   const bridgeConnectedCount = useSyncExternalStore(
     subscribeAndroidBridgeState,
     getAndroidBridgeConnectedCount,
     () => 0,
   );
-
-  const refreshStatus = useCallback(() => {
-    if (!available) return;
-    let active = true;
-    void (async () => {
-      if (isAndroidUpdateMailboxAvailable()) {
-        const mailbox = await getAndroidMailboxStatus().catch(() => null);
-        if (active) setMailboxStatus(mailbox);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [available]);
-  useFocusEffect(refreshStatus);
 
   const bridgeSubtitle =
     bridgeConnectedCount === 0
@@ -443,16 +437,13 @@ function useAndroidIntegrationRow(): SettingsListRow | null {
         ? gt`1 environment live`
         : gt`${{ count: bridgeConnectedCount }} environments live`;
 
-  const updateSubtitle =
-    mailboxStatus?.stagedApks && mailboxStatus.stagedApks.length > 0 ? gt`Update ready` : undefined;
-
   if (!available) return null;
 
   return {
     id: "SettingsAndroid",
     icon: "iphone",
     label: gt`Android integration`,
-    value: [bridgeSubtitle, updateSubtitle].filter(Boolean).join(" · "),
+    value: bridgeSubtitle,
     target: "SettingsAndroid",
   };
 }

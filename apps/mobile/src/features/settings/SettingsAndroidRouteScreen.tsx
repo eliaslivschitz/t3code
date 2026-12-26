@@ -41,6 +41,7 @@ import {
   type AndroidMailboxStatusSummary,
 } from "../../lib/native/android-control";
 import { useEnvironments } from "../../state/environments";
+import { useAndroidUpdateRow } from "./useAndroidUpdateRow";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -85,6 +86,7 @@ export function SettingsAndroidRouteScreen() {
   const [readError, setReadError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const update = useAndroidUpdateRow();
   const mailboxSupported = isAndroidUpdateMailboxAvailable();
   const threadSyncAvailable = isThreadSyncControlAvailable();
   const [threadSync, setThreadSync] = useState(readThreadSync);
@@ -333,7 +335,7 @@ export function SettingsAndroidRouteScreen() {
             <ListActionRow
               icon="tray.and.arrow.down"
               label={gt`Updates`}
-              detail={mailboxStatus?.stagedApks?.length ? gt`Update ready` : undefined}
+              detail={update.available ? update.row.label : undefined}
               onPress={() => openAndroidControlScreen("updates")}
             />
             <SettingsSwitchRow

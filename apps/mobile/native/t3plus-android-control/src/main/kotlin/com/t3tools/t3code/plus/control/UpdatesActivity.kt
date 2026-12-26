@@ -22,12 +22,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
 import com.t3tools.t3code.plus.control.doors.InstallDoor
-import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
 import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import com.t3tools.updates.UpdateStart
-import expo.modules.updates.UpdatesController
 import org.json.JSONObject
-import java.io.File
 
 class UpdatesActivity : Activity() {
     private val dark by lazy { resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES }
@@ -37,7 +34,7 @@ class UpdatesActivity : Activity() {
     private val surface get() = if (dark) 0xFF1D2028.toInt() else 0xFFFFFFFF.toInt()
     private lateinit var list: LinearLayout
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key?.startsWith("latest-") == true) render()
+        if (UpdateNews.changed(key)) render()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,75 +114,48 @@ class UpdatesActivity : Activity() {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun render() {
         list.removeAllViews()
         val door = InstallDoor(this)
-        val expo = runCatching { UpdatesController.instance.getConstantsForModule() }.getOrNull()
-        val active = expo?.launchedUpdate
-        for (target in listOf("plus", "lite")) {
-            val lite = target == "lite"
-            val pkg = if (lite) LitePairGate.PACKAGE else packageName
-            val name = if (lite) "T3 Lite" else "T3Code+"
-            val installed = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
-            val item = UpdateNews.latest(this, target) ?: MailboxEnrollmentStore.getStagedApk(this, target)?.let {
-                JSONObject().put("file", it.stagedFileName).put("version", it.versionName).put("code", it.versionCode)
-            }
-            if (item == null && (lite || UpdateNews.latest(this, "lite") != null)) continue
+        val updates = UpdateReview.read(this)
+        if (updates.isEmpty()) list.row(label(getString(R.string.update_empty), 16, muted))
+        for (update in updates) {
+            val item = update.item
+            val name = update.name
+            val file = update.file
+            val apk = item.has("file")
             val card = column().apply {
                 background = rounded(surface)
                 setPadding(dp(20), dp(18), dp(20), dp(18))
             }
             list.row(card, if (list.childCount > 0) 16 else 0)
-            val apk = item?.has("file") == true
-            val applied = when {
-                item == null -> false
-                apk -> installed != null && installed.longVersionCode >= item.getLong("code")
-                else -> !lite && active != null && active.id.toString() == item.optString("updateId")
-            }
-            val file = item?.optString("file")?.takeIf { apk }?.let {
-                if (item.optBoolean("direct")) File(cacheDir, "updates/$it").takeIf(File::isFile)
-                else door.stagedApkFile(it)
-            }
-            val pending = !lite && !apk && expo?.initialContext?.isUpdatePending == true
-            val status = when {
-                item == null -> R.string.update_empty
-                applied -> R.string.update_installed
-                apk && file != null -> R.string.update_ready
-                apk -> R.string.update_expired
-                pending -> R.string.update_available
-                else -> R.string.update_downloaded
-            }
-            card.row(label(getString(status), 14, accent, true))
+            card.row(label(getString(update.status.label), 14, accent, true))
             card.row(label(name, 25, ink, true), 4)
-            val version = item?.optString("version").orEmpty()
-            val type = if (apk) "APK  ·  #${item?.optLong("code")}" else "OTA"
-            val size = item?.optLong("size")?.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(this, it) }
-            if (item != null) card.row(label(listOfNotNull(version.ifBlank { null }, type, size).joinToString("  ·  "), 14, muted), 4)
-            val running = if (lite) null else active?.manifest?.optJSONObject("extra")
-                ?.optJSONObject("expoClient")?.optString("version")?.takeIf { it.isNotBlank() }
-            if (!applied) (running ?: installed?.versionName)?.let {
+            val version = item.optString("version")
+            val type = if (apk) "APK  ·  #${item.optLong("code")}" else "OTA"
+            val size = item.optLong("size")?.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(this, it) }
+            card.row(label(listOfNotNull(version.ifBlank { null }, type, size).joinToString("  ·  "), 14, muted), 4)
+            if (!update.applied) update.currentVersion?.let {
                 card.row(label(getString(R.string.update_current, it), 14, muted), 4)
             }
-            if (item == null) continue
             item.optLong("received").takeIf { it > 0 }?.let {
                 val date = DateUtils.formatDateTime(this, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
                 card.row(label(getString(R.string.update_received, date), 13, muted), 4)
             }
-            if (apk && !applied) {
+            if (apk && !update.applied) {
                 if (file != null) card.row(action(getString(R.string.plus_update_install, name)) {
                     check(file.isFile && door.openInstaller(file))
                 }, 18)
                 card.row(label(getString(if (file == null) R.string.update_missing else R.string.plus_update_guidance), 14, muted), 10)
-            } else if (!apk && !applied) {
-                if (pending || lite || BbBridgeCoordinator.reactActivity() == null) {
-                    card.row(action(if (pending) getString(R.string.update_restart) else getString(R.string.update_open, name)) {
-                        val launch = checkNotNull(packageManager.getLaunchIntentForPackage(pkg))
-                        startActivity(launch.putExtra(UpdateStart.START_NOW, item.getString("digest")))
-                        finish()
-                    }, 18)
-                    card.row(label(getString(R.string.update_ota), 14, muted), 10)
-                }
+            } else if (!apk && update.available) {
+                val title = if (update.status == UpdateStatus.Restart) getString(R.string.update_restart)
+                    else getString(R.string.update_open, name)
+                card.row(action(title) {
+                    val launch = checkNotNull(packageManager.getLaunchIntentForPackage(update.pkg))
+                    startActivity(launch.putExtra(UpdateStart.START_NOW, item.getString("digest")))
+                    finish()
+                }, 18)
+                card.row(label(getString(R.string.update_ota), 14, muted), 10)
             }
             card.addNotes(item)
         }
