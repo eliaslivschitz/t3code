@@ -38,4 +38,41 @@ describe("markdownWithTextDirection", () => {
     expect(markdownWithTextDirection(quote, true)).toBe(quote.replace("ال", "\u200eال"));
     expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$")).toBe("‎المتغيرات $a$، $b$، $c$");
   });
+
+  it("reverses and right-aligns RTL tables without changing LTR tables", () => {
+    const hebrew = [
+      "| שם | כמות | הערה |",
+      "| --- | :---: | :--- |",
+      "| דני | 2 | `api` |",
+      "| שרה |",
+    ].join("\n");
+    expect(markdownWithTextDirection(hebrew)).toBe(
+      [
+        "| הערה | כמות | שם |",
+        "| :--- | :---: | ---: |",
+        `| ${RLM}\`api\` | 2 | דני |`,
+        "|  |  | שרה |",
+      ].join("\n"),
+    );
+    expect(markdownWithTextDirection(hebrew, false, false)).toBe(
+      [
+        "| שם | כמות | הערה |",
+        "| ---: | :---: | :--- |",
+        `| דני | 2 | ${RLM}\`api\` |`,
+        "| שרה |  |  |",
+      ].join("\n"),
+    );
+
+    const mixed = "| קובץ | תיאור |\n| --- | --- |\n| app.ts | שרת ראשי |";
+    expect(markdownWithTextDirection(mixed)).toBe(
+      `| תיאור | קובץ |\n| ---: | ---: |\n| שרת ראשי | ${RLM}app.ts |`,
+    );
+
+    const english = "| Name | Count |\n| --- | --- |\n| Alice | 2 |";
+    expect(markdownWithTextDirection(english)).toBe(english);
+
+    const englishInHebrewQuote =
+      "> סיכום קצר בעברית לפני הטבלה:\n>\n> | Name | Count |\n> | --- | --- |\n> | Alice | 2 |";
+    expect(markdownWithTextDirection(englishInHebrewQuote)).toBe(englishInHebrewQuote);
+  });
 });

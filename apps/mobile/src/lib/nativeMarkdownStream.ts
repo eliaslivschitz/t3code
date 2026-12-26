@@ -16,6 +16,7 @@ export interface NativeMarkdownOptions {
   readonly fileLink: RegExp;
   readonly math: boolean;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
+  readonly reverseRtlTables?: boolean | undefined;
 }
 
 export interface NativeMarkdown {
@@ -31,12 +32,15 @@ const NO_FILE_HREFS: ReadonlySet<string> = new Set();
  */
 export function wholeNativeMarkdown(
   markdown: string,
-  { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
+  { fileLink, math, fileEmbedLabel, reverseRtlTables }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   if (!fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    return {
+      markdown: markdownWithTextDirection(rendered, math, reverseRtlTables),
+      fileHrefs: NO_FILE_HREFS,
+    };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -45,7 +49,11 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(
+      markdownWithTableBreaks(files.markdown),
+      math,
+      reverseRtlTables,
+    ),
     fileHrefs: files.fileHrefs,
   };
 }
@@ -150,7 +158,8 @@ export function nativeMarkdown(markdown: string, options: NativeMarkdownOptions)
     (known) =>
       known.options.fileLink === options.fileLink &&
       known.options.math === options.math &&
-      known.options.fileEmbedLabel === options.fileEmbedLabel,
+      known.options.fileEmbedLabel === options.fileEmbedLabel &&
+      known.options.reverseRtlTables === options.reverseRtlTables,
   );
   if (preparer === undefined) {
     if (preparers.length >= MAX_OPTION_SETS) preparers.shift();
