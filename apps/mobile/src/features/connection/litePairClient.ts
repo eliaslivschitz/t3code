@@ -33,6 +33,7 @@ import {
   LiteConnectionError,
   liteConnectionErrorKey,
   liteHandoffRequest,
+  parseLitePairingInput,
 } from "./litePair";
 
 interface LiteConnectionModule {
@@ -189,6 +190,25 @@ const requestLiteHandoff = Effect.fn("mobile.requestLiteHandoff")(function* (
     pairingCode: grant.credential,
     requireDpop: true,
   });
+});
+
+export const registerLitePairingLink = Effect.fn("mobile.registerLitePairingLink")(function* (
+  input: string,
+) {
+  const target = parseLitePairingInput(input);
+  if (!target) {
+    return yield* new LiteConnectionError({ code: "failed" });
+  }
+  const environmentId = EnvironmentId.make(liteEnvironmentId);
+  const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
+  const registered = yield* onboarding.registerPairing({
+    expectedEnvironmentId: environmentId,
+    host: target.httpBaseUrl,
+    pairingCode: target.credential,
+    requireDpop: true,
+  });
+  yield* enableLiteEnvironment(environmentId);
+  return registered;
 });
 
 export const ensureLiteSession = Effect.fn("mobile.ensureLiteSession")(function* () {

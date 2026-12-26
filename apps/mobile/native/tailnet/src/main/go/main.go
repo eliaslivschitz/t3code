@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/client/local"
@@ -35,13 +36,16 @@ const (
 	// A request with no screen can fail because the start took too long. Then the next one finds the node.
 	requestTime = time.Minute
 	checkTime   = 15 * time.Second
+	// A signed-in node can briefly report NeedsLogin without an AuthURL while starting up.
+	loginGrace = 15 * time.Second
 )
 
 type node struct {
-	server  *tsnet.Server
-	client  *local.Client
-	started time.Time
-	answers sync.Map // an answer for each "host:port"
+	server     *tsnet.Server
+	client     *local.Client
+	started    time.Time
+	loginAsked atomic.Bool
+	answers    sync.Map // an answer for each "host:port"
 }
 
 type tailnet struct {
@@ -190,12 +194,29 @@ func (t *tailnet) status(forLogin bool) string {
 	if err != nil {
 		return "unavailable"
 	}
+	if st.BackendState == "Running" {
+		n.loginAsked.Store(false)
+	}
+	if forLogin && st.BackendState == "NeedsLogin" && st.AuthURL == "" && n.loginAsked.CompareAndSwap(false, true) {
+		_ = n.client.StartLoginInteractive(ctx)
+	}
+	return backendStatus(st, forLogin, time.Since(n.started), time.Now())
+}
+
+func keyExpired(self *ipnstate.PeerStatus, now time.Time) bool {
+	return self != nil && self.KeyExpiry != nil && !self.KeyExpiry.IsZero() && !self.KeyExpiry.After(now)
+}
+
+func backendStatus(st *ipnstate.Status, forLogin bool, uptime time.Duration, now time.Time) string {
 	switch st.BackendState {
 	case "NeedsLogin":
 		if validLogin(st.AuthURL) {
 			if forLogin {
 				return st.AuthURL
 			}
+			return "login"
+		}
+		if !forLogin && (keyExpired(st.Self, now) || uptime > loginGrace) {
 			return "login"
 		}
 	case "NeedsMachineAuth":

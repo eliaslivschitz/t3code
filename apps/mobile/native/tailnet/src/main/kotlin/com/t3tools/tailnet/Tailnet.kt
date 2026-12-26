@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -124,7 +125,8 @@ object Tailnet {
     check(folder.isDirectory || folder.mkdirs())
     val manager = app.getSystemService(ConnectivityManager::class.java)
     nativeNetwork(AndroidLinks.snapshot(manager, manager.activeNetwork))
-    nativeOpen(folder.absolutePath, name).also {
+    val hostname = if (File(folder, "tailscaled.state").exists()) name else deviceHostname(name, Build.MODEL)
+    nativeOpen(folder.absolutePath, hostname).also {
       if (it > 0) manager.registerDefaultNetworkCallback(networks(manager))
     }
   }.getOrDefault(0)
@@ -205,3 +207,16 @@ object Tailnet {
     }
   }
 }
+
+private const val MAX_HOSTNAME_LENGTH = 63
+
+/** Builds a Tailscale-safe hostname with the device model so two phones are distinguishable. */
+internal fun deviceHostname(base: String, model: String?): String {
+  val cleanBase = sanitizeLabel(base).ifEmpty { "t3-android" }
+  val cleanModel = sanitizeLabel(model.orEmpty())
+  if (cleanModel.isEmpty()) return cleanBase.take(MAX_HOSTNAME_LENGTH).trimEnd('-')
+  return "$cleanBase-$cleanModel".take(MAX_HOSTNAME_LENGTH).trimEnd('-')
+}
+
+private fun sanitizeLabel(raw: String): String =
+  raw.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')

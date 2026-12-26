@@ -1,3 +1,8 @@
+import {
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+  type ResolvedRemotePairingTarget,
+} from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 
 import { liteEnvironmentId } from "./lite";
@@ -33,4 +38,16 @@ export function liteConnectionErrorKey(error: unknown): LiteConnectionErrorKey {
         ? error.message
         : null;
   return Schema.is(errorCode)(reason) ? reason : "failed";
+}
+
+/** Reads a `t3code-lite://pair?...` deep link or raw pairing URL for standalone Lite setup. */
+export function parseLitePairingInput(input: string): ResolvedRemotePairingTarget | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const pairingUrl = readPairingAppLink(trimmed) ?? trimmed;
+  try {
+    return resolveRemotePairingTarget({ pairingUrl });
+  } catch {
+    return null;
+  }
 }
