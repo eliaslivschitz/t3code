@@ -3,6 +3,7 @@ package com.t3tools.t3code.plus.control
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Intent
+import android.content.SharedPreferences
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.LifecycleEventListener
@@ -17,6 +18,7 @@ import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
 import com.t3tools.t3code.plus.control.mailbox.MailboxKeyStore
 import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxScheduler
 import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxSelfTest
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +37,12 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     private val studioPage = StudioPage(reactContext)
     private val dictationPage = StudioPage(reactContext, modelsOnly = true)
 
+    private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (UpdateNews.changed(key) && reactContext.hasActiveReactInstance()) {
+            reactContext.emitDeviceEvent("t3UpdateNewsChanged", null)
+        }
+    }
+
     private val activityListener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
             BbBridgeCoordinator.onActivityResult(requestCode)
@@ -48,6 +56,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         BbBridgeCoordinator.setReactContext(reactContext)
         reactContext.addActivityEventListener(activityListener)
         reactContext.addLifecycleEventListener(this)
+        UpdateNews.preferences(reactContext).registerOnSharedPreferenceChangeListener(updateListener)
         moduleScope.launch(Dispatchers.IO) {
             runCatching { UpdateMailboxScheduler.ensurePeriodicScheduled(reactContext.applicationContext) }
         }
@@ -56,6 +65,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun invalidate() {
         reactContext.removeActivityEventListener(activityListener)
         reactContext.removeLifecycleEventListener(this)
+        UpdateNews.preferences(reactContext).unregisterOnSharedPreferenceChangeListener(updateListener)
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
         BbBridgeCoordinator.setReactContext(null)
         LitePairBridge.setHost(null)
@@ -98,6 +108,21 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
                     .toString()
             }.onSuccess { promise.resolve(it) }
                 .onFailure { promise.reject("STATUS_ERROR", it) }
+        }
+    }
+
+    @ReactMethod
+    fun getUpdateNotice(promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val updates = UpdateReview.read(reactContext).filter { it.available }
+                Arguments.createMap().apply {
+                    putBoolean("available", updates.isNotEmpty())
+                    putString("detail", if (updates.isEmpty()) reactContext.getString(R.string.update_empty)
+                        else updates.joinToString("  ·  ") { it.summary })
+                }
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("UPDATE_NOTICE", it) }
         }
     }
 

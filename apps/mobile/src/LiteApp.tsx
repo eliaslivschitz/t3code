@@ -1,7 +1,8 @@
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule, requireOptionalNativeModule } from "expo";
+import * as Updates from "expo-updates";
 import { useEffect, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -43,6 +44,13 @@ import { attachRootNavigation } from "./lib/rootNavigation";
 import "../global.css";
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+
+if (Updates.updateId && !Updates.isEmbeddedLaunch) {
+  const pair = requireOptionalNativeModule<{
+    reportRunningUpdate?(id: string): Promise<void>;
+  }>("T3LiteConnection");
+  void pair?.reportRunningUpdate?.(Updates.updateId).catch(() => {});
+}
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 

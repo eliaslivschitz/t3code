@@ -100,7 +100,13 @@ export interface AndroidControlConsentStatus {
   readonly expiresInMs: number;
 }
 
+export interface AndroidUpdateNotice {
+  readonly available: boolean;
+  readonly detail: string;
+}
+
 interface NativeT3PlusAndroidControl {
+  getUpdateNotice?(): Promise<AndroidUpdateNotice>;
   getControlConsentStatus?(): Promise<string>;
   stopControlConsent?(): Promise<string>;
   setControlConsentPaused?(paused: boolean): Promise<string>;
@@ -236,6 +242,14 @@ function getNativeModule(): NativeT3PlusAndroidControl | null {
   if (Platform.OS !== "android") return null;
   const mod = NativeModules.T3PlusAndroidControl as NativeT3PlusAndroidControl | undefined;
   return mod ?? null;
+}
+
+export function hasAndroidUpdateNotice() {
+  return typeof getNativeModule()?.getUpdateNotice === "function";
+}
+
+export async function readAndroidUpdateNotice() {
+  return (await getNativeModule()?.getUpdateNotice?.()) ?? null;
 }
 
 export function isAndroidControlAvailable(): boolean {

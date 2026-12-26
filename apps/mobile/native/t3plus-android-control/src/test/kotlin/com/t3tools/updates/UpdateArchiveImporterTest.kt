@@ -3,6 +3,9 @@ package com.t3tools.updates
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Looper
+import com.t3tools.t3code.plus.control.UpdateReview
+import com.t3tools.t3code.plus.control.UpdateStatus
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.MockResponse
 import okio.Buffer
@@ -60,7 +63,9 @@ class UpdateArchiveImporterTest {
         try {
             fun deliver(bytes: ByteArray, sha256: String = hex(bytes), size: Long = bytes.size.toLong(), duplicate: Boolean = false): String {
                 if (!duplicate) server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-                return UpdateArchiveImporter.importRelease(app, server.url("/offer").toString(), sha256, size)
+                return UpdateArchiveImporter.importRelease(app, server.url("/offer").toString(), sha256, size) { file, status ->
+                    if (variant == "plus") UpdateNews.ota(app, variant, file, sha256, status)
+                }
             }
             val good = archive(host, key.private)
             assertEquals("imported", deliver(good))
@@ -84,9 +89,11 @@ class UpdateArchiveImporterTest {
 
             fun page() = UpdateArchiveImporter.openPage(app, "studio/index.html")?.reader()?.use { it.readText() }
             assertEquals("The update still waits for a restart", "asset", page())
+            if (variant == "plus") assertEquals(UpdateStatus.Restart, UpdateReview.read(app).single().status)
             // The next process runs it.
             UpdatesController::class.java.getDeclaredField("singletonInstance").apply { isAccessible = true }.set(null, null)
             assertEquals("asset", page())
+            if (variant == "plus") assertEquals(UpdateStatus.Installed, UpdateReview.read(app).single().status)
             assertNull(UpdateArchiveImporter.openPage(app, "studio/icon.png"))
         } finally {
             server.shutdown()

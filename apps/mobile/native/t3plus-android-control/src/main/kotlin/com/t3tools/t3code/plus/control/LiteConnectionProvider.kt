@@ -6,7 +6,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import com.t3tools.t3code.plus.control.mailbox.UpdateNews
 import com.t3tools.updates.UpdatePeer
+import java.util.UUID
 
 class LiteConnectionProvider : ContentProvider() {
     override fun onCreate() = true
@@ -18,6 +20,10 @@ class LiteConnectionProvider : ContentProvider() {
             UpdatePeer.signedBy(pm, LitePairGate.PACKAGE, LitePairGate.CERT_SHA256)
         }
         if (!allowed) throw SecurityException("denied")
+        if (method == "runningUpdate") {
+            UpdateNews.liteStarted(requireNotNull(context), UUID.fromString(requireNotNull(arg)).toString())
+            return Bundle.EMPTY
+        }
         require(method == "connection" && arg != null)
         return LitePairBridge.request(arg)
     }
