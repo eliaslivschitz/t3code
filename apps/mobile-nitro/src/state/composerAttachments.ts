@@ -585,7 +585,7 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
-}): Promise<void> {
+}) {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
@@ -612,6 +612,7 @@ export async function addVoiceRecording(input: {
     });
   }
   setDraft(input.key, input.environmentId, [...existing, attachment]);
+  return attachment;
 }
 
 async function copyM4aRecording(

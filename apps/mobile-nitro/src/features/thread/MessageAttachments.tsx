@@ -4,7 +4,9 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { RECORDING_TRANSCRIPT_LABEL } from "@t3tools/client-runtime/voice-input";
+import { nitroTranscripts } from "../../state/recordingTranscripts.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
@@ -295,6 +297,25 @@ export function AttachmentFileCard(props: {
     attachmentResource(attachment),
   );
   const duration = voiceMessageDuration(attachment);
+  const transcript = useSyncExternalStore(nitroTranscripts.subscribe, () =>
+    duration !== null ? nitroTranscripts.read(props.threadRef.environmentId, attachment) : undefined,
+  );
+  if (transcript) {
+    return (
+      <Pressable
+        onPress={() => open(attachment)}
+        layout={{ maxWidth: props.maxWidth, gap: 6, padding: 12 }}
+        style={{ background: theme.userBubble, cornerRadius: 16 }}
+      >
+        <Text fontSize={16} color={theme.userBubbleForeground}>
+          {transcript}
+        </Text>
+        <Text fontSize={12} color={theme.userBubbleForeground}>
+          {m(RECORDING_TRANSCRIPT_LABEL)}
+        </Text>
+      </Pressable>
+    );
+  }
   if (duration !== null) {
     return (
       <Pressable onPress={() => open(attachment)} layout={{ alignSelf: "flex-start" }}>

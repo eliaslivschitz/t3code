@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { useOpenAssistant } from "../voice-input/AssistantButton";
 import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
 import {
   WorkspaceColumnsRendererContext,
@@ -605,6 +606,7 @@ function AdaptiveWorkspaceLayoutContent(
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
+  const openAssistant = useOpenAssistant(handleSelectDetail);
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
     const currentRoute = workspaceRoutesOf(
@@ -1204,6 +1206,7 @@ function AdaptiveWorkspaceLayoutContent(
           <AndroidWorkspaceNavigation
             onNewThread={handleStartNewTask}
             rail
+            onAssistant={openAssistant}
             onSelect={revealPrimarySidebar}
             onOverlayChange={setRailOverlay}
           />

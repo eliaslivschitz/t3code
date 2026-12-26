@@ -1082,7 +1082,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                       currentScrollOffset.current = { tab, offset };
                   }}
                   className="flex-1"
-                  renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+                  renderScrollComponent={NativeScrollView}
                   contentInsetAdjustmentBehavior="never"
                   contentInset={
                     Platform.OS === "ios"

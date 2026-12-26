@@ -20,7 +20,6 @@ import {
   type StackNavigationState,
   StackRouter,
   type StackRouterOptions,
-  StackScreen,
   type TypedNavigator,
   useNavigationBuilder,
 } from "nitro-ui-navigation";
@@ -32,6 +31,8 @@ import {
   ViewControllerContext,
   viewPropsSetters,
 } from "nitro-ui-renderer";
+
+import { ScrollingStackScreen } from "./ScrollingStackScreen.tsx";
 
 /** How a route appears: pushed (`card`, the default), or presented over the routes before it. */
 export type Presentation = "card" | "formSheet" | "pageSheet" | "fullScreenModal";
@@ -128,8 +129,10 @@ function SheetStackNavigator(props: NavigatorProps) {
         const descriptor = descriptors[route.key];
         if (descriptor === undefined) throw new Error(`Missing descriptor for ${route.name}`);
         return (
-          <StackScreen
+          <ScrollingStackScreen
             key={route.key}
+            routeKey={route.key}
+            tabRoot={route === state.routes[0]}
             title={descriptor.options.title ?? route.name}
             headerShown={descriptor.options.headerShown ?? true}
             headerTintColor={descriptor.options.headerTintColor}
@@ -145,7 +148,7 @@ function SheetStackNavigator(props: NavigatorProps) {
             tabBarBadge={undefined}
           >
             {descriptor.render()}
-          </StackScreen>
+          </ScrollingStackScreen>
         );
       })}
     </GroupStack>

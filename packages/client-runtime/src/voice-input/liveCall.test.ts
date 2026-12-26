@@ -444,7 +444,9 @@ it("passes a failed agent action search on as an error", async () => {
 it("runs a found T3 action with its JSON arguments, bounded, and sends the agent nothing", async () => {
   const send = vi.fn(async () => {});
   const run = vi.fn(async () => ({ success: true, output: "x".repeat(9_000) }));
+  const onAssistantAction = vi.fn();
   const { socket } = call({
+    onAssistantAction,
     onSendMessage: send,
     agentActions: { search: vi.fn(), run },
   });
@@ -452,6 +454,7 @@ it("runs a found T3 action with its JSON arguments, bounded, and sends the agent
     toolCall("go", "run_t3_action", { action: "t3_thread_list", arguments: '{"limit":"5"}' }),
   );
   await flush();
+  expect(onAssistantAction).toHaveBeenCalledWith("t3_thread_list", undefined, expect.any(String));
   expect(run).toHaveBeenCalledWith("t3_thread_list", '{"limit":"5"}');
   expect(response(socket)).toMatchObject({ success: true });
   expect(response(socket).note).toHaveLength(4_000);
@@ -460,13 +463,16 @@ it("runs a found T3 action with its JSON arguments, bounded, and sends the agent
 
 it("never reports success for a T3 action that failed or had bad arguments", async () => {
   const run = vi.fn(async () => ({ success: false, output: "", error: "No permission." }));
+  const onAssistantAction = vi.fn();
   const { socket } = call({
+    onAssistantAction,
     onSendMessage: vi.fn(async () => {}),
     agentActions: { search: vi.fn(), run },
   });
   socket.receive(toolCall("a", "run_t3_action", { action: "t3_thread_update", arguments: "{}" }));
   await flush();
   expect(response(socket)).toMatchObject({ success: false, error: "No permission." });
+  expect(onAssistantAction).not.toHaveBeenCalled();
   socket.receive(toolCall("b", "run_t3_action", { action: "t3_thread_update", arguments: "[1]" }));
   await flush();
   socket.receive(

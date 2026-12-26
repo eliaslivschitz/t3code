@@ -6,6 +6,8 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { AssistantButton } from "../voice-input/AssistantButton";
+import { useChromeHidden } from "../layout/ScrollChrome";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
   androidHomeFabPosition,
@@ -80,8 +82,15 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     suppressedCount === 0 &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
-  const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
+  const chromeHidden = useChromeHidden();
+  const showFab = !chromeHidden && fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
+  const assistantSize = Math.max(44, Math.round(size * 0.86));
+  const assistantGap = 10;
+  const assistantBottom =
+    size +
+    assistantGap +
+    (floatingTabsEnabled ? insets.bottom + FLOATING_TABS.bottom : fabPosition.bottom);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
@@ -90,7 +99,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       ? { ...workspace, bottomClearance }
       : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = fabActive && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop = fabActive && !floatingTabsEnabled ? assistantBottom + assistantSize : undefined;
   const contentInsets =
     active && props.reserveSafeAreaBottom
       ? floatingTabsEnabled
@@ -113,6 +122,21 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
+      {showFab ? (
+        <AssistantButton
+          size={assistantSize}
+          style={{
+            bottom: assistantBottom,
+            ...(floatingTabsEnabled && props.paneWidth !== undefined
+              ? { left: props.paneWidth - FLOATING_TABS.edge - (size + assistantSize) / 2 }
+              : {
+                  right:
+                    (floatingTabsEnabled ? FLOATING_TABS.edge : fabPosition.right) +
+                    (size - assistantSize) / 2,
+                }),
+          }}
+        />
+      ) : null}
       {showFab ? (
         <ScrollComposeButton
           key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}

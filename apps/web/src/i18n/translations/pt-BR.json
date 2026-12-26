@@ -8053,6 +8053,7 @@
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
+  "9238aaba56c78cce": "Dê o nome “T3 Assistant” a uma única conversa no projeto “assistant”.",
   "2a75a0477e58f02c": ["Projetos: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Pesquisar projetos",
@@ -10182,6 +10183,7 @@
     ". O agente pode usar esse vínculo como está; altere o acesso em Configurações → Ambientes."
   ],
   "000b0df227182d39": "Outro endereço…",
+  "5545e315c61946d3": "Assistente do T3",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "um ambiente vinculado",
@@ -11083,6 +11085,7 @@
   "92347683e33e9f02": "Encaminhar para esta máquina, para qualquer app aqui",
   "3c7763243445b28d": "Parar servidor",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". Ver limites de uso"],
   "98221e86b713e652": "Verificando…",
   "82bae19370780d87": "Verificar novamente",
   "16a8dea865f34121": "Projeto de destino",
@@ -22565,6 +22568,7 @@
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Informado pelos provedores",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24505,6 +24509,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "O agente está trabalhando",
+  "6076fc1cb5edd20d": "Transcrição local · Apenas o áudio foi enviado ao agente",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "Agente interrompido",
   "2c6b8a734a02e77e": "Entries kept",
@@ -24514,7 +24519,6 @@
   "2d84f2abd5fe5225": "Plano pronto",
   "2e68456a45daaf5d": "Dividido a partir do prompt:",
   "2ecdd4e2c3c8e92d": "Participantes",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

@@ -135,6 +135,7 @@ import {
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
+import { useScrollChrome } from "../layout/ScrollChrome";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
@@ -419,6 +420,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
+  const chromeHandlers = useScrollChrome(scrollGateHandlers);
 
   const { projects, selectedEnvironmentId, projectGroupingMode } = props;
   const projectScopes = useMemo(
@@ -1210,6 +1212,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
                 {...scrollGateHandlers}
+                {...chromeHandlers}
                 scrollEventThrottle={16}
                 contentContainerStyle={{
                   paddingLeft:

@@ -1,5 +1,10 @@
-import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
-import { useGT } from "gt-react";
+import { useSyncExternalStore } from "react";
+import {
+  assistantActivity,
+  assistantActionLabel,
+  liveProviderNames,
+} from "@t3tools/client-runtime/voice-input";
+import { useGT, useMessages } from "gt-react";
 import { PhoneOffIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { endLiveCall, LIVE_CALL_PRESENTER, useLiveCall } from "~/speech/liveCall";
@@ -16,12 +21,28 @@ export function LiveCallIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
   const call = useLiveCall();
   const presented = useVoiceOwnerPresented(LIVE_CALL_PRESENTER);
-  if (hidden || !call || presented) return null;
+  const activity = useSyncExternalStore(assistantActivity.subscribe, assistantActivity.get);
+  const m = useMessages();
+  if (hidden || !call) return null;
+  const notice = activity ? (
+    <div
+      key={activity.action}
+      role="status"
+      className="pointer-events-none fixed inset-x-0 top-14 z-100 flex justify-center transition-[opacity,translate] duration-200 starting:-translate-y-2 starting:opacity-0 motion-reduce:transition-none"
+    >
+      <div className="flex max-w-[90%] items-center gap-2 rounded-full border border-primary bg-popover px-4 py-2 text-xs text-popover-foreground shadow-md">
+        <span className="font-medium text-primary">{gt`T3 Assistant`}</span>
+        <span className="truncate">{assistantActionLabel(activity.action, m)}</span>
+      </div>
+    </div>
+  ) : null;
+  if (presented) return notice;
   const provider = liveProviderNames[call.provider];
   const title = call.title || gt`Untitled thread`;
   const end = gt`End ${{ provider }} call`;
   return (
     <div className="pointer-events-none fixed inset-x-0 top-1.5 z-100 flex justify-center px-4">
+      {notice}
       <div
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,

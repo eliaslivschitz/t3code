@@ -4,6 +4,7 @@ import { Platform, ScrollView, type ViewProps } from "react-native";
 // oxlint-disable-next-line eslint/no-restricted-imports -- The wrapper every screen must use.
 import { ScrollViewMarker } from "react-native-screens";
 import { nativeHeaderScrollEdgeEffects } from "./scrollEdgeEffects";
+import { useScrollChrome } from "../features/layout/ScrollChrome";
 
 type ScrollEdgeEffects = ComponentProps<typeof ScrollViewMarker>["scrollEdgeEffects"];
 
@@ -41,7 +42,14 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
 }
 
 export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
-  const scrollView = <ScrollView {...props} />;
+  const handlers = useScrollChrome(props);
+  const scrollView = (
+    <ScrollView
+      {...props}
+      {...(props.horizontal ? {} : handlers)}
+      scrollEventThrottle={props.scrollEventThrottle ?? (props.horizontal ? undefined : 32)}
+    />
+  );
   return Platform.OS === "ios" ? (
     <NativeScrollViewMarker style={{ flex: 1 }}>{scrollView}</NativeScrollViewMarker>
   ) : (

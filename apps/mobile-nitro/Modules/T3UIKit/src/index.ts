@@ -13,6 +13,7 @@ export {
   type ComposerEditorState,
 } from "./ComposerEditorView.nitro";
 export { KeyboardInsetView } from "./KeyboardInsetView.nitro";
+export { ScrollChromeView } from "./ScrollChromeView.nitro";
 export {
   NavigationBarItems,
   type NavigationAction,

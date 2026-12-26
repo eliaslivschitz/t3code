@@ -17,6 +17,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { SquarePenIcon } from "lucide-react";
+import { Button } from "./ui/button";
+import { useScrollChrome } from "../hooks/useScrollChrome";
+import { useLiveCall } from "../speech/liveCall";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { useOpenOnThreadPage } from "./chat/useOpenOnThreadPage";
@@ -3008,7 +3012,8 @@ export default function ChatView(props: ChatViewProps) {
     const mobileCollapsed = Boolean(
       stack?.querySelector('[data-chat-composer-mobile-collapsed="true"]'),
     );
-    if (!mobileCollapsed) composerExpandedHeightRef.current = expandedComposerHeight;
+    const compact = composerOverlayElement?.querySelector("[data-expand-composer]");
+    if (!mobileCollapsed && !compact) composerExpandedHeightRef.current = expandedComposerHeight;
     const reservedHeight = Math.max(composerExpandedHeightRef.current, expandedComposerHeight);
     if (composerReservedHeightRef.current !== reservedHeight) {
       composerReservedHeightRef.current = reservedHeight;
@@ -3020,7 +3025,7 @@ export default function ChatView(props: ChatViewProps) {
     const button =
       composerOverlayElement?.parentElement?.querySelector<HTMLElement>("[data-scroll-to-end]");
     const clearance =
-      composerOverlayElement && mainSurface && button
+      composerOverlayElement && mainSurface && button && !compact
         ? resolveScrollToEndClearance({
             overlayHeight: nextHeight,
             mainSurfaceTop: mainSurface.getBoundingClientRect().top,
@@ -4545,6 +4550,29 @@ export default function ChatView(props: ChatViewProps) {
     threadId,
   );
   const beadsOpen = rightPanelOpen && activeRightPanelSurface?.kind === "beads";
+  const liveCall = useLiveCall();
+  const lockComposer = useStableCallback(
+    () =>
+      Boolean(composerRef.current?.isVoiceInputActive()) ||
+      Boolean(composerDraftText && composerOverlayElement?.matches(":focus-within")),
+  );
+  const {
+    hidden: chromeHidden,
+    attach: attachChrome,
+    reveal: revealChrome,
+  } = useScrollChrome(
+    isDraftHeroState || studioOpen || isThreadFindActive || isWorkspaceFileDragActive
+      ? null
+      : activeThreadKey,
+    lockComposer,
+  );
+  const compactComposer =
+    chromeHidden &&
+    composerMounted &&
+    !liveCall &&
+    !queuedRunEdit.isEditing &&
+    !activePendingApproval &&
+    !activePendingUserInput;
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
@@ -4700,7 +4728,8 @@ export default function ChatView(props: ChatViewProps) {
         data-chat-column
         style={
           {
-            "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
+            "--chat-header-height":
+              embedded || chromeHidden ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
         inert={rightPanelMaximized}
@@ -4710,6 +4739,7 @@ export default function ChatView(props: ChatViewProps) {
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
+            hidden={chromeHidden}
             className={cn(
               "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isElectron
@@ -4807,6 +4837,7 @@ export default function ChatView(props: ChatViewProps) {
             {studioOpen ? <ThreadStudioSlot place={studioPlace} /> : null}
             <div
               {...conversationArea}
+              ref={attachChrome}
               hidden={studioOpen}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
@@ -4974,7 +5005,30 @@ export default function ChatView(props: ChatViewProps) {
                     : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
+              {compactComposer ? (
+                <div className="chat-composer-lane mb-4 flex w-full justify-end pb-safe">
+                  <Button
+                    data-expand-composer
+                    className="pointer-events-auto"
+                    size="icon-xl"
+                    variant="glass"
+                    aria-label={gt`Expand composer`}
+                    onClick={() => {
+                      revealChrome();
+                      scheduleComposerFocusStable();
+                    }}
+                  >
+                    <SquarePenIcon />
+                  </Button>
+                </div>
+              ) : null}
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className={cn("chat-composer-lane w-full", compactComposer && "h-0 overflow-clip")}
+                onFocusCapture={revealChrome}
+                onKeyDownCapture={revealChrome}
+                onBeforeInputCapture={revealChrome}
+              >
                 <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"

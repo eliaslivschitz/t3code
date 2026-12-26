@@ -7388,6 +7388,7 @@
   "5e26a7ec14a66804": ["删除会话“", ["title"], "”？"],
   "58be89b53188dea6": "这将永久清除此会话的对话历史。",
   "2713f967f437f01d": "删除会话失败",
+  "9238aaba56c78cce": "请在 assistant 项目中将一个会话命名为“T3 Assistant”，并确保名称唯一。",
   "2a75a0477e58f02c": ["项目：", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "搜索项目",
@@ -9308,6 +9309,7 @@
     "。智能体可以直接使用该关联；请在“设置 → 环境”中更改其访问权限。"
   ],
   "000b0df227182d39": "其他地址…",
+  "5545e315c61946d3": "T3 助手",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "关联环境",
@@ -10182,6 +10184,7 @@
   "92347683e33e9f02": "转发到本机，供这里的任何应用使用",
   "3c7763243445b28d": "停止服务器",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], "???????"],
   "98221e86b713e652": "正在检查…",
   "82bae19370780d87": "重新检查",
   "16a8dea865f34121": "目标项目",
@@ -21054,6 +21057,7 @@
   "748868c96e771b99": "选择一个环境即可查看限制。",
   "9f69134e21a5865e": "选择一个环境即可查看用量。",
   "451292eabe8e5d5a": [["environment"], "：", ["error"]],
+  "11899d20ebca6134": "??????",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -22884,6 +22888,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "代理正在工作",
+  "6076fc1cb5edd20d": "本地转写 · 仅向智能体发送了音频",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "已停止代理",
   "2c6b8a734a02e77e": "Entries kept",
@@ -22893,7 +22898,6 @@
   "2d84f2abd5fe5225": "计划已就绪",
   "2e68456a45daaf5d": "从提示词拆分：",
   "2ecdd4e2c3c8e92d": "参与者",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

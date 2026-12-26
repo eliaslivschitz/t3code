@@ -1,3 +1,4 @@
+import { assistantActivity, assistantHighlightsThread } from "@t3tools/client-runtime/voice-input";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import type { ThreadListDensity } from "@t3tools/client-runtime/semantic-zoom";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
@@ -1312,7 +1313,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
+  const assistantHighlight = useSyncExternalStore(assistantActivity.subscribe, () =>
+    assistantHighlightsThread(thread),
+  );
   const rowSurfaceClassName = cn(
+    assistantHighlight && "ring-2 ring-inset ring-primary",
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&

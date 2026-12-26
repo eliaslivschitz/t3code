@@ -187,6 +187,7 @@ class PhoneSteps {
   open(input: {
     readonly steps: SpeechSteps;
     readonly tried?: boolean;
+    readonly localOnly?: boolean;
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
     readonly onLoading?: (share: number | null, over?: true) => void;
@@ -233,7 +234,7 @@ class PhoneSteps {
       },
       stopOnQuiet: input.stopOnQuiet === true,
       encodeBase64: encodePcm16Base64,
-      rewrite,
+      rewrite: input.localOnly ? async ({ text }) => text : rewrite,
       onUpdate: input.onUpdate,
       onQuietLimit: () => input.onQuietLimit?.(),
       onLoading: (loading, over) => {
@@ -337,8 +338,7 @@ export const phoneStepsRouteAtom = Atom.make((get): HexLiveMobileRoute | null =>
 });
 
 /** The same for a whole recording, where the text does not come while speaking. */
-export const phoneStepsTranscriberAtom = Atom.make((get) => {
-  const steps = get(drawnStepsAtom);
+function recordingTranscriber(steps: SpeechSteps | null, localOnly: boolean) {
   if (!steps || !hasEnvironmentVoiceCapture) return null;
   return createEnvironmentTranscriber({
     canSend: () => true,
@@ -347,9 +347,22 @@ export const phoneStepsTranscriberAtom = Atom.make((get) => {
     upload: async (recording, signal) => {
       if (!("s16le" in recording)) throw new Error("Expected decoded sound");
       // Its failure also ends `finish`, which is what this waits for.
-      const stream = phoneSteps.open({ steps, signal, onUpdate: () => {}, onError: () => {} });
+      const stream = phoneSteps.open({
+        steps,
+        signal,
+        localOnly,
+        onUpdate: () => {},
+        onError: () => {},
+      });
       stream.feedPcm16le(recording.s16le);
       return (await stream.finish()).text;
     },
   });
-});
+}
+
+export const phoneStepsTranscriberAtom = Atom.make((get) =>
+  recordingTranscriber(get(drawnStepsAtom), false),
+);
+export const localCaptionTranscriberAtom = Atom.make((get) =>
+  recordingTranscriber(get(drawnStepsAtom), true),
+);

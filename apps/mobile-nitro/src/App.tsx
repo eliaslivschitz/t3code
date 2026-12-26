@@ -39,6 +39,7 @@ import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
+import { createSheetStackNavigator } from "./navigation/createSheetStackNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
   NAVIGATION_TAB_LABELS,
@@ -74,7 +75,7 @@ import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } fr
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
-const UsageStack = createStackNavigator<UsageRoutes>();
+const UsageStack = createSheetStackNavigator<UsageRoutes>();
 // Tab roots sit in native split navigators (collapsing to a single stack on phones and expanding
 // to sidebar + detail columns on iPad, iPhone Duo, foldables, and tablets).
 const TabStack = createSheetSplitNavigator<TabStackRoutes>();

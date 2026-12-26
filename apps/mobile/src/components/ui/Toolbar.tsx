@@ -1,8 +1,10 @@
 import { GlassContainer } from "expo-glass-effect";
 import { NativeHeaderToolbar } from "../../native/NativeHeaderToolbar";
 import type { ToolbarProps } from "./Toolbar.types";
+import { useChromeHidden } from "../../features/layout/ScrollChrome";
 
 function ToolbarRoot(props: ToolbarProps) {
+  if (useChromeHidden() && props.placement === "bottom") return null;
   if (props.placement) return <NativeHeaderToolbar {...props} />;
   return (
     <GlassContainer style={{ flexDirection: "row", alignItems: "center" }}>

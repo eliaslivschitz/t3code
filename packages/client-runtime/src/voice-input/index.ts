@@ -1,3 +1,17 @@
+export {
+  recordingTranscripts,
+  transcribeLocalRecording,
+  RECORDING_TRANSCRIPT_LABEL,
+} from "./recordingTranscripts.ts";
+export {
+  assistantActionLabel,
+  assistantActivity,
+  assistantHighlightsThread,
+  assistantRequest,
+  requestAssistant,
+  resolveAssistantThread,
+  takeAssistantRequest,
+} from "./assistantCall.ts";
 export { createFloatingDictation, isFloatingDictation } from "./floatingDictation.ts";
 export {
   VoiceInputController,

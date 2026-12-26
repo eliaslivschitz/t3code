@@ -2,7 +2,14 @@ import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import {
+  transcribeLocalRecording,
+  VoiceTranscriptionError,
+} from "@t3tools/client-runtime/voice-input";
+import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { localCaptionTranscriberAtom } from "./phoneSteps";
+import { mobileTranscripts } from "./recordingTranscripts";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import {
   encodeSpeechWav,
@@ -23,6 +30,7 @@ import { appendComposerDraftAttachments } from "../../state/use-composer-drafts"
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
+  readonly environmentId: string;
   readonly draftKey: string;
   readonly uri: string;
   readonly driver: string | undefined;
@@ -71,6 +79,13 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    return {
+      reading: mobileTranscripts.capture(input.environmentId, attachment, async (signal) => {
+        const engine =
+          appAtomRegistry.get(localCaptionTranscriberAtom) ?? (await getLocalVoiceTranscriber());
+        return transcribeLocalRecording(engine, input.uri, signal);
+      }),
+    };
   } catch (error) {
     if (isComposerFileValidationError(error)) {
       throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });

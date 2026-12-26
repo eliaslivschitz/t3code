@@ -7911,6 +7911,7 @@
   "5e26a7ec14a66804": ["Delete thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "This permanently clears conversation history for this thread.",
   "2713f967f437f01d": "Failed to delete thread",
+  "9238aaba56c78cce": "Name one thread “T3 Assistant” in the assistant project.",
   "2a75a0477e58f02c": ["Projects: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Search projects",
@@ -9969,6 +9970,7 @@
     ". The agent can use that link as it is; change its access in Settings → Environments."
   ],
   "000b0df227182d39": "Another address…",
+  "5545e315c61946d3": "T3 Assistant",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "a linked environment",
@@ -24172,6 +24174,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "Agent is working",
+  "6076fc1cb5edd20d": "Local transcript · Only audio sent to the agent",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "Stopped the agent",
   "2c6b8a734a02e77e": "Entries kept",

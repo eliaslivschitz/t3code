@@ -346,7 +346,7 @@ export function PullRequestsScreen(
         // to this tab. The thread list shows none either.
         showsVerticalScrollIndicator={Platform.OS !== "android"}
         recycleItems
-        renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+        renderScrollComponent={NativeScrollView}
         contentInsetAdjustmentBehavior="never"
         contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
         // A plain offset: LegendList adds the list header to an index-based restore, which

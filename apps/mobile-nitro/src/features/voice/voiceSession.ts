@@ -81,7 +81,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   });
 }
 
-const appleTranscriber: VoiceTranscriber = {
+export const appleTranscriber: VoiceTranscriber = {
   async prepare({ signal }): Promise<PreparedVoiceTranscription> {
     throwIfVoiceTranscriptionAborted(signal);
     const voice = getNativeVoice();

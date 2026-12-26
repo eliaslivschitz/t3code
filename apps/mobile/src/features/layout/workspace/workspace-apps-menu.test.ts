@@ -213,7 +213,7 @@ describe("workspace apps menu", () => {
         railWidth: 72,
         railLayout: { safeAreaTop: 24, safeAreaBottom: 16, headerHeight: 56 },
       }),
-    ).toEqual({ x: 0, y: 482, width: 72, height: 48 });
+    ).toEqual({ x: 0, y: 512, width: 72, height: 48 });
 
     expect(
       deriveWorkspaceTabAnchorRect({
@@ -225,7 +225,7 @@ describe("workspace apps menu", () => {
         railWidth: 72,
         railLayout: { safeAreaTop: 24, safeAreaBottom: 16, headerHeight: 56 },
       }),
-    ).toEqual({ x: 648, y: 430, width: 72, height: 48 });
+    ).toEqual({ x: 648, y: 460, width: 72, height: 48 });
   });
 
   it("places the floating menu centered above dock buttons, hinge-safe, and beside rails", () => {

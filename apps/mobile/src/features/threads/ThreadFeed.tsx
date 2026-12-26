@@ -9,6 +9,8 @@ import {
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import { Atom } from "effect/reactivity";
+import { assistantActivity, RECORDING_TRANSCRIPT_LABEL } from "@t3tools/client-runtime/voice-input";
+import { mobileTranscripts } from "../voice-input/recordingTranscripts";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -266,6 +268,7 @@ import { CopyTextButton } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
+import { useScrollChrome } from "../layout/ScrollChrome";
 import { copyPromptLink } from "../prompt-links/prompt-link-actions";
 import {
   parseReviewCommentMessageSegments,
@@ -545,6 +548,20 @@ export interface ThreadFeedProps {
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
   { id: "copy-prompt-link", title: msg("Copy prompt link"), image: "link" },
 ];
+
+function AssistantMessageHighlight({ messageId }: { messageId: string }) {
+  const gt = useGT();
+  const active = useSyncExternalStore(
+    assistantActivity.subscribe,
+    () => assistantActivity.get()?.messageId === messageId,
+  );
+  if (!active) return null;
+  return (
+    <View pointerEvents="none" className="absolute inset-0 rounded-[20px] border-2 border-primary">
+      <Text className="absolute -top-3 right-3 rounded-full bg-primary px-2 text-xs text-primary-foreground">{gt`T3 Assistant`}</Text>
+    </View>
+  );
+}
 
 function UserMessageCopyButton(props: {
   readonly text: string;
@@ -942,6 +959,31 @@ function MessageAttachmentFile(props: {
           sizeBytes: String(attachment.sizeBytes),
         });
   const inlineKind = inlineFilePreviewKind(attachment);
+  const transcript = useSyncExternalStore(mobileTranscripts.subscribe, () =>
+    voiceMessageDuration(attachment) !== null
+      ? mobileTranscripts.read(props.environmentId, attachment)
+      : undefined,
+  );
+  if (transcript) {
+    return (
+      <View className="max-w-full gap-2 rounded-[20px] bg-user-bubble px-3.5 py-2.5">
+        <Text selectable className="text-base text-user-bubble-foreground">
+          {transcript}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Play audio`}
+          onPress={openAttachment}
+          onLongPress={() => shareFile(sourceIdentifier)}
+          hitSlop={6}
+        >
+          <Text className="text-xs text-user-bubble-foreground opacity-70">
+            {messages(RECORDING_TRANSCRIPT_LABEL)}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
   if (inlineKind) {
     return (
       <PresentationSource identifier={sourceIdentifier}>
@@ -2972,6 +3014,7 @@ function renderFeedEntry(
                       : null),
               }}
             >
+              <AssistantMessageHighlight messageId={message.id} />
               {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
               {foldRowId !== null ? (
                 <AgentMessageFoldHeader
@@ -5081,7 +5124,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     });
   });
+  const chrome = useScrollChrome();
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    chrome.onScroll(event);
     const { nativeEvent } = event;
     reportHeaderMaterialVisibility(
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
@@ -5763,6 +5808,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
+              chrome.onScrollBeginDrag(event);
               isDraggingRef.current = true;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
@@ -5776,7 +5822,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 reflowSettleFrameRef.current = null;
               }
             }}
-            onScrollEndDrag={() => {
+            onScrollEndDrag={(event) => {
+              chrome.onScrollEndDrag(event);
               isDraggingRef.current = false;
               keyboardDismissDragOriginRef.current = null;
             }}

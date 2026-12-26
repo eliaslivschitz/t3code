@@ -1,3 +1,4 @@
+import { AssistantButton } from "../../voice-input/AssistantButton";
 import { WORKSPACE_DOCK_TABS, selectedWorkspaceDockTab } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
 import { useNavigation } from "@react-navigation/native";
@@ -20,6 +21,7 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
+import { useChromeHidden } from "../ScrollChrome";
 import { openStudio } from "../../studio/openStudio";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
@@ -121,6 +123,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   };
   // UIKit loses accessible names when updating nil-titled items in place.
   const tabBarKey = tabs.map((tab) => `${tab}=${tabLabels[tab]}`).join(":");
+  if (useChromeHidden()) return null;
   return (
     <View
       pointerEvents="box-none"
@@ -128,7 +131,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         position: "absolute",
         left: 0,
         bottom: 0,
-        height: 128,
+        height: Math.max(128, insets.bottom + IOS_TAB_BAR_HEIGHT + 60),
         ...(width === undefined ? { right: 0 } : { width }),
       }}
     >
@@ -172,6 +175,12 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           style={{ flex: 1 }}
         />
       </View>
+      {onCompose ? (
+        <AssistantButton
+          size={44}
+          style={{ right: 18, bottom: insets.bottom + IOS_TAB_BAR_HEIGHT + 8 }}
+        />
+      ) : null}
       <WorkspaceAppsMenu
         anchor={appsMenu.anchor}
         selectedTab={workspace.state.selectedTab}

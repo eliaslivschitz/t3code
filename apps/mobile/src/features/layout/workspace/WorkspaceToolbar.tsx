@@ -1,3 +1,4 @@
+import { useOpenAssistant } from "../../voice-input/AssistantButton";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -37,6 +38,7 @@ export function WorkspaceToolbar(props: {
   readonly sidebar?: boolean;
 }) {
   const gt = useGT();
+  const openAssistant = useOpenAssistant();
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
@@ -168,6 +170,14 @@ export function WorkspaceToolbar(props: {
         onPress={compose.onPress}
       />
     ) : null;
+  const assistantButton =
+    nativeToolbarCompose || headerComposeButton ? (
+      <Toolbar.Button
+        accessibilityLabel={gt`T3 Assistant`}
+        icon="waveform"
+        onPress={openAssistant}
+      />
+    ) : null;
   const searchButton = foldedSearch ? (
     <Toolbar.Button
       identifier="workspace-search"
@@ -237,6 +247,7 @@ export function WorkspaceToolbar(props: {
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {createNativeHeaderMenu(settingsMenu)}
+          {assistantButton}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
         </Toolbar>
@@ -244,6 +255,7 @@ export function WorkspaceToolbar(props: {
         <Toolbar placement="right">
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
+          {assistantButton}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (

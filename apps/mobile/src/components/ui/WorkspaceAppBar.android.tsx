@@ -20,6 +20,7 @@ import { NativeAppBar } from "./NativeAppBar.android";
 import { usePaneRole } from "./Pane";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
+import { useChromeHidden } from "../../features/layout/ScrollChrome";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FOLDER_ICON = require("../../../assets/icons/folder.xml");
@@ -146,6 +147,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  if (useChromeHidden() && !searching) {
+    return <View className="bg-header" style={{ height: paddingTop }} />;
+  }
   const projectsButton = projects ? (
     searching ? (
       <AndroidHeaderIconButton

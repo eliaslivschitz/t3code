@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { useChromeHidden, useSetChromeHidden } from "../layout/ScrollChrome";
 import { MagicComposerQuickConfig } from "./MagicComposerQuickConfig";
 import { MagicRouteCard } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
@@ -976,6 +977,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       acceptsAudio && rawAudioEnabled
         ? (uri, { signal, durationMillis }) =>
             attachVoiceRecording({
+              environmentId: props.environmentId,
               driver: selectedProviderStatus?.driver,
               selectableModels: modelOptions
                 .filter((option) => !option.isHidden)
@@ -1505,29 +1507,50 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const setChromeHidden = useSetChromeHidden();
+  const collapsed =
+    useChromeHidden() &&
+    !props.isDraft &&
+    !props.redirectsApproval &&
+    !isExpanded &&
+    !showsCommandMenu &&
+    !isDictationActive &&
+    !dictationError &&
+    isGeminiLiveIdle &&
+    queuedEdit === null;
   return (
     <Animated.View
+      pointerEvents={collapsed ? "box-none" : "auto"}
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       className="px-[12px]"
       style={{
         paddingTop: 6,
         paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
         backgroundColor:
-          Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
+          Platform.OS === "android" && !collapsed
+            ? themeColorWithAlpha(composerPanel, 1)
+            : undefined,
       }}
     >
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
         className={
-          Platform.OS === "android"
+          Platform.OS === "android" || collapsed
             ? "hidden"
             : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
         }
         pointerEvents="none"
       />
+      {/* Keep the native editor mounted and measured so expanding restores its draft and caret. */}
       <Animated.View
-        className="relative w-full self-center"
-        style={{ maxWidth: props.contentMaxWidth }}
+        className="w-full self-center"
+        accessibilityElementsHidden={collapsed}
+        importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
+        pointerEvents={collapsed ? "none" : "auto"}
+        style={{
+          maxWidth: props.contentMaxWidth,
+          ...(collapsed ? { position: "absolute", bottom: 0, opacity: 0 } : {}),
+        }}
       >
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
@@ -2434,6 +2457,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {collapsed ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Expand composer`}
+          className="size-12 items-center justify-center self-end rounded-full bg-primary shadow-md active:opacity-80"
+          onPress={() => setChromeHidden(false)}
+        >
+          <SymbolView
+            name="square.and.pencil"
+            size={21}
+            tintColor={colors["--color-primary-foreground"]}
+          />
+          {hasContent ? (
+            <View className="absolute end-0 top-0 size-3 rounded-full border-2 border-primary bg-primary-foreground" />
+          ) : null}
+        </Pressable>
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

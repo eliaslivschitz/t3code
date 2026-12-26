@@ -7991,6 +7991,7 @@
   "5e26a7ec14a66804": ["Ta bort tråden ”", ["title"], "”?"],
   "58be89b53188dea6": "Det här rensar konversationshistoriken för den här tråden permanent.",
   "2713f967f437f01d": "Det gick inte att ta bort tråden",
+  "9238aaba56c78cce": "Ge en enda tråd i projektet assistant namnet ”T3 Assistant”.",
   "2a75a0477e58f02c": ["Projekt: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Sök projekt",
@@ -10098,6 +10099,7 @@
     ". Agenten kan använda den länken som den är; ändra dess åtkomst under Inställningar → Miljöer."
   ],
   "000b0df227182d39": "En annan adress…",
+  "5545e315c61946d3": "T3-assistent",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "en länkad miljö",
@@ -11008,6 +11010,7 @@
   "92347683e33e9f02": "Vidarebefordra till den här datorn, för alla appar här",
   "3c7763243445b28d": "Stoppa server",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". Visa anv?ndningsgr?nser"],
   "98221e86b713e652": "Kontrollerar…",
   "82bae19370780d87": "Kontrollera igen",
   "16a8dea865f34121": "Målprojekt",
@@ -22412,6 +22415,7 @@
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Enligt leverant?rerna",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24323,6 +24327,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "Agenten arbetar",
+  "6076fc1cb5edd20d": "Lokal transkribering · Endast ljudet skickades till agenten",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "Agenten stoppades",
   "2c6b8a734a02e77e": "Entries kept",
@@ -24332,7 +24337,6 @@
   "2d84f2abd5fe5225": "Plan klar",
   "2e68456a45daaf5d": "Delat från prompten:",
   "2ecdd4e2c3c8e92d": "Deltagare",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

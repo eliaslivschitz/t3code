@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { useChromeHidden } from "../ScrollChrome";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
@@ -25,6 +26,7 @@ function SidebarColumnHeader(
   const m = useMessages();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
+  const hidden = useChromeHidden() && search.value.length === 0;
   const lastNativeQueryRef = useRef(search.value);
   const rememberSearch = useRememberThreadSearch();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
@@ -57,8 +59,9 @@ function SidebarColumnHeader(
 
   return (
     <NativeStackScreenOptions
-      optionsVersion={[items, sidebar.width]}
+      optionsVersion={[items, sidebar.width, hidden]}
       options={{
+        headerShown: !hidden,
         ...getConnectionAwareBrandHeaderOptions({
           headerWidth: sidebar.width,
           trailingItemCount: items.length,

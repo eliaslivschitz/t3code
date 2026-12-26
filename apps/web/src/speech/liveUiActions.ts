@@ -175,6 +175,18 @@ export function webLiveUiControl(input: {
     run: async (id, value) => {
       const action = actions.find((candidate) => candidate.id === id);
       if (!action) throw new Error("Unknown action. Call list_ui_actions.");
+      if (
+        id.startsWith("open_") &&
+        document.startViewTransition &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        let receipt: string | void = undefined;
+        const transition = document.startViewTransition(async () => {
+          receipt = await action.run(value);
+        });
+        await transition.updateCallbackDone;
+        return receipt;
+      }
       return action.run(value);
     },
   };

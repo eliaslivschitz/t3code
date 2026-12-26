@@ -77,6 +77,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("expandedTabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
         view.expandedTabTitles = value
       }
+      Prop("assistantTitle") { view: T3WorkspaceNavigationView, value: String ->
+        view.assistantTitle = value
+      }
       Prop("newThreadTitle") { view: T3WorkspaceNavigationView, value: String ->
         view.newThreadTitle = value
       }
@@ -121,7 +124,7 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("actionContentColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.actionContentColor = value
       }
-      Events("onTabSelected", "onNewThread", "onOverlayChange")
+      Events("onTabSelected", "onAssistant", "onNewThread", "onOverlayChange")
     }
   }
 }
@@ -135,11 +138,13 @@ class T3WorkspaceNavigationView(
   override val shouldUseAndroidLayout = true
 
   private val onTabSelected by EventDispatcher()
+  private val onAssistant by EventDispatcher()
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
   var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
+  var assistantTitle by mutableStateOf("")
   var newThreadTitle by mutableStateOf("New thread")
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
@@ -344,7 +349,13 @@ class T3WorkspaceNavigationView(
             )
           }
         }
-        newThreadButton(fraction) {
+        if (assistantTitle.isNotEmpty()) {
+          railButton(fraction, assistantTitle, R.drawable.t3_assistant) {
+            expanded = false
+            onAssistant(emptyMap<String, Any>())
+          }
+        }
+        railButton(fraction, newThreadTitle, R.drawable.t3_new_thread) {
           expanded = false
           onNewThread(emptyMap<String, Any>())
         }
@@ -362,7 +373,7 @@ class T3WorkspaceNavigationView(
 
   /** The collapsed FAB widens with the rail and reveals its label as it goes. */
   @Composable
-  private fun newThreadButton(fraction: Float, onClick: () -> Unit) {
+  private fun railButton(fraction: Float, title: String, icon: Int, onClick: () -> Unit) {
     Surface(
       onClick = onClick,
       enabled = newEnabled,
@@ -375,15 +386,15 @@ class T3WorkspaceNavigationView(
         .height(FAB_SIZE)
         .width(lerp(FAB_SIZE, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
         .alpha(if (newEnabled) 1f else DISABLED_ALPHA)
-        .semantics { contentDescription = newThreadTitle },
+        .semantics { contentDescription = title },
     ) {
       Row(
         Modifier.padding(start = (FAB_SIZE - ICON_SIZE) / 2).clipToBounds(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(painterResource(R.drawable.t3_new_thread), contentDescription = null)
+        Icon(painterResource(icon), contentDescription = null)
         Text(
-          newThreadTitle,
+          title,
           Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
           style = MaterialTheme.typography.labelLarge,
           fontSize = (14 * textScale).sp,

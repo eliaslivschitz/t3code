@@ -39,6 +39,7 @@ import { useRootContext, View } from "nitro-ui-renderer";
 
 import type { TabRoutes } from "../routes.ts";
 import { useIOSChromePosture } from "../ui/chromePosture.ts";
+import { ScrollingStackScreen } from "./ScrollingStackScreen.tsx";
 import {
   GroupStack,
   isPresentedOptions,
@@ -561,8 +562,10 @@ function SheetSplitNavigator({
     }
     const role = index === 0 ? "sidebar" : "detail";
     return (
-      <StackScreen
+      <ScrollingStackScreen
         key={route.key}
+        routeKey={route.key}
+        tabRoot={index === 0}
         title={descriptor.options.title ?? route.name}
         headerShown={descriptor.options.headerShown ?? true}
         headerTintColor={descriptor.options.headerTintColor}
@@ -578,7 +581,7 @@ function SheetSplitNavigator({
         tabBarBadge={undefined}
       >
         <SplitRoleContext.Provider value={role}>{descriptor.render()}</SplitRoleContext.Provider>
-      </StackScreen>
+      </ScrollingStackScreen>
     );
   });
 

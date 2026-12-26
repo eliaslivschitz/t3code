@@ -1,3 +1,4 @@
+import { requestAssistant } from "@t3tools/client-runtime/voice-input";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -20,7 +21,12 @@ function Composer({ thread = "thread" }: { thread?: string }) {
     <GeminiLiveButton
       owner={{ target, environmentId, open: () => {} }}
       here={typeof running === "object" && running.threadId === target.threadId}
-      options={() => ({ thread })}
+      options={() => ({
+        thread,
+        threadId: target.threadId,
+        onSendMessage: async () => {},
+        uiActions: { list: () => [], run: async () => {} },
+      })}
     />
   );
 }
@@ -31,6 +37,32 @@ function windowCalls() {
   stack.defer(() => act(endLiveCall));
   return stack;
 }
+
+it("opens the microphone once, only when the requested assistant thread mounts", async () => {
+  const open = vi
+    .mocked(openGeminiLive)
+    .mockClear()
+    .mockResolvedValue(() => true);
+  await using _calls = windowCalls();
+  requestAssistant({ environmentId, id: ThreadId.make("inbox") }, () => ({
+    screen: "projects",
+    projects: [],
+    threads: [],
+  }));
+  await using _first = await render(<Composer thread="elsewhere" />);
+  expect(open).not.toHaveBeenCalled();
+  await using _second = await render(<Composer thread="inbox" />);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  const options = open.mock.calls[0]![0];
+  expect(options.assistantScreen).toBe("projects");
+  expect(options.threadId).toBe("inbox");
+  expect(await options.uiActions?.run("read_workspace", undefined)).toBe(
+    JSON.stringify({ screen: "projects", threads: [] }),
+  );
+  await act(endLiveCall);
+  await using _third = await render(<Composer thread="inbox" />);
+  expect(open).toHaveBeenCalledTimes(1);
+});
 
 it("ends screen sharing independently and carries the call on past its composer", async () => {
   vi.mocked(openGeminiLive).mockImplementation(async (options) => {

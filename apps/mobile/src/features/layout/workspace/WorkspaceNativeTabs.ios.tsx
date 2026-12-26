@@ -1,4 +1,5 @@
 import { useMessages } from "gt-react-native";
+import { useChromeHidden } from "../ScrollChrome";
 import { WORKSPACE_TAB_LABELS, NAVIGATION_TAB_ICONS } from "./navigation-tabs";
 import {
   useEffect,
@@ -170,6 +171,7 @@ export function WorkspaceNativeTabs(props: {
   const appsMenu = useWorkspaceAppsMenuAnchor();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
+  const chromeHidden = useChromeHidden();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -227,7 +229,7 @@ export function WorkspaceNativeTabs(props: {
       <WorkspaceColumnMetricsContext value={sharedColumnMetrics}>
         <Tabs.Host
           navStateRequest={request}
-          tabBarHidden={props.hidden || !systemTabBar}
+          tabBarHidden={props.hidden || !systemTabBar || chromeHidden}
           ios={{
             tabBarControllerMode: "tabBar",
             tabBarMinimizeBehavior: "never",

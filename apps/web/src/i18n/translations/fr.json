@@ -8100,6 +8100,7 @@
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
   "58be89b53188dea6": "Cela efface définitivement l’historique de conversation de ce fil.",
   "2713f967f437f01d": "Échec de la suppression du fil",
+  "9238aaba56c78cce": "Dans le projet « assistant », nommez un seul fil « T3 Assistant ».",
   "2a75a0477e58f02c": ["Projets : ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Rechercher des projets",
@@ -10212,6 +10213,7 @@
     ". L’agent peut utiliser cette association telle quelle ; modifiez son accès dans Paramètres → Environnements."
   ],
   "000b0df227182d39": "Autre adresse…",
+  "5545e315c61946d3": "Assistant T3",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "un environnement associé",
@@ -11120,6 +11122,7 @@
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". Voir les limites d?utilisation"],
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
   "16a8dea865f34121": "Projet de destination",
@@ -22656,6 +22659,7 @@
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "451292eabe8e5d5a": [["environment"], " : ", ["error"]],
+  "11899d20ebca6134": "Donn?es des fournisseurs",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -24604,6 +24608,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "L’agent travaille",
+  "6076fc1cb5edd20d": "Transcription locale · Seul l’audio a été envoyé à l’agent",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "Agent arrêté",
   "2c6b8a734a02e77e": "Entries kept",
@@ -24613,7 +24618,6 @@
   "2d84f2abd5fe5225": "Plan prêt",
   "2e68456a45daaf5d": "Divisé depuis le prompt :",
   "2ecdd4e2c3c8e92d": "Participants",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

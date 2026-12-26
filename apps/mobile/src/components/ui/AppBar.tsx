@@ -2,6 +2,7 @@ import { useGT, useLocale, useMessages } from "gt-react-native";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 
 import { Toolbar } from "./Toolbar";
+import { useChromeHidden } from "../../features/layout/ScrollChrome";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type {
   HeaderBarButtonMailSearchToolbarItem,
@@ -172,6 +173,7 @@ export function AppBar(props: AppBarProps) {
     !compactSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
+  const hidden = useChromeHidden() && !props.onClose && !ownsInspectorBar;
   if (props.embedded || props.sheet) return null;
   const { title, subtitle } =
     props.titleMenu?.items.length && !groupTrailing
@@ -185,10 +187,11 @@ export function AppBar(props: AppBarProps) {
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale, hidden]}
         options={{
           // The Duo needs its bar to dismiss the keyboard, and iPad may place search there.
-          headerShown: !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
+          headerShown:
+            !hidden && !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
           headerBackVisible:
             props.onClose === undefined &&
             splitBack === null &&
@@ -211,26 +214,30 @@ export function AppBar(props: AppBarProps) {
             : undefined),
           ...(search
             ? {
-                unstable_headerToolbarItems: compactSearch
-                  ? () => [
-                      createNativeMailSearchToolbarItem(
-                        {
-                          showsSearchDismissButton: true,
-                          placeholder: search.compactPlaceholder ?? search.placeholder,
-                          onSearchTextChange: search.onChangeText,
-                          searchTextChangeId: `${headerId}-search-text`,
-                          ...(menu
-                            ? {
-                                filterButtonId: `${headerId}-filter`,
-                                filterSystemImageName: iosIcon(menu.icon),
-                                filterMenu: { title: menu.title, items: mailMenuItems(menu.items) },
-                              }
-                            : undefined),
-                        },
-                        m,
-                      ),
-                    ]
-                  : () => [],
+                unstable_headerToolbarItems:
+                  compactSearch && !hidden
+                    ? () => [
+                        createNativeMailSearchToolbarItem(
+                          {
+                            showsSearchDismissButton: true,
+                            placeholder: search.compactPlaceholder ?? search.placeholder,
+                            onSearchTextChange: search.onChangeText,
+                            searchTextChangeId: `${headerId}-search-text`,
+                            ...(menu
+                              ? {
+                                  filterButtonId: `${headerId}-filter`,
+                                  filterSystemImageName: iosIcon(menu.icon),
+                                  filterMenu: {
+                                    title: menu.title,
+                                    items: mailMenuItems(menu.items),
+                                  },
+                                }
+                              : undefined),
+                          },
+                          m,
+                        ),
+                      ]
+                    : () => [],
                 headerSearchBarOptions: compactSearch
                   ? undefined
                   : {

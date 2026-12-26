@@ -1,4 +1,5 @@
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
+import { useChromeHidden } from "../ScrollChrome";
 import { isSharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
@@ -127,6 +128,7 @@ function WorkspaceRootContent() {
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
+  const hidden = useChromeHidden() && tab.searchMode === "resting";
   const bottomClearance =
     layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
       ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
@@ -162,6 +164,7 @@ function WorkspaceRootContent() {
       >
         <NativeStackScreenOptions
           optionsVersion={[
+            hidden,
             settingsOpen,
             state.selectedTab,
             width,
@@ -174,7 +177,7 @@ function WorkspaceRootContent() {
               : enabled.length
                 ? m(TAB_TITLES[state.selectedTab])
                 : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
-            headerShown: true,
+            headerShown: !hidden,
             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
               ? { backgroundColor: "transparent" }

@@ -1182,7 +1182,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   /// screens (like ThreadScreen) or a split view's secondary detail column.
   private func syncTabRootInsets() {
     guard let controller else { return }
-    let extra = usesRail ? 0 : extraTabRootBottomInset(for: controller)
+    let extra = usesRail || Self.pushed ? 0 : extraTabRootBottomInset(for: controller)
     for tabChild in controller.viewControllers ?? [] {
       if let split = Self.firstSplitViewController(in: tabChild) {
         let primary = split.viewController(for: .primary) as? UINavigationController
@@ -1306,9 +1306,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let column = sidebarPlacement == nil ? nil : sidebarColumnView(in: controller)
     attach(to: column ?? controller.view)
-    // Inside the sidebar column the bar leaves with the sidebar; only the window-level bar fades.
-    let hidden =
-      rail || (column == nil && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))
+    let hidden = rail || Self.pushed || (column == nil && isActiveSplitSidebarHidden(in: controller))
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)

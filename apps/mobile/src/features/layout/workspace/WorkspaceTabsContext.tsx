@@ -4,6 +4,7 @@ import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } 
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { useSetChromeHidden } from "../ScrollChrome";
 import {
   isSharedSlotTab,
   effectiveHiddenNavigationTabs,
@@ -113,7 +114,9 @@ export function WorkspaceTabsProvider(props: {
   // Keeps the tab state alive without re-rendering this provider on each change.
   useAtomMount(model.resolved);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const setChromeHidden = useSetChromeHidden();
   const dispatch = (action: WorkspaceTabsAction) => {
+    if (action.type === "select") setChromeHidden(false);
     registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
     if (action.type === "select" && isSharedSlotTab(action.tab))
       void savePreferences({ sharedSlotTab: action.tab });

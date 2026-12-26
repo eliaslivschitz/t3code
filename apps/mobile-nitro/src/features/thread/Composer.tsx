@@ -79,11 +79,16 @@ import {
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
-import { openStudio, openVoiceSettings } from "../../navigation/rootNavigation.ts";
+import {
+  collapseScrollChrome,
+  collapsedChromeRouteAtom,
+  openStudio,
+  openVoiceSettings,
+} from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -163,6 +168,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RoundAction } from "../../ui/RoundAction.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -196,7 +202,13 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
-import { globalVoiceSession } from "../voice/voiceSession.ts";
+import {
+  appleTranscriber,
+  globalVoiceSession,
+  isLocalAppleSpeechAvailable,
+} from "../voice/voiceSession.ts";
+import { nitroTranscripts } from "../../state/recordingTranscripts.ts";
+import { transcribeLocalRecording } from "@t3tools/client-runtime/voice-input";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -405,8 +417,23 @@ function SendButton(props: {
 }
 
 /** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
-function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
+function ComposerSurface(props: {
+  readonly radius: number;
+  readonly collapsed?: boolean;
+  readonly children: React.ReactNode;
+}) {
   const theme = useTheme();
+  const m = useMessages();
+  if (props.collapsed) {
+    return (
+      <RoundAction
+        title={m(msg("Expand composer"))}
+        icon="square.and.pencil"
+        layout={{ alignSelf: "flex-end" }}
+        onPress={() => collapseScrollChrome(null)}
+      />
+    );
+  }
   return (
     <View
       style={{
@@ -706,6 +733,9 @@ export const Composer = memo(function Composer(props: {
           barLine + 2
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const route = useRoute();
+  const collapsed = useAtomValue(collapsedChromeRouteAtom, (key) => key === route.key);
+  const [focused, setFocused] = useState(false);
   const editor = useRef<ComposerEditorHandle | null>(null);
   const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
@@ -1027,8 +1057,8 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (path, { signal, durationMillis }) =>
-            addVoiceRecording({
+        ? async (path, { signal, durationMillis }) => {
+            const attachment = await addVoiceRecording({
               key: composerDraftKey(props.threadRef),
               environmentId,
               path,
@@ -1040,7 +1070,18 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-            })
+            });
+            if (!attachment) return "cancelled" as const;
+            return {
+              reading: nitroTranscripts.capture(environmentId, attachment, (captionSignal) =>
+                transcribeLocalRecording(
+                  isLocalAppleSpeechAvailable() ? appleTranscriber : null,
+                  path,
+                  captionSignal,
+                ),
+              ),
+            };
+          }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
@@ -1695,6 +1736,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     replaceDraft(next, range.start + inserted.length);
+    if (collapsed) collapseScrollChrome(null);
     editor.current?.focus();
   };
   const latestInsertCitation = useRef(insertCitation);
@@ -2044,7 +2086,22 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
-      <ComposerSurface radius={pillRadius}>
+      <ComposerSurface
+        radius={pillRadius}
+        collapsed={
+          collapsed &&
+          !focused &&
+          !dictating &&
+          !dictation.sendQueued &&
+          !props.inline &&
+          props.run !== undefined &&
+          props.run.userInput === null &&
+          !redirectsApproval &&
+          queuedEdit === null &&
+          trigger === null &&
+          !usageOpen
+        }
+      >
         {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
             <AttachmentStrip
@@ -2092,9 +2149,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(next) => {
+                  setFocused(next);
+                  props.onFocusChange?.(next);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;

@@ -31,7 +31,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { assistantActivity } from "@t3tools/client-runtime/voice-input";
+import { memo, use, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -672,6 +673,10 @@ function UserTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const highlighted = useSyncExternalStore(
+    assistantActivity.subscribe,
+    () => assistantActivity.get()?.messageId === row.message.id,
+  );
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const sender = messageSenderReference(row.message);
@@ -1150,6 +1155,9 @@ function UserTimelineRow({
       className="group @container flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
+      {highlighted ? (
+        <span className="me-1 text-xs font-medium text-primary">{gt`T3 Assistant`}</span>
+      ) : null}
       {userMessage.attribution === "t3code" ? (
         <p
           className="me-1 text-2xs text-muted-foreground/70"
@@ -1191,6 +1199,7 @@ function UserTimelineRow({
       <div
         className={cn(
           "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
+          highlighted && "ring-2 ring-primary",
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
@@ -1247,6 +1256,7 @@ function UserTimelineRow({
                       key={file.id}
                       name={file.name}
                       voiceDuration={voiceMessageDuration(file)}
+                      recordingBytes={file.sizeBytes}
                       variant={audioOnly ? "bubble" : "chip"}
                       environmentId={ctx.activeThreadEnvironmentId}
                       resource={

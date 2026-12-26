@@ -1,3 +1,4 @@
+import { useChromeHidden } from "../ScrollChrome";
 import {
   NAVIGATION_TAB_LABELS,
   WORKSPACE_DOCK_TABS,
@@ -75,6 +76,8 @@ interface NativeNavigationProps extends ViewProps {
   readonly onTabSelected: (
     event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
   ) => void;
+  readonly onAssistant: () => void;
+  readonly assistantTitle: string;
   readonly onNewThread: () => void;
   readonly onOverlayChange: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
 }
@@ -94,6 +97,7 @@ function nativeColor(value: string) {
 
 export function AndroidWorkspaceNavigation(props: {
   readonly onNewThread: () => void;
+  readonly onAssistant?: () => void;
   readonly rail?: boolean;
   readonly floating?: boolean;
   readonly fillWidth?: boolean;
@@ -111,6 +115,7 @@ export function AndroidWorkspaceNavigation(props: {
   const toolbar = useToolbarLayout();
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
+  const hidden = useChromeHidden() || keyboardVisible;
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
@@ -131,11 +136,11 @@ export function AndroidWorkspaceNavigation(props: {
     workspace.state.selectedTab,
     root?.settingsOpen ?? false,
   );
-  if (!rail && keyboardVisible && appsMenu.anchor !== null) {
+  if (!rail && hidden && appsMenu.anchor !== null) {
     appsMenu.close();
   }
   const selectedTab = appsMenu.anchor !== null ? "apps" : resolvedSelectedTab;
-  if (!rail && keyboardVisible) return null;
+  if (!rail && hidden) return null;
 
   const selectTab = (tab: AndroidWorkspaceNavigationTab) => {
     Keyboard.dismiss();
@@ -234,6 +239,12 @@ export function AndroidWorkspaceNavigation(props: {
           tabs={tabs}
           tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
           expandedTabTitles={{ pullRequests: gt`Pull requests` }}
+          assistantTitle={props.onAssistant ? gt`T3 Assistant` : ""}
+          onAssistant={() => {
+            Keyboard.dismiss();
+            if (appsMenu.anchor !== null) appsMenu.close();
+            props.onAssistant?.();
+          }}
           newThreadTitle={gt`New thread`}
           selectedTab={selectedTab}
           dark={themeAppearance === "dark"}

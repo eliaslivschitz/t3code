@@ -1,4 +1,5 @@
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
+import { assistantActivity, assistantHighlightsThread } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -66,6 +67,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -1587,6 +1589,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
+  const assistantHighlight = useSyncExternalStore(assistantActivity.subscribe, () =>
+    assistantHighlightsThread(thread),
+  );
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
@@ -2604,6 +2609,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
+  const highlight = assistantHighlight ? (
+    <View pointerEvents="none" className="absolute inset-0 rounded-xl border-2 border-primary" />
+  ) : null;
   const rowBackgroundClassName = rowAppearance.className;
   const sidebarDensityPadding =
     sidebarPane && density !== "default"
@@ -2683,6 +2691,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={cardStyle}
       >
+        {highlight}
         {props.outline?.color ? (
           <ThreadGroupTint color={props.outline.color} end={props.groupEnd === true} />
         ) : null}
@@ -2733,6 +2742,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={slimStyle}
       >
+        {highlight}
         <View
           className={cn(
             "flex-row items-center gap-2 min-h-[38px] py-1.5",

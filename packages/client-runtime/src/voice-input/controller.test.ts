@@ -12,6 +12,7 @@ import {
 import { msg, mSource } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
+import { recordingTranscripts } from "./recordingTranscripts.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -121,6 +122,31 @@ describe("environment voice input", () => {
       error: "Attachment limit reached.",
       errorAction: "retry",
     });
+  });
+
+  it("sends the audio before its local transcript finishes and keeps the text out of the draft", async () => {
+    const speech = deferred<string>();
+    const saved = deferred<string>();
+    const captions = recordingTranscripts({ read: () => null, write: saved.resolve });
+    const file = { name: "recording-1798324437927-144016ms.m4a", sizeBytes: 1234 };
+    const sent = vi.fn();
+    const { controller, deleted, commits } = createHarness({
+      getRecordingHandler: () => async () => ({
+        reading: captions.capture("local", file, () => speech.promise),
+      }),
+      onDraftCommitted: sent,
+    });
+    await controller.start();
+    await controller.stop();
+    expect(sent).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([]);
+    speech.resolve("  שלום  ");
+    const stored = await saved.promise;
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    expect(commits).toEqual([]);
+    const reopened = recordingTranscripts({ read: () => stored, write: vi.fn() });
+    expect(reopened.read("local", file)).toBe("שלום");
+    expect(reopened.read("other", file)).toBeUndefined();
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {

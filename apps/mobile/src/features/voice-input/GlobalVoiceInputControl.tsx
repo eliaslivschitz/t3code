@@ -1,9 +1,19 @@
-import { isFloatingDictation } from "@t3tools/client-runtime/voice-input";
+import {
+  assistantActivity,
+  assistantActionLabel,
+  isFloatingDictation,
+} from "@t3tools/client-runtime/voice-input";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
@@ -22,7 +32,51 @@ const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
+function AssistantNotice() {
+  const activity = useSyncExternalStore(assistantActivity.subscribe, assistantActivity.get);
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  if (!activity) return null;
+  return (
+    <Animated.View
+      key={activity.action}
+      entering={ENTERING}
+      pointerEvents="none"
+      className="absolute inset-x-3 items-center"
+      style={{ top: insets.top + 8 }}
+    >
+      <View
+        className="flex-row items-center gap-2 rounded-full border border-primary bg-card px-3 py-2 shadow-md"
+        accessibilityLiveRegion="polite"
+      >
+        <SymbolView name="robot" size={18} tintColorClassName="accent-primary" type="monochrome" />
+        <Text className="font-t3-bold text-xs text-primary">{gt`T3 Assistant`}</Text>
+        <Text className="shrink text-xs text-foreground" numberOfLines={1}>
+          {assistantActionLabel(activity.action, m)}
+        </Text>
+      </View>
+    </Animated.View>
+  );
+}
+
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
+  const reveal = useSharedValue(1);
+  const screenStyle = useAnimatedStyle(() => ({
+    opacity: 0.85 + reveal.value * 0.15,
+    transform: [{ translateY: (1 - reveal.value) * 8 }],
+  }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tab changes can reuse the same native route without a push animation
+  useEffect(
+    () =>
+      assistantActivity.subscribe(() => {
+        const action = assistantActivity.get()?.action;
+        if (!action?.startsWith("open_") && action !== "new_thread_in_project") return;
+        reveal.set(0);
+        reveal.set(withTiming(1, { duration: 200, reduceMotion: ReduceMotion.System }));
+      }),
+    [reveal],
+  );
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
   const session = liveCallSession();
@@ -41,8 +95,11 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
     ) : null;
   return (
     <>
-      <View className="flex-1">{props.children}</View>
+      <Animated.View className="flex-1" style={screenStyle}>
+        {props.children}
+      </Animated.View>
       <PhoneStepsPage />
+      <AssistantNotice />
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
     </>
   );

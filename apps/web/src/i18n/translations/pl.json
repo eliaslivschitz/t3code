@@ -8827,6 +8827,7 @@
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
+  "9238aaba56c78cce": "W projekcie „assistant” nadaj jednemu wątkowi nazwę „T3 Assistant”.",
   "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Szukaj projektów",
@@ -11154,6 +11155,7 @@
     ". Agent może użyć tego powiązania w obecnej formie; zmień jego dostęp w Ustawienia → Środowiska."
   ],
   "000b0df227182d39": "Inny adres…",
+  "5545e315c61946d3": "Asystent T3",
   "39b6e84086405b36": ["End ", ["provider"], " call"],
   "2d39612f6b4a6ea8": ["Back to the ", ["provider"], " call"],
   "02a9a9ff42e37247": "powiązane środowisko",
@@ -12075,6 +12077,7 @@
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
   "3c7763243445b28d": "Zatrzymaj serwer",
   "fe0eb900070652f4": "Thread statistics",
+  "f1c2e00744e190ef": [["label"], " ", ["value"], ". Zobacz limity u?ycia"],
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
   "16a8dea865f34121": "Projekt docelowy",
@@ -24219,6 +24222,7 @@
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "11899d20ebca6134": "Wed?ug dostawc?w",
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -26216,6 +26220,7 @@
   "2bce08beb53f3937": "No linked branches",
   "2bd786323dd57195": "Reset automatic routing confidence to default",
   "2be7f9273c3c54d2": "Agent pracuje",
+  "6076fc1cb5edd20d": "Transkrypcja lokalna · Do agenta wysłano tylko dźwięk",
   "2c07f1cb8296991d": "Pick a script first.",
   "2c2d9096a1acc7c6": "Zatrzymano agenta",
   "2c6b8a734a02e77e": "Entries kept",
@@ -26225,7 +26230,6 @@
   "2d84f2abd5fe5225": "Plan gotowy",
   "2e68456a45daaf5d": "Podzielono z promptu:",
   "2ecdd4e2c3c8e92d": "Uczestnicy",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f506c0fc9c91b0a": "Overridden",
   "2f8c7afff475f9fa": "Triggers",

@@ -107,6 +107,14 @@ export function useSelectedSplitDetail(tab: keyof TabRoutes): SelectedSplitDetai
 let container: Container | null = null;
 let queued: AppLink | null = null;
 
+export const collapsedChromeRouteAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+export function collapseScrollChrome(routeKey: string | null) {
+  if (appAtomRegistry.get(collapsedChromeRouteAtom) === routeKey) return;
+  appAtomRegistry.set(collapsedChromeRouteAtom, routeKey);
+  syncComposeTabVisibility();
+}
+
 /** The `ref` for App's NavigationContainer. */
 export function attachRootNavigation(ref: Container | null): void {
   container = ref;
@@ -162,7 +170,10 @@ export function syncComposeTabVisibility(): void {
   const splitLayout =
     selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
   const platform = Platform.OS === "android" ? "android" : "ios";
-  setComposeTabHidden(shouldHideComposeTabBar({ platform, splitLayout, visibleBaseRouteCount }));
+  setComposeTabHidden(
+    appAtomRegistry.get(collapsedChromeRouteAtom) !== null ||
+      shouldHideComposeTabBar({ platform, splitLayout, visibleBaseRouteCount }),
+  );
 }
 
 /** Whether the active tab stack has a poppable screen (respecting expanded split root depth). */
@@ -683,6 +694,7 @@ export function openAppLink(link: AppLink): void {
 /** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves prompt links. */
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
+  collapseScrollChrome(null);
   const params = route ? routeParams(route) : {};
   const threadRef: ScopedThreadRef | null =
     typeof params.environmentId === "string" && typeof params.threadId === "string"

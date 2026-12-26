@@ -1,4 +1,5 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
+import { useScrollChrome } from "../../hooks/useScrollChrome";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { usageProviderOfDriver } from "@t3tools/client-runtime/state/usage-attribution";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -222,6 +223,7 @@ export function UsagePage() {
   const linkedToLimits = search.breakdown !== undefined || search.tab === "limits";
   const metric = linkedToLimits ? "limits" : preferences.metric;
   const showingLimits = metric === "limits";
+  const { hidden: chromeHidden, attachHeader: attachChromeHeader } = useScrollChrome(metric);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
@@ -545,7 +547,11 @@ export function UsagePage() {
   return (
     <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+        <header
+          ref={attachChromeHeader}
+          hidden={chromeHidden}
+          className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2"
+        >
           {topbarContent}
           <AppRouteModalClose />
         </header>

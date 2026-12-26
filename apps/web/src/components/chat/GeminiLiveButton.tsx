@@ -1,5 +1,7 @@
 import { useStudioOpener } from "../studio/StudioWorkspace";
 import {
+  assistantRequest,
+  takeAssistantRequest,
   isLiveKeyFailure,
   liveCallFailureText,
   liveProviderNames,
@@ -102,6 +104,16 @@ export function GeminiLiveButton({
   const shown = here && presented;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the window's call pill that this composer shows the call
   useEffect(() => (shown ? presentVoiceOwner(LIVE_CALL_PRESENTER) : undefined), [shown]);
+
+  const request = useSyncExternalStore(assistantRequest.subscribe, assistantRequest.get);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request when its composer has mounted
+  useEffect(() => {
+    if (!request || disabled || !presented || running || document.hidden) return;
+    const session = takeAssistantRequest(request, owner.environmentId, options());
+    if (!session) return;
+    toastManager.close(PROBLEM_TOAST);
+    startLiveCall(owner, session, report);
+  });
 
   function report(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
     toastManager.add({

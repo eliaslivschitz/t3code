@@ -13,6 +13,7 @@ import { useScaledTextRole } from "../../features/settings/appearance/useScaledT
 import { useToolbarLayout } from "./useToolbarLayout";
 import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
+import { useChromeHidden } from "../../features/layout/ScrollChrome";
 
 export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
@@ -56,6 +57,7 @@ export function AndroidScreenHeader(props: {
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
   const inFormSheet = use(RoutedFormSheetContext);
+  const hidden = useChromeHidden() && !inFormSheet && !props.embedded;
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
@@ -63,6 +65,7 @@ export function AndroidScreenHeader(props: {
     headerWidth >= 600,
   );
 
+  if (hidden) return <View className="bg-header" style={{ height: paddingTop }} />;
   return (
     <View
       onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}

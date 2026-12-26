@@ -59,7 +59,7 @@ export interface WorkspaceAppEntry {
   readonly selected: boolean;
 }
 
-const RAIL_FAB_BLOCK_HEIGHT = 60;
+const RAIL_FAB_BLOCK_HEIGHT = 2 * 60;
 const RAIL_ITEM_HEIGHT = 48;
 const RAIL_ITEM_STRIDE = 52;
 const RAIL_BOTTOM_PADDING = 12;

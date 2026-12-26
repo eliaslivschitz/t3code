@@ -162,6 +162,7 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { useScrollChrome } from "../hooks/useScrollChrome";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -172,6 +173,9 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readThreadShells,
+  readVisibleThreadShells,
+  readProjects,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -288,6 +292,8 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
+import { requestAssistant, resolveAssistantThread } from "@t3tools/client-runtime/voice-input";
+import { useLiveCall } from "../speech/liveCall";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -1050,6 +1056,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const composerRef = useComposerHandleContext();
+  const currentCall = useLiveCall();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -3852,9 +3859,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const {
+    hidden: chromeHidden,
+    attach: attachChrome,
+    reveal: revealChrome,
+  } = useScrollChrome(searchFocused || dragState !== null ? null : (routeRowKey ?? ""));
   return (
-    <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+    <SidebarFolderDrop ref={attachChrome}>
+      <SidebarChromeHeader isElectron={isElectron} hidden={chromeHidden} />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -3869,7 +3881,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup
-            className="z-[1]"
+            className={cn("z-[1]", chromeHidden && "sr-only")}
+            onFocusCapture={revealChrome}
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (
@@ -3883,6 +3896,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }}
           >
             <SidebarThreadHeader
+              onAssistant={() => {
+                if (currentCall) {
+                  currentCall.owner.open();
+                  return;
+                }
+                const thread = resolveAssistantThread(readThreadShells(), projects);
+                if (!thread) {
+                  toastManager.add({
+                    type: "info",
+                    title: gt`Name one thread “T3 Assistant” in the assistant project.`,
+                  });
+                  return;
+                }
+                requestAssistant(thread, () => ({
+                  screen: router.state.matches.at(-1)?.routeId ?? "/",
+                  projects: readProjects(),
+                  threads: readVisibleThreadShells(),
+                }));
+                void navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
+              }}
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu
@@ -4646,7 +4679,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter isElectron={isElectron} />
+      <SidebarChromeFooter isElectron={isElectron} hidden={chromeHidden} />
     </SidebarFolderDrop>
   );
 }

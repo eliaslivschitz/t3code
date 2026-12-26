@@ -7,6 +7,7 @@ import {
   entersAtOnce,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  transcribeEnvironmentPcm,
   getSpeechModelDownloadOutcome,
   replacementForRange,
   prewarmEnvironmentSpeech,
@@ -25,6 +26,7 @@ import {
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   EnvironmentId,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import type {
@@ -58,6 +60,8 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import { transcribeAppleRecording } from "./browserVoiceInput";
+import { webTranscripts } from "./recordingTranscripts";
 import { readCorrectionTerms } from "./correctionTerms";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -136,7 +140,7 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<File | void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -714,7 +718,32 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            const file = await current.attachAudio(encodeSpeechWav(samples));
+            if (!file || !grantId || cloudProvider || (!onDevice && !destination.clientHost))
+              return;
+            const consent = bindAudioGrant(grantId);
+            const pcm = new Uint8Array(samples.buffer);
+            void webTranscripts.capture(
+              current.environmentId,
+              { name: file.name, sizeBytes: file.size },
+              async (captionSignal) => {
+                if (!consent()) return "";
+                const speechLanguage = startContext.clientSettings.speechLanguage;
+                if (onDevice)
+                  return transcribeAppleRecording(pcm, speechLanguage, consent, captionSignal);
+                if (!prepared) return "";
+                const result = await runEnvironmentSpeech(
+                  transcribeEnvironmentPcm(
+                    prepared,
+                    pcm,
+                    { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage },
+                    consent,
+                  ),
+                  { signal: captionSignal },
+                );
+                return result.text;
+              },
+            );
           }
         : null,
       label: latestRef.current.input.label ?? null,

@@ -1,4 +1,6 @@
 import {
+  assistantRequest,
+  takeAssistantRequest,
   isLiveKeyFailure,
   liveCaptionPlaceholder,
   liveCaptionStatus,
@@ -10,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
@@ -108,7 +110,10 @@ export function useGeminiLiveCall(ownerKey: string, hidden: boolean): GeminiLive
   };
 }
 
-function LiveIconButton(props: {
+function LiveIconButton({
+  buttonRef,
+  ...props
+}: {
   readonly buttonRef?: Ref<ViewInstance> | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
@@ -129,7 +134,7 @@ function LiveIconButton(props: {
   const { onLongPress, onPress, onTouchStart } = props;
   return (
     <Pressable
-      ref={props.buttonRef}
+      ref={buttonRef}
       collapsable={false}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
@@ -382,8 +387,32 @@ export function GeminiLiveComposerControl(props: {
   const provider = idle ? selectedProvider : (snapshot.call?.provider ?? "gemini");
   const camera = snapshot.visual === "camera";
   const screen = snapshot.visual === "screen";
-  if (idle && (Option.isNone(prepared) || !isLiveDuplexAudioAvailable())) return null;
   const name = liveProviderNames[provider];
+  const available = Option.isSome(prepared) && isLiveDuplexAudioAvailable();
+  const focused = useIsFocused();
+  const request = useSyncExternalStore(assistantRequest.subscribe, assistantRequest.get);
+  function start(options: LiveCallOptions) {
+    void session.start(
+      props.owner,
+      { ...options, provider, preferences: book.preferences(provider), onRecord: book.saveCall },
+      { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
+    );
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request once navigation reaches its owner
+  useEffect(() => {
+    if (
+      !request ||
+      !focused ||
+      !available ||
+      props.disabled ||
+      props.call.running ||
+      AppState.currentState !== "active"
+    )
+      return;
+    const options = takeAssistantRequest(request, props.owner.environmentId, props.options());
+    if (options) start(options);
+  });
+  if (idle && !available) return null;
   const openPopup = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     phoneButtonRef.current?.measureInWindow((x, y, width, height) => {
@@ -421,16 +450,7 @@ export function GeminiLiveComposerControl(props: {
             session.hangUp();
             return;
           }
-          void session.start(
-            props.owner,
-            {
-              ...props.options(),
-              provider,
-              preferences: book.preferences(provider),
-              onRecord: book.saveCall,
-            },
-            { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
-          );
+          start(props.options());
         }}
       >
         {snapshot.phase === "active" && snapshot.call ? (

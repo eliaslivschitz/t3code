@@ -111,12 +111,12 @@ export interface VoiceRecorder {
 export type VoiceRecordingHandler = (
   uri: string,
   options: { readonly signal: AbortSignal; readonly durationMillis?: number },
-) => Promise<void | "cancelled">;
+) => Promise<void | "cancelled" | { readonly reading: Promise<void> }>;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
   readonly recordingDurationMillis?: () => number | undefined;
-  /** Chosen once per recording. A file attachment bypasses all transcription services. */
+  /** File attachments bypass the draft's transcription and cleanup services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
@@ -397,6 +397,7 @@ export class VoiceInputController {
   private sessionToken: VoiceInputSession | null = null;
   private transcription: PreparedVoiceTranscription | null = null;
   private recordingHandler: VoiceRecordingHandler | null = null;
+  private readonly recordingReaders = new Map<string, Promise<void>>();
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
@@ -687,6 +688,8 @@ export class VoiceInputController {
           ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
+        if (result && result !== "cancelled")
+          this.recordingReaders.set(recordingUri, result.reading);
         if (!this.isCurrent(operationToken)) return;
         if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
         this.setState(IDLE_STATE);
@@ -853,9 +856,15 @@ export class VoiceInputController {
   private deleteOwnedRecordings(): void {
     for (const uri of this.ownedRecordingUris) {
       if (uri === this.retryRecording?.uri) continue;
-      try {
-        this.dependencies.deleteRecording(uri);
-      } catch {}
+      const remove = () => {
+        try {
+          this.dependencies.deleteRecording(uri);
+        } catch {}
+      };
+      const reading = this.recordingReaders.get(uri);
+      this.recordingReaders.delete(uri);
+      if (reading) void reading.then(remove, remove);
+      else remove();
     }
     this.ownedRecordingUris.clear();
     if (this.retryRecording) this.ownedRecordingUris.add(this.retryRecording.uri);

@@ -1,4 +1,5 @@
 export function AndroidWorkspaceNavigation(_props: {
+  readonly onAssistant?: () => void;
   readonly onNewThread: () => void;
   readonly rail?: boolean;
   readonly floating?: boolean;
