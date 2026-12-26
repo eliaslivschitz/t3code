@@ -191,6 +191,16 @@ export function ThreadBar(props: {
       actions={
         studio
           ? [
+              ...(studio.canAdd !== false
+                ? [
+                    {
+                      accessibilityLabel: gt`Add node`,
+                      icon: "plus" as const,
+                      onPress: studio.add,
+                      pinned: true,
+                    },
+                  ]
+                : []),
               {
                 accessibilityLabel: studio.label,
                 icon: studio.stopping
@@ -205,11 +215,55 @@ export function ThreadBar(props: {
                 disabled: studio.disabled,
                 destructive: studio.stopping || studio.icon === "record",
               },
-              ...(props.actions ?? []),
             ]
           : props.actions
       }
-      menus={props.menu ? [props.menu] : []}
+      menus={
+        studio
+          ? [
+              {
+                title: gt`Canvas actions`,
+                icon: "ellipsis.circle",
+                items: [
+                  {
+                    id: "undo",
+                    title: gt`Undo`,
+                    icon: "arrow.uturn.backward",
+                    disabled: !studio.canUndo,
+                    onPress: studio.undo,
+                  },
+                  {
+                    id: "redo",
+                    title: gt`Redo`,
+                    icon: "arrow.uturn.forward",
+                    disabled: !studio.canRedo,
+                    onPress: studio.redo,
+                  },
+                  {
+                    id: "fit",
+                    title: gt`Fit to screen`,
+                    icon: "arrow.up.left.and.arrow.down.right",
+                    onPress: studio.fit,
+                  },
+                  {
+                    id: "tidy",
+                    title: gt`Tidy cards`,
+                    icon: "flowchart",
+                    onPress: studio.tidy,
+                  },
+                  {
+                    id: "boards",
+                    title: gt`Templates and saved`,
+                    icon: "square.grid.2x2",
+                    onPress: studio.boards,
+                  },
+                ],
+              },
+            ]
+          : props.menu
+            ? [props.menu]
+            : []
+      }
       hideBottomBorder
     />
   );

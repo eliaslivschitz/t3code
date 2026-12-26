@@ -9,9 +9,7 @@ import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
 import { use, useEffect, useEffectEvent, useRef, useState } from "react";
-import { LegendList } from "@legendapp/list/react-native";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { Pressable, TextInput, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
@@ -27,8 +25,6 @@ import {
   releaseStudioPage,
 } from "../../lib/native/android-control";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { useQuietThreadShells } from "../../state/entities";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
@@ -71,91 +67,7 @@ function placeOf(params: StudioScreenProps["route"]["params"]): StudioPlace | un
 }
 
 export function StudioScreen(props: StudioScreenProps) {
-  const [standalone, setStandalone] = useState(false);
-  if (standalone) return <StudioContent params={props.route.params} />;
-  return <StudioThreadPicker place={props.route.params} standalone={() => setStandalone(true)} />;
-}
-
-function StudioThreadPicker({
-  place,
-  standalone,
-}: {
-  place: StudioScreenProps["route"]["params"];
-  standalone: () => void;
-}) {
-  const gt = useGT();
-  const navigation = useNavigation();
-  const select = useSelectWorkspaceDetail();
-  const insets = useSafeAreaInsets();
-  const [query, setQuery] = useState("");
-  const environments = useWorkspaceEnvironments();
-  const threads = useQuietThreadShells();
-  const labels = new Map(
-    environments.filter((e) => e.isEnabled).map((e) => [e.environmentId, e.environmentLabel]),
-  );
-  const search = query.trim().toLowerCase();
-  const rows = threads
-    .filter(
-      (t) =>
-        t.archivedAt === null &&
-        labels.has(t.environmentId) &&
-        (!place?.env || t.environmentId === place.env) &&
-        t.title.toLowerCase().includes(search),
-    )
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return (
-    <View
-      className="flex-1 bg-screen px-4"
-      style={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }}
-    >
-      <View className="flex-row items-center justify-between">
-        <AppText className="text-lg font-semibold">{gt`Studio`}</AppText>
-        <Button tone="text" label={gt`Cancel`} onPress={() => navigation.goBack()} />
-      </View>
-      <AppText className="py-2 font-semibold">{gt`Select a thread`}</AppText>
-      <TextInput
-        className="rounded-xl bg-surface px-3 py-3 text-foreground"
-        placeholder={gt`Search threads`}
-        accessibilityLabel={gt`Search threads`}
-        value={query}
-        onChangeText={setQuery}
-      />
-      <LegendList
-        renderScrollComponent={NativeScrollView}
-        extraData={{ labels, place, select }}
-        ListEmptyComponent={
-          <AppText className="py-3 text-muted-foreground">
-            {search ? gt`No threads matching "${query}".` : gt`No threads yet`}
-          </AppText>
-        }
-        data={rows}
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(t) => JSON.stringify([t.environmentId, t.id])}
-        renderItem={({ item }) => (
-          <Pressable
-            accessibilityRole="button"
-            className="border-b border-border py-3"
-            onPress={() =>
-              select({
-                name: "Thread",
-                params: {
-                  threadId: item.id,
-                  environmentId: item.environmentId,
-                  studio: { ...place, env: item.environmentId },
-                },
-              })
-            }
-          >
-            <AppText numberOfLines={2}>{item.title}</AppText>
-            <AppText className="text-xs text-muted-foreground">
-              {labels.get(item.environmentId)}
-            </AppText>
-          </Pressable>
-        )}
-      />
-      <Button tone="text" label={gt`Open the canvas`} onPress={standalone} />
-    </View>
-  );
+  return <StudioContent params={props.route.params} />;
 }
 
 interface ThreadActions {

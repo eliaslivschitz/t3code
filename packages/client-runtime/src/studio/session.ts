@@ -31,7 +31,14 @@ import {
 } from "./host.ts";
 import { magicOps, magicTopics } from "./magicHandlers.ts";
 import { memoryOps, memoryTopics } from "./memoryHandlers.ts";
-import type { StudioOps, StudioPlace, StudioToolbar, StudioTopics, ToStudio } from "./protocol.ts";
+import type {
+  StudioOps,
+  StudioPlace,
+  StudioToolbar,
+  StudioToolbarAction,
+  StudioTopics,
+  ToStudio,
+} from "./protocol.ts";
 import { taskOps, taskTopics } from "./tasksHandlers.ts";
 
 const VERSION = 1;
@@ -76,6 +83,16 @@ const byName = <Handler extends { readonly input: Schema.Codec<unknown, unknown>
 const ops = byName<OpHandler<unknown, unknown>>(allOps),
   topics = byName<TopicHandler<unknown, unknown>>(allTopics);
 
+const StudioFocusSchema = Schema.Struct({
+  feature: Schema.String,
+  featureTitle: Schema.String,
+  canvasId: Schema.optionalKey(Schema.String),
+  canvasTitle: Schema.String,
+  nodeId: Schema.optionalKey(Schema.String),
+  nodeTitle: Schema.optionalKey(Schema.String),
+  graphSummary: Schema.optionalKey(Schema.String),
+});
+
 const Message = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), v: Schema.Int, page: Schema.String }),
   Schema.Struct({
@@ -95,6 +112,11 @@ const Message = Schema.Union([
     icon: Schema.String,
     disabled: Schema.Boolean,
     stopping: Schema.Boolean,
+    canUndo: Schema.optionalKey(Schema.Boolean),
+    canRedo: Schema.optionalKey(Schema.Boolean),
+    canAdd: Schema.optionalKey(Schema.Boolean),
+    editable: Schema.optionalKey(Schema.Boolean),
+    focus: Schema.optionalKey(StudioFocusSchema),
   }),
   Schema.Struct({ t: Schema.Literal("covered"), covered: Schema.Boolean }),
 ]);
@@ -125,6 +147,14 @@ function messageOf(cause: Cause.Cause<unknown>) {
 export interface ThreadStudioControls extends StudioToolbar {
   readonly choose: () => void;
   readonly go: () => void;
+  readonly undo: () => void;
+  readonly redo: () => void;
+  readonly fit: () => void;
+  readonly tidy: () => void;
+  readonly add: () => void;
+  readonly boards: () => void;
+  readonly focusNode: () => void;
+  readonly unfocusNode: () => void;
 }
 export type PublishStudioControls = (controls: ThreadStudioControls | null) => void;
 
@@ -303,11 +333,24 @@ export function openStudioSession(
         if (!active) send({ t: "active", active: false });
       } else if (message.t === "toolbar") {
         const owner = page;
-        const invoke = (action: "choose" | "go") => {
+        const invoke = (action: StudioToolbarAction) => {
           if (!closed && active && page === owner)
             send({ t: "toolbar", action, revision: message.revision });
         };
-        if (met) publish?.({ ...message, choose: () => invoke("choose"), go: () => invoke("go") });
+        if (met)
+          publish?.({
+            ...message,
+            choose: () => invoke("choose"),
+            go: () => invoke("go"),
+            undo: () => invoke("undo"),
+            redo: () => invoke("redo"),
+            fit: () => invoke("fit"),
+            tidy: () => invoke("tidy"),
+            add: () => invoke("add"),
+            boards: () => invoke("boards"),
+            focusNode: () => invoke("focus"),
+            unfocusNode: () => invoke("unfocus"),
+          });
       } else if (message.t === "covered") covered = message.covered;
       else if (message.t === "ask") void ask(message);
       else watch(message);

@@ -624,6 +624,10 @@
       "types": "./src/studio/session.ts",
       "default": "./src/studio/session.ts"
     },
+    "./studio/local-canvases": {
+      "types": "./src/studio/localCanvases.ts",
+      "default": "./src/studio/localCanvases.ts"
+    },
     "./state/whatsapp-draft": {
       "types": "./src/state/whatsappDraft.ts",
       "default": "./src/state/whatsappDraft.ts"

@@ -1,6 +1,10 @@
 import * as Schema from "effect/Schema";
 
-import { ForwardCompatibleArray, NonNegativeInt } from "./baseSchemas.ts";
+import { ForwardCompatibleArray, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
+
+const STUDIO_THREAD_PREFIX = "studio:";
+export const studioThreadId = (id: string) => ThreadId.make(`${STUDIO_THREAD_PREFIX}${id}`);
+export const isStudioThread = (id: string) => id.startsWith(STUDIO_THREAD_PREFIX);
 
 /** How many characters of JSON one canvas may take. A server refuses more. */
 export const STUDIO_CANVAS_MAX_LENGTH = 64_000;

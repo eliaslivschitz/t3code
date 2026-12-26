@@ -34,6 +34,11 @@ const ENDS: Readonly<Record<string, ChainEnd>> = {
   engine: { inputs: [{ id: "in", kind: "audio" }], outputs: [{ id: "out", kind: "text" }] },
   draft: { inputs: [{ id: "in", kind: "text" }], outputs: [] },
 };
+/** Optional display sinks (e.g. secondary speakers) that run alongside the draft without writing into it. */
+const EXTRA_SINKS: Readonly<Record<string, ChainEnd>> = {
+  "other-voices": { inputs: [{ id: "in", kind: "text" }], outputs: [] },
+};
+const ALL_ENDS: Readonly<Record<string, ChainEnd>> = { ...ENDS, ...EXTRA_SINKS };
 const words = (parts: readonly string[]) => parts.filter(Boolean).join(" ");
 
 const voiceOf = ({ voices = {} }: SpeechSteps, who: unknown) => {
@@ -72,7 +77,7 @@ export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainPr
     // Studio monitors the microphone locally. Playback never belongs in the recognition graph.
     ...given.nodes.filter((n) => n.type !== "listen" && isStep(n) && !Object.hasOwn(ENDS, n.id)),
   ];
-  const first = plan({ nodes, wires: given.wires }, ENDS, "engine");
+  const first = plan({ nodes, wires: given.wires }, ALL_ENDS, "engine");
   let wires = [...first.graph.wires];
   if (!wires.some((w) => w.to === "draft"))
     wires.push({ from: "engine", out: "out", to: "draft", in: "in" });
@@ -80,7 +85,7 @@ export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainPr
   if (!wires.some((w) => w.from === "engine")) wires = wires.filter((w) => w.to !== "engine");
   else if (!wires.some((w) => w.to === "engine"))
     wires.push({ from: "mic", out: "out", to: "engine", in: "in" });
-  const second = plan({ nodes: first.graph.nodes, wires }, ENDS, "engine");
+  const second = plan({ nodes: first.graph.nodes, wires }, ALL_ENDS, "engine");
   const problems = [...first.problems, ...second.problems];
   if (requiresVoice(given)) {
     const missing = given.nodes.find(
@@ -105,7 +110,7 @@ export const shapeWithout = (graph: ChainGraph, left: Iterable<string>): ChainGr
   const absent = [...left];
   if (requiresVoice(graph) && (!graph.wires.length || absent.length))
     return { nodes: [], wires: [] };
-  return shape(without(graph, absent, ENDS, "engine")).graph;
+  return shape(without(graph, absent, ALL_ENDS, "engine")).graph;
 };
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
@@ -512,7 +517,7 @@ export class StepsDictation {
         before && before === keeper ? before : { finals: [], script: new Script() };
       this.rewrites.set(id, { finals, script, open: new Map(), shown: "" });
     }
-    return new Chain(this.graph, ENDS, {
+    return new Chain(this.graph, ALL_ENDS, {
       profile: this.host.profile,
       run: (node, model, feeds, options) => {
         const running = this.host.run(prefix + node, model, feeds, options);
@@ -560,6 +565,8 @@ export class StepsDictation {
       }
       if (text.text.trim()) this.adds.push(this.script.named(text).text.trim());
       this.drafted = Math.max(this.drafted, text.t1);
+    } else if (Object.hasOwn(EXTRA_SINKS, node) && kind === "text") {
+      this.trace?.add(node, kind, item);
     } else if (kind === "text" && this.rewrites.has(node)) this.hold(node, item as TextItem);
   }
 

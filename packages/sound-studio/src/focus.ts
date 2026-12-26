@@ -40,6 +40,73 @@ export function focusNodes(full: boolean) {
   };
 }
 
+/** 100% NPU speaker-filtering default: GTCRN + ERes2Net voiceprint on NPU, no heavy CPU VoxLock. */
+export function npuDefaultWay() {
+  const base = focusWay(false);
+  return {
+    ...base,
+    title: "רק הקול שלי · 100% NPU",
+    note: "ברירת המחדל להכתבה: מסנן את כל הקולות האחרים על ה־NPU ומעביר רק את הטקסט שלך",
+    cards: {
+      ...base.cards,
+      voiceprint: { ...base.cards.voiceprint, learn: true },
+    },
+  };
+}
+
+export type DualSpeakerMode = "split-first" | "transcribe-first";
+
+/** Experimental pipelines that keep the owner's speech in the draft and transcribe other voices separately. */
+export function dualSpeakerWay(mode: DualSpeakerMode) {
+  const voiceprint = { model: "spk-base", threshold: 0.45, span: 1.5, verify: false };
+  if (mode === "split-first") {
+    return {
+      title: "ניסוי · פיצול קולות ואז תמלול (אני + אחרים)",
+      note: "מחלק קודם את הקול שלך מול קולות אחרים ב־NPU, ומתמלל כל ערוץ בנפרד",
+      cards: {
+        gtcrn: { adaptive: true, strength: 1 },
+        voiceprint,
+        "gate-audio": { before: 0.25, invert: false },
+        "gate-audio-2": { before: 0.25, invert: true },
+      } as Record<string, Params>,
+      way: [
+        "mic > gtcrn > gate-audio > zipformer",
+        "gtcrn > gate-audio-2 > zipformer-2 > other-voices",
+        "gtcrn > voiceprint > gate/gate-audio",
+        "voiceprint > gate/gate-audio-2",
+      ],
+      finalNode: "zipformer",
+    };
+  }
+  return {
+    title: "ניסוי · תמלול הכול ואז פיצול (אני + אחרים)",
+    note: "מתמלל את כל השיחה ביחד ואז מפצל ב־NPU בין הטקסט שלך לקולות אחרים",
+    cards: {
+      gtcrn: { adaptive: true, strength: 1 },
+      voiceprint,
+      "gate-text": { before: 0.2, invert: false },
+      "gate-text-2": { before: 0.2, invert: true },
+    } as Record<string, Params>,
+    way: [
+      "mic > gtcrn > zipformer > gate-text",
+      "zipformer > gate-text-2 > other-voices",
+      "gtcrn > voiceprint > gate/gate-text",
+      "voiceprint > gate/gate-text-2",
+    ],
+    finalNode: "gate-text",
+  };
+}
+
+export function dualSpeakerNodes(mode: DualSpeakerMode) {
+  const { way, cards } = dualSpeakerWay(mode);
+  const wires = wiresOf(way);
+  const ids = new Set(wires.flatMap((w) => [w.from, w.to]));
+  return {
+    wires,
+    nodes: [...ids].map((id) => ({ id, type: kindOfStop(id), params: cards[id] ?? {} })),
+  };
+}
+
 /** A named reference wins over list order. Never guess between different people. */
 export function personalVoice(voices: readonly (readonly [string, string])[]) {
   const mine = voices.filter(([, name]) => name.trim() === "אני");

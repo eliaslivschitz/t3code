@@ -158,8 +158,10 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  studioCanvasContextRecord,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
+import type { StudioFocus } from "@t3tools/client-runtime/studio/protocol";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -334,6 +336,8 @@ interface ComposerSendInput {
     runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }) => Promise<AtomCommandResult<void, unknown>>;
+  /** Live Studio canvas state attached when sending from Thread Studio mode. */
+  readonly studioFocus?: StudioFocus | undefined;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
 }
@@ -1216,6 +1220,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
+        studioCanvas: input.studioFocus ? studioCanvasContextRecord(input.studioFocus) : null,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,

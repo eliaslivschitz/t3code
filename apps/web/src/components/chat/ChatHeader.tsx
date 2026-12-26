@@ -486,7 +486,7 @@ export const ChatHeader = memo(function ChatHeader({
           {studioOpen ? <MessagesSquareIcon /> : <AudioLinesIcon />}
         </SharedTooltipTrigger>
       ) : null}
-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread && !studioOpen ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );
 });

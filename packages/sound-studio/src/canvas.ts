@@ -42,15 +42,22 @@ export interface Face {
 }
 interface CardParts {
   readonly el: HTMLElement;
+  readonly titleEl: HTMLElement;
   readonly foot: HTMLElement;
+  readonly expandBtn: HTMLButtonElement;
+  readonly settingsEl: HTMLElement;
   readonly face: CardFace;
+  readonly sig: string;
 }
 export interface CanvasActions {
   /** Opens the list of nodes that can go in this place. */
   pick(near: Near & { readonly at?: { x: number; y: number } }): void;
   /** Whether that list has anything in it. */
   offers(near: Near): boolean;
-  inspect(id: string): void;
+  /** Renders inline node settings inside the expanded card body. */
+  renderSettings(id: string, host: HTMLElement): void;
+  /** Called when the expanded node changes, so host toolbars/back state stay in sync. */
+  onExpand?(id: string | undefined): void;
 }
 interface Place {
   readonly x: number;
@@ -61,7 +68,8 @@ interface Place {
 const BELOW_HINT = 74,
   /** How near a port a wire has to end to mean it: one that takes it, or one that something else could lead to. */
   REACH = 46,
-  ON = 22;
+  ON = 22,
+  CLEARANCE = 48;
 
 export class CanvasView {
   private board: Board;
@@ -78,13 +86,25 @@ export class CanvasView {
   private fitted: readonly string[] | "all" | undefined;
   private held: Held | undefined;
   private loose: { x: number; y: number } | undefined;
+  /** Pure view state for the currently expanded card; never persisted to graph or undo stack. */
+  private _expandedId: string | undefined;
+  /** Temporary visual offsets pushing colliding cards clear of the expanded card. */
+  private readonly shifts = new Map<string, { dx: number; dy: number }>();
+  private layoutFrame: number | undefined;
+  private readonly cardObserver: ResizeObserver;
+  private observedEl: HTMLElement | undefined;
   /** Where each canvas was left, so coming back to it shows the same part. */
   private readonly places = new WeakMap<Board, Place>();
+
+  get expandedId() {
+    return this._expandedId;
+  }
 
   constructor(board: Board, face: Face, act: CanvasActions) {
     this.act = act;
     this.board = board;
     this.face = face;
+    this.cardObserver = new ResizeObserver(() => this.scheduleLayout());
     this.pointers();
     // A thread can change width without crossing a media breakpoint, even while Studio is hidden.
     let width = this.view.clientWidth;
@@ -94,21 +114,220 @@ export class CanvasView {
         width = next;
         this.resize();
       }
-      this.drawWires();
+      this.updateSettingsHeight();
+      this.scheduleLayout();
     }).observe(this.view);
   }
+
   /** Shows another canvas. Answers false when it was never on screen, so it has no place yet. */
   show(board: Board, face: Face) {
     this.places.set(this.board, { x: this.x, y: this.y, zoom: this.zoom });
+    this.clearExpansion(false);
     this.board = board;
     this.fitted = undefined;
     this.face = face;
     this.held = undefined;
     this.loose = undefined;
+    this.parts.clear();
+    this.cards.replaceChildren();
     const place = this.places.get(board);
     if (place) ({ x: this.x, y: this.y, zoom: this.zoom } = place);
     this.render();
     return place !== undefined;
+  }
+
+  private updateSettingsHeight() {
+    const h = this.view.clientHeight || window.innerHeight || 640;
+    const max = Math.max(180, Math.min(440, Math.floor(h - 190)));
+    this.view.style.setProperty("--settings-height", `${max}px`);
+  }
+
+  private scheduleLayout() {
+    if (this.layoutFrame !== undefined) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = undefined;
+      this.layoutShifts();
+      this.drawWires();
+    });
+  }
+
+  /** Computes non-persistent visual shifts so neighbors clear the expanded card by at least 48px. */
+  private layoutShifts() {
+    const expId = this._expandedId;
+    const expPart = expId ? this.parts.get(expId) : undefined;
+    const expNode = expId ? this.board.node(expId) : undefined;
+    if (!expId || !expPart || !expNode) {
+      this.shifts.clear();
+      for (const n of this.board.graph.nodes) {
+        const p = this.parts.get(n.id);
+        if (p) {
+          p.el.style.left = `${n.x}px`;
+          p.el.style.top = `${n.y}px`;
+        }
+      }
+      return;
+    }
+
+    // Center the wider expanded card on the base 208px node spine (n.x + 104) without changing saved n.x.
+    // Note: collapsed .solo cards also align to n.x + 104 via margin-left: -32px.
+    const expW = expPart.el.offsetWidth;
+    const expH = expPart.el.offsetHeight;
+    const expLeft = Math.round(expNode.x + 104 - expW / 2);
+    const expTop = expNode.y;
+    expPart.el.style.left = `${expLeft}px`;
+    expPart.el.style.top = `${expTop}px`;
+
+    const expRect = {
+      left: expLeft - 12,
+      right: expLeft + expW + 12,
+      top: expTop - 12,
+      bottom: expTop + expH + CLEARANCE,
+    };
+
+    // Determine vertical push needed for cards colliding with the expanded body.
+    this.shifts.clear();
+    let maxDy = 0;
+    for (const n of this.board.graph.nodes) {
+      if (n.id === expId) continue;
+      const p = this.parts.get(n.id);
+      if (!p) continue;
+      const w = p.el.offsetWidth;
+      const h = p.el.offsetHeight;
+      const left = n.x;
+      const right = n.x + w;
+      const top = n.y;
+      const bottom = n.y + h;
+      const overlapsX = left < expRect.right && right > expRect.left;
+      const overlapsY = top < expRect.bottom && bottom > expRect.top;
+      if (!overlapsX || !overlapsY) continue;
+      // Same-row neighbors shift sideways; downstream rows shift downward.
+      if (Math.abs(n.y - expTop) < 90) {
+        const pushRight = left + w / 2 >= expLeft + expW / 2;
+        const dx = pushRight
+          ? Math.ceil(expRect.right + 16 - left)
+          : Math.floor(expRect.left - 16 - right);
+        this.shifts.set(n.id, { dx, dy: 0 });
+      } else if (n.y > expTop) {
+        maxDy = Math.max(maxDy, Math.ceil(expRect.bottom - top));
+      }
+    }
+    if (maxDy > 0) {
+      for (const n of this.board.graph.nodes) {
+        if (n.id === expId || n.y <= expTop) continue;
+        const cur = this.shifts.get(n.id);
+        this.shifts.set(n.id, { dx: cur?.dx ?? 0, dy: maxDy });
+      }
+    }
+
+    for (const n of this.board.graph.nodes) {
+      if (n.id === expId) continue;
+      const p = this.parts.get(n.id);
+      if (!p) continue;
+      const shift = this.shifts.get(n.id);
+      p.el.style.left = `${n.x + (shift?.dx ?? 0)}px`;
+      p.el.style.top = `${n.y + (shift?.dy ?? 0)}px`;
+    }
+  }
+
+  private clearExpansion(notify = true) {
+    const prev = this._expandedId;
+    if (!prev) return;
+    this._expandedId = undefined;
+    if (this.observedEl) {
+      this.cardObserver.unobserve(this.observedEl);
+      this.observedEl = undefined;
+    }
+    const part = this.parts.get(prev);
+    if (part) {
+      part.el.classList.remove("expanded");
+      part.expandBtn.setAttribute("aria-expanded", "false");
+      part.expandBtn.setAttribute("aria-label", "פתיחת הגדרות");
+      part.settingsEl.hidden = true;
+      part.settingsEl.replaceChildren();
+    }
+    this.layoutShifts();
+    this.drawWires();
+    if (notify) this.act.onExpand?.(undefined);
+  }
+
+  /** Expands a single node card inline on the canvas without altering the saved graph. */
+  expand(id: string) {
+    if (!this.board.node(id)) return;
+    const already = this._expandedId === id;
+    if (already) return;
+    this.clearExpansion(false);
+    const part = this.parts.get(id);
+    if (!part) return;
+
+    this.board.wire = undefined;
+    this.held = undefined;
+    this.board.selected = id;
+    this._expandedId = id;
+    this.updateSettingsHeight();
+
+    // Remember visual center before zooming to readable 1x scale.
+    const r = this.view.getBoundingClientRect();
+    const beforeW = part.el.offsetWidth;
+    const beforeH = part.el.offsetHeight;
+    const cx = (part.el.offsetLeft + beforeW / 2) * this.zoom + this.x;
+    const cy = (part.el.offsetTop + beforeH / 2) * this.zoom + this.y;
+
+    part.el.classList.add("expanded");
+    part.expandBtn.setAttribute("aria-expanded", "true");
+    part.expandBtn.setAttribute("aria-label", "סגירת הגדרות");
+    part.settingsEl.hidden = false;
+    this.act.renderSettings(id, part.settingsEl);
+
+    if (this.observedEl) this.cardObserver.unobserve(this.observedEl);
+    this.observedEl = part.el;
+    this.cardObserver.observe(part.el);
+
+    this.layoutShifts();
+    if (this.zoom !== 1) {
+      this.zoom = 1;
+      const afterX = part.el.offsetLeft + part.el.offsetWidth / 2;
+      const afterY = part.el.offsetTop + Math.min(part.el.offsetHeight / 2, 160);
+      this.x = Math.min(r.width - 16, Math.max(16, cx)) - afterX;
+      this.y = Math.min(r.height - 60, Math.max(40, cy)) - afterY;
+      this.fitted = undefined;
+      this.apply();
+    }
+
+    this.select();
+    this.reveal(id);
+    this.act.onExpand?.(id);
+  }
+
+  collapse() {
+    if (!this._expandedId) return;
+    this.clearExpansion(true);
+    this.select();
+  }
+
+  /** Refreshes the open card's inline settings while preserving active input focus & scroll. */
+  refreshExpanded(force = false) {
+    const id = this._expandedId;
+    if (!id) return;
+    if (!this.board.node(id)) {
+      this.clearExpansion(true);
+      return;
+    }
+    const part = this.parts.get(id);
+    if (!part) return;
+    const active = document.activeElement;
+    if (!force && part.settingsEl.contains(active) && active?.matches("input, textarea, select")) {
+      return;
+    }
+    const focusId =
+      active instanceof HTMLElement && part.settingsEl.contains(active) ? active.id : "";
+    const top = part.settingsEl.scrollTop;
+    this.act.renderSettings(id, part.settingsEl);
+    part.settingsEl.scrollTop = top;
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+    }
+    this.scheduleLayout();
   }
 
   private slider(id: string, field: Extract<Field, { type: "range" }>) {
@@ -135,89 +354,215 @@ export class CanvasView {
     return h("div", { class: "dial", "data-act": "" }, output, input);
   }
 
+  /** Identifies dual-speaker ("אני + קולות אחרים") sibling pairs for side-by-side layout. */
+  private dualSpeakerRoles(graph: Graph): ReadonlyMap<string, "mine" | "other"> {
+    const other = graph.nodes.find((n) => n.type === "other-voices");
+    if (!other) return new Map();
+    const roles = new Map<string, "mine" | "other">([[other.id, "other"]]);
+    const mine =
+      graph.nodes.find((n) => n.type === "draft") ??
+      graph.nodes.find(
+        (n) =>
+          n.id !== other.id &&
+          (n.type === "zipformer" || n.type === "gate-text" || n.type === "whisper") &&
+          !graph.wires.some((w) => w.from === n.id && w.to === other.id) &&
+          !graph.wires.some((w) => w.from === n.id),
+      );
+    if (mine) roles.set(mine.id, "mine");
+    return roles;
+  }
+
   render() {
     const { graph } = this.board;
     const full = new Set(
       graph.wires.flatMap((w) => [`${w.from}:out:${w.out}`, `${w.to}:in:${w.in}`]),
     );
-    this.parts.clear();
-    fill(
-      this.cards,
-      graph.nodes.map((n) => {
-        const def = this.board.def(n.id),
-          solo = !graph.nodes.some(
+    const speakerRoles = this.dualSpeakerRoles(graph);
+
+    if (this._expandedId && !graph.nodes.some((n) => n.id === this._expandedId)) {
+      this.clearExpansion(true);
+    }
+
+    const wanted = new Set(graph.nodes.map((n) => n.id));
+    for (const [id, part] of this.parts) {
+      if (!wanted.has(id)) {
+        if (this.observedEl === part.el) {
+          this.cardObserver.unobserve(part.el);
+          this.observedEl = undefined;
+        }
+        part.el.remove();
+        this.parts.delete(id);
+      }
+    }
+
+    const ordered: HTMLElement[] = [];
+    for (const n of graph.nodes) {
+      const def = this.board.def(n.id),
+        role = speakerRoles.get(n.id),
+        solo =
+          !role &&
+          !graph.nodes.some(
             (other) =>
               other !== n && Math.abs(other.y - n.y) < 100 && Math.abs(other.x - n.x) < 282,
           ),
-          port = def.outputs[0] ?? def.inputs[0],
-          tone = port ? this.board.kit.kinds[port.kind]!.color : "--text",
-          live = h("div", { class: "live" }),
-          foot = h("footer"),
-          range = def.fields.find(
-            (f) =>
-              f.type === "range" &&
-              (!f.when || f.when(n.params)) &&
-              (n.type === "shader_effect" ||
-                n.type === "vision_model" ||
-                n.type === "highpass" ||
-                n.type === "listen" ||
-                (n.type === "gain" && !n.params.auto)),
+        inPorts = this.portsOf(n.id, "in"),
+        outPorts = this.portsOf(n.id, "out"),
+        sig = JSON.stringify([
+          n.type,
+          solo,
+          role ?? "",
+          inPorts.map((p) => `${p.id}:${portName(p, n.params)}:${full.has(`${n.id}:in:${p.id}`)}`),
+          outPorts.map(
+            (p) => `${p.id}:${portName(p, n.params)}:${full.has(`${n.id}:out:${p.id}`)}`,
           ),
-          face = this.face.card(n.id, live),
-          ports = (side: "in" | "out", list = this.portsOf(n.id, side)) =>
-            h(
-              "div",
-              { class: `ports ${side}`, style: `--n:${list.length}` },
-              list.map((p) => {
-                const name = portName(p, n.params);
-                return h(
-                  "div",
-                  {
-                    class: `port${full.has(`${n.id}:${side}:${p.id}`) ? " full" : ""}`,
-                    style: `--c:var(${this.board.kit.kinds[p.kind]!.color})`,
-                    "data-node": n.id,
-                    "data-port": p.id,
-                    "data-side": side,
-                    role: "button",
-                    "aria-label": `${side === "in" ? "כניסה" : "יציאה"}: ${name}`,
-                  },
-                  h("b"),
-                  list.length > 1 ? h("small", { dir: "auto" }, name) : undefined,
-                );
-              }),
-            ),
-          el = h(
-            "div",
-            {
-              class: solo ? "card solo" : "card",
-              "data-id": n.id,
-              tabindex: "0",
-              style: `left:${n.x}px;top:${n.y}px;--tone:var(${tone})`,
-              onkeydown: (e: Event) => {
-                if ((e as KeyboardEvent).key === "Enter" && e.target === e.currentTarget) {
-                  this.board.wire = undefined;
-                  this.held = undefined;
-                  this.board.selected = n.id;
-                  this.board.tell("select");
-                  this.act.inspect(n.id);
-                }
-              },
+        ]);
+
+      const existing = this.parts.get(n.id);
+      if (existing && existing.sig === sig) {
+        const nextTitle = this.face.title(n.id);
+        if (existing.titleEl.textContent !== nextTitle) existing.titleEl.textContent = nextTitle;
+        if (this._expandedId !== n.id) {
+          const shift = this.shifts.get(n.id);
+          existing.el.style.left = `${n.x + (shift?.dx ?? 0)}px`;
+          existing.el.style.top = `${n.y + (shift?.dy ?? 0)}px`;
+        }
+        ordered.push(existing.el);
+        continue;
+      }
+
+      const port = def.outputs[0] ?? def.inputs[0],
+        tone =
+          role === "other"
+            ? "--speakers"
+            : role === "mine"
+              ? "--primary"
+              : port
+                ? this.board.kit.kinds[port.kind]!.color
+                : "--text",
+        live = h("div", { class: "live" }),
+        foot = h("footer"),
+        settingsEl = h("section", { class: "node-settings", "data-act": "", hidden: true }),
+        range = def.fields.find(
+          (f) =>
+            f.type === "range" &&
+            (!f.when || f.when(n.params)) &&
+            (n.type === "shader_effect" ||
+              n.type === "vision_model" ||
+              n.type === "highpass" ||
+              n.type === "listen" ||
+              (n.type === "gain" && !n.params.auto)),
+        ),
+        face = this.face.card(n.id, live),
+        titleEl = h("h2", {}, this.face.title(n.id)),
+        isExpanded = this._expandedId === n.id,
+        expandBtn = h(
+          "button",
+          {
+            type: "button",
+            class: "ib card-expand",
+            "data-act": "",
+            "aria-expanded": String(isExpanded),
+            "aria-label": isExpanded ? "סגירת הגדרות" : "פתיחת הגדרות",
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              if (this._expandedId === n.id) this.collapse();
+              else this.expand(n.id);
             },
-            ports("in"),
-            h("header", {}, icon(def.icon), h("h2", {}, this.face.title(n.id)), face.button),
-            live,
-            range?.type === "range" ? this.slider(n.id, range) : undefined,
-            foot,
-            ports("out"),
-          );
-        this.parts.set(n.id, { el, foot, face });
-        return el;
-      }),
-    );
+          },
+          icon("down"),
+        ) as HTMLButtonElement,
+        ports = (side: "in" | "out", list = this.portsOf(n.id, side)) =>
+          h(
+            "div",
+            { class: `ports ${side}`, style: `--n:${list.length}` },
+            list.map((p) => {
+              const name = portName(p, n.params);
+              return h(
+                "div",
+                {
+                  class: `port${full.has(`${n.id}:${side}:${p.id}`) ? " full" : ""}`,
+                  style: `--c:var(${this.board.kit.kinds[p.kind]!.color})`,
+                  "data-node": n.id,
+                  "data-port": p.id,
+                  "data-side": side,
+                  role: "button",
+                  "aria-label": `${side === "in" ? "כניסה" : "יציאה"}: ${name}`,
+                },
+                h("b"),
+                list.length > 1 ? h("small", { dir: "auto" }, name) : undefined,
+              );
+            }),
+          ),
+        cls = [
+          "card",
+          solo ? "solo" : "",
+          role ? `speaker-pair speaker-${role}` : "",
+          isExpanded ? "expanded" : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        el = h(
+          "article",
+          {
+            class: cls,
+            "data-id": n.id,
+            tabindex: "0",
+            style: `left:${n.x}px;top:${n.y}px;--tone:var(${tone})`,
+            onkeydown: (e: Event) => {
+              const key = (e as KeyboardEvent).key;
+              if (key === "Enter" && e.target === e.currentTarget) {
+                if (this._expandedId === n.id) this.collapse();
+                else this.expand(n.id);
+              }
+            },
+          },
+          ports("in", inPorts),
+          h(
+            "header",
+            {},
+            icon(def.icon),
+            titleEl,
+            role
+              ? h("span", { class: "speaker-tag" }, role === "mine" ? "אני · לטיוטה" : "תצוגה בלבד")
+              : undefined,
+            face.button,
+            expandBtn,
+          ),
+          live,
+          range?.type === "range" ? this.slider(n.id, range) : undefined,
+          foot,
+          settingsEl,
+          ports("out", outPorts),
+        );
+
+      if (isExpanded) {
+        settingsEl.hidden = false;
+        this.act.renderSettings(n.id, settingsEl);
+        if (this.observedEl) this.cardObserver.unobserve(this.observedEl);
+        this.observedEl = el;
+        this.cardObserver.observe(el);
+      }
+      if (existing) existing.el.replaceWith(el);
+      this.parts.set(n.id, { el, titleEl, foot, expandBtn, settingsEl, face, sig });
+      ordered.push(el);
+    }
+
+    // Only touch DOM order when nodes were added or reordered.
+    if (
+      this.cards.children.length !== ordered.length ||
+      ordered.some((el, i) => this.cards.children[i] !== el)
+    ) {
+      for (const el of ordered) {
+        if (!el.isConnected) this.cards.append(el);
+      }
+    }
+
     this.apply();
     this.tick();
+    this.layoutShifts();
     this.select();
   }
+
   /** Measure once, after mounting. Saved coordinates can predate taller cards or new steps. */
   overlaps() {
     const boxes = Array.from(this.parts.values(), ({ el }) => ({
@@ -234,14 +579,32 @@ export class CanvasView {
   }
   height = (id: string) => this.parts.get(id)?.el.offsetHeight ?? 110;
   select() {
-    for (const [id, p] of this.parts) p.el.classList.toggle("sel", id === this.board.selected);
+    for (const [id, p] of this.parts) {
+      p.el.classList.toggle("sel", id === this.board.selected || id === this._expandedId);
+    }
     this.drawWires();
     this.drawHint();
   }
 
   tick() {
     const { path } = this.face;
+    const viewRect = this.view.getBoundingClientRect();
     for (const [id, p] of this.parts) {
+      // Skip live redraws on cards completely outside the viewport when zoomed/panned away.
+      if (viewRect.width > 0 && id !== this._expandedId) {
+        const left = p.el.offsetLeft * this.zoom + this.x;
+        const top = p.el.offsetTop * this.zoom + this.y;
+        const right = left + p.el.offsetWidth * this.zoom;
+        const bottom = top + p.el.offsetHeight * this.zoom;
+        if (
+          right < -80 ||
+          left > viewRect.width + 80 ||
+          bottom < -80 ||
+          top > viewRect.height + 80
+        ) {
+          continue;
+        }
+      }
       p.face.update();
       const [text, look] = this.face.foot(id);
       if (p.foot.textContent !== text) p.foot.textContent = text;
@@ -256,14 +619,13 @@ export class CanvasView {
   private portsOf = (id: string, side: "in" | "out") =>
     this.board.ports(id, side === "in" ? "inputs" : "outputs");
   private portAt(id: string, side: "in" | "out", port: string) {
-    const n = this.board.node(id),
-      el = this.parts.get(id)?.el;
-    if (!n || !el) return undefined;
+    const el = this.parts.get(id)?.el;
+    if (!el) return undefined;
     const list = this.portsOf(id, side),
       i = list.findIndex((p) => p.id === port),
-      // Matches `justify-content: space-around` of the port row, without asking for a layout.
+      // Uses rendered offsetLeft/offsetTop so wires track expanded cards and temporary shifts cleanly.
       x = el.offsetLeft + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
-    return { x, y: side === "in" ? n.y : n.y + el.offsetHeight };
+    return { x, y: side === "in" ? el.offsetTop : el.offsetTop + el.offsetHeight };
   }
   private curve(a: { x: number; y: number }, b: { x: number; y: number }) {
     const bend = Math.max(36, Math.min(140, Math.abs(b.y - a.y) / 2 + Math.abs(b.x - a.x) / 8));
@@ -272,23 +634,26 @@ export class CanvasView {
   /** A wire that would vanish behind a card on its way goes around it. */
   private route(w: Wire, a: { x: number; y: number }, b: { x: number; y: number }) {
     const stops = [a];
-    for (const n of this.board.graph.nodes.toSorted((p, q) => p.y - q.y)) {
-      const el = this.parts.get(n.id)?.el,
-        from = stops.at(-1)!;
-      if (!el || n.id === w.from || n.id === w.to) continue;
-      const left = el.offsetLeft,
+    const sorted = this.board.graph.nodes
+      .map((n) => ({ id: n.id, el: this.parts.get(n.id)?.el }))
+      .filter((x): x is { id: string; el: HTMLElement } => x.el !== undefined)
+      .toSorted((p, q) => p.el.offsetTop - q.el.offsetTop);
+    for (const { id, el } of sorted) {
+      const from = stops.at(-1)!;
+      if (id === w.from || id === w.to) continue;
+      const top = el.offsetTop,
+        left = el.offsetLeft,
         right = left + el.offsetWidth,
-        bottom = n.y + el.offsetHeight;
-      if (n.y < from.y || bottom > b.y) continue;
-      // Close enough to the curve that `curve` draws between these two ends.
+        bottom = top + el.offsetHeight;
+      if (top < from.y || bottom > b.y || b.y <= from.y) continue;
       const xAt = (y: number) => {
           const at = (y - from.y) / (b.y - from.y);
           return from.x + (b.x - from.x) * at * at * (3 - 2 * at);
         },
-        x = xAt((n.y + bottom) / 2);
-      if ([xAt(n.y), x, xAt(bottom)].every((at) => at < left - 6 || at > right + 6)) continue;
+        x = xAt((top + bottom) / 2);
+      if ([xAt(top), x, xAt(bottom)].every((at) => at < left - 6 || at > right + 6)) continue;
       const side = x < (left + right) / 2 ? left - 16 : right + 16;
-      stops.push({ x: side, y: n.y }, { x: side, y: bottom });
+      stops.push({ x: side, y: top }, { x: side, y: bottom });
     }
     return [...stops, b]
       .slice(1)
@@ -308,7 +673,6 @@ export class CanvasView {
       };
     const { face } = this,
       { kit, graph } = this.board,
-      // A run went the way that the settings know, so that is what it shows.
       seen = face.path ? graph.wires : drawn(kit, graph);
     graph.wires.forEach((w, i) => {
       const a = this.portAt(w.from, "out", w.out),
@@ -402,7 +766,6 @@ export class CanvasView {
     this.drop();
     this.act.pick({ ...this.placeAt(held), ...(at ? { at } : {}) });
   }
-  /** What is held and a port that does not take it, when a card can stand between the two. */
   private bridge(held: Held, el: HTMLElement): Near | undefined {
     if (el.dataset.side === held.side || el.dataset.node === held.id) return undefined;
     const { from, out, to, in: into } = this.wireTo(held, el),
@@ -435,7 +798,6 @@ export class CanvasView {
     this.loose = undefined;
     this.select();
   }
-  /** Connects what is held to this port, and makes room for a node that came in between. */
   private connect(el: HTMLElement) {
     const wire = this.wireTo(this.held!, el);
     this.drop();
@@ -446,7 +808,7 @@ export class CanvasView {
 
   private apply() {
     this.world.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`;
-    this.world.classList.toggle("far", this.zoom < 0.5);
+    this.world.classList.toggle("far", this.zoom < 0.5 && !this._expandedId);
     const dot = 20 * this.zoom * (this.zoom < 0.5 ? 2 : 1);
     this.view.style.backgroundSize = `${dot}px ${dot}px`;
     this.view.style.backgroundPosition = `${this.x}px ${this.y}px`;
@@ -469,10 +831,8 @@ export class CanvasView {
     this.zoom = next;
     this.apply();
   }
-  /** How far from the top a card stays. The hint lies there, and must not cover an input. */
   private clear = (id: string) =>
     this.face.banner || this.board.def(id).inputs.length ? BELOW_HINT : 28;
-  /** Moves down the first card, when the banner that just came lies on it. */
   uncover() {
     const top = Math.min(...this.board.graph.nodes.map((n) => n.y)) * this.zoom + this.y;
     if (top < 0 || top >= BELOW_HINT) return;
@@ -480,6 +840,11 @@ export class CanvasView {
     this.apply();
   }
   resize() {
+    if (this._expandedId) {
+      this.layoutShifts();
+      this.reveal(this._expandedId);
+      return;
+    }
     const fitted = this.fitted;
     if (fitted === "all") return this.fit();
     if (fitted) {
@@ -495,8 +860,8 @@ export class CanvasView {
       cards = nodes.map((n) => this.parts.get(n.id)!.el),
       left = Math.min(...cards.map((el) => el.offsetLeft)),
       right = Math.max(...cards.map((el) => el.offsetLeft + el.offsetWidth)),
-      top = Math.min(...nodes.map((n) => n.y)),
-      bottom = Math.max(...nodes.map((n) => n.y + this.height(n.id))),
+      top = Math.min(...cards.map((el) => el.offsetTop)),
+      bottom = Math.max(...cards.map((el) => el.offsetTop + el.offsetHeight)),
       zoom = Math.min((r.width - 24) / (right - left), (r.height - 56) / (bottom - top), 1.1),
       above = Math.max(...nodes.map((n) => this.clear(n.id) - (n.y - top) * zoom));
     this.zoom = Math.max(0.22, Math.min(zoom, (r.height - above - 28) / (bottom - top)));
@@ -504,7 +869,6 @@ export class CanvasView {
     this.y = Math.max(above - top * this.zoom, (r.height - (top + bottom) * this.zoom) / 2);
     this.apply();
   }
-  /** The first look: everything when it can be read that way, and else the beginning, readable. */
   begin() {
     this.fit();
     const { nodes } = this.board.graph,
@@ -527,7 +891,6 @@ export class CanvasView {
     this.y = 18 - top * this.zoom;
     this.apply();
   }
-  /** Where a new node goes when nothing says otherwise. */
   spot(near?: { from?: string; to?: string; wire?: Wire }) {
     const a = near?.from ?? near?.wire?.from ?? (near?.to ? undefined : this.board.selected),
       b = near?.to ?? near?.wire?.to,
@@ -548,19 +911,20 @@ export class CanvasView {
     return free(c.x - 104, c.y - 50);
   }
   reveal(id: string) {
-    const n = this.board.node(id);
-    if (!n) return;
+    const n = this.board.node(id),
+      card = this.parts.get(id)?.el;
+    if (!n || !card) return;
     const r = this.view.getBoundingClientRect(),
-      card = this.parts.get(id)!.el,
       x = card.offsetLeft * this.zoom + this.x,
-      y = n.y * this.zoom + this.y,
+      y = card.offsetTop * this.zoom + this.y,
       w = card.offsetWidth * this.zoom,
-      t = this.height(id) * this.zoom,
+      t = card.offsetHeight * this.zoom,
       above = this.clear(id);
-    if (x < 8) this.x += 8 - x;
-    else if (x + w > r.width - 8) this.x -= x + w - r.width + 8;
+    if (w > r.width - 16) this.x = (r.width - w) / 2 - card.offsetLeft * this.zoom;
+    else if (x < 12) this.x += 12 - x;
+    else if (x + w > r.width - 12) this.x -= x + w - r.width + 12;
     if (y < above) this.y += above - y;
-    else if (y + t > r.height - 24) this.y -= y + t - r.height + 24;
+    else if (y + t > r.height - 56) this.y -= Math.min(y - above, y + t - (r.height - 56));
     this.apply();
   }
 
@@ -577,7 +941,6 @@ export class CanvasView {
       bridge: Near | undefined,
       span = 0;
     const portUnder = (x: number, y: number, fits = this.fits.bind(this), reach = REACH) => {
-      // A thumb covers the port, so the nearest fitting one within reach counts.
       let best: HTMLElement | undefined,
         near = reach;
       for (const p of this.cards.querySelectorAll<HTMLElement>(".port")) {
@@ -593,7 +956,7 @@ export class CanvasView {
     };
     this.view.addEventListener("pointerdown", (e) => {
       const el = e.target as Element;
-      if (el.closest("[data-act], #tools, #hint")) return;
+      if (el.closest("[data-act], .node-settings, #tools, #hint")) return;
       if (e.button > 1) return;
       this.view.setPointerCapture(e.pointerId);
       down.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -619,6 +982,8 @@ export class CanvasView {
         bridge = this.held && !wasHeld ? this.bridge(this.held, port) : undefined;
         if (!wasHeld && !bridge) this.hold(port);
       } else if (card) {
+        // Expanded cards only drag from their header, keeping body scroll/selection natural.
+        if (card.classList.contains("expanded") && !el.closest("header")) return;
         mode = "node";
         id = card.dataset.id!;
         const n = this.board.node(id)!;
@@ -659,8 +1024,11 @@ export class CanvasView {
         if (!n || !el) return;
         n.x = Math.round(origin.x + dx / this.zoom);
         n.y = Math.round(origin.y + dy / this.zoom);
-        el.style.left = `${n.x}px`;
-        el.style.top = `${n.y}px`;
+        if (this._expandedId === id) this.layoutShifts();
+        else {
+          el.style.left = `${n.x}px`;
+          el.style.top = `${n.y}px`;
+        }
         this.drawWires();
       } else if (mode === "wire" && this.held && !wasHeld && !bridge) {
         const first = !this.loose;
@@ -674,8 +1042,6 @@ export class CanvasView {
         if (first) this.drawHint();
       }
     });
-    // What a tap does waits for the click that follows it. Opening a sheet sooner would put its
-    // buttons under the finger, and that click would press one of them.
     let after: (() => void) | undefined;
     const settleTap = () => {
       const f = after;
@@ -711,10 +1077,16 @@ export class CanvasView {
         else {
           this.board.wire = undefined;
           this.held = undefined;
-          this.board.selected = id;
+          const nodeId = id;
           tap(() => {
-            this.board.tell("select");
-            this.act.inspect(id);
+            if (this._expandedId === nodeId) {
+              this.collapse();
+              this.board.selected = nodeId;
+              this.board.tell("select");
+            } else {
+              this.expand(nodeId);
+              this.board.tell("select");
+            }
           });
         }
       } else if (was === "wire") {
@@ -746,6 +1118,7 @@ export class CanvasView {
         } else this.select();
       } else if (was === "pan" && !moved) {
         const path = target!.closest<SVGElement>(".grab");
+        if (this._expandedId) this.collapse();
         if (path) {
           this.held = undefined;
           this.board.selected = undefined;
@@ -763,6 +1136,7 @@ export class CanvasView {
     this.view.addEventListener(
       "wheel",
       (e) => {
+        if ((e.target as Element).closest(".node-settings")) return;
         e.preventDefault();
         if (e.ctrlKey || !e.shiftKey)
           this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0014)), e.clientX, e.clientY);

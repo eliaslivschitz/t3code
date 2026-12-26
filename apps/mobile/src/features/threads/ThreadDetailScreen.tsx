@@ -117,6 +117,8 @@ import {
   AppState,
   Keyboard,
   Platform,
+  Pressable,
+  Text,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -275,13 +277,17 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
-import type { PublishStudioControls } from "@t3tools/client-runtime/studio/session";
+import type {
+  PublishStudioControls,
+  ThreadStudioControls,
+} from "@t3tools/client-runtime/studio/session";
 import { ThreadStudio } from "../studio/StudioScreen";
 
 export interface ThreadDetailScreenProps {
   readonly studioPlace?:
     | import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest
     | undefined;
+  readonly studioControls?: ThreadStudioControls | null | undefined;
   readonly publishStudio?: PublishStudioControls | undefined;
   readonly onCloseStudio?: (() => void) | undefined;
   readonly draftMode?: {
@@ -1942,13 +1948,13 @@ function ThreadDetailBody(
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
-      {props.draftMode ? (
+      {props.draftMode && !props.onCloseStudio ? (
         props.draftMode.content(
           navigationHeaderHeight,
           liveKeyboardHeight + estimatedOverlayHeight + 24,
           draftViewportHeight,
         )
-      ) : showContent && props.onCloseStudio ? (
+      ) : (showContent || props.draftMode) && props.onCloseStudio ? (
         <View
           style={{
             flex: 1,
@@ -2360,6 +2366,33 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {props.onCloseStudio && props.studioControls?.focus ? (
+                        <View className="mb-1 flex-row items-center gap-2 px-3">
+                          <Text className="text-xs font-t3-semibold text-primary">
+                            <Text importantForAccessibility="no">✦ </Text>
+                            {gt`Studio agent`}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={props.studioControls.focusNode}
+                            className="min-w-0 flex-1 flex-row items-center rounded-full border border-border bg-card px-2.5 py-0.5 active:opacity-75"
+                          >
+                            <Text numberOfLines={1} className="text-xs text-foreground">
+                              {gt`Editing: ${{ target: props.studioControls.focus.nodeTitle ?? props.studioControls.focus.canvasTitle }}`}
+                            </Text>
+                          </Pressable>
+                          {props.studioControls.focus.nodeId ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={gt`Clear focused node`}
+                              onPress={props.studioControls.unfocusNode}
+                              className="px-1.5 py-0.5 active:opacity-70"
+                            >
+                              <Text className="text-xs text-foreground-muted">×</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : null}
                       <ThreadComposer
                         key={selectedThreadKey}
                         readLiveThread={() => readShownThread(selectedThreadKey)}

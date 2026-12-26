@@ -819,6 +819,7 @@ function ThreadRouteContent(
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
+    studioFocus: studioOpen ? studioControls?.focus : undefined,
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
@@ -1819,6 +1820,7 @@ function ThreadRouteContent(
       />
       <ThreadScreenBinding
         studioPlace={route.params?.studio}
+        studioControls={studioOpen ? studioControls : null}
         publishStudio={publishStudio}
         onCloseStudio={studioOpen ? closeStudio : undefined}
         header={

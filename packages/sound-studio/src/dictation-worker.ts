@@ -94,13 +94,18 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
     names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
     remote = new Map<string, Device>(),
     active = new Set<string>();
-  if (requiresVoice(graph))
-    for (const [name] of names) {
-      const model = MODELS[name];
-      if (!model) continue;
-      const on = placeOf(model, "npu", native);
-      if (native.includes(on) && (on !== "cpu" || !model.small)) remote.set(name, on);
+  const strict = requiresVoice(graph);
+  for (const [name] of names) {
+    const model = MODELS[name];
+    if (!model) continue;
+    const on = placeOf(model, "npu", native);
+    // Always run NPU-capable models on NPU when available, not only in strict voice-verified graphs.
+    if (on === "npu" && native.includes("npu")) {
+      remote.set(name, "npu");
+    } else if (strict && native.includes(on) && (on !== "cpu" || !model.small)) {
+      remote.set(name, on);
     }
+  }
   const followed = follow(key, [
     ...Object.values(ORT_CPU),
     ...[...names].flatMap(([name, file]) => (remote.has(name) ? [] : [file])),
@@ -168,9 +173,8 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
     verified: requiresVoice(graph),
     stopOnQuiet:
       stopOnQuiet === true &&
-      checks.length === 2 &&
+      checks.length >= 1 &&
       checks.some((n) => n.params.model === "spk-base") &&
-      checks.some((n) => n.params.model === "spk-v2") &&
       !graph.nodes.some((n) => n.type === "rewrite"),
     stoppedOnQuiet: false,
     learning,

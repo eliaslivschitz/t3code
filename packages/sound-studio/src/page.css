@@ -20,11 +20,28 @@
   /* An app that draws the page under the system bars says how much of it they cover. */
   --under: max(env(safe-area-inset-bottom), var(--t3-safe-bottom, 0px));
   --head: calc(48px + var(--t3-safe-top, 0px));
+  --node-width: 208px;
+  --node-solo: 272px;
+  --node-open: min(368px, calc(100vw - 32px));
+  --node-radius: 14px;
+  --touch: 44px;
+  --space: 8px;
+  --motion: 140ms;
   --audio: light-dark(#14837b, #4fc1b6);
   --gate: light-dark(#a86a08, #dba547);
   --text: light-dark(#2f68c9, #7cabf5);
   --speakers: light-dark(#8a4b9e, #c48ad6);
   --events: light-dark(#bb3f62, #ec7f9c);
+}
+@media (max-width: 759px) {
+  :root {
+    --node-open: min(352px, calc(100vw - 32px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion: 0ms;
+  }
 }
 * {
   box-sizing: border-box;
@@ -352,25 +369,178 @@ p {
 
 .card {
   position: absolute;
-  width: 208px;
+  width: var(--node-width);
+  z-index: 1;
   box-shadow:
     0 2px 8px #0000000a,
     0 1px 2px #00000005;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--node-radius);
   direction: rtl;
   user-select: none;
   -webkit-user-select: none;
   cursor: grab;
+  transition: opacity var(--motion) ease;
 }
 .card.solo {
-  width: 272px;
+  width: var(--node-solo);
   margin-left: -32px;
 }
 .card.sel {
+  z-index: 3;
   border-color: var(--primary);
   box-shadow: 0 0 0 1px var(--primary);
+}
+.card.expanded {
+  width: var(--node-open);
+  margin-left: 0;
+  z-index: 5;
+  overflow: visible;
+  cursor: default;
+  border-color: var(--primary);
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.22),
+    0 0 0 1px var(--primary);
+}
+.card.expanded > header {
+  cursor: grab;
+}
+.card.expanded > .dial {
+  display: none;
+}
+.card .card-expand {
+  width: 34px;
+  height: 36px;
+  margin-inline-end: -6px;
+  color: var(--muted-foreground);
+  transition: transform var(--motion) ease;
+}
+.card.expanded .card-expand {
+  transform: rotate(180deg);
+  color: var(--primary);
+}
+.node-settings {
+  max-block-size: var(--settings-height, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  user-select: text;
+  -webkit-user-select: text;
+  padding: 10px 12px 12px;
+  border-block-start: 1px solid var(--border);
+  cursor: auto;
+}
+.node-settings .node-hint {
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+.node-settings .field {
+  margin: 10px 0;
+}
+.node-settings .actions {
+  margin: 12px 0 2px;
+}
+
+/* Dual-speaker side-by-side experimental cards ("אני + קולות אחרים") */
+.card.speaker-pair:not(.expanded) {
+  min-height: 140px;
+}
+#sheet:focus {
+  outline: none;
+}
+.card.speaker-mine {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+}
+.card.speaker-other {
+  border-color: color-mix(in srgb, var(--speakers) 55%, var(--border));
+}
+.card .speaker-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+}
+.card.speaker-pair .words {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.card.expanded.speaker-pair .words {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+/* Redesigned Studio Navigator & Add-Node Palette */
+.nav-search {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: 10px;
+}
+.nav-group {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  background: var(--background);
+}
+.nav-group-head {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  font-size: 14px;
+  text-align: start;
+  background: var(--card);
+}
+.nav-group-body {
+  padding: 0 10px;
+  border-top: 1px solid var(--border);
+}
+.nav-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.nav-badge.primary {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: transparent;
+}
+.nav-badge.muted {
+  background: var(--muted);
+  border-color: transparent;
+}
+.palette-recent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 2px 6px;
 }
 .card.failed {
   border-color: var(--destructive);
@@ -696,6 +866,8 @@ p {
 }
 #world.far .card .dial,
 #world.far .card header .i,
+#world.far .card .speaker-tag,
+#world.far .card .card-expand,
 #world.far .card .flip,
 #world.far .card .live,
 #world.far .card footer,
@@ -890,8 +1062,8 @@ p {
     max-width: none;
     min-width: 0;
   }
-  #top h1,
-  #top .leave,
+  #top,
+  #tools,
   #go {
     display: none;
   }
@@ -1436,16 +1608,13 @@ input[type="range"] {
   flex: 1;
 }
 @media (min-width: 760px) {
-  :root:not(.thread) #app {
+  /* Full-width canvas by default; results drawer opens only when toggled via #peek. */
+  :root:not(.thread) #app.results-open {
     grid-template:
       "top top" var(--head) "view side" minmax(0, 1fr) / minmax(0, 1fr)
-      320px;
+      340px;
   }
-  :root:not(.thread) #peek,
-  :root:not(.thread) #monitor:has(#facts[hidden]) {
-    display: none;
-  }
-  :root:not(.thread) #side {
+  :root:not(.thread) #app.results-open #side {
     grid-area: side;
     display: flex;
     flex-direction: column;
@@ -1458,15 +1627,6 @@ input[type="range"] {
     flex-direction: column;
     flex: 1;
     min-height: 0;
-  }
-  #inspect {
-    max-height: 52%;
-    overflow: auto;
-    border-bottom: 1px solid var(--border);
-    padding: 4px 14px 10px;
-  }
-  #inspect:empty {
-    display: none;
   }
   #sheet {
     inset: 0 0 var(--bar);
@@ -1483,42 +1643,6 @@ input[type="range"] {
     white-space: nowrap;
   }
 }
-/* The unfolded phone has no room for both, so an open node covers the results until it is closed. */
-@media (min-width: 760px) and (max-width: 1099px) {
-  #inspect {
-    max-height: none;
-    flex: 1;
-    border-bottom: 0;
-  }
-  #inspect:not(:empty) + #results {
-    display: none;
-  }
-}
-@media (min-width: 1100px) {
-  /* The list of nodes is already open here. */
-  :root:not(.thread) #tools .add {
-    display: none;
-  }
-  :root:not(.thread) #app {
-    grid-template: "top top top" var(--head) "shelf view side" minmax(0, 1fr) / 250px minmax(
-        0,
-        1fr
-      ) 380px;
-  }
-  /* Nothing can be added to this canvas, so it takes the room of the list. */
-  :root:not(.thread) #app.closed {
-    grid-template-columns: 0 minmax(0, 1fr) 380px;
-  }
-  :root:not(.thread) #shelf {
-    grid-area: shelf;
-    display: block;
-    overflow: auto;
-    background: var(--card);
-    border-inline-end: 1px solid var(--border);
-    padding: 10px 14px;
-  }
-}
-#app.closed #shelf,
 #app.closed #tools .add {
   display: none;
 }

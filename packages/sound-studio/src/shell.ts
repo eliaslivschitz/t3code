@@ -1,4 +1,4 @@
-import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
+import type { StudioFocus, StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import {
   isFixed,
   meets,
@@ -44,7 +44,7 @@ export interface Bar {
 export interface Panel {
   /** What its sheet is called on a narrow screen. */
   readonly title?: string;
-  /** The panel lives in the side column on a wide screen and in a sheet on a narrow one. */
+  /** The panel lives in the collapsible results drawer on wide screens and in a sheet on narrow ones. */
   mount(tabs: HTMLElement, pane: HTMLElement): void;
   render(): void;
   tick(): void;
@@ -60,6 +60,8 @@ export interface Desk {
   readonly panel: Panel;
   readonly presets: readonly Preset[];
   readonly saved: readonly SavedCanvas[];
+  readonly doc?: string | undefined;
+  readonly docTitle?: string | undefined;
   /** Answers what a person has to know about it, if anything. */
   saveAs(name: string): Promise<string | undefined>;
   drop(id: string): Promise<void>;
@@ -90,7 +92,7 @@ export interface Desk {
   second(): void;
   /** True while a tap on the main button has to wait. */
   readonly busy?: boolean;
-  /** The results shortcut when the side column is closed. */
+  /** The results shortcut when the results drawer is closed. */
   peek(): { readonly text: string; readonly rest: string; readonly live?: boolean };
   /** True while something moves, so the page refreshes a few times a second. */
   readonly moving: boolean;
@@ -123,6 +125,52 @@ export interface Elsewhere extends Listed {
 }
 const isHere = (f: Feature | Elsewhere): f is Feature => "open" in f;
 
+interface NavGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly featureIds: readonly string[];
+}
+
+const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    id: "voice",
+    title: "אולפן קול",
+    icon: "mic",
+    featureIds: ["dictation", "assistant", "transcription", "sound", "aloud"],
+  },
+  {
+    id: "camera",
+    title: "מצלמה ותוכן",
+    icon: "camera",
+    featureIds: ["camera"],
+  },
+  {
+    id: "threads",
+    title: "טרדים",
+    icon: "hook",
+    featureIds: ["threads", "development"],
+  },
+  {
+    id: "system",
+    title: "אוטומציה ומערכת",
+    icon: "bolt",
+    featureIds: ["magic", "tasks", "memory", "actions", "beads", "context"],
+  },
+  {
+    id: "general",
+    title: "קנבס כללי",
+    icon: "boards",
+    featureIds: ["general"],
+  },
+];
+
+interface DevMethodEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly note: string;
+}
+
 /** The page around the canvas. It knows how things look, and asks the open feature what they say. */
 export class Shell {
   private readonly compact = matchMedia("(max-width: 759px)");
@@ -144,8 +192,8 @@ export class Shell {
   private from: Element | null = null;
   /** The open sheet is the results, which stay open while a recording starts or stops. */
   private reading = false;
-  /** The node whose settings the open sheet shows. */
-  private editing: string | undefined;
+  /** Collapsible desktop results drawer state (closed by default so canvas gets 100% width). */
+  private resultsOpen = false;
   private readonly go = h("button", { type: "button", id: "go" });
   private readonly time = h("div", { class: "time num", "aria-live": "off" });
   private readonly state = h("button", { type: "button", class: "state" });
@@ -155,9 +203,17 @@ export class Shell {
   private readonly redo = iconButton("חזרה על הפעולה", "redo", () => this.desk.board.redo());
   private readonly runs = button("", "record", () => undefined, { class: "b quiet runs" });
   private goLook = "";
+  private toolbarKey = "";
   private revision = 0;
-  /** What the list of steps was drawn for, so that it follows the canvas. */
-  private listed = "";
+  private recentTypes: string[] = [];
+  /** Cached adaptive-development pipelines to show directly under "טרדים" in the Navigator. */
+  private devMethods: readonly DevMethodEntry[] = [
+    {
+      id: "adaptive-development",
+      title: "פיתוח אדפטיבי",
+      note: "ברירת מחדל · תכנון, ביצוע, הערכה ואימות",
+    },
+  ];
 
   constructor(
     features: readonly (Feature | Elsewhere)[],
@@ -167,6 +223,65 @@ export class Shell {
     this.features = features;
     this.chosen = chosen;
     this.server = server;
+    if (server?.has("canvases")) {
+      server.watch(
+        "canvases",
+        { paths: ["development.template", "development.drafts", "development.published"] },
+        (values) => {
+          const tpl = values["development.template"] as
+            | { id: string; description: string; steps: readonly unknown[] }
+            | undefined;
+          const pubs = (values["development.published"] ?? []) as readonly {
+            id: string;
+            versions: readonly {
+              version: number;
+              description: string;
+              steps: readonly unknown[];
+            }[];
+          }[];
+          const drafts = (values["development.drafts"] ?? []) as readonly {
+            id: string;
+            description: string;
+            steps: readonly unknown[];
+          }[];
+          const items: DevMethodEntry[] = [];
+          const seen = new Set<string>();
+          if (tpl?.id) {
+            seen.add(tpl.id);
+            const pub = pubs.find((p) => p.id === tpl.id)?.versions.at(-1);
+            items.push({
+              id: tpl.id,
+              title: "פיתוח אדפטיבי",
+              note: pub
+                ? `גרסה ${pub.version} · ${pub.steps.length} שלבים`
+                : `ברירת מחדל · ${tpl.steps.length} שלבים`,
+            });
+          }
+          for (const pub of pubs) {
+            if (seen.has(pub.id)) continue;
+            const latest = pub.versions.at(-1);
+            if (!latest) continue;
+            seen.add(pub.id);
+            items.push({
+              id: pub.id,
+              title: latest.description || pub.id,
+              note: `גרסה ${latest.version} · ${latest.steps.length} שלבים`,
+            });
+          }
+          for (const d of drafts) {
+            if (seen.has(d.id)) continue;
+            seen.add(d.id);
+            items.push({
+              id: d.id,
+              title: d.description || d.id,
+              note: `טיוטה · ${d.steps.length} שלבים`,
+            });
+          }
+          if (items.length) this.devMethods = items;
+        },
+        () => undefined,
+      );
+    }
   }
 
   private async prepare(feature: Feature) {
@@ -179,17 +294,13 @@ export class Shell {
         if (part === "graph" || part === "takes" || part === "voices") {
           this.canvas.render();
           this.steps();
-          if (this.listed !== this.addable()) this.drawShelf();
+          $("app").classList.toggle("closed", this.closed);
         }
         if (part !== "status" && part !== "panel") {
           this.canvas.select();
-          // Rebuilding a field that is being typed in would close the keyboard. A field tells its
-          // change while the focus is on its way to the next one, so this waits until it is there.
-          if (part === "select") this.inspect();
-          else
-            setTimeout(() => {
-              if (!$("inspect").contains(document.activeElement)) this.inspect();
-            });
+          if (part !== "select") {
+            setTimeout(() => this.canvas.refreshExpanded(false));
+          }
         }
         if (part === "panel" || part === "takes") desk.panel.render();
         this.tick();
@@ -197,6 +308,7 @@ export class Shell {
     });
     return desk;
   }
+
   /** Goes where the app wants the page to go, also when that has a window of its own. */
   async visit({ feature, at }: StudioPlace) {
     const there = this.features.find((f) => f.id === feature);
@@ -206,6 +318,7 @@ export class Shell {
     }
     await this.open(feature, at);
   }
+
   /** Puts a feature on screen, at one place in it when `at` is given. */
   async open(id: string, at?: string) {
     const all = this.features.filter(isHere),
@@ -238,35 +351,61 @@ export class Shell {
       this.canvas = new CanvasView(desk.board, desk.face, {
         pick: this.pick,
         offers: (near) => this.suiting(near).length > 0,
-        inspect: (node) => this.openInspect(node),
+        renderSettings: (nodeId, host) => fill(host, this.settings(nodeId)),
+        onExpand: (nodeId) => {
+          this.server?.covered(!$("sheet").hidden || nodeId !== undefined);
+          this.publishToolbar(true);
+        },
       });
       this.canvas.render();
     }
     this.goLook = "";
+    this.toolbarKey = "";
     this.head();
     this.steps();
-    this.drawShelf();
-    const tabs = h("div", { id: "tabs", role: "tablist" }),
-      pane = h("div", { id: "pane" });
-    $("results").replaceChildren(tabs, pane);
-    desk.panel.mount(tabs, pane);
-    this.inspect();
+    $("app").classList.toggle("closed", this.closed);
+    this.mountResults();
     if (this.server?.active !== false) desk.shown?.();
     this.tick();
     if (!placed && !desk.begins) requestAnimationFrame(() => this.canvas.fit());
     if (at !== undefined) desk.goTo?.(at);
   }
+
+  private mountResults() {
+    const closeBtn = iconButton("סגירת תוצאות", "close", () => this.toggleResults(false));
+    const head = h("div", { class: "results-head" }, h("h2", {}, this.panelTitle), closeBtn);
+    const tabs = h("div", { id: "tabs", role: "tablist" });
+    const pane = h("div", { id: "pane" });
+    $("results").replaceChildren(head, tabs, pane);
+    this.desk.panel.mount(tabs, pane);
+    this.syncResultsDrawer();
+  }
+
+  private syncResultsDrawer() {
+    const showSide = this.resultsOpen && !this.narrow.matches;
+    $("side").hidden = !showSide;
+    $("app").classList.toggle("results-open", showSide);
+    if (showSide) this.desk.panel.redraw();
+    else if (!this.reading) this.desk.panel.hidden?.();
+  }
+
+  private toggleResults(open: boolean) {
+    if (this.narrow.matches) {
+      if (open) this.read();
+      else void this.close();
+      return;
+    }
+    this.resultsOpen = open;
+    this.syncResultsDrawer();
+    requestAnimationFrame(() => this.canvas?.resize());
+  }
+
   /** A canvas of fixed steps has nothing to add, and neither has one that nobody chose yet. */
   private get closed() {
     const { desk } = this;
     return desk.board.kit.nodes.every((d) => d.fixed || !desk.offers(d));
   }
-  /** What decides which steps can be added: those that can stand there once, and do. */
-  private addable() {
-    const { board } = this.desk,
-      single = board.graph.nodes.filter((n) => board.kit.defs.get(n.type)?.single);
-    return [this.closed, ...single.map((n) => n.type).toSorted()].join();
-  }
+
   /** Fills the parts of the page that every feature shares, once. */
   start() {
     fill($("bar"), this.go, this.second);
@@ -281,7 +420,6 @@ export class Shell {
     let tapped = -Infinity,
       lastDesk: Desk | undefined;
     this.go.addEventListener("click", () => {
-      // The button changes its meaning with every tap, so the second half of a double tap is ignored.
       if ((lastDesk === this.desk && performance.now() - tapped < 700) || this.desk.busy) return;
       lastDesk = this.desk;
       tapped = performance.now();
@@ -291,7 +429,7 @@ export class Shell {
       if (!this.reading) void this.close();
       this.desk.second();
     });
-    $("peek").addEventListener("click", () => this.read());
+    $("peek").addEventListener("click", () => this.toggleResults(!this.resultsOpen));
     setInterval(() => {
       if (document.hidden) return;
       if (this.desk.moving) this.tick();
@@ -305,8 +443,7 @@ export class Shell {
     window.addEventListener("keydown", (e) => this.key(e));
     const resize = () => {
       void this.close();
-      this.drawShelf();
-      this.inspect();
+      this.syncResultsDrawer();
       this.desk.panel.redraw();
       this.canvas.resize();
     };
@@ -320,28 +457,74 @@ export class Shell {
     this.server.onBack = () => this.back();
     this.server.onToolbar = ({ action }) => {
       if (!document.documentElement.classList.contains("thread")) return;
-      if (action === "choose") this.choose();
-      else this.activate();
+      switch (action) {
+        case "choose":
+          this.choose();
+          break;
+        case "go":
+          this.activate();
+          break;
+        case "undo":
+          this.desk.board.undo();
+          break;
+        case "redo":
+          this.desk.board.redo();
+          break;
+        case "fit":
+          this.canvas.fit();
+          break;
+        case "tidy":
+          this.desk.board.tidy(this.canvas.height);
+          this.canvas.fit();
+          break;
+        case "add":
+          this.pick({});
+          break;
+        case "boards":
+          this.boards();
+          break;
+        case "focus":
+          if (this.canvas.expandedId) this.canvas.reveal(this.canvas.expandedId);
+          else if (this.desk.board.selected) this.canvas.expand(this.desk.board.selected);
+          else this.canvas.fit();
+          break;
+        case "unfocus":
+          this.canvas.collapse();
+          this.desk.board.selected = undefined;
+          this.desk.board.tell("select");
+          this.publishToolbar(true);
+          break;
+      }
     };
     this.server.onActive = (active) => {
       if (active) this.desk.shown?.();
       else this.desk.left?.();
     };
   }
+
   /** The card, the page and the thread use the same guarded start/stop action. */
   activate() {
     this.go.click();
   }
+
   /** The back button of the device. Answers false when nothing was open, so back means leaving. */
   back() {
-    if ($("sheet").hidden) return false;
-    void this.close();
-    return true;
+    if (!$("sheet").hidden) {
+      void this.close();
+      return true;
+    }
+    if (this.canvas?.expandedId) {
+      this.canvas.collapse();
+      return true;
+    }
+    return false;
   }
+
   private key(e: KeyboardEvent) {
     const { board } = this.desk;
     if (e.key === "Escape") {
-      void this.close();
+      if (!$("sheet").hidden) void this.close();
+      else if (this.canvas.expandedId) this.canvas.collapse();
       return;
     }
     if ((e.target as Element).closest("input, textarea, select")) return;
@@ -349,7 +532,11 @@ export class Shell {
       e.preventDefault();
       if (e.shiftKey) board.redo();
       else board.undo();
-    } else if ((e.key === "Delete" || e.key === "Backspace") && $("sheet").hidden) {
+    } else if (
+      (e.key === "Delete" || e.key === "Backspace") &&
+      $("sheet").hidden &&
+      !this.canvas.expandedId
+    ) {
       if (board.wire) board.disconnect(board.wire);
       else if (board.selected) board.remove(board.selected);
     }
@@ -360,8 +547,7 @@ export class Shell {
     $("sheet").hidden = true;
     $("scrim").hidden = true;
     this.reading = false;
-    this.editing = undefined;
-    this.server?.covered(false);
+    this.server?.covered(this.canvas?.expandedId !== undefined);
     const f = this.closing;
     this.closing = undefined;
     const done = f?.();
@@ -369,6 +555,7 @@ export class Shell {
       this.from.focus({ preventScroll: true });
     return done;
   }
+
   sheet(title: string, body: Child, tall = false, onClose?: () => void | Promise<void>) {
     void this.close();
     this.from = document.activeElement;
@@ -380,13 +567,21 @@ export class Shell {
     fill(el, h("header", {}, h("h2", {}, title), x), h("div", { class: "body" }, body));
     el.hidden = false;
     $("scrim").hidden = false;
-    x.focus({ preventScroll: true });
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
     this.server?.covered(true);
+  }
+
+  private groupOf(featureId: string) {
+    return NAV_GROUPS.find((g) => g.featureIds.includes(featureId));
   }
 
   /** The top line: which feature this is, and what can be done with it. */
   private head() {
     const { feature, desk, server } = this;
+    const group = this.groupOf(feature.id);
+    const crumb =
+      group && group.title !== feature.title ? `${group.title} / ${feature.title}` : feature.title;
     fill(
       $("top"),
       server?.has("app.leave")
@@ -403,14 +598,17 @@ export class Shell {
               {
                 type: "button",
                 class: "which",
-                "aria-label": `פייפליינים · ${feature.title}`,
+                "aria-label": `ניווט סטודיו · ${crumb}`,
                 "aria-haspopup": "dialog",
                 onclick: () => this.choose(),
               },
-              h("strong", {}, icon("tidy"), "פייפליינים"),
-              // A Latin name that is too long loses its end this way, and not its beginning.
-              h("span", { dir: "auto" }, feature.title),
-              icon("down"),
+              h(
+                "strong",
+                {},
+                icon(group?.icon ?? feature.icon),
+                h("span", { dir: "auto" }, crumb),
+                icon("down"),
+              ),
             ),
           )
         : h("h1", {}, feature.title),
@@ -432,6 +630,15 @@ export class Shell {
               },
               { class: "b quiet" },
             ),
+            button(
+              "התאמה למסך",
+              "fit",
+              () => {
+                void this.close();
+                this.canvas.fit();
+              },
+              { class: "b quiet" },
+            ),
           ),
           desk.top,
           button("תבניות ושמירות", "boards", () => this.boards(), { class: "b quiet" }),
@@ -441,10 +648,12 @@ export class Shell {
     $("peek").setAttribute("aria-label", `פתיחת ${this.panelTitle}`);
     this.runningElsewhere();
   }
+
   private steps() {
     (this.undo as HTMLButtonElement).disabled = !this.desk.board.canUndo;
     (this.redo as HTMLButtonElement).disabled = !this.desk.board.canRedo;
   }
+
   /** A recording goes on when another feature is on screen, and stays one tap away. */
   private runningElsewhere() {
     const other = this.features.filter(isHere).find((f) => f !== this.feature && f.running?.()),
@@ -457,37 +666,190 @@ export class Shell {
     this.runs.setAttribute("aria-label", `${other.title}: ${text}`);
     this.runs.onclick = () => void this.open(other.id);
   }
-  /** The list of features. */
+
+  /** Unified Studio Navigator: searchable, grouped by sub-project, with Threads + Adaptive Dev and General blank canvas. */
   choose() {
-    this.sheet(
-      "על מה עובדים?",
-      this.features.map((f) => {
-        const status = isHere(f) ? f.running?.() : undefined;
-        return h(
-          "button",
-          {
-            type: "button",
-            class: `item${f === this.feature ? " on" : ""}`,
-            "aria-current": f === this.feature ? "true" : undefined,
-            onclick: () => {
-              void this.close();
+    const search = h("input", {
+      type: "search",
+      class: "nav-search",
+      placeholder: "חיפוש פייפליין, שיטה או קנבס…",
+      "aria-label": "חיפוש פייפליין או קנבס",
+    }) as HTMLInputElement;
+    const list = h("div", { class: "nav-list" });
+    const activeGroupId = this.groupOf(this.feature.id)?.id ?? "voice";
+    const openGroups = new Set<string>([activeGroupId, "voice", "threads", "general"]);
+
+    const badge = (text: string, tone: "" | "primary" | "muted" = "") =>
+      h("span", { class: `nav-badge${tone ? ` ${tone}` : ""}` }, text);
+
+    interface NavEntry {
+      readonly groupId: string;
+      readonly groupTitle: string;
+      readonly icon: string;
+      readonly title: string;
+      readonly note: string;
+      readonly badges?: readonly { text: string; tone?: "" | "primary" | "muted" }[];
+      readonly active: boolean;
+      readonly status?: string | undefined;
+      readonly run: () => void;
+    }
+
+    const entries = (): NavEntry[] => {
+      const byId = new Map(this.features.map((f) => [f.id, f] as const));
+      const out: NavEntry[] = [];
+      for (const group of NAV_GROUPS) {
+        if (group.id === "general") {
+          const gen = byId.get("general");
+          if (gen && isHere(gen)) {
+            out.push({
+              groupId: group.id,
+              groupTitle: group.title,
+              icon: "plus",
+              title: "קנבס ריק חדש",
+              note: "לוח חופשי בסגנון n8n: שלב מצלמה, מיקרופון, סוכנים והוקים",
+              active: this.feature.id === "general" && this.desk.doc === "general-blank",
+              run: () => void this.open("general", "general-blank").catch(complain),
+            });
+          }
+        }
+        for (const id of group.featureIds) {
+          const f = byId.get(id);
+          if (!f) continue;
+          const status = isHere(f) ? f.running?.() : undefined;
+          const title =
+            id === "sound"
+              ? "מעבדה חיה ושמורים"
+              : id === "threads"
+                ? "ברירת מחדל · שיחות והוקים"
+                : id === "general"
+                  ? "הקנבסים הכלליים שלי"
+                  : f.title;
+          const badges: { text: string; tone?: "" | "primary" | "muted" }[] = [];
+          if (id === "threads") {
+            badges.push({ text: "ברירת מחדל", tone: "primary" });
+            badges.push({ text: "שלבים קבועים", tone: "muted" });
+          }
+          if (id === "development") {
+            // Show each adaptive-development method directly inside the Threads group!
+            for (const method of this.devMethods) {
+              out.push({
+                groupId: group.id,
+                groupTitle: group.title,
+                icon: "tidy",
+                title: method.title,
+                note: method.note,
+                ...(method.id === "adaptive-development"
+                  ? { badges: [{ text: "ברירת מחדל", tone: "primary" as const }] }
+                  : {}),
+                active: this.feature.id === "development" && this.desk.doc === method.id,
+                run: () => void this.open("development", method.id).catch(complain),
+              });
+            }
+            continue;
+          }
+          out.push({
+            groupId: group.id,
+            groupTitle: group.title,
+            icon: f.icon,
+            title,
+            note: f.note,
+            badges,
+            active: f === this.feature && !(id === "general" && this.desk.doc === "general-blank"),
+            status,
+            run: () => {
               if (isHere(f)) void this.open(f.id).catch(complain);
               else f.go();
             },
+          });
+        }
+      }
+      return out;
+    };
+
+    const renderRow = (entry: NavEntry, showGroup = false) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: `item nav-item${entry.active ? " on" : ""}`,
+          "aria-current": entry.active ? "true" : undefined,
+          onclick: () => {
+            void this.close();
+            entry.run();
           },
-          icon(f.icon),
+        },
+        icon(entry.icon),
+        h(
+          "span",
+          { class: "grow" },
           h(
             "span",
-            { class: "grow" },
-            h("strong", {}, f.title),
-            h("small", {}, f.note),
-            status ? h("small", { class: "now" }, status) : undefined,
+            { class: "nav-title-row" },
+            h("strong", {}, entry.title),
+            entry.badges?.map((b) => badge(b.text, b.tone)),
           ),
-          f === this.feature ? icon("check") : undefined,
+          h("small", {}, showGroup ? `${entry.groupTitle} · ${entry.note}` : entry.note),
+          entry.status ? h("small", { class: "now" }, entry.status) : undefined,
+        ),
+        entry.active ? icon("check") : undefined,
+      );
+
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const all = entries();
+      if (q) {
+        const matched = all.filter((e) =>
+          `${e.title} ${e.note} ${e.groupTitle}`.toLowerCase().includes(q),
         );
-      }),
-      true,
-    );
+        fill(
+          list,
+          matched.length
+            ? matched.map((e) => renderRow(e, true))
+            : h("p", { class: "empty" }, "לא נמצא פייפליין או קנבס מתאים"),
+        );
+        return;
+      }
+      fill(
+        list,
+        NAV_GROUPS.map((group) => {
+          const items = all.filter((e) => e.groupId === group.id);
+          if (!items.length) return undefined;
+          const isOpen = openGroups.has(group.id);
+          return h(
+            "section",
+            { class: "nav-group" },
+            h(
+              "button",
+              {
+                type: "button",
+                class: "nav-group-head",
+                "aria-expanded": String(isOpen),
+                onclick: () => {
+                  if (openGroups.has(group.id)) openGroups.delete(group.id);
+                  else openGroups.add(group.id);
+                  draw();
+                },
+              },
+              icon(group.icon),
+              h("span", { class: "grow" }, group.title),
+              h("span", { class: "dim small" }, String(items.length)),
+              icon(isOpen ? "up" : "down"),
+            ),
+            isOpen
+              ? h(
+                  "div",
+                  { class: "nav-group-body" },
+                  items.map((e) => renderRow(e)),
+                )
+              : undefined,
+          );
+        }),
+      );
+    };
+
+    search.addEventListener("input", draw);
+    draw();
+    this.sheet("ניווט בסטודיו", [search, list], true);
   }
 
   /** The nodes that can go in this place. */
@@ -506,78 +868,106 @@ export class Shell {
         (!out || d.inputs.some((p) => meets(out, p))) &&
         (!into || d.outputs.some((p) => meets(p, into))) &&
         this.desk.offers(d) &&
-        // On a way that is always the same, only at its own place, or when the settings do not know it.
         (!fixed || d.extra || (wire !== undefined && board.stays(d, wire))),
     );
   }
-  private shelf(near: Parameters<CanvasActions["pick"]>[0], chosen: () => void) {
+
+  private addFromPalette(
+    d: NodeDef,
+    near: Parameters<CanvasActions["pick"]>[0],
+    chosen: () => void,
+  ) {
+    const { board } = this.desk;
+    this.recentTypes = [d.type, ...this.recentTypes.filter((t) => t !== d.type)].slice(0, 6);
+    const spot =
+      near.at && !near.wire
+        ? { x: near.at.x - 104, y: near.from ? near.at.y : near.at.y - 110 }
+        : this.canvas.spot({
+            ...(near.from ? { from: near.from.id } : {}),
+            ...(near.to ? { to: near.to.id } : {}),
+            ...(near.wire ? { wire: near.wire } : {}),
+          });
+    const free = Object.keys(near).length ? near : this.followSelected(d),
+      made = board.add(d, spot, free);
+    board.lead(made.id, true);
+    const { wires } = board.graph,
+      between = wires.some((w) => w.to === made.id) && wires.some((w) => w.from === made.id);
+    chosen();
+    if (between) {
+      board.tidy(this.canvas.height, false);
+    }
+    this.canvas.expand(made.id);
+  }
+
+  private palette(near: Parameters<CanvasActions["pick"]>[0], chosen: () => void) {
     const { board } = this.desk,
       list = h("div"),
-      search = h("input", { type: "search", placeholder: "חיפוש", "aria-label": "חיפוש צומת" }),
-      draw = () => {
-        const q = search.value.trim(),
-          all = this.suiting(near).filter((d) => !q || `${d.title} ${d.hint}`.includes(q));
-        fill(
-          list,
-          board.kit.groups.map(([group, label]) => {
-            const found = all.filter((d) => d.group === group);
-            return found.length
-              ? [
-                  h("h3", {}, label),
-                  found.map((d) =>
+      search = h("input", {
+        type: "search",
+        class: "nav-search",
+        placeholder: "חיפוש צומת (מיקרופון, מצלמה, NPU, סוכן…)",
+        "aria-label": "חיפוש צומת",
+      }) as HTMLInputElement;
+    const draw = () => {
+      const q = search.value.trim().toLowerCase(),
+        all = this.suiting(near).filter(
+          (d) => !q || `${d.title} ${d.hint} ${d.type}`.toLowerCase().includes(q),
+        );
+      const recents = !q
+        ? this.recentTypes
+            .map((type) => all.find((d) => d.type === type))
+            .filter((d): d is NodeDef => d !== undefined)
+        : [];
+      fill(
+        list,
+        recents.length
+          ? [
+              h("h3", {}, "אחרונים"),
+              h(
+                "div",
+                { class: "palette-recent" },
+                recents.map((d) =>
+                  button(d.title, d.icon, () => this.addFromPalette(d, near, chosen), {
+                    class: "chip",
+                  }),
+                ),
+              ),
+            ]
+          : undefined,
+        board.kit.groups.map(([group, label]) => {
+          const found = all.filter((d) => d.group === group);
+          return found.length
+            ? [
+                h("h3", {}, label),
+                found.map((d) =>
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "item",
+                      onclick: () => this.addFromPalette(d, near, chosen),
+                    },
+                    icon(d.icon),
                     h(
-                      "button",
-                      {
-                        type: "button",
-                        class: "item",
-                        onclick: () => {
-                          const spot =
-                            near.at && !near.wire
-                              ? { x: near.at.x - 104, y: near.from ? near.at.y : near.at.y - 110 }
-                              : this.canvas.spot({
-                                  ...(near.from ? { from: near.from.id } : {}),
-                                  ...(near.to ? { to: near.to.id } : {}),
-                                  ...(near.wire ? { wire: near.wire } : {}),
-                                });
-                          const free = Object.keys(near).length ? near : this.followSelected(d),
-                            made = board.add(d, spot, free);
-                          board.lead(made.id, true);
-                          const { wires } = board.graph,
-                            between =
-                              wires.some((w) => w.to === made.id) &&
-                              wires.some((w) => w.from === made.id);
-                          chosen();
-                          if (between) {
-                            board.tidy(this.canvas.height, false);
-                            if (!this.desk.begins) this.canvas.fit();
-                          }
-                          if (!between || this.desk.begins) this.canvas.reveal(made.id);
-                        },
-                      },
-                      icon(d.icon),
-                      h(
-                        "span",
-                        { class: "grow" },
-                        h("strong", {}, d.title),
-                        h("small", {}, d.hint, this.desk.extra?.(d)),
-                      ),
+                      "span",
+                      { class: "grow" },
+                      h("strong", {}, d.title),
+                      h("small", {}, d.hint, this.desk.extra?.(d)),
                     ),
                   ),
-                ]
-              : undefined;
-          }),
-        );
-        if (!all.length)
-          fill(list, h("p", { class: "empty" }, q ? "אין צומת כזה" : "אין עכשיו מה להוסיף"));
-      };
+                ),
+              ]
+            : undefined;
+        }),
+      );
+      if (!all.length)
+        fill(list, h("p", { class: "empty" }, q ? "אין צומת כזה" : "אין עכשיו מה להוסיף"));
+    };
     search.addEventListener("input", draw);
     draw();
     return [search, list];
   }
-  /**
-   * With a node selected, a new one continues it whenever the kinds match. One that only shows
-   * something, and is not told of what, shows the last thing on the way.
-   */
+
   private followSelected(def: NodeDef): Near {
     const { board } = this.desk,
       last =
@@ -593,6 +983,7 @@ export class Shell {
     }
     return {};
   }
+
   private readonly pick: CanvasActions["pick"] = (near) => {
     if (!this.suiting(near).length) return toast("אין צומת שמתאים לכאן");
     this.sheet(
@@ -603,31 +994,23 @@ export class Shell {
           : near.to
             ? "מאיפה זה יגיע?"
             : "הוספת צומת",
-      this.shelf(near, () => void this.close()),
+      this.palette(near, () => void this.close()),
       true,
     );
   };
-  private drawShelf() {
-    this.listed = this.addable();
-    $("app").classList.toggle("closed", this.closed);
-    if (this.wide.matches && !this.narrow.matches)
-      fill(
-        $("shelf"),
-        h("h2", { style: "margin-bottom:8px" }, "הוספת צומת"),
-        this.shelf({}, () => this.drawShelf()),
-      );
-  }
 
+  /** Renders all node settings cleanly inside the expanded node card itself. */
   private settings(id: string): Child {
     const { desk } = this,
       { board } = desk,
       def = board.def(id),
       n = board.node(id)!;
+    const hint = desk.hint?.(id) ?? def.hint;
+    const visibleFields = def.fields.filter((f) => !f.when || f.when(n.params));
     return [
-      h("p", { class: "dim small" }, desk.hint?.(id) ?? def.hint),
+      hint ? h("p", { class: "dim small node-hint" }, hint) : undefined,
       desk.above?.(id),
-      def.fields.map((f) => {
-        if (f.when && !f.when(n.params)) return undefined;
+      visibleFields.map((f) => {
         const initial = f.unset === undefined ? f.value : null;
         const reset = iconButton(`איפוס ${f.label} לברירת מחדל`, "undo", () => {
           board.setParam(id, f.id, structuredClone(initial));
@@ -664,7 +1047,7 @@ export class Shell {
               "מחיקה",
               "trash",
               () => {
-                void this.close();
+                this.canvas.collapse();
                 board.remove(id);
                 toast("הצומת נמחק", { label: "ביטול", run: () => board.undo() });
               },
@@ -673,86 +1056,42 @@ export class Shell {
       ),
     ];
   }
-  /** The settings of the selected node, in the side column. */
-  inspect() {
-    const { board } = this.desk,
-      id = board.selected,
-      box = $("inspect");
-    if (!id || !board.node(id) || this.narrow.matches) {
-      if (!box.childElementCount) return;
-      fill(box);
-      // The results may have been covered, and a covered timeline has no size to draw at.
-      this.desk.panel.redraw();
-      return;
-    }
-    const def = board.def(id);
-    fill(
-      box,
-      h(
-        "div",
-        { class: "row" },
-        icon(def.icon),
-        h("h2", { class: "grow" }, this.titleOf(id)),
-        iconButton("סגירה", "close", () => {
-          board.selected = undefined;
-          this.canvas.select();
-          this.inspect();
-        }),
-      ),
-      this.settings(id),
-    );
-    if (!$("results").offsetParent) this.desk.panel.hidden?.();
-  }
-  private openInspect(id: string) {
-    if (!this.narrow.matches) return;
-    const { board } = this.desk;
-    this.sheet(this.titleOf(id), this.settings(id), false, () => {
-      board.selected = undefined;
-      this.canvas.select();
-    });
-    this.editing = id;
-  }
+
   private titleOf(id: string) {
     const { desk } = this;
     return desk.title?.(id) ?? desk.board.def(id).title;
   }
-  /** Brings a card into view and opens its settings. */
+
+  /** Brings a card into view and opens its inline settings. */
   show(id: string) {
     void this.close();
     const { board } = this.desk;
+    if (!board.node(id)) return;
     board.selected = id;
     board.wire = undefined;
     board.tell("select");
-    this.canvas.reveal(id);
-    this.openInspect(id);
+    this.canvas.expand(id);
   }
-  /** Something behind the open settings changed. Someone who is typing there is left alone. */
+
+  /** Something behind the open inline settings changed. Someone who is typing there is left alone. */
   redraw() {
-    const box = this.editing === undefined ? $("inspect") : $("sheet"),
-      at = document.activeElement;
-    if (!box.contains(at) || !at?.matches("input, textarea, select")) this.again();
+    this.canvas?.refreshExpanded(false);
   }
-  /** Draws the open settings again, in place, after one of them changed what the others offer. */
+
+  /** Re-renders the open inline settings in place after one field changed what others offer. */
   again() {
-    const inSheet = this.editing !== undefined,
-      id = this.editing ?? this.desk.board.selected,
-      box = inSheet ? $("sheet").querySelector<HTMLElement>(".body")! : $("inspect");
-    if (id === undefined || !this.desk.board.node(id)) return;
-    const focus = document.activeElement?.id,
-      top = box.scrollTop;
-    if (inSheet) fill(box, this.settings(id));
-    else this.inspect();
-    box.scrollTop = top;
-    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+    this.canvas?.refreshExpanded(true);
   }
 
   load(graph: Graph, savedId?: string) {
+    this.canvas.collapse();
     this.desk.load(graph, savedId);
     void this.close();
     this.desk.board.tidy(this.canvas.height);
     if (this.desk.begins) this.canvas.begin();
     else this.canvas.fit();
   }
+
   /** The list of canvases: ready-made ones, saved ones, and those of a feature with many. */
   boards() {
     const { desk } = this,
@@ -817,24 +1156,87 @@ export class Shell {
   private get panelTitle() {
     return this.desk.panel.title ?? "תוצאות";
   }
-  /** The panel in a sheet, for a screen without a side column. */
+
+  /** The panel in a sheet, for a screen without a side drawer. */
   read() {
     const tabs = h("div", { id: "tabs", role: "tablist" }),
       pane = h("div", { id: "pane" }),
       { desk } = this;
-    // The column's own copies step aside while the sheet shows the panel.
     $("results").replaceChildren();
     this.sheet(this.panelTitle, [], true, () => {
-      const t = h("div", { id: "tabs", role: "tablist" }),
-        p = h("div", { id: "pane" });
-      $("results").replaceChildren(t, p);
-      desk.panel.mount(t, p);
+      this.mountResults();
     });
     const body = $("sheet").querySelector<HTMLElement>(".body")!;
     body.replaceWith(h("div", { class: "hold" }, tabs, pane));
     this.reading = true;
     desk.panel.mount(tabs, pane);
   }
+
+  private currentFocus(): StudioFocus {
+    const { desk, feature, canvas } = this;
+    const nodeId = canvas?.expandedId ?? desk.board.selected;
+    const nodeTitle = nodeId && desk.board.node(nodeId) ? this.titleOf(nodeId) : undefined;
+    const canvasTitle = desk.docTitle ?? feature.title;
+    const nodes = desk.board.graph.nodes;
+    const graphSummary = nodes.length
+      ? `${nodes.length} צמתים: ${nodes
+          .slice(0, 8)
+          .map((n) => this.titleOf(n.id))
+          .join(" → ")}${nodes.length > 8 ? "…" : ""}`
+      : "קנבס ריק";
+    return {
+      feature: feature.id,
+      featureTitle: feature.title,
+      ...(desk.doc ? { canvasId: desk.doc } : {}),
+      canvasTitle,
+      ...(nodeId ? { nodeId, ...(nodeTitle ? { nodeTitle } : {}) } : {}),
+      graphSummary,
+    };
+  }
+
+  private publishToolbar(force = false) {
+    if (!this.server || !this.desk || !this.feature) return;
+    const { go } = this.desk.bar();
+    const group = this.groupOf(this.feature.id);
+    const picker = group?.title ?? "סטודיו";
+    const title = this.desk.docTitle ?? this.feature.title;
+    const focus = this.currentFocus();
+    const canUndo = this.desk.board.canUndo;
+    const canRedo = this.desk.board.canRedo;
+    const canAdd = !this.closed;
+    const disabled = go.look === "off";
+    const stopping = go.look === "stop";
+    const key = JSON.stringify([
+      picker,
+      title,
+      go.label,
+      go.icon,
+      disabled,
+      stopping,
+      canUndo,
+      canRedo,
+      canAdd,
+      focus,
+    ]);
+    if (!force && this.toolbarKey === key) return;
+    this.toolbarKey = key;
+    this.server.publish({
+      t: "toolbar",
+      revision: ++this.revision,
+      picker,
+      title,
+      label: go.label,
+      icon: go.icon,
+      disabled,
+      stopping,
+      canUndo,
+      canRedo,
+      canAdd,
+      editable: true,
+      focus,
+    });
+  }
+
   private drawBar() {
     const { go, time, text, tone, second, inspect } = this.desk.bar(),
       look = `${go.label}|${go.icon}|${go.look ?? ""}`;
@@ -846,17 +1248,8 @@ export class Shell {
       this.go.dataset.icon = go.icon;
       this.go.title = go.label;
       this.go.setAttribute("aria-label", go.label);
-      this.server?.publish({
-        t: "toolbar",
-        revision: ++this.revision,
-        picker: "פייפליינים",
-        title: this.feature.title,
-        label: go.label,
-        icon: go.icon,
-        disabled: this.go.disabled,
-        stopping: go.look === "stop",
-      });
     }
+    this.publishToolbar(false);
     if (time !== undefined) this.time.textContent = time;
     this.time.hidden = !this.desk.moving;
     $("facts").hidden = !tone && !this.desk.moving && !second && !inspect;
@@ -868,6 +1261,7 @@ export class Shell {
     this.second.hidden = !second;
     if (this.second.textContent !== second) this.second.textContent = second;
   }
+
   tick() {
     this.canvas.tick();
     this.desk.panel.tick();

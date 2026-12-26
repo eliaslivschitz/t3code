@@ -4,6 +4,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
+  isStudioThread,
   ModelSelection,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -723,13 +724,29 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const studioScoped = isStudioThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
               mcpGatewayEnabled: settings.mcpGatewayEnabled,
-              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              // Dedicated Studio threads strip heavy external MCPs & skills while keeping t3_studio + Continuity Memory.
+              tools: studioScoped
+                ? agentTools(
+                    [],
+                    [],
+                    resolveAgentTools(settings, null).disabledAgentMcpServers,
+                    true,
+                  )
+                : resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
               projectId: thread.projectId,
               gortexCwd: yield* gortexCwdFor(thread, cwd),
             };
+            if (studioScoped) {
+              return {
+                ...mcp,
+                browser: false,
+                device: false,
+              };
+            }
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,

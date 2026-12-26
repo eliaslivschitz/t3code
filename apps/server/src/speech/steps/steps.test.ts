@@ -233,3 +233,29 @@ it("never replays unverified sound when a required voice check is missing or fai
     await dictation.close();
   }
 });
+
+it("keeps other-voices sink wired without mixing secondary speech into the draft", async () => {
+  const graph = {
+    nodes: [
+      node("vad", "vad"),
+      node("mine", "gate-text", { invert: false }),
+      node("others", "gate-text", { invert: true }),
+      node("other-voices", "other-voices"),
+    ],
+    wires: [
+      wire("mic", "engine"),
+      wire("mic", "vad"),
+      wire("vad", "mine.gate"),
+      wire("vad", "others.gate"),
+      wire("engine", "mine"),
+      wire("engine", "others"),
+      wire("mine", "draft"),
+      wire("others", "other-voices"),
+    ],
+  };
+  const shaped = shape(graph);
+  expect(shaped.problems).toEqual([]);
+  expect(shaped.graph.nodes.some((n) => n.type === "other-voices")).toBe(true);
+  expect(shaped.graph.wires.some((w) => w.to === "other-voices")).toBe(true);
+  expect(shaped.graph.wires.some((w) => w.from === "others" && w.to === "draft")).toBe(false);
+});

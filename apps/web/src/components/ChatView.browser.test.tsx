@@ -427,16 +427,13 @@ it("switching to Studio and back keeps the thread and its unsent draft", async (
   const canvas = (frame.element() as HTMLIFrameElement).contentWindow;
   await expect.element(answer).not.toBeVisible();
   const details = page.getByRole("button", { name: "Toggle thread details panel" });
-  await expect.element(details).toHaveAttribute("aria-expanded", "false");
-  await details.click();
-  await expect.element(details).toHaveAttribute("aria-expanded", "true");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await expect.element(details).not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("{End} here");
   const back = page.getByRole("button", { name: "Messages", exact: true });
   await back.click();
   await expect.element(answer).toBeVisible();
+  await expect.element(details).toBeVisible();
   expect(editor.element()).toBe(original);
   await expect.element(editor).toHaveTextContent("keep this draft here");
   expect(router.state.location.pathname).toBe(path);

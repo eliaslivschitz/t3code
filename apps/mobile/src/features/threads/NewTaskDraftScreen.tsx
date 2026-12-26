@@ -17,7 +17,11 @@ import { liveCallSession } from "../voice-input/geminiLiveMobileSession";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ThreadId } from "@t3tools/contracts";
+import { studioThreadId, ThreadId } from "@t3tools/contracts";
+import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
+import type { ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
+import { ThreadStudio } from "../studio/StudioScreen";
+import { ThreadBar } from "./ThreadHeader";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -59,7 +63,10 @@ import {
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import {
+  studioCanvasContextRecord,
+  threadContextsOutsideEnvironment,
+} from "@t3tools/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
@@ -172,10 +179,18 @@ export function NewTaskDraftScreen(props: {
   };
   readonly draftId?: string;
   readonly incomingShareId?: string;
+  readonly studioPlace?: ThreadStudioRequest | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const [creationMetadata] = useState(() => {
+    const meta = makeTurnCommandMetadata();
+    return props.studioPlace !== undefined
+      ? { ...meta, threadId: studioThreadId(meta.threadId) }
+      : meta;
+  });
+  const [studioOpen, setStudioOpen] = useState(props.studioPlace !== undefined);
+  const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
@@ -543,6 +558,16 @@ export function NewTaskDraftScreen(props: {
       goBack();
       return;
     }
+    // Studio opens directly onto the canvas without popping a project picker sheet.
+    if (props.studioPlace !== undefined) {
+      const first =
+        projects.find(
+          (candidate) =>
+            !props.studioPlace?.env || candidate.environmentId === props.studioPlace.env,
+        ) ?? projects[0];
+      if (first) setProject(readNewThreadProject(first));
+      return;
+    }
     // Open the first picker once; catalog updates must not push it again over a cancelled draft.
     if (initialPickerRef.current !== null) {
       return;
@@ -559,6 +584,7 @@ export function NewTaskDraftScreen(props: {
     props.initialProjectRef,
     props.incomingShareId,
     props.draftId,
+    props.studioPlace,
     navigation,
     selectedProject,
     selectedProjectKey,
@@ -716,12 +742,30 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const message = flow.buildPendingTaskMessage(creationMetadata, {
+    const rawMessage = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
-    if (!message) {
+    if (!rawMessage) {
       return null;
     }
+    const studioFocus = studioOpen ? studioControls?.focus : undefined;
+    const message = studioFocus
+      ? (() => {
+          const studioRecord = studioCanvasContextRecord(studioFocus);
+          const existing = rawMessage.context?.records ?? [];
+          return {
+            ...rawMessage,
+            context: {
+              version: 1 as const,
+              ...(rawMessage.context?.guest ? { guest: rawMessage.context.guest } : {}),
+              records: [
+                ...existing.filter((record) => record.contextId !== studioRecord.contextId),
+                studioRecord,
+              ],
+            },
+          };
+        })()
+      : rawMessage;
     setProjectPickerOpen(false);
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
@@ -738,7 +782,11 @@ export function NewTaskDraftScreen(props: {
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
-        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        submittedThreadParams(
+          String(message.environmentId),
+          String(message.threadId),
+          studioOpen ? { ...props.studioPlace, env: String(message.environmentId) } : undefined,
+        ),
       ),
     );
     const { environmentId, threadId } = message;
@@ -767,7 +815,22 @@ export function NewTaskDraftScreen(props: {
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
-  if (!selectedProject) return null;
+  if (!selectedProject) {
+    if (props.studioPlace === undefined) return null;
+    return (
+      <ThreadScreenFallback
+        header={
+          <ThreadBar
+            studio={studioControls ? { controls: studioControls, close: goBack } : undefined}
+            title={gt`Studio`}
+            subtitle={selectedEnvironmentLabel}
+          />
+        }
+      >
+        <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+      </ThreadScreenFallback>
+    );
+  }
 
   const setupBlockReason =
     isIncomingShareReady && !isImportingShare
@@ -1082,6 +1145,21 @@ export function NewTaskDraftScreen(props: {
   );
 
   if (!flow.selectedModel) {
+    if (props.studioPlace !== undefined) {
+      return (
+        <ThreadScreenFallback
+          header={
+            <ThreadBar
+              studio={studioControls ? { controls: studioControls, close: goBack } : undefined}
+              title={gt`Studio`}
+              subtitle={selectedEnvironmentLabel}
+            />
+          }
+        >
+          <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+        </ThreadScreenFallback>
+      );
+    }
     return (
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
@@ -1131,8 +1209,32 @@ export function NewTaskDraftScreen(props: {
     <>
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
+        studioPlace={
+          props.studioPlace
+            ? {
+                ...props.studioPlace,
+                env: props.studioPlace.env ?? String(selectedProject.environmentId),
+              }
+            : undefined
+        }
+        studioControls={studioOpen ? studioControls : null}
+        publishStudio={publishStudio}
+        onCloseStudio={studioOpen ? () => setStudioOpen(false) : undefined}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          props.studioPlace !== undefined ? (
+            <ThreadBar
+              studio={
+                studioOpen && studioControls
+                  ? { controls: studioControls, close: () => setStudioOpen(false) }
+                  : undefined
+              }
+              onOpenStudio={!studioOpen ? () => setStudioOpen(true) : undefined}
+              title={gt`Studio`}
+              subtitle={selectedEnvironmentLabel}
+            />
+          ) : (
+            <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          )
         }
         draftMode={{
           content: heroViewport,

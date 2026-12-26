@@ -34,7 +34,12 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import {
+  MessageCircleIcon,
+  MousePointerClickIcon,
+  PaintbrushIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -438,6 +443,19 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "environment" ? (
           <EnvironmentContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "studio-canvas",
+      canRender: (record) => record.kind === "studio-canvas",
+      render: (record, context) =>
+        record.kind === "studio-canvas" ? (
+          <ContextChip kind="environment" data-markdown-copy={context.copyMarkdown}>
+            <WorkflowIcon className="size-3.5 shrink-0 text-primary" />
+            <ContextChipLabel>{record.label}</ContextChipLabel>
+          </ContextChip>
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

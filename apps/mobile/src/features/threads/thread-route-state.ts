@@ -1,3 +1,5 @@
+import type { ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
+
 export type NewTaskDraftRouteParams = {
   readonly requestId?: string;
   readonly environmentId?: string | string[];
@@ -8,6 +10,7 @@ export type NewTaskDraftRouteParams = {
   readonly cloning?: string | string[];
   readonly draftId?: string | string[];
   readonly incomingShareId?: string | string[];
+  readonly studio?: ThreadStudioRequest | undefined;
 };
 
 export function isDraftThreadRoute(
@@ -23,8 +26,12 @@ export function isDraftThreadRoute(
   );
 }
 
-export function submittedThreadParams(environmentId: string, threadId: string) {
-  return { draft: undefined, environmentId, threadId };
+export function submittedThreadParams(
+  environmentId: string,
+  threadId: string,
+  studio?: ThreadStudioRequest | undefined,
+) {
+  return { draft: undefined, environmentId, threadId, ...(studio ? { studio } : {}) };
 }
 
 export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
@@ -37,5 +44,6 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
     draft.branch ?? null,
     draft.worktreePath ?? null,
     first(draft.incomingShareId),
+    draft.studio ?? null,
   ]);
 }

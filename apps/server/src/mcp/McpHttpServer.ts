@@ -25,6 +25,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  isStudioThread,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
   PhoneBridgeError,
@@ -2106,7 +2107,11 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const threadScope = Option.getOrUndefined(scope)?.thread;
+      const providerSessionId = threadScope?.providerSessionId;
+      if (threadScope && isStudioThread(threadScope.threadId) && target === "t3_studio") {
+        return true;
+      }
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&

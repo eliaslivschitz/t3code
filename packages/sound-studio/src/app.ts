@@ -380,8 +380,8 @@ export class App extends Board<GraphNode, NodeDef> {
         e.trim();
         // The list on disk follows in a moment; until then the old length would cut the recording.
         const done = e.recording;
-        if (done) this.takes = this.takes.map((t) => (t.id === done.id ? done : t));
-        void this.reload();
+        if (done && !e.ephemeral) this.takes = this.takes.map((t) => (t.id === done.id ? done : t));
+        if (!e.ephemeral) void this.reload();
       }
       this.tell("panel");
     }

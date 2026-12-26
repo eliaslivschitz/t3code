@@ -200,7 +200,15 @@ class PhoneSteps {
     const { steps, tried = false } = input;
     const problems: StepsPageProblem[] = [];
     clearTimeout(this.idleTimer);
-    const native = steps.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true);
+    const native = steps.nodes.some(
+      (n) =>
+        n.type === "gtcrn" ||
+        n.type === "voiceprint" ||
+        n.type === "diarize" ||
+        n.type === "clear" ||
+        n.type === "who" ||
+        n.type === "ear",
+    );
     if (!this.streams.size && this.snapshot.page !== null && this.snapshot.native !== native)
       this.leave();
     if (this.snapshot.page === null) {

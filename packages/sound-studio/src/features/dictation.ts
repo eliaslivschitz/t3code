@@ -11,7 +11,7 @@ import {
   type Graph,
   type Params,
 } from "../board.ts";
-import { focusWay, personalVoice } from "../focus.ts";
+import { dualSpeakerWay, focusWay, npuDefaultWay, personalVoice } from "../focus.ts";
 import { button, h } from "../dom.ts";
 import { select } from "../fields.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
@@ -170,6 +170,25 @@ const USUAL = ["mic > engine > draft"],
     hexOtherModelEnabled: false,
   },
   MADE: readonly Made[] = [
+    (() => {
+      const preset = npuDefaultWay();
+      return {
+        ...preset,
+        local: true as const,
+        note: preset.note + ". דורש קול שמור (״אני״) באולפן קול",
+        way: [...preset.way, "zipformer > draft"],
+      };
+    })(),
+    ...(["split-first", "transcribe-first"] as const).map((mode) => {
+      const preset = dualSpeakerWay(mode);
+      return {
+        title: preset.title,
+        local: true as const,
+        note: preset.note,
+        cards: preset.cards,
+        way: [...preset.way, `${preset.finalNode} > draft`],
+      };
+    }),
     {
       title: "הרגיל",
       note: "עברית ועוד שפות, תוך כדי דיבור",
@@ -263,7 +282,7 @@ const USUAL = ["mic > engine > draft"],
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
 function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see }: PipeEdit) {
   const verified = cards.voiceprint?.verify === true,
-    who = verified ? personalVoice(voicesOf(see, "person")) : undefined,
+    who = personalVoice(voicesOf(see, "person")),
     wires = wiresOf(way),
     stay = graph.nodes.filter(
       (n) => n.type === "cleanup" || n.type === "check" || kit.defs.get(n.type)!.fixed,
@@ -286,7 +305,9 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
             // It says itself how the words enter, by the cards that it has.
             ...(type === "draft" ? { enter: "live" } : {}),
             ...cards[id],
-            ...(verified && needsVoice(type) ? { who: who ?? "" } : {}),
+            ...(needsVoice(type) && (verified || (!like?.params.who && who))
+              ? { who: who ?? "" }
+              : {}),
           },
         };
       }),
@@ -590,6 +611,8 @@ export const dictation: Pipe = {
         return desk.board.graph.wires.some((w) => w.from === "mic" && w.to === node.id)
           ? "השמעה בניסיון בלבד · מומלץ לחבר אוזניות"
           : "לחבר ישירות למיקרופון או לעבור לאולפן הקול";
+      case "other-voices":
+        return "קולות של דוברים אחרים מוצגים כאן בנפרד ולא נכנסים לטיוטה";
       case "mic":
         return routeSays(values, see);
       case "engine":
@@ -633,7 +656,7 @@ export const dictation: Pipe = {
   tabs: [TRY],
   main: {
     playWhileEditing: true,
-    label: "פתיחת מיקרופון",
+    label: "בדיקת מיקרופון",
     icon: "play",
     run: previewMic,
   },

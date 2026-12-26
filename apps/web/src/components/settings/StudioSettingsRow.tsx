@@ -1,7 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { useStudioOpener } from "../studio/StudioWorkspace";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 
@@ -14,17 +15,21 @@ interface StudioPlaceProps {
 
 export function OpenStudioButton({ feature, environmentId, at }: StudioPlaceProps) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const openInChat = useStudioOpener();
   return (
     <Button
       size="xs"
       variant="outline"
-      render={
-        <Link
-          to="/studio/{-$feature}"
-          params={{ feature }}
-          search={{ env: environmentId, ...(at ? { at } : {}) }}
-        />
-      }
+      onClick={() => {
+        const place = { feature, env: environmentId, ...(at ? { at } : {}) };
+        if (openInChat(place)) return;
+        void navigate({
+          to: "/studio/{-$feature}",
+          params: { feature },
+          search: { env: environmentId, ...(at ? { at } : {}) },
+        });
+      }}
     >
       {gt`Open studio`}
     </Button>
@@ -34,10 +39,12 @@ export function OpenStudioButton({ feature, environmentId, at }: StudioPlaceProp
 /** Leads from the settings of a feature to its canvas. */
 export function StudioSettingsRow(props: StudioPlaceProps) {
   const gt = useGT();
+  const title = gt`Pipeline`;
+  const description = gt`See every step on one canvas, change it there, and follow what ran.`;
   return (
     <SettingsRow
-      title={gt`Pipeline`}
-      description={gt`See every step on one canvas, change it there, and follow what ran.`}
+      title={title}
+      description={description}
       control={<OpenStudioButton {...props} />}
     />
   );

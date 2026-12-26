@@ -11,6 +11,8 @@ import { PopupChoiceRow, PopupSectionLabel } from "./VoiceButtonPopup";
 
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 const EVENT_DUAL_CHECK_WAY_ID = "made:אירוע · בידוד ואימות כפול";
+const NPU_DEFAULT_WAY_ID = "made:רק הקול שלי · 100% NPU";
+const loadDictationWays = () => import("./dictationWays");
 
 export type DictationPipelinesState = {
   readonly view: DictationWaysView;
@@ -32,7 +34,7 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
   useEffect(() => {
     if (!enabled) return;
     let open = true;
-    void import("./dictationWays").then(
+    void loadDictationWays().then(
       ({ followDictationWays }) => {
         if (open) menu.current = followDictationWays(setView);
       },
@@ -49,7 +51,10 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
 
   const ways = view.ways ?? [];
   const offersQuietStart =
-    checks?.length === 2 && ways.some((way) => way.current && way.id === EVENT_DUAL_CHECK_WAY_ID);
+    (checks?.length ?? 0) >= 1 &&
+    ways.some(
+      (way) => way.current && (way.id === EVENT_DUAL_CHECK_WAY_ID || way.id === NPU_DEFAULT_WAY_ID),
+    );
 
   return {
     view,

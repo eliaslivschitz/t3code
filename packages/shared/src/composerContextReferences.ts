@@ -11,6 +11,7 @@ import {
   type KnownComposerContextRecord,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
+  type StudioCanvasContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
@@ -137,6 +138,36 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     title: label,
+  };
+}
+
+/** Live Studio canvas context attached when the user messages from Thread Studio mode. */
+export function studioCanvasContextRecord(input: {
+  readonly feature: string;
+  readonly featureTitle: string;
+  readonly canvasId?: string | undefined;
+  readonly canvasTitle: string;
+  readonly nodeId?: string | undefined;
+  readonly nodeTitle?: string | undefined;
+  readonly graphSummary?: string | undefined;
+}): StudioCanvasContextRecord {
+  const key = [input.feature, input.canvasId ?? "", input.nodeId ?? ""].join(":");
+  const label = sanitizeComposerContextLabel(
+    input.nodeTitle ? `${input.canvasTitle} · ${input.nodeTitle}` : input.canvasTitle,
+    "studio-canvas",
+  );
+  return {
+    version: 1,
+    kind: "studio-canvas",
+    contextId: toKindScopedComposerContextId("studio-canvas", key),
+    label,
+    feature: input.feature,
+    featureTitle: input.featureTitle,
+    ...(input.canvasId !== undefined ? { canvasId: input.canvasId } : {}),
+    canvasTitle: input.canvasTitle,
+    ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}),
+    ...(input.nodeTitle !== undefined ? { nodeTitle: input.nodeTitle } : {}),
+    ...(input.graphSummary !== undefined ? { graphSummary: input.graphSummary } : {}),
   };
 }
 
@@ -531,6 +562,20 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
+    case "studio-canvas": {
+      const lines = [
+        `feature: ${record.feature} (${record.featureTitle})`,
+        `canvas: ${record.canvasTitle}${record.canvasId ? ` (id=${record.canvasId})` : ""}`,
+      ];
+      if (record.nodeId) {
+        lines.push(`focusedNode: ${record.nodeTitle ?? record.nodeId} (id=${record.nodeId})`);
+      }
+      if (record.graphSummary) lines.push(`graph: ${record.graphSummary}`);
+      lines.push(
+        "The user is viewing and editing this live Studio canvas. Use t3_studio (read, edit) as your primary tool to inspect and update it.",
+      );
+      return lines.join("\n");
+    }
     case "environment":
       if (record.whatsapp)
         return (
@@ -565,7 +610,13 @@ export function projectComposerContextForProvider(input: {
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  const ambientRecords = input.records.filter(
+    (record): record is StudioCanvasContextRecord =>
+      record.kind === "studio-canvas" && "feature" in record,
+  );
+  if (occurrences.length === 0 && ambientRecords.length === 0) {
+    return expandAssistantCitationsForProvider(input.text);
+  }
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
@@ -597,6 +648,11 @@ export function projectComposerContextForProvider(input: {
       record,
     );
     entries.push(entry);
+  }
+  for (const record of ambientRecords) {
+    if (seen.has(record.contextId)) continue;
+    seen.add(record.contextId);
+    entries.push(formatEnvelopeEntry(record.kind, record.contextId, record));
   }
   if (entries.length === 0) return body;
   return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;

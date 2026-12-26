@@ -99,6 +99,28 @@ export type StudioErrorCode =
   | "outdated"
   | "failed";
 
+export interface StudioFocus {
+  readonly feature: string;
+  readonly featureTitle: string;
+  readonly canvasId?: string | undefined;
+  readonly canvasTitle: string;
+  readonly nodeId?: string | undefined;
+  readonly nodeTitle?: string | undefined;
+  readonly graphSummary?: string | undefined;
+}
+
+export type StudioToolbarAction =
+  | "choose"
+  | "go"
+  | "undo"
+  | "redo"
+  | "fit"
+  | "tidy"
+  | "add"
+  | "boards"
+  | "focus"
+  | "unfocus";
+
 export interface StudioToolbar {
   readonly revision: number;
   readonly picker: string;
@@ -107,6 +129,11 @@ export interface StudioToolbar {
   readonly icon: string;
   readonly disabled: boolean;
   readonly stopping: boolean;
+  readonly canUndo?: boolean | undefined;
+  readonly canRedo?: boolean | undefined;
+  readonly canAdd?: boolean | undefined;
+  readonly editable?: boolean | undefined;
+  readonly focus?: StudioFocus | undefined;
 }
 
 export type FromStudio =
@@ -128,7 +155,7 @@ export type FromStudio =
   | { readonly t: "covered"; readonly covered: boolean };
 
 export type ToStudio =
-  | { readonly t: "toolbar"; readonly action: "choose" | "go"; readonly revision: number }
+  | { readonly t: "toolbar"; readonly action: StudioToolbarAction; readonly revision: number }
   /** Answers `hello`. A later one means that the app started over: watches must be opened again. */
   | {
       readonly t: "ready";

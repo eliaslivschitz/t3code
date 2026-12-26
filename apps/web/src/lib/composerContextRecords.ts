@@ -28,6 +28,7 @@ import type {
   PreviewAnnotationPayload,
   ResponseContextRecord,
   ReviewCommentContextRecord,
+  StudioCanvasContextRecord,
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
@@ -633,6 +634,7 @@ export function buildMessageContext(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
+  studioCanvas?: StudioCanvasContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
   const screenshotAttachmentIds = new Set(
@@ -646,6 +648,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
+    ...(input.studioCanvas ? [input.studioCanvas] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {
         screenshotContextId: screenshotAttachmentIds.has(annotation.id) ? annotation.id : undefined,

@@ -420,7 +420,7 @@ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
-import { ThreadStudioSlot, useStudioTarget } from "./studio/StudioWorkspace";
+import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2561,7 +2561,8 @@ export default function ChatView(props: ChatViewProps) {
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const [studioPlace, setStudioPlace] = useState<StudioPlace>();
   const [studioThread, setStudioThread] = useState<string | null>(null);
-  const canShowStudio = isServerThread && !embedded && !poppedOut && !backgroundThread;
+  const studioControls = useStudioControls();
+  const canShowStudio = !embedded && !poppedOut && !backgroundThread;
   const studioOpen =
     canShowStudio &&
     studioThread !== null &&
@@ -3933,6 +3934,7 @@ export default function ChatView(props: ChatViewProps) {
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
     setKeepFullHistory,
+    studioFocus: studioOpen ? studioControls?.focus : undefined,
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
@@ -4727,8 +4729,10 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-no-drag-width) [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!studioOpen && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
+            {!studioOpen && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               studioOpen={studioOpen}
               onToggleStudio={canShowStudio && !isThreadFindActive ? toggleStudio : undefined}
@@ -5008,6 +5012,32 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={onOpenRelatedThreadStable}
                     />
                     <div className="relative">
+                      {studioOpen && studioControls?.focus ? (
+                        <div className="mb-1 flex h-[26px] items-center gap-2 px-2 text-xs text-muted-foreground">
+                          <span className="font-semibold text-primary">
+                            <span aria-hidden="true">✦</span> {gt`Studio agent`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={studioControls.focusNode}
+                            className="inline-flex min-w-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-foreground hover:bg-muted"
+                          >
+                            <span className="truncate">
+                              {gt`Editing: ${{ target: studioControls.focus.nodeTitle ?? studioControls.focus.canvasTitle }}`}
+                            </span>
+                          </button>
+                          {studioControls.focus.nodeId ? (
+                            <button
+                              type="button"
+                              aria-label={gt`Clear focused node`}
+                              onClick={studioControls.unfocusNode}
+                              className="rounded-full px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              ×
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}

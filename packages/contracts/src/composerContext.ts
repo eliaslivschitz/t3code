@@ -31,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "studio-canvas",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -272,6 +273,20 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+/** Live Studio canvas state attached when chatting from Thread Studio mode. */
+export const StudioCanvasContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("studio-canvas"),
+  feature: ShortString,
+  featureTitle: ShortString,
+  canvasId: Schema.optionalKey(ShortString),
+  canvasTitle: ShortString,
+  nodeId: Schema.optionalKey(ShortString),
+  nodeTitle: Schema.optionalKey(ShortString),
+  graphSummary: Schema.optionalKey(ShortString),
+});
+export type StudioCanvasContextRecord = typeof StudioCanvasContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -304,6 +319,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  StudioCanvasContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

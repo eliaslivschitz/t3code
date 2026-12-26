@@ -422,3 +422,37 @@ it("refuses to replace an unsaved pipeline when storage is not durable and backu
     menu.close();
   }
 });
+
+it("offers the 100% NPU default and both dual-speaker experimental pipelines", async () => {
+  const menu = open({
+    speechSteps: {
+      ...only("voiceprint", { who: "me" }),
+      voices: { me: { name: "אני", sound: "AAAA" } },
+    },
+  });
+  try {
+    await menu.first();
+    expect(await menu.choose("made:רק הקול שלי · 100% NPU")).toBe(true);
+    await menu.next();
+    const npu = menu.settings().speechSteps!;
+    expect(npu.nodes.some((n) => n.type === "isolate")).toBe(false);
+    expect(npu.nodes.some((n) => n.type === "gtcrn")).toBe(true);
+    expect(npu.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
+      { who: "me", verify: true, model: "spk-base", learn: true },
+    ]);
+
+    for (const id of [
+      "made:ניסוי · פיצול קולות ואז תמלול (אני + אחרים)",
+      "made:ניסוי · תמלול הכול ואז פיצול (אני + אחרים)",
+    ]) {
+      expect(await menu.choose(id)).toBe(true);
+      await menu.next();
+      const dual = menu.settings().speechSteps!;
+      expect(dual.nodes.some((n) => n.type === "other-voices")).toBe(true);
+      expect(dual.wires.some((w) => w.to === "other-voices")).toBe(true);
+      expect(dual.wires.some((w) => w.to === "draft")).toBe(true);
+    }
+  } finally {
+    menu.close();
+  }
+});

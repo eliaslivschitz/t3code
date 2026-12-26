@@ -155,6 +155,8 @@ export class Engine {
   private turn = 0;
   private wake: { release(): Promise<void> } | undefined;
   phase: Phase = "idle";
+  /** True when the live mic run is preview-only and must not persist a permanent take. */
+  ephemeral = false;
   graph: Graph = { nodes: [], wires: [] };
   readonly states = new Map<string, NodeState>();
   results: Results | undefined;
@@ -195,8 +197,15 @@ export class Engine {
     let track = this.tracks.get(key);
     if (!track) {
       const { store } = this.o,
-        id = `${this.recording!.id}/${key}`;
-      track = this.states.get(key.split(".")[0]!)?.def.speaks ? store.speech(id) : store.track(id);
+        id = `${this.recording!.id}/${key}`,
+        speaks = this.states.get(key.split(".")[0]!)?.def.speaks;
+      track = this.ephemeral
+        ? speaks
+          ? store.tempSpeech(id)
+          : store.tempTrack(id)
+        : speaks
+          ? store.speech(id)
+          : store.track(id);
       this.tracks.set(key, track);
     }
     return track;
@@ -212,18 +221,20 @@ export class Engine {
   ): Promise<void> {
     await this.cancel();
     if (stillVisible && !stillVisible()) return;
-    const recording: Recording = resumed?.recording ?? {
+    const micNode = graph.nodes.find((n) => n.type === "mic"),
+      ephemeral = !resumed && micNode?.params.saveTake !== true,
+      recording: Recording = resumed?.recording ?? {
         id: `r${Date.now().toString(36)}`,
         name,
         created: Date.now(),
         samples: 0,
-        open: true,
+        ...(ephemeral ? {} : { open: true }),
       },
       { id } = recording,
       { native, store } = this.o,
       turn = ++this.turn,
       current = () => turn === this.turn,
-      options = (graph.nodes.find((n) => n.type === "mic")?.params ?? {}) as unknown as MicOptions,
+      options = (micNode?.params ?? {}) as unknown as MicOptions,
       early: Float32Array[] = [],
       hooks = {
         hear: (x: Float32Array) => {
@@ -258,6 +269,7 @@ export class Engine {
       this.opening = new Promise<void>((resolve) => {
         opened = resolve;
       });
+    this.ephemeral = ephemeral;
     this.phase = "starting";
     this.problem = "";
     this.o.onChange();
@@ -266,7 +278,7 @@ export class Engine {
         ? await native.openMic(options, hooks, id, resumed?.from)
         : await openMic(options, hooks);
       // One that already runs goes on even when nothing can be saved here: the phone has it.
-      if (current())
+      if (current() && !ephemeral)
         await store.save(recording).catch((e: unknown) => {
           if (!resumed) throw e;
         });
@@ -274,7 +286,7 @@ export class Engine {
         await mic.stop(false).catch(() => undefined);
         if (!resumed) {
           native?.dropTake(id);
-          await store.remove(id);
+          if (!ephemeral) await store.remove(id);
         }
         return;
       }
@@ -283,6 +295,7 @@ export class Engine {
       if (!resumed) native?.dropTake(id);
       if (!current()) return;
       this.phase = "idle";
+      this.ephemeral = false;
       this.o.onChange();
       throw mic ? new Error("אין כאן מקום לשמור הקלטה, ולכן היא לא התחילה.") : e;
     } finally {
@@ -294,7 +307,10 @@ export class Engine {
     this.mic = mic;
     this.begin(graph, recording, clips);
     this.head = resumed?.from ?? 0;
-    this.tracks.set(`mic/${id}`, store.track(id, this.head, !!native));
+    this.tracks.set(
+      `mic/${id}`,
+      ephemeral ? store.tempTrack(id, this.head) : store.track(id, this.head, !!native),
+    );
     if (resumed?.results) {
       this.results = resumed.results;
       this.results.graph = this.graph;
@@ -307,13 +323,15 @@ export class Engine {
     for (const x of early) this.hear(x);
     if (quiet) this.silenced(true);
     if (gone !== undefined) hooks.lost(gone);
-    this.saveTimer = setInterval(() => void this.save().catch(() => undefined), 5000);
+    if (!ephemeral)
+      this.saveTimer = setInterval(() => void this.save().catch(() => undefined), 5000);
     void this.stayAwake();
     this.o.onChange();
   }
   /** Runs the graph over sound that already exists, as fast as the device allows. */
   async file(graph: Graph, recording: Recording, source: Track, clips: ReadonlyMap<string, Track>) {
     await this.cancel();
+    this.ephemeral = false;
     const turn = ++this.turn,
       all = new Map(clips);
     for (const n of graph.nodes) if (n.type === "mic") all.set(n.id, source);
@@ -415,7 +433,8 @@ export class Engine {
       () => false,
     );
     // Only now is the phone's own copy not needed any more.
-    if (saved && source && !source.failed && !this.partial && this.o.store.lasting)
+    if (this.ephemeral) this.o.native?.dropTake(id);
+    else if (saved && source && !source.failed && !this.partial && this.o.store.lasting)
       this.o.native?.dropTake(id);
     this.phase = "idle";
     this.o.onChange();
@@ -431,6 +450,14 @@ export class Engine {
           devices: s.ran ?? placesOf(s.node, this.o.native?.devices ?? []),
         };
     const source = this.tracks.get(`mic/${id}`);
+    if (this.ephemeral) {
+      if (source && this.recording?.id === id) {
+        await source.flush();
+        const { open: _, ...rest } = this.recording;
+        this.recording = { ...rest, samples: source.samples };
+      }
+      return;
+    }
     if (source) {
       const { samples } = source;
       await source.flush();
@@ -647,6 +674,7 @@ export class Engine {
     this.pump(s);
   }
   private play(s: NodeState, item: Item) {
+    if (s.def.type === "other-voices") return;
     if (s.def.type === "signal") return this.o.onEvent(item as EventItem, s.node.params);
     if (!this.monitoring) return;
     let m = this.monitors.get(s.id);

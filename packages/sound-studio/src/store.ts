@@ -224,6 +224,7 @@ export class Track {
 
 export class Store {
   private readonly db: Backend;
+  private readonly temp = memory();
   readonly lasting: boolean;
   private constructor(db: Backend, lasting: boolean) {
     this.db = db;
@@ -244,10 +245,17 @@ export class Store {
     return all.toSorted((a, b) => b.created - a.created);
   }
   track = (id: string, samples = 0, backed = false) => new Track(this.db, id, samples, backed);
+  /** Ephemeral in-memory track used when running the mic live without saving a take. */
+  tempTrack = (id: string, samples = 0) => new Track(this.temp, id, samples, false);
   /** A track for made speech, which is also kept in full. */
   speech(id: string, samples = 0) {
     const track = this.track(id, samples);
     track.full = new Track(this.db, `${id}+`, Math.round((samples * FULL) / SR), false, FULL);
+    return track;
+  }
+  tempSpeech(id: string, samples = 0) {
+    const track = this.tempTrack(id, samples);
+    track.full = new Track(this.temp, `${id}+`, Math.round((samples * FULL) / SR), false, FULL);
     return track;
   }
   /** How many samples of a track are really on disk, whatever its description says. */

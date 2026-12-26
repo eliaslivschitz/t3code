@@ -8,19 +8,28 @@ import {
 
 import { studioThread, type ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
 import { rootNavigationRef } from "../../lib/rootNavigation";
+import { uuidv4 } from "../../lib/uuid";
 
 export type StudioScreenProps = StaticScreenProps<
   { readonly feature?: string; readonly env?: string; readonly at?: string } | undefined
 >;
 
 function goToStudio(params?: ThreadStudioRequest) {
-  const thread = studioThread(
-    rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined,
-    params,
-  );
-  return thread
-    ? StackActions.popTo("Thread", thread, { merge: true })
-    : CommonActions.navigate("Studio", params, { pop: true });
+  const state = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
+  const thread = studioThread(state, params);
+  if (thread) {
+    return StackActions.popTo("Thread", thread, { merge: true });
+  }
+  if (state?.routeNames.includes("Thread")) {
+    return StackActions.push("Thread", {
+      draft: {
+        requestId: uuidv4(),
+        ...(params?.env ? { environmentId: params.env } : {}),
+        studio: params ?? {},
+      },
+    });
+  }
+  return CommonActions.navigate("Studio", params, { pop: true });
 }
 
 export function studioLinkAction(state: PartialState<NavigationState>) {

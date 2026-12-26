@@ -145,11 +145,12 @@ export function onTheWay({ nodes, wires }: Graph): ReadonlySet<string> {
 }
 
 /** A device that runs the cards does it with the code of this same page. */
-const ON_DEVICE: readonly string[] = [...PORTABLE, "rewrite"];
+const ON_DEVICE: readonly string[] = [...PORTABLE, "rewrite", "other-voices"];
 /** The steps that the computer that recognizes can run. Nothing until it told. */
 export const running = (see: See) => see.get("voice.status")?.steps;
 /** What a step does not do yet, as far as anyone knows. */
 export function lacking(type: string, see: See) {
+  if (type === "other-voices") return undefined;
   if (isOwn(type)) return "עוד לא קורה באמת. ההכתבה ממשיכה כאילו הכרטיס לא כאן";
   const def = DEFS.get(type),
     steps = onDevice(see) ? ON_DEVICE : running(see),

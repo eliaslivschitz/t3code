@@ -8,7 +8,14 @@ import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.
 import { rms } from "../dsp.ts";
 import { placesOf } from "../engine.ts";
 import { select, type FieldEdit } from "../fields.ts";
-import { focusNodes, focusWay, personalVoice } from "../focus.ts";
+import {
+  dualSpeakerNodes,
+  dualSpeakerWay,
+  focusNodes,
+  focusWay,
+  npuDefaultWay,
+  personalVoice,
+} from "../focus.ts";
 import { Panel, report } from "../panel.ts";
 import { PRESETS } from "../presets.ts";
 import {
@@ -65,9 +72,9 @@ export function soundFeature(
     },
     running: () =>
       engine?.phase === "live"
-        ? `מקליט ${clock(engine.head / SR)}`
+        ? `מיקרופון פתוח ${clock(engine.head / SR)}`
         : engine?.running
-          ? "מעבד הקלטה"
+          ? "מעבד שמע"
           : undefined,
   };
 }
@@ -96,11 +103,7 @@ class SoundDesk implements Desk {
     this.shell = shell;
     this.shelf = shelf;
     shelf.onChange = () => this.syncSaved();
-    this.face = new SoundFace(
-      app,
-      () => this.second(),
-      () => shell.activate(),
-    );
+    this.face = new SoundFace(app, () => this.second());
     this.panel = new Panel(app, {
       speaker: (n) => this.speaker(n),
       keepVoice: (x) => this.nameVoice(x),
@@ -108,7 +111,57 @@ class SoundDesk implements Desk {
       record: () => void this.start(),
       variants: () => void this.variants(),
     });
+    const materialize = (
+      nodes: readonly { id: string; type: string; params: Record<string, unknown> }[],
+      wires: readonly { from: string; out: string; to: string; in: string }[],
+    ) => {
+      const who = personalVoice(app.voicesOf("person").map((v) => [v.id, v.name]));
+      return {
+        nodes: nodes.map(({ id, type, params }) => {
+          const node = app.make(type, 0, 0);
+          return {
+            ...node,
+            id,
+            params: {
+              ...node.params,
+              ...params,
+              ...(app.kit.defs.get(type)?.voice ? { who: who ?? "" } : {}),
+            },
+          };
+        }),
+        wires: [...wires],
+      };
+    };
     this.presets = [
+      (() => {
+        const preset = npuDefaultWay();
+        return {
+          title: preset.title,
+          note: preset.note,
+          graph: () => {
+            const { nodes, wires } = focusNodes(false);
+            return materialize(
+              nodes.map((n) =>
+                n.id === "voiceprint"
+                  ? { ...n, params: { ...n.params, ...preset.cards.voiceprint } }
+                  : n,
+              ),
+              wires,
+            );
+          },
+        };
+      })(),
+      ...(["split-first", "transcribe-first"] as const).map((mode) => {
+        const { title, note } = dualSpeakerWay(mode);
+        return {
+          title,
+          note,
+          graph: () => {
+            const { nodes, wires } = dualSpeakerNodes(mode);
+            return materialize(nodes, wires);
+          },
+        };
+      }),
       ...[true, false].map((full) => {
         const { title, note } = focusWay(full);
         return {
@@ -116,22 +169,7 @@ class SoundDesk implements Desk {
           note,
           graph: () => {
             const { nodes, wires } = focusNodes(full);
-            const who = personalVoice(app.voicesOf("person").map((v) => [v.id, v.name]));
-            return {
-              nodes: nodes.map(({ id, type, params }) => {
-                const node = app.make(type, 0, 0);
-                return {
-                  ...node,
-                  id,
-                  params: {
-                    ...node.params,
-                    ...params,
-                    ...(app.kit.defs.get(type)?.voice ? { who: who ?? "" } : {}),
-                  },
-                };
-              }),
-              wires: [...wires],
-            };
+            return materialize(nodes, wires);
           },
         };
       }),
@@ -208,6 +246,27 @@ class SoundDesk implements Desk {
     const { board } = this,
       n = board.node(id)!,
       name = `f-${f.id}`;
+    if (n.type === "mic" && f.id === "saveTake") {
+      const toggle = h(
+        "button",
+        {
+          type: "button",
+          role: "switch",
+          class: "toggle",
+          id: name,
+          "aria-checked": String(Boolean(value)),
+          disabled: board.engine.running,
+          onclick: () => {
+            if (board.engine.running) return;
+            const next = !board.node(id)?.params.saveTake;
+            set(next);
+            toggle.setAttribute("aria-checked", String(next));
+          },
+        },
+        h("span", {}, f.label, f.hint ? h("small", {}, f.hint) : undefined),
+      );
+      return h("div", { class: "field" }, toggle);
+    }
     if (n.type === "clip")
       return h(
         "div",
@@ -403,42 +462,45 @@ class SoundDesk implements Desk {
       { phase } = e,
       [load] = e.loads.entries(),
       reads = !board.hears && board.graph.nodes.some((n) => n.type === "speak"),
+      savesTake = board.graph.nodes.find((n) => n.type === "mic")?.params.saveTake === true,
       go = {
         label:
           phase === "live"
-            ? "עצירה"
+            ? "עצור"
             : phase === "idle" || phase === "starting"
               ? hasMic
-                ? "הקלטה"
+                ? "פתח מיקרופון"
                 : reads
                   ? "הקראה"
-                  : "הרצה"
+                  : "הפעל"
               : "ביטול",
-        icon: phase === "live" ? "stop" : phase === "idle" ? (hasMic ? "record" : "play") : "close",
+        icon: phase === "live" ? "stop" : phase === "idle" ? "play" : "close",
         ...(phase === "live" ? { look: "stop" as const } : {}),
       },
       // While text is read aloud there is only one thing to stop.
       second = player.playing ? (take?.samples || phase === "idle" ? "עצירת ההאזנה" : "") : "";
-    if (phase === "starting") return { go, second, text: "פותח את המיקרופון" };
+    if (phase === "starting") return { go, second, text: "פותח מיקרופון…" };
     if (phase === "live") {
       const base = { go, second, time: clock(e.head / SR) };
       if (e.problem) return { ...base, text: e.problem, tone: "warn" };
       if (load)
         return {
           ...base,
-          text: `מוריד ${load[0]}: ${megabytes(load[1].got)} מתוך ${megabytes(load[1].total)}. ההקלטה כבר נשמרת.`,
+          text: `מוריד ${load[0]}: ${megabytes(load[1].got)} מתוך ${megabytes(load[1].total)}.`,
         };
       if (e.lag > 6)
         return {
           ...base,
-          text: `העיבוד מפגר ${clock(e.lag)}. ההקלטה לא נפגעת, והוא ישלים אחרי העצירה.`,
+          text: `העיבוד מפגר ${clock(e.lag)} וישלים בסיום.`,
           tone: "warn",
         };
       return {
         ...base,
-        text: board.store.lasting
-          ? "מקליט ונשמר, עד שעוצרים"
-          : "מקליט עד שעוצרים. נשמר רק עד שסוגרים את העמוד.",
+        text: savesTake
+          ? board.store.lasting
+            ? "המיקרופון פתוח · שומר הקלטה"
+            : "המיקרופון פתוח · נשמר עד לסגירת העמוד"
+          : "המיקרופון פתוח · ללא שמירה",
       };
     }
     if (phase === "idle") {

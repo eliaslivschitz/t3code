@@ -18,6 +18,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   sanitizeComposerContextLabel,
   stripAttachmentOnlyBootstrapPrompt,
+  studioCanvasContextRecord,
   threadContextRecord,
   whatsAppContextFragment,
   threadContextsOutsideEnvironment,
@@ -566,4 +567,26 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
   });
+});
+
+it("projects live studio-canvas context into <t3_context> without cluttering user text", () => {
+  const record = studioCanvasContextRecord({
+    feature: "dictation",
+    featureTitle: "הכתבה",
+    canvasId: "npu-default",
+    canvasTitle: "רק הקול שלי · 100% NPU",
+    nodeId: "voiceprint",
+    nodeTitle: "טביעת קול",
+    graphSummary: "6 צמתים: מיקרופון → ניקוי רעש → טביעת קול → Zipformer",
+  });
+  const projected = projectComposerContextForProvider({
+    text: "תוריד את סף הזיהוי ל־0.42",
+    records: [record],
+  });
+  expect(projected).toContain("תוריד את סף הזיהוי ל־0.42");
+  expect(projected).toContain('<t3_context version="1">');
+  expect(projected).toContain('kind="studio-canvas"');
+  expect(projected).toContain("feature: dictation (הכתבה)");
+  expect(projected).toContain("focusedNode: טביעת קול (id=voiceprint)");
+  expect(projected).toContain("t3_studio");
 });

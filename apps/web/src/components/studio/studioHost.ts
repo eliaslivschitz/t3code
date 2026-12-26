@@ -1,4 +1,5 @@
 import type { StudioHost } from "@t3tools/client-runtime/studio/host";
+import { createLocalCanvases } from "@t3tools/client-runtime/studio/local-canvases";
 import { ThreadId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
@@ -28,6 +29,14 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
   magicComposerSync,
   cameraTakes: cameraTakesEnvironment,
   canvases: studioCanvasEnvironment,
+  ...(typeof window !== "undefined" && typeof window.localStorage !== "undefined"
+    ? {
+        localCanvases: createLocalCanvases({
+          getItemSync: (key) => window.localStorage.getItem(key),
+          setItemSync: (key, value) => window.localStorage.setItem(key, value),
+        }),
+      }
+    : {}),
   projects: environmentProjects,
   threads: {
     threadShellsAtom: environmentThreadShells.threadShellsAtom,

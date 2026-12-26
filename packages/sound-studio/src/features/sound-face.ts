@@ -19,10 +19,8 @@ export const loadText = (rate: number) =>
 export class SoundFace implements Face {
   private readonly app: App;
   private readonly sample: () => void;
-  private readonly activate: () => void;
   private readonly levels = new Map<string, number>();
-  constructor(app: App, sample: () => void, activate: () => void) {
-    this.activate = activate;
+  constructor(app: App, sample: () => void) {
     this.sample = sample;
     this.app = app;
   }
@@ -43,16 +41,13 @@ export class SoundFace implements Face {
 
   card(id: string, live: HTMLElement): CardFace {
     const { app } = this,
+      type = app.node(id)!.type,
       audio = app.def(id).outputs.find((p) => p.kind === "audio"),
       play =
-        audio &&
-        iconButton("האזנה לנקודה הזאת", "play", () => void app.hear(`${id}.${audio.id}`), {
-          "data-act": "",
-        }),
-      type = app.node(id)!.type,
-      mic =
-        type === "mic"
-          ? button("הקלטה", "record", this.activate, { class: "record", "data-act": "" })
+        audio && type !== "mic"
+          ? iconButton("האזנה לפלט", "play", () => void app.hear(`${id}.${audio.id}`), {
+              "data-act": "",
+            })
           : undefined,
       volume = () => Number(app.node(id)?.params.volume ?? 0),
       listen =
@@ -70,9 +65,8 @@ export class SoundFace implements Face {
               },
             })
           : undefined,
-      action = mic ?? listen ?? play,
+      action = listen ?? play,
       update = this.content(id, live);
-    if (mic && play) live.querySelector(".transport")?.append(play);
     return {
       ...(action ? { button: action } : {}),
       update: () => {
@@ -84,17 +78,10 @@ export class SoundFace implements Face {
           engine.running || app.player.playing,
         );
         if (listen) listen.setAttribute("aria-checked", String(volume() > 0));
-        if (mic) {
-          const phase = engine.phase;
-          const label = phase === "live" ? "עצירה" : phase === "idle" ? "הקלטה" : "ביטול";
-          if (mic.textContent !== label)
-            fill(
-              mic,
-              icon(phase === "live" ? "stop" : phase === "idle" ? "record" : "close"),
-              label,
-            );
-        }
         if (!play) return;
+        const lane = app.results?.lanes.get(`${id}.${audio!.id}`);
+        const hasAudio = lane?.kind === "audio" && lane.samples > 0;
+        play.hidden = engine.running || !hasAudio;
         const on = app.hearing?.startsWith(`${id}.`) ?? false;
         if (play.classList.contains("on") !== on) {
           play.classList.toggle("on", on);
@@ -121,6 +108,10 @@ export class SoundFace implements Face {
         bars = document.createElementNS(wave.namespaceURI, "path"),
         mic = def.type === "mic",
         sample = button("דוגמה", "play", this.sample, { class: "sample", "data-act": "" }),
+        hearTake = iconButton("האזן להקלטה", "play", () => void this.app.hear(`${id}.out`), {
+          "data-act": "",
+        }),
+        status = h("span", { class: "dim small" }),
         time = h("span", { class: "num", dir: "ltr" });
       wave.setAttribute("class", "waveform");
       wave.setAttribute("viewBox", "0 0 480 48");
@@ -128,7 +119,7 @@ export class SoundFace implements Face {
       wave.setAttribute("aria-hidden", "true");
       wave.append(bars);
       live.append(wave);
-      if (mic) live.append(h("div", { class: "transport" }, sample, time));
+      if (mic) live.append(h("div", { class: "transport" }, sample, hearTake, status, time));
       let lastEnd = -1;
       return (at, moving) => {
         const l = lane(),
@@ -136,9 +127,28 @@ export class SoundFace implements Face {
           end = Math.max(0, Math.round(moving ? at * SR : (audio?.samples ?? 0)));
         if (mic) {
           const { take, engine, player } = this.app;
+          const isLive = engine.phase === "live";
+          const hasAudio = !engine.running && (audio?.samples ?? 0) > 0;
           sample.hidden = engine.running || player.playing;
-          const label = take?.samples ? "הרצה על ההקלטה" : "דוגמה";
+          hearTake.hidden = !hasAudio;
+          const on = this.app.hearing?.startsWith(`${id}.`) ?? false;
+          if (hearTake.classList.contains("on") !== on) {
+            hearTake.classList.toggle("on", on);
+            fill(hearTake, icon(on ? "pause" : "play"));
+          }
+          const label = take?.samples ? "הפעל על ההקלטה" : "דוגמה";
           if (sample.textContent !== label) fill(sample, icon("play"), label);
+          const saving = this.app.node(id)?.params.saveTake === true;
+          const badge = isLive
+            ? saving
+              ? "המיקרופון פתוח · שומר"
+              : "המיקרופון פתוח"
+            : engine.phase === "starting"
+              ? "פותח מיקרופון…"
+              : saving
+                ? "שומר הקלטה"
+                : "ללא שמירה";
+          if (status.textContent !== badge) status.textContent = badge;
           time.textContent = clock(end / SR);
         }
         if (lastEnd === end) return;
@@ -171,10 +181,16 @@ export class SoundFace implements Face {
       };
     }
     if (out.kind === "text") {
-      const words = h("div", {
-        class: "words",
-        "data-empty": def.type === "typed" ? "" : "כאן יופיע הטקסט",
-      });
+      const isOther = def.type === "other-voices",
+        words = h("div", {
+          class: isOther ? "words speaker-words other-voices" : "words",
+          "data-empty":
+            def.type === "typed"
+              ? ""
+              : isOther
+                ? "כאן יופיעו קולות אחרים · לתצוגה בלבד"
+                : "כאן יופיע הטקסט",
+        });
       live.append(words);
       if (def.type === "typed")
         return () => {
@@ -188,7 +204,8 @@ export class SoundFace implements Face {
           for (const i of l.items.values())
             if ((!moving || i.t0 <= at + 0.3) && (!last || i.t0 >= last.t0)) last = i;
         const text = last?.text ?? "";
-        words.textContent = text.length > 64 ? `…${text.slice(-62)}` : text;
+        const limit = isOther ? 120 : 64;
+        words.textContent = text.length > limit ? `…${text.slice(-(limit - 2))}` : text;
       };
     }
     if (out.kind === "speakers") {
@@ -253,6 +270,7 @@ export class SoundFace implements Face {
     )
       return ["נעצר: הצומת שלפניו נכשל", "off"];
     if (n.type === "mic") return ["", ""];
+    if (n.type === "other-voices") return ["לתצוגה בלבד · לא נכנס לטיוטה", ""];
     if (n.type === "typed") return [String(n.params.text).trim() ? "" : "לוחצים כאן וכותבים", ""];
     if (!modelsOf(n).length && !def.tool)
       return s?.status === "failed" ? [s.message, "failed"] : ["", ""];

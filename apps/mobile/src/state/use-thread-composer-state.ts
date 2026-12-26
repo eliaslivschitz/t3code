@@ -110,6 +110,8 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
+import type { StudioFocus } from "@t3tools/client-runtime/studio/protocol";
+import { studioCanvasContextRecord } from "@t3tools/shared/composerContextReferences";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -240,6 +242,8 @@ export function useThreadDraftForThread(input: {
 
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
+  /** Live Studio canvas state attached when sending from Thread Studio mode. */
+  readonly studioFocus?: StudioFocus | undefined;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -991,6 +995,20 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
+    const outgoingContext = (() => {
+      if (!input.studioFocus) return draft.context;
+      const studioRecord = studioCanvasContextRecord(input.studioFocus);
+      const existing = draft.context?.records ?? [];
+      const records = [
+        ...existing.filter((record) => record.contextId !== studioRecord.contextId),
+        studioRecord,
+      ];
+      return {
+        version: 1 as const,
+        ...(draft.context?.guest ? { guest: draft.context.guest } : {}),
+        records,
+      };
+    })();
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
@@ -998,7 +1016,7 @@ export function useThreadComposerState(input: {
       commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
-      context: draft.context,
+      context: outgoingContext,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

@@ -220,6 +220,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
               : params.incomingShareId
           }
           draftId={draftId}
+          studioPlace={params.studio}
         />
       )}
     </>

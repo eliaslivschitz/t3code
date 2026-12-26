@@ -118,6 +118,16 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  "studio-canvas": {
+    ...base,
+    kind: "studio-canvas",
+    label: "הכתבה · המיקרופון",
+    feature: "dictation",
+    featureTitle: "הכתבה",
+    canvasTitle: "הכתבה",
+    nodeId: "mic",
+    nodeTitle: "המיקרופון",
+  },
   response: {
     ...base,
     kind: "response",

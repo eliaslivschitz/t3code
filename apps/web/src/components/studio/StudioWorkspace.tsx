@@ -7,17 +7,26 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
+import { T, useGT } from "gt-react";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import {
   CheckIcon,
   ChevronDownIcon,
   CircleIcon,
+  EllipsisIcon,
+  FolderKanbanIcon,
+  LayoutGridIcon,
+  Maximize2Icon,
   PlayIcon,
+  PlusIcon,
+  Redo2Icon,
   SquareIcon,
+  Undo2Icon,
   WorkflowIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { observeResize } from "../../lib/observeResize";
 
 const StudioPage = lazy(async () => ({
@@ -58,7 +67,13 @@ const StudioSlot = createContext<((slot: Slot | null) => void) | null>(null);
 
 const Toolbar = createContext<ThreadStudioControls | null>(null);
 
+/** Reads the live Studio canvas toolbar & focus state while Thread Studio is mounted. */
+export function useStudioControls() {
+  return use(Toolbar);
+}
+
 export function ThreadStudioToolbar() {
+  const gt = useGT();
   const controls = use(Toolbar);
   if (!controls) return <div className="flex-1" />;
   const record = controls.icon === "record";
@@ -71,7 +86,7 @@ export function ThreadStudioToolbar() {
         : PlayIcon;
   const label = `${controls.picker} · ${controls.title}`;
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
+    <div dir="rtl" className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
       <div className="min-w-0 flex-1 sm:flex-none">
         <Button
           variant="outline"
@@ -82,32 +97,128 @@ export function ThreadStudioToolbar() {
           title={label}
           onClick={controls.choose}
         >
-          <WorkflowIcon className="hidden text-primary sm:block" />
-          <span className="grid min-w-0 text-xs leading-tight sm:text-sm">
-            <span className="truncate">{controls.picker}</span>
+          <WorkflowIcon className="hidden size-3.5 text-primary sm:block" />
+          <span className="grid min-w-0 text-start text-xs leading-tight sm:text-sm">
+            <span className="truncate font-medium">{controls.title}</span>
             <span className="truncate text-3xs text-muted-foreground sm:hidden">
-              {controls.title}
+              {controls.picker}
             </span>
           </span>
-          <ChevronDownIcon className="size-3" />
+          <ChevronDownIcon className="size-3 shrink-0" />
         </Button>
       </div>
-      <span dir="auto" className="hidden min-w-0 flex-1 truncate px-1 text-sm font-medium sm:block">
-        {controls.title}
-      </span>
+      <div className="hidden items-center gap-0.5 sm:flex">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          disabled={!controls.canUndo}
+          aria-label={gt`Undo`}
+          title={gt`Undo`}
+          onClick={controls.undo}
+        >
+          <Undo2Icon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          disabled={!controls.canRedo}
+          aria-label={gt`Redo`}
+          title={gt`Redo`}
+          onClick={controls.redo}
+        >
+          <Redo2Icon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={gt`Fit to screen`}
+          title={gt`Fit to screen`}
+          onClick={controls.fit}
+        >
+          <Maximize2Icon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={gt`Tidy cards`}
+          title={gt`Tidy cards`}
+          onClick={controls.tidy}
+        >
+          <LayoutGridIcon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={gt`Templates and saved`}
+          title={gt`Templates and saved`}
+          onClick={controls.boards}
+        >
+          <FolderKanbanIcon className="size-4" />
+        </Button>
+      </div>
+      <div className="sm:hidden">
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={gt`Canvas actions`}
+                title={gt`Canvas actions`}
+              />
+            }
+          >
+            <EllipsisIcon className="size-4" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem disabled={!controls.canUndo} onClick={controls.undo}>
+              <Undo2Icon className="size-4" />
+              {gt`Undo`}
+            </MenuItem>
+            <MenuItem disabled={!controls.canRedo} onClick={controls.redo}>
+              <Redo2Icon className="size-4" />
+              {gt`Redo`}
+            </MenuItem>
+            <MenuItem onClick={controls.fit}>
+              <Maximize2Icon className="size-4" />
+              {gt`Fit to screen`}
+            </MenuItem>
+            <MenuItem onClick={controls.tidy}>
+              <LayoutGridIcon className="size-4" />
+              {gt`Tidy cards`}
+            </MenuItem>
+            <MenuItem onClick={controls.boards}>
+              <FolderKanbanIcon className="size-4" />
+              {gt`Templates and saved`}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
+      {controls.canAdd !== false ? (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={gt`Add node`}
+          title={gt`Add node`}
+          onClick={controls.add}
+        >
+          <PlusIcon className="size-3.5" />
+          <span className="hidden text-xs md:inline">
+            <T>Node</T>
+          </span>
+        </Button>
+      ) : null}
+      <div className="flex-1" />
       <Button
-        variant="ghost"
-        size="icon-sm"
+        variant={controls.stopping ? "destructive" : "default"}
+        size="sm"
         disabled={controls.disabled}
         aria-label={controls.label}
         title={controls.label}
         onClick={controls.go}
       >
-        <Icon
-          className={
-            record || controls.stopping ? "fill-destructive text-destructive" : "text-primary"
-          }
-        />
+        <Icon className="size-3.5" />
+        <span className="hidden text-xs sm:inline">{controls.label}</span>
       </Button>
     </div>
   );
