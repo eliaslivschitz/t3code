@@ -20,6 +20,14 @@ import {
   type VoiceKind,
 } from "./registry.ts";
 import { Results } from "./results.ts";
+import {
+  buildSpeakerTrack,
+  isSpeakerHearKey,
+  speakerHearKey,
+  summarizeSpeakers,
+  type PlayableTrack,
+  type SpeakerPlayMode,
+} from "./speaker-track.ts";
 import { STORED_BLOCK, type Recording, type Store, type Track } from "./store.ts";
 import { SR, type Device, type EventItem, type Params } from "./types.ts";
 import WORKER from "studio:worker";
@@ -481,7 +489,51 @@ export class App extends Board<GraphNode, NodeDef> {
     const start = from ?? (this.player.playing ? this.player.position : this.at);
     await this.play(key, track, start >= end - 0.2 ? 0 : start);
   }
-  private async play(key: string, track: Track, from: number) {
+  /** Plays one detected speaker's segments separately from the node's input audio. */
+  async hearSpeaker(nodeId: string, speaker: number, mode: SpeakerPlayMode = "all") {
+    if (this.engine.running) {
+      toast("כדי להאזין לכל דובר בנפרד יש לעצור קודם את ההקלטה או העיבוד.");
+      return;
+    }
+    const key = speakerHearKey(nodeId, speaker, mode);
+    if (this.hearing === key) {
+      this.player.stop();
+      return;
+    }
+    const results = this.results;
+    if (!results) return;
+    const def = DEFS.get(results.graph.nodes.find((n) => n.id === nodeId)?.type ?? "");
+    const outPort = def?.outputs.find((p) => p.kind === "speakers");
+    const lane = outPort ? results.lanes.get(`${nodeId}.${outPort.id}`) : undefined;
+    if (lane?.kind !== "speakers") return;
+    const wire = results.graph.wires.find((w) => w.to === nodeId && w.in === "in");
+    if (!wire) {
+      toast("אין חיבור שמע שמזין את הצומת הזה.");
+      return;
+    }
+    const source = await this.output(`${wire.from}.${wire.out}`);
+    if (!source?.samples) {
+      toast("אין עדיין שמע להשמעה בצומת הזה.");
+      return;
+    }
+    const summary = summarizeSpeakers(lane.items.values(), 0, false).speakers.find(
+      (s) => s.speaker === speaker,
+    );
+    if (!summary) return;
+    const spans =
+      mode === "solo" && summary.soloSpans.length ? summary.soloSpans : summary.allSpans;
+    if (!spans.length) {
+      toast("אין קטעים זמינים לדובר הזה.");
+      return;
+    }
+    const track = buildSpeakerTrack(source, spans, key);
+    if (!track.samples) {
+      toast("אין עדיין שמע להשמעה לדובר הזה.");
+      return;
+    }
+    await this.play(key, track, 0);
+  }
+  private async play(key: string, track: PlayableTrack, from: number) {
     const { engine } = this;
     this.hearing = undefined;
     const playing = this.player.play(
@@ -495,8 +547,11 @@ export class App extends Board<GraphNode, NodeDef> {
   }
   seek(second: number) {
     this.at = Math.max(0, second);
-    if (this.hearing) void this.hear(this.hearing, this.at);
-    else this.tell("status");
+    if (this.hearing && !isSpeakerHearKey(this.hearing)) void this.hear(this.hearing, this.at);
+    else {
+      if (isSpeakerHearKey(this.hearing)) this.player.stop();
+      this.tell("status");
+    }
   }
   get now() {
     return this.player.playing

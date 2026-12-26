@@ -6,6 +6,7 @@ import { DEFS } from "./registry.ts";
 import type { Recording, Track } from "./store.ts";
 import type { Lane, Results } from "./results.ts";
 import { compare } from "./score.ts";
+import { isSpeakerHearKey } from "./speaker-track.ts";
 import { SR, type TextItem } from "./types.ts";
 
 const TABS: readonly (readonly [Tab, string])[] = [
@@ -268,7 +269,8 @@ export class Panel {
     if (atEnd && this.app.engine.phase === "live") box.scrollTop = box.scrollHeight;
   }
   private line(item: TextItem) {
-    const source = () => this.app.hearing ?? this.sourceKey();
+    const source = () =>
+      this.app.hearing && !isSpeakerHearKey(this.app.hearing) ? this.app.hearing : this.sourceKey();
     return h(
       "div",
       { class: `line${item.final ? "" : " soft"}` },

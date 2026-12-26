@@ -103,7 +103,11 @@ class SoundDesk implements Desk {
     this.shell = shell;
     this.shelf = shelf;
     shelf.onChange = () => this.syncSaved();
-    this.face = new SoundFace(app, () => this.second());
+    this.face = new SoundFace(
+      app,
+      () => this.second(),
+      (n) => this.speaker(n),
+    );
     this.panel = new Panel(app, {
       speaker: (n) => this.speaker(n),
       keepVoice: (x) => this.nameVoice(x),

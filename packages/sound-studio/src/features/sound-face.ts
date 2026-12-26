@@ -6,7 +6,8 @@ import { MODELS } from "../models.ts";
 import { READERS } from "../names.ts";
 import { modelsOf } from "../registry.ts";
 import type { Lane } from "../results.ts";
-import { SR, type SpeakerItem, type TextItem } from "../types.ts";
+import { speakerHearKey, summarizeSpeakers, type SpeakerPlayMode } from "../speaker-track.ts";
+import { SR, type TextItem } from "../types.ts";
 
 export const speakerColor = (n: number) => `hsl(${(205 + n * 137) % 360} 62% 55%)`;
 export const DEVICE_NAMES = { cpu: "CPU", gpu: "GPU", npu: "NPU" } as const;
@@ -19,9 +20,12 @@ export const loadText = (rate: number) =>
 export class SoundFace implements Face {
   private readonly app: App;
   private readonly sample: () => void;
+  private readonly onSpeaker: ((speaker: number) => void) | undefined;
   private readonly levels = new Map<string, number>();
-  constructor(app: App, sample: () => void) {
+  private readonly playModes = new Map<string, SpeakerPlayMode>();
+  constructor(app: App, sample: () => void, onSpeaker?: (speaker: number) => void) {
     this.sample = sample;
+    this.onSpeaker = onSpeaker;
     this.app = app;
   }
 
@@ -209,31 +213,185 @@ export class SoundFace implements Face {
       };
     }
     if (out.kind === "speakers") {
+      const box = h("div", { class: "speaker-monitor" });
+      live.append(box);
       let shown = "";
-      live.textContent = "כאן יופיעו הדוברים";
-      return (at, moving) => {
+      const paint = (at: number, moving: boolean) => {
         const l = lane(),
-          now = new Map<number, SpeakerItem>();
-        if (l?.kind === "speakers")
-          for (const s of l.items.values())
-            if (!moving || (s.t0 <= at && s.t1 >= at - 1.6)) now.set(s.speaker, s);
-        const list = [...now.values()].toSorted((a, b) => a.speaker - b.speaker).slice(0, 3),
-          key = list.map((s) => this.app.speakerName(s.speaker, s.me)).join();
-        if (key === shown) return;
-        shown = key;
-        fill(
-          live,
-          !list.length
-            ? "כאן יופיעו הדוברים"
-            : list.map((s) =>
+          { engine } = this.app,
+          mode: SpeakerPlayMode = this.playModes.get(id) ?? "all",
+          activeGraph = this.app.results?.graph ?? this.app.graph,
+          wire = activeGraph.wires.find((w) => w.to === id && w.in === "in"),
+          audioLane = wire ? this.app.results?.lanes.get(`${wire.from}.${wire.out}`) : undefined,
+          hasAudio = audioLane?.kind === "audio" && audioLane.samples > 0,
+          state = summarizeSpeakers(l?.kind === "speakers" ? l.items.values() : [], at, moving),
+          sig = JSON.stringify([
+            engine.running,
+            engine.phase,
+            def.late === true,
+            mode,
+            this.app.hearing ?? "",
+            hasAudio,
+            state.parallelNow,
+            state.hasAnyOverlap,
+            state.speakers.map((s) => [
+              s.speaker,
+              this.app.speakerName(s.speaker, s.me),
+              s.active,
+              s.overlappingNow,
+              Math.floor(s.totalSeconds),
+              Math.floor(s.soloSeconds),
+              Math.floor(s.overlapSeconds),
+            ]),
+          ]);
+        if (sig === shown) return;
+        shown = sig;
+        if (!state.speakers.length) {
+          fill(
+            box,
+            h(
+              "p",
+              { class: "speaker-empty dim" },
+              engine.running
+                ? def.late
+                  ? "מחכה לסיום ההקלטה לזיהוי דוברים"
+                  : "מאזין לזיהוי דוברים במקביל…"
+                : "כאן יופיעו הדוברים",
+            ),
+          );
+          return;
+        }
+        const total = state.speakers.length;
+        const countText = total === 1 ? "דובר אחד" : `${total} דוברים`;
+        const canToggleMode = state.hasAnyOverlap && !engine.running;
+        const modeSwitch = canToggleMode
+          ? h(
+              "div",
+              { class: "speaker-mode", role: "group", "aria-label": "מצב השמעה", "data-act": "" },
+              (
+                [
+                  ["all", "הכול"],
+                  ["solo", "נקי בלבד"],
+                ] as const
+              ).map(([value, label]) =>
                 h(
-                  "span",
-                  { class: "who", style: `--c:${speakerColor(s.speaker)}` },
-                  this.app.speakerName(s.speaker, s.me),
+                  "button",
+                  {
+                    type: "button",
+                    "data-act": "",
+                    "aria-pressed": String(mode === value),
+                    onclick: (e: Event) => {
+                      e.stopPropagation();
+                      this.playModes.set(id, value);
+                      shown = "";
+                      paint(at, moving);
+                    },
+                  },
+                  label,
                 ),
+              ),
+            )
+          : undefined;
+        const head = h(
+          "div",
+          { class: "speaker-head" },
+          h("span", { class: "speaker-count" }, countText),
+          state.parallelNow >= 2
+            ? h("span", { class: "speaker-parallel" }, `${state.parallelNow} במקביל`)
+            : state.hasAnyOverlap
+              ? h("span", { class: "speaker-parallel quiet" }, "יש חפיפות")
+              : undefined,
+          modeSwitch,
+        );
+        const rows = h(
+          "div",
+          { class: "speaker-rows" },
+          state.speakers.map((s) => {
+            const name = this.app.speakerName(s.speaker, s.me);
+            const useMode: SpeakerPlayMode =
+              mode === "solo" && s.soloSpans.length > 0 ? "solo" : "all";
+            const hearKey = speakerHearKey(id, s.speaker, useMode);
+            const playing = this.app.hearing === hearKey;
+            const duration = useMode === "solo" ? s.soloSeconds : s.totalSeconds;
+            const noSoloLeft = mode === "solo" && !s.soloSpans.length;
+            const label = engine.running
+              ? `האזנה ל${name} אחרי עצירה`
+              : !hasAudio
+                ? `אין שמע זמין ל${name}`
+                : playing
+                  ? `השהיית ${name}`
+                  : `האזנה ל${name}`;
+            const playBtn = iconButton(
+              label,
+              playing ? "pause" : "play",
+              (e: Event) => {
+                e.stopPropagation();
+                void this.app.hearSpeaker(id, s.speaker, useMode);
+              },
+              {
+                class: `ib speaker-play${playing ? " on" : ""}`,
+                "data-act": "",
+                disabled: engine.running || !hasAudio,
+              },
+            );
+            const nameEl = this.onSpeaker
+              ? h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "speaker-name",
+                    "data-act": "",
+                    onclick: (e: Event) => {
+                      e.stopPropagation();
+                      this.onSpeaker!(s.speaker);
+                    },
+                  },
+                  h("i", { class: "speaker-dot", style: `--c:${speakerColor(s.speaker)}` }),
+                  h("span", {}, name),
+                )
+              : h(
+                  "span",
+                  { class: "speaker-name" },
+                  h("i", { class: "speaker-dot", style: `--c:${speakerColor(s.speaker)}` }),
+                  h("span", {}, name),
+                );
+            return h(
+              "div",
+              {
+                class: `speaker-row${s.active ? " active" : ""}${s.overlappingNow ? " overlap" : ""}${playing ? " playing" : ""}`,
+                style: `--c:${speakerColor(s.speaker)}`,
+              },
+              nameEl,
+              h(
+                "span",
+                { class: "speaker-meta" },
+                s.overlappingNow
+                  ? h("span", { class: "speaker-badge" }, "חופף")
+                  : noSoloLeft
+                    ? h("span", { class: "speaker-badge" }, "חופף בלבד")
+                    : !moving && s.overlapSeconds >= 0.5
+                      ? h("span", { class: "speaker-overlap-note" }, "חופף")
+                      : undefined,
+                h("span", { class: "speaker-dur num", dir: "ltr" }, clock(duration)),
+              ),
+              playBtn,
+            );
+          }),
+        );
+        fill(
+          box,
+          head,
+          rows,
+          engine.running
+            ? h("p", { class: "speaker-hint dim" }, "להאזנה נפרדת לכל דובר עוצרים את ההקלטה")
+            : h(
+                "p",
+                { class: "speaker-detail-note dim" },
+                "מנגן את הקטעים שבהם כל דובר זוהה מתוך השמע הנכנס.",
               ),
         );
       };
+      return paint;
     }
     const words = h("div", { class: "words" });
     live.append(words);

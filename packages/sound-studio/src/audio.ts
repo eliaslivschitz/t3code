@@ -1,6 +1,7 @@
 import { resample } from "./dsp.ts";
 import { onPhone } from "./host.ts";
-import type { Gap, Track } from "./store.ts";
+import type { Gap } from "./store.ts";
+import type { PlayableTrack } from "./speaker-track.ts";
 import { FULL, SR, type AudioItem } from "./types.ts";
 
 export interface MicOptions {
@@ -171,7 +172,7 @@ export class Player {
   private began = 0;
   private from = 0;
   private until = 0;
-  track: Track | undefined;
+  track: PlayableTrack | undefined;
   readonly onChange: () => void;
   constructor(onChange: () => void) {
     this.onChange = onChange;
@@ -184,7 +185,7 @@ export class Player {
     return Math.min(this.until, this.from + Math.max(0, this.context.currentTime - this.began));
   }
   /** `grows` says that more of the track is still being made. It plays on, and waits when it has to. */
-  async play(track: Track, from = 0, grows: () => boolean = () => false) {
+  async play(track: PlayableTrack, from = 0, grows: () => boolean = () => false) {
     this.stop();
     const turn = ++this.turn,
       sound = track.full ?? track,

@@ -475,6 +475,183 @@ p {
   overflow-y: auto;
 }
 
+/* Inline multi-voice monitor inside speaker separation / diarization cards */
+.card .live:has(.speaker-monitor) {
+  display: block;
+  overflow: visible;
+  padding-top: 2px;
+}
+.speaker-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.speaker-empty {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  padding: 2px 0;
+}
+.speaker-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.speaker-count {
+  font-weight: 600;
+}
+.speaker-parallel {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--speakers);
+  background: color-mix(in srgb, var(--speakers) 16%, transparent);
+}
+.speaker-parallel.quiet {
+  color: var(--muted-foreground);
+  background: var(--muted);
+  font-weight: 500;
+}
+.speaker-mode {
+  display: none;
+  margin-inline-start: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--background);
+}
+.card.expanded .speaker-mode {
+  display: inline-flex;
+}
+.speaker-mode button {
+  padding: 2px 7px;
+  font-size: 11px;
+  min-height: 24px;
+  color: var(--muted-foreground);
+}
+.speaker-mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+.speaker-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 152px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.card.expanded .speaker-rows {
+  max-height: 248px;
+}
+.speaker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  min-height: 34px;
+}
+.speaker-row.active {
+  border-color: color-mix(in srgb, var(--c) 65%, var(--border));
+  background: color-mix(in srgb, var(--c) 11%, var(--card));
+}
+.speaker-row.playing {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--card));
+}
+.speaker-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  text-align: start;
+  padding: 2px 0;
+}
+.speaker-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.speaker-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--c);
+  opacity: 0.65;
+}
+.speaker-row.active .speaker-dot {
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 26%, transparent);
+}
+.speaker-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.speaker-badge,
+.speaker-overlap-note {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  color: var(--speakers);
+  background: color-mix(in srgb, var(--speakers) 15%, transparent);
+  white-space: nowrap;
+}
+.speaker-overlap-note {
+  display: none;
+}
+.card.expanded .speaker-overlap-note {
+  display: inline-flex;
+}
+.speaker-dur {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.card .speaker-row .speaker-play {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 7px;
+  color: var(--audio);
+}
+.card .speaker-row .speaker-play .i {
+  width: 14px;
+  height: 14px;
+}
+.card .speaker-row .speaker-play.on {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+.speaker-hint,
+.speaker-detail-note {
+  font-size: 11px;
+  line-height: 1.3;
+  padding-top: 1px;
+}
+.speaker-detail-note {
+  display: none;
+}
+.card.expanded .speaker-detail-note {
+  display: block;
+}
+
 /* Redesigned Studio Navigator & Add-Node Palette */
 .nav-search {
   position: sticky;
