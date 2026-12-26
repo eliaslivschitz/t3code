@@ -3,10 +3,16 @@ import {
   AuthSettingsWriteScope,
   EnvironmentId,
   ServerSettings,
+  StudioCanvasesError,
   type ServerSettingsPatch,
   type StudioCanvas,
 } from "@t3tools/contracts";
-import type { StudioHost, StudioVoice } from "@t3tools/client-runtime/studio/host";
+import type {
+  StudioHost,
+  StudioLocalShelf,
+  StudioLocalShelfUpdate,
+  StudioVoice,
+} from "@t3tools/client-runtime/studio/host";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { canvasKey, type Canvases } from "@t3tools/shared/studioCanvases";
 import * as Effect from "effect/Effect";
@@ -44,9 +50,21 @@ const only = (type: string, params = {}) => ({
   ],
 });
 /** A phone, which never cleans a transcript, with a computer that has these settings. */
-function open(saved: Partial<typeof ServerSettings.Encoded>) {
+function open(
+  saved: Partial<typeof ServerSettings.Encoded>,
+  options: {
+    readonly localCanvases?: StudioLocalShelf | null;
+    readonly omitLocalCanvases?: boolean;
+    readonly failCanvasesPut?: boolean;
+    readonly stallCanvasesSubscribe?: boolean;
+    readonly statusSteps?: readonly string[] | null;
+    readonly voiceSteps?: { readonly failures: readonly [] } | null;
+  } = {},
+) {
   // The engine of the phone app has none.
   vi.stubGlobal("structuredClone", undefined);
+  const localShelves = new Map<string, StudioLocalShelf>();
+  if (options.localCanvases) localShelves.set("dictation", options.localCanvases);
   const save = vi.fn(async () => undefined),
     voice = {
       read: async () => ({
@@ -56,10 +74,13 @@ function open(saved: Partial<typeof ServerSettings.Encoded>) {
         correction: false,
         cleanup: null,
         attach: false,
-        steps: { failures: [] },
+        steps: options.voiceSteps === undefined ? { failures: [] } : options.voiceSteps,
       }),
       // What the computer tells about its recognition: its phase, its models and its steps.
-      run: async () => ({ phase: "ready", models: [], steps: [] }),
+      run: async () =>
+        options.statusSteps === null
+          ? { phase: "unavailable", models: [] }
+          : { phase: "ready", models: [], steps: options.statusSteps ?? [] },
       onChanged: () => () => undefined,
       save,
     } as unknown as StudioVoice;
@@ -113,22 +134,56 @@ function open(saved: Partial<typeof ServerSettings.Encoded>) {
         },
       },
       canvases: {
-        canvases: () => Atom.map(canvases, (all) => AsyncResult.success(all)),
+        canvases: () =>
+          options.stallCanvasesSubscribe
+            ? Atom.make(AsyncResult.initial<Canvases>())
+            : Atom.map(canvases, (all) => AsyncResult.success(all)),
         put: {
           label: "canvases",
           run: (_: unknown, { input }: { input: { canvases: readonly StudioCanvas[] } }) =>
-            Effect.sync(() => {
-              registry.set(
-                canvases,
-                new Map([
-                  ...registry.get(canvases),
-                  ...input.canvases.map((c) => [canvasKey(c), c] as const),
-                ]),
-              );
-              return input;
-            }),
+            options.failCanvasesPut
+              ? Effect.fail(new StudioCanvasesError({ message: "backup offline" }))
+              : Effect.sync(() => {
+                  registry.set(
+                    canvases,
+                    new Map([
+                      ...registry.get(canvases),
+                      ...input.canvases.map((c) => [canvasKey(c), c] as const),
+                    ]),
+                  );
+                  return input;
+                }),
         },
       },
+      ...(options.omitLocalCanvases
+        ? {}
+        : {
+            localCanvases: {
+              read: async (feature: string) => localShelves.get(feature) ?? null,
+              update: async (patch: StudioLocalShelfUpdate) => {
+                const current = localShelves.get(patch.feature) ?? { canvases: [], dropped: [] };
+                const undrop = new Set(patch.undrop ?? []);
+                const dropped = [
+                  ...new Set([
+                    ...current.dropped.filter((id) => !undrop.has(id)),
+                    ...(patch.drop ?? []),
+                  ]),
+                ];
+                const gone = new Set(dropped);
+                const removed = new Set([...(patch.remove ?? []), ...dropped]);
+                const next = new Map<string, (typeof current.canvases)[number]>();
+                for (const item of [...current.canvases, ...(patch.put ?? [])]) {
+                  const id = (item as { id?: unknown }).id;
+                  if (typeof id === "string" && !gone.has(id) && !removed.has(id)) {
+                    next.set(id, item);
+                  }
+                }
+                const savedShelf: StudioLocalShelf = { canvases: [...next.values()], dropped };
+                localShelves.set(patch.feature, savedShelf);
+                return savedShelf;
+              },
+            },
+          }),
       preferredEnvironment: () => environmentId,
       open: () => undefined,
       sound: "none",
@@ -154,6 +209,7 @@ function open(saved: Partial<typeof ServerSettings.Encoded>) {
     next,
     now,
     saved: () => view.ways!.filter((w) => w.saved),
+    localShelf: (feature = "dictation") => localShelves.get(feature) ?? null,
     trouble: () => view.trouble,
     /** What a device keeps on its canvases that corrects the draft, and here nobody agreed to it. */
     correctOnCanvases: () =>
@@ -288,4 +344,81 @@ it("requires the same saved voice before enabling both event checks", async () =
     { from: "gate-audio", out: "out", to: "zipformer", in: "in" },
   ]);
   menu.close();
+});
+
+it("lists local canvases and saves locally even when computer canvas backup never responds", async () => {
+  const localCanvas = {
+    id: "local1234",
+    name: "שמור מקומית",
+    graph: {
+      nodes: [
+        { id: "mic", type: "mic", x: 0, y: 0, params: {} },
+        { id: "draft", type: "draft", x: 0, y: 200, params: {} },
+        { id: "one", type: "zipformer", x: 0, y: 100, params: { pause: 1.2 } },
+      ],
+      wires: [
+        { from: "mic", out: "out", to: "one", in: "in" },
+        { from: "one", out: "out", to: "draft", in: "in" },
+      ],
+    },
+  };
+  const menu = open(
+    { speechSteps: between("zipformer", { pause: 1.9 }), hexLanguage: "en" },
+    {
+      localCanvases: { canvases: [localCanvas], dropped: [] },
+      stallCanvasesSubscribe: true,
+      failCanvasesPut: true,
+      statusSteps: null,
+    },
+  );
+  try {
+    await menu.first();
+    expect(menu.trouble()).toBeUndefined();
+    expect(menu.saved().map((w) => w.title)).toEqual(["שמור מקומית"]);
+
+    expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(true);
+    await menu.next();
+    expect(menu.trouble()).toBeUndefined();
+    expect(menu.settings().hexLanguage).toBe("en");
+    expect(menu.localShelf()?.canvases).toHaveLength(2);
+  } finally {
+    menu.close();
+  }
+});
+
+it("preserves saved voices when switching before remote canvases arrive", async () => {
+  const menu = open(
+    {
+      speechSteps: {
+        ...only("voiceprint", { who: "me" }),
+        voices: { me: { name: "Me", sound: "AAAA" } },
+      },
+    },
+    { stallCanvasesSubscribe: true },
+  );
+  try {
+    await menu.first();
+    expect(await menu.choose("made:הרגיל")).toBe(true);
+    await menu.next();
+    expect(menu.settings().speechSteps?.voices).toEqual({ me: { name: "Me", sound: "AAAA" } });
+  } finally {
+    menu.close();
+  }
+});
+
+it("refuses to replace an unsaved pipeline when storage is not durable and backup fails", async () => {
+  const menu = open(
+    { speechSteps: between("zipformer", { pause: 1.9 }) },
+    { omitLocalCanvases: true, failCanvasesPut: true },
+  );
+  try {
+    await menu.first();
+    expect(await menu.choose("made:הרגיל")).toBe(false);
+    expect(menu.trouble()).toContain("לא שמור");
+    expect(menu.settings().speechSteps?.nodes).toMatchObject([
+      { type: "zipformer", params: { pause: 1.9 } },
+    ]);
+  } finally {
+    menu.close();
+  }
 });

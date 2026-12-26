@@ -8,7 +8,7 @@ import type { StudioChange, ToStudio } from "@t3tools/client-runtime/studio/prot
 import type { SpeechSteps } from "@t3tools/contracts";
 import type * as Ways from "../ways.d.ts";
 import type { Graph } from "./board.ts";
-import { dictation } from "./features/dictation.ts";
+import { dictation, ENGINE_PATHS } from "./features/dictation.ts";
 import { needsVoice, voiceKind } from "./features/dictation-cards.ts";
 import { onTheWay, USUAL } from "./features/dictation-steps.ts";
 import { savedSteps, STEPS, voicesOf } from "./features/dictation-voices.ts";
@@ -16,6 +16,7 @@ import {
   CLEANUP,
   CORRECTION,
   CUE,
+  MODEL,
   PROMPT,
   onDevice,
   wayOf,
@@ -26,6 +27,7 @@ import { PipeEdit } from "./pipe-edit.ts";
 import type { Values } from "./pipe.ts";
 import { Refusal, Server } from "./server.ts";
 import { Shelf } from "./shelf.ts";
+import { Store } from "./store.ts";
 
 /** What says which cards work here. Without it, a list would only change again. */
 const FIRST = ["voice.device", "voice.status"] as const;
@@ -33,23 +35,13 @@ const FIRST = ["voice.device", "voice.status"] as const;
 const PATIENCE = 4000;
 /** A saved canvas has these too, but they are about this device and this person, and not the way. */
 const APART: readonly string[] = [CORRECTION, CLEANUP, PROMPT, CUE, WORDS];
+/** Choosing a way on a phone that listens by itself must not rewrite the computer's engine. */
+const COMPUTER_ENGINE: readonly string[] = [...ENGINE_PATHS, MODEL];
 
 interface Way extends Ways.DictationWay {
   readonly graph: () => Graph;
 }
 
-/** What a menu keeps between two looks at the canvases: nothing, the computers have it. */
-function forgetful() {
-  const kept = new Map<string, unknown>();
-  return {
-    get: async <T>(key: string) => kept.get(key) as T | undefined,
-    update: async <T>(key: string, work: (was: T | undefined) => T) => {
-      const next = work(kept.get(key) as T | undefined);
-      kept.set(key, next);
-      return next;
-    },
-  };
-}
 const two = (n: number) => String(n).padStart(2, "0");
 const nameOfNow = (now = new Date()) =>
   `הקנבס של ${now.getDate()}.${now.getMonth() + 1}, ${two(now.getHours())}:${two(now.getMinutes())}`;
@@ -180,8 +172,9 @@ class Menu {
     const { edit, lost, late } = this;
     if (lost) return this.tell({ trouble: lost.message });
     if (!edit.base) return late ? this.tell({ trouble: "אין תשובה מהמחשב" }) : undefined;
-    if (!late && (this.missing.size || !this.shelf.settled)) return;
-    if (!this.shelf.settled) return this.tell({ trouble: "הקנבסים השמורים לא הגיעו מהמחשב" });
+    if (!late && this.missing.has("voice.device")) return;
+    const device = edit.see.get("voice.device");
+    if (!late && device?.route !== "device" && this.missing.has("voice.status")) return;
     this.ways = this.list();
     this.show();
   }
@@ -204,9 +197,14 @@ class Menu {
     this.reset();
     this.edit.load(graph());
   }
+  /** Paths that choosing a way leaves alone for this device. */
+  private get apart() {
+    return onDevice(this.edit.see) ? [...APART, ...COMPUTER_ENGINE] : APART;
+  }
   /** What choosing the open canvas saves. */
   private get changes() {
-    return this.edit.changes.filter((c) => !APART.includes(c.path));
+    const ignored = this.apart;
+    return this.edit.changes.filter((c) => !ignored.includes(c.path));
   }
   /** Whether the open canvas is what dictation goes by now. */
   private get isNow() {
@@ -273,6 +271,7 @@ class Menu {
   private comesBack(changes: readonly StudioChange[]) {
     const { edit } = this,
       now = edit.base!,
+      ignored = this.apart,
       way = this.ways.find((w) => w.current);
     if (!way) return false;
     edit.base = { ...now, ...Object.fromEntries(changes.map((c) => [c.path, c.next])) };
@@ -283,20 +282,13 @@ class Menu {
       meaning(values) === meaning(now) &&
       Object.keys(now).every(
         (path) =>
-          path === STEPS || APART.includes(path) || equalJson(now[path]!, values[path] ?? null),
+          path === STEPS || ignored.includes(path) || equalJson(now[path]!, values[path] ?? null),
       )
     );
   }
-  /** The settings hold the voices, so those that a saved canvas names stay there for its turn. */
-  private withVoices(changes: readonly StudioChange[], now: Graph) {
-    const named = new Set(
-        [now, ...this.shelf.canvases.map((c) => c.graph)].flatMap((g) =>
-          g.nodes.map((n) => n.params.who),
-        ),
-      ),
-      kept = Object.entries(savedSteps(this.edit.base)?.voices ?? {}).filter(([id]) =>
-        named.has(id),
-      );
+  /** The settings hold the voices, so keep every saved voice rather than pruning unseen shelves. */
+  private withVoices(changes: readonly StudioChange[]) {
+    const kept = Object.entries(savedSteps(this.edit.base)?.voices ?? {});
     if (!kept.length) return changes;
     return changes.map((change) => {
       if (change.path !== STEPS) return change;
@@ -341,12 +333,12 @@ class Menu {
       { mute } = this,
       { sources } = edit,
       { env } = edit.server,
-      changes = this.withVoices(this.changes, now);
+      changes = this.withVoices(this.changes);
     if (problems.length) return `${problems[0]!.text}. אפשר לסדר את זה בקנבס של ההכתבה בסטודיו`;
     if (mute)
       return `ל־”${edit.nameOf(mute)}” אין כאן קול שמור. אפשר לבחור אותו בקנבס של ההכתבה בסטודיו`;
     if (!edit.allowed) return new Refusal("forbidden", "").message;
-    if (!this.comesBack(changes) && !(await shelf.addThere(nameOfNow(), now)))
+    if (!this.comesBack(changes) && !(await shelf.addLocal(nameOfNow(), now)).durable)
       return "הקנבס שעובד עכשיו לא שמור, ולא הצלחתי לשמור אותו, אז לא החלפתי אותו";
     const kept = await edit.send(changes, env, sources);
     if (edit.base) edit.base = { ...edit.base, ...kept };
@@ -358,6 +350,7 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
   let hear: ((message: ToStudio) => void) | undefined,
     closed = false,
     menu: Menu | undefined,
+    store: Store | undefined,
     last: Promise<unknown> = Promise.resolve();
   const session = openStudioSession(host, (message) =>
       // Never while the message that it answers is still being sent.
@@ -371,7 +364,12 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
         },
       });
       if (!server || closed) return undefined;
-      const shelf = await Shelf.open(dictation.id, forgetful(), server);
+      store = await Store.open();
+      if (closed) {
+        store.close();
+        return undefined;
+      }
+      const shelf = await Shelf.open(dictation.id, store, server);
       if (closed) return undefined;
       return (menu = new Menu(server, shelf, (view) => {
         if (!closed) on(view);
@@ -390,6 +388,7 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
     close() {
       closed = true;
       menu?.close();
+      store?.close();
       void last.then(session.close);
     },
   };

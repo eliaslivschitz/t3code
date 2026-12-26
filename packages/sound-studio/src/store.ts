@@ -31,6 +31,7 @@ interface Backend {
   all<T>(store: "recordings"): Promise<T[]>;
   /** The number of a track's last stored block, or -1. */
   last(track: string): Promise<number>;
+  close?(): void;
 }
 const keyOf = (key: IDBValidKey) => JSON.stringify(key);
 /** A sandboxed page has no database: everything lives until the page closes. */
@@ -100,6 +101,7 @@ function database(db: IDBDatabase): Backend {
         cursor = await ask(from("blocks").openKeyCursor(range, "prev"));
       return cursor ? Number((cursor.key as [string, number])[1]) : -1;
     },
+    close: () => db.close(),
   };
 }
 function openBackend(): Promise<{ db: Backend; lasting: boolean }> {
@@ -235,6 +237,7 @@ export class Store {
   set = (key: string, value: unknown) => this.db.put("kv", key, value);
   /** For what another window of this device may change at the same time. */
   update = <T>(key: string, work: (was: T | undefined) => T) => this.db.update(key, work);
+  close = () => this.db.close?.();
 
   async recordings() {
     const all = await this.db.all<Recording>("recordings");

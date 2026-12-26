@@ -53,7 +53,7 @@ import {
 } from "./dictation-way.ts";
 import { linesOf, WORDS, wordProblem, wordsOf } from "./dictation-words.ts";
 
-const ENGINE_PATHS = [
+export const ENGINE_PATHS = [
     "speechEngine",
     "hexLive",
     "hexLanguage",
