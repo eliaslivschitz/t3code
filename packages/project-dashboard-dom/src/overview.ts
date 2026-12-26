@@ -9,6 +9,7 @@ import {
   indexThreadTopics,
   orderTopicGroups,
 } from "@t3tools/shared/projectThreadTopics";
+import { formatCost, turnsCost } from "@t3tools/shared/usageFormat";
 
 export type OverviewThread = ProjectDashboard["threads"][number];
 
@@ -18,8 +19,11 @@ export interface OverviewGroup {
   readonly tone: number;
   readonly total: number;
   readonly tokens: number;
-  /** Null when no thread in the topic has an estimate. */
-  readonly estimatedUsd: number | null;
+  /** Null when none of the topic's usage has a price. */
+  readonly costUsd: number | null;
+  readonly costEstimated: boolean;
+  /** Some of the topic's turns are not in `costUsd`. */
+  readonly costPartial: boolean;
   /** Threads that wait on the reader. */
   readonly needsYou: number;
   readonly working: number;
@@ -38,14 +42,19 @@ export interface OverviewGroup {
 
 function totals(threads: readonly OverviewThread[]) {
   let tokens = 0;
-  let estimatedUsd: number | null = null;
+  let costUsd: number | null = null;
+  let costEstimated = false;
+  let costPartial = false;
   for (const { usage } of threads) {
     tokens += usage.totalTokens;
-    if (usage.estimatedCostUsd !== null) {
-      estimatedUsd = (estimatedUsd ?? 0) + usage.estimatedCostUsd;
+    const cost = turnsCost(usage);
+    if (cost) {
+      costUsd = (costUsd ?? 0) + cost.costUsd;
+      costEstimated ||= cost.estimated;
     }
+    costPartial ||= usage.pricedTurns < usage.totalTurns;
   }
-  return { tokens, estimatedUsd };
+  return { tokens, costUsd, costEstimated, costPartial };
 }
 
 const topicTone = (topic: string) =>
@@ -203,8 +212,13 @@ export function projectPulse({
 export const compactNumber = (value: number, locale: string) =>
   new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 
-export const usd = (value: number, locale: string) =>
-  new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(value);
+/** A cost as the thread page writes it. */
+export const costLabel = (
+  cost: { readonly costUsd: number; readonly estimated: boolean; readonly partial: boolean },
+  locale: string,
+  partialWord: string,
+) =>
+  `${formatCost(cost.costUsd, cost.estimated, locale)}${cost.partial ? ` (${partialWord})` : ""}`;
 
 /** Native hosts paint topics with these; they are style.css's chart fallbacks. */
 export const TOPIC_TONE_COLORS = ["#5973ab", "#3e877e", "#956296", "#a37537", "#8b6fa3"] as const;

@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   activeProviderThreads,
   buildQuotaBreakdown,
+  quotaAccountIndex,
   quotaChartSeries,
+  quotaCostText,
   QUOTA_ELSEWHERE_COLOR,
   usageAttributionInput,
   usageProviderOfDriver,
@@ -13,7 +15,7 @@ import {
   type QuotaSource,
 } from "@t3tools/client-runtime/state/usage-attribution";
 import { EnvironmentId, type ProviderDriverKind, type UsageProviderKind } from "@t3tools/contracts";
-import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatPercent } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -68,6 +70,17 @@ function useCounts() {
   };
 }
 
+/** A row's cost, marked the way the thread page marks it. */
+function useCostLabel() {
+  const gt = useGT();
+  const locale = useLocale();
+  return (row: Parameters<typeof quotaCostText>[0]) => {
+    const text = quotaCostText(row, locale);
+    if (text === null) return gt`Unpriced`;
+    return row.partial ? gt`${{ text }} (partial)` : text;
+  };
+}
+
 function driverInstances(
   driver: ProviderDriverKind,
   presentations: Presentations,
@@ -119,6 +132,8 @@ export function QuotaBreakdownRow({
 type BreakdownScreenProps = StaticScreenProps<{
   driver: ProviderDriverKind;
   environmentIds: readonly string[] | null;
+  /** The instance whose account it opens on, set by links from elsewhere. */
+  instance?: { readonly environmentId: string; readonly instanceId: string };
 }>;
 
 export function UsageBreakdownScreen({ route }: BreakdownScreenProps) {
@@ -126,7 +141,7 @@ export function UsageBreakdownScreen({ route }: BreakdownScreenProps) {
   const gt = useGT();
   const now = useNowMinuteMs();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const { driver, environmentIds } = route.params;
+  const { driver, environmentIds, instance } = route.params;
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
   const selected =
@@ -150,7 +165,13 @@ export function UsageBreakdownScreen({ route }: BreakdownScreenProps) {
           <Text className="flex-1 text-xl font-t3-bold text-foreground">{label}</Text>
         </View>
         {pool && provider ? (
-          <PoolBreakdown pool={pool} provider={provider} presentations={selected} now={now} />
+          <PoolBreakdown
+            pool={pool}
+            provider={provider}
+            presentations={selected}
+            now={now}
+            instance={instance}
+          />
         ) : (
           <Text className="text-base text-foreground-muted">
             <T>This provider is no longer reporting limits on the selected environments.</T>
@@ -167,11 +188,13 @@ function PoolBreakdown({
   provider,
   presentations,
   now,
+  instance,
 }: {
   readonly pool: LimitPool;
   readonly provider: UsageProviderKind;
   readonly presentations: Presentations;
   readonly now: number;
+  readonly instance: BreakdownScreenProps["route"]["params"]["instance"];
 }) {
   const gt = useGT();
   const windows = displayLimitWindows(pool);
@@ -180,7 +203,9 @@ function PoolBreakdown({
     const fullest = [...windows].sort((left, right) => right.usedPercent - left.usedPercent)[0];
     return fullest ? windowKey(fullest) : "";
   });
-  const [selectedAccount, setSelectedAccount] = useState(() => pool.accounts[0]?.key ?? "");
+  const [selectedAccount, setSelectedAccount] = useState(
+    () => pool.accounts[quotaAccountIndex(pool.accounts, instance ?? {})]?.key ?? "",
+  );
   const [range, setRange] = useState<Range>("all");
   const poolWindow = windows.find((window) => windowKey(window) === selectedWindow) ?? windows[0];
   const member =
@@ -254,6 +279,8 @@ function WindowBreakdown({
   const counts = useCounts();
   const locale = useLocale();
   const openThread = useOpenLinkedThread();
+  const navigation = useNavigation();
+  const cost = useCostLabel();
   const [expanded, setExpanded] = useState<string | null>(null);
   const query = usageAttributionInput(provider, windows, now);
   const results = useAtomValue(
@@ -332,23 +359,47 @@ function WindowBreakdown({
         const all = expanded === project.key;
         const threads = all ? project.threads : project.threads.slice(0, THREADS_SHOWN);
         const name = project.title ?? gt`Outside T3 Code`;
+        const { projectId } = project;
+        const heading = (
+          <>
+            <Swatch color={chart.colorOf(project.key)} />
+            <Text numberOfLines={1} className="flex-1 text-base font-t3-medium text-foreground">
+              {several ? `${name} · ${project.environmentLabel}` : name}
+            </Text>
+            <Text className="text-base font-t3-medium tabular-nums text-foreground">
+              {points(project.percent, locale)}
+            </Text>
+          </>
+        );
         return (
           <View
             key={project.key}
             className="gap-1 rounded-[24px] border-continuous bg-grouped-card p-4"
           >
-            <View className="flex-row items-center gap-2">
-              <Swatch color={chart.colorOf(project.key)} />
-              <Text numberOfLines={1} className="flex-1 text-base font-t3-medium text-foreground">
-                {several ? `${name} · ${project.environmentLabel}` : name}
-              </Text>
-              <Text className="text-base font-t3-medium tabular-nums text-foreground">
-                {points(project.percent, locale)}
-              </Text>
-            </View>
-            <Text className="text-xs tabular-nums text-foreground-muted">
-              {formatUsd(project.costUsd, locale)}
-            </Text>
+            {projectId === null ? (
+              <View className="flex-row items-center gap-2">{heading}</View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-11 flex-row items-center gap-2"
+                onPress={() =>
+                  navigation.dispatch(
+                    StackActions.push("ProjectDashboard", {
+                      environmentId: project.environmentId,
+                      projectId,
+                    }),
+                  )
+                }
+              >
+                {heading}
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  tintColorClassName="accent-foreground-tertiary"
+                />
+              </Pressable>
+            )}
+            <Text className="text-xs tabular-nums text-foreground-muted">{cost(project)}</Text>
             {threads.map((thread) => (
               <Pressable
                 key={thread.key}
@@ -363,7 +414,7 @@ function WindowBreakdown({
                     {thread.title}
                   </Text>
                   <Text className="text-xs tabular-nums text-foreground-muted">
-                    {formatUsd(thread.costUsd, locale)}
+                    {cost(thread)}
                     {thread.subagents > 0 ? ` · +${counts.subagents(thread.subagents)}` : ""}
                   </Text>
                 </View>

@@ -43,9 +43,12 @@ export interface Turn {
   running?: number;
   turnId?: string;
   nativeSessionId?: string | null;
+  /** The session the turn's run attempt named, kept after the thread moves on to a new one. */
+  attemptSessionId?: string | null;
   nativeTurnId?: string | null;
   providerId?: string | null;
   runId?: string | null;
+  instanceId?: string | null;
   threadId: string;
 }
 const tupleKey = (...parts: readonly (string | null | undefined)[]) => JSON.stringify(parts);
@@ -102,8 +105,66 @@ function ownerAt(spans: readonly TurnSpan[], time: number): Turn | undefined {
 
 const sessionKey = (provider: string, sessionId: string) => `${provider}\0${sessionId}`;
 
-const sessionOf = ({ providerId, nativeSessionId }: Turn) =>
-  providerId && nativeSessionId ? sessionKey(usageProvider(providerId), nativeSessionId) : null;
+const sessionIdsOf = ({ nativeSessionId, attemptSessionId }: Turn) =>
+  [...new Set([nativeSessionId, attemptSessionId])].flatMap((sessionId) => sessionId || []);
+
+const sessionsOf = (turn: Turn) => {
+  const { providerId } = turn;
+  return providerId
+    ? sessionIdsOf(turn).map((sessionId) => sessionKey(usageProvider(providerId), sessionId))
+    : [];
+};
+
+/**
+ * Which turn each record of a native session belongs to. A session can move between threads, so
+ * every screen that names a thread for usage asks here. `archived` times turns that carry none.
+ */
+export function turnOwners(
+  turns: Iterable<Turn>,
+  archived?: (turn: Turn) => { start: number; end: number } | undefined,
+) {
+  const sessions = new Map<string, TurnSpan[]>();
+  for (const turn of turns) {
+    const keys = sessionsOf(turn);
+    if (keys.length === 0) continue;
+    const archive = archived?.(turn);
+    const start = turn.startedAt ? Date.parse(turn.startedAt) : archive?.start;
+    const ended = turn.completedAt ? Date.parse(turn.completedAt) : archive?.end;
+    const end = turn.running ? Infinity : ended;
+    if (
+      start === undefined ||
+      end === undefined ||
+      Number.isNaN(start) ||
+      Number.isNaN(end) ||
+      start > end
+    )
+      continue;
+    for (const session of keys) {
+      const group = sessions.get(session) ?? [];
+      group.push({ start, end, latestEnd: end, turn });
+      sessions.set(session, group);
+    }
+  }
+  for (const spans of sessions.values()) {
+    spans.sort((a, b) => a.start - b.start);
+    let latest = -Infinity;
+    for (const span of spans) {
+      latest = Math.max(latest, span.end);
+      span.latestEnd = latest;
+    }
+  }
+  const spansOf = (record: Pick<UsageRecord, "provider" | "sessionId">) =>
+    sessions.get(sessionKey(record.provider, record.sessionId));
+  return {
+    sessions,
+    ownerOf: (record: Pick<UsageRecord, "provider" | "sessionId" | "timestampMs">) => {
+      const spans = spansOf(record);
+      return spans && ownerAt(spans, record.timestampMs);
+    },
+    /** Whether any turn here ran the record's session. */
+    ran: (record: Pick<UsageRecord, "provider" | "sessionId">) => spansOf(record) !== undefined,
+  };
+}
 
 export const transcriptTotals = Effect.fn("UsageService.transcriptTotals")(function* (
   turns: readonly Turn[],
@@ -127,8 +188,6 @@ export const transcriptTotals = Effect.fn("UsageService.transcriptTotals")(funct
       end: Math.max(message.timestampMs, range?.end ?? -Infinity),
     });
   }
-  const sessions = new Map<string, TurnSpan[]>();
-  let first = Infinity;
   const counted = new Set(turns.filter((turn) => !turn.running));
   for (const turn of counted) {
     const thread = threads.get(turn.threadId) ?? emptyUsage();
@@ -137,45 +196,23 @@ export const transcriptTotals = Effect.fn("UsageService.transcriptTotals")(funct
     project.totalTurns++;
   }
   if (!scan) return { project, threads };
-  for (const turn of [...turns, ...foreignTurns]) {
-    const session = sessionOf(turn);
-    if (session === null) continue;
-    const archive = ranges.get(
+  const owners = turnOwners([...turns, ...foreignTurns], (turn) =>
+    ranges.get(
       tupleKey(turn.threadId.replace(/^bb-history:/, ""), turn.nativeSessionId, turn.nativeTurnId),
-    );
-    const start = turn.startedAt ? Date.parse(turn.startedAt) : archive?.start;
-    const ended = turn.completedAt ? Date.parse(turn.completedAt) : archive?.end;
-    const end = turn.running ? Infinity : ended;
-    if (
-      start === undefined ||
-      end === undefined ||
-      Number.isNaN(start) ||
-      Number.isNaN(end) ||
-      start > end
-    )
-      continue;
-    const group = sessions.get(session) ?? [];
-    group.push({ start, end, latestEnd: end, turn });
-    sessions.set(session, group);
-    if (counted.has(turn)) first = Math.min(first, start);
-  }
-  for (const spans of sessions.values()) {
-    spans.sort((a, b) => a.start - b.start);
-    let latest = -Infinity;
-    for (const span of spans) {
-      latest = Math.max(latest, span.end);
-      span.latestEnd = latest;
-    }
+    ),
+  );
+  let first = Infinity;
+  for (const spans of owners.sessions.values()) {
+    for (const span of spans) if (counted.has(span.turn)) first = Math.min(first, span.start);
   }
   const ownerOf = (record: UsageRecord) => {
-    const spans = sessions.get(sessionKey(record.provider, record.sessionId));
-    const turn = spans && ownerAt(spans, record.timestampMs);
+    const turn = owners.ownerOf(record);
     return turn && counted.has(turn) ? turn : undefined;
   };
-  const measured = new Set<string | null>();
+  const measured = new Set<string>();
   const unpriced = new Set<Turn>();
   if (first < Infinity) {
-    const sessionIds = new Set([...counted].flatMap((turn) => turn.nativeSessionId ?? []));
+    const sessionIds = new Set([...counted].flatMap(sessionIdsOf));
     const accepts = (record: UsageRecord) => ownerOf(record) !== undefined;
     const visit: OwnedUsage["visit"] = (record, price) => {
       const turn = ownerOf(record);
@@ -199,14 +236,14 @@ export const transcriptTotals = Effect.fn("UsageService.transcriptTotals")(funct
           dest[field] = (dest[field] ?? 0) + price.costUsd;
         }
       }
-      measured.add(sessionOf(turn));
+      measured.add(sessionKey(record.provider, record.sessionId));
       if (price.costSource === "unpriced") unpriced.add(turn);
     };
     yield* scan(first, { sessionIds, accepts, visit });
   }
   for (const turn of counted) {
     // Beside turns with usage, one without any stopped before its first request.
-    if (!measured.has(sessionOf(turn))) continue;
+    if (!sessionsOf(turn).some((session) => measured.has(session))) continue;
     for (const dest of [project, threads.get(turn.threadId)!]) {
       dest.measuredTurns++;
       dest.completeTurns++;
@@ -226,8 +263,10 @@ export const selectTurns = (sql: SqlClient.SqlClient, where: Statement.Fragment)
     p.started_at AS startedAt, coalesce(p.completed_at, r.completed_at) AS completedAt,
     p.status = 'running' AND r.completed_at IS NULL AS running,
     coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
+    coalesce(pt.provider_instance_id, a.provider_instance_id) AS instanceId,
     coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),
       json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId,
+    json_extract(a.payload_json,'$.nativeThreadId') AS attemptSessionId,
     json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId
   FROM orchestration_v2_projection_threads t
   JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
@@ -238,20 +277,27 @@ export const selectTurns = (sql: SqlClient.SqlClient, where: Statement.Fragment)
     AND json_extract(p.payload_json,'$.turnTokenUsage.localCommand') IS NOT 1
     AND json_extract(p.payload_json,'$.promptDropped') IS NOT 1`;
 
+/** Picks the turns of `selectTurns` that ran in any of these native sessions. */
+export const ranIn = (sql: SqlClient.SqlClient, sessionIds: readonly string[]) => {
+  const ids = encodeSessionIds(sessionIds);
+  return sql`(nativeSessionId IN (SELECT value FROM json_each(${ids}))
+    OR attemptSessionId IN (SELECT value FROM json_each(${ids})))`;
+};
+
 /** A native session can be resumed in another thread, whose turns then own their part of its usage. */
 export const selectForeignTurns = Effect.fn("UsageService.selectForeignTurns")(function* (
   sql: SqlClient.SqlClient,
   where: Statement.Fragment,
   turns: readonly Turn[],
 ) {
-  const sessionIds = new Set(turns.flatMap((turn) => turn.nativeSessionId ?? []));
+  const sessionIds = new Set(turns.flatMap(sessionIdsOf));
   if (sessionIds.size === 0) return [];
   // Checked first, because it spares most other turns from having their JSON read.
   const first = turns.map((turn) => turn.startedAt ?? "").toSorted()[0];
   return yield* selectTurns(
     sql,
     sql`NOT (${where}) AND (p.completed_at IS NULL OR p.completed_at >= ${first})
-      AND nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds([...sessionIds])}))`,
+      AND ${ranIn(sql, [...sessionIds])}`,
   );
 });
 

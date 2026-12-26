@@ -11,6 +11,8 @@ import {
   type UsageAttributionInput,
   type UsageAttributionThread,
 } from "@t3tools/contracts";
+import { formatCost } from "@t3tools/shared/usageFormat";
+import { collectLimitAccounts, type LimitPresentations } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -45,6 +47,48 @@ export function usageProviderOfDriver(driver: ProviderDriverKind): UsageProvider
   const name: string = driver;
   if (name === "claudeAgent") return "claude";
   return UsageProviderKind.literals.find((kind) => kind === name) ?? null;
+}
+
+/**
+ * The provider whose "Who used it" covers an instance, so a thread can link there. Null when that
+ * provider reports no limit, which leaves nothing to open.
+ */
+export function quotaBreakdownDriver(
+  presentations: LimitPresentations,
+  { environmentId, instanceId }: QuotaInstance,
+): ProviderDriverKind | null {
+  const driver = presentations
+    .get(environmentId)
+    ?.serverConfig?.providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  if (driver === undefined || usageProviderOfDriver(driver) === null) return null;
+  return collectLimitAccounts(presentations).some((account) => account.driver === driver)
+    ? driver
+    : null;
+}
+
+/** What a breakdown row cost, or null when none of its usage had a price. */
+export function quotaCostText(
+  row: { readonly costUsd: number; readonly estimated: boolean; readonly partial: boolean },
+  locale: string | undefined,
+) {
+  return row.partial && row.costUsd === 0 ? null : formatCost(row.costUsd, row.estimated, locale);
+}
+
+/** The account a linked instance signs in to, or the first when none says. */
+export function quotaAccountIndex(
+  accounts: ReadonlyArray<{ readonly instances?: ReadonlyArray<QuotaInstance> | undefined }>,
+  instance: {
+    readonly environmentId?: string | undefined;
+    readonly instanceId?: string | undefined;
+  },
+) {
+  const index = accounts.findIndex((account) =>
+    account.instances?.some(
+      (entry) =>
+        entry.environmentId === instance.environmentId && entry.instanceId === instance.instanceId,
+    ),
+  );
+  return Math.max(0, index);
 }
 
 /** When the allowance this window is counting began. */
@@ -111,6 +155,10 @@ export interface QuotaThread {
   /** Percentage points of the quota used inside the range. */
   readonly percent: number;
   readonly costUsd: number;
+  /** Some of `costUsd` was priced from list rates. */
+  readonly estimated: boolean;
+  /** Some usage had no price, so `costUsd` leaves it out. */
+  readonly partial: boolean;
   readonly totalTokens: number;
 }
 
@@ -125,6 +173,8 @@ export interface QuotaProject {
   /** Points over the whole window, which is what the chart stacks. */
   readonly cyclePercent: number;
   readonly costUsd: number;
+  readonly estimated: boolean;
+  readonly partial: boolean;
   readonly totalTokens: number;
   readonly threads: ReadonlyArray<QuotaThread>;
 }
@@ -154,6 +204,8 @@ interface Usage {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | undefined;
   readonly costUsd: number;
+  readonly estimated: boolean;
+  readonly partial: boolean;
   readonly totalTokens: number;
   points: number;
 }
@@ -210,32 +262,44 @@ export function buildQuotaBreakdown(input: {
   const covers = quotaWindowCovers(query.provider, window);
   const bucketMs = query.bucketMinutes * MINUTE_MS;
   const since = Date.parse(query.sinceTime);
-  const bySlice = new Map<string, Usage>();
-  for (const source of input.sources) {
+  // Two environments reading one transcript directory report the same usage twice, so each part
+  // is taken from one of them, the one that knows its thread. A session that moved between threads
+  // has one entry for each, and they all stay.
+  const bySlice = new Map<string, Usage[]>();
+  for (const [sourceIndex, source] of input.sources.entries()) {
     const { sessions } = source.attribution;
+    const own = new Map<string, Usage[]>();
     for (const slice of source.attribution.slices) {
       const session = sessions[slice.session];
       if (!session || !covers(slice.model)) continue;
       if (!inAccount(source.environmentId, session.instanceId)) continue;
       const at = Math.min(now, since + (slice.bucket + 0.5) * bucketMs);
       if (at <= start) continue;
-      // Two environments reading one transcript directory report the same usage twice.
       const key = session.sessionId
         ? `${session.sessionId}\0${slice.bucket}\0${slice.model}`
-        : `${source.environmentId}\0${bySlice.size}`;
-      const seen = bySlice.get(key);
-      if (seen && (seen.threadId !== undefined || session.threadId === undefined)) continue;
-      bySlice.set(key, {
+        : `${sourceIndex}\0${own.size}`;
+      const entry = {
         at,
         environmentId: source.environmentId,
         threadId: session.threadId,
         costUsd: slice.costUsd,
+        estimated: (slice.estimatedCostUsd ?? 0) > 0,
+        partial: (slice.unpricedTokens ?? 0) > 0,
         totalTokens: slice.totalTokens,
         points: 0,
-      });
+      };
+      const entries = own.get(key);
+      if (entries) entries.push(entry);
+      else own.set(key, [entry]);
+    }
+    const hasThread = (entry: Usage) => entry.threadId !== undefined;
+    for (const [key, entries] of own) {
+      const seen = bySlice.get(key);
+      if (seen && (seen.some(hasThread) || !entries.some(hasThread))) continue;
+      bySlice.set(key, entries);
     }
   }
-  const usage = [...bySlice.values()].sort((left, right) => left.at - right.at);
+  const usage = [...bySlice.values()].flat().sort((left, right) => left.at - right.at);
 
   let pricedCost = 0;
   let pricedTokens = 0;
@@ -293,9 +357,18 @@ export function buildQuotaBreakdown(input: {
     percent: number;
     cyclePercent: number;
     costUsd: number;
+    estimated: boolean;
+    partial: boolean;
     totalTokens: number;
   };
-  const noTotals = (): Totals => ({ percent: 0, cyclePercent: 0, costUsd: 0, totalTokens: 0 });
+  const noTotals = (): Totals => ({
+    percent: 0,
+    cyclePercent: 0,
+    costUsd: 0,
+    estimated: false,
+    partial: false,
+    totalTokens: 0,
+  });
   const projects = new Map<
     string,
     Totals & {
@@ -330,6 +403,8 @@ export function buildQuotaBreakdown(input: {
       if (!inRange) return;
       totals.percent += entry.points;
       totals.costUsd += entry.costUsd;
+      totals.estimated ||= entry.estimated;
+      totals.partial ||= entry.partial;
       totals.totalTokens += entry.totalTokens;
     };
     add(project);
@@ -399,6 +474,8 @@ export function buildQuotaBreakdown(input: {
       percent: project.percent,
       cyclePercent: project.cyclePercent,
       costUsd: project.costUsd,
+      estimated: project.estimated,
+      partial: project.partial,
       totalTokens: project.totalTokens,
       threads: [...project.threads.values()]
         .filter((thread) => thread.totalTokens > 0 || thread.percent > 0)
@@ -411,6 +488,8 @@ export function buildQuotaBreakdown(input: {
           subagents: thread.subagents.size,
           percent: thread.percent,
           costUsd: thread.costUsd,
+          estimated: thread.estimated,
+          partial: thread.partial,
           totalTokens: thread.totalTokens,
         })),
     })),

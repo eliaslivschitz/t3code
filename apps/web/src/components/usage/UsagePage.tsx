@@ -1,10 +1,13 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import { usageProviderOfDriver } from "@t3tools/client-runtime/state/usage-attribution";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Atom } from "effect/reactivity";
 import {
+  ProviderDriverKind,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageProviderKind,
@@ -53,6 +56,7 @@ import {
   formatDateTimeShort,
   formatDayShort,
   formatPercent,
+  formatCost,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -87,7 +91,9 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import { QuotaBreakdownLocation } from "./QuotaBreakdown";
 import { UsageLimitsSection } from "./UsageLimits";
+import type { UsageSearch } from "./usageSearch";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -208,7 +214,13 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
-  const metric = preferences.metric;
+  const search = useSearch({ from: "/_chat/usage" });
+  const navigate = useNavigate();
+  const selectInUrl = (selection: UsageSearch) =>
+    void navigate({ to: "/usage", search: selection, replace: true });
+  // A link into the limits, or an open breakdown, shows them without changing the saved tab.
+  const linkedToLimits = search.breakdown !== undefined || search.tab === "limits";
+  const metric = linkedToLimits ? "limits" : preferences.metric;
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -217,6 +229,9 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
+  const linkedProvider =
+    search.breakdown && usageProviderOfDriver(ProviderDriverKind.make(search.breakdown));
+  if (linkedProvider) hiddenProviders.delete(linkedProvider);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const {
@@ -268,6 +283,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     updatePreferences({ metric: nextMetric });
+    if (linkedToLimits) selectInUrl({});
   };
   const refreshLimits = (automatic = false) =>
     Promise.all(
@@ -549,10 +565,12 @@ export function UsagePage() {
                     : gt`Select an environment to see usage.`}
               </p>
             ) : showingLimits ? (
-              <UsageLimitsSection
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                hiddenProviders={hiddenProviders}
-              />
+              <QuotaBreakdownLocation value={{ selection: search, select: selectInUrl }}>
+                <UsageLimitsSection
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  hiddenProviders={hiddenProviders}
+                />
+              </QuotaBreakdownLocation>
             ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (
@@ -646,6 +664,11 @@ function UsageOverview({
   const m = useMessages();
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
+  const { modelPricedShare, providerReportedShare } = merged.costQuality;
+  const costSource =
+    modelPricedShare === 0 && providerReportedShare > 0
+      ? gt`Reported by providers`
+      : gt`API estimate`;
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
@@ -702,7 +725,7 @@ function UsageOverview({
               )}
             >
               {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
+                ? formatCost(merged.costUsd, modelPricedShare > 0, locale)
                 : formatTokens(merged.totalTokens, locale)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -716,7 +739,8 @@ function UsageOverview({
                     },
                   )}`}
                 </span>
-                {metric === "cost" && ` · ${gt`API estimate`}`}
+                {metric === "cost" &&
+                  ` · ${merged.costQuality.unpricedShare > 0 ? gt`${{ text: costSource }} (partial)` : costSource}`}
               </span>
               {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
                 <Popover>

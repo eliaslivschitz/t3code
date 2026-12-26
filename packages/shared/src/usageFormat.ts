@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-date -- Usage windows are calendar days in the viewer's zone, derived from wall-clock "now" via Intl.
 import {
   UsageDay,
+  type ProjectDashboardUsage,
   type UsageResolution,
   type UsageSource,
   type UsageSummaryInput,
@@ -92,6 +93,27 @@ export function usageSourceMessages(
 
 export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
+}
+
+/**
+ * A usage cost as every screen writes it: "~" when any of it was priced from list rates instead of
+ * reported by the provider. A screen marks "(partial)" itself when some usage had no price.
+ */
+export function formatCost(value: number, estimated: boolean, locale?: string): string {
+  return `${estimated ? "~" : ""}${formatUsd(value, locale)}`;
+}
+
+/** What a thread's or a project's turns cost, as every screen marks it. Null when none had a price. */
+export function turnsCost(
+  usage: Pick<ProjectDashboardUsage, "costUsd" | "estimatedCostUsd" | "pricedTurns" | "totalTurns">,
+) {
+  return usage.costUsd === null
+    ? null
+    : {
+        costUsd: usage.costUsd,
+        estimated: usage.estimatedCostUsd !== null,
+        partial: usage.pricedTurns < usage.totalTurns,
+      };
 }
 
 export function formatCount(value: number, locale?: string): string {

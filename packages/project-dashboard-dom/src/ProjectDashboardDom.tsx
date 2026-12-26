@@ -34,6 +34,7 @@ import {
 
 import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
 import { AutomationsBlock } from "./AutomationsBlock.tsx";
+import { turnsCost } from "@t3tools/shared/usageFormat";
 import {
   ProjectWorkSwitch,
   type ProjectTaskLabels,
@@ -42,9 +43,9 @@ import {
 import { RunbookLinks, RunbookScripts } from "./RunbookBlock.tsx";
 import {
   compactNumber,
+  costLabel,
   projectOverview,
   projectPulse,
-  usd,
   type OverviewGroup,
   type OverviewThread,
   type ProjectPulseFilter,
@@ -550,14 +551,12 @@ const GroupThreads = memo(function GroupThreads({
         const done = projectThreadLane(thread, mark) === "done";
         const state = stateWord(mark, labels);
         const when = formatRelativeActivity(thread.updatedAt, now, relative);
-        const { totalTokens, estimatedCostUsd } = thread.usage;
+        const { totalTokens } = thread.usage;
+        const cost = turnsCost(thread.usage);
         const parts: ReadonlyArray<readonly [string, ReactNode]> = [
           ["state", !done && state],
           ["tokens", showUsage && totalTokens > 0 && <b>{compactNumber(totalTokens, locale)}</b>],
-          [
-            "cost",
-            showUsage && estimatedCostUsd !== null && <b>{usd(estimatedCostUsd, locale)}</b>,
-          ],
+          ["cost", showUsage && cost && <b>{costLabel(cost, locale, labels.partialWord)}</b>],
         ];
         const meta = parts.filter(([, part]) => part);
         const content = (
@@ -660,10 +659,18 @@ function TopicGroup({
     ["tokens", showUsage && group.tokens > 0 && <b>{compactNumber(group.tokens, locale)}</b>],
     [
       "cost",
-      showUsage && group.estimatedUsd !== null && (
-        <>
-          <b>{usd(group.estimatedUsd, locale)}</b> {labels.estimatedWord}
-        </>
+      showUsage && group.costUsd !== null && (
+        <b>
+          {costLabel(
+            {
+              costUsd: group.costUsd,
+              estimated: group.costEstimated,
+              partial: group.costPartial,
+            },
+            locale,
+            labels.partialWord,
+          )}
+        </b>
       ),
     ],
   ];
@@ -1070,15 +1077,14 @@ export function ProjectDashboardDom({
   };
   // The project's own total: subagents and the imported history count here but have no row to sum.
   const usage = data?.usage;
+  const totalCost = usage && turnsCost(usage);
   const totals = showUsage && usage && usage.totalTokens > 0 && (
     <p className="pd-totals">
       <b>{compactNumber(usage.totalTokens, locale)}</b> {labels.tokensWord}
-      {usage.estimatedCostUsd !== null && (
+      {totalCost && (
         <>
           {" · "}
-          <b>{usd(usage.estimatedCostUsd, locale)}</b> {labels.estimatedWord}
-          {(usage.pricedTurns < usage.measuredTurns || (usage.reportedCostUsd ?? 0) > 0) &&
-            ` (${labels.partialWord})`}
+          <b>{costLabel(totalCost, locale, labels.partialWord)}</b>
         </>
       )}
     </p>

@@ -1,5 +1,5 @@
 import type { ProjectDashboardUsage, ThreadStatistics } from "@t3tools/contracts";
-import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatCost, formatCount, formatTokens, turnsCost } from "@t3tools/shared/usageFormat";
 import { msg, part, plural, type M } from "gt-i18n";
 
 import { formatWorkingDurationLabel } from "./state/models.ts";
@@ -7,15 +7,13 @@ import { formatWorkingDurationLabel } from "./state/models.ts";
 /** Null before it was read and before the first turn ends. */
 function usageView(usage: ProjectDashboardUsage | undefined, locale: string | undefined) {
   if (usage === undefined || usage.totalTurns === 0) return null;
-  const { costUsd, measuredTurns, pricedTurns, totalTurns } = usage;
+  const { measuredTurns, pricedTurns, totalTurns } = usage;
+  const cost = turnsCost(usage);
   return {
     tokens: measuredTurns === 0 ? null : formatTokens(usage.totalTokens, locale),
     tokensPartial: measuredTurns > 0 && measuredTurns < totalTurns,
-    cost:
-      costUsd === null
-        ? null
-        : `${usage.estimatedCostUsd === null ? "" : "~"}${formatUsd(costUsd, locale)}`,
-    costPartial: costUsd !== null && pricedTurns < totalTurns,
+    cost: cost && formatCost(cost.costUsd, cost.estimated, locale),
+    costPartial: cost?.partial ?? false,
     complete: pricedTurns === totalTurns,
   };
 }
@@ -56,6 +54,7 @@ export function threadStatisticsView(
 
   return {
     line: summary(workedMs, own),
+    /** `usage` marks a figure that the provider's usage limits can explain. */
     cells: [
       {
         label: m(msg`Started`),
@@ -71,10 +70,12 @@ export function threadStatisticsView(
             {
               label: markPartial(m(msg`Tokens`), own?.tokensPartial),
               value: own?.tokens ?? missing,
+              usage: true,
             },
             {
               label: markPartial(m(msg`Cost`), own?.costPartial),
               value: own?.cost ?? missing,
+              usage: true,
             },
           ]),
       ...(messageCount === 0

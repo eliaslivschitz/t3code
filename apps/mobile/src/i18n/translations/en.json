@@ -4160,6 +4160,7 @@
       }
     ]
   ],
+  "11899d20ebca6134": "Reported by providers",
   "b8edb943bfbbf168": [["share"], " of cost"],
   "c7450e8d6a3fcc4a": [["share"], " of tokens"],
   "d818fe0e2e529c56": "API estimate",
@@ -4186,6 +4187,7 @@
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
   "70fa821e7d835c51": "Reset credits",
+  "794c799ae95f95cd": "Unpriced",
   "b00acc791a8e0a29": "Ahead of pace",
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
@@ -13111,6 +13113,7 @@
   "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
   "3ed6c4abd72e6b31": ["Open side chat ", ["title"], ", needs input"],
   "0393de22f4c75ab3": "Side chats",
+  "5159cde0cd77146c": "Opens usage limits",
   "7f2677966de2725a": [["label"], " workflow, ", ["status"]],
   "f59949f88261d67a": "Collapses the workflow",
   "b176915355b94aa1": "Opens the current phase",
@@ -15074,7 +15077,6 @@
   "2de1ff64f5582f7a": ["Could not refresh. Showing the last answer. ", ["error"]],
   "2e68456a45daaf5d": "Split from composer prompt:",
   "2ecdd4e2c3c8e92d": "Participants",
-  "2f2df7068825a2a3": "estimated",
   "2f353d650674eed3": "Timeout (seconds)",
   "2f8c7afff475f9fa": "Triggers",
   "2fb070222d782b0c": "Remove attachments to get suggestions",

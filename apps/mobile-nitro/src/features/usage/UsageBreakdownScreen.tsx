@@ -4,6 +4,7 @@ import {
   activeProviderThreads,
   buildQuotaBreakdown,
   quotaChartSeries,
+  quotaCostText,
   QUOTA_ELSEWHERE_COLOR,
   usageAttributionInput,
   usageProviderOfDriver,
@@ -12,7 +13,7 @@ import {
   type QuotaSource,
 } from "@t3tools/client-runtime/state/usage-attribution";
 import { EnvironmentId, type ProviderDriverKind, type UsageProviderKind } from "@t3tools/contracts";
-import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatPercent } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -32,6 +33,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { projectGroupsAtom } from "../../state/projects.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -60,6 +62,17 @@ const THREADS_SHOWN = 5;
 const windowKey = (window: LimitPoolWindow) => `${window.kind}:${window.id}`;
 const points = (value: number, locale: string) => formatPercent(value / 100, 1, locale);
 const whole = (value: number, locale: string) => formatPercent(value / 100, 0, locale);
+
+/** A row's cost, marked the way the thread page marks it. */
+function useCostLabel() {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  return (row: Parameters<typeof quotaCostText>[0]) => {
+    const text = quotaCostText(row, locale);
+    if (text === null) return m(msg("Unpriced"));
+    return row.partial ? m(msg`${{ text }} (partial)`) : text;
+  };
+}
 
 /** Counted labels that read right for one. */
 function useCounts() {
@@ -263,6 +276,8 @@ function WindowBreakdown(props: {
   const counts = useCounts();
   const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const cost = useCostLabel();
+  const projectGroups = useAtomValue(projectGroupsAtom);
   const query = usageAttributionInput(props.provider, props.windows, props.now);
   const results = useAtomValue(
     serverEnvironment.usageAttributionEverywhere({
@@ -346,25 +361,46 @@ function WindowBreakdown(props: {
         const all = expanded === project.key;
         const threads = all ? project.threads : project.threads.slice(0, THREADS_SHOWN);
         const name = project.title ?? m(msg("Outside T3 Code"));
+        const groupKey = projectGroups.find((group) =>
+          group.members.some(
+            ({ project: member }) =>
+              member.environmentId === project.environmentId && member.id === project.projectId,
+          ),
+        )?.key;
+        const heading = (
+          <>
+            <Swatch color={chart.colorOf(project.key)} />
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              layout={{ flex: 1 }}
+            >
+              {several ? `${name} · ${project.environmentLabel}` : name}
+            </Text>
+            <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+              {points(project.percent, locale)}
+            </Text>
+          </>
+        );
         return (
           <Card key={project.key}>
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Swatch color={chart.colorOf(project.key)} />
-              <Text
-                fontSize={16}
-                fontWeight="medium"
-                color={theme.foreground}
-                numberOfLines={1}
-                layout={{ flex: 1 }}
+            {groupKey === undefined ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{heading}</View>
+            ) : (
+              <Pressable
+                onPress={() =>
+                  openAppLink({ kind: "settings", screen: { name: "Project", groupKey } })
+                }
+                layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
               >
-                {several ? `${name} · ${project.environmentLabel}` : name}
-              </Text>
-              <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-                {points(project.percent, locale)}
-              </Text>
-            </View>
+                {heading}
+                <Icon name="chevron.right" size={12} color={theme.tertiary} />
+              </Pressable>
+            )}
             <Text fontSize={12} color={theme.secondary}>
-              {formatUsd(project.costUsd, locale)}
+              {cost(project)}
             </Text>
             {threads.map((thread) => (
               <Pressable
@@ -384,8 +420,8 @@ function WindowBreakdown(props: {
                   </Text>
                   <Text fontSize={12} color={theme.secondary}>
                     {thread.subagents > 0
-                      ? `${formatUsd(thread.costUsd, locale)} · +${counts.subagents(thread.subagents)}`
-                      : formatUsd(thread.costUsd, locale)}
+                      ? `${cost(thread)} · +${counts.subagents(thread.subagents)}`
+                      : cost(thread)}
                   </Text>
                 </View>
                 <Text fontSize={14} color={theme.foreground}>
