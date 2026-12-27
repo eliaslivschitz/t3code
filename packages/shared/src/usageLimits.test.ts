@@ -358,6 +358,26 @@ describe("pools", () => {
     expect(collectLimitPools(accounts, now)[0]?.windows[0]?.members).toHaveLength(1);
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(4);
 
+    // One client knows the login email, the other only reports the shared key.
+    const signedIn = { ...go, auth: { ...go.auth, email: "same@example.com" } };
+    input.set(EnvironmentId.make("env-b"), {
+      ...laptop,
+      serverConfig: { providers: [signedIn] },
+    });
+    const mixed = collectLimitAccounts(input);
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]?.email).toBe("same@example.com");
+    expect(mixed[0]?.instances).toHaveLength(2);
+
+    const conflict = new Map(input);
+    conflict.set(EnvironmentId.make("env-c"), {
+      ...laptop,
+      serverConfig: {
+        providers: [{ ...go, auth: { ...go.auth, email: "other@example.com" } }],
+      },
+    });
+    expect(collectLimitAccounts(conflict)).toHaveLength(3);
+
     const differentKey = {
       ...go,
       usageLimits: { ...go.usageLimits!, credentialFingerprint: "other-go-key" },
