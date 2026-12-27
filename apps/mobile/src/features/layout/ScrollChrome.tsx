@@ -44,7 +44,15 @@ export function useSetChromeHidden() {
 type ScrollHandlers = Pick<ScrollViewProps, "onScroll" | "onScrollBeginDrag" | "onScrollEndDrag">;
 
 function scrollPosition(event: NativeScrollEvent) {
-  return Math.max(0, event.contentOffset.y + (event.contentInset?.top ?? 0));
+  const top = event.contentInset?.top ?? 0;
+  const end = Math.max(
+    0,
+    event.contentSize.height +
+      top +
+      (event.contentInset?.bottom ?? 0) -
+      event.layoutMeasurement.height,
+  );
+  return { offset: Math.max(0, Math.min(end, event.contentOffset.y + top)), end };
 }
 
 export function useScrollChrome(handlers: ScrollHandlers = {}) {
@@ -52,30 +60,30 @@ export function useScrollChrome(handlers: ScrollHandlers = {}) {
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
-  const drag = useRef<{ offset: number; height: number } | null>(null);
+  const drag = useRef<ReturnType<typeof scrollPosition> | null>(null);
   const move = (event: NativeScrollEvent) => {
     const last = drag.current;
     if (!last) return;
-    const offset = scrollPosition(event);
-    const height = event.layoutMeasurement.height;
-    // Hiding an in-flow bar can clamp the list offset under the finger.
-    const delta = height === last.height ? offset - last.offset : 0;
-    last.offset = offset;
-    last.height = height;
-    const hide = offset <= 1 ? false : tracker.move(delta);
+    const next = scrollPosition(event);
+    drag.current = next;
+    // Count travel inside both viewports' scroll ranges. A moving end can clamp
+    // the offset during a real reversal, or before the next scroll event.
+    const delta = Math.min(next.offset, last.end) - Math.min(last.offset, next.end);
+    const hide = next.offset <= 1 ? false : tracker.move(delta);
     if (hide === null) return;
     // Leave room to reverse the drag even when removing both bars makes the viewport taller.
-    if (hide && (event.contentSize.height - height < 160 || Keyboard.isVisible())) return;
+    if (
+      hide &&
+      (event.contentSize.height - event.layoutMeasurement.height < 160 || Keyboard.isVisible())
+    )
+      return;
     setHidden(hide);
   };
   return {
     onScrollBeginDrag(event) {
       if (!sheet && !bottomSheet) {
         tracker.reset();
-        drag.current = {
-          offset: scrollPosition(event.nativeEvent),
-          height: event.nativeEvent.layoutMeasurement.height,
-        };
+        drag.current = scrollPosition(event.nativeEvent);
       }
       handlers.onScrollBeginDrag?.(event);
     },

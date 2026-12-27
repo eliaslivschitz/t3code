@@ -77,6 +77,7 @@ import {
   type RefObject,
 } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -94,6 +95,8 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -1566,14 +1569,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
 
   const setChromeHidden = useSetChromeHidden();
-  const [openHeight, setOpenHeight] = useState(0);
+  const [hasHeight, setHasHeight] = useState(false);
+  const measuredHeight = useSharedValue(0);
+  const openHeight = useSharedValue(0);
   const reduceMotion = useReducedMotion();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const collapsed =
     useChromeHidden() &&
     !reduceMotion &&
-    openHeight > 0 &&
+    hasHeight &&
     !magicAnchor &&
     !isFocused &&
+    !keyboardVisible &&
     !props.isDraft &&
     !props.redirectsApproval &&
     !isExpanded &&
@@ -1585,10 +1592,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Animate around the pencil, with the editor still mounted. The backing must fade
   // along with the editor or Android exposes the feed in the very first frame.
   const collapse = useChromeCollapseProgress(collapsed);
+  const paddingTop = 6;
+  const paddingBottom = (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER;
+  // The editor can reflow before its onLayout arrives. Keep the outer box
+  // independent of that reflow until both the collapse and resize have settled.
+  useAnimatedReaction(
+    () => measuredHeight.get(),
+    (height, previous) => {
+      const progress = collapse.get();
+      openHeight.set(
+        previous && progress > 0 && progress < 1
+          ? withTiming(height, {
+              duration: COMPOSER_TRANSITION_DURATION_MS,
+              reduceMotion: ReduceMotion.System,
+            })
+          : height,
+      );
+    },
+  );
+  const layoutMotion = useAnimatedStyle(() => {
+    const progress = collapse.get();
+    const height = openHeight.get();
+    return {
+      height:
+        progress === 0 && height === measuredHeight.get()
+          ? "auto"
+          : paddingTop + paddingBottom + height + (48 - height) * progress,
+    };
+  });
   const editorMotion = useAnimatedStyle(() => {
     const progress = collapse.get();
     return {
-      marginTop: (48 - openHeight) * progress,
       opacity: 1 - progress,
       transform: [{ scale: 1 - progress * 0.22 }],
     };
@@ -1602,11 +1636,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     <Animated.View
       pointerEvents={collapsed ? "box-none" : "auto"}
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
-      className="px-[12px]"
-      style={{
-        paddingTop: 6,
-        paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
-      }}
+      className="justify-end px-[12px]"
+      style={[{ paddingTop, paddingBottom }, layoutMotion]}
     >
       <Animated.View pointerEvents="none" className="absolute inset-0" style={backingMotion}>
         {/* Reanimated drops experimental_backgroundImage on Android. */}
@@ -1621,8 +1652,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       </Animated.View>
       {/* Keep the native editor mounted and measured so expanding restores its draft and caret. */}
       <Animated.View
-        className="w-full self-center"
-        onLayout={(event) => setOpenHeight(event.nativeEvent.layout.height)}
+        className="w-full shrink-0 self-center"
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          measuredHeight.set(height);
+          setHasHeight(height > 0);
+        }}
         accessibilityElementsHidden={collapsed}
         importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
         pointerEvents={collapsed ? "none" : "auto"}
@@ -2577,7 +2612,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         accessibilityElementsHidden={!collapsed}
         importantForAccessibility={collapsed ? "auto" : "no-hide-descendants"}
         className="absolute end-3"
-        style={[{ bottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER }, pencilMotion]}
+        style={[{ bottom: paddingBottom }, pencilMotion]}
       >
         <Pressable
           accessibilityRole="button"
