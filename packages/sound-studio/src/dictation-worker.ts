@@ -39,6 +39,8 @@ const DEVICE = "cpu";
 /** After a wait the words come piece by piece, and not all at once at the end. */
 const MOST = 2 * SR;
 const QUIET = 90 * SR;
+/** A tried way that answers within this tells everything at once, as before. */
+const PROGRESS_MS = 250;
 
 interface Entry {
   readonly dictation: StepsDictation;
@@ -54,6 +56,8 @@ interface Entry {
   busy: boolean;
   closed: boolean;
   tentative: string;
+  /** The steps that a tried way last said are still at work. */
+  working: string;
   /** Samples since the last words. */
   quiet: number;
 }
@@ -124,9 +128,19 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
           checks.map((n) => String(n.params.model ?? "spk-base")),
         )
       : undefined;
+  let soon: ReturnType<typeof setTimeout> | undefined;
   const host: StepsHost = {
     profile: learning,
     localDevice: DEVICE,
+    // A model that loads for the first time can hold the answer for a minute, and nothing would show.
+    moved: () => {
+      soon ??= setTimeout(() => {
+        soon = undefined;
+        const entry = entries.get(key),
+          now = entry?.dictation.progress();
+        if (entry && now) moving(key, entry, now);
+      }, PROGRESS_MS);
+    },
     run: async (node, model, feeds, options) => {
       await followed;
       await rest();
@@ -183,6 +197,7 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
     busy: false,
     closed: false,
     tentative: "",
+    working: "",
     quiet: 0,
   };
   entries.set(key, entry);
@@ -201,12 +216,25 @@ function report(key: string, { failed }: Entry, problems: StepsReply["problems"]
     post({ op: "problem", key, problem });
   }
 }
+type Shown = Pick<StepsReply, "activity" | "working">;
+/** Whether a tried way has something to show that was not told yet. */
+function news(entry: Entry, { activity, working = [] }: Shown) {
+  const at = working.join(" "),
+    changed = !!activity?.length || at !== entry.working;
+  entry.working = at;
+  return changed;
+}
+/** Between two answers, while a step still holds the next one. */
+function moving(key: string, entry: Entry, now: Required<Shown>) {
+  if (news(entry, now)) post({ op: "update", key, add: "", tentative: entry.tentative, ...now });
+}
 function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
+  const changed = news(entry, reply);
   if (!reply.add && reply.tentative === entry.tentative) {
     const before = entry.quiet;
     entry.quiet += samples;
     if (before < QUIET && entry.quiet >= QUIET) post({ op: "quiet", key });
-    if (!reply.activity?.length) return;
+    if (!changed) return;
   } else {
     entry.quiet = 0;
     entry.tentative = reply.tentative;
@@ -216,7 +244,7 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     key,
     add: reply.add,
     tentative: reply.tentative,
-    ...(reply.activity && { activity: reply.activity }),
+    ...(reply.activity && { activity: reply.activity, working: reply.working ?? [] }),
   });
 }
 async function work(key: string, entry: Entry) {

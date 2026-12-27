@@ -108,6 +108,8 @@ export interface StudioDictationTopics {
       readonly seq: number;
       readonly text: string;
       readonly activity: readonly SpeechStepWire[];
+      /** The cards that still hold what they were given. Told where this device runs the steps. */
+      readonly working?: readonly string[];
     };
   };
   /**

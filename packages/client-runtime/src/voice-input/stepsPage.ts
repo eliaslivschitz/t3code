@@ -50,6 +50,8 @@ export type FromStepsPage =
   | {
       readonly op: "update";
       readonly activity?: readonly SpeechStepWire[];
+      /** The steps of a tried way that still hold what they were given. */
+      readonly working?: readonly string[];
       readonly key: string;
       readonly add: string;
       readonly tentative: string;
@@ -93,7 +95,7 @@ export type StepsPageStreamInput = {
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
-  readonly onActivity?: (wires: readonly SpeechStepWire[]) => void;
+  readonly onActivity?: (wires: readonly SpeechStepWire[], working?: readonly string[]) => void;
   readonly onQuietLimit: () => void;
   /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
   readonly onLoading: (share: number | null, over?: true) => void;
@@ -168,7 +170,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           add: message.add,
           tentative: message.tentative,
         });
-        input.onActivity?.(message.activity ?? []);
+        input.onActivity?.(message.activity ?? [], message.working);
         break;
       case "quiet":
         input.onQuietLimit();

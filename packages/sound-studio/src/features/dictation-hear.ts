@@ -19,7 +19,9 @@ import { onDevice, toSettings, wayOf } from "./dictation-way.ts";
 const LONGEST: typeof SPEECH_STEPS_TRY_SECONDS = 60,
   /** Fewer samples than this hold no word. */
   SHORTEST = SR / 2,
-  SILENCE = 0.002;
+  SILENCE = 0.002,
+  /** Seconds of work after which a card says that it still works. */
+  SLOW = 3;
 
 const levelOf = (power: number) =>
   power < SILENCE ? "שקט" : `\u2066${Math.round(20 * Math.log10(power))} dBFS\u2069`;
@@ -31,6 +33,8 @@ interface Result {
   readonly way: string;
   readonly local: boolean;
   readonly live: boolean;
+  /** Seconds until a live way first told anything, when that took long enough to notice. */
+  readonly late?: number;
   readonly seconds: number;
   readonly heard: Heard;
   /** What the check and the correction made of the text, once they answered. */
@@ -93,7 +97,7 @@ function wayName({ board: { graph }, title }: PipeDesk) {
 
 const NO_TEXT = "לא יצא טקסט",
   short = (text: string) => (text.length > 90 ? `${text.slice(0, 88).trimEnd()}…` : text);
-function trialSummary({ heard, local, seconds, live }: Result) {
+function trialSummary({ heard, local, seconds, live, late }: Result) {
   const runs = heard.cards.flatMap((c) => (c.localRun ? [c.localRun] : []));
   const failures = heard.cards.filter((c) => c.failed !== undefined).length;
   const devices = [...new Set(runs.map((r) => r.device.toUpperCase()))];
@@ -111,6 +115,7 @@ function trialSummary({ heard, local, seconds, live }: Result) {
     local && (devices.length ? devices.join(" + ") : "אין דיווח על הרצת מודל"),
     local && models.join(", "),
     failures ? `שלבים שנכשלו · ${failures}` : "",
+    late === undefined ? "" : `התמלול התחיל אחרי ${late} שנ׳`,
     `הקלטה ${seconds.toFixed(1)} שנ׳ · ${live ? "המתנה לאחר העצירה" : "עיבוד"} ${(heard.ms / 1000).toFixed(2)} שנ׳`,
   ]
     .filter(Boolean)
@@ -213,9 +218,16 @@ export function recording(desk: PipeDesk) {
     );
   };
   const recent = new Map<string, number>();
+  /** The cards that still hold what they were given, and since when. */
+  const working = new Map<string, number>();
+  /** When the live way was opened, and when sound first went all of it. */
+  let opened = 0,
+    answered = 0;
   const partial = h("p", { class: "story", dir: "auto", hidden: true });
   const clearLive = () => {
     recent.clear();
+    working.clear();
+    opened = answered = 0;
     partial.hidden = true;
     partial.textContent = "";
   };
@@ -226,6 +238,8 @@ export function recording(desk: PipeDesk) {
       local = device.route === "device";
     const controller = new AbortController();
     const { signal } = controller;
+    clearLive();
+    opened = performance.now();
     const fail = (error: unknown) => {
       if (signal.aborted) return;
       capture.cancel();
@@ -238,13 +252,18 @@ export function recording(desk: PipeDesk) {
         device: local,
         steps: plan.steps ?? { nodes: [], wires: [] },
       },
-      ({ text, activity }) => {
+      ({ text, activity, working: still }) => {
         if (signal.aborted) return;
         const now = performance.now();
+        if (text || !still?.length) answered ||= now;
         for (const wire of activity) {
           recent.set(wire.from, now);
           recent.set(wire.to, now);
           recent.set(wireKey(wire), now);
+        }
+        if (still) {
+          for (const id of working.keys()) if (!still.includes(id)) working.delete(id);
+          for (const id of still) if (!working.has(id)) working.set(id, now);
         }
         if (partial.textContent !== text) {
           recent.set("draft", now);
@@ -480,6 +499,26 @@ export function recording(desk: PipeDesk) {
     monitor?.close();
     monitor = undefined;
   };
+  const resting = () => (state === "opening" ? "ממתין למיקרופון" : "הניסיון בטיוטה");
+  /** How long a card holds what it was given, once that is long enough to wonder about. */
+  const held = (id: string) => {
+    const since = working.get(id),
+      seconds = since === undefined ? 0 : Math.floor((performance.now() - since) / 1000);
+    return seconds < SLOW ? undefined : `עובד כבר ${seconds} שנ׳`;
+  };
+  /** Why a live way shows nothing yet. On a phone the status line is all there is to read. */
+  const holdup = () => {
+    if (!stream || !opened) return undefined;
+    const loading = onDevice(desk.see)?.loading;
+    if (typeof loading === "number") return `המודלים יורדים למכשיר · ${Math.round(loading * 100)}%`;
+    // The one that waits longest is the one that the others wait for.
+    const [first] = [...working].toSorted((a, b) => a[1] - b[1]),
+      slow = first && desk.board.node(first[0]) && held(first[0]);
+    if (slow) return `${desk.title(first[0])} · ${slow}`;
+    const waited = Math.floor((performance.now() - opened) / 1000);
+    if (answered || waited < 2) return undefined;
+    return waited < SLOW ? "מכין את התמלול" : `מכין את התמלול · ${waited} שנ׳`;
+  };
   const capture = {
     get transcript() {
       const text = partial.textContent ?? "";
@@ -488,6 +527,7 @@ export function recording(desk: PipeDesk) {
     active(part: string | Wire) {
       const at = recent.get(typeof part === "string" ? part : wireKey(part));
       if (at !== undefined && performance.now() - at < 600) return true;
+      if (typeof part === "string" && working.has(part)) return true;
       if (state !== "on" || !length) return false;
       return typeof part === "string"
         ? part === "mic" || part === listening
@@ -496,9 +536,10 @@ export function recording(desk: PipeDesk) {
     meter(id: string) {
       if (id === "draft" && this.transcript) return this.transcript;
       if (id === "mic")
-        return state === "on" && preview ? `בדיקת מיקרופון · ${levelText}` : this.bar.text;
+        return state !== "on" ? resting() : preview ? `בדיקת מיקרופון · ${levelText}` : levelText;
       if (id === listening) return outputLevel;
-      return undefined;
+      const slow = held(id);
+      return slow && `${slow}. טעינה ראשונה של מודל יכולה לקחת דקה.`;
     },
     get bar(): Bar {
       const live = state === "on";
@@ -510,7 +551,7 @@ export function recording(desk: PipeDesk) {
               look: "stop",
             }
           : { label: state === "opening" ? "פותח מיקרופון" : "מעבד", icon: "mic", look: "off" },
-        text: live ? levelText : state === "opening" ? "ממתין למיקרופון" : "הניסיון בטיוטה",
+        text: holdup() ?? (live ? levelText : resting()),
         time: clock(length / SR),
         second: live && preview ? "" : "ביטול",
       };
@@ -697,6 +738,7 @@ export function recording(desk: PipeDesk) {
               { env: device!.computer, seconds: 300, signal },
             ));
       if (signal.aborted) return;
+      const late = answered ? Math.floor((answered - opened) / 1000) : 0;
       clearLive();
       to("fixing");
       const result = {
@@ -706,6 +748,7 @@ export function recording(desk: PipeDesk) {
         checked,
         seconds,
         live: !!live,
+        ...(late >= SLOW && { late }),
         local: device?.route === "device",
       };
       show(result, true);

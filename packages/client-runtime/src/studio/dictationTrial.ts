@@ -49,8 +49,8 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
       text = "",
       seq = 0;
     let cards: readonly SpeechStepCard[] = [];
-    const onActivity = (activity: readonly SpeechStepWire[]) =>
-      emit({ seq: ++seq, text, activity });
+    const onActivity = (activity: readonly SpeechStepWire[], working?: readonly string[]) =>
+      emit({ seq: ++seq, text, activity, ...(working && { working }) });
     const onUpdate = ({ add, tentative }: { add: string; tentative: string }) => {
       committed = join(committed, add);
       text = join(committed, tentative);

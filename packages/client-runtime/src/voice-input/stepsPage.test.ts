@@ -26,8 +26,10 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
     expect.objectContaining({ op: "open", tried: true, stopOnQuiet: true }),
   );
   const activity = [{ from: "mic", out: "out", to: "engine", in: "in" }];
-  receive({ op: "update", key: "trial", activity, add: "first", tentative: "maybe" });
-  expect(onActivity).toHaveBeenCalledWith(activity);
+  receive({ op: "update", key: "trial", activity, working: ["vad"], add: "", tentative: "" });
+  expect(onActivity).toHaveBeenCalledWith(activity, ["vad"]);
+  receive({ op: "update", key: "trial", activity, working: [], add: "first", tentative: "maybe" });
+  expect(onActivity).toHaveBeenLastCalledWith(activity, []);
   expect(onUpdate).toHaveBeenCalledWith(
     expect.objectContaining({ add: "first", tentative: "maybe" }),
   );

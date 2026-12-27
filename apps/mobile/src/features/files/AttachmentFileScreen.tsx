@@ -19,6 +19,7 @@ import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
+import { attachmentRouteMetadata } from "../../lib/attachmentDocumentPresentation";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -44,9 +45,9 @@ export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
   readonly threadId?: string;
   readonly attachmentId: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: string;
+  readonly name?: string;
+  readonly mimeType?: string;
+  readonly sizeBytes?: string;
   readonly draftKey?: string;
   readonly htmlRender?: "1";
   readonly threadPage?: "1";
@@ -60,16 +61,17 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
-  const params = props.route.params;
+  const route = props.route.params;
+  const draftKey = route.draftKey ?? null;
+  const draft = useComposerDraft(draftKey);
+  const draftAttachment = draftKey
+    ? draft.attachments.find((entry) => entry.id === route.attachmentId)
+    : undefined;
+  const params = { ...route, ...attachmentRouteMetadata(route, draftAttachment) };
   const environmentId = params.environmentId?.trim()
     ? EnvironmentId.make(params.environmentId)
     : null;
-  const sizeBytes = Number.parseInt(params.sizeBytes, 10) || 0;
-  const draftKey = params.draftKey ?? null;
-  const draft = useComposerDraft(draftKey);
-  const draftAttachment = draftKey
-    ? draft.attachments.find((entry) => entry.id === params.attachmentId)
-    : undefined;
+  const { sizeBytes } = params;
   const localAttachment =
     draftAttachment && isFileBackedComposerAttachment(draftAttachment) ? draftAttachment : null;
   const document = useAttachmentDocument({
@@ -348,7 +350,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         />
       )}
       <AppBar
-        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+        title={voiceMessageDuration(params) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
         onBack={handleBack}
         actions={

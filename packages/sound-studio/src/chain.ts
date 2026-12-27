@@ -223,6 +223,8 @@ interface Run {
   readonly made: Promise<Processor>;
   queue: Promise<void>;
   flushing: boolean;
+  /** What it was given and has not finished with. */
+  waiting: number;
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
@@ -261,6 +263,7 @@ export class Chain implements Api.Chain {
           () => undefined,
         ),
         flushing: false,
+        waiting: 0,
       });
     }
   }
@@ -320,12 +323,15 @@ export class Chain implements Api.Chain {
     this.enqueue(r, (p) => p.push(w.in, given));
   }
   private enqueue(r: Run, work: (p: Processor) => Promise<void> | void) {
+    if (!r.waiting++) this.host.working?.(r.node.id, true);
     r.queue = r.queue.then(async () => {
-      if (this.closed) return;
       try {
-        await work(await r.made);
+        if (!this.closed) await work(await r.made);
       } catch (e) {
         this.fail(r.node.id, e);
+      } finally {
+        // A closed chain tells nothing more: whoever closed it knows that its work is over.
+        if (!--r.waiting && !this.closed) this.host.working?.(r.node.id, false);
       }
     });
   }

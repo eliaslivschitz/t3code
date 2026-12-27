@@ -148,6 +148,8 @@ export type StepsHost = {
   readonly rewrite: (node: string, text: string) => Promise<string>;
   /** Forgets what `carry` kept for every key that starts with this. */
   readonly drop: (prefix: string) => void;
+  /** A way that is only tried lit a wire, or a step began or ended its work: `progress` tells it. */
+  readonly moved?: () => void;
 };
 
 /** What one call gave: sound for the recognition, and text for the draft. */
@@ -167,6 +169,8 @@ export type StepsReply = {
   /** What each step did so far, when a way is only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
   readonly activity?: readonly ChainWire[];
+  /** The steps that still hold something they were given, when a way is only tried. */
+  readonly working?: readonly string[];
 };
 
 /** What each card did with a tried recording, also those that it went on without. */
@@ -182,16 +186,18 @@ export const triedCards = (
 /** What the nodes of a tried way gave, in short. */
 class Trace {
   readonly activity = new Set<ChainWire>();
+  readonly working = new Set<string>();
 
+  /** What moved since this was last asked, and who has not finished with what it was given. */
   drain() {
     const original = (id: string) => (id === OWN_EAR ? "engine" : id);
-    const wires = [...this.activity].map((w) => ({
+    const activity = [...this.activity].map((w) => ({
       ...w,
       from: original(w.from),
       to: original(w.to),
     }));
     this.activity.clear();
-    return wires;
+    return { activity, working: [...this.working].map(original) };
   }
   private readonly models = new Map<string, Set<string>>();
 
@@ -401,8 +407,13 @@ export class StepsDictation {
       held: this.held(),
       keepFrom: usesEngine(this.graph) ? this.heard : this.keepFrom(),
       problems,
-      ...(this.trace && { cards: this.cards(this.trace), activity: this.trace.drain() }),
+      ...(this.trace && { cards: this.cards(this.trace), ...this.trace.drain() }),
     };
+  }
+
+  /** What a tried way did since it was last asked, for a host that tells it while a step works. */
+  progress() {
+    return this.trace?.drain();
   }
 
   private cards(trace: Trace) {
@@ -526,6 +537,8 @@ export class StepsDictation {
     const turn = ++this.turn,
       prefix = `${this.key}/${turn}/`,
       keeper = this.keeper();
+    // The chain before this one is closed, and never says that its steps stopped.
+    this.trace?.working.clear();
     for (const { id, type } of this.graph.nodes) {
       if (!Object.hasOwn(HOSTED, type)) continue;
       const before = this.rewrites.get(id);
@@ -551,7 +564,16 @@ export class StepsDictation {
       },
       ...(this.trace && {
         gave: (node, kind, item) => this.trace?.add(node, kind, item),
-        passed: (wire) => this.trace?.activity.add(wire),
+        passed: (wire) => {
+          this.trace?.activity.add(wire);
+          this.host.moved?.();
+        },
+        working: (node, on) => {
+          if (turn !== this.turn) return;
+          if (on) this.trace?.working.add(node);
+          else this.trace?.working.delete(node);
+          this.host.moved?.();
+        },
       }),
       ended: (node) => {
         if (turn === this.turn) this.rewrite(node);
