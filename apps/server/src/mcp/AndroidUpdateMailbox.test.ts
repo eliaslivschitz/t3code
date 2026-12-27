@@ -2264,4 +2264,160 @@ describe("AndroidUpdateMailbox", () => {
         }
       }),
   );
+
+  it.live(
+    "GET /api/android-updates/mailbox/build-status gates by auth and configured clientId",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("t3-build-status-");
+        const baseUrl = "https://relay.example.test";
+        try {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const releaseDir = NodePath.join(stateDir, "release-dir");
+              NodeFS.mkdirSync(releaseDir, { recursive: true });
+              const baseServices = yield* Layer.build(makeMailboxTestLayer(stateDir, { baseUrl }));
+              const connectKey = createDpopKeyPair();
+              const mailboxKey = createDpopKeyPair();
+              const otherKey = createDpopKeyPair();
+              const otherMailboxKey = createDpopKeyPair();
+
+              const enrolled = yield* Effect.gen(function* () {
+                const secrets = yield* ServerSecretStore.ServerSecretStore;
+                const pairing = yield* PairingGrantStore.PairingGrantStore;
+                const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+                yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_elias"));
+                yield* pairing.trustConnectDevice(connectKey.thumbprint, {
+                  deviceType: "mobile",
+                  os: "Android",
+                  label: "Fold 8",
+                });
+                yield* pairing.trustConnectDevice(otherKey.thumbprint, {
+                  deviceType: "mobile",
+                  os: "Android",
+                  label: "Other Phone",
+                });
+                const fold = yield* mailbox.enrollDevice({
+                  session: {
+                    sessionId: AuthSessionId.make("sess-fold"),
+                    subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                    method: "dpop-access-token",
+                    scopes: AuthStandardClientScopes,
+                    proofKeyThumbprint: connectKey.thumbprint,
+                  },
+                  request: {
+                    clientId: "t3plus-fold",
+                    deviceName: "Fold 8",
+                    appVariant: "plus",
+                    appVersion: "2.6.0",
+                    publicJwk: mailboxKey.publicJwk,
+                  },
+                });
+                const other = yield* mailbox.enrollDevice({
+                  session: {
+                    sessionId: AuthSessionId.make("sess-other"),
+                    subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                    method: "dpop-access-token",
+                    scopes: AuthStandardClientScopes,
+                    proofKeyThumbprint: otherKey.thumbprint,
+                  },
+                  request: {
+                    clientId: "t3plus-other",
+                    deviceName: "Other Phone",
+                    appVariant: "plus",
+                    appVersion: "2.6.0",
+                    publicJwk: otherMailboxKey.publicJwk,
+                  },
+                });
+                return { fold, other };
+              }).pipe(Effect.provide(baseServices));
+
+              const deliveryLayer = ReleaseDelivery.layerWithConfig({
+                releaseDir,
+                clientId: "t3plus-fold",
+                connectProofKeyThumbprint: connectKey.thumbprint,
+                ownerThread: "intake",
+                java: NodePath.join(stateDir, "java"),
+                apksignerJar: NodePath.join(stateDir, "apksigner.jar"),
+                alertHours: 4,
+              }).pipe(
+                Layer.provide(Layer.mock(ThreadManagementService)({})),
+                Layer.provide(Layer.succeedContext(baseServices)),
+              );
+              const routes = AndroidUpdateMailboxHttp.layer.pipe(
+                Layer.provideMerge(deliveryLayer),
+                Layer.provideMerge(Layer.succeedContext(baseServices)),
+                Layer.provideMerge(HttpPlatform.layer),
+                Layer.provideMerge(Etag.layerWeak),
+                Layer.provideMerge(NodeServices.layer),
+              );
+              const { handler, dispose } = HttpRouter.toWebHandler(routes);
+              yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+              const sha = "c".repeat(40);
+              const nowMs = yield* Clock.currentTimeMillis;
+              NodeFS.writeFileSync(
+                NodePath.join(releaseDir, "build-progress.json"),
+                JSON.stringify({
+                  version: 1,
+                  state: "running",
+                  sourceSha: sha,
+                  commitSubject: "feat: monitor",
+                  pid: process.pid,
+                  stage: "planner",
+                  startedAt: nowMs - 10_000,
+                  updatedAt: nowMs,
+                  jobs: [],
+                }),
+              );
+
+              // Unauthenticated call is rejected with 401.
+              const unauth = yield* runHttpRoute(handler, {
+                method: "GET",
+                url: `${baseUrl}/api/android-updates/mailbox/build-status`,
+              });
+              expect(unauth.status).toBe(401);
+
+              // Configured device receives live build status.
+              const okRes = yield* runHttpRoute(handler, {
+                method: "GET",
+                url: `${baseUrl}/api/android-updates/mailbox/build-status`,
+                token: enrolled.fold.mailboxToken!,
+                keyPair: mailboxKey,
+              });
+              expect(okRes.status).toBe(200);
+              const okJson = (yield* Effect.promise(() => okRes.json())) as {
+                configured: boolean;
+                pendingCount: number;
+                build: { state: string; stage: string; shortSha: string } | null;
+              };
+              expect(okJson.configured).toBe(true);
+              expect(okJson.pendingCount).toBe(0);
+              expect(okJson.build).toMatchObject({
+                state: "building",
+                stage: "planner",
+                shortSha: sha.slice(0, 10),
+              });
+
+              // A different enrolled clientId does NOT receive personal release build status.
+              const otherRes = yield* runHttpRoute(handler, {
+                method: "GET",
+                url: `${baseUrl}/api/android-updates/mailbox/build-status`,
+                token: enrolled.other.mailboxToken!,
+                keyPair: otherMailboxKey,
+              });
+              expect(otherRes.status).toBe(200);
+              const otherJson = (yield* Effect.promise(() => otherRes.json())) as {
+                configured: boolean;
+                build: unknown;
+              };
+              expect(otherJson.configured).toBe(false);
+              expect(otherJson.build).toBeNull();
+            }),
+          );
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }),
+  );
 });

@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AndroidReleaseDelivery from "./AndroidReleaseDelivery.ts";
+import { UNCONFIGURED_BUILD_STATUS } from "./androidReleaseBuildStatus.ts";
 import * as AndroidUpdateMailbox from "./AndroidUpdateMailbox.ts";
 
 const NO_STORE_HEADERS = {
@@ -346,8 +348,48 @@ const liteTransferUrlRoute = HttpRouter.add(
   ),
 );
 
+const buildStatusRoute = HttpRouter.add(
+  "GET",
+  AndroidUpdateMailbox.ANDROID_MAILBOX_BUILD_STATUS_ROUTE,
+  withMailboxAuth((principal) =>
+    Effect.gen(function* () {
+      const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+      const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+      const deliveryOpt = yield* Effect.serviceOption(
+        AndroidReleaseDelivery.AndroidReleaseDelivery,
+      );
+      const [environmentId, pending, status] = yield* Effect.all([
+        environment.getEnvironmentId,
+        mailbox.listPendingJobsForPrincipal(principal).pipe(Effect.orElseSucceed(() => [])),
+        Option.match(deliveryOpt, {
+          onNone: () => Effect.succeed(UNCONFIGURED_BUILD_STATUS),
+          onSome: (delivery) => delivery.getBuildStatus(principal.clientId),
+        }),
+      ]);
+      const now = yield* DateTime.now;
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          environmentId,
+          serverTime: DateTime.formatIso(now),
+          pendingCount: pending.length,
+          ...status,
+        },
+        {
+          status: 200,
+          headers: {
+            ...NO_STORE_HEADERS,
+            date: DateTime.toDate(now).toUTCString(),
+          },
+        },
+      );
+    }),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   pingRoute,
+  buildStatusRoute,
   listJobsRoute,
   artifactRoute,
   receiptRoute,

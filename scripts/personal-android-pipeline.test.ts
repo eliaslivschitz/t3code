@@ -84,6 +84,7 @@ import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-rel
 import {
   assertWorktreeNativeDeps,
   corepackCommand,
+  createBuildProgressTracker,
   deleteQuarantinedReleaseWorktree,
   escalateReleaseFailure,
   executePairedReleaseJobs,
@@ -4516,5 +4517,118 @@ it.live("writes watcher-heartbeat.json at most every 30s and swallows write erro
     expect(loopHb.sha).toBe(SHA_1);
     expect(typeof loopHb.at).toBe("number");
     expect(NodeFS.readdirSync(loopDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("writes sanitized build-progress.json across stages, heavy-queue waits, and failures", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const progressPath = path.join(dir, "build-progress.json");
+
+    let tick = 1_700_000_000_000;
+    const dryRunTracker = createBuildProgressTracker({
+      stateDir: dir,
+      sourceSha: SHA_1,
+      enabled: false,
+      now: () => tick,
+    });
+    dryRunTracker.startAttempt(1);
+    dryRunTracker.setStage("worktree");
+    expect(NodeFS.existsSync(progressPath)).toBe(false);
+
+    const tracker = createBuildProgressTracker({
+      stateDir: dir,
+      sourceSha: SHA_1,
+      commitSubject: "feat(mobile): live build monitor",
+      attemptId: "attempt-1",
+      now: () => tick,
+    });
+    tracker.startAttempt(1);
+    tick += 1_000;
+    tracker.setStage("worktree", { activeLogFile: `${SHA_1.slice(0, 10)}-worktree.log` });
+    tick += 1_000;
+    tracker.setPlan([
+      {
+        jobId: "j-plus",
+        sourceSha: SHA_1,
+        variant: "plus",
+        package: "com.t3tools.t3code",
+        action: "apk",
+        reason: "native-changed",
+        detail: "UpdatesActivity.kt changed",
+      },
+      {
+        jobId: "j-lite",
+        sourceSha: SHA_1,
+        variant: "lite",
+        package: "local.t3.lite",
+        action: "skip",
+        reason: "No Lite changes",
+      },
+    ]);
+    tick += 1_000;
+    tracker.setHeavyQueue("plus", "release plus", {
+      state: "waiting",
+      since: tick,
+      waitingForMemory: false,
+      aheadCount: 1,
+      running: [{ kind: "check", label: "check:changed", minutes: 4 }],
+    });
+    const waiting = JSON.parse(NodeFS.readFileSync(progressPath, "utf8")) as {
+      state: string;
+      stage: string;
+      heavyQueue?: { state: string; aheadCount: number; running: Array<{ kind: string }> };
+      jobs: Array<{ variant: string; status: string }>;
+    };
+    expect(waiting.state).toBe("running");
+    expect(waiting.stage).toBe("building");
+    expect(waiting.heavyQueue?.state).toBe("waiting");
+    expect(waiting.heavyQueue?.aheadCount).toBe(1);
+    expect(waiting.heavyQueue?.running[0]?.kind).toBe("check");
+    expect(waiting.jobs).toEqual([
+      expect.objectContaining({ variant: "plus", status: "waiting-turn" }),
+      expect.objectContaining({ variant: "lite", status: "skipped" }),
+    ]);
+
+    tick += 5_000;
+    tracker.setHeavyQueue("plus", "release plus", { state: "running", since: tick });
+    tracker.updateJob(
+      "plus",
+      { status: "building", versionCode: 74, logFile: `${SHA_1.slice(0, 10)}-build-apk-plus.log` },
+      { activeVariant: "plus", activeLogFile: `${SHA_1.slice(0, 10)}-build-apk-plus.log` },
+    );
+    const building = JSON.parse(NodeFS.readFileSync(progressPath, "utf8")) as {
+      heavyQueue?: unknown;
+      activeVariant?: string;
+      activeLogFile?: string;
+      jobs: Array<{ variant: string; status: string; versionCode?: number }>;
+    };
+    expect(building.heavyQueue).toBeUndefined();
+    expect(building.activeVariant).toBe("plus");
+    expect(building.activeLogFile).toBe(`${SHA_1.slice(0, 10)}-build-apk-plus.log`);
+    expect(building.jobs[0]).toMatchObject({
+      variant: "plus",
+      status: "building",
+      versionCode: 74,
+    });
+
+    tick += 2_000;
+    tracker.finish("failed", {
+      stage: "build-apk:plus",
+      message: "Error in C:\\Users\\secret\\t3code\\apps\\mobile\\build.gradle: failed",
+    });
+    const failed = JSON.parse(NodeFS.readFileSync(progressPath, "utf8")) as {
+      state: string;
+      stage: string;
+      error?: { stage: string; message: string };
+    };
+    expect(failed.state).toBe("failed");
+    expect(failed.stage).toBe("failed");
+    expect(failed.error?.stage).toBe("build-apk:plus");
+    expect(failed.error?.message).not.toContain("C:\\Users\\secret");
+    expect(failed.error?.message).toContain("build.gradle");
+    expect(NodeFS.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

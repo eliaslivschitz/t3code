@@ -37,6 +37,20 @@ const MEMORY_WAIT = 5 * MINUTE;
 /** Set for the commands inside a job, which must not wait for the turn it already has. */
 export const HEAVY_TURN_ENV = { T3_HEAVY_TURN: "1" };
 
+export interface HeavyTurnRunningJob {
+  readonly kind: HeavyKind;
+  readonly label: string;
+  readonly minutes: number;
+}
+
+export interface HeavyTurnStatus {
+  readonly state: "waiting" | "running";
+  readonly since: number;
+  readonly waitingForMemory?: boolean;
+  readonly aheadCount?: number;
+  readonly running?: ReadonlyArray<HeavyTurnRunningJob>;
+}
+
 export interface HeavyJob {
   readonly id: number;
   readonly kind: HeavyKind;
@@ -169,7 +183,11 @@ export const describeJob = (job: HeavyJobRow, now: number) => {
   return `${job.kind} "${label}", ${minutes} min${job.thread ? `, thread ${job.thread}` : ""}`;
 };
 
-const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (kind: HeavyKind, label: string) {
+const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (
+  kind: HeavyKind,
+  label: string,
+  onStatus?: (status: HeavyTurnStatus) => void,
+) {
   const environment = yield* HostProcess.Environment;
   if (environment.T3_HEAVY_TURN) return;
   const fs = yield* FileSystem.FileSystem;
@@ -189,9 +207,20 @@ const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (kind: HeavyKi
     ),
   );
 
+  const notifyStatus = (status: HeavyTurnStatus) => {
+    if (!onStatus) return;
+    try {
+      onStatus(status);
+    } catch {
+      // Reporting queue progress must never block or fail the heavy job.
+    }
+  };
+
   const began = yield* Clock.currentTimeMillis;
   let nextSince: number | undefined;
   let toldAt: number | undefined;
+  let lastStatusKey: string | undefined;
+  let lastStatusAt = 0;
   while (yield* isOn) {
     const now = yield* Clock.currentTimeMillis;
     const enoughMemory =
@@ -200,6 +229,23 @@ const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (kind: HeavyKi
     const turn = yield* inQueue(folder, (db) => claimTurn(db, job, now, enoughMemory));
     if (turn.started) break;
     nextSince = turn.isNext ? (nextSince ?? now) : undefined;
+    const running = turn.running.map((row) => ({
+      kind: row.kind,
+      label: row.label.length > 80 ? `${row.label.slice(0, 80)}…` : row.label,
+      minutes: Math.max(0, Math.round((now - (row.startedAt ?? row.askedAt)) / MINUTE)),
+    }));
+    const statusKey = `${turn.isNext ? "mem" : "q"}:${turn.ahead.length}:${running.map((row) => `${row.kind}:${row.label}:${row.minutes}`).join("|")}`;
+    if (statusKey !== lastStatusKey || now - lastStatusAt >= 30_000) {
+      lastStatusKey = statusKey;
+      lastStatusAt = now;
+      notifyStatus({
+        state: "waiting",
+        since: began,
+        waitingForMemory: turn.isNext,
+        aheadCount: turn.ahead.length,
+        running,
+      });
+    }
     if (toldAt === undefined || now - toldAt >= 5 * MINUTE) {
       toldAt = now;
       const reason = turn.isNext
@@ -214,6 +260,9 @@ const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (kind: HeavyKi
     }
     yield* Effect.sleep("3 seconds");
   }
+  if (lastStatusKey !== undefined) {
+    notifyStatus({ state: "running", since: yield* Clock.currentTimeMillis });
+  }
   if (toldAt !== undefined) {
     const waited = (yield* Clock.currentTimeMillis) - began;
     yield* Console.error(`It starts now, after ${Math.round(waited / MINUTE)} min.`);
@@ -225,10 +274,10 @@ const waitForTurn = Effect.fn("heavyQueue.waitForTurn")(function* (kind: HeavyKi
 
 /** Runs the effect when it is this job's turn, and at once where the queue is off. */
 export const withHeavyTurn =
-  (kind: HeavyKind, label: string) =>
+  (kind: HeavyKind, label: string, onStatus?: (status: HeavyTurnStatus) => void) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.scoped(
-      waitForTurn(kind, label).pipe(
+      waitForTurn(kind, label, onStatus).pipe(
         Effect.catch((error) => Console.error(`${error.message}. This job runs now.`)),
         Effect.andThen(effect),
       ),

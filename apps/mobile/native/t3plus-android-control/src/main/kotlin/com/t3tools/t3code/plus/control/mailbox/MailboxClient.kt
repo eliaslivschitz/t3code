@@ -53,6 +53,66 @@ data class MailboxPingInfo(
     val pendingCount: Int,
 )
 
+data class RemoteHeavyQueueJob(
+    val kind: String,
+    val label: String,
+    val minutes: Int,
+)
+
+data class RemoteHeavyQueueStatus(
+    val state: String,
+    val label: String,
+    val since: Long,
+    val waitingForMemory: Boolean,
+    val aheadCount: Int,
+    val running: List<RemoteHeavyQueueJob>,
+)
+
+data class RemoteBuildJob(
+    val variant: String,
+    val action: String,
+    val status: String,
+    val versionCode: Int?,
+    val reason: String?,
+    val summary: String?,
+    val startedAt: Long?,
+    val finishedAt: Long?,
+    val deliveryState: String?,
+)
+
+data class RemoteBuildError(
+    val stage: String,
+    val message: String,
+)
+
+data class RemoteAndroidBuild(
+    val state: String,
+    val sourceSha: String,
+    val shortSha: String,
+    val commitSubject: String?,
+    val attempt: Int,
+    val stage: String,
+    val stageStartedAt: Long?,
+    val startedAt: Long,
+    val updatedAt: Long,
+    val activeVariant: String?,
+    val currentTask: String?,
+    val heavyQueue: RemoteHeavyQueueStatus?,
+    val jobs: List<RemoteBuildJob>,
+    val logUpdatedAt: Long?,
+    val logTail: List<String>,
+    val error: RemoteBuildError?,
+)
+
+data class RemoteBuildStatusResponse(
+    val environmentId: String,
+    val pendingCount: Int,
+    val configured: Boolean,
+    val watcherRunning: Boolean,
+    val lastCompletedShortSha: String?,
+    val build: RemoteAndroidBuild?,
+)
+
 class MailboxClient(
     private val http: OkHttpClient = defaultOkHttpClient(),
 ) {
@@ -71,6 +131,13 @@ class MailboxClient(
                 ),
                 code,
             )
+        }
+    }
+
+    suspend fun getBuildStatus(enrollment: MailboxEnrollment): MailboxHttpResult<RemoteBuildStatusResponse> {
+        val url = "${enrollment.baseUrl}/api/android-updates/mailbox/build-status"
+        return executeJson(enrollment, "GET", url, null) { json, code ->
+            MailboxHttpResult.Ok(parseBuildStatus(json), code)
         }
     }
 
@@ -405,5 +472,113 @@ class MailboxClient(
         private fun parseHttpDateEpochSeconds(value: String): Long? =
             runCatching { ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond() }
                 .getOrNull()
+
+        private fun JSONObject.optStringOrNull(key: String): String? =
+            if (!has(key) || isNull(key)) null else optString(key).takeIf(String::isNotBlank)
+
+        private fun JSONObject.optLongOrNull(key: String): Long? =
+            if (!has(key) || isNull(key)) null else optLong(key)
+
+        private fun JSONObject.optIntOrNull(key: String): Int? =
+            if (!has(key) || isNull(key)) null else optInt(key)
+
+        internal fun parseBuildStatus(json: JSONObject): RemoteBuildStatusResponse {
+            val buildObj = json.optJSONObject("build")
+            val build = buildObj?.let { b ->
+                val hqObj = b.optJSONObject("heavyQueue")
+                val heavyQueue = hqObj?.let { hq ->
+                    val runningArr = hq.optJSONArray("running")
+                    val running = buildList {
+                        if (runningArr != null) {
+                            for (i in 0 until runningArr.length()) {
+                                val r = runningArr.optJSONObject(i) ?: continue
+                                add(
+                                    RemoteHeavyQueueJob(
+                                        kind = r.optString("kind"),
+                                        label = r.optString("label"),
+                                        minutes = r.optInt("minutes", 0),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    RemoteHeavyQueueStatus(
+                        state = hq.optString("state", "waiting"),
+                        label = hq.optString("label"),
+                        since = hq.optLong("since", 0L),
+                        waitingForMemory = hq.optBoolean("waitingForMemory", false),
+                        aheadCount = hq.optInt("aheadCount", 0),
+                        running = running,
+                    )
+                }
+                val jobsArr = b.optJSONArray("jobs")
+                val jobs = buildList {
+                    if (jobsArr != null) {
+                        for (i in 0 until jobsArr.length()) {
+                            val j = jobsArr.optJSONObject(i) ?: continue
+                            val variant = j.optString("variant")
+                            val action = j.optString("action")
+                            if (variant.isBlank() || action.isBlank()) continue
+                            add(
+                                RemoteBuildJob(
+                                    variant = variant,
+                                    action = action,
+                                    status = j.optString("status", "queued"),
+                                    versionCode = j.optIntOrNull("versionCode"),
+                                    reason = j.optStringOrNull("reason"),
+                                    summary = j.optStringOrNull("summary"),
+                                    startedAt = j.optLongOrNull("startedAt"),
+                                    finishedAt = j.optLongOrNull("finishedAt"),
+                                    deliveryState = j.optStringOrNull("deliveryState"),
+                                ),
+                            )
+                        }
+                    }
+                }
+                val logArr = b.optJSONArray("logTail")
+                val logTail = buildList {
+                    if (logArr != null) {
+                        for (i in 0 until logArr.length()) {
+                            val line = logArr.optString(i)
+                            if (line.isNotBlank()) add(line)
+                        }
+                    }
+                }
+                val errObj = b.optJSONObject("error")
+                val error = errObj?.let { err ->
+                    val msg = err.optString("message")
+                    if (msg.isBlank()) null
+                    else RemoteBuildError(stage = err.optString("stage"), message = msg)
+                }
+                val sourceSha = b.optString("sourceSha")
+                val shortSha = b.optString("shortSha").ifBlank { sourceSha.take(10) }
+                RemoteAndroidBuild(
+                    state = b.optString("state", "building"),
+                    sourceSha = sourceSha,
+                    shortSha = shortSha,
+                    commitSubject = b.optStringOrNull("commitSubject"),
+                    attempt = b.optInt("attempt", 1).coerceAtLeast(1),
+                    stage = b.optString("stage", "building"),
+                    stageStartedAt = b.optLongOrNull("stageStartedAt"),
+                    startedAt = b.optLong("startedAt", System.currentTimeMillis()),
+                    updatedAt = b.optLong("updatedAt", System.currentTimeMillis()),
+                    activeVariant = b.optStringOrNull("activeVariant"),
+                    currentTask = b.optStringOrNull("currentTask"),
+                    heavyQueue = heavyQueue,
+                    jobs = jobs,
+                    logUpdatedAt = b.optLongOrNull("logUpdatedAt"),
+                    logTail = logTail,
+                    error = error,
+                )
+            }
+            return RemoteBuildStatusResponse(
+                environmentId = json.optString("environmentId"),
+                pendingCount = json.optInt("pendingCount", 0),
+                configured = json.optBoolean("configured", false),
+                watcherRunning = json.optBoolean("watcherRunning", false),
+                lastCompletedShortSha = json.optStringOrNull("lastCompletedShortSha"),
+                build = build,
+            )
+        }
     }
 }

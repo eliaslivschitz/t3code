@@ -56,7 +56,7 @@ import {
   writeBuildOutcome,
   writeSkippedBuildOutcome,
 } from "./lib/android-release-watcher.ts";
-import { HEAVY_TURN_ENV, withHeavyTurn } from "./lib/heavy-queue.ts";
+import { HEAVY_TURN_ENV, type HeavyTurnStatus, withHeavyTurn } from "./lib/heavy-queue.ts";
 
 const observation = Schema.Struct({
   variant: Schema.Literals(["plus", "lite"]),
@@ -1795,6 +1795,349 @@ function joinFailures(failures: ReadonlyArray<PipelineError>): PipelineError | u
   });
 }
 
+type BuildProgressStage =
+  | "starting"
+  | "lock"
+  | "worktree"
+  | "install"
+  | "planner"
+  | "building"
+  | "delivering"
+  | "done"
+  | "failed";
+
+type BuildProgressJobStatus =
+  | "queued"
+  | "waiting-turn"
+  | "building"
+  | "verifying"
+  | "published"
+  | "skipped"
+  | "failed";
+
+interface BuildProgressJob {
+  readonly variant: PersonalAndroidVariant;
+  readonly action: "apk" | "ota" | "skip" | "fail";
+  readonly status: BuildProgressJobStatus;
+  readonly versionCode?: number | undefined;
+  readonly reason?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly startedAt?: number | undefined;
+  readonly finishedAt?: number | undefined;
+  readonly logFile?: string | undefined;
+}
+
+interface BuildProgressHeavyQueue {
+  readonly state: "waiting" | "running";
+  readonly label: string;
+  readonly since: number;
+  readonly waitingForMemory?: boolean | undefined;
+  readonly aheadCount?: number | undefined;
+  readonly running?:
+    | ReadonlyArray<{
+        readonly kind: string;
+        readonly label: string;
+        readonly minutes: number;
+      }>
+    | undefined;
+}
+
+export interface BuildProgressSnapshot {
+  readonly version: 1;
+  readonly state: "running" | "completed" | "failed" | "skipped";
+  readonly sourceSha: string;
+  readonly commitSubject?: string | undefined;
+  readonly pid: number;
+  readonly attemptId?: string | undefined;
+  readonly attempt: number;
+  readonly stage: BuildProgressStage;
+  readonly stageStartedAt: number;
+  readonly startedAt: number;
+  readonly updatedAt: number;
+  readonly activeVariant?: PersonalAndroidVariant | undefined;
+  readonly activeLogFile?: string | undefined;
+  readonly heavyQueue?: BuildProgressHeavyQueue | undefined;
+  readonly jobs: ReadonlyArray<BuildProgressJob>;
+  readonly error?: { readonly stage: string; readonly message: string } | undefined;
+}
+
+type PairedReleaseJobEvent =
+  | { readonly type: "published"; readonly variant: PersonalAndroidVariant }
+  | { readonly type: "skipped"; readonly variant: PersonalAndroidVariant; readonly reason: string }
+  | { readonly type: "failed"; readonly variant: PersonalAndroidVariant; readonly message: string };
+
+const BUILD_PROGRESS_FILENAME = "build-progress.json";
+
+function nowEpochMs(): number {
+  return DateTime.toEpochMillis(DateTime.nowUnsafe());
+}
+
+function sanitizeProgressText(
+  value: string | null | undefined,
+  maxChars = 240,
+): string | undefined {
+  if (!value) return undefined;
+  const trimmed = redactOwnerAlertText(value).replace(/\s+/g, " ").trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxChars ? `${trimmed.slice(0, maxChars - 1)}…` : trimmed;
+}
+
+function writeBuildProgressFileSync(stateDir: string, snapshot: BuildProgressSnapshot): void {
+  try {
+    NodeFS.mkdirSync(stateDir, { recursive: true });
+    const target = NodePath.join(stateDir, BUILD_PROGRESS_FILENAME);
+    const body = `${JSON.stringify(snapshot)}\n`;
+    const temp = `${target}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+    try {
+      NodeFS.writeFileSync(temp, body);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          NodeFS.renameSync(temp, target);
+          return;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+            const until = nowEpochMs() + 25;
+            while (nowEpochMs() < until) {
+              // Brief pause for Windows file scanners reading build-progress.json.
+            }
+            continue;
+          }
+          throw error;
+        }
+      }
+    } finally {
+      try {
+        NodeFS.rmSync(temp, { force: true });
+      } catch {
+        // Rename already consumed the temp file.
+      }
+    }
+  } catch {
+    // Monitoring writes are best-effort and must never interrupt a release build.
+  }
+}
+
+export function createBuildProgressTracker(input: {
+  readonly stateDir: string;
+  readonly sourceSha: string;
+  readonly commitSubject?: string | undefined;
+  readonly attemptId?: string | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly now?: (() => number) | undefined;
+}) {
+  const enabled = input.enabled !== false;
+  const clock = input.now ?? nowEpochMs;
+  const startedAt = clock();
+  let state: BuildProgressSnapshot = {
+    version: 1,
+    state: "running",
+    sourceSha: input.sourceSha,
+    ...(input.commitSubject ? { commitSubject: input.commitSubject.slice(0, 140) } : {}),
+    pid: process.pid,
+    ...(input.attemptId ? { attemptId: input.attemptId } : {}),
+    attempt: 1,
+    stage: "starting",
+    stageStartedAt: startedAt,
+    startedAt,
+    updatedAt: startedAt,
+    jobs: [],
+  };
+
+  const persist = (next: BuildProgressSnapshot) => {
+    state = next;
+    if (enabled) writeBuildProgressFileSync(input.stateDir, state);
+  };
+
+  return {
+    snapshot: (): BuildProgressSnapshot => state,
+    startAttempt(attempt: number) {
+      const now = clock();
+      persist({
+        version: 1,
+        state: "running",
+        sourceSha: state.sourceSha,
+        ...(state.commitSubject ? { commitSubject: state.commitSubject } : {}),
+        pid: state.pid,
+        ...(state.attemptId ? { attemptId: state.attemptId } : {}),
+        attempt,
+        stage: "lock",
+        stageStartedAt: now,
+        startedAt: state.startedAt,
+        updatedAt: now,
+        jobs: [],
+      });
+    },
+    setStage(
+      stage: BuildProgressStage,
+      extra?: {
+        readonly activeVariant?: PersonalAndroidVariant | undefined;
+        readonly activeLogFile?: string | undefined;
+      },
+    ) {
+      const now = clock();
+      persist({
+        ...state,
+        state: "running",
+        stage,
+        stageStartedAt: state.stage === stage ? state.stageStartedAt : now,
+        updatedAt: now,
+        ...(extra && "activeVariant" in extra
+          ? { activeVariant: extra.activeVariant }
+          : stage !== "building"
+            ? { activeVariant: undefined }
+            : {}),
+        ...(extra && "activeLogFile" in extra ? { activeLogFile: extra.activeLogFile } : {}),
+        ...(stage !== "building" ? { heavyQueue: undefined } : {}),
+      });
+    },
+    setPlan(planJobs: ReadonlyArray<ReleasePlanJob>) {
+      const now = clock();
+      const jobs: Array<BuildProgressJob> = planJobs.map((job) => {
+        const reason = sanitizeProgressText(job.detail ?? job.reason);
+        return {
+          variant: job.variant,
+          action: job.action,
+          status: job.action === "skip" ? "skipped" : job.action === "fail" ? "failed" : "queued",
+          ...(reason ? { reason } : {}),
+        };
+      });
+      persist({
+        ...state,
+        state: "running",
+        stage: "building",
+        stageStartedAt: state.stage === "building" ? state.stageStartedAt : now,
+        updatedAt: now,
+        jobs,
+      });
+    },
+    updateJob(
+      variant: PersonalAndroidVariant,
+      patch: Partial<BuildProgressJob>,
+      extra?: {
+        readonly activeVariant?: PersonalAndroidVariant | undefined;
+        readonly activeLogFile?: string | undefined;
+        readonly clearHeavyQueue?: boolean | undefined;
+      },
+    ) {
+      const now = clock();
+      const sanitizedPatch: Partial<BuildProgressJob> = {
+        ...patch,
+        ...(patch.reason !== undefined ? { reason: sanitizeProgressText(patch.reason) } : {}),
+        ...(patch.summary !== undefined ? { summary: sanitizeProgressText(patch.summary) } : {}),
+      };
+      const existing = state.jobs.some((job) => job.variant === variant);
+      const jobs = existing
+        ? state.jobs.map((job) => (job.variant === variant ? { ...job, ...sanitizedPatch } : job))
+        : [
+            ...state.jobs,
+            {
+              variant,
+              action: sanitizedPatch.action ?? "apk",
+              status: sanitizedPatch.status ?? "building",
+              ...sanitizedPatch,
+            },
+          ];
+      persist({
+        ...state,
+        updatedAt: now,
+        ...(extra && "activeVariant" in extra ? { activeVariant: extra.activeVariant } : {}),
+        ...(extra && "activeLogFile" in extra ? { activeLogFile: extra.activeLogFile } : {}),
+        ...(extra?.clearHeavyQueue ? { heavyQueue: undefined } : {}),
+        jobs,
+      });
+    },
+    setHeavyQueue(variant: PersonalAndroidVariant, label: string, status: HeavyTurnStatus) {
+      const now = clock();
+      if (status.state === "waiting") {
+        const heavyQueue: BuildProgressHeavyQueue = {
+          state: "waiting",
+          label,
+          since: status.since,
+          ...(status.waitingForMemory !== undefined
+            ? { waitingForMemory: status.waitingForMemory }
+            : {}),
+          ...(status.aheadCount !== undefined ? { aheadCount: status.aheadCount } : {}),
+          ...(status.running && status.running.length > 0
+            ? {
+                running: status.running.map((row) => ({
+                  kind: row.kind,
+                  label: sanitizeProgressText(row.label, 80) ?? row.kind,
+                  minutes: row.minutes,
+                })),
+              }
+            : {}),
+        };
+        const jobs = state.jobs.map((job) =>
+          job.variant === variant ? { ...job, status: "waiting-turn" as const } : job,
+        );
+        persist({
+          ...state,
+          stage: "building",
+          activeVariant: variant,
+          heavyQueue,
+          updatedAt: now,
+          jobs,
+        });
+        return;
+      }
+      const jobs = state.jobs.map((job) =>
+        job.variant === variant && (job.status === "waiting-turn" || job.status === "queued")
+          ? { ...job, status: "building" as const, startedAt: job.startedAt ?? now }
+          : job,
+      );
+      persist({
+        ...state,
+        activeVariant: variant,
+        heavyQueue: undefined,
+        updatedAt: now,
+        jobs,
+      });
+    },
+    finish(
+      outcome: "completed" | "failed" | "skipped",
+      error?: { readonly stage: string; readonly message: string },
+    ) {
+      const now = clock();
+      const stage: BuildProgressStage = outcome === "failed" ? "failed" : "done";
+      persist({
+        ...state,
+        state: outcome,
+        stage,
+        stageStartedAt: now,
+        updatedAt: now,
+        activeVariant: undefined,
+        heavyQueue: undefined,
+        ...(error
+          ? {
+              error: {
+                stage: error.stage,
+                message: sanitizeProgressText(error.message, 300) ?? error.stage,
+              },
+            }
+          : { error: undefined }),
+      });
+    },
+  };
+}
+
+type BuildProgressTracker = ReturnType<typeof createBuildProgressTracker>;
+
+function readCommitSubject(repoRoot: string, sha: string): string | undefined {
+  try {
+    const out = NodeChildProcess.execFileSync("git", ["log", "-1", "--format=%s", sha], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out.length > 0 ? out.slice(0, 140) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(function* (input: {
   readonly stateDir: string;
   readonly ledgerDir: string;
@@ -1802,6 +2145,7 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
   readonly sourceSha: string;
   readonly ledgerPlan: unknown;
   readonly jobs: ReadonlyArray<ReleasePlanJob>;
+  readonly onJobEvent?: ((event: PairedReleaseJobEvent) => void) | undefined;
   readonly buildJob: (
     job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
   ) => Effect.Effect<
@@ -1861,27 +2205,36 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
     // The ledger entry is written last. Without one, no attempt for this commit has finished.
     const sent = ledgerExists ? undefined : yield* sentBefore(input, job);
     if (sent) {
+      input.onJobEvent?.({ type: "published", variant: job.variant });
       builtJobs.push(sent);
       continue;
     }
     const built = yield* input.buildJob({ ...job, action: job.action }).pipe(Effect.result);
     if (built._tag === "Failure") {
+      input.onJobEvent?.({
+        type: "failed",
+        variant: job.variant,
+        message: built.failure.message,
+      });
       failures.push(built.failure);
       // These fail only their own variant; the other variant is still built.
       if (/^(measure-apk|pack-ota):/.test(built.failure.stage)) continue;
       break;
     }
     if (yield* repeatsNewestRelease(input, built.success)) {
+      const reason = "The newest release already has this content.";
+      input.onJobEvent?.({ type: "skipped", variant: job.variant, reason });
       builtJobs.push({
         jobId: job.jobId,
         variant: job.variant,
         action: "skip",
-        reason: "The newest release already has this content.",
+        reason,
       });
       continue;
     }
     // Lite must not hold back a finished Plus, so each app goes out as soon as it is ready.
     yield* publishRelease(input, built.success);
+    input.onJobEvent?.({ type: "published", variant: job.variant });
     builtJobs.push(built.success.releaseRecord);
   }
 
@@ -1938,6 +2291,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly preferredClientId?: string;
   readonly keepWorktree: boolean;
   readonly onStillRunning?: (message: string) => void;
+  readonly progress?: BuildProgressTracker | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1967,6 +2321,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       );
       if (!options.dryRun && Option.isSome(observations))
         yield* syncReleaseObservations(options.stateDir, receiptsPath, observations.value);
+      options.progress?.setStage("worktree", {
+        activeLogFile: NodePath.basename(stageLog("worktree")),
+      });
       yield* Effect.promise(async () => {
         try {
           pruneOldFiles(path.join(options.stateDir, "logs"));
@@ -2037,6 +2394,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         "@t3tools/scripts...",
       ] as const;
       const installLog = stageLog("install");
+      options.progress?.setStage("install", {
+        activeLogFile: NodePath.basename(installLog),
+      });
       const noteInstall = (flags: string) => {
         try {
           NodeFS.mkdirSync(NodePath.dirname(installLog), { recursive: true });
@@ -2088,6 +2448,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       });
 
       const executeInWorktree = Effect.gen(function* () {
+        options.progress?.setStage("planner", {
+          activeLogFile: NodePath.basename(stageLog("planner")),
+        });
         // Compute the plan with --dry-run so a failed or superseded build does not lock
         // ledger/<sha>.json before all variants finish; executePairedReleaseJobs commits it.
         const plannerStdout = yield* runCommandCapture(
@@ -2139,6 +2502,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         if (options.dryRun) {
           return { status: "dry-run" as const, plan };
         }
+        options.progress?.setPlan(plan.jobs);
 
         yield* fs.makeDirectory(artifactsDir, { recursive: true });
 
@@ -2184,8 +2548,14 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
           const reason = job.detail ?? job.reason ?? undefined;
+          options.progress?.updateJob(
+            job.variant,
+            { status: "building", startedAt: nowEpochMs() },
+            { activeVariant: job.variant, clearHeavyQueue: true },
+          );
           const since = job.since ?? (yield* installedCommit(job.variant));
           const summary = since ? yield* changeSummary(job, since) : undefined;
+          if (summary) options.progress?.updateJob(job.variant, { summary });
           const why = {
             ...(reason ? { reason } : {}),
             ...(summary ? { summary } : {}),
@@ -2193,6 +2563,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           const packOta = Effect.fn("packOta")(function* () {
             const keyPath = resolveVariantUpdateKeyPath(job.variant);
             const outPath = path.join(artifactsDir, `${shortSha}-${job.variant}.t3update`);
+            const otaLog = stageLog(`pack-ota-${job.variant}`);
+            const otaLogFile = NodePath.basename(otaLog);
+            options.progress?.updateJob(
+              job.variant,
+              { status: "building", logFile: otaLogFile },
+              { activeVariant: job.variant, activeLogFile: otaLogFile },
+            );
             const packStdout = yield* runCommandCapture(
               `pack-ota:${job.variant}`,
               "node",
@@ -2207,7 +2584,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 outPath,
                 "--json",
               ],
-              { cwd: worktreeDir, logPath: stageLog(`pack-ota-${job.variant}`) },
+              { cwd: worktreeDir, logPath: otaLog },
             );
             const packed = yield* decodePackUpdateOutput(packStdout.trim()).pipe(
               Effect.mapError(
@@ -2272,6 +2649,17 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             artifactsDir,
             `${shortSha}-${job.variant}-vc${allocation.versionCode}.apk`,
           );
+          const apkLog = stageLog(`build-apk-${job.variant}`);
+          const apkLogFile = NodePath.basename(apkLog);
+          options.progress?.updateJob(
+            job.variant,
+            {
+              status: "building",
+              versionCode: allocation.versionCode,
+              logFile: apkLogFile,
+            },
+            { activeVariant: job.variant, activeLogFile: apkLogFile },
+          );
           yield* runCommandCapture(
             `build-apk:${job.variant}`,
             "powershell",
@@ -2290,13 +2678,14 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             ],
             {
               cwd: worktreeDir,
-              logPath: stageLog(`build-apk-${job.variant}`),
+              logPath: apkLog,
               env: {
                 ...HEAVY_TURN_ENV,
                 T3CODE_PLUS_CXX_DIR: NodePath.join(worktreeDir, ".c"),
               },
             },
           );
+          options.progress?.updateJob(job.variant, { status: "verifying" });
           const { runtimeVersion, updateCertificate, artifactSha256 } = yield* Effect.all({
             runtimeVersion: readApkRuntime(outApk),
             updateCertificate: readVariantCertificateFingerprint(worktreeDir, job.variant),
@@ -2347,10 +2736,35 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           sourceSha: options.sourceSha,
           ledgerPlan: parsedPlan.plan,
           jobs: plan.jobs,
+          onJobEvent: (event) => {
+            if (event.type === "published") {
+              options.progress?.updateJob(event.variant, {
+                status: "published",
+                finishedAt: nowEpochMs(),
+              });
+            } else if (event.type === "skipped") {
+              options.progress?.updateJob(event.variant, {
+                status: "skipped",
+                reason: event.reason,
+                finishedAt: nowEpochMs(),
+              });
+            } else {
+              options.progress?.updateJob(event.variant, {
+                status: "failed",
+                reason: event.message,
+                finishedAt: nowEpochMs(),
+              });
+            }
+          },
           // Without the commit in the label, the release that replaces this one keeps its place.
           buildJob: (job) =>
-            buildReleaseJob(job).pipe(withHeavyTurn("android", `release ${job.variant}`)),
+            buildReleaseJob(job).pipe(
+              withHeavyTurn("android", `release ${job.variant}`, (turn) =>
+                options.progress?.setHeavyQueue(job.variant, `release ${job.variant}`, turn),
+              ),
+            ),
         });
+        options.progress?.setStage("delivering");
 
         const delivery = Option.isSome(observations)
           ? { queued: true }
@@ -2503,6 +2917,14 @@ const command = Command.make(
         Option.getOrUndefined(repairThread) ?? Option.getOrUndefined(envRepair)
       )?.trim();
 
+      const progress = createBuildProgressTracker({
+        stateDir,
+        sourceSha,
+        commitSubject: readCommitSubject(repoRoot, sourceSha),
+        attemptId: runnerAttemptId(),
+        enabled: !dryRun,
+      });
+
       const pipelineOptions = {
         repoRoot,
         sourceSha,
@@ -2512,6 +2934,7 @@ const command = Command.make(
         skipDelivery,
         ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
         keepWorktree,
+        progress,
         ...(noEscalate
           ? {}
           : {
@@ -2532,6 +2955,7 @@ const command = Command.make(
 
       let attempt = 0;
       while (true) {
+        progress.startAttempt(attempt + 1);
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
           const attemptId = runnerAttemptId();
@@ -2544,8 +2968,10 @@ const command = Command.make(
               RUNNER_STARTED_AT,
               attemptId,
             );
-          } else
+          } else {
             writeBuildOutcome(stateDir, sourceSha, process.pid, 0, RUNNER_STARTED_AT, attemptId);
+            progress.finish(outcome.success.status === "no-op" ? "skipped" : "completed");
+          }
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -2574,6 +3000,7 @@ const command = Command.make(
             runnerAttemptId(),
             payload.message,
           );
+          progress.finish("skipped");
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
         }
@@ -2587,6 +3014,7 @@ const command = Command.make(
             RUNNER_STARTED_AT,
             runnerAttemptId(),
           );
+          progress.finish("skipped");
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
         }
@@ -2607,6 +3035,7 @@ const command = Command.make(
           RUNNER_STARTED_AT,
           runnerAttemptId(),
         );
+        progress.finish("failed", { stage: payload.stage, message: payload.message });
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }

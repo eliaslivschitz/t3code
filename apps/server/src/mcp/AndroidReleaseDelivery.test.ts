@@ -2,9 +2,18 @@
 import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeOS from "node:os";
+import {
+  extractBuildTaskFromLog,
+  readAndroidReleaseBuildStatus,
+  sanitizeBuildText,
+} from "./androidReleaseBuildStatus.ts";
 import {
   fileStamp,
   checkPublication,
@@ -196,3 +205,169 @@ it("explains which other job is present when an offer is held", () => {
     "no other active mailbox job was found",
   );
 });
+
+it("sanitizes log lines and picks the active Gradle task over UP-TO-DATE tasks", () => {
+  expect(
+    sanitizeBuildText(
+      "\u001b[32mBuilding\u001b[0m C:\\Users\\elias\\t3code\\apps\\mobile\\build.gradle",
+    ),
+  ).toBe("Building build.gradle");
+  expect(sanitizeBuildText("old progress\rProgress: resolved 120, reused 120")).toBe(
+    "Progress: resolved 120, reused 120",
+  );
+  expect(
+    extractBuildTaskFromLog([
+      "> Task :app:preBuild UP-TO-DATE",
+      "> Task :app:compileReleaseKotlin",
+      "> Task :app:mergeReleaseResources UP-TO-DATE",
+    ]),
+  ).toBe(":app:compileReleaseKotlin");
+});
+
+it.effect(
+  "reads live build status, falls back to watcher state, and transitions through delivering and failed",
+  () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "release-build-status-"));
+      try {
+        const now = 1_750_000_000_000;
+        const clock = yield* TestClock.make();
+        yield* clock.setTime(now);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+        yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+        const sha = "a".repeat(40);
+        const shortSha = sha.slice(0, 10);
+        const logsDir = NodePath.join(dir, "logs");
+        NodeFS.mkdirSync(logsDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(logsDir, `${shortSha}-build-apk-plus.log`),
+          [
+            "Running expo prebuild (--clean=False)...",
+            "> Task :t3plus-android-control:compileReleaseKotlin",
+            "> Task :app:compileReleaseKotlin",
+            "Compiling C:\\Users\\secret\\t3code\\apps\\mobile\\Main.kt",
+          ].join("\n"),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "watcher-heartbeat.json"),
+          JSON.stringify({ at: now - 10_000, pid: 101, sha }),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "build-progress.json"),
+          JSON.stringify({
+            version: 1,
+            state: "running",
+            sourceSha: sha,
+            commitSubject: "feat(mobile): live build monitor",
+            pid: 202,
+            attemptId: "att-1",
+            attempt: 1,
+            stage: "building",
+            stageStartedAt: now - 60_000,
+            startedAt: now - 120_000,
+            updatedAt: now - 5_000,
+            activeVariant: "plus",
+            activeLogFile: `${shortSha}-build-apk-plus.log`,
+            heavyQueue: {
+              state: "waiting",
+              label: "release plus",
+              since: now - 30_000,
+              waitingForMemory: false,
+              aheadCount: 1,
+              running: [{ kind: "check", label: "check:changed", minutes: 3 }],
+            },
+            jobs: [
+              {
+                variant: "plus",
+                action: "apk",
+                status: "waiting-turn",
+                versionCode: 74,
+                reason: "UpdatesActivity.kt changed",
+              },
+            ],
+          }),
+        );
+
+        let alivePids = new Set([101, 202]);
+        const readStatus = () =>
+          readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: (pid) => alivePids.has(pid),
+            systemUptimeMs: 3_600_000,
+          }).pipe(Effect.provideService(Clock.Clock, clock));
+
+        const running = yield* readStatus();
+        expect(running.configured).toBe(true);
+        expect(running.watcherRunning).toBe(true);
+        expect(running.build?.state).toBe("building");
+        expect(running.build?.currentTask).toBe(":app:compileReleaseKotlin");
+        expect(running.build?.heavyQueue?.aheadCount).toBe(1);
+        expect(running.build?.logTail.at(-1)).toBe("Compiling Main.kt");
+
+        // Dead build PID is NOT treated as running, even if build-progress.json still says running.
+        alivePids = new Set([101]);
+        expect((yield* readStatus()).build).toBeNull();
+
+        // Older runner fallback via watcher-state.json when build-progress.json is absent.
+        NodeFS.unlinkSync(NodePath.join(dir, "build-progress.json"));
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "watcher-state.json"),
+          JSON.stringify({
+            version: 1,
+            activeBuildPid: 303,
+            activeBuildSha: sha,
+            activeBuildStartedAt: now - 90_000,
+            updatedAt: "2025-06-15T12:00:00.000Z",
+          }),
+        );
+        alivePids = new Set([101, 303]);
+        const fallback = yield* readStatus();
+        expect(fallback.build?.state).toBe("building");
+        expect(fallback.build?.activeVariant).toBe("plus");
+        expect(fallback.build?.currentTask).toBe(":app:compileReleaseKotlin");
+
+        // Once the build finishes and enters android_release_intent as offered, state becomes delivering.
+        alivePids = new Set([101]);
+        yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES('job-1','queued')`;
+        yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES('d1','plus',74,'job-1','offered',${now - 5_000},${JSON.stringify({ sourceSha: sha, variant: "plus", kind: "apk" })},1)`;
+        const delivering = yield* readStatus();
+        expect(delivering.build?.state).toBe("delivering");
+        expect(delivering.build?.jobs[0]).toMatchObject({
+          variant: "plus",
+          versionCode: 74,
+          deliveryState: "offered",
+        });
+
+        // Once installed, build becomes null (clean idle).
+        yield* sql`UPDATE android_release_intent SET state='installed' WHERE digest='d1'`;
+        expect((yield* readStatus()).build).toBeNull();
+
+        // Recent unresolved failure is surfaced.
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "build-progress.json"),
+          JSON.stringify({
+            version: 1,
+            state: "failed",
+            sourceSha: "b".repeat(40),
+            pid: 404,
+            stage: "build-apk:plus",
+            startedAt: now - 30_000,
+            updatedAt: now - 10_000,
+            error: {
+              stage: "build-apk:plus",
+              message: "Gradle failed in C:\\Users\\me\\app\\build.gradle",
+            },
+          }),
+        );
+        const failed = yield* readStatus();
+        expect(failed.build?.state).toBe("failed");
+        expect(failed.build?.error?.stage).toBe("build-apk:plus");
+        expect(failed.build?.error?.message).toBe("Gradle failed in build.gradle");
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

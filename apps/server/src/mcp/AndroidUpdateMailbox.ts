@@ -44,6 +44,7 @@ import * as PhoneBridgeBroker from "./PhoneBridgeBroker.ts";
 
 const ANDROID_MAILBOX_BASE_ROUTE = "/api/android-updates/mailbox";
 export const ANDROID_MAILBOX_PING_ROUTE = `${ANDROID_MAILBOX_BASE_ROUTE}/ping`;
+export const ANDROID_MAILBOX_BUILD_STATUS_ROUTE = `${ANDROID_MAILBOX_BASE_ROUTE}/build-status`;
 export const ANDROID_MAILBOX_JOBS_ROUTE = `${ANDROID_MAILBOX_BASE_ROUTE}/jobs`;
 export const ANDROID_MAILBOX_JOB_ARTIFACT_ROUTE = `${ANDROID_MAILBOX_BASE_ROUTE}/jobs/:jobId/artifact`;
 export const ANDROID_MAILBOX_JOB_RECEIPT_ROUTE = `${ANDROID_MAILBOX_BASE_ROUTE}/jobs/:jobId/receipt`;

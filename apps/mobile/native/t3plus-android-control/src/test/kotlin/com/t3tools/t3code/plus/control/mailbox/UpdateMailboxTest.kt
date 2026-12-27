@@ -72,6 +72,8 @@ class UpdateMailboxTest {
         server.shutdown()
         UpdateMailboxExecutor.applier = DefaultMailboxArtifactApplier
         UpdateMailboxExecutor.clientFactory = { MailboxClient() }
+        BuildMonitor.clientFactory = { UpdateMailboxExecutor.clientFactory() }
+        BuildMonitor.resetPreferredEnvironment()
         MailboxEnrollmentStore.clearAllEnrollments(app)
     }
 
@@ -580,5 +582,89 @@ class UpdateMailboxTest {
         assertEquals(null, MailboxEnrollmentStore.getStagedApk(app, "plus"))
         val proof = MailboxEnrollmentStore.listPendingReceipts(app, enrollment.environmentId).single { it.jobId == "job-notif-off" }
         assertEquals(44L, JSONObject(proof.detailJson!!).getLong("observedVersionCode"))
+    }
+
+    @Test
+    fun buildMonitorPollsConfiguredHostHandlesOlder404AndSurfacesPendingMailboxJobs() = runBlocking {
+        BuildMonitor.resetPreferredEnvironment()
+        enroll(envId = "env-old", token = "tok-old-host")
+        enroll(envId = "env-vps", token = "tok-vps-host")
+        enroll(envId = "env-pc", token = "tok-pc-host")
+
+        val requestedTokens = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                assertEquals("/api/android-updates/mailbox/build-status", request.path)
+                val auth = request.getHeader("Authorization").orEmpty()
+                requestedTokens.add(auth)
+                return when (auth) {
+                    "DPoP tok-old-host" -> MockResponse().setResponseCode(404).setBody("""{"ok":false}""")
+                    "DPoP tok-vps-host" -> MockResponse().setResponseCode(200).setBody(
+                        """{"ok":true,"environmentId":"env-vps","pendingCount":0,"configured":false,"watcherRunning":false,"build":null}""",
+                    )
+                    "DPoP tok-pc-host" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "ok": true,
+                          "environmentId": "env-pc",
+                          "pendingCount": 1,
+                          "configured": true,
+                          "watcherRunning": true,
+                          "lastCompletedShortSha": "5105744e1",
+                          "build": {
+                            "state": "building",
+                            "sourceSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                            "shortSha": "aaaaaaaaaa",
+                            "commitSubject": "feat(mobile): live build monitor",
+                            "attempt": 2,
+                            "stage": "building",
+                            "stageStartedAt": 1700000010000,
+                            "startedAt": 1700000000000,
+                            "updatedAt": 1700000045000,
+                            "activeVariant": "plus",
+                            "currentTask": ":app:compileReleaseKotlin",
+                            "heavyQueue": {
+                              "state": "waiting",
+                              "label": "release plus",
+                              "since": 1700000010000,
+                              "waitingForMemory": false,
+                              "aheadCount": 1,
+                              "running": [{"kind": "check", "label": "check:changed", "minutes": 3}]
+                            },
+                            "jobs": [
+                              {"variant": "plus", "action": "apk", "status": "waiting-turn", "versionCode": 74, "reason": "UpdatesActivity.kt"},
+                              {"variant": "lite", "action": "skip", "status": "skipped", "reason": "No Lite changes"}
+                            ],
+                            "logUpdatedAt": 1700000044000,
+                            "logTail": ["> Task :app:compileReleaseKotlin"],
+                            "error": null
+                          }
+                        }
+                        """.trimIndent(),
+                    )
+                    else -> MockResponse().setResponseCode(401)
+                }
+            }
+        }
+
+        val first = BuildMonitor.poll(app, scanAll = true)
+        assertTrue(first.configured)
+        assertEquals("env-pc", first.environmentId)
+        assertTrue(first.watcherRunning)
+        assertTrue(first.hasPendingMailboxJobs)
+        val build = requireNotNull(first.build)
+        assertEquals("building", build.state)
+        assertEquals(2, build.attempt)
+        assertEquals(":app:compileReleaseKotlin", build.currentTask)
+        assertEquals("waiting", build.heavyQueue?.state)
+        assertEquals(74, build.jobs.first().versionCode)
+        // Older 404 host must not be marked revoked.
+        assertFalse(MailboxEnrollmentStore.getEnrollment(app, "env-old")!!.authRevoked)
+
+        // Subsequent poll hits the remembered builder host directly instead of fanning out.
+        requestedTokens.clear()
+        val second = BuildMonitor.poll(app, scanAll = false)
+        assertEquals("env-pc", second.environmentId)
+        assertEquals(listOf("DPoP tok-pc-host"), requestedTokens)
     }
 }

@@ -1639,7 +1639,7 @@ const layerMakeServer = Layer.unwrap(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
       layerRoutes,
-      AndroidReleaseDelivery.layer,
+      Layer.effectDiscard(AndroidReleaseDelivery.AndroidReleaseDelivery),
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
@@ -1647,41 +1647,45 @@ const layerMakeServer = Layer.unwrap(
       HeapSnapshot.layer,
     );
 
-    return layerServerApplication.pipe(
-      Layer.provide(AndroidUpdateMailbox.layer),
-      Layer.provide(PhoneBridgeBroker.layer),
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
-      Layer.provideMerge(layerRuntimeServices),
-      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
-      Layer.merge(layerTailscaleServe),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+    return layerServerApplication
+      .pipe(
+        Layer.provide(AndroidReleaseDelivery.layer),
+        Layer.provide(AndroidUpdateMailbox.layer),
+        Layer.provide(PhoneBridgeBroker.layer),
+      )
+      .pipe(
+        Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+        Layer.provideMerge(layerRuntimeServices),
+        // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+        Layer.merge(layerTailscaleServe),
+        // One gateway for the sessions that route through it and the /mcp/up route that serves them.
+        Layer.provideMerge(
+          McpGateway.layer.pipe(
+            Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          ),
         ),
-      ),
-      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
-      Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
-      Layer.provide(layerActivation),
-      Layer.provideMerge(
-        RelayTracing.layerServerRelayBroker.pipe(
-          Layer.provide(ManagedPolicy.layer),
-          Layer.provide(layerServerSettings),
+        Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
+        Layer.provideMerge(McpServerIcons.layer),
+        Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+        Layer.provide(layerActivation),
+        Layer.provideMerge(
+          RelayTracing.layerServerRelayBroker.pipe(
+            Layer.provide(ManagedPolicy.layer),
+            Layer.provide(layerServerSettings),
+          ),
         ),
-      ),
-      Layer.provideMerge(
-        Layer.merge(layerHttpServer, ServiceLauncherClient.layerReportTrialMigrations),
-      ),
-      Layer.provide(DatabaseMigrationProgress.layer),
-      Layer.provide(layerApplicationObservability),
-      Layer.provideMerge(FetchHttpClient.layer),
-      Layer.provide(VcsProcess.layer),
-      Layer.provideMerge(AgentScopeLive.layer),
-      Layer.provideMerge(layerPlatformServices),
-      Layer.provideMerge(FeatureFlags.layer),
-      Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
-    );
+        Layer.provideMerge(
+          Layer.merge(layerHttpServer, ServiceLauncherClient.layerReportTrialMigrations),
+        ),
+        Layer.provide(DatabaseMigrationProgress.layer),
+        Layer.provide(layerApplicationObservability),
+        Layer.provideMerge(FetchHttpClient.layer),
+        Layer.provide(VcsProcess.layer),
+        Layer.provideMerge(AgentScopeLive.layer),
+        Layer.provideMerge(layerPlatformServices),
+        Layer.provideMerge(FeatureFlags.layer),
+        Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
+      );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 

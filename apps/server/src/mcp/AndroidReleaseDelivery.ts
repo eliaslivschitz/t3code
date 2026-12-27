@@ -20,6 +20,11 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { AndroidUpdateMailbox as Mailbox } from "./AndroidUpdateMailbox.ts";
 import { PhoneBridgeBroker } from "./PhoneBridgeBroker.ts";
 import {
+  type AndroidReleaseBuildStatusResponse,
+  readAndroidReleaseBuildStatus,
+  UNCONFIGURED_BUILD_STATUS,
+} from "./androidReleaseBuildStatus.ts";
+import {
   InboxItem,
   decodeInbox,
   DeliveryError,
@@ -284,7 +289,10 @@ const fitsApk = (ota: InboxItem, apk: InboxItem) =>
 
 export class AndroidReleaseDelivery extends Context.Service<
   AndroidReleaseDelivery,
-  { readonly drain: () => Effect.Effect<void, DeliveryError> }
+  {
+    readonly drain: () => Effect.Effect<void, DeliveryError>;
+    readonly getBuildStatus: (clientId: string) => Effect.Effect<AndroidReleaseBuildStatusResponse>;
+  }
 >()("t3/mcp/AndroidReleaseDelivery") {}
 export const layerWithConfig = (config: typeof settings.Type) =>
   Layer.effect(
@@ -1526,30 +1534,52 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         ),
         Effect.mapError(deliveryError),
       );
-      return { drain };
+      const getBuildStatus = Effect.fn("AndroidReleaseDelivery.getBuildStatus")(function* (
+        clientId: string,
+      ) {
+        if (clientId !== config.clientId) return UNCONFIGURED_BUILD_STATUS;
+        return yield* readAndroidReleaseBuildStatus({
+          releaseDir: config.releaseDir,
+          sql,
+        });
+      });
+      return { drain, getBuildStatus };
     }),
   );
+
+const disabledLayer = Layer.succeed(AndroidReleaseDelivery, {
+  drain: Effect.fn("AndroidReleaseDelivery.drain")(() => Effect.void),
+  getBuildStatus: Effect.fn("AndroidReleaseDelivery.getBuildStatus")(() =>
+    Effect.succeed(UNCONFIGURED_BUILD_STATUS),
+  ),
+});
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const path = yield* Config.option(Config.String("T3_ANDROID_RELEASE_DELIVERY_CONFIG"));
-    if (Option.isNone(path)) return Layer.empty;
+    if (Option.isNone(path)) return disabledLayer;
     const config = yield* parse(decodeSettings, path.value);
-    return Layer.effectDiscard(
-      Effect.gen(function* () {
-        const delivery = yield* AndroidReleaseDelivery;
-        yield* delivery.drain().pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Android release drain failed", { cause }),
-          ),
-          Effect.andThen(Effect.sleep("45 seconds")),
-          Effect.forever,
-          Effect.forkScoped,
-        );
-      }),
-    ).pipe(Layer.provide(layerWithConfig(config)));
+    return layerWithConfig(config).pipe(
+      Layer.tap((context) =>
+        Effect.gen(function* () {
+          const delivery = yield* AndroidReleaseDelivery;
+          yield* delivery.drain().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Android release drain failed", { cause }),
+            ),
+            Effect.andThen(Effect.sleep("45 seconds")),
+            Effect.forever,
+            Effect.forkScoped,
+          );
+        }).pipe(Effect.provide(context)),
+      ),
+    );
   }),
 ).pipe(
   Layer.catchCause((cause) =>
-    Layer.effectDiscard(Effect.logWarning("Android release delivery disabled", { cause })),
+    Effect.logWarning("Android release delivery disabled", { cause }).pipe(
+      Effect.as(disabledLayer),
+      Layer.unwrap,
+    ),
   ),
 );
