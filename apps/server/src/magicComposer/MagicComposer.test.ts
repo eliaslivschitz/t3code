@@ -9,6 +9,7 @@ import {
   type ServerProvider,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
+  type MagicComposerOverride,
   type MagicComposerRotationEntry,
   type ManagedPolicyDocument,
   ProjectId,
@@ -31,6 +32,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { settingsFlags } from "../mcp/InProcessToolbox.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -166,6 +168,7 @@ function makeTestLayer(options: {
   readonly historyFiles?: Map<string, string>;
   readonly historyStateDir?: string;
   readonly policy?: ManagedPolicyDocument;
+  readonly threadOverrides?: Map<string, MagicComposerOverride>;
 }) {
   const sent: Array<{ commandId: string; threadId: string; messageId: string; text: string }> = [];
   const settingsLayer = ServerSettings.layerTest({
@@ -209,8 +212,14 @@ function makeTestLayer(options: {
         Effect.succeed(Option.fromUndefinedOr(PROJECTS.find((shell) => shell.id === id))),
     } as unknown as ProjectService.ProjectService["Service"]),
     Layer.succeed(ThreadManagementService.ThreadManagementService, {
-      getThreadShell: (threadId: ThreadId) =>
-        Effect.succeed(SHELLS.find((candidate) => candidate.id === threadId) ?? null),
+      getThreadShell: (threadId: ThreadId) => {
+        const found = SHELLS.find((candidate) => candidate.id === threadId);
+        if (!found) return Effect.succeed(null);
+        const override = options.threadOverrides?.get(threadId);
+        return Effect.succeed(
+          override === undefined ? found : { ...found, magicComposerOverride: override },
+        );
+      },
       getThreadRecords: (
         threadId: ThreadId,
         _kinds?: ReadonlyArray<string>,
@@ -2714,6 +2723,121 @@ describe("backtest", () => {
           }),
         ),
       );
+    },
+  );
+});
+
+describe("scoped overrides (project and thread)", () => {
+  it.effect(
+    "applies project and thread overrides consistently across assess, delivery validation, and toolbox flags",
+    () => {
+      const threadOverrides = new Map<string, MagicComposerOverride>();
+      const caller = callerFor("session-scoped");
+      const agentFlow: MagicComposerFlow = {
+        nodes: [
+          { id: "from-thread", type: "from-thread", params: {} },
+          {
+            id: "agent",
+            type: "agent",
+            params: { model: { instanceId: "codex", model: "gpt-5" } },
+          },
+          { id: "send", type: "send", params: {} },
+        ],
+        wires: [
+          { from: "from-thread", out: "out", to: "agent", in: "in" },
+          { from: "agent", out: "out", to: "send", in: "in" },
+        ],
+      };
+      const layer = makeTestLayer({
+        answer: choose({ destination_0: `new:${T3}`, model_0: "m1" }, 0.9),
+        threadOverrides,
+      });
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const composer = yield* MagicComposer.MagicComposer;
+
+        // Project disables new-thread routing.
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [CLINIC]: { magicComposer: { newThreadEnabled: false } },
+          },
+        });
+        const blocked = yield* composer.assess(
+          {
+            text: BUG_PROMPT,
+            target: { kind: "new", projectId: CLINIC },
+            intent: { actionId: "proj-off", revision: 1, environmentId: ENV, source: "user" },
+          },
+          caller,
+        );
+        assert.strictEqual(blocked.reason, "disabled");
+
+        // Project turns confirmation off; thread override forces confirmation on.
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [CLINIC]: {
+              magicComposer: {
+                requireConfirmation: false,
+                allowedDestinations: ["here", "new"],
+              },
+            },
+          },
+        });
+        threadOverrides.set(CLINIC_THREAD, { requireConfirmation: true });
+        const assessed = yield* composer.assess(
+          {
+            ...existing(BUG_PROMPT),
+            intent: {
+              actionId: "thread-override",
+              revision: 1,
+              environmentId: ENV,
+              source: "user",
+            },
+          },
+          caller,
+        );
+        assert.strictEqual(assessed.disposition, "review");
+        assert.ok(assessed.prepared);
+
+        // Changing the thread override invalidates the prepared plan on validate.
+        threadOverrides.set(CLINIC_THREAD, { requireConfirmation: false });
+        const stale = yield* composer.deliver(
+          {
+            operation: "validate",
+            reference: assessed.prepared,
+            taskIds: assessed.tasks!.map(({ id }) => id),
+            confirmed: true,
+          },
+          caller,
+        );
+        assert.strictEqual(stale.reason, "stale_action");
+
+        // Clearing thread and project overrides reverts back to global rules.
+        threadOverrides.delete(CLINIC_THREAD);
+        yield* settings.updateSettings({ projectSettingsOverrides: { [CLINIC]: null } });
+        const backToGlobal = yield* composer.assess(
+          { text: BUG_PROMPT, target: { kind: "new", projectId: CLINIC }, dryRun: true },
+          caller,
+        );
+        assert.notStrictEqual(backToGlobal.reason, "disabled");
+
+        // InProcessToolbox respects drawn agent-only flows and scoped enabled overrides.
+        yield* settings.updateSettings({
+          decisionEngine: { engine: "jev", jevKey: "", geminiKey: "" },
+          magicComposer: { enabled: true, flow: agentFlow },
+        });
+        assert.strictEqual(
+          (yield* settingsFlags(settings, { projectId: CLINIC })).magicComposer,
+          true,
+        );
+        assert.strictEqual(
+          (yield* settingsFlags(settings, {
+            projectId: CLINIC,
+            threadOverride: { enabled: false },
+          })).magicComposer,
+          false,
+        );
+      }).pipe(Effect.provide(layer));
     },
   );
 });

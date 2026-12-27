@@ -757,6 +757,23 @@ it.effect(
         // What the thread opens on is not activity, so the thread keeps its place in lists.
         assert.deepEqual(shell.updatedAt, beforeOpensOnPage.updatedAt);
       }
+      yield* orchestrator.dispatch({
+        type: "thread.magic-composer.set",
+        commandId: CommandId.make("magic-override-set"),
+        threadId,
+        override: { enabled: false, undoMs: 1000 },
+      });
+      assert.deepEqual((yield* projections.getThreadShell(threadId))?.magicComposerOverride, {
+        enabled: false,
+        undoMs: 1000,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.magic-composer.set",
+        commandId: CommandId.make("magic-override-clear"),
+        threadId,
+        override: null,
+      });
+      assert.isUndefined((yield* projections.getThreadShell(threadId))?.magicComposerOverride);
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;

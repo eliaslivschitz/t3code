@@ -21,6 +21,7 @@ import {
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
+import { resolveMagicComposerSettings } from "./magicComposer.ts";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
@@ -157,6 +158,14 @@ function resolveProjectOverrides(
         settings.disabledSkills,
         overrides.disabledSkills,
       );
+      sources[key] = "project";
+      continue;
+    }
+    if (key === "magicComposer") {
+      effective[key] = resolveMagicComposerSettings({
+        global: settings.magicComposer,
+        project: overrides.magicComposer,
+      }).settings;
       sources[key] = "project";
       continue;
     }

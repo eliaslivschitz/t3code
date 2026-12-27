@@ -1,3 +1,6 @@
+import type { MagicComposerOverride, ProjectId } from "@t3tools/contracts";
+import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
+import { isMagicComposerOn, magicComposerFlow } from "@t3tools/shared/magicComposerFlow";
 import type { McpSchema } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,7 +35,39 @@ export class Registry extends Context.Service<Registry, Ref.Ref<InProcessToolbox
 
 export const layer = Layer.effect(Registry, Ref.make<InProcessToolbox | undefined>(undefined));
 
-export const settingsFlags = (serverSettings: ServerSettings.ServerSettingsService["Service"]) =>
+const isAgentOnlyFlow = (composer: Parameters<typeof magicComposerFlow>[0]): boolean => {
+  const flow = magicComposerFlow(composer);
+  const startWire = flow.wires.find((wire) => wire.from === "from-thread" && wire.out === "out");
+  if (startWire === undefined) return false;
+  const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
+  const seen = new Set<string>();
+  const queue = [startWire.to];
+  let sawAgent = false;
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = nodes.get(id);
+    if (node === undefined) continue;
+    if (node.type === "engine" || node.type === "question" || node.type === "split") return false;
+    if (node.type === "agent") {
+      if (node.params.model == null) return false;
+      sawAgent = true;
+    }
+    for (const wire of flow.wires) {
+      if (wire.from === id && wire.out !== "know") queue.push(wire.to);
+    }
+  }
+  return sawAgent;
+};
+
+export const settingsFlags = (
+  serverSettings: ServerSettings.ServerSettingsService["Service"],
+  scope?: {
+    readonly projectId?: ProjectId | null | undefined;
+    readonly threadOverride?: MagicComposerOverride | null | undefined;
+  },
+) =>
   serverSettings.getSettings.pipe(
     Effect.map((settings) => {
       const activeKey =
@@ -40,13 +75,11 @@ export const settingsFlags = (serverSettings: ServerSettings.ServerSettingsServi
           ? settings.decisionEngine.jevKey
           : settings.decisionEngine.geminiKey;
       const decisionEngine = typeof activeKey !== "string" || activeKey.length > 0;
-      const composer = settings.magicComposer;
-      const pipeline = composer.pipeline;
-      const agentOnlyPipeline =
-        pipeline !== undefined &&
-        pipeline.length > 0 &&
-        pipeline.every((stage) => stage === "agent");
-      const agentModel = composer.agentModelSelection;
+      const composer = resolveEffectiveMagicComposerForScope(settings, {
+        projectId: scope?.projectId,
+        threadOverride: scope?.threadOverride,
+        lockedPaths: serverSettings.managedPolicy?.lockedSettings,
+      }).settings;
       return {
         agentFeedback: settings.agentFeedback.mode,
         workflows: settings.workflowsEnabled,
@@ -55,9 +88,7 @@ export const settingsFlags = (serverSettings: ServerSettings.ServerSettingsServi
         decisionEngine,
         beads: settings.beads.enabled,
         magicComposer:
-          composer.enabled &&
-          (decisionEngine ||
-            (agentOnlyPipeline && agentModel !== undefined && agentModel !== null)),
+          isMagicComposerOn(composer, "existing") && (decisionEngine || isAgentOnlyFlow(composer)),
       };
     }),
     Effect.orElseSucceed(() => ({

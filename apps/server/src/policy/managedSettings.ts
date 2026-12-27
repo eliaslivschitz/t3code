@@ -1,13 +1,15 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
+  type MagicComposerSettings,
+  type MagicComposerSettingsPatch,
   type ManagedPolicySetting,
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
   withIdleCompaction,
 } from "@t3tools/contracts";
-import type { MagicComposerWayRules } from "@t3tools/shared/magicComposerFlow";
+import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "@t3tools/shared/magicComposerFlow";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -59,23 +61,6 @@ const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = 
   ["storageCleanup.worktree", "worktreeCleanup"],
 ];
 
-/** A drawn way stands in place of these rules, so none applies while a policy locks one of them. */
-const MAGIC_COMPOSER_WAY_RULES = [
-  "instructions",
-  "projectInstructions",
-  "modelInstructions",
-  "systemProjectIds",
-  "modelRotation",
-  "allowedEfforts",
-  "useMemory",
-  "pipeline",
-  "questions",
-  "agentModelSelection",
-  "onNoDecision",
-  "onDependency",
-  "autoConfidence",
-  "requireConfirmation",
-] as const satisfies ReadonlyArray<keyof MagicComposerWayRules>;
 const MAGIC_COMPOSER_FLOW = ["magicComposer", "flow"];
 
 type Segments = ReadonlyArray<string>;
@@ -203,6 +188,9 @@ export interface ManagedSettings {
   ) =>
     | { readonly _tag: "Allowed"; readonly settings: ServerSettings }
     | { readonly _tag: "Locked"; readonly path: string };
+  readonly vetMagicComposerOverride: (
+    override: MagicComposerSettingsPatch | null | undefined,
+  ) => string | undefined;
   readonly lockedPaths: ReadonlyArray<string>;
   /**
    * Put back into a stripped settings file the values `stored`, the file before this write, held
@@ -226,6 +214,7 @@ export const unmanagedSettings: ManagedSettings = {
   defaults: DEFAULT_SERVER_SETTINGS,
   applyLocks: (settings) => settings,
   vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
+  vetMagicComposerOverride: () => undefined,
   lockedPaths: [],
 };
 
@@ -250,10 +239,32 @@ const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<Segments> =>
   const projects = getPath(encoded, ["projectSettingsOverrides"]);
   const projectTargets = isRecord(projects)
     ? Object.entries(projects)
-        .filter(([, overrides]) => isRecord(overrides) && overrides[head] !== undefined)
+        .filter(([, overrides]) => {
+          if (!isRecord(overrides) || overrides[head] === undefined) return false;
+          // Sparse project Magic Composer overrides inherit absent nested keys; only match keys actually set.
+          if (head === "magicComposer" && entry.segments.length > 1) {
+            return getPath(overrides, entry.segments) !== undefined;
+          }
+          return true;
+        })
         .map(([projectId]) => ["projectSettingsOverrides", projectId, ...entry.segments])
     : [];
   return [entry.segments, ...projectTargets];
+};
+
+const magicComposerFlowTargets = (encoded: unknown): ReadonlyArray<Segments> => {
+  const projects = getPath(encoded, ["projectSettingsOverrides"]);
+  const projectTargets = isRecord(projects)
+    ? Object.entries(projects)
+        .filter(
+          ([, overrides]) =>
+            isRecord(overrides) &&
+            isRecord(overrides.magicComposer) &&
+            overrides.magicComposer.flow !== undefined,
+        )
+        .map(([projectId]) => ["projectSettingsOverrides", projectId, ...MAGIC_COMPOSER_FLOW])
+    : [];
+  return [MAGIC_COMPOSER_FLOW, ...projectTargets];
 };
 
 /**
@@ -289,6 +300,42 @@ const clampDefaultRuntimeModes = (
       ),
     },
   };
+};
+
+const magicComposerFlowBarredBy = (lockedPaths: ReadonlyArray<string>): string | undefined =>
+  lockedPaths.includes("magicComposer.flow")
+    ? undefined
+    : lockedPaths.find((path) =>
+        MAGIC_COMPOSER_WAY_RULE_KEYS.some(
+          (rule) => path === `magicComposer.${rule}` || path.startsWith(`magicComposer.${rule}.`),
+        ),
+      );
+
+/** Shared lock check for Magic Composer overrides across policy writes and thread commands. */
+export const findLockedMagicComposerOverridePath = (
+  lockedPaths: ReadonlyArray<string>,
+  override: MagicComposerSettingsPatch | null | undefined,
+  lockedValues?: Readonly<Partial<MagicComposerSettings>>,
+): string | undefined => {
+  if (override == null || lockedPaths.length === 0) return undefined;
+  if (lockedPaths.includes("magicComposer")) return "magicComposer";
+  for (const [key, value] of Object.entries(override)) {
+    if (value === undefined) continue;
+    const path = `magicComposer.${key}`;
+    const locked = lockedPaths.find(
+      (candidate) => candidate === path || candidate.startsWith(`${path}.`),
+    );
+    if (locked === undefined) continue;
+    if (
+      lockedValues === undefined ||
+      !matchesLock(value, lockedValues[key as keyof MagicComposerSettings])
+    ) {
+      return locked;
+    }
+  }
+  const flowBarredBy = magicComposerFlowBarredBy(lockedPaths);
+  if (flowBarredBy !== undefined && override.flow !== undefined) return flowBarredBy;
+  return undefined;
 };
 
 /**
@@ -469,13 +516,7 @@ export function makeManagedSettings(
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
-  const flowBarredBy = lockedPaths.includes("magicComposer.flow")
-    ? undefined
-    : lockedPaths.find((path) =>
-        MAGIC_COMPOSER_WAY_RULES.some(
-          (rule) => path === `magicComposer.${rule}` || path.startsWith(`magicComposer.${rule}.`),
-        ),
-      );
+  const flowBarredBy = magicComposerFlowBarredBy(lockedPaths);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
@@ -483,6 +524,14 @@ export function makeManagedSettings(
     if (locks.length === 0 && maxRuntimeMode === undefined) return current;
     const cached = lockCache.get(current);
     if (cached !== undefined) return cached;
+    const encoded = encodeSettings(current);
+    const strippedFlows =
+      flowBarredBy === undefined
+        ? encoded
+        : magicComposerFlowTargets(encoded).reduce<unknown>(
+            (tree, target) => setPath(tree, target, undefined),
+            encoded,
+          );
     const locked =
       locks.length === 0
         ? current
@@ -494,9 +543,7 @@ export function makeManagedSettings(
                   (next, target) => setPath(next, target, entry.value),
                   tree,
                 ),
-              flowBarredBy === undefined
-                ? encodeSettings(current)
-                : setPath(encodeSettings(current), MAGIC_COMPOSER_FLOW, undefined),
+              strippedFlows,
             ),
           );
     const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
@@ -504,6 +551,16 @@ export function makeManagedSettings(
       maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
     lockCache.set(current, result);
     return result;
+  };
+
+  const vetMagicComposerOverride: ManagedSettings["vetMagicComposerOverride"] = (override) => {
+    if (override == null || locks.length === 0) return undefined;
+    const lockedValues = Object.fromEntries(
+      lockEntries
+        .filter((entry) => entry.segments[0] === "magicComposer" && entry.segments.length >= 2)
+        .map((entry) => [entry.segments[1]!, entry.decodedValue]),
+    ) as Partial<MagicComposerSettings>;
+    return findLockedMagicComposerOverridePath(lockedPaths, override, lockedValues);
   };
 
   const vetWrite: ManagedSettings["vetWrite"] = (current, next, patch) => {
@@ -529,13 +586,12 @@ export function makeManagedSettings(
         }),
     );
     if (changed !== undefined) return { _tag: "Locked", path: changed.path };
-    const drawn = getPath(after, MAGIC_COMPOSER_FLOW);
-    if (
-      flowBarredBy !== undefined &&
-      drawn !== undefined &&
-      !jsonEqual(drawn, getPath(before, MAGIC_COMPOSER_FLOW))
-    ) {
-      return { _tag: "Locked", path: flowBarredBy };
+    if (flowBarredBy !== undefined) {
+      const barred = magicComposerFlowTargets(after).some((target) => {
+        const value = getPath(after, target);
+        return value !== undefined && !jsonEqual(value, getPath(before, target));
+      });
+      if (barred) return { _tag: "Locked", path: flowBarredBy };
     }
     const kept = locks.reduce<unknown>(
       (tree, entry) =>
@@ -613,6 +669,7 @@ export function makeManagedSettings(
       ),
       applyLocks,
       vetWrite,
+      vetMagicComposerOverride,
       lockedPaths,
     },
   };

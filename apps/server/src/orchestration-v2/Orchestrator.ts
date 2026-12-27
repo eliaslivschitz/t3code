@@ -1,5 +1,7 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
+import { cleanMagicComposerOverride } from "@t3tools/shared/magicComposer";
+import { findLockedMagicComposerOverridePath } from "../policy/managedSettings.ts";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -844,6 +846,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unsnooze":
     case "thread.auto-settle.set":
     case "thread.opens-on-page.set":
+    case "thread.magic-composer.set":
     case "thread.gortex.set":
     case "thread.pin":
     case "thread.unpin":
@@ -4995,6 +4998,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    const initialMagicComposerOverride = cleanMagicComposerOverride(command.magicComposerOverride);
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5009,6 +5013,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(initialMagicComposerOverride === undefined
+        ? {}
+        : { magicComposerOverride: initialMagicComposerOverride }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
       pullRequests:
@@ -5399,6 +5406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unsnooze"
           | "thread.auto-settle.set"
           | "thread.opens-on-page.set"
+          | "thread.magic-composer.set"
           | "thread.gortex.set"
           | "thread.pin"
           | "thread.unpin"
@@ -5551,6 +5559,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (sameThreadGroup(command.group, thread.group)) return;
+    }
+    if (command.type === "thread.magic-composer.set" && command.override !== null) {
+      const lockedPaths = serverSettings.managedPolicy?.lockedSettings ?? [];
+      if (lockedPaths.length > 0) {
+        const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        const deniedPath = findLockedMagicComposerOverridePath(
+          lockedPaths,
+          command.override,
+          currentSettings.magicComposer,
+        );
+        if (deniedPath !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `${deniedPath} is managed by your organization.`,
+          });
+        }
+      }
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -6299,6 +6325,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.opens-on-page.set":
           return { ...thread, opensOnPage: command.enabled };
+        case "thread.magic-composer.set": {
+          const cleaned = cleanMagicComposerOverride(command.override);
+          if (cleaned === undefined) {
+            const { magicComposerOverride: _cleared, ...rest } = thread;
+            return rest;
+          }
+          return { ...thread, magicComposerOverride: cleaned };
+        }
         case "thread.gortex.set":
           return { ...thread, gortexEnabled: command.enabled };
         case "thread.group.set":
@@ -6839,6 +6873,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.auto-settle-set" as const;
         case "thread.opens-on-page.set":
           return "thread.opens-on-page-set" as const;
+        case "thread.magic-composer.set":
+          return "thread.magic-composer-set" as const;
         case "thread.gortex.set":
           return "thread.gortex-set" as const;
         case "thread.pin":
@@ -19218,6 +19254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unsnooze":
       case "thread.auto-settle.set":
       case "thread.opens-on-page.set":
+      case "thread.magic-composer.set":
       case "thread.gortex.set":
       case "thread.pin":
       case "thread.unpin":

@@ -436,6 +436,17 @@ export const MagicComposerSettingsPatch = Schema.Struct({
 });
 export type MagicComposerSettingsPatch = typeof MagicComposerSettingsPatch.Type;
 
+export const MagicComposerOverride = MagicComposerSettingsPatch;
+export type MagicComposerOverride = MagicComposerSettingsPatch;
+
+export const MagicComposerSettingSource = Schema.Literals([
+  "global",
+  "project",
+  "thread",
+  "policy",
+]);
+export type MagicComposerSettingSource = typeof MagicComposerSettingSource.Type;
+
 /** When the user last changed each rule. */
 export const MagicComposerChangedAt = Schema.Struct(
   Record.map(MagicComposerSettingsFields.fields, () => Schema.optionalKey(IsoDateTime)),

@@ -52,7 +52,10 @@ import { isExecSelectionAvailable } from "./routing.ts";
 import { allowedEffortsOf } from "./way.ts";
 import { computeMagicComposerRulesRevision, isDestinationAllowed } from "./rules.ts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
-import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
+import {
+  materializeMagicComposerTasks,
+  resolveEffectiveMagicComposerForScope,
+} from "@t3tools/shared/magicComposer";
 import { isAlwaysConfirmed, isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
 
 const PLAN_TTL_MS = 5 * 60_000;
@@ -360,6 +363,27 @@ export const makeDelivery = Effect.gen(function* () {
   const plans = yield* Ref.make(new Map<string, PreparedPlan>());
   const readShell = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  const resolveRules = Effect.fnUntraced(function* (
+    settings: Parameters<typeof resolveEffectiveMagicComposerForScope>[0],
+    scope: {
+      readonly target?: MagicComposerAssessInput["target"];
+      readonly projectId?: ProjectId | undefined;
+      readonly threadId?: ThreadId | undefined;
+    },
+  ) {
+    const threadId =
+      scope.threadId ?? (scope.target?.kind === "existing" ? scope.target.threadId : undefined);
+    const sourceShell = threadId === undefined ? null : yield* readShell(threadId);
+    const projectId =
+      sourceShell?.projectId ??
+      scope.projectId ??
+      (scope.target?.kind === "new" ? scope.target.projectId : undefined);
+    return resolveEffectiveMagicComposerForScope(settings, {
+      projectId,
+      threadOverride: sourceShell?.magicComposerOverride,
+      lockedPaths: settingsService.managedPolicy?.lockedSettings,
+    }).settings;
+  });
 
   const withIntakeServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(
@@ -410,8 +434,12 @@ export const makeDelivery = Effect.gen(function* () {
     }
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null) return "target_unavailable";
+    const composer = yield* resolveRules(settings, {
+      projectId: input.sourceProjectId ?? input.projectId,
+      threadId: input.sourceThreadId,
+    });
     if (
-      !isMagicComposerOn(settings.magicComposer, input.sourceKind) &&
+      !isMagicComposerOn(composer, input.sourceKind) &&
       !(input.caller._tag === "user" && input.wandOverride)
     ) {
       return "permission_denied";
@@ -477,7 +505,7 @@ export const makeDelivery = Effect.gen(function* () {
         providerList,
         selection,
         now,
-        input.explicitEffort ? undefined : allowedEffortsOf(settings.magicComposer),
+        input.explicitEffort ? undefined : allowedEffortsOf(composer),
       )
     ) {
       return "model_unavailable";
@@ -680,11 +708,16 @@ export const makeDelivery = Effect.gen(function* () {
       }),
     );
 
-  const liveRulesRevision = Effect.fn("MagicComposerDelivery.liveRulesRevision")(function* () {
+  const liveRulesRevision = Effect.fn("MagicComposerDelivery.liveRulesRevision")(function* (
+    input: MagicComposerAssessInput,
+  ) {
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
-    return settings === null
-      ? undefined
-      : computeMagicComposerRulesRevision(settings.magicComposer);
+    if (settings === null) return undefined;
+    const composer = yield* resolveRules(settings, {
+      target: input.target,
+      projectId: input.intent?.projectId,
+    });
+    return computeMagicComposerRulesRevision(composer);
   });
 
   const requestFingerprintFor = (
@@ -698,7 +731,7 @@ export const makeDelivery = Effect.gen(function* () {
   )(function* (input, caller) {
     const intent = input.intent;
     if (intent === undefined || input.dryRun === true) return undefined;
-    const rulesRevision = yield* liveRulesRevision();
+    const rulesRevision = yield* liveRulesRevision(input);
     const requestFingerprint = requestFingerprintFor(input, caller, rulesRevision);
     const current = yield* Ref.get(plans);
     const plan = [...current.values()].find((candidate) =>
@@ -806,10 +839,17 @@ export const makeDelivery = Effect.gen(function* () {
       const preparedSettings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed(() => null),
       );
-      const liveRevision =
+      const preparedComposer =
         preparedSettings === null
           ? undefined
-          : computeMagicComposerRulesRevision(preparedSettings.magicComposer);
+          : yield* resolveRules(preparedSettings, {
+              target: input.target,
+              projectId: intent.projectId,
+            });
+      const liveRevision =
+        preparedComposer === undefined
+          ? undefined
+          : computeMagicComposerRulesRevision(preparedComposer);
       if (
         assessment.rulesRevision !== undefined &&
         liveRevision !== undefined &&
@@ -959,8 +999,8 @@ export const makeDelivery = Effect.gen(function* () {
         expiresAt: now + PLAN_TTL_MS,
         ...(revalidate === undefined ? {} : { revalidate }),
         ...(onFirstAccepted === undefined ? {} : { onFirstAccepted }),
-        ...(preparedSettings?.magicComposer.recordTasks !== undefined
-          ? { recordTasks: preparedSettings.magicComposer.recordTasks }
+        ...(preparedComposer?.recordTasks !== undefined
+          ? { recordTasks: preparedComposer.recordTasks }
           : {}),
         validationPassed: false,
         commitStarted: false,
@@ -1199,10 +1239,17 @@ export const makeDelivery = Effect.gen(function* () {
               const settings = yield* settingsService.getSettings.pipe(
                 Effect.orElseSucceed(() => null),
               );
-              const liveRevision =
+              const liveComposer =
                 settings === null
                   ? undefined
-                  : computeMagicComposerRulesRevision(settings.magicComposer);
+                  : yield* resolveRules(settings, {
+                      target: plan.input.target,
+                      projectId: plan.input.intent?.projectId,
+                    });
+              const liveRevision =
+                liveComposer === undefined
+                  ? undefined
+                  : computeMagicComposerRulesRevision(liveComposer);
               if (
                 plan.assessment.rulesRevision !== undefined &&
                 plan.assessment.rulesRevision !== liveRevision
@@ -1210,17 +1257,16 @@ export const makeDelivery = Effect.gen(function* () {
                 return invalid(plan, input.operation, selected, "stale_action");
               }
               if (
-                settings !== null &&
+                liveComposer !== undefined &&
                 selected.some(
-                  ({ task }) =>
-                    !isDestinationAllowed(settings.magicComposer, task.destination._tag),
+                  ({ task }) => !isDestinationAllowed(liveComposer, task.destination._tag),
                 )
               ) {
                 return invalid(plan, input.operation, selected, "stale_action");
               }
               if (
                 (plan.assessment.needsConfirmation === true ||
-                  (settings !== null && isAlwaysConfirmed(settings.magicComposer))) &&
+                  (liveComposer !== undefined && isAlwaysConfirmed(liveComposer))) &&
                 input.confirmed !== true
               ) {
                 return invalid(plan, input.operation, selected, "permission_denied");
@@ -1518,7 +1564,13 @@ export const makeDelivery = Effect.gen(function* () {
     const record = plan.onFirstAccepted;
     return Effect.gen(function* () {
       const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
-      const recordTasks = settings === null ? plan.recordTasks : settings.magicComposer.recordTasks;
+      const recordTasks =
+        settings === null
+          ? plan.recordTasks
+          : (yield* resolveRules(settings, {
+              target: plan.input.target,
+              projectId: plan.input.intent?.projectId,
+            })).recordTasks;
       if (recordTasks === false) return;
       const destination = task.task.destination._tag;
       const legacy =

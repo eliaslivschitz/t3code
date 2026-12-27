@@ -1,10 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProjectId, type MagicComposerRouteTask } from "@t3tools/contracts";
+import {
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
+  ProjectId,
+  type MagicComposerFlow,
+  type MagicComposerRouteTask,
+} from "@t3tools/contracts";
 
 import {
+  cleanMagicComposerOverride,
   magicComposerProjectKey,
   materializeMagicComposerTasks,
+  resolveMagicComposerSettings,
   shouldSkipMagicAssess,
+  stripMagicComposerOverrideKeys,
 } from "./magicComposer.ts";
 
 const routeTask = (
@@ -383,5 +391,99 @@ describe("magicComposerProjectKey", () => {
       magicComposerProjectKey({ id: ProjectId.make("id-here"), workspaceRoot: "/srv/app" }),
       "id-here",
     );
+  });
+});
+
+describe("resolveMagicComposerSettings", () => {
+  const sampleFlow: MagicComposerFlow = {
+    nodes: [{ id: "from-thread", type: "from-thread", params: {} }],
+    wires: [],
+  };
+
+  it("inherits global -> project -> thread, tracks sources, and reverts cleanly", () => {
+    const global = {
+      ...DEFAULT_MAGIC_COMPOSER_SETTINGS,
+      enabled: true,
+      autoConfidence: 0.9,
+      undoMs: 6000,
+      allowedDestinations: ["here", "thread"] as const,
+      flow: sampleFlow,
+    };
+    const project = {
+      autoConfidence: 0.7,
+      undoMs: 2000,
+    };
+    const thread = {
+      undoMs: 0,
+      allowedDestinations: null,
+    };
+
+    const resolved = resolveMagicComposerSettings({ global, project, thread });
+    assert.strictEqual(resolved.settings.enabled, true);
+    assert.strictEqual(resolved.sources.enabled, "global");
+    assert.strictEqual(resolved.settings.autoConfidence, 0.7);
+    assert.strictEqual(resolved.sources.autoConfidence, "project");
+    assert.strictEqual(resolved.settings.undoMs, 0);
+    assert.strictEqual(resolved.sources.undoMs, "thread");
+    assert.isUndefined(resolved.settings.allowedDestinations);
+    assert.strictEqual(resolved.sources.allowedDestinations, "thread");
+    // A way rule set by project without flow supersedes the inherited global flow.
+    assert.isUndefined(resolved.settings.flow);
+    assert.strictEqual(resolved.sources.flow, "project");
+    assert.strictEqual(resolved.hasProjectOverride, true);
+    assert.strictEqual(resolved.hasThreadOverride, true);
+
+    // Reverting a single key falls back to the parent layer; clearing all keys restores inheritance.
+    const revertedThread = stripMagicComposerOverrideKeys(thread, ["undoMs"]);
+    assert.deepStrictEqual(revertedThread, { allowedDestinations: null });
+    assert.strictEqual(
+      resolveMagicComposerSettings({ global, project, thread: revertedThread }).settings.undoMs,
+      2000,
+    );
+    assert.isUndefined(cleanMagicComposerOverride({}));
+  });
+
+  it("keeps an inherited flow when a higher layer only overrides non-way rules", () => {
+    const global = {
+      ...DEFAULT_MAGIC_COMPOSER_SETTINGS,
+      enabled: true,
+      flow: sampleFlow,
+    };
+    const resolved = resolveMagicComposerSettings({
+      global,
+      project: { undoMs: 1000, openDestination: true },
+      thread: { detailLevel: "expanded" },
+    });
+    assert.deepStrictEqual(resolved.settings.flow, sampleFlow);
+    assert.strictEqual(resolved.sources.flow, "global");
+    assert.strictEqual(resolved.settings.undoMs, 1000);
+    assert.strictEqual(resolved.settings.openDestination, true);
+    assert.strictEqual(resolved.settings.detailLevel, "expanded");
+  });
+
+  it("enforces managed policy locks over both project and thread overrides", () => {
+    const global = {
+      ...DEFAULT_MAGIC_COMPOSER_SETTINGS,
+      enabled: false,
+      pipeline: ["engine"] as const,
+      allowedDestinations: ["here"] as const,
+    };
+    const resolved = resolveMagicComposerSettings({
+      global,
+      project: { enabled: true, pipeline: ["agent"], flow: sampleFlow },
+      thread: { allowedDestinations: ["new", "here"] },
+      policy: {
+        lockedPaths: ["magicComposer.pipeline", "magicComposer.allowedDestinations"],
+        lockedSettings: global,
+      },
+    });
+    assert.strictEqual(resolved.settings.enabled, true);
+    assert.strictEqual(resolved.sources.enabled, "project");
+    assert.deepStrictEqual(resolved.settings.pipeline, ["engine"]);
+    assert.strictEqual(resolved.sources.pipeline, "policy");
+    assert.deepStrictEqual(resolved.settings.allowedDestinations, ["here"]);
+    assert.strictEqual(resolved.sources.allowedDestinations, "policy");
+    assert.isUndefined(resolved.settings.flow);
+    assert.strictEqual(resolved.sources.flow, "policy");
   });
 });

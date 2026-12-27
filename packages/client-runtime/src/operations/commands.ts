@@ -13,6 +13,7 @@ import {
   type ChatAttachment,
   MessageId,
   type ModelSelection,
+  type MagicComposerOverride,
   type NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
@@ -768,6 +769,20 @@ export const setThreadOpensOnPage = Effect.fn("EnvironmentCommands.setThreadOpen
     });
   },
 );
+
+export interface SetThreadMagicComposerOverrideInput extends ThreadCommandInput {
+  readonly override: MagicComposerOverride | null;
+}
+export const setThreadMagicComposerOverride = Effect.fn(
+  "EnvironmentCommands.setThreadMagicComposerOverride",
+)(function* (input: SetThreadMagicComposerOverrideInput) {
+  return yield* dispatch({
+    type: "thread.magic-composer.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    override: input.override,
+  });
+});
 
 export interface SetThreadGortexInput extends ThreadCommandInput {
   readonly enabled: boolean;

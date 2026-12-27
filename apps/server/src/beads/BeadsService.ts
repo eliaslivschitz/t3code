@@ -28,6 +28,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -759,12 +760,17 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     Effect.orElseSucceed(() => DEFAULT_BEADS_SETTINGS),
     Effect.tap((settings) => Effect.sync(() => reconcile(settings))),
   );
-  const magicComposerCanDeduplicate = serverSettings.getSettings.pipe(
-    Effect.map(
-      (settings) => settings.magicComposer.enabled || settings.magicComposer.newThreadEnabled,
-    ),
-    Effect.orElseSucceed(() => false),
-  );
+  const magicComposerCanDeduplicate = (projectId: ProjectId) =>
+    serverSettings.getSettings.pipe(
+      Effect.map((settings) => {
+        const mc = resolveEffectiveMagicComposerForScope(settings, {
+          projectId,
+          lockedPaths: serverSettings.managedPolicy?.lockedSettings,
+        }).settings;
+        return mc.enabled || mc.newThreadEnabled;
+      }),
+      Effect.orElseSucceed(() => false),
+    );
 
   const stopAll = () => Promise.all([...serves.values()].map(stopServe)).then(() => undefined);
 
@@ -1464,13 +1470,13 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     if (message === undefined || httpRequest.dedupeMessageCreate !== true) {
       return yield* rawRequest(projectId, httpRequest);
     }
-    const composerEnabled = yield* magicComposerCanDeduplicate;
+    const composerEnabled = yield* magicComposerCanDeduplicate(projectId);
     if (!composerEnabled || !(yield* canServe(projectId))) {
       return yield* rawRequest(projectId, httpRequest);
     }
     return yield* issueCreateLock.withPermits(1)(
       Effect.gen(function* () {
-        if (!(yield* magicComposerCanDeduplicate) || !(yield* canServe(projectId))) {
+        if (!(yield* magicComposerCanDeduplicate(projectId)) || !(yield* canServe(projectId))) {
           return yield* rawRequest(projectId, httpRequest);
         }
         const page = yield* queryMessageIssues(projectId, message.threadId, message.messageId);

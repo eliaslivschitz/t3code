@@ -44,6 +44,7 @@ import {
 import {
   materializeMagicComposerTasks,
   namesMagicComposerProject,
+  resolveEffectiveMagicComposerForScope,
   shouldSkipMagicAssess,
 } from "@t3tools/shared/magicComposer";
 import {
@@ -619,6 +620,31 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   });
 
   const readSettings = settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+  const resolveSettingsForScope = Effect.fnUntraced(function* (
+    saved: ServerSettingsValue | null,
+    scope: {
+      readonly target?: MagicComposerAssessInput["target"];
+      readonly projectId?: ProjectId | undefined;
+    },
+  ) {
+    if (saved === null) return null;
+    const sourceShell =
+      scope.target?.kind === "existing"
+        ? yield* threadManagement
+            .getThreadShell(scope.target.threadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const projectId =
+      sourceShell?.projectId ??
+      scope.projectId ??
+      (scope.target?.kind === "new" ? scope.target.projectId : undefined);
+    const effective = resolveEffectiveMagicComposerForScope(saved, {
+      projectId,
+      threadOverride: sourceShell?.magicComposerOverride,
+      lockedPaths: policy.settings.lockedPaths,
+    }).settings;
+    return { ...saved, magicComposer: effective };
+  });
   /** A try reaches no further than a save, which an administrator's policy can refuse. */
   const asIfSaved = Effect.fnUntraced(function* (
     saved: ServerSettingsValue,
@@ -1664,7 +1690,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       }
       const allowOverride =
         caller?._tag === "user" && intent !== undefined && input.dryRun !== true;
-      const saved = yield* readSettings;
+      const saved = yield* resolveSettingsForScope(yield* readSettings, {
+        target: input.target,
+        projectId: intent?.projectId,
+      });
       const settings =
         saved === null || input.settings === undefined
           ? saved
@@ -1841,7 +1870,9 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       },
     ),
     suggestAgentModel: Effect.fn("MagicComposer.suggestAgentModel")(function* (input) {
-      const settings = yield* readSettings;
+      const settings = yield* resolveSettingsForScope(yield* readSettings, {
+        projectId: input.projectId,
+      });
       if (
         settings === null ||
         !isMagicComposerOn(settings.magicComposer, "new") ||
@@ -1874,12 +1905,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       );
     }),
     backtest: Effect.fn("MagicComposer.backtest")(function* (input) {
-      const settings = yield* settingsService.getSettings.pipe(
+      const saved = yield* settingsService.getSettings.pipe(
         Effect.tapError((cause) => Effect.logWarning("MagicComposer: replaced a failure", cause)),
         Effect.mapError(
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
       );
+      const settings =
+        (yield* resolveSettingsForScope(saved, { projectId: input.projectId })) ?? saved;
       const way = yield* wayHere(settings.magicComposer);
       const systemProjectIds = yield* Effect.forEach(way.contexts, (context) =>
         systemProjectsHere(
