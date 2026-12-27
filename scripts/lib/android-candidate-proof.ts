@@ -140,9 +140,12 @@ export const measureCandidateProof = Effect.fn("measureCandidateProof")(function
   readonly repoRoot: string;
   readonly variant: PersonalAndroidVariant;
 }) {
-  const [measured, updateCertificate] = yield* Effect.all([
-    resolveAndroidRuntime(options.repoRoot, options.variant),
-    readVariantCertificateFingerprint(options.repoRoot, options.variant),
-  ]);
+  const [measured, updateCertificate] = yield* Effect.all(
+    [
+      resolveAndroidRuntime(options.repoRoot, options.variant),
+      readVariantCertificateFingerprint(options.repoRoot, options.variant),
+    ],
+    { concurrency: "unbounded" },
+  );
   return { ...measured, updateCertificate } satisfies MeasuredCandidateProof;
 });

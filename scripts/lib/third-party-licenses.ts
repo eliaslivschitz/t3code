@@ -132,6 +132,30 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
 ]);
 const FIRST_PARTY_PACKAGE_PREFIX = "@t3tools/";
 
+const MAX_FILE_SYSTEM_OPERATIONS = 32;
+let activeFileSystemOperations = 0;
+const waitingFileSystemOperations: Array<() => void> = [];
+
+/** Wrap single operations only: one that waits for another limited one can deadlock. */
+async function limitFileSystem<T>(operation: () => Promise<T>): Promise<T> {
+  if (activeFileSystemOperations >= MAX_FILE_SYSTEM_OPERATIONS) {
+    await new Promise<void>((resolve) => waitingFileSystemOperations.push(resolve));
+  } else {
+    activeFileSystemOperations += 1;
+  }
+  try {
+    return await operation();
+  } finally {
+    const next = waitingFileSystemOperations.shift();
+    if (next) next();
+    else activeFileSystemOperations -= 1;
+  }
+}
+
+function readText(path: string | URL): Promise<string> {
+  return limitFileSystem(() => NodeFSP.readFile(path, "utf8"));
+}
+
 function isNoticeTextFile(fileName: string): boolean {
   return (
     NOTICE_FILE_PATTERN.test(fileName) &&
@@ -300,7 +324,7 @@ async function readConfig(configFile: string | URL | undefined): Promise<{
     return { config: EMPTY_CONFIG, directory: NodePath.resolve(".") };
   }
   const configPath = asPath(configFile);
-  const source = await NodeFSP.readFile(configPath, "utf8");
+  const source = await readText(configPath);
   const decoded = JSON.parse(source) as unknown;
   if (!isRecord(decoded)) throw new Error("Third-party license config must contain an object.");
   return {
@@ -338,7 +362,7 @@ async function readSpdxLicense(
   licenseId: string,
 ): Promise<SpdxLicenseDetails | null> {
   try {
-    const source = await NodeFSP.readFile(spdxTemplatePath(configDirectory, licenseId), "utf8");
+    const source = await readText(spdxTemplatePath(configDirectory, licenseId));
     return decodeSpdxLicenseDetails(JSON.parse(source) as unknown, licenseId);
   } catch (error) {
     const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
@@ -429,7 +453,7 @@ export async function syncThirdPartyLicenseNotices(configFile: string | URL): Pr
 }
 
 async function readPackageJson(packageJsonPath: string): Promise<PackageJson> {
-  const source = await NodeFSP.readFile(packageJsonPath, "utf8");
+  const source = await readText(packageJsonPath);
   const value = JSON.parse(source) as unknown;
   if (!isRecord(value)) throw new Error(`Package manifest is not an object: ${packageJsonPath}`);
   return value as PackageJson;
@@ -442,67 +466,98 @@ function packageIdentity(packageJson: PackageJson, packageRoot: string): string 
   return `${name}@${version}`;
 }
 
+interface ResolvedPackage {
+  readonly packageJson: PackageJson;
+  readonly packageRoot: string;
+}
+
+type PackageReader = (directory: string) => Promise<ResolvedPackage | null>;
+
+function memoizeByPath<T>(load: (path: string) => Promise<T>): (path: string) => Promise<T> {
+  const results = new Map<string, Promise<T>>();
+  return (path) => {
+    let result = results.get(path);
+    if (!result) {
+      result = load(path);
+      results.set(path, result);
+    }
+    return result;
+  };
+}
+
+function createPackageReader(): PackageReader {
+  const readPackage: PackageReader = memoizeByPath(async (directory) => {
+    try {
+      const packageRoot = await limitFileSystem(() => NodeFSP.realpath(directory));
+      if (packageRoot !== directory) return await readPackage(packageRoot);
+      const packageJson = await readPackageJson(NodePath.join(packageRoot, "package.json"));
+      return { packageJson, packageRoot };
+    } catch (error) {
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw error;
+    }
+  });
+  return readPackage;
+}
+
 async function findPackageRoot(
-  resolvedPath: string,
+  directory: string,
+  readPackage: PackageReader,
   expectedName?: string,
-): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
-  let current = NodePath.dirname(resolvedPath);
+): Promise<ResolvedPackage | null> {
+  let current = directory;
   const root = NodePath.parse(current).root;
 
   while (current !== root) {
-    const packageJsonPath = NodePath.join(current, "package.json");
-    try {
-      const packageJson = await readPackageJson(packageJsonPath);
-      const matchesExpectedPackage =
-        expectedName !== undefined
-          ? packageJson.name === expectedName
-          : typeof packageJson.name === "string" && typeof packageJson.version === "string";
-      if (matchesExpectedPackage) {
-        return { packageJson, packageRoot: await NodeFSP.realpath(current) };
-      }
-    } catch (error) {
-      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    const found = await readPackage(current);
+    if (
+      found &&
+      (expectedName !== undefined
+        ? found.packageJson.name === expectedName
+        : typeof found.packageJson.name === "string" &&
+          typeof found.packageJson.version === "string")
+    ) {
+      return found;
     }
     current = NodePath.dirname(current);
   }
   return null;
 }
 
-async function resolveDependencyPackage(
+async function resolveWithNode(
   dependencyName: string,
   fromPackageJsonPath: string,
-): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
+  readPackage: PackageReader,
+): Promise<ResolvedPackage | null> {
   const requireFromPackage = NodeModule.createRequire(fromPackageJsonPath);
-  const candidates = [`${dependencyName}/package.json`, dependencyName];
-  for (const candidate of candidates) {
+  for (const candidate of [`${dependencyName}/package.json`, dependencyName]) {
     try {
       const resolved = requireFromPackage.resolve(candidate);
-      const found = await findPackageRoot(resolved, dependencyName);
+      if (!NodePath.isAbsolute(resolved)) continue;
+      const found = await findPackageRoot(NodePath.dirname(resolved), readPackage, dependencyName);
       if (found) return found;
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code !== "MODULE_NOT_FOUND" && code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") throw error;
     }
   }
-
-  let current = NodePath.dirname(fromPackageJsonPath);
-  const root = NodePath.parse(current).root;
-  while (true) {
-    const packageRoot = NodePath.join(current, "node_modules", dependencyName);
-    try {
-      const packageJson = await readPackageJson(NodePath.join(packageRoot, "package.json"));
-      if (packageJson.name === dependencyName) {
-        return { packageJson, packageRoot: await NodeFSP.realpath(packageRoot) };
-      }
-    } catch (error) {
-      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
-    }
-    if (current === root) break;
-    current = NodePath.dirname(current);
-  }
   return null;
+}
+
+/** Without `exports`, or when they list it unchanged, Node resolves `<name>/package.json` to this very file. */
+function exportsOwnManifest({ exports }: PackageJson): boolean {
+  return (
+    exports === undefined ||
+    exports === null ||
+    (isRecord(exports) && exports["./package.json"] === "./package.json")
+  );
+}
+
+function isFirstPartyPackage(packageJson: PackageJson): boolean {
+  return (
+    typeof packageJson.name === "string" && packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)
+  );
 }
 
 function dependencyNames(packageJson: PackageJson): ReadonlyArray<string> {
@@ -544,7 +599,7 @@ function isDeclared(value: unknown): boolean {
 
 async function fileExists(path: string): Promise<boolean> {
   try {
-    await NodeFSP.access(path);
+    await limitFileSystem(() => NodeFSP.access(path));
     return true;
   } catch {
     return false;
@@ -581,38 +636,77 @@ async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string):
 
 async function collectProductionDependencyPackages(
   packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>,
+  readPackage: PackageReader,
 ): Promise<PackageCollection> {
   const collection: PackageCollection = {
     byIdentity: new Map(),
   };
-  const visited = new Set<string>();
-  // Bundles share most of their tree, so the same edge would otherwise be resolved once per bundle.
-  const resolutions = new Map<string, ReturnType<typeof resolveDependencyPackage>>();
+  const resolvedDependencies = new Map<string, ReadonlyArray<ResolvedPackage>>();
+  const directoryExists = memoizeByPath(fileExists);
+  const nodeResolutions = new Map<string, ReturnType<typeof resolveWithNode>>();
 
-  const visitManifest = async (
+  const existingSearchPaths = async (packageJsonPath: string): Promise<ReadonlyArray<string>> => {
+    const { resolve } = NodeModule.createRequire(packageJsonPath);
+    // Every bare specifier shares these paths, except a builtin's name, which has none.
+    const searchPaths = resolve.paths("package/package.json") ?? [];
+    const exists = await Promise.all(searchPaths.map(directoryExists));
+    return searchPaths.filter((_, index) => exists[index]);
+  };
+
+  const resolveDependency = async (
+    name: string,
     packageJsonPath: string,
-    bundle: string,
-    packageJson: PackageJson,
-  ): Promise<void> => {
-    for (const dependencyName of dependencyNames(packageJson)) {
-      const edge = `${packageJsonPath}\0${dependencyName}`;
-      let resolution = resolutions.get(edge);
+    searchPaths: ReadonlyArray<string>,
+  ): Promise<ResolvedPackage | null> => {
+    for (const searchPath of searchPaths) {
+      const found = await readPackage(NodePath.join(searchPath, name));
+      if (!found) continue;
+      const matches = found.packageJson.name === name;
+      if (matches && exportsOwnManifest(found.packageJson)) return found;
+      // What Node resolves inside a package does not depend on who asks, so ask once per package.
+      const key = `${found.packageRoot}\0${name}`;
+      let resolution = nodeResolutions.get(key);
       if (!resolution) {
-        resolution = resolveDependencyPackage(dependencyName, packageJsonPath);
-        resolutions.set(edge, resolution);
+        resolution = resolveWithNode(name, packageJsonPath, readPackage);
+        nodeResolutions.set(key, resolution);
       }
       const resolved = await resolution;
-      if (!resolved) continue;
+      if (resolved) return resolved;
+      if (matches) return found;
+    }
+    return null;
+  };
+
+  // Keyed by manifest path, because two root manifests can share a directory.
+  const resolveTree = async (packageJsonPath: string, packageJson: PackageJson): Promise<void> => {
+    if (resolvedDependencies.has(packageJsonPath)) return;
+    resolvedDependencies.set(packageJsonPath, []);
+    const names = dependencyNames(packageJson);
+    if (names.length === 0) return;
+    const searchPaths = await existingSearchPaths(packageJsonPath);
+    const resolutions = await Promise.all(
+      names.map((name) => resolveDependency(name, packageJsonPath, searchPaths)),
+    );
+    const dependencies = resolutions.filter((resolved) => resolved !== null);
+    resolvedDependencies.set(packageJsonPath, dependencies);
+    await Promise.all(
+      dependencies.map((dependency) =>
+        resolveTree(NodePath.join(dependency.packageRoot, "package.json"), dependency.packageJson),
+      ),
+    );
+  };
+
+  // The first package visited wins for shared identities, so collecting stays in dependency order.
+  const visited = new Set<string>();
+  const collect = async (packageJsonPath: string, bundle: string): Promise<void> => {
+    for (const resolved of resolvedDependencies.get(packageJsonPath) ?? []) {
       const visitKey = `${bundle}:${resolved.packageRoot}`;
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
 
-      const dependencyPackageJsonPath = NodePath.join(resolved.packageRoot, "package.json");
-      const name =
-        typeof resolved.packageJson.name === "string" ? resolved.packageJson.name : dependencyName;
       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
       if (
-        !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
+        !isFirstPartyPackage(resolved.packageJson) &&
         !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
       ) {
         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
@@ -628,13 +722,18 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
+      await collect(NodePath.join(resolved.packageRoot, "package.json"), bundle);
     }
   };
 
+  await Promise.all(
+    packageManifests.map(async (manifest) => {
+      const path = asPath(manifest.path);
+      await resolveTree(path, await readPackageJson(path));
+    }),
+  );
   for (const manifest of packageManifests) {
-    const path = asPath(manifest.path);
-    await visitManifest(path, manifest.bundle, await readPackageJson(path));
+    await collect(asPath(manifest.path), manifest.bundle);
   }
   return collection;
 }
@@ -658,26 +757,29 @@ async function addBundledModulePackages(
   collection: PackageCollection,
   moduleIds: ReadonlyArray<string>,
   bundle: string,
+  readPackage: PackageReader,
 ): Promise<void> {
-  const scanned = new Set<string>();
-  for (const moduleId of moduleIds) {
-    const filePath = moduleFilePath(moduleId);
-    if (!filePath) continue;
-    let found: Awaited<ReturnType<typeof findPackageRoot>>;
-    try {
-      // Resolve symlinks before grouping: neighbouring links can point into different packages.
-      const resolved = await NodeFSP.realpath(filePath);
-      const directory = NodePath.dirname(resolved);
-      if (scanned.has(directory)) continue;
-      scanned.add(directory);
-      found = await findPackageRoot(resolved);
-    } catch (error) {
-      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
-      if (code === "ENOENT" || code === "ENOTDIR") continue;
-      throw error;
-    }
-    if (!found || typeof found.packageJson.name !== "string") continue;
-    if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
+  // Resolve symlinks before grouping: neighbouring links can point into different packages.
+  const directories = await Promise.all(
+    moduleIds.map(async (moduleId) => {
+      const filePath = moduleFilePath(moduleId);
+      if (!filePath) return null;
+      try {
+        return NodePath.dirname(await limitFileSystem(() => NodeFSP.realpath(filePath)));
+      } catch (error) {
+        const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw error;
+      }
+    }),
+  );
+  const packages = await Promise.all(
+    [...new Set(directories)].map((directory) =>
+      directory === null ? null : findPackageRoot(directory, readPackage),
+    ),
+  );
+  for (const found of packages) {
+    if (!found || isFirstPartyPackage(found.packageJson)) continue;
     const identity = packageIdentity(found.packageJson, found.packageRoot);
     const existing = collection.byIdentity.get(identity);
     if (existing) {
@@ -744,59 +846,47 @@ function packageSourceUrl(packageJson: PackageJson): string | null {
   return normalizeRepositoryUrl(packageJson.repository);
 }
 
+type NoticeReader = (packageRoot: string) => Promise<string | null>;
+
 async function readPackageNoticeText(packageRoot: string): Promise<string | null> {
   const noticeFiles: string[] = [];
-  const rootEntries = await NodeFSP.readdir(packageRoot, { withFileTypes: true });
-  noticeFiles.push(
-    ...rootEntries
-      .filter((entry) => entry.isFile() && isNoticeTextFile(entry.name))
-      .map((entry) => entry.name),
-  );
-
-  const collectNestedNoticeFiles = async (directory: string, depth: number): Promise<void> => {
-    const directoryEntries = await NodeFSP.readdir(NodePath.join(packageRoot, directory), {
-      withFileTypes: true,
-    });
+  const collectNoticeFiles = async (directory: string, depth: number): Promise<void> => {
+    const entries = await limitFileSystem(() =>
+      NodeFSP.readdir(NodePath.join(packageRoot, directory), { withFileTypes: true }),
+    );
     const isLicenseDirectory = NodePath.basename(directory).toLowerCase() === "licenses";
+    const subdirectories: string[] = [];
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (depth > 0 && entry.name !== "node_modules" && entry.name !== ".git") {
+          subdirectories.push(NodePath.join(directory, entry.name));
+        }
+      } else if (
+        entry.isFile() &&
+        (isNoticeTextFile(entry.name) ||
+          (isLicenseDirectory &&
+            NOTICE_TEXT_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())))
+      ) {
+        noticeFiles.push(NodePath.join(directory, entry.name));
+      }
+    }
     await Promise.all(
-      directoryEntries.map(async (entry) => {
-        const relativePath = NodePath.join(directory, entry.name);
-        if (
-          entry.isFile() &&
-          (isNoticeTextFile(entry.name) ||
-            (isLicenseDirectory &&
-              NOTICE_TEXT_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())))
-        ) {
-          noticeFiles.push(relativePath);
-          return;
-        }
-        if (
-          depth > 0 &&
-          entry.isDirectory() &&
-          entry.name !== "node_modules" &&
-          entry.name !== ".git"
-        ) {
-          await collectNestedNoticeFiles(relativePath, depth - 1);
-        }
-      }),
+      subdirectories.map((subdirectory) => collectNoticeFiles(subdirectory, depth - 1)),
     );
   };
-  await Promise.all(
-    rootEntries
-      .filter(
-        (entry) => entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git",
-      )
-      .map((entry) => collectNestedNoticeFiles(entry.name, 2)),
-  );
+  await collectNoticeFiles("", 3);
   noticeFiles.sort((left, right) => left.localeCompare(right));
-  if (noticeFiles.length === 0) return null;
 
-  const sections: string[] = [];
-  for (const fileName of noticeFiles) {
-    const contents = (await NodeFSP.readFile(NodePath.join(packageRoot, fileName), "utf8")).trim();
-    if (contents.length === 0) continue;
-    sections.push(noticeFiles.length === 1 ? contents : `${fileName}\n\n${contents}`);
-  }
+  const contents = await Promise.all(
+    noticeFiles.map(async (fileName) =>
+      (await readText(NodePath.join(packageRoot, fileName))).trim(),
+    ),
+  );
+  const sections = noticeFiles.flatMap((fileName, index) => {
+    const text = contents[index];
+    if (!text) return [];
+    return [noticeFiles.length === 1 ? text : `${fileName}\n\n${text}`];
+  });
   return sections.length > 0 ? sections.join("\n\n---\n\n") : null;
 }
 
@@ -805,36 +895,18 @@ function repositoryNoticeKey(packageJson: PackageJson, license: string): string 
   return repositoryUrl ? `${repositoryUrl.toLowerCase()}\n${license.toLowerCase()}` : null;
 }
 
-async function collectRepositoryNotices(
+async function findRepositoryNotice(
   collection: PackageCollection,
-  packageNotices: Map<string, Promise<string | null>>,
-): Promise<ReadonlyMap<string, string>> {
-  const notices = new Map<string, string>();
-  const candidates = await Promise.all(
-    [...collection.byIdentity.values()].map(async (collected) => {
-      const license = normalizeLicense(collected.packageJson);
-      if (!license) return null;
-      const key = repositoryNoticeKey(collected.packageJson, license);
-      if (!key) return null;
-      const noticeText = await packageNoticeText(collected.packageRoot, packageNotices);
-      return noticeText ? { key, noticeText } : null;
-    }),
-  );
-  for (const candidate of candidates) {
-    if (candidate && !notices.has(candidate.key)) notices.set(candidate.key, candidate.noticeText);
-  }
-  return notices;
-}
-
-function packageNoticeText(
-  packageRoot: string,
-  cache: Map<string, Promise<string | null>>,
+  key: string,
+  readNoticeText: NoticeReader,
 ): Promise<string | null> {
-  const existing = cache.get(packageRoot);
-  if (existing) return existing;
-  const notice = readPackageNoticeText(packageRoot);
-  cache.set(packageRoot, notice);
-  return notice;
+  for (const { packageJson, packageRoot } of collection.byIdentity.values()) {
+    const license = normalizeLicense(packageJson);
+    if (!license || repositoryNoticeKey(packageJson, license) !== key) continue;
+    const noticeText = await readNoticeText(packageRoot);
+    if (noticeText) return noticeText;
+  }
+  return null;
 }
 
 function findPackageOverride(
@@ -860,8 +932,8 @@ async function packageEntry(
   collected: CollectedPackage,
   config: ThirdPartyLicensesConfig,
   configDirectory: string,
-  packageNotices: Map<string, Promise<string | null>>,
-  repositoryNotices: ReadonlyMap<string, string>,
+  readNoticeText: NoticeReader,
+  collection: PackageCollection,
 ): Promise<ThirdPartyLicenseEntry> {
   const name =
     typeof collected.packageJson.name === "string"
@@ -886,11 +958,11 @@ async function packageEntry(
   const noticeText = override?.generatedNotices
     ? await generatedNoticeText(override.generatedNotices, configDirectory)
     : override?.noticeFile
-      ? (
-          await NodeFSP.readFile(NodePath.resolve(configDirectory, override.noticeFile), "utf8")
-        ).trim()
-      : ((await packageNoticeText(collected.packageRoot, packageNotices)) ??
-        (repositoryKey ? repositoryNotices.get(repositoryKey) : undefined));
+      ? (await readText(NodePath.resolve(configDirectory, override.noticeFile))).trim()
+      : ((await readNoticeText(collected.packageRoot)) ??
+        (repositoryKey
+          ? await findRepositoryNotice(collection, repositoryKey, readNoticeText)
+          : null));
   if (!noticeText) {
     throw new Error(
       `${name}@${version} does not include a license or notice file. Add a package override with "noticeFile" or "generatedNotice" in the third-party license config.`,
@@ -914,9 +986,8 @@ async function customEntries(
   includedBundles: ReadonlySet<string>,
 ): Promise<ReadonlyArray<ThirdPartyLicenseEntry>> {
   const deviceToolVersions: unknown = JSON.parse(
-    await NodeFSP.readFile(
+    await readText(
       new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),
-      "utf8",
     ),
   );
   if (!isRecord(deviceToolVersions)) throw new Error("Device tool versions must be an object.");
@@ -936,7 +1007,7 @@ async function customEntries(
               await Promise.all(
                 notice.noticeFiles!.map(async (noticeFile) => {
                   const contents = (
-                    await NodeFSP.readFile(NodePath.resolve(configDirectory, noticeFile), "utf8")
+                    await readText(NodePath.resolve(configDirectory, noticeFile))
                   ).trim();
                   if (contents.length === 0) {
                     throw new Error(`Custom third-party notice "${notice.name}" is empty.`);
@@ -994,20 +1065,24 @@ export async function generateThirdPartyLicenseManifest(input: {
   readonly bundledModuleIds?: ReadonlyArray<string>;
   readonly bundleName?: string;
 }): Promise<ThirdPartyLicenseManifest> {
+  const readPackage = createPackageReader();
   const [{ config, directory }, collection] = await Promise.all([
     readConfig(input.configFile),
-    collectProductionDependencyPackages(input.packageManifests),
+    collectProductionDependencyPackages(input.packageManifests, readPackage),
   ]);
   if (input.bundledModuleIds && input.bundleName) {
-    await addBundledModulePackages(collection, input.bundledModuleIds, input.bundleName);
+    await addBundledModulePackages(
+      collection,
+      input.bundledModuleIds,
+      input.bundleName,
+      readPackage,
+    );
   }
 
-  const packageNotices = new Map<string, Promise<string | null>>();
-  const repositoryNotices = await collectRepositoryNotices(collection, packageNotices);
-
+  const readNoticeText = memoizeByPath(readPackageNoticeText);
   const packageEntryResults = await Promise.allSettled(
     [...collection.byIdentity.values()].map((collected) =>
-      packageEntry(collected, config, directory, packageNotices, repositoryNotices),
+      packageEntry(collected, config, directory, readNoticeText, collection),
     ),
   );
   const failures = packageEntryResults.flatMap((result) =>

@@ -30,10 +30,18 @@ const approval = {
 } as const;
 
 it("pairs jobs at the same source and picks each distribution independently", () => {
-  expect(planPersonalAndroidRelease(approval).jobs).toMatchObject([
+  const { jobs } = planPersonalAndroidRelease(approval);
+  expect(jobs).toMatchObject([
     { jobId: `${sourceSha}:plus`, sourceSha, package: "com.t3tools.t3code", action: "apk" },
-    { jobId: `${sourceSha}:lite`, sourceSha, package: "local.t3.lite", action: "ota" },
+    {
+      jobId: `${sourceSha}:lite`,
+      sourceSha,
+      package: "local.t3.lite",
+      action: "ota",
+      proof: candidate,
+    },
   ]);
+  expect(jobs[0]).not.toHaveProperty("proof");
 });
 
 it("records the reason instead of building an unaffected Lite app", () => {
@@ -59,6 +67,7 @@ it.each([
     },
   });
   expect(plan.jobs[1]).toMatchObject({ action: "apk", reason });
+  expect(plan.jobs[1]).not.toHaveProperty("proof");
 });
 
 const receipt = {

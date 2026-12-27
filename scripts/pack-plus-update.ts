@@ -49,6 +49,7 @@ const decodePublicConfig = Schema.decodeEffect(PublicConfig);
 export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
   variant: AndroidVariant;
   since?: string;
+  runtimeVersion?: string;
   key: string;
   output: string;
   json?: boolean;
@@ -70,29 +71,46 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
       extendEnv: true,
     });
   const expo = "node_modules/expo/bin/cli";
-  const exit = yield* spawner.exitCode(
-    cli(
-      [expo, "export", "--platform", "android", "--max-workers", "1", "--output-dir", dist],
-      options.json ? "pipe" : "inherit",
-    ),
+  const exportBundle = Effect.gen(function* () {
+    const exit = yield* spawner.exitCode(
+      cli(
+        [expo, "export", "--platform", "android", "--max-workers", "1", "--output-dir", dist],
+        options.json ? "pipe" : "inherit",
+      ),
+    );
+    if (exit !== 0) return yield* new ReleaseError({ message: `Expo export exited with ${exit}` });
+    return yield* fs.readFileString(path.join(dist, "metadata.json"));
+  });
+  const { since } = options;
+  const { metadataText, runtimeVersion, expoClient, t3Changes } = yield* Effect.all(
+    {
+      metadataText: exportBundle,
+      runtimeVersion: options.runtimeVersion
+        ? Effect.succeed(options.runtimeVersion)
+        : commandOutput(
+            cli([
+              "node_modules/expo-updates/bin/cli.js",
+              "runtimeversion:resolve",
+              "--platform",
+              "android",
+            ]),
+          ).pipe(
+            Effect.flatMap(decodeRuntime),
+            Effect.map((result) => result.runtimeVersion),
+          ),
+      expoClient: commandOutput(cli([expo, "config", "--type", "public", "--json"])).pipe(
+        Effect.flatMap(decodePublicConfig),
+      ),
+      // Without the list the phone only says that there is an update, so it never blocks one.
+      t3Changes: since
+        ? Effect.promise(() =>
+            appChangesSince(root, since, "HEAD", options.variant).catch(() => undefined),
+          )
+        : Effect.undefined,
+    },
+    { concurrency: "unbounded" },
   );
-  if (exit !== 0) return yield* new ReleaseError({ message: `Expo export exited with ${exit}` });
-  const metadataText = yield* fs.readFileString(path.join(dist, "metadata.json"));
   const metadata = yield* decodeExportMetadata(metadataText);
-  const { runtimeVersion } = yield* decodeRuntime(
-    yield* commandOutput(
-      cli([
-        "node_modules/expo-updates/bin/cli.js",
-        "runtimeversion:resolve",
-        "--platform",
-        "android",
-      ]),
-    ),
-  );
-  const expoClient = yield* decodePublicConfig(
-    yield* commandOutput(cli([expo, "config", "--type", "public", "--json"])),
-  );
-  const archive = new JSZip();
   const asset = Effect.fn("packPlusUpdate.asset")(function* (
     file: string,
     ext: string,
@@ -102,35 +120,41 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     const bytes = yield* fs.readFile(path.resolve(dist, file));
     const hash = NodeCrypto.createHash("sha256").update(bytes).digest();
     const name = `assets/${hash.toString("hex")}`;
-    archive.file(name, bytes);
     return {
-      key: keyOf(hash.toString("hex")),
-      hash: hash.toString("base64url"),
-      fileExtension: `.${ext}`,
-      contentType: "application/octet-stream",
-      url: `https://updates.t3${options.variant}.invalid/${name}`,
+      name,
+      bytes,
+      entry: {
+        key: keyOf(hash.toString("hex")),
+        hash: hash.toString("base64url"),
+        fileExtension: `.${ext}`,
+        contentType: "application/octet-stream",
+        url: `https://updates.t3${options.variant}.invalid/${name}`,
+      },
     };
   });
   const android = metadata.fileMetadata.android;
-  const assets = yield* Effect.forEach(android.assets, (item) => asset(item.path, item.ext));
-  const pages = yield* Effect.forEach(NATIVE_PAGES[options.variant], ([page, file]) =>
-    asset(path.join(root, file), "html", (hash) => `${page.replaceAll("/", ".")}-${hash}`),
+  const [bundle, ...assets] = yield* Effect.all(
+    [
+      asset(android.bundle, "bundle", (hash) => hash),
+      ...android.assets.map((item) => asset(item.path, item.ext)),
+      ...NATIVE_PAGES[options.variant].map(([page, file]) =>
+        asset(path.join(root, file), "html", (hash) => `${page.replaceAll("/", ".")}-${hash}`),
+      ),
+    ],
+    { concurrency: 8 },
   );
-  const { since } = options;
-  // Without the list the phone only says that there is an update, so it never blocks one.
-  const t3Changes = since
-    ? yield* Effect.promise(() =>
-        appChangesSince(root, since, "HEAD", options.variant).catch(() => undefined),
-      )
-    : undefined;
+  // Keep ZIP entries in Expo order regardless of read completion order.
+  const archive = new JSZip();
+  for (const { name, bytes } of [...assets, bundle]) archive.file(name, bytes);
+  const pages = assets.slice(android.assets.length);
   const updateId = NodeCrypto.randomUUID();
   const manifest = Buffer.from(
     yield* encodeJson({
       id: updateId,
       createdAt: DateTime.formatIso(yield* DateTime.now),
       runtimeVersion,
-      launchAsset: yield* asset(android.bundle, "bundle", (hash) => hash),
-      assets: [...assets, ...pages],
+      launchAsset: bundle.entry,
+      assets: assets.map(({ entry }) => entry),
       metadata: {},
       extra: {
         expoClient,
@@ -167,7 +191,7 @@ export const packPlusUpdate = Effect.fn("packPlusUpdate")(function* (options: {
     // Expo names the bundle and every asset after a hash of its source, so equal metadata is an
     // equal app. The compiled bundle itself holds a random temporary path.
     contentHash: NodeCrypto.createHash("sha256")
-      .update([runtimeVersion, metadataText, ...pages.map((page) => page.key)].join("\n"))
+      .update([runtimeVersion, metadataText, ...pages.map((page) => page.entry.key)].join("\n"))
       .digest("hex"),
   };
   if (options.json) {
@@ -182,6 +206,13 @@ const command = Command.make(
   "pack-plus-update",
   {
     variant: Flag.Literals("variant", ["plus", "lite"]).pipe(Flag.withDefault("plus")),
+    runtimeVersion: Flag.String("runtime-version").pipe(
+      Flag.withDescription(
+        "Runtime measured by the release planner for this checkout and variant.",
+      ),
+      Flag.withSchema(Schema.NonEmptyString),
+      Flag.withDefault(""),
+    ),
     since: Flag.String("since").pipe(
       Flag.withDescription("The commit of the installed APK. The update lists what came after it."),
       Flag.withDefault(""),

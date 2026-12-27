@@ -27,6 +27,23 @@ interface Project {
 // language service does. Without it, building 17 programs took about 13 s.
 const registry = ts.createDocumentRegistry();
 
+// The registry shares parsed documents, but each program still probes the same
+// paths and reads the text again. These lookups live only for one worker.
+function cachedLookup<A>(lookup: (path: string) => A) {
+  const cache = new Map<string, A>();
+  return (path: string) => {
+    if (cache.has(path)) return cache.get(path)!;
+    const result = lookup(path);
+    cache.set(path, result);
+    return result;
+  };
+}
+
+const readFile = cachedLookup(ts.sys.readFile);
+const fileExists = cachedLookup(ts.sys.fileExists);
+const directoryExists = cachedLookup(ts.sys.directoryExists);
+const realpath = ts.sys.realpath && cachedLookup(ts.sys.realpath);
+
 // Repo-relative with "/" on every platform.
 const repoPath = (cwd: string, file: string) =>
   NodePath.relative(cwd, NodePath.resolve(cwd, file)).split(NodePath.sep).join("/");
@@ -60,6 +77,10 @@ function findSchemas({ cwd, configPath, files }: Project) {
     noEmit: true,
   };
   const host = ts.createCompilerHost(options);
+  host.readFile = readFile;
+  host.fileExists = fileExists;
+  host.directoryExists = directoryExists;
+  if (realpath) host.realpath = realpath;
   const key = registry.getKeyForCompilationSettings(options);
   host.getSourceFile = (fileName, languageVersionOrOptions) => {
     const text = host.readFile(fileName);

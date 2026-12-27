@@ -57,7 +57,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type { PlatformError } from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1483,11 +1482,18 @@ export const stageCursorSdkPlatformPackages = Effect.fn("stageCursorSdkPlatformP
     const sdkDirectory = path.join(nodeModulesDir, "@cursor/sdk");
     if (!(yield* fs.exists(sdkDirectory))) return;
     const cursorDirectory = path.dirname(yield* fs.realPath(sdkDirectory));
-    for (const name of yield* fs.readDirectory(cursorDirectory)) {
-      if (!name.startsWith("sdk-")) continue;
-      const source = yield* fs.realPath(path.join(cursorDirectory, name));
-      yield* fs.copy(source, path.join(destination, name));
-    }
+    const sdkEntries = (yield* fs.readDirectory(cursorDirectory)).filter((name) =>
+      name.startsWith("sdk-"),
+    );
+    yield* Effect.forEach(
+      sdkEntries,
+      (name) =>
+        Effect.gen(function* () {
+          const source = yield* fs.realPath(path.join(cursorDirectory, name));
+          yield* fs.copy(source, path.join(destination, name));
+        }),
+      { concurrency: 4 },
+    );
   },
 );
 
@@ -1654,35 +1660,48 @@ export const pruneOnnxBindings = Effect.fn("pruneOnnxBindings")(function* (
     "prune onnxruntime-node bindings",
   );
   const { os, cpu } = createStageWorkspaceConfig({ platform, arch }).supportedArchitectures;
-  for (const system of yield* fs.readDirectory(bin)) {
-    const dir = path.join(bin, system);
-    if (!os.includes(system)) {
-      yield* fs.remove(dir, { recursive: true });
-      continue;
-    }
-    for (const machine of yield* fs.readDirectory(dir)) {
-      const machineDir = path.join(dir, machine);
-      if (!cpu.includes(machine)) {
-        yield* fs.remove(machineDir, { recursive: true });
-      } else if (system === "darwin") {
-        // The binding loads @rpath/libonnxruntime.1.dylib. The npm package ships the same bytes
-        // under the full version too, and signing both turns them into distinct binaries.
-        const staged = yield* assertStagedPathWithinStageDir(
-          stageDir,
-          machineDir,
-          "prune ONNX dylib",
-        );
-        const library = path.join(staged, "libonnxruntime.1.dylib");
-        if ((yield* fs.exists(library)) && (yield* fs.realPath(library)) === library) {
-          for (const file of yield* fs.readDirectory(staged)) {
-            if (/^libonnxruntime\.1\.\d+\.\d+\.dylib$/.test(file)) {
-              yield* fs.remove(path.join(staged, file));
-            }
-          }
+  yield* Effect.forEach(
+    yield* fs.readDirectory(bin),
+    (system) =>
+      Effect.gen(function* () {
+        const dir = path.join(bin, system);
+        if (!os.includes(system)) {
+          yield* fs.remove(dir, { recursive: true });
+          return;
         }
-      }
-    }
-  }
+        yield* Effect.forEach(
+          yield* fs.readDirectory(dir),
+          (machine) =>
+            Effect.gen(function* () {
+              const machineDir = path.join(dir, machine);
+              if (!cpu.includes(machine)) {
+                yield* fs.remove(machineDir, { recursive: true });
+              } else if (system === "darwin") {
+                // The binding loads @rpath/libonnxruntime.1.dylib. The npm package ships the same bytes
+                // under the full version too, and signing both turns them into distinct binaries.
+                const staged = yield* assertStagedPathWithinStageDir(
+                  stageDir,
+                  machineDir,
+                  "prune ONNX dylib",
+                );
+                const library = path.join(staged, "libonnxruntime.1.dylib");
+                if ((yield* fs.exists(library)) && (yield* fs.realPath(library)) === library) {
+                  const versionedDylibs = (yield* fs.readDirectory(staged)).filter((file) =>
+                    /^libonnxruntime\.1\.\d+\.\d+\.dylib$/.test(file),
+                  );
+                  yield* Effect.forEach(
+                    versionedDylibs,
+                    (file) => fs.remove(path.join(staged, file)),
+                    { concurrency: 8 },
+                  );
+                }
+              }
+            }),
+          { concurrency: 8 },
+        );
+      }),
+    { concurrency: 8 },
+  );
 });
 
 export function createStageWorkspaceConfig(input: {
@@ -1951,17 +1970,20 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
   const path = yield* Path.Path;
   const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
   yield* Effect.acquireUseRelease(
-    Effect.forEach(releasePackageFiles, (relativePath) =>
-      Effect.gen(function* () {
-        const filePath = path.join(repoRoot, relativePath);
-        const contents = yield* fs.readFileString(filePath);
-        const needsRestore = yield* decodeReleasePackageManifest(contents).pipe(
-          Effect.map((manifest) => manifest.version !== appVersion),
-          // Let alignment report invalid manifests after any preceding writes.
-          Effect.orElseSucceed(() => false),
-        );
-        return { filePath, contents, needsRestore };
-      }),
+    Effect.forEach(
+      releasePackageFiles,
+      (relativePath) =>
+        Effect.gen(function* () {
+          const filePath = path.join(repoRoot, relativePath);
+          const contents = yield* fs.readFileString(filePath);
+          const needsRestore = yield* decodeReleasePackageManifest(contents).pipe(
+            Effect.map((manifest) => manifest.version !== appVersion),
+            // Let alignment report invalid manifests after any preceding writes.
+            Effect.orElseSucceed(() => false),
+          );
+          return { filePath, contents, needsRestore };
+        }),
+      { concurrency: 8 },
     ),
     () =>
       Effect.gen(function* () {
@@ -1990,6 +2012,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
                     new ReleasePackageManifestError({ operation: "write", filePath, cause }),
                 ),
               ),
+          { concurrency: 8 },
         );
         if (failures.length === 0) return;
         const error = new DesktopBuildManifestRestoreError({ failures });
@@ -2224,25 +2247,48 @@ const decodeNativeMarkerManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(NativeMarkerManifest),
 );
 
-const findStorePackageDirectory = Effect.fn("findStorePackageDirectory")(function* (
-  repoRoot: string,
-  packageName: string,
-) {
+const buildPnpmStoreIndex = Effect.fn("buildPnpmStoreIndex")(function* (repoRoot: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const storeDir = path.join(repoRoot, "node_modules/.pnpm");
-  const exists = (candidate: string) =>
-    fs.exists(candidate).pipe(Effect.orElseSucceed(() => false));
-  if (!(yield* exists(storeDir))) return null;
-
-  const flattened = `${packageName.replace("/", "+")}@`;
   const entries = yield* fs
     .readDirectory(storeDir)
-    .pipe(Effect.orElseSucceed(() => [] as string[]));
+    .pipe(Effect.orElseSucceed(() => null as ReadonlyArray<string> | null));
+  if (entries === null) return null;
+
+  const byPackage = new Map<string, string[]>();
   for (const entry of entries) {
-    if (!entry.startsWith(flattened)) continue;
-    const candidate = path.join(storeDir, entry, "node_modules", packageName);
-    if (yield* exists(candidate)) return candidate;
+    const versionSeparator = entry.indexOf("@", 1);
+    if (versionSeparator <= 0) continue;
+    const key = entry.slice(0, versionSeparator);
+    const bucket = byPackage.get(key);
+    if (bucket === undefined) {
+      byPackage.set(key, [entry]);
+    } else {
+      bucket.push(entry);
+    }
+  }
+  return { storeDir, byPackage } as const;
+});
+
+const findStorePackageDirectory = Effect.fn("findStorePackageDirectory")(function* (
+  storeIndex: {
+    readonly storeDir: string;
+    readonly byPackage: ReadonlyMap<string, ReadonlyArray<string>>;
+  } | null,
+  packageName: string,
+) {
+  if (storeIndex === null) return null;
+  const candidates = storeIndex.byPackage.get(packageName.replace("/", "+"));
+  if (candidates === undefined) return null;
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const entry of candidates) {
+    const candidate = path.join(storeIndex.storeDir, entry, "node_modules", packageName);
+    if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+      return candidate;
+    }
   }
   return null;
 });
@@ -2253,14 +2299,18 @@ const hasNativeLoaderMarkers = Effect.fn("hasNativeLoaderMarkers")(function* (pa
   const exists = (candidate: string) =>
     fs.exists(candidate).pipe(Effect.orElseSucceed(() => false));
 
-  if (yield* exists(path.join(packageDir, "binding.gyp"))) return true;
-  if (yield* exists(path.join(packageDir, "prebuilds"))) return true;
-
-  const manifestPath = path.join(packageDir, "package.json");
-  if (!(yield* exists(manifestPath))) return false;
-  const source = yield* fs.readFileString(manifestPath).pipe(Effect.orElseSucceed(() => ""));
-  if (source === "") return false;
-  const manifest = decodeNativeMarkerManifest(source);
+  const [hasBindingGyp, hasPrebuilds, manifestSource] = yield* Effect.all(
+    [
+      exists(path.join(packageDir, "binding.gyp")),
+      exists(path.join(packageDir, "prebuilds")),
+      fs.readFileString(path.join(packageDir, "package.json")).pipe(Effect.orElseSucceed(() => "")),
+    ],
+    { concurrency: "unbounded" },
+  );
+  if (hasBindingGyp || hasPrebuilds || manifestSource === "") {
+    return hasBindingGyp || hasPrebuilds;
+  }
+  const manifest = decodeNativeMarkerManifest(manifestSource);
   if (Option.isNone(manifest)) return false;
   return Object.keys({
     ...manifest.value.dependencies,
@@ -2268,57 +2318,215 @@ const hasNativeLoaderMarkers = Effect.fn("hasNativeLoaderMarkers")(function* (pa
   }).some((dependency) => dependency.startsWith("node-gyp-build"));
 });
 
+/** Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them. */
+export const verifyServerBundleExternalBoundaries = Effect.fn(
+  "desktopArtifact.verifyServerBundleExternalBoundaries",
+)(function* (repoRoot: string, serverDistDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // The bundle is minified, so its module paths survive only in the source maps.
+  const sourceMapNames = (yield* fs.readDirectory(serverDistDir)).filter((entry) =>
+    entry.endsWith(".mjs.map"),
+  );
+  const scans = yield* Effect.forEach(
+    sourceMapNames,
+    (sourceMapName) =>
+      Effect.gen(function* () {
+        const sourceMap = yield* decodeServerSourceMap(
+          yield* fs.readFileString(path.join(serverDistDir, sourceMapName)),
+        );
+        return findInlinedExternalPackages(sourceMap.sources);
+      }),
+    { concurrency: 16 },
+  );
+
+  let totalModules = 0;
+  const inlined = new Set<string>();
+  const inlinedPackages = new Set<string>();
+  for (const scan of scans) {
+    totalModules += scan.moduleCount;
+    for (const name of scan.inlined) inlined.add(name);
+    for (const name of scan.inlinedPackages) inlinedPackages.add(name);
+  }
+  if (inlined.size > 0) {
+    return yield* new InlinedExternalPackageError({
+      packages: [...inlined].sort(),
+    });
+  }
+  // Zero modules means the scan failed (no source maps), not that the bundle is clean.
+  if (totalModules === 0) {
+    return yield* new InlinedExternalPackageError({
+      packages: ["<no source-mapped modules found; the bundle scan needs updating>"],
+    });
+  }
+
+  const storeIndex = yield* buildPnpmStoreIndex(repoRoot);
+  const sortedPackages = [...inlinedPackages].sort();
+  const nativeChecks = yield* Effect.forEach(
+    sortedPackages,
+    (name) =>
+      Effect.gen(function* () {
+        const packageDir = yield* findStorePackageDirectory(storeIndex, name);
+        if (packageDir === null) return null;
+        return (yield* hasNativeLoaderMarkers(packageDir)) ? name : null;
+      }),
+    { concurrency: 24 },
+  );
+  const nativeInlined = nativeChecks.filter((name): name is string => name !== null);
+  if (nativeInlined.length > 0) {
+    return yield* new InlinedNativePackageError({ packages: nativeInlined });
+  }
+
+  if (!inlinedPackages.has(BUNDLE_SELF_CONTAINED_SENTINEL)) {
+    return yield* new ExternalizedBundleError({
+      sentinel: BUNDLE_SELF_CONTAINED_SENTINEL,
+      inlinedPackageCount: inlinedPackages.size,
+    });
+  }
+});
+
 export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservingSymlinks")(
   function* (source: string, destination: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    // fs.cp rewrites links into the source tree. Recreate local junctions so probes remain isolated without symlink privileges.
-    yield* fs.copy(source, destination);
+    // Single-pass concurrent copy avoids Node's serial fs.cp and recreates internal symlinks as
+    // local junctions so probes stay isolated without Windows symlink privileges.
+    yield* fs.makeDirectory(destination, { recursive: true });
+    let pendingDirectories: ReadonlyArray<{
+      readonly sourceDirectory: string;
+      readonly destinationDirectory: string;
+    }> = [{ sourceDirectory: source, destinationDirectory: destination }];
+    const symlinks: Array<{
+      readonly sourceEntry: string;
+      readonly destinationEntry: string;
+    }> = [];
 
-    const restoreRelativeSymlinks = Effect.fn("build-desktop-artifact.restoreRelativeSymlinks")(
-      function* (
-        sourceDirectory: string,
-        destinationDirectory: string,
-      ): Effect.fn.Return<void, PlatformError | BundleNotSelfContainedError> {
-        for (const { name: entry, type } of yield* fs.readDirectoryEntries(sourceDirectory)) {
-          const sourceEntry = path.join(sourceDirectory, entry);
-          const destinationEntry = path.join(destinationDirectory, entry);
-          const kind = type === "Unknown" ? (yield* fs.lstat(sourceEntry)).type : type;
-          if (kind === "SymbolicLink") {
-            const linkTarget = yield* fs.readLink(sourceEntry);
-            const absoluteSourceTarget = path.isAbsolute(linkTarget)
-              ? linkTarget
-              : path.resolve(path.dirname(sourceEntry), linkTarget);
-            const sourceRelativeTarget = path.relative(source, absoluteSourceTarget);
-            if (
-              sourceRelativeTarget === ".." ||
-              sourceRelativeTarget.startsWith(`..${path.sep}`) ||
-              path.isAbsolute(sourceRelativeTarget)
-            ) {
-              return yield* new BundleNotSelfContainedError({
-                exitCode: -1,
-                output: `Refusing to copy symlink ${sourceEntry}: its target ${absoluteSourceTarget} escapes the packaged tree.`,
-              });
+    while (pendingDirectories.length > 0) {
+      const batchResults = yield* Effect.forEach(
+        pendingDirectories,
+        ({ sourceDirectory, destinationDirectory }) =>
+          Effect.gen(function* () {
+            const entries = yield* fs.readDirectoryEntries(sourceDirectory);
+            const subdirectories: Array<{
+              readonly sourceDirectory: string;
+              readonly destinationDirectory: string;
+            }> = [];
+            const files: Array<{
+              readonly sourceEntry: string;
+              readonly destinationEntry: string;
+            }> = [];
+            const unknownEntries: Array<{
+              readonly sourceEntry: string;
+              readonly destinationEntry: string;
+            }> = [];
+            const foundSymlinks: Array<{
+              readonly sourceEntry: string;
+              readonly destinationEntry: string;
+            }> = [];
+
+            for (const { name, type } of entries) {
+              const sourceEntry = path.join(sourceDirectory, name);
+              const destinationEntry = path.join(destinationDirectory, name);
+              if (type === "Directory") {
+                subdirectories.push({
+                  sourceDirectory: sourceEntry,
+                  destinationDirectory: destinationEntry,
+                });
+              } else if (type === "File") {
+                files.push({ sourceEntry, destinationEntry });
+              } else if (type === "SymbolicLink") {
+                foundSymlinks.push({ sourceEntry, destinationEntry });
+              } else if (type === "Unknown") {
+                unknownEntries.push({ sourceEntry, destinationEntry });
+              }
             }
-            const target = path.join(destination, sourceRelativeTarget);
-            yield* fs.remove(destinationEntry, { recursive: true, force: true });
-            yield* Effect.tryPromise({
-              try: () => NodeFSP.symlink(target, destinationEntry, "junction"),
-              catch: (cause) =>
-                new BundleNotSelfContainedError({
-                  exitCode: -1,
-                  output: `Could not isolate ${sourceEntry}: ${String(cause)}`,
-                }),
-            });
-          } else if (kind === "Directory") {
-            yield* restoreRelativeSymlinks(sourceEntry, destinationEntry);
-          }
-        }
-      },
-    );
 
-    yield* restoreRelativeSymlinks(source, destination);
+            if (unknownEntries.length > 0) {
+              const kinds = yield* Effect.forEach(
+                unknownEntries,
+                ({ sourceEntry }) => fs.lstat(sourceEntry).pipe(Effect.map((info) => info.type)),
+                { concurrency: 16 },
+              );
+              for (let index = 0; index < unknownEntries.length; index += 1) {
+                const kind = kinds[index];
+                const pair = unknownEntries[index]!;
+                if (kind === "Directory") {
+                  subdirectories.push({
+                    sourceDirectory: pair.sourceEntry,
+                    destinationDirectory: pair.destinationEntry,
+                  });
+                } else if (kind === "File") {
+                  files.push(pair);
+                } else if (kind === "SymbolicLink") {
+                  foundSymlinks.push(pair);
+                }
+              }
+            }
+
+            if (subdirectories.length > 0) {
+              yield* Effect.forEach(
+                subdirectories,
+                ({ destinationDirectory: childDest }) =>
+                  fs.makeDirectory(childDest, { recursive: true }),
+                { concurrency: 24 },
+              );
+            }
+            if (files.length > 0) {
+              yield* Effect.forEach(
+                files,
+                ({ sourceEntry, destinationEntry }) => fs.copyFile(sourceEntry, destinationEntry),
+                { concurrency: 24 },
+              );
+            }
+            return { subdirectories, foundSymlinks };
+          }),
+        { concurrency: 24 },
+      );
+
+      const nextDirectories: Array<{
+        readonly sourceDirectory: string;
+        readonly destinationDirectory: string;
+      }> = [];
+      for (const result of batchResults) {
+        for (const sub of result.subdirectories) nextDirectories.push(sub);
+        for (const link of result.foundSymlinks) symlinks.push(link);
+      }
+      pendingDirectories = nextDirectories;
+    }
+
+    yield* Effect.forEach(
+      symlinks,
+      ({ sourceEntry, destinationEntry }) =>
+        Effect.gen(function* () {
+          const linkTarget = yield* fs.readLink(sourceEntry);
+          const absoluteSourceTarget = path.isAbsolute(linkTarget)
+            ? linkTarget
+            : path.resolve(path.dirname(sourceEntry), linkTarget);
+          const sourceRelativeTarget = path.relative(source, absoluteSourceTarget);
+          if (
+            sourceRelativeTarget === ".." ||
+            sourceRelativeTarget.startsWith(`..${path.sep}`) ||
+            path.isAbsolute(sourceRelativeTarget)
+          ) {
+            return yield* new BundleNotSelfContainedError({
+              exitCode: -1,
+              output: `Refusing to copy symlink ${sourceEntry}: its target ${absoluteSourceTarget} escapes the packaged tree.`,
+            });
+          }
+          const target = path.join(destination, sourceRelativeTarget);
+          yield* fs.remove(destinationEntry, { recursive: true, force: true });
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.symlink(target, destinationEntry, "junction"),
+            catch: (cause) =>
+              new BundleNotSelfContainedError({
+                exitCode: -1,
+                output: `Could not isolate ${sourceEntry}: ${String(cause)}`,
+              }),
+          });
+        }),
+      { concurrency: 16 },
+    );
   },
 );
 
@@ -2617,22 +2825,25 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
   yield* fs.makeDirectory(iconsetDir, { recursive: true });
 
   const iconSizes = [16, 32, 128, 256, 512] as const;
-  for (const size of iconSizes) {
-    yield* runCommand(
-      ChildProcess.make(
-        {},
-      )`sips -z ${size} ${size} ${sourcePng} --out ${path.join(iconsetDir, `icon_${size}x${size}.png`)}`,
-      { label: `sips icon ${size}x${size}`, verbose },
-    );
-
-    const retinaSize = size * 2;
-    yield* runCommand(
-      ChildProcess.make(
-        {},
-      )`sips -z ${retinaSize} ${retinaSize} ${sourcePng} --out ${path.join(iconsetDir, `icon_${size}x${size}@2x.png`)}`,
-      { label: `sips icon ${size}x${size}@2x`, verbose },
-    );
-  }
+  const iconSpecs = iconSizes.flatMap((size) => [
+    { pixels: size, label: `sips icon ${size}x${size}`, fileName: `icon_${size}x${size}.png` },
+    {
+      pixels: size * 2,
+      label: `sips icon ${size}x${size}@2x`,
+      fileName: `icon_${size}x${size}@2x.png`,
+    },
+  ]);
+  yield* Effect.forEach(
+    iconSpecs,
+    (spec) =>
+      runCommand(
+        ChildProcess.make(
+          {},
+        )`sips -z ${spec.pixels} ${spec.pixels} ${sourcePng} --out ${path.join(iconsetDir, spec.fileName)}`,
+        { label: spec.label, verbose },
+      ),
+    { concurrency: 4 },
+  );
 
   yield* runCommand(ChildProcess.make({})`iconutil -c icns ${iconsetDir} -o ${targetIcns}`, {
     label: "iconutil icns",
@@ -2681,25 +2892,29 @@ export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(
     return yield* new DesktopDmgBackgroundSourceMissingError({ channel, sourcePath });
   }
 
-  for (const output of [
-    { suffix: "", width: 640, height: 432 },
-    { suffix: "@2x", width: 1280, height: 864 },
-  ] as const) {
-    const targetPath = path.join(
-      stageResourcesDir,
-      "dmg",
-      `dmg-background-${channel}${output.suffix}.png`,
-    );
-    yield* runCommand(
-      ChildProcess.make(
-        {},
-      )`sips -s format png -z ${output.height} ${output.width} ${sourcePath} --out ${targetPath}`,
-      {
-        label: `sips ${channel} DMG background${output.suffix || "@1x"}`,
-        verbose,
-      },
-    );
-  }
+  yield* Effect.forEach(
+    [
+      { suffix: "", width: 640, height: 432 },
+      { suffix: "@2x", width: 1280, height: 864 },
+    ] as const,
+    (output) => {
+      const targetPath = path.join(
+        stageResourcesDir,
+        "dmg",
+        `dmg-background-${channel}${output.suffix}.png`,
+      );
+      return runCommand(
+        ChildProcess.make(
+          {},
+        )`sips -s format png -z ${output.height} ${output.width} ${sourcePath} --out ${targetPath}`,
+        {
+          label: `sips ${channel} DMG background${output.suffix || "@1x"}`,
+          verbose,
+        },
+      );
+    },
+    { concurrency: 2 },
+  );
 });
 
 const stageLinuxIcons = Effect.fn("build-desktop-artifact.stageLinuxIcons")(function* (
@@ -2721,14 +2936,17 @@ const stageLinuxIcons = Effect.fn("build-desktop-artifact.stageLinuxIcons")(func
 
   const iconsDir = path.join(stageResourcesDir, "icons");
   yield* fs.makeDirectory(iconsDir, { recursive: true });
-  for (const iconSize of LINUX_ICON_SIZES) {
-    yield* stageLinuxIconSize(
-      sourcePng,
-      path.join(iconsDir, `${iconSize}x${iconSize}.png`),
-      iconSize,
-      verbose,
-    );
-  }
+  yield* Effect.forEach(
+    LINUX_ICON_SIZES,
+    (iconSize) =>
+      stageLinuxIconSize(
+        sourcePng,
+        path.join(iconsDir, `${iconSize}x${iconSize}.png`),
+        iconSize,
+        verbose,
+      ),
+    { concurrency: 4 },
+  );
 });
 
 export function stageLinuxIconSize(
@@ -2791,8 +3009,7 @@ const validateBundledClientAssets = Effect.fn("build-desktop-artifact.validateBu
     const refs = [...indexHtml.matchAll(/\b(?:src|href)=["']([^"']+)["']/g)]
       .map((match) => match[1])
       .filter((value): value is string => value !== undefined);
-    const missing: string[] = [];
-
+    const candidateRefs: Array<{ readonly normalizedRef: string; readonly assetPath: string }> = [];
     for (const ref of refs) {
       const normalizedRef = ref.split("#")[0]?.split("?")[0] ?? "";
       if (!normalizedRef) continue;
@@ -2803,11 +3020,17 @@ const validateBundledClientAssets = Effect.fn("build-desktop-artifact.validateBu
       if (!ext) continue;
 
       const relativePath = normalizedRef.replace(/^\/+/, "");
-      const assetPath = path.join(clientDir, relativePath);
-      if (!(yield* fs.exists(assetPath))) {
-        missing.push(normalizedRef);
-      }
+      candidateRefs.push({ normalizedRef, assetPath: path.join(clientDir, relativePath) });
     }
+
+    const existsResults = yield* Effect.forEach(
+      candidateRefs,
+      ({ assetPath }) => fs.exists(assetPath),
+      { concurrency: 24 },
+    );
+    const missing = candidateRefs
+      .filter((_, index) => !existsResults[index])
+      .map(({ normalizedRef }) => normalizedRef);
 
     if (missing.length > 0) {
       return yield* new BundledClientAssetsMissingError({
@@ -3190,7 +3413,7 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
     return yield* new WslRuntimeArchiveMissingError({ archivePath: input.sourceArchivePath });
   }
   yield* fs.makeDirectory(path.dirname(input.archivePath), { recursive: true });
-  yield* fs.copyFile(input.sourceArchivePath, input.archivePath);
+  yield* Effect.uninterruptible(fs.copyFile(input.sourceArchivePath, input.archivePath));
   const hash = NodeCrypto.createHash("sha256");
   yield* fs
     .stream(input.archivePath)
@@ -3212,6 +3435,16 @@ export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<st
     .map((member) => member.replace(/^\.\//, "").replace(/\/$/, ""))
     .filter((member) => member.length > 0);
 
+const isPeAddonBinary = Effect.fn("desktopArtifact.isPeAddonBinary")(function* (filePath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const header = yield* Effect.scoped(
+    fs.open(filePath).pipe(Effect.flatMap((file) => file.readAlloc(2))),
+  );
+  if (Option.isNone(header)) return false;
+  const bytes = header.value;
+  return bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a;
+});
+
 export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function* (input: {
   readonly sourceDir: string;
   readonly asarPath: string;
@@ -3220,36 +3453,47 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Unpack/sign only Windows PE addons; packages also carry foreign prebuilds that Authenticode cannot sign.
-  const unpackGlobs: string[] = [...WINDOWS_SERVER_ASAR_UNPACK_GLOBS];
-  for (const entry of yield* fs.readDirectory(input.sourceDir, { recursive: true })) {
-    if (!entry.endsWith(".node")) continue;
-    const addonPath = path.join(input.sourceDir, entry);
-    if ((yield* fs.stat(addonPath)).type !== "File") continue;
-    const bytes = yield* fs.readFile(addonPath);
-    if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) continue;
-    const posixPath = entry.split(path.sep).join("/");
-    // Backslash escapes are path separators to minimatch on Windows.
-    if (/[\\*?[\]{}(),]/.test(posixPath)) {
-      return yield* new WindowsServerSidecarPackError({
-        asarPath: input.asarPath,
-        cause: new Error(`native addon path contains glob syntax: ${posixPath}`),
-      });
-    }
-    unpackGlobs.push(`**/${posixPath}`);
-  }
-  yield* Effect.tryPromise({
-    try: () =>
-      createPackageWithOptions(input.sourceDir, input.asarPath, {
-        dot: true,
-        unpack: `{${unpackGlobs.join(",")}}`,
-        // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
-        globOptions: {
-          cwd: input.sourceDir,
-          ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
-        },
+  const nodeEntries = (yield* fs.readDirectory(input.sourceDir, { recursive: true }))
+    .filter((entry) => entry.endsWith(".node"))
+    .sort();
+  const peAddonGlobs = yield* Effect.forEach(
+    nodeEntries,
+    (entry) =>
+      Effect.gen(function* () {
+        const addonPath = path.join(input.sourceDir, entry);
+        if ((yield* fs.stat(addonPath)).type !== "File") return undefined;
+        if (!(yield* isPeAddonBinary(addonPath))) return undefined;
+        const posixPath = entry.split(path.sep).join("/");
+        // Backslash escapes are path separators to minimatch on Windows.
+        if (/[\\*?[\]{}(),]/.test(posixPath)) {
+          return yield* new WindowsServerSidecarPackError({
+            asarPath: input.asarPath,
+            cause: new Error(`native addon path contains glob syntax: ${posixPath}`),
+          });
+        }
+        return `**/${posixPath}`;
       }),
-    catch: (cause) => new WindowsServerSidecarPackError({ asarPath: input.asarPath, cause }),
-  });
+    { concurrency: 16 },
+  );
+  const unpackGlobs: string[] = [
+    ...WINDOWS_SERVER_ASAR_UNPACK_GLOBS,
+    ...peAddonGlobs.filter((glob): glob is string => glob !== undefined),
+  ];
+  yield* Effect.uninterruptible(
+    Effect.tryPromise({
+      try: () =>
+        createPackageWithOptions(input.sourceDir, input.asarPath, {
+          dot: true,
+          unpack: `{${unpackGlobs.join(",")}}`,
+          // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
+          globOptions: {
+            cwd: input.sourceDir,
+            ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
+          },
+        }),
+      catch: (cause) => new WindowsServerSidecarPackError({ asarPath: input.asarPath, cause }),
+    }),
+  );
   const unpackedDirPath = `${input.asarPath}.unpacked`;
   if (!(yield* fs.exists(unpackedDirPath))) {
     return yield* new WindowsServerSidecarPackError({
@@ -3278,7 +3522,6 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   const serverStageDir = path.join(input.stageRoot, "server");
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
 
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
@@ -3295,11 +3538,6 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     packageManager: rootPackageJson.packageManager,
     dependencies: sidecarDependencies,
   };
-  const sidecarPackageJsonString = yield* encodeJsonString(sidecarPackageJson);
-  yield* fs.writeFileString(
-    path.join(serverStageDir, "package.json"),
-    `${sidecarPackageJsonString}\n`,
-  );
   const sidecarWorkspaceConfig = {
     ...createStageWorkspaceConfig({
       platform: "win",
@@ -3311,14 +3549,33 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     // server.asar cannot carry pnpm symlinks or junctions; install physical hoisted dependencies.
     nodeLinker: "hoisted" as const,
   };
-  const sidecarWorkspaceConfigString = yield* encodeStageWorkspaceConfig(sidecarWorkspaceConfig);
-  yield* fs.writeFileString(
-    path.join(serverStageDir, "pnpm-workspace.yaml"),
-    sidecarWorkspaceConfigString,
+  const [sidecarPackageJsonString, sidecarWorkspaceConfigString] = yield* Effect.all([
+    encodeJsonString(sidecarPackageJson),
+    encodeStageWorkspaceConfig(sidecarWorkspaceConfig),
+  ]);
+  yield* Effect.all(
+    [
+      Effect.uninterruptible(
+        fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist")),
+      ),
+      fs.writeFileString(
+        path.join(serverStageDir, "package.json"),
+        `${sidecarPackageJsonString}\n`,
+      ),
+      fs.writeFileString(
+        path.join(serverStageDir, "pnpm-workspace.yaml"),
+        sidecarWorkspaceConfigString,
+      ),
+      ...(Object.keys(sidecarPatchedDependencies).length > 0
+        ? [
+            Effect.uninterruptible(
+              fs.copy(path.join(input.repoRoot, "patches"), path.join(serverStageDir, "patches")),
+            ),
+          ]
+        : []),
+    ],
+    { concurrency: "unbounded" },
   );
-  if (Object.keys(sidecarPatchedDependencies).length > 0) {
-    yield* fs.copy(path.join(input.repoRoot, "patches"), path.join(serverStageDir, "patches"));
-  }
 
   yield* Effect.log("[desktop-artifact] Installing server sidecar runtime externals...");
   const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
@@ -3363,22 +3620,47 @@ function collectUnpackedAsarFiles(
 const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const pendingDirectories = [root];
+  let currentDirectories: ReadonlyArray<string> = [root];
   let count = 0;
 
-  while (pendingDirectories.length > 0) {
-    const directory = pendingDirectories.pop();
-    if (directory === undefined) break;
-    const entries = yield* fs.readDirectoryEntries(directory);
-    for (const { name, type } of entries) {
-      const entryPath = path.join(directory, name);
-      const kind = yield* resolveEntryType(fs, entryPath, type);
-      if (kind === "Directory") {
-        pendingDirectories.push(entryPath);
-      } else if (kind === "File") {
-        count += 1;
+  while (currentDirectories.length > 0) {
+    const results = yield* Effect.forEach(
+      currentDirectories,
+      (directory) =>
+        Effect.gen(function* () {
+          const entries = yield* fs.readDirectoryEntries(directory);
+          const resolved = yield* Effect.forEach(
+            entries,
+            ({ name, type }) => {
+              const entryPath = path.join(directory, name);
+              return resolveEntryType(fs, entryPath, type).pipe(
+                Effect.map((kind) => ({ entryPath, kind })),
+              );
+            },
+            { concurrency: 16 },
+          );
+          const subdirectories: string[] = [];
+          let files = 0;
+          for (const { entryPath, kind } of resolved) {
+            if (kind === "Directory") {
+              subdirectories.push(entryPath);
+            } else if (kind === "File") {
+              files += 1;
+            }
+          }
+          return { files, subdirectories };
+        }),
+      { concurrency: 24 },
+    );
+
+    const nextDirectories: string[] = [];
+    for (const result of results) {
+      count += result.files;
+      for (const subdirectory of result.subdirectories) {
+        nextDirectories.push(subdirectory);
       }
     }
+    currentDirectories = nextDirectories;
   }
 
   return count;
@@ -3563,17 +3845,21 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  const missingFiles: string[] = [];
-  for (const unpackedFile of unpackedFiles) {
-    const unpackedPath = path.join(
-      resourcesDir,
-      `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked`,
-      ...unpackedFile.split("/"),
-    );
-    if (!(yield* isFile(unpackedPath))) {
-      missingFiles.push(`${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/${unpackedFile}`);
-    }
-  }
+  const unpackedPresence = yield* Effect.forEach(
+    unpackedFiles,
+    (unpackedFile) =>
+      isFile(
+        path.join(
+          resourcesDir,
+          `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked`,
+          ...unpackedFile.split("/"),
+        ),
+      ),
+    { concurrency: 24 },
+  );
+  const missingFiles = unpackedFiles
+    .filter((_, index) => !unpackedPresence[index])
+    .map((unpackedFile) => `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/${unpackedFile}`);
   if (missingFiles.length > 0) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "unpacked-native-missing",
@@ -3846,31 +4132,44 @@ export const validateLinuxPackagedPayload = Effect.fn(
       try: () => collectUnpackedAsarFiles(getRawHeader(asarPath).header),
       catch: (cause) => invalid({ cause }),
     });
-    const missingFiles: string[] = [];
-    const wrongArchitectureFiles: string[] = [];
     const checkFile = Effect.fn(function* (relativePath: string, mustBeElf: boolean) {
       const filePath = path.join(resourcesDir, ...relativePath.split("/"));
       const stat = yield* fs.stat(filePath).pipe(Effect.orElseSucceed(() => null));
       if (stat?.type !== "File") {
-        missingFiles.push(relativePath);
-        return;
+        return { kind: "missing", relativePath } as const;
       }
       const machine = yield* readElfMachine(filePath).pipe(
         Effect.mapError((cause) => invalid({ cause })),
       );
-      if (machine === undefined ? !mustBeElf : machine === expectedMachine) return;
+      if (machine === undefined ? !mustBeElf : machine === expectedMachine) {
+        return { kind: "ok" } as const;
+      }
       // node-gyp-build picks prebuilds/<platform>-<arch>/ at runtime, so packages ship every arch's.
       const machineArch = Object.entries(LINUX_ELF_MACHINES).find(([, m]) => m === machine)?.[0];
       if (machineArch !== undefined && relativePath.includes(`/prebuilds/linux-${machineArch}/`)) {
-        return;
+        return { kind: "ok" } as const;
       }
-      wrongArchitectureFiles.push(relativePath);
+      return { kind: "wrong-arch", relativePath } as const;
     });
-    for (const unpackedFile of unpackedFiles) {
-      yield* checkFile(`app.asar.unpacked/${unpackedFile}`, false);
-    }
-    for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
-      yield* checkFile(helper, true);
+    const fileChecks = yield* Effect.forEach(
+      [
+        ...unpackedFiles.map((unpackedFile) => ({
+          relativePath: `app.asar.unpacked/${unpackedFile}`,
+          mustBeElf: false,
+        })),
+        ...LINUX_REQUIRED_RESOURCE_EXECUTABLES.map((helper) => ({
+          relativePath: helper,
+          mustBeElf: true,
+        })),
+      ],
+      ({ relativePath, mustBeElf }) => checkFile(relativePath, mustBeElf),
+      { concurrency: 24 },
+    );
+    const missingFiles: string[] = [];
+    const wrongArchitectureFiles: string[] = [];
+    for (const check of fileChecks) {
+      if (check.kind === "missing") missingFiles.push(check.relativePath);
+      else if (check.kind === "wrong-arch") wrongArchitectureFiles.push(check.relativePath);
     }
     if (missingFiles.length > 0 || wrongArchitectureFiles.length > 0) {
       return yield* invalid({ missingFiles, wrongArchitectureFiles });
@@ -4003,52 +4302,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     }
   }
 
-  // Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them.
-  {
-    // The bundle is minified, so its module paths survive only in the source maps.
-    const sourceMapNames = (yield* fs.readDirectory(distDirs.serverDist)).filter((entry) =>
-      entry.endsWith(".mjs.map"),
-    );
-    let totalModules = 0;
-    const inlined = new Set<string>();
-    const inlinedPackages = new Set<string>();
-    for (const sourceMapName of sourceMapNames) {
-      const sourceMap = yield* decodeServerSourceMap(
-        yield* fs.readFileString(path.join(distDirs.serverDist, sourceMapName)),
-      );
-      const scan = findInlinedExternalPackages(sourceMap.sources);
-      totalModules += scan.moduleCount;
-      for (const name of scan.inlined) inlined.add(name);
-      for (const name of scan.inlinedPackages) inlinedPackages.add(name);
-    }
-    if (inlined.size > 0) {
-      return yield* new InlinedExternalPackageError({
-        packages: [...inlined].sort(),
-      });
-    }
-    // Zero modules means the scan failed (no source maps), not that the bundle is clean.
-    if (totalModules === 0) {
-      return yield* new InlinedExternalPackageError({
-        packages: ["<no source-mapped modules found; the bundle scan needs updating>"],
-      });
-    }
-    const nativeInlined: string[] = [];
-    for (const name of [...inlinedPackages].sort()) {
-      const packageDir = yield* findStorePackageDirectory(repoRoot, name);
-      if (packageDir === null) continue;
-      if (yield* hasNativeLoaderMarkers(packageDir)) nativeInlined.push(name);
-    }
-    if (nativeInlined.length > 0) {
-      return yield* new InlinedNativePackageError({ packages: nativeInlined });
-    }
-
-    if (!inlinedPackages.has(BUNDLE_SELF_CONTAINED_SENTINEL)) {
-      return yield* new ExternalizedBundleError({
-        sentinel: BUNDLE_SELF_CONTAINED_SENTINEL,
-        inlinedPackageCount: inlinedPackages.size,
-      });
-    }
-  }
+  yield* verifyServerBundleExternalBoundaries(repoRoot, distDirs.serverDist);
 
   if (!(yield* fs.exists(bundledClientEntry))) {
     return yield* new MissingDesktopBuildInputError({
@@ -4069,69 +4323,96 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   yield* Effect.log("[desktop-artifact] Staging release app...");
-  yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
-  yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
-  if (options.platform === "linux") {
-    const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
-    yield* fs.makeDirectory(extensionDir, { recursive: true });
-    for (const file of gnomeCaptureBundle.files) {
-      yield* fs.copyFile(
-        path.join(repoRoot, "apps/desktop/gnome-extension", file),
-        path.join(extensionDir, file),
-      );
-    }
-  }
-  if (options.platform === "mac" && options.target === "dmg") {
-    yield* stageDesktopDmgBackground(
-      stageResourcesDir,
-      resolveDesktopUpdateChannel(appVersion),
-      options.verbose,
-    );
-  }
-  if (options.platform !== "win") {
-    yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
-  }
-  yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
-  if (options.platform === "linux") {
-    for (const backend of ["kde", "hyprland"] as const)
-      yield* stageLinuxCaptureHelper({
-        backend,
-        repoRoot,
-        stageResourcesDir,
-        arch: options.arch,
-        verbose: options.verbose,
-      });
-  }
-  yield* stageBrowserSecret({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
-  yield* stageAppleSpeech({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
-
-  yield* assertPlatformBuildResources(
-    options.platform,
-    stageResourcesDir,
-    {
-      macIconPng: path.join(repoRoot, iconAssets.macIconPng),
-      linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
-      windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
-    },
-    options.verbose,
+  yield* Effect.all(
+    [
+      Effect.uninterruptible(
+        fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron")),
+      ),
+      Effect.gen(function* () {
+        yield* Effect.uninterruptible(fs.copy(distDirs.desktopResources, stageResourcesDir));
+        yield* Effect.all(
+          [
+            ...(options.platform === "mac" && options.target === "dmg"
+              ? [
+                  stageDesktopDmgBackground(
+                    stageResourcesDir,
+                    resolveDesktopUpdateChannel(appVersion),
+                    options.verbose,
+                  ),
+                ]
+              : []),
+            stageResourceMonitor({
+              repoRoot,
+              stageResourcesDir,
+              platform: options.platform,
+              arch: options.arch,
+              verbose: options.verbose,
+            }),
+            ...(options.platform === "linux"
+              ? (["kde", "hyprland"] as const).map((backend) =>
+                  stageLinuxCaptureHelper({
+                    backend,
+                    repoRoot,
+                    stageResourcesDir,
+                    arch: options.arch,
+                    verbose: options.verbose,
+                  }),
+                )
+              : []),
+            stageBrowserSecret({
+              repoRoot,
+              stageResourcesDir,
+              platform: options.platform,
+              arch: options.arch,
+              verbose: options.verbose,
+            }),
+            stageAppleSpeech({
+              repoRoot,
+              stageResourcesDir,
+              platform: options.platform,
+              arch: options.arch,
+              verbose: options.verbose,
+            }),
+            assertPlatformBuildResources(
+              options.platform,
+              stageResourcesDir,
+              {
+                macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+                linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
+                windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
+              },
+              options.verbose,
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+      }),
+      ...(options.platform === "linux"
+        ? [
+            Effect.gen(function* () {
+              const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
+              yield* fs.makeDirectory(extensionDir, { recursive: true });
+              yield* Effect.forEach(
+                gnomeCaptureBundle.files,
+                (file) =>
+                  fs.copyFile(
+                    path.join(repoRoot, "apps/desktop/gnome-extension", file),
+                    path.join(extensionDir, file),
+                  ),
+                { concurrency: 8 },
+              );
+            }),
+          ]
+        : []),
+      ...(options.platform !== "win"
+        ? [
+            Effect.uninterruptible(
+              fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist")),
+            ),
+          ]
+        : []),
+    ],
+    { concurrency: "unbounded" },
   );
 
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
@@ -4233,8 +4514,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     },
   };
 
-  const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
-  yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
   const stageWorkspaceConfig = createStageWorkspaceConfig({
     platform: options.platform,
     arch: options.arch,
@@ -4242,46 +4521,78 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     patchedDependencies: stagePatchedDependencies,
     overrides: resolvedOverrides,
   });
-  const stageWorkspaceConfigString = yield* encodeStageWorkspaceConfig(stageWorkspaceConfig);
-  yield* fs.writeFileString(
-    path.join(stageAppDir, "pnpm-workspace.yaml"),
-    stageWorkspaceConfigString,
+  const [stagePackageJsonString, stageWorkspaceConfigString] = yield* Effect.all([
+    encodeJsonString(stagePackageJson),
+    encodeStageWorkspaceConfig(stageWorkspaceConfig),
+  ]);
+  yield* Effect.all(
+    [
+      fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`),
+      fs.writeFileString(path.join(stageAppDir, "pnpm-workspace.yaml"), stageWorkspaceConfigString),
+      ...(Object.keys(stagePatchedDependencies).length > 0
+        ? [
+            Effect.uninterruptible(
+              fs.copy(path.join(repoRoot, "patches"), path.join(stageAppDir, "patches")),
+            ),
+          ]
+        : []),
+    ],
+    { concurrency: "unbounded" },
   );
 
-  if (Object.keys(stagePatchedDependencies).length > 0) {
-    yield* fs.copy(path.join(repoRoot, "patches"), path.join(stageAppDir, "patches"));
-  }
-
-  yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
+  // Desktop stage (`stageAppDir/node_modules`), Windows sidecar (`stageRoot/server` ->
+  // `stageProdResourcesDir/windows-server`), and WSL runtime touch disjoint paths.
   const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
-  yield* runCommand(
-    ChildProcess.make(installCommand.command, installCommand.args, {
-      cwd: stageAppDir,
-      shell: installCommand.shell,
-    }),
-    { label: "vp install --prod", verbose: options.verbose },
-  );
-  yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
-  yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
-  if (options.platform !== "win")
-    yield* pruneOnnxBindings(stageAppDir, options.platform, options.arch);
+  const stageDesktopDependencies = Effect.gen(function* () {
+    yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
+    yield* runCommand(
+      ChildProcess.make(installCommand.command, installCommand.args, {
+        cwd: stageAppDir,
+        shell: installCommand.shell,
+      }),
+      { label: "vp install --prod", verbose: options.verbose },
+    );
+    yield* Effect.all(
+      [
+        stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch),
+        stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch),
+        ...(options.platform !== "win"
+          ? [pruneOnnxBindings(stageAppDir, options.platform, options.arch)]
+          : []),
+      ],
+      { concurrency: "unbounded" },
+    );
+  });
+  const stageSidecar =
+    options.platform === "win" && windowsServerAsarPath
+      ? stageWindowsServerSidecar({
+          stageRoot,
+          repoRoot,
+          serverDistDir: distDirs.serverDist,
+          arch: options.arch,
+          appVersion,
+          runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
+          fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
+          allowBuilds: workspaceAllowBuilds,
+          patchedDependencies: workspacePatchedDependencies,
+          overrides: resolvedOverrides,
+          asarPath: windowsServerAsarPath,
+          verbose: options.verbose,
+        })
+      : Effect.void;
+  const stageWslRuntime =
+    options.wslRuntime !== undefined &&
+    bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
+      ? stageWslRuntimeArchive({
+          sourceArchivePath: options.wslRuntime,
+          archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
+          hashPath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from),
+        })
+      : Effect.void;
 
-  if (options.platform === "win" && windowsServerAsarPath) {
-    yield* stageWindowsServerSidecar({
-      stageRoot,
-      repoRoot,
-      serverDistDir: distDirs.serverDist,
-      arch: options.arch,
-      appVersion,
-      runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
-      fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
-      allowBuilds: workspaceAllowBuilds,
-      patchedDependencies: workspacePatchedDependencies,
-      overrides: resolvedOverrides,
-      asarPath: windowsServerAsarPath,
-      verbose: options.verbose,
-    });
-  }
+  yield* Effect.all([stageDesktopDependencies, stageSidecar, stageWslRuntime], {
+    concurrency: "unbounded",
+  });
   yield* stageCursorSdkPlatformPackages(
     path.join(
       options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
@@ -4289,16 +4600,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ),
     path.join(stageProdResourcesDir, "cursor-sdk"),
   );
-  if (
-    options.wslRuntime !== undefined &&
-    bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
-  ) {
-    yield* stageWslRuntimeArchive({
-      sourceArchivePath: options.wslRuntime,
-      archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
-      hashPath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from),
-    });
-  }
 
   // electron-builder treats empty signing variables as enabled; scrub them before spawning.
   const buildEnv: NodeJS.ProcessEnv = {
@@ -4445,30 +4746,34 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
   const stageEntries = yield* fs.readDirectoryEntries(stageDistDir);
   yield* fs.makeDirectory(outputDir, { recursive: true });
 
-  const copiedArtifacts: string[] = [];
-  for (const { name: entry, type } of stageEntries) {
-    const from = path.join(stageDistDir, entry);
-    const kind = yield* resolveEntryType(fs, from, type).pipe(Effect.orElseSucceed(() => null));
-    if (kind !== "File" && !(includeDirectories && kind === "Directory")) continue;
+  const results = yield* Effect.forEach(
+    stageEntries,
+    ({ name: entry, type }) =>
+      Effect.gen(function* () {
+        const from = path.join(stageDistDir, entry);
+        const kind = yield* resolveEntryType(fs, from, type).pipe(Effect.orElseSucceed(() => null));
+        if (kind !== "File" && !(includeDirectories && kind === "Directory")) return undefined;
 
-    const to = path.join(outputDir, entry);
-    // Replace whatever a reused output dir already holds at this path. fs.cp refuses to
-    // overwrite a directory with a file or a file with a directory, and only merges into
-    // an existing directory, so a stale entry of either type must go first.
-    yield* fs.remove(to, { recursive: true, force: true });
-    yield* Effect.tryPromise({
-      try: () =>
-        NodeFSP.cp(from, to, {
-          recursive: true,
-          force: true,
-          verbatimSymlinks: true,
-        }),
-      catch: (cause) => new DesktopBuildArtifactCopyError({ from, to, cause }),
-    });
-    copiedArtifacts.push(to);
-  }
+        const to = path.join(outputDir, entry);
+        // Replace whatever a reused output dir already holds at this path. fs.cp refuses to
+        // overwrite a directory with a file or a file with a directory, and only merges into
+        // an existing directory, so a stale entry of either type must go first.
+        yield* fs.remove(to, { recursive: true, force: true });
+        yield* Effect.tryPromise({
+          try: () =>
+            NodeFSP.cp(from, to, {
+              recursive: true,
+              force: true,
+              verbatimSymlinks: true,
+            }),
+          catch: (cause) => new DesktopBuildArtifactCopyError({ from, to, cause }),
+        });
+        return to;
+      }),
+    { concurrency: 4 },
+  );
 
-  return copiedArtifacts;
+  return results.filter((artifact): artifact is string => artifact !== undefined);
 });
 
 const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {

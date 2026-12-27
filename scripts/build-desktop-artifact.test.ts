@@ -23,6 +23,8 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  ExternalizedBundleError,
+  InlinedNativePackageError,
   packWindowsServerAsar,
   pruneOnnxBindings,
   renderMacPasskeyEntitlements,
@@ -36,6 +38,7 @@ import {
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
   verifyPackagedBundleIsSelfContained,
+  verifyServerBundleExternalBoundaries,
   WindowsPackagedPayloadValidationError,
   stageCursorSdkPlatformPackages,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
@@ -1201,6 +1204,80 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "libonnxruntime.1.dylib",
           "onnxruntime_binding.node",
         ]);
+      }),
+    ),
+  );
+
+  it.effect("scans server source maps concurrently and reports inlined native loaders sorted", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bundle-boundary-scan-" });
+        const storeDir = path.join(root, "node_modules/.pnpm");
+        const serverDistDir = path.join(root, "apps/server/dist");
+        yield* fs.makeDirectory(serverDistDir, { recursive: true });
+
+        const makeStorePackage = (storeKey: string, pkgName: string) => {
+          const dir = path.join(storeDir, storeKey, "node_modules", pkgName);
+          return fs.makeDirectory(dir, { recursive: true }).pipe(Effect.as(dir));
+        };
+
+        const effectDir = yield* makeStorePackage("effect@4.0.0", "effect");
+        yield* fs.writeFileString(path.join(effectDir, "package.json"), '{"name":"effect"}');
+
+        const pureDir = yield* makeStorePackage("pure-helper@1.0.0", "pure-helper");
+        yield* fs.writeFileString(path.join(pureDir, "package.json"), '{"name":"pure-helper"}');
+
+        const gypDir = yield* makeStorePackage("z-native-gyp@1.0.0", "z-native-gyp");
+        yield* fs.writeFileString(path.join(gypDir, "binding.gyp"), "{}");
+
+        const prebuildsDir = yield* makeStorePackage(
+          "@scope+a-native-prebuild@2.0.0",
+          "@scope/a-native-prebuild",
+        );
+        yield* fs.makeDirectory(path.join(prebuildsDir, "prebuilds"), { recursive: true });
+
+        const loaderDir = yield* makeStorePackage("m-native-loader@1.0.0", "m-native-loader");
+        yield* fs.writeFileString(
+          path.join(loaderDir, "package.json"),
+          '{"name":"m-native-loader","dependencies":{"node-gyp-build":"^4.8.0"}}',
+        );
+
+        const writeMap = (fileName: string, sources: ReadonlyArray<string>) =>
+          fs.writeFileString(
+            path.join(serverDistDir, fileName),
+            JSON.stringify({ version: 3, sources }),
+          );
+
+        yield* writeMap("a.mjs.map", [
+          "../../node_modules/effect/dist/index.js",
+          "../../node_modules/pure-helper/index.js",
+        ]);
+        yield* verifyServerBundleExternalBoundaries(root, serverDistDir);
+
+        yield* writeMap("b.mjs.map", [
+          "../../node_modules/z-native-gyp/index.js",
+          "../../node_modules/@scope/a-native-prebuild/index.js",
+          "../../node_modules/m-native-loader/index.js",
+        ]);
+        const nativeError = yield* verifyServerBundleExternalBoundaries(root, serverDistDir).pipe(
+          Effect.flip,
+        );
+        assert.instanceOf(nativeError, InlinedNativePackageError);
+        assert.deepStrictEqual(nativeError.packages, [
+          "@scope/a-native-prebuild",
+          "m-native-loader",
+          "z-native-gyp",
+        ]);
+
+        yield* fs.remove(path.join(serverDistDir, "b.mjs.map"));
+        yield* writeMap("a.mjs.map", ["../../node_modules/pure-helper/index.js"]);
+        const externalizedError = yield* verifyServerBundleExternalBoundaries(
+          root,
+          serverDistDir,
+        ).pipe(Effect.flip);
+        assert.instanceOf(externalizedError, ExternalizedBundleError);
       }),
     ),
   );

@@ -272,6 +272,7 @@ it.effect("sends what differs from the newest release, not from the installed AP
     expect((yield* plannedJobs(undone, waiting))[0]).toMatchObject({
       action: "ota",
       since: docsOnly,
+      proof: candidate,
       detail: expect.stringContaining("APK vc2, which is installed first"),
     });
     // It cannot follow an APK with another native part.
@@ -1744,6 +1745,12 @@ it("fails when a CMake package or autolinked sourceDir is outside the worktree",
       "cmake\n",
     );
     NodeFS.symlinkSync(insidePkg, NodePath.join(modules, "native-lib"), "junction");
+    expect(() => assertWorktreeNativeDeps(root)).not.toThrow();
+
+    const scope = NodePath.join(modules, "@scope");
+    NodeFS.symlinkSync(outside, scope, "junction");
+    expect(() => assertWorktreeNativeDeps(root)).toThrow(/outside the release worktree/);
+    NodeFS.unlinkSync(scope);
     expect(() => assertWorktreeNativeDeps(root)).not.toThrow();
 
     const autolinking = NodePath.join(

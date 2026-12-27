@@ -238,36 +238,116 @@ export const changedInputCategories = (
     .filter((category) => before[category] !== after[category])
     .map((category) => INPUT_CATEGORY_LABELS[category]);
 
-// Pathspecs don't stop git from walking an ignored directory, and on Windows it follows pnpm's
-// junctions in node_modules until MAX_PATH. `--directory` lists one without entering it.
-export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(function* (
-  root: string,
-) {
-  const list = (args: ReadonlyArray<string>) => gitPaths(root, "ls-files", args);
-  const ignored = ["--others", "--ignored", "--exclude-standard"];
-  // `--directory` hides a directory where the index has a file; `-k` lists those.
-  const [listed, replaced] = yield* Effect.all(
-    [list([...ignored, "--directory"]), list(["-k", "--directory"])],
+const IO_CONCURRENCY = 16;
+
+// A path whose parent became a file fails with ENOTDIR, which Effect does not map to NotFound.
+const isMissingPath = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === "NotFound" ||
+  (reason._tag === "BadResource" &&
+    (reason.cause as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR");
+
+// One status walks the tree once for the untracked files, the ignored entries and the tracked
+// paths that a directory may have replaced. `matching` lists an ignored directory without
+// entering it: on Windows git follows pnpm's junctions in node_modules until MAX_PATH.
+const scanWorktree = Effect.fn("checkChanged.scanWorktree")(function* (root: string) {
+  const [status, index] = yield* Effect.all(
+    [
+      git(root, [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "--untracked-files=all",
+        "--ignored=matching",
+      ]),
+      gitPaths(root, "ls-files", ["-v"]),
+    ],
     { concurrency: 2 },
   );
-  const entries = [...new Set([...listed, ...replaced])].sort();
-  // git lists an untracked directory whose contents are all ignored together with them;
-  // listing it again would walk its node_modules.
-  const directories = entries.filter(
-    (entry, index) =>
-      entry.endsWith("/") && !inNodeModules.test(entry) && !entries[index + 1]?.startsWith(entry),
+  const records = status
+    .toString()
+    .split("\0")
+    .filter(Boolean)
+    .map((record) => ({ state: record.slice(0, 2), file: record.slice(3) }));
+  const withState = (state: string) =>
+    records.filter((record) => record.state === state).map(({ file }) => file);
+  return {
+    untracked: withState("??"),
+    ignored: withState("!!"),
+    modified: records.filter(({ state }) => /^[^?!][^ ]$/.test(state)).map(({ file }) => file),
+    // Skip-worktree and assume-unchanged files: git never reports an edit to one.
+    flagged: index.filter((line) => !line.startsWith("H ")).map((line) => line.slice(2)),
+  };
+});
+
+export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(function* (
+  root: string,
+  worktree?: Effect.Success<ReturnType<typeof scanWorktree>>,
+) {
+  const scan = worktree ?? (yield* scanWorktree(root));
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const found = scan.ignored.filter((entry) => !entry.endsWith("/"));
+  // Only git decides what a nested repository, a link or an unreadable directory contributes.
+  const askGit: Array<string> = [];
+  // Shared by the whole walk. Only the read holds a permit: a parent waits for its children.
+  const reads = yield* Semaphore.make(32);
+  const walk = (dir: string): Effect.Effect<void> =>
+    reads.withPermit(fs.readDirectoryEntries(path.join(root, dir))).pipe(
+      Effect.flatMap((entries) => {
+        if (entries.some(({ name }) => name === ".git")) {
+          askGit.push(dir);
+          return Effect.void;
+        }
+        const directories: Array<string> = [];
+        for (const { name, type } of entries) {
+          if (name === "node_modules") continue;
+          if (type === "Directory") directories.push(`${dir}${name}/`);
+          else if (type === "File") found.push(dir + name);
+          else askGit.push(dir + name);
+        }
+        return Effect.forEach(directories, walk, { concurrency: "unbounded", discard: true });
+      }),
+      Effect.catch(() => Effect.sync(() => void askGit.push(dir))),
+    );
+  yield* Effect.forEach(
+    scan.ignored.filter((entry) => entry.endsWith("/") && !inNodeModules.test(entry)),
+    walk,
+    { concurrency: "unbounded", discard: true },
   );
-  const files = entries.filter((entry) => !entry.endsWith("/"));
+  // Status hides an ignored directory that replaced a tracked file.
+  yield* Effect.forEach(
+    new Set([...scan.modified, ...scan.flagged]),
+    (file) =>
+      fs.stat(path.join(root, file)).pipe(
+        Effect.map((info) => {
+          if (info.type === "Directory") askGit.push(`${file}/`);
+        }),
+        Effect.ignore,
+      ),
+    { concurrency: IO_CONCURRENCY, discard: true },
+  );
   // Calls fit Windows' 32,767-character command line: 16 covers `:(literal)`, quotes, a space.
   // `.git/` matches nothing; it stops git starting its walk inside a nested repository.
-  const longest = directories.reduce((max, dir) => Math.max(max, dir.length), 0);
+  const longest = askGit.reduce((max, entry) => Math.max(max, entry.length), 0);
   const size = Math.max(1, Math.floor(30_000 / (longest + 16)));
-  for (let start = 0; start < directories.length; start += size) {
-    const batch = directories.slice(start, start + size).map((dir) => `:(literal)${dir}`);
-    files.push(...(yield* list([...ignored, "--", ":(literal).git/", ...batch])));
+  for (let start = 0; start < askGit.length; start += size) {
+    const batch = askGit.slice(start, start + size).map((entry) => `:(literal)${entry}`);
+    found.push(
+      ...(yield* gitPaths(root, "ls-files", [
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        ":(literal).git/",
+        ...batch,
+      ])),
+    );
   }
-  // A nested repository is listed by its directory, as the old pathspecs listed it.
-  return files
+  // A nested repository is listed by its directory.
+  return [...new Set(found)]
     .filter((file) => !inNodeModules.test(file) && (file.endsWith("/") || checkInput.test(file)))
     .sort();
 });
@@ -345,6 +425,96 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
+// The changed files and their snapshot share one scan, so a file added between the two can
+// never be cached as passing without having been checked.
+const scanChanges = Effect.fn("checkChanged.scanChanges")(function* (root: string, base: string) {
+  // --no-renames lists a rename as its old and new path, as CI does.
+  const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
+  const [raw, scan] = yield* Effect.all(
+    [git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]), scanWorktree(root)],
+    { concurrency: 2 },
+  );
+  // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
+  const records = raw.toString().split("\0");
+  const trailing = records.pop();
+  const regular = /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+  // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
+  const needsPatch =
+    trailing !== "" ||
+    records.length % 2 !== 0 ||
+    records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+  const tracked = needsPatch
+    ? {
+        files: yield* gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]),
+        fingerprint: yield* git(root, ["diff", "--binary", ...flags]),
+      }
+    : { files: records.filter((_, i) => i % 2), fingerprint: raw };
+  return {
+    base,
+    scan,
+    tracked,
+    files: withoutUncheckedApps([...new Set([...tracked.files, ...scan.untracked])]).sort(),
+  };
+});
+
+const hashFiles = Effect.fn("checkChanged.hashFiles")(function* (
+  root: string,
+  files: ReadonlyArray<string>,
+  prefix?: Uint8Array,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // One digest per file, so concurrent reads never hold every file in memory.
+  const digests = yield* Effect.forEach(
+    files,
+    Effect.fnUntraced(function* (file) {
+      // Untracked nested repositories are listed as directories.
+      const info = yield* Effect.option(fs.stat(path.join(root, file)));
+      if (Option.isNone(info) || info.value.type !== "File") return "";
+      const bytes = yield* fs.readFile(path.join(root, file));
+      return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+    }),
+    { concurrency: IO_CONCURRENCY },
+  );
+  const hash = NodeCrypto.createHash("sha256");
+  if (prefix) hash.update(prefix);
+  files.forEach((file, index) => hash.update(`\0${file}\0${digests[index]}`));
+  return hash.digest("hex");
+});
+
+// Ignored generated sources, declarations, env files, and install state affect check results.
+// Hash each category separately so a post-run mismatch names which kind of input changed.
+const inputSnapshot = Effect.fn("checkChanged.inputSnapshot")(function* (
+  root: string,
+  { base, scan, tracked }: Effect.Success<ReturnType<typeof scanChanges>>,
+) {
+  const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
+  const byCategory = {
+    untracked: [...scan.untracked],
+    generated: [] as Array<string>,
+    declarations: [] as Array<string>,
+    env: [] as Array<string>,
+  };
+  for (const file of yield* ignoredCheckInputs(root, scan)) {
+    byCategory[classifyIgnoredInput(file)].push(file);
+  }
+  const categories: InputCategoryDigests = {
+    tracked: yield* hashFiles(root, [...tracked.files, ...scan.flagged], tracked.fingerprint),
+    untracked: yield* hashFiles(root, byCategory.untracked),
+    generated: yield* hashFiles(root, byCategory.generated),
+    declarations: yield* hashFiles(root, byCategory.declarations),
+    env: yield* hashFiles(root, byCategory.env),
+    install: yield* hashFiles(root, ["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
+  };
+  const keyHash = NodeCrypto.createHash("sha256");
+  // CI changes test behavior (vite.config.ts rejects .only under CI).
+  keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+  for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
+    keyHash.update(`${category}:${categories[category]}\0`);
+  }
+  return { key: keyHash.digest("hex"), categories };
+});
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -357,6 +527,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
   const inRoot = (file: string) => path.join(root, file);
+  const isPresent = (file: string) =>
+    fs.exists(inRoot(file)).pipe(Effect.catchIf(isMissingPath, () => Effect.succeed(false)));
 
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
@@ -375,15 +547,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
-  const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
-  const listChangedFiles = Effect.gen(function* () {
-    return withoutUncheckedApps([
-      ...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)]),
-    ]).sort();
-  });
-  let files = yield* listChangedFiles;
+  let changes = yield* scanChanges(root, base);
+  let files = changes.files;
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -391,70 +556,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
 
-  // Ignored generated sources, declarations, env files, and install state affect check results.
-  // Hash each category separately so a post-run mismatch names which kind of input changed.
-  const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
-  const hashFiles = Effect.fn("checkChanged.hashFiles")(function* (
-    fileList: ReadonlyArray<string>,
-    prefix?: Uint8Array,
-  ) {
-    const hash = NodeCrypto.createHash("sha256");
-    if (prefix) hash.update(prefix);
-    for (const file of fileList) {
-      hash.update(`\0${file}\0`);
-      // Untracked nested repositories are listed as directories.
-      const info = yield* Effect.option(fs.stat(inRoot(file)));
-      if (Option.isSome(info) && info.value.type === "File") {
-        const bytes = yield* fs.readFile(inRoot(file));
-        hash.update(`${bytes.length}\0`).update(bytes);
-      }
-    }
-    return hash.digest("hex");
-  });
-  const inputSnapshot = Effect.gen(function* () {
-    const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
-    const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
-    // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
-    const records = raw.toString().split("\0");
-    const trailing = records.pop();
-    const paths = records.filter((_, i) => i % 2);
-    const regular =
-      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
-    // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
-    const needsPatch =
-      trailing !== "" ||
-      records.length % 2 !== 0 ||
-      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
-    const tracked = needsPatch
-      ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
-      : yield* hashFiles(paths, raw);
-    const ignored = yield* ignoredCheckInputs(root);
-    const byCategory = {
-      untracked: [...(yield* untrackedFiles)],
-      generated: [] as Array<string>,
-      declarations: [] as Array<string>,
-      env: [] as Array<string>,
-    };
-    for (const file of ignored) {
-      byCategory[classifyIgnoredInput(file)].push(file);
-    }
-    const categories: InputCategoryDigests = {
-      tracked,
-      untracked: yield* hashFiles(byCategory.untracked),
-      generated: yield* hashFiles(byCategory.generated),
-      declarations: yield* hashFiles(byCategory.declarations),
-      env: yield* hashFiles(byCategory.env),
-      install: yield* hashFiles(["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
-    };
-    const keyHash = NodeCrypto.createHash("sha256");
-    // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${process.version}\0${base}\0${ci}\0`);
-    for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
-      keyHash.update(`${category}:${categories[category]}\0`);
-    }
-    return { key: keyHash.digest("hex"), categories };
-  });
-  let snapshot = yield* inputSnapshot;
+  let snapshot = yield* inputSnapshot(root, changes);
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
   // A missing or unreadable cache is a miss, never a failure.
   const cached = yield* fs
@@ -498,15 +600,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly time: string;
   }> = [];
   if (input.format) {
-    const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+    const initialPresent = yield* Effect.filter(files, isPresent, {
+      concurrency: IO_CONCURRENCY,
+    });
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
         [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
         { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
-        snapshot = yield* inputSnapshot;
-        files = yield* listChangedFiles;
+        changes = yield* scanChanges(root, base);
+        snapshot = yield* inputSnapshot(root, changes);
+        files = changes.files;
         if (files.length === 0) {
           yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
           return true;
@@ -517,7 +622,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
   }
 
-  const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+  const present = yield* Effect.filter(files, isPresent, {
+    concurrency: IO_CONCURRENCY,
+  });
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace().filter((pkg) => !pkg.dir.startsWith("apps/mobile-nitro"));
   const { affected, outputs } = decide(files, packages, false);
@@ -527,29 +634,34 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  const listings = new Map<string, ReadonlyArray<string>>();
   const presentCode = new Set(code);
-  const deletedSources = files.filter(
-    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  const sourcesByDir = Map.groupBy(
+    files.filter((file) => presentCode.has(file) || (CODE.test(file) && !TEST.test(file))),
+    (file) => path.dirname(file),
   );
-  for (const file of [...code, ...deletedSources]) {
-    const dir = path.dirname(file);
-    if (!presentCode.has(file) && !listings.has(dir)) {
+  const adjacentTests = yield* Effect.forEach(
+    sourcesByDir,
+    Effect.fnUntraced(function* ([dir, sources]) {
       // A removed source can have a surviving sibling test, but the parent
       // may have been deleted or replaced by a non-directory in the same diff.
-      const absoluteDir = inRoot(dir);
-      if (!(yield* fs.exists(absoluteDir))) continue;
-      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
-    }
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
-    listings.set(dir, entries);
-    for (const entry of entries) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry));
+      if (!sources.some((file) => presentCode.has(file))) {
+        const type = yield* fs.stat(inRoot(dir)).pipe(
+          Effect.map((info) => info.type),
+          Effect.catchIf(isMissingPath, () => Effect.undefined),
+        );
+        if (type !== "Directory") return [];
       }
-    }
-  }
+      const siblings = (yield* fs.readDirectory(inRoot(dir))).filter((entry) => TEST.test(entry));
+      return sources.flatMap((file) => {
+        const prefix = `${path.basename(file).replace(CODE, "")}.`;
+        return siblings
+          .filter((entry) => entry.startsWith(prefix))
+          .map((entry) => path.join(dir, entry));
+      });
+    }),
+    { concurrency: IO_CONCURRENCY },
+  );
+  for (const test of adjacentTests.flat()) tests.add(test);
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
@@ -620,22 +732,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
         yield* fs.copy(inRoot(relative), dest);
       });
-      yield* copy("package.json");
-      yield* copy("pnpm-workspace.yaml");
+      const copies = ["package.json", "pnpm-workspace.yaml"];
       // Every workspace package, Nitro included: patches for the packages it pulls in must find a user.
-      for (const pkg of readWorkspace()) yield* copy(`${pkg.dir}/package.json`);
+      for (const pkg of readWorkspace()) copies.push(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
         for (const entry of directoryCandidateNames(
           yield* fs.readDirectoryEntries(inRoot(modulesDir)),
         )) {
           const manifest = `${modulesDir}/${entry}/package.json`;
-          if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
+          if (yield* fs.exists(inRoot(manifest))) copies.push(manifest);
         }
       }
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
-        if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
+        if (yield* fs.exists(inRoot(extra))) copies.push(extra);
       }
+      yield* Effect.forEach(copies, copy, { concurrency: IO_CONCURRENCY, discard: true });
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
@@ -657,9 +769,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
-  );
+  const i18nApps = (
+    [
+      ["@t3tools/web", "apps/web"],
+      ["@t3tools/mobile", "apps/mobile"],
+      ["@t3tools/desktop", "apps/desktop"],
+    ] as const
+  )
+    .filter(([pkg]) => affected.includes(pkg))
+    .map(([, dir]) => dir);
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -714,7 +832,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(i18nApps.length > 0
+      ? [
+          command(
+            "i18n",
+            i18nApps.length === 3
+              ? ["run", "i18n:check"]
+              : ["exec", "node", "scripts/i18n-check.ts", "--apps", i18nApps.join(",")],
+          ),
+        ]
+      : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
@@ -793,7 +920,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   if (results.some((result) => result.outcome !== "pass")) return false;
   // Recompute after a passing run so edits made during it are never cached as passing.
-  const after = yield* inputSnapshot;
+  const after = yield* inputSnapshot(root, yield* scanChanges(root, base));
   if (after.key !== snapshot.key) {
     const changed = changedInputCategories(snapshot.categories, after.categories);
     yield* Console.log(`  pass not cached: ${changed.join(", ")} changed during the run`);

@@ -7,6 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import * as NodeUtil from "node:util";
 
 export interface ParityViolation {
   readonly rule: "A" | "B" | "C";
@@ -187,7 +188,8 @@ export function isSymbolImportedInFiles(
 ): boolean {
   const symPattern = new RegExp(`\\b${escapeRegex(symbol)}\\b`);
   for (const file of files) {
-    if (!symPattern.test(file.content)) continue;
+    // Substring search is much cheaper than the regex and rejects almost every file.
+    if (!file.content.includes(symbol) || !symPattern.test(file.content)) continue;
     if (!moduleHint || file.content.includes(moduleHint)) {
       return true;
     }
@@ -308,15 +310,12 @@ export function checkRuleB(input: RuleBInput): ReadonlyArray<ParityViolation> {
       if (directMobile) continue;
 
       const wrapperExports = runtimeFiles
-        .filter((f) => new RegExp(`\\b${escapeRegex(symbol)}\\b`).test(f.content))
+        .filter((f) => isSymbolImportedInFiles(symbol, [f]))
         .flatMap((f) => f.content.split(/\r?\n/).flatMap((l) => extractExportedSymbolsFromLine(l)));
-      const viaRuntimeWeb = wrapperExports.some((w) => isSymbolImportedInFiles(w, input.webFiles));
-      const viaRuntimeMobile = wrapperExports.some((w) =>
-        isSymbolImportedInFiles(w, input.mobileFiles),
-      );
-
-      if (!directWeb && !viaRuntimeWeb) continue;
-      if (viaRuntimeMobile) continue;
+      if (!directWeb && !wrapperExports.some((w) => isSymbolImportedInFiles(w, input.webFiles))) {
+        continue;
+      }
+      if (wrapperExports.some((w) => isSymbolImportedInFiles(w, input.mobileFiles))) continue;
 
       const annotation = hasDesktopOnlyAnnotation(contract.sourceLines, lineIndex);
       if (annotation.valid) continue;
@@ -483,13 +482,13 @@ export function checkRuleC(input: RuleCInput): ReadonlyArray<ParityViolation> {
   return violations;
 }
 
-function collectSourceFiles(
+async function collectSourceFiles(
   root: string,
   relDir: string,
-): Array<{ readonly path: string; readonly content: string }> {
+): Promise<ReadonlyArray<{ readonly path: string; readonly content: string }>> {
   const baseDir = NodePath.join(root, relDir);
   if (!NodeFS.existsSync(baseDir)) return [];
-  const results: Array<{ readonly path: string; readonly content: string }> = [];
+  const paths: Array<string> = [];
   const stack = [baseDir];
   while (stack.length > 0) {
     const current = stack.pop()!;
@@ -501,32 +500,71 @@ function collectSourceFiles(
       if (entry.isDirectory()) {
         stack.push(fullPath);
       } else if (/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
-        results.push({
-          path: NodePath.relative(root, fullPath).replace(/\\/g, "/"),
-          content: NodeFS.readFileSync(fullPath, "utf8"),
-        });
+        paths.push(fullPath);
       }
     }
   }
+
+  const results: Array<{ readonly path: string; readonly content: string }> = [];
+  const pending = paths.values();
+  // Bounded so thousands of files do not exhaust the open file limit.
+  await Promise.all(
+    Array.from({ length: 32 }, async () => {
+      for (const fullPath of pending) {
+        results.push({
+          path: NodePath.relative(root, fullPath).replace(/\\/g, "/"),
+          content: await NodeFS.promises.readFile(fullPath, "utf8"),
+        });
+      }
+    }),
+  );
   return results;
 }
 
-function runGit(root: string, args: ReadonlyArray<string>, silentStderr = false): string {
-  return NodeChildProcess.execFileSync("git", ["-c", "core.quotePath=false", ...args], {
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+async function runGit(root: string, args: ReadonlyArray<string>): Promise<string> {
+  // GIT_LITERAL_PATHSPECS in the environment would make the index.ts glob match nothing.
+  const gitArgs = ["-c", "core.quotePath=false", "--no-literal-pathspecs", ...args];
+  const { stdout } = await execFile("git", gitArgs, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    stdio: silentStderr ? ["ignore", "pipe", "ignore"] : ["ignore", "pipe", "pipe"],
   });
+  return stdout;
 }
 
-function resolveDefaultBase(root: string): string {
-  const remotes = runGit(root, ["remote"], true).split(/\r?\n/).filter(Boolean);
+async function listUntrackedFiles(
+  root: string,
+  pathspecs: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> {
+  const output = await runGit(root, [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--",
+    ...pathspecs,
+  ]);
+  return output.split(/\r?\n/).filter(Boolean);
+}
+
+async function hasWebChanges(root: string, base: string): Promise<boolean> {
+  const [diffFiles, untrackedFiles] = await Promise.all([
+    runGit(root, ["diff", "--name-only", "--no-renames", base, "--", "apps/web/src/"]),
+    listUntrackedFiles(root, ["apps/web/src/"]),
+  ]);
+  return diffFiles !== "" || untrackedFiles.length > 0;
+}
+
+async function resolveDefaultBase(root: string): Promise<string> {
+  const remotes = (await runGit(root, ["remote"])).split(/\r?\n/).filter(Boolean);
   let best: { base: string; ahead: number } | undefined;
   for (const remote of remotes) {
     try {
-      const base = runGit(root, ["merge-base", "HEAD", `refs/remotes/${remote}/main`], true).trim();
-      const ahead = Number(runGit(root, ["rev-list", "--count", `${base}..HEAD`], true).trim());
+      const base = (
+        await runGit(root, ["merge-base", "HEAD", `refs/remotes/${remote}/main`])
+      ).trim();
+      const ahead = Number(await runGit(root, ["rev-list", "--count", `${base}..HEAD`]));
       if (!best || ahead < best.ahead) best = { base, ahead };
     } catch {
       // remote without main ref
@@ -542,39 +580,30 @@ function moduleSubpathForClientRuntimeIndex(relPath: string): string {
   return "@t3tools/client-runtime";
 }
 
-export function runClientParityCheck(
+const CONTRACT_FILES = [
+  "packages/contracts/src/environmentHttp.ts",
+  "packages/contracts/src/rpc.ts",
+];
+const PARITY_PATHSPECS = [":(glob)packages/client-runtime/src/**/index.ts", ...CONTRACT_FILES];
+
+export async function runClientParityCheck(
   root: string,
   baseRef?: string,
-): ReadonlyArray<ParityViolation> {
-  const base = baseRef ?? resolveDefaultBase(root);
-  const diffFiles = runGit(root, ["diff", "--name-only", "--no-renames", base, "--"])
-    .split(/\r?\n/)
-    .filter(Boolean);
-  const untrackedFiles = runGit(root, ["ls-files", "--others", "--exclude-standard"])
-    .split(/\r?\n/)
-    .filter(Boolean);
-  const changedFiles = [...new Set([...diffFiles, ...untrackedFiles])];
-
-  const diffText = runGit(root, ["diff", "-U0", "--no-renames", base, "--"]);
+): Promise<ReadonlyArray<ParityViolation>> {
+  const base = baseRef ?? (await resolveDefaultBase(root));
+  const [diffText, untrackedFiles] = await Promise.all([
+    runGit(root, ["diff", "-U0", "--no-renames", base, "--", ...PARITY_PATHSPECS]),
+    listUntrackedFiles(root, PARITY_PATHSPECS),
+  ]);
   const addedLinesByFile = parseAddedLinesByFile(diffText);
 
   // Treat every line of an untracked file as added.
   for (const file of untrackedFiles) {
     const full = NodePath.join(root, file);
     if (!NodeFS.existsSync(full) || !NodeFS.statSync(full).isFile()) continue;
-    if (
-      !/^packages\/client-runtime\/src\/.*index\.ts$/.test(file) &&
-      file !== "packages/contracts/src/environmentHttp.ts" &&
-      file !== "packages/contracts/src/rpc.ts"
-    ) {
-      continue;
-    }
     const lines = NodeFS.readFileSync(full, "utf8").split(/\r?\n/);
     addedLinesByFile.set(file, new Set(lines.map((_, idx) => idx)));
   }
-
-  const webFiles = collectSourceFiles(root, "apps/web/src");
-  const mobileFiles = collectSourceFiles(root, "apps/mobile/src");
 
   // Rule A
   const addedIndexExports: Array<RuleAInput["addedIndexExports"][number]> = [];
@@ -588,22 +617,27 @@ export function runClientParityCheck(
       addedIndexExports.push({ file, moduleSubpath, symbol, lineIndex, sourceLines });
     }
   }
-  const ruleAViolations = checkRuleA({ addedIndexExports, webFiles, mobileFiles });
 
   // Rule B
-  const contractTargets = [
-    "packages/contracts/src/environmentHttp.ts",
-    "packages/contracts/src/rpc.ts",
-  ];
-  const contractFiles = contractTargets
-    .filter((file) => addedLinesByFile.has(file) && NodeFS.existsSync(NodePath.join(root, file)))
-    .map((file) => ({
-      file,
-      sourceLines: NodeFS.readFileSync(NodePath.join(root, file), "utf8").split(/\r?\n/),
-      addedLineIndices: addedLinesByFile.get(file)!,
-    }));
-  const webChanged = changedFiles.some((f) => f.startsWith("apps/web/src/"));
-  const clientRuntimeFiles = collectSourceFiles(root, "packages/client-runtime/src");
+  const contractFiles = CONTRACT_FILES.filter(
+    (file) => addedLinesByFile.has(file) && NodeFS.existsSync(NodePath.join(root, file)),
+  ).map((file) => ({
+    file,
+    sourceLines: NodeFS.readFileSync(NodePath.join(root, file), "utf8").split(/\r?\n/),
+    addedLineIndices: addedLinesByFile.get(file)!,
+  }));
+  const webChanged =
+    contractFiles.some(
+      (c) => extractContractSymbolsFromAddedLines(c.sourceLines, c.addedLineIndices).length > 0,
+    ) && (await hasWebChanges(root, base));
+
+  const needsClientFiles = addedIndexExports.length > 0 || webChanged;
+  const [webFiles, mobileFiles, clientRuntimeFiles] = await Promise.all([
+    needsClientFiles ? collectSourceFiles(root, "apps/web/src") : [],
+    needsClientFiles ? collectSourceFiles(root, "apps/mobile/src") : [],
+    webChanged ? collectSourceFiles(root, "packages/client-runtime/src") : [],
+  ]);
+  const ruleAViolations = checkRuleA({ addedIndexExports, webFiles, mobileFiles });
   const ruleBViolations = checkRuleB({
     contractFiles,
     webChanged,
@@ -650,7 +684,7 @@ if (isMain) {
   const root = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
   const baseArgIndex = process.argv.indexOf("--base");
   const baseRef = baseArgIndex >= 0 ? process.argv[baseArgIndex + 1] : undefined;
-  const violations = runClientParityCheck(root, baseRef);
+  const violations = await runClientParityCheck(root, baseRef);
   if (violations.length === 0) {
     console.log("check-client-parity: OK");
   } else {

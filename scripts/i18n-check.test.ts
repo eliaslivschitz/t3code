@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as NodePath from "node:path";
 
-import { findEnglishSeeds, showCatalog } from "./i18n-check.ts";
+import { findEnglishSeeds, selectApps, showCatalog } from "./i18n-check.ts";
 
 describe("findEnglishSeeds", () => {
   const en = {
@@ -118,5 +118,14 @@ describe("showCatalog", () => {
     expect(() =>
       showCatalog(root, "no-such-ref-for-i18n-check", "apps/web/src/i18n/translations/en.json"),
     ).toThrow(/no-such-ref-for-i18n-check/);
+  });
+});
+
+describe("selectApps", () => {
+  it("defaults to every app, keeps only the named ones, and rejects an unknown one", () => {
+    expect(selectApps(undefined)).toEqual(["apps/web", "apps/mobile", "apps/desktop"]);
+    expect(selectApps("apps/desktop, apps/web")).toEqual(["apps/web", "apps/desktop"]);
+    expect(selectApps("apps/web,apps/server")).toBeNull();
+    expect(selectApps("")).toBeNull();
   });
 });

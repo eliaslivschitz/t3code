@@ -49,19 +49,34 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
 
-  for (const override of DEVELOPMENT_ICON_OVERRIDES) {
-    const sourcePath = path.join(repoRoot, override.sourceRelativePath);
-    const targetPath = path.join(serverDir, override.targetRelativePath);
+  const pairs = DEVELOPMENT_ICON_OVERRIDES.map((override) => ({
+    sourcePath: path.join(repoRoot, override.sourceRelativePath),
+    targetPath: path.join(serverDir, override.targetRelativePath),
+  }));
 
-    if (!(yield* fs.exists(sourcePath))) {
+  const checks = yield* Effect.forEach(
+    pairs,
+    ({ sourcePath, targetPath }) =>
+      Effect.all([fs.exists(sourcePath), fs.exists(targetPath)], { concurrency: "unbounded" }),
+    { concurrency: "unbounded" },
+  );
+
+  for (let index = 0; index < pairs.length; index += 1) {
+    const [hasSource, hasTarget] = checks[index]!;
+    const { sourcePath, targetPath } = pairs[index]!;
+    if (!hasSource) {
       return yield* new ServerCliDevelopmentIconSourceMissingError({ sourcePath });
     }
-    if (!(yield* fs.exists(targetPath))) {
+    if (!hasTarget) {
       return yield* new ServerCliDevelopmentIconTargetMissingError({ targetPath });
     }
-
-    yield* fs.copyFile(sourcePath, targetPath);
   }
+
+  yield* Effect.forEach(
+    pairs,
+    ({ sourcePath, targetPath }) => fs.copyFile(sourcePath, targetPath),
+    { concurrency: "unbounded" },
+  );
 
   yield* Effect.log("[cli] Applied development icon overrides to dist/client");
 });
@@ -145,14 +160,31 @@ const buildExeCmd = Command.make(
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
       const cliModulePaths = Object.values(cliAssets(cliAssetDir));
-      for (const bundlePath of [bootstrapPath, ...cliModulePaths]) {
-        const specifiers = findEsmImportsOfExternalPackages(yield* fs.readFileString(bundlePath));
+      const bundlePaths = [bootstrapPath, ...cliModulePaths];
+      const [bundleChecks, bootstrapStat] = yield* Effect.all(
+        [
+          Effect.forEach(
+            bundlePaths,
+            (bundlePath) =>
+              fs.readFileString(bundlePath).pipe(
+                Effect.map((source) => ({
+                  bundlePath,
+                  specifiers: findEsmImportsOfExternalPackages(source),
+                })),
+              ),
+            { concurrency: 16 },
+          ),
+          // The service launcher's memory win depends on the CLI staying out of the bootstrap.
+          fs.stat(bootstrapPath),
+        ],
+        { concurrency: "unbounded" },
+      );
+      for (const { bundlePath, specifiers } of bundleChecks) {
         if (specifiers.length > 0) {
           return yield* new ServerCliExecutableImportError({ bundlePath, specifiers });
         }
       }
-      // The service launcher's memory win depends on the CLI staying out of the bootstrap.
-      const bootstrapBytes = (yield* fs.stat(bootstrapPath)).size;
+      const bootstrapBytes = bootstrapStat.size;
       if (bootstrapBytes > 1024 * 1024) {
         return yield* new ServerCliBootstrapTooLargeError({
           bootstrapPath,

@@ -66,31 +66,45 @@ const RESOLUTION_FILE =
 const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
   cwd: string,
   scripts: ReadonlyArray<string>,
+  excludeReferences: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // Untracked files count and ignored ones do not, as for Knip. A tracked file
-  // deleted from disk is listed a second time by --deleted.
-  const [files, exitCode] = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make(
-          "git",
-          ["ls-files", "--cached", "--others", "--deleted", "--exclude-standard", "-z"],
-          { cwd },
-        ),
-      );
-      return yield* Effect.all(
-        [Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode],
-        {
-          concurrency: 2,
-        },
-      );
-    }),
-  ).pipe(Effect.orElseSucceed(() => ["", 1] as const));
-  if (exitCode !== 0) return Option.none<string>();
+  // Only this repository excludes vendored references from Knip's project.
+  const scope = excludeReferences ? ["--", ":(exclude).repos"] : [];
+  const git = (args: ReadonlyArray<string>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make("git", [...args, "-z", ...scope], { cwd }),
+        );
+        const [output, code] = yield* Effect.all(
+          [Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode],
+          { concurrency: 2 },
+        );
+        return code === 0 ? output : undefined;
+      }),
+    ).pipe(Effect.orElseSucceed(() => undefined));
+  // ls-files --deleted stats the index serially, even outside the pathspec.
+  // diff-files can preload it in parallel. Include `U` with `--raw` so deleting an unmerged
+  // conflict file (DU) still changes the worktree mode from 100644 to 000000 in the fingerprint.
+  const [listed, deleted] = yield* Effect.all(
+    [
+      git([
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        ...(excludeReferences ? ["--exclude=/.repos/"] : []),
+      ]),
+      git(["diff-files", "--relative", "--raw", "--diff-filter=DU", "--no-renames"]),
+    ],
+    { concurrency: 2 },
+  );
+  if (listed === undefined || deleted === undefined) return Option.none<string>();
+  const files = listed + deleted;
 
   const contents = yield* Effect.forEach(
     [
@@ -133,10 +147,11 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
   );
 
   const cacheDir = path.join(cwd, "node_modules/.cache/knip-check");
-  const current = yield* fingerprint(cwd, [
-    preprocessor,
-    yield* path.fromFileUrl(new URL(import.meta.url)),
-  ]);
+  const current = yield* fingerprint(
+    cwd,
+    [preprocessor, yield* path.fromFileUrl(new URL(import.meta.url))],
+    Option.isNone(input.cwd),
+  );
   if (Option.isSome(current)) {
     const stamp = path.join(cacheDir, "fingerprint");
     const previous = yield* fs.readFileString(stamp).pipe(Effect.orElseSucceed(() => ""));

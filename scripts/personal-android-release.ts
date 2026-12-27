@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/nested-effect-gen-yield -- build and release tooling is a plain Node script that runs outside an Effect service.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -150,6 +151,9 @@ export function planPersonalAndroidRelease(approval: Approval, surfaces?: Androi
       action: reason ? ("apk" as const) : ("ota" as const),
       reason,
       detail: reason ? apkDetail(reason, evidence, paths) : otaDetail(evidence, paths),
+      ...(!reason && candidate
+        ? { proof: { runtime: candidate.runtime, updateCertificate: candidate.updateCertificate } }
+        : {}),
       // The changes that an update lists start at the build it follows.
       ...(!reason && evidence.waiting ? { since: evidence.waiting.sourceSha } : {}),
     };
@@ -441,19 +445,26 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     ),
   );
   const repoRoot = options?.repoRoot ?? process.cwd();
+  const stateDir = path.dirname(receiptsPath);
+  const apks = options?.apks ?? [];
+  const diffs = yield* Cache.make({
+    capacity: 6,
+    lookup: (from: string) => changedPaths(from, sourceSha, repoRoot),
+  });
   const collect = Effect.fn("approvalFromGit.collect")(function* (variant: AndroidVariant) {
     const receipt = receipts?.[variant];
     const from = receipt ?? receipts?.plus;
-    const stateDir = path.dirname(receiptsPath);
     const installed = receipt?.installed ? receipt : undefined;
+    // The owner can install this app while the other one is still being built, or fails.
+    if (!base && installed?.sourceSha === sourceSha) return { paths: [], upToDate: true, receipt };
     const waiting =
-      base || !installed
+      base || !installed || apks.length === 0
         ? undefined
         : yield* waitingApk(stateDir, {
             variant,
             sourceSha,
             installed,
-            apks: options?.apks ?? [],
+            apks,
           }).pipe(Effect.orElseSucceed(() => undefined));
     // The installed app decides between an APK and an update. The newest release decides whether
     // there is anything to send: it may still wait on the phone, and a commit can undo it.
@@ -463,20 +474,12 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
           Effect.orElseSucceed(() => undefined),
         );
     const sinceNewest = newest
-      ? yield* changedPaths(newest.item.sourceSha, sourceSha, options?.repoRoot).pipe(
-          Effect.orElseSucceed(() => undefined),
-        )
+      ? yield* Cache.get(diffs, newest.item.sourceSha).pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
-    // The owner can install this app while the other one is still being built, or fails.
-    const installedAlready =
-      !base && receipt?.installed === true && receipt.sourceSha === sourceSha;
     const upToDate =
-      installedAlready ||
-      (newest?.live === true && sinceNewest !== undefined && !reachesVariant(sinceNewest, variant));
+      newest?.live === true && sinceNewest !== undefined && !reachesVariant(sinceNewest, variant);
     const sinceInstalled =
-      upToDate || !from?.installed
-        ? []
-        : yield* changedPaths(base ?? from.sourceSha, sourceSha, options?.repoRoot);
+      upToDate || !from?.installed ? [] : yield* Cache.get(diffs, base ?? from.sourceSha);
     const orSinceNewest = (since: readonly string[]) =>
       reachesVariant(since, variant) ? since : (sinceNewest ?? since);
     const paths = orSinceNewest(sinceInstalled);
@@ -489,13 +492,14 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     if (!waiting || !candidate || fitsBase(candidate, receipt) || !fitsBase(candidate, waiting))
       return { paths, upToDate, receipt, ...measured };
     // The native part is the one of an APK that waits for the owner, so an update can follow it.
-    const sinceWaiting = yield* changedPaths(waiting.sourceSha, sourceSha, options?.repoRoot);
+    const sinceWaiting = yield* Cache.get(diffs, waiting.sourceSha);
     return { paths: orSinceNewest(sinceWaiting), upToDate, receipt: waiting, waiting, candidate };
   });
-  const collected = collectPersonalAndroidRelease({
-    plus: yield* collect("plus"),
-    lite: yield* collect("lite"),
-  });
+  const variants = yield* Effect.all(
+    { plus: collect("plus"), lite: collect("lite") },
+    { concurrency: "unbounded" },
+  );
+  const collected = collectPersonalAndroidRelease(variants);
   if (collected.kind === "none") return collected;
   return {
     ...collected,

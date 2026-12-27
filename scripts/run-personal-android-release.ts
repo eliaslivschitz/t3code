@@ -17,6 +17,7 @@ import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as MutableList from "effect/MutableList";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -172,6 +173,12 @@ const PlanJob = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   detail: Schema.optional(Schema.String),
   since: Schema.optional(Schema.NonEmptyString),
+  proof: Schema.optional(
+    Schema.Struct({
+      runtime: Schema.NonEmptyString,
+      updateCertificate: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+    }),
+  ),
 });
 export type ReleasePlanJob = typeof PlanJob.Type;
 
@@ -475,10 +482,18 @@ function collectSourceDirs(value: unknown, found: string[]): void {
   }
 }
 
+function resolveDependencyPath(dir: string) {
+  try {
+    return NodeFS.realpathSync.native(dir);
+  } catch {
+    return NodeFS.realpathSync(dir);
+  }
+}
+
 export function assertWorktreeNativeDeps(worktreeDir: string): void {
   let root = NodePath.resolve(worktreeDir);
   try {
-    root = NodeFS.realpathSync(worktreeDir);
+    root = resolveDependencyPath(worktreeDir);
   } catch {
     // A missing tree fails the package walk below.
   }
@@ -487,14 +502,15 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
   const consider = (packageDir: string) => {
     let real = packageDir;
     try {
-      real = NodeFS.realpathSync(packageDir);
+      real = resolveDependencyPath(packageDir);
     } catch {
       return;
     }
+    if (pathInside(root, real)) return;
     const hasCmake = CMAKE_RELATIVE_PATHS.some((relative) =>
       NodeFS.existsSync(NodePath.join(real, relative)),
     );
-    if (hasCmake && !pathInside(root, real)) outside.push(real);
+    if (hasCmake) outside.push(real);
   };
   const visitModules = (dir: string) => {
     let names: string[];
@@ -530,7 +546,7 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
     for (const sourceDir of sourceDirs) {
       let resolved = NodePath.resolve(root, sourceDir);
       try {
-        resolved = NodeFS.realpathSync(resolved);
+        resolved = resolveDependencyPath(resolved);
       } catch {
         // A missing directory is still outside when its path leaves the worktree.
       }
@@ -1560,27 +1576,38 @@ export function runLoggedCommand(input: {
       });
       return;
     }
-    let stdout = "";
+    const chunks = MutableList.make<string>();
+    let captured = 0;
+    let logFd: number | undefined;
     let timedOut = false;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const decoder = new TextDecoder("utf8");
-    const append = (chunk: Buffer) => {
+    const append = (chunk: Buffer | string) => {
+      if (settled) return;
       try {
-        NodeFS.appendFileSync(input.logPath, chunk);
+        logFd ??= NodeFS.openSync(input.logPath, "a");
+        NodeFS.appendFileSync(logFd, chunk);
       } catch {
         // Losing a log chunk must not hang the stage.
       }
     };
-    const takeStdout = (chunk: Buffer, flush: boolean) => {
-      stdout = (stdout + decoder.decode(chunk, { stream: !flush })).slice(
-        -MAX_CAPTURED_STDOUT_CHARS,
-      );
+    const takeStdout = (text: string) => {
+      if (!text) return;
+      MutableList.append(chunks, text);
+      captured += text.length;
+      while (captured > MAX_CAPTURED_STDOUT_CHARS) {
+        const first = MutableList.take(chunks);
+        if (first === MutableList.Empty) break;
+        const drop = Math.min(first.length, captured - MAX_CAPTURED_STDOUT_CHARS);
+        if (drop < first.length) MutableList.prepend(chunks, first.slice(drop));
+        captured -= drop;
+      }
     };
     child.stdout?.on("data", (chunk: Buffer) => {
-      takeStdout(chunk, false);
+      takeStdout(decoder.decode(chunk, { stream: true }));
       append(chunk);
     });
     child.stderr?.on("data", append);
@@ -1596,8 +1623,16 @@ export function runLoggedCommand(input: {
       if (timer !== undefined) clearTimeout(timer);
       if (killTimer !== undefined) clearTimeout(killTimer);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
-      takeStdout(Buffer.alloc(0), true);
+      takeStdout(decoder.decode());
       releasePipes();
+      if (logFd !== undefined) {
+        try {
+          NodeFS.closeSync(logFd);
+        } catch {
+          // A log failure must not hang the stage.
+        }
+      }
+      const stdout = MutableList.takeAll(chunks).join("");
       const pid = child.pid;
       setImmediate(() => {
         resolve({
@@ -1618,11 +1653,7 @@ export function runLoggedCommand(input: {
         const pidText = child.pid === undefined ? "unknown" : String(child.pid);
         const op = input.stillRunningLabel ?? "command";
         const line = `git worktree ${op} still running after ${seconds}s, pid ${pidText}; holding run.lock`;
-        try {
-          NodeFS.appendFileSync(input.logPath, `${line}\n`);
-        } catch {
-          // The callback still reports the live child.
-        }
+        append(`${line}\n`);
         input.onStillRunning?.(line);
         return;
       }
@@ -1638,12 +1669,7 @@ export function runLoggedCommand(input: {
       void waitForBoolean(stop(child.pid), CANCEL_WAIT_MS);
     }, input.timeoutMs);
     child.on("error", (error) => {
-      const message = errorText(error);
-      try {
-        NodeFS.appendFileSync(input.logPath, message);
-      } catch {
-        // The returned log tail still carries the spawn error.
-      }
+      append(errorText(error));
       finish(1, null);
     });
     // 'exit' fires when the process ends. 'close' waits for stdout EOF, which a
@@ -2499,6 +2525,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         }
 
         const plan = parsedPlan.plan;
+        if (
+          plan.sourceSha !== options.sourceSha ||
+          plan.jobs.some(
+            (job) =>
+              job.sourceSha !== plan.sourceSha || job.jobId !== `${plan.sourceSha}:${job.variant}`,
+          )
+        ) {
+          return yield* new PipelineError({
+            stage: "planner",
+            message: "Planner jobs do not match the release checkout.",
+          });
+        }
         if (options.dryRun) {
           return { status: "dry-run" as const, plan };
         }
@@ -2544,6 +2582,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           },
           Effect.orElseSucceed(() => undefined),
         );
+        // APK prebuild can rewrite native files in this checkout before the next variant packs.
+        let ranApkBuild = false;
         const buildReleaseJob = Effect.fn("buildReleaseJob")(function* (
           job: Omit<ReleasePlanJob, "action"> & { readonly action: "apk" | "ota" },
         ) {
@@ -2577,6 +2617,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 path.join(worktreeDir, "scripts", "pack-plus-update.ts"),
                 "--variant",
                 job.variant,
+                ...(!ranApkBuild && job.proof ? ["--runtime-version", job.proof.runtime] : []),
                 ...(since ? ["--since", since] : []),
                 "--key",
                 keyPath,
@@ -2596,6 +2637,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                   }),
               ),
             );
+            if (
+              packed.variant !== job.variant ||
+              (job.proof &&
+                (packed.runtimeVersion !== job.proof.runtime ||
+                  packed.updateCertificate !== job.proof.updateCertificate))
+            ) {
+              return yield* new PipelineError({
+                stage: `pack-ota:${job.variant}`,
+                message:
+                  "Packed update does not match the planned variant, runtime or certificate.",
+              });
+            }
             const releaseRecord = {
               sourceSha: job.sourceSha,
               variant: job.variant,
@@ -2660,6 +2713,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             },
             { activeVariant: job.variant, activeLogFile: apkLogFile },
           );
+          ranApkBuild = true;
           yield* runCommandCapture(
             `build-apk:${job.variant}`,
             "powershell",
