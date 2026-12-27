@@ -1222,10 +1222,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     next: ConnectedLeaseSignal,
     routeKind: ConnectionRouteKind | undefined,
   ): Duration.Input | undefined => {
+    // A tailnet over DERP, a VPN, or the relay can spike past 3 seconds on a live
+    // socket. The silent socket check still catches a dead one early.
+    const pathTimeout = answersQuickly(routeKind)
+      ? QUICK_CONNECTION_PROBE_TIMEOUT
+      : CONNECTION_PROBE_TIMEOUT;
     switch (next._tag) {
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
+        // A return to the same network type need not produce a path-change wakeup.
+        if (next.network === "online") return pathTimeout;
         return next.network === "offline" ? QUICK_CONNECTION_PROBE_TIMEOUT : undefined;
       case "Wakeup":
         if (next.reason === "application-active") {
@@ -1245,12 +1252,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ) {
           return undefined;
         }
-        // Only loopback and LAN answer within 3 seconds reliably. A tailnet
-        // over DERP, a VPN, or the relay can spike past it on a live socket;
-        // a dead one is still caught early by the silent socket check.
-        return answersQuickly(routeKind)
-          ? QUICK_CONNECTION_PROBE_TIMEOUT
-          : CONNECTION_PROBE_TIMEOUT;
+        return pathTimeout;
       case "RequestUnanswered":
         return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":
@@ -1772,9 +1774,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const waitForSignal = dropReplacement.pipe(
     Effect.andThen(Queue.take(signals)),
     Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
-    Effect.map(
-      (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
-    ),
   );
 
   const run = Effect.fnUntraced(function* () {
@@ -1792,10 +1791,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       approvalWaits = 0;
       pendingRetry = Option.none();
     };
-    let replacing = false;
+    let retryDespiteOffline = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
+      const ignoreOffline = retryDespiteOffline || retryRequested;
+      retryDespiteOffline = false;
       if (retryRequested) {
         resetRetryLadder();
         latestFailure = null;
@@ -1809,14 +1810,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* waitForSignal;
         continue;
       }
-      // The platform's offline report can stay wrong after the network is back,
-      // so an explicit retry still tries instead of waiting for it to change.
-      const ignoreOffline = replacing || retryRequested;
       if (currentIntent.network === "offline" && !ignoreOffline) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
+        const next = yield* waitForSignal;
+        // The mobile OS can miss the return online. Give each resume one attempt,
+        // like an explicit retry, then park again if the device is really offline.
+        retryDespiteOffline = isResume(next);
+        if (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) {
           resetRetryLadder();
         }
         continue;
@@ -1847,7 +1848,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             : close.pipe(Effect.forkDetach({ uninterruptible: true }), Effect.asVoid);
         },
       );
-      replacing = false;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
@@ -1862,7 +1862,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (outcome._tag === "Interrupted") {
         if (outcome.resetRetry) {
           resetRetryLadder();
-          replacing = true;
+          retryDespiteOffline = true;
         }
         continue;
       }
@@ -1885,8 +1885,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
+        const next = yield* waitForSignal;
+        if (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) {
           resetRetryLadder();
         }
         continue;

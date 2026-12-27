@@ -35,8 +35,16 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitPhase(remote, "offline"),
         Connection.expectTransport(remote, { relayConnectCalls: 0, socketCount: 0 }),
 
-        Story.Client.retryNow(remote),
+        // Android can resume while the connectivity listener still reports offline.
+        Story.Network.wakeup("application-active-held"),
         Story.Client.awaitConnected(remote, { minGeneration: 1 }),
+        Story.Host.dropSockets(remote, { code: 1012 }),
+        Story.advance("1 second"),
+        Story.Client.awaitPhase(remote, "offline"),
+        Connection.expectTransport(remote, { socketCount: 1 }),
+
+        Story.Client.retryNow(remote),
+        Story.Client.awaitConnected(remote, { minGeneration: 2 }),
 
         // Explicit disconnect beats concurrent wakeups and closes socket.
         Story.Network.wakeup("application-active"),
@@ -776,6 +784,19 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("4 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
+
+        // The old socket can answer the offline probe but die before the same network returns.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
+        Story.Network.setStatus("offline"),
+        Story.settle(),
+        Story.Client.expectConnected(mobileBox, { generation: 2 }),
+        Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
+        Story.Network.setStatus("online"),
+        Story.settle(),
+        Story.advance("4 seconds"),
+        Connection.expectTransport(mobileBox, { socketCount: 3 }),
+        Story.Client.awaitConnected(mobileBox, { minGeneration: 3 }),
+        Story.Client.expectConnected(mobileBox, { generation: 3 }),
       );
     },
   );
