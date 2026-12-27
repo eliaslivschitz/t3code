@@ -288,6 +288,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   magicComposerSync: Schema.optionalKey(Schema.Boolean),
   /** The types of step that the server runs on the way of a message; older ones have no such way. */
   magicComposerSteps: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Keeps Magic Composer rules per project and per thread; older servers drop them. */
+  magicComposerScopes: Schema.optionalKey(Schema.Boolean),
   /** Times each change of a user setting and takes `syncUserSettings`; older servers keep their own. */
   userSettingsSync: Schema.optionalKey(Schema.Boolean),
   /**

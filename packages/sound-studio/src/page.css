@@ -170,7 +170,7 @@ p {
 #app {
   height: 100%;
   display: grid;
-  grid-template: "top" var(--head) "view" minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: "top" var(--head) "where" auto "view" minmax(0, 1fr) / minmax(0, 1fr);
   padding-inline: var(--t3-safe-right, 0px) var(--t3-safe-left, 0px);
 }
 #dock {
@@ -251,6 +251,29 @@ p {
 #shelf,
 #side {
   display: none;
+}
+#where {
+  grid-area: where;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+#where button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  font-size: 13px;
+}
+#where strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#where .i {
+  width: 14px;
+  color: var(--muted-foreground);
 }
 #view {
   grid-area: view;
@@ -2076,7 +2099,7 @@ input[type="range"] {
   /* Full-width canvas by default; results drawer opens only when toggled via #peek. */
   :root:not(.thread) #app.results-open {
     grid-template:
-      "top top" var(--head) "view side" minmax(0, 1fr) / minmax(0, 1fr)
+      "top top" var(--head) "where where" auto "view side" minmax(0, 1fr) / minmax(0, 1fr)
       340px;
   }
   :root:not(.thread) #app.results-open #side {

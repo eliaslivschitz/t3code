@@ -423,7 +423,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
-  const magicRecommendations = useMagicModelRecommendations(props.magicRanking);
+  const { settings: magicSettings, recommendations: magicRecommendations } =
+    useMagicModelRecommendations(props.magicRanking);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -998,7 +999,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     poolsByDriver,
     usageNow,
   };
-  const infoContext = { environmentId: props.environmentId, onRequestClose };
+  const infoContext = { environmentId: props.environmentId, magicSettings, onRequestClose };
   const limitDrivers =
     selectedEntry && !isSearching
       ? [selectedEntry.driverKind]

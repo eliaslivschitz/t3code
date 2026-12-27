@@ -259,6 +259,7 @@ export const make = Effect.gen(function* () {
       magicComposerDraftSettings: true,
       magicComposerQuestions: true,
       magicComposerSteps: MAGIC_COMPOSER_STEP_TYPES,
+      magicComposerScopes: true,
       otlpEndpointCheck: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,

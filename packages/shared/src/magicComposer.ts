@@ -241,7 +241,7 @@ const ALL_MAGIC_COMPOSER_KEYS = [
   "onDependency",
 ] as const satisfies ReadonlyArray<keyof MagicComposerSettings>;
 
-type MagicComposerRuleKey = (typeof ALL_MAGIC_COMPOSER_KEYS)[number];
+export type MagicComposerRuleKey = (typeof ALL_MAGIC_COMPOSER_KEYS)[number];
 
 export type MagicComposerSettingSources = Readonly<
   Record<MagicComposerRuleKey, MagicComposerSettingSource>
@@ -255,18 +255,6 @@ export function cleanMagicComposerOverride(
     Object.entries(override).filter(([, value]) => value !== undefined),
   ) as MagicComposerOverride;
   return Object.keys(cleaned).length === 0 ? undefined : cleaned;
-}
-
-export function stripMagicComposerOverrideKeys(
-  override: MagicComposerOverride | null | undefined,
-  keys: ReadonlyArray<MagicComposerRuleKey>,
-): MagicComposerOverride | undefined {
-  if (override == null) return undefined;
-  const drop = new Set<string>(keys);
-  const next = Object.fromEntries(
-    Object.entries(override).filter(([key, value]) => !drop.has(key) && value !== undefined),
-  ) as MagicComposerOverride;
-  return Object.keys(next).length === 0 ? undefined : next;
 }
 
 function applyLayer(
@@ -393,4 +381,48 @@ export function resolveEffectiveMagicComposerForScope(
       ? { policy: { lockedPaths: scope.lockedPaths, lockedSettings: serverSettings.magicComposer } }
       : {}),
   });
+}
+
+const sameRule = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return (left ?? null) === (right ?? null);
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) =>
+      sameRule((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
+    )
+  );
+};
+
+/**
+ * One layer after an edit of what is in force on it. A rule that is set back to what it would
+ * inherit leaves the layer, and rules that the edit does not name stay as they were.
+ */
+export function editMagicComposerOverride(input: {
+  /** What the layers below this one amount to. */
+  readonly inherited: MagicComposerSettings;
+  readonly override: MagicComposerOverride | null | undefined;
+  readonly changes: MagicComposerOverride;
+}): MagicComposerOverride | undefined {
+  const { inherited, changes } = input;
+  const next: Record<string, unknown> = { ...cleanMagicComposerOverride(input.override) };
+  const flowOf = (override: MagicComposerOverride) =>
+    resolveMagicComposerSettings({ global: inherited, project: override }).settings.flow;
+  // Another rule on this layer can take a drawn way out of force, so the edit settles which way it is.
+  const flow =
+    changes.flow === undefined
+      ? flowOf(next as MagicComposerOverride)
+      : (changes.flow ?? undefined);
+  for (const key of ALL_MAGIC_COMPOSER_KEYS) {
+    const value = changes[key];
+    if (value === undefined) continue;
+    if (sameRule(value, inherited[key])) delete next[key];
+    else next[key] = value;
+  }
+  if (!sameRule(flowOf(next as MagicComposerOverride), flow)) next.flow = flow ?? null;
+  return cleanMagicComposerOverride(next as MagicComposerOverride);
 }

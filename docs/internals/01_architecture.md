@@ -34,6 +34,8 @@ servers that lack it, also to one that was off when the user made it. The server
 its own, and the newest change of each rule wins, so a stale copy can neither undo a change nor take
 other rules with it. Everyone who may change a server's settings shares that server's copy, and a
 rule edited by hand in `settings.json` keeps its old time, so the edit stays on that server.
+The rules of one project or one thread are the exception: they stay on the server that owns it, and
+each holds only what differs from the layer below, so a later change of a wider rule still reaches it.
 
 A list, such as the models to choose from, is one rule. Two changes of a rule meet only when they
 were made on servers that were apart, which is rare for one person, and then the later one wins

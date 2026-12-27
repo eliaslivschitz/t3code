@@ -148,7 +148,12 @@ interface StudioComputer {
 /** Changes what one chat has for itself. */
 export type StudioThreadCommands = Uses<
   ReturnType<typeof createThreadEnvironmentAtoms<never, unknown>>,
-  "setAutoSettle" | "setGortex" | "setModelSelection" | "setOpensOnPage" | "setRuntimeMode"
+  | "setAutoSettle"
+  | "setGortex"
+  | "setMagicComposerOverride"
+  | "setModelSelection"
+  | "setOpensOnPage"
+  | "setRuntimeMode"
 >;
 
 /** Persistent device-local copy of named studio canvases, shared between Studio and native menus. */
@@ -236,7 +241,13 @@ export interface StudioHost {
       ReadonlyArray<
         Pick<
           EnvironmentThreadShell,
-          "archivedAt" | "environmentId" | "id" | "projectId" | "title" | "updatedAt"
+          | "archivedAt"
+          | "environmentId"
+          | "id"
+          | "magicComposerOverride"
+          | "projectId"
+          | "title"
+          | "updatedAt"
         >
       >
     >;

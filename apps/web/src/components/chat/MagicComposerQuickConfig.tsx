@@ -1,6 +1,12 @@
 import { useStudioOpener } from "../studio/StudioWorkspace";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, MagicComposerSettingsPatch } from "@t3tools/contracts";
+import { magicComposerSettingsFor } from "@t3tools/client-runtime/state/magic-composer";
+import type {
+  EnvironmentId,
+  MagicComposerSettingsPatch,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   isSameMagicPipeline,
   MAGIC_COMPOSER_DESTINATION_KINDS,
@@ -14,22 +20,38 @@ import { Settings2Icon } from "lucide-react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { magicComposerSync } from "../../state/magicComposerSync";
+import { useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 
-/** The user's quick defaults inside the composer details panel. */
+/**
+ * The rules that hold for this chat, inside the composer details panel. The quick choices change
+ * the general rules, so they stand still where the chat or its project has rules of its own.
+ */
 export function MagicComposerQuickConfig({
   environmentId,
+  projectId,
+  threadId,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
+  /** Null for a draft, which has no rules of its own yet. */
+  readonly threadId: ThreadId | null;
 }) {
   const gt = useGT();
   const openInChat = useStudioOpener();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const canUpdate = useAtomValue(magicComposerSync.machinesAtom).some(
-    (machine) => machine.environmentId === environmentId,
-  );
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const thread = useQuietThreadShell(threadId === null ? null : { environmentId, threadId });
+  const settings = magicComposerSettingsFor(config, {
+    projectId,
+    threadOverride: thread?.magicComposerOverride,
+  });
+  const hasOwnRules = settings !== config?.settings;
+  const canUpdate =
+    useAtomValue(magicComposerSync.machinesAtom).some(
+      (machine) => machine.environmentId === environmentId,
+    ) && !hasOwnRules;
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const mc = settings?.magicComposer;
   if (!mc) return null;
@@ -80,12 +102,19 @@ export function MagicComposerQuickConfig({
             .map(destinationLabel)
             .join(", ");
   const agentModelMissing = mc.agentModelSelection == null;
+  const at =
+    config?.environment.capabilities.magicComposerScopes !== true
+      ? undefined
+      : threadId !== null
+        ? `thread:${threadId}`
+        : projectId && `project:${projectId}`;
+  const place = { env: environmentId, ...(at ? { at } : {}) };
 
   return (
     <div className="space-y-2 border-b border-border pb-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs font-medium text-muted-foreground">
-          {gt`Magic Composer · Defaults`}
+          {hasOwnRules ? gt`Magic Composer · Own rules here` : gt`Magic Composer · Defaults`}
         </span>
         <div className="flex flex-wrap items-center">
           <Button
@@ -99,17 +128,21 @@ export function MagicComposerQuickConfig({
                     !event.ctrlKey &&
                     !event.shiftKey &&
                     !event.altKey &&
-                    openInChat({ feature: "magic", env: environmentId })
+                    openInChat({ feature: "magic", ...place })
                   )
                     event.preventDefault();
                 }}
                 to="/studio/{-$feature}"
                 params={{ feature: "magic" }}
-                search={{ env: environmentId }}
+                search={place}
               />
             }
           >
-            {gt`Open studio`}
+            {at === undefined
+              ? gt`Open studio`
+              : threadId === null
+                ? gt`Rules for this project`
+                : gt`Rules for this chat`}
           </Button>
           <Button size="xs" variant="ghost" render={<Link to="/settings/magic-composer" />}>
             <Settings2Icon className="mr-1 size-3" />

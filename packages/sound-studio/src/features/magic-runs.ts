@@ -18,12 +18,14 @@ import {
   type Destination,
   type Stage,
 } from "./magic-stages.ts";
+import { isAll, projectIn, threadIn } from "./magic-scopes.ts";
 import { wayOn } from "./magic-steps.ts";
 
 type Live = StudioTopics["magic.runs"]["data"];
 type Result = StudioOps["magic.try"]["output"];
 /** A decision of the past, and the computer that made it. */
 type Entry = StudioOps["magic.history"]["output"][number] & { readonly env: string };
+type Sample = StudioOps["magic.backtest"]["output"]["samples"][number];
 type Trace = Live["stages"][number]["decisions"][number];
 type Choice = NonNullable<Trace["choices"]>[number];
 
@@ -51,9 +53,14 @@ const ENDED: Readonly<Record<string, string>> = {
 };
 const percent = (v: number) => `${Math.round(v * 100)}%`,
   seconds = (ms: number) => `${(ms / 1000).toFixed(1)} שנ'`,
-  shortRevision = (revision: string | undefined) => revision?.slice(0, 8),
-  backtestReason = (reason: string) =>
-    reason === "draft_fill" ? "מילוי טיוטה" : reason.replaceAll("_", " ");
+  /** Why a message of the past did not reach its project, or that it did. */
+  outcomeOf = (sample: Sample, see: See) => {
+    if (sample.match) return "הגיעה לפרויקט הנכון";
+    const went = sample.routedProjectIds.map(see.project);
+    if (went.length)
+      return `הלכה אל ${went.join(", ")} במקום אל ${see.project(sample.expectedProjectId)}`;
+    return REASONS[sample.reason] ?? ENDED[sample.reason] ?? "לא נבחר לה פרויקט";
+  };
 
 /** One task of a message, and where it goes. */
 interface Landing {
@@ -465,10 +472,11 @@ export const trialCard = (desk: PipeDesk) => trial(desk).card;
 
 function makeTrial(desk: PipeDesk) {
   const { server, see } = desk;
-  let pending: AbortController | undefined;
+  let pending: AbortController | undefined, checking: AbortController | undefined;
   let threadId = "",
     chosenProject = "",
-    recent = "";
+    recent = "",
+    scope = "";
   const project = () => {
     if (chosenProject) return chosenProject;
     const options = see.projectsOfAll(recent);
@@ -476,7 +484,6 @@ function makeTrial(desk: PipeDesk) {
   };
   const backtestProject = () =>
     threadId ? (see.threads.get(threadId)?.projectId ?? "") : project();
-  let backtestBusy = false;
   const reset = (label: string, action: () => void) =>
     button("ברירת מחדל", "undo", action, {
       class: "b quiet small",
@@ -502,6 +509,9 @@ function makeTrial(desk: PipeDesk) {
         ? button("בדיקה על 3 הודעות אחרונות", "turn", () => void runBacktest(), { class: "b" })
         : undefined;
     const drawThread = () => {
+      if (threadIn(scope) !== undefined)
+        return fill(place, h("p", { class: "dim small" }, "הניסיון הוא בשיחה הזאת."));
+      const inside = projectIn(scope);
       fill(
         place,
         threadField(
@@ -511,9 +521,13 @@ function makeTrial(desk: PipeDesk) {
             label: "שיחה",
             none: "טיוטה של שיחה חדשה",
             value: "",
-            anywhere: true,
+            ...(inside === undefined ? { anywhere: true } : { project: "project" }),
           },
-          { value: threadId, params: {}, set: (v) => chooseThread(String(v ?? "")) },
+          {
+            value: threadId,
+            params: { project: inside ?? null },
+            set: (v) => chooseThread(String(v ?? "")),
+          },
           see,
           server,
           reset("השיחה", () => chooseThread("")),
@@ -534,6 +548,11 @@ function makeTrial(desk: PipeDesk) {
           ),
         );
       }
+      if (projectIn(scope) !== undefined)
+        return fill(
+          draft,
+          h("p", { class: "dim small" }, "שיחה חדשה בפרויקט " + see.project(current)),
+        );
       const choices = see.projectsOfAll(current);
       fill(
         draft,
@@ -589,6 +608,12 @@ function makeTrial(desk: PipeDesk) {
         place,
         draft,
         h("div", { class: "actions" }, go, backtest),
+        backtest &&
+          h(
+            "p",
+            { class: "dim small" },
+            "הבדיקה על הודעות אחרונות היא לפי הכללים ששמורים עכשיו. שינויים שעוד לא נשמרו לא נכללים בה.",
+          ),
         out,
         backtestOut,
       ),
@@ -607,8 +632,23 @@ function makeTrial(desk: PipeDesk) {
       ...Array.from(tab.backtestOut.childNodes, (node) => node.cloneNode(true)),
     );
   };
+  /** The canvas can move to another project or chat, and the trial goes along. */
+  const settle = () => {
+    if (desk.doc === scope) return;
+    scope = desk.doc;
+    pending?.abort();
+    checking?.abort();
+    threadId = threadIn(scope) ?? "";
+    chosenProject = projectIn(scope) ?? "";
+    show();
+    showBacktest();
+    for (const view of forms) view.drawThread();
+    if (threadId && !see.threads.has(threadId))
+      void see.findChat(threadId).then(update, () => undefined);
+  };
   function chooseThread(value: string) {
     pending?.abort();
+    checking?.abort();
     threadId = value;
     showBacktest();
     for (const view of forms) view.drawThread();
@@ -616,12 +656,14 @@ function makeTrial(desk: PipeDesk) {
   }
   function chooseProject(value: string) {
     pending?.abort();
+    checking?.abort();
     chosenProject = value;
     showBacktest();
     update();
   }
   function update() {
-    const canBacktest = backtestProject() !== "" && !backtestBusy;
+    settle();
+    const canBacktest = backtestProject() !== "" && !checking;
     for (const view of forms) {
       view.drawProject();
       if (view.backtest) view.backtest.disabled = !canBacktest;
@@ -629,14 +671,24 @@ function makeTrial(desk: PipeDesk) {
   }
   const runBacktest = async () => {
     const projectId = backtestProject();
-    if (!projectId || backtestBusy) return;
-    const env = see.computerOf(projectId);
+    if (!projectId || checking) return;
+    const env = isAll(desk.doc) ? see.computerOf(projectId) : server.env;
     if (!env) return toast("צריך לבחור פרויקט זמין לבדיקה");
-    backtestBusy = true;
+    const controller = new AbortController(),
+      { signal } = controller;
+    checking = controller;
     update();
-    showBacktest(h("p", { class: "dim" }, "בודק עד 3 הודעות אחרונות בפרויקט…"));
+    showBacktest(
+      h("p", { class: "dim" }, "בודק עד 3 הודעות אחרונות בפרויקט. זה יכול לקחת כמה דקות."),
+    );
     try {
-      const got = await server.ask("magic.backtest", { projectId, limit: 3 }, { env });
+      const got = await server.ask(
+        "magic.backtest",
+        { projectId, limit: 3 },
+        { seconds: 300, env, signal },
+      );
+      if (signal.aborted) return;
+      const { samples, matched, replayed, answered } = got;
       showBacktest(
         h(
           "p",
@@ -644,27 +696,27 @@ function makeTrial(desk: PipeDesk) {
           h(
             "strong",
             {},
-            `התאים ל־${got.matched} מתוך ${got.answered} שיחות שנענו · ${got.replayed} נבדקו`,
+            replayed
+              ? `${matched} מתוך ${replayed} הגיעו לפרויקט הנכון${answered < replayed ? `. על ${replayed - answered} לא הייתה תשובה` : ""}`
+              : "אין בפרויקט הזה הודעות שאפשר לבדוק",
           ),
         ),
-        got.samples.map((sample) =>
+        samples.map((sample) =>
           h(
             "p",
             {},
-            h(
-              "small",
-              { dir: "auto" },
-              `${sample.match ? "✓" : "·"} ${sample.title}: ${backtestReason(sample.reason)}`,
-            ),
+            h("strong", { dir: "auto" }, `${sample.match ? "✓" : "✗"} ${sample.title}`),
+            h("small", { dir: "auto" }, outcomeOf(sample, see)),
           ),
         ),
       );
     } catch (e) {
-      showBacktest(
-        h("p", { class: "said bad" }, e instanceof Error ? e.message : "הבדיקה לא הצליחה"),
-      );
+      if (!signal.aborted)
+        showBacktest(
+          h("p", { class: "said bad" }, e instanceof Error ? e.message : "הבדיקה לא הצליחה"),
+        );
     } finally {
-      backtestBusy = false;
+      if (checking === controller) checking = undefined;
       update();
     }
   };
@@ -683,7 +735,13 @@ function makeTrial(desk: PipeDesk) {
     let mine: Live | undefined, old: string | undefined;
     // It is tried on the computer that has the chat or the project.
     const at = threadId ? see.threads.get(threadId)?.projectId : projectId,
-      env = at ? see.computerOf(at) : threadId ? undefined : server.env;
+      env = !isAll(desk.doc)
+        ? server.env
+        : at
+          ? see.computerOf(at)
+          : threadId
+            ? undefined
+            : server.env;
     if (!env) return toast("צריך לבחור שיחה או פרויקט זמינים לניסיון");
     if (pending) return;
     const controller = new AbortController();
@@ -771,7 +829,10 @@ function makeTrial(desk: PipeDesk) {
                 .filter(Boolean)
                 .join(" · "),
             ),
-            h("small", { dir: "auto" }, t.text),
+            // The only task is the whole message, which already stands above.
+            t.text === got.text || t.text === message
+              ? undefined
+              : h("small", { dir: "auto" }, t.text),
           );
         }),
         h(
@@ -780,9 +841,7 @@ function makeTrial(desk: PipeDesk) {
           h(
             "small",
             {},
-            `${[seconds(got.latencyMs), got.engine, shortRevision(got.rulesRevision)]
-              .filter(Boolean)
-              .join(" · ")}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
+            `${seconds(got.latencyMs)}. לוחצים על שלב בקנבס כדי לראות מה הוא בחר ולמה.`,
           ),
         ),
       );
@@ -869,7 +928,6 @@ export const HISTORY: Tab = {
                 WHEN.format(new Date(e.recordedAt)),
                 e.source === "agent" ? "סוכן שלח" : "",
                 seconds(e.latencyMs),
-                shortRevision(e.rulesRevision),
                 see.nameOf(e.env),
               ]
                 .filter(Boolean)

@@ -22,7 +22,7 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
-import { listManageableSettings } from "./managedSettings.ts";
+import { findLockedMagicComposerOverridePath, listManageableSettings } from "./managedSettings.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -736,15 +736,11 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       );
       assert.equal(deniedFlow._tag, "Locked");
 
-      assert.equal(policy.settings.vetMagicComposerOverride({ enabled: true }), undefined);
-      assert.equal(
-        policy.settings.vetMagicComposerOverride({ pipeline: ["agent"] }),
-        "magicComposer.pipeline",
-      );
-      assert.equal(
-        policy.settings.vetMagicComposerOverride({ flow: sampleFlow }),
-        "magicComposer.pipeline",
-      );
+      const lockedIn = (override: Parameters<typeof findLockedMagicComposerOverridePath>[1]) =>
+        findLockedMagicComposerOverridePath(policy.settings.lockedPaths, override);
+      assert.equal(lockedIn({ enabled: true }), undefined);
+      assert.equal(lockedIn({ pipeline: ["agent"] }), "magicComposer.pipeline");
+      assert.equal(lockedIn({ flow: sampleFlow }), "magicComposer.pipeline");
     }),
   );
 });

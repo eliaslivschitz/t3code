@@ -15,7 +15,10 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
-import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
+import {
+  magicComposerSettingsFor,
+  magicRotationNote,
+} from "@t3tools/client-runtime/state/magic-composer";
 import type {
   EnvironmentId,
   MagicComposerModelRecommendation,
@@ -329,6 +332,8 @@ type ThreadSettingsSessionProps = {
   readonly magicRecommendations?: ReadonlyArray<MagicComposerModelRecommendation>;
   readonly magicComposerEnabled?: boolean;
   readonly magicComposerAvailability?: "attachments" | "permission" | "ready";
+  /** With the Magic Composer rules of an open thread; without it, those of the project. */
+  readonly magicSettings?: ServerSettings | undefined;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -390,6 +395,8 @@ function ThreadSettingsSessionProvider(
   const configs = useAtomValue(environmentServerConfigsAtom);
   const config = props.environmentId ? configs.get(props.environmentId) : undefined;
   const settings = config?.settings;
+  const magicSettings =
+    props.magicSettings ?? magicComposerSettingsFor(config, { projectId: props.projectId });
   const connection = useEnvironmentQuery(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
@@ -636,7 +643,7 @@ function ThreadSettingsSessionProvider(
       ? modelPickerUsage(config, props.environmentId, openedAt, messages)
       : NO_PROVIDER_USAGE;
   const rotationNote = (option: ModelOption) =>
-    magicRotationNote(settings, option.selection.instanceId, option.slug);
+    magicRotationNote(magicSettings, option.selection.instanceId, option.slug);
   const workspaceScan =
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
@@ -669,7 +676,7 @@ function ThreadSettingsSessionProvider(
     shownMagicModels,
     holdMagicModels,
     magicComposerEnabled:
-      props.magicComposerEnabled ?? isMagicComposerOn(settings?.magicComposer, "existing"),
+      props.magicComposerEnabled ?? isMagicComposerOn(magicSettings?.magicComposer, "existing"),
     ...(props.magicComposerAvailability
       ? { magicComposerAvailability: props.magicComposerAvailability }
       : {}),
@@ -1504,6 +1511,7 @@ function ExistingThreadSettingsPicker(
   return (
     <ThreadSettingsPickerScreen
       {...pickerProps}
+      magicSettings={magicRankingInput.settings}
       magicRecommendations={ranking.recommendations}
       magicComposerEnabled={magicComposerEnabled}
       magicComposerAvailability={magicComposerAvailability}
@@ -1531,7 +1539,10 @@ export function ExistingThreadSettingsRouteScreen({
   const threadDraftSettings = useComposerDraftSettings(threadKey);
   const composerDraft = useComposerDraft(draftKey);
   const prompt = composerDraft.text;
-  const settings = selectedEnvironmentRuntime?.serverConfig?.settings;
+  const settings = magicComposerSettingsFor(selectedEnvironmentRuntime?.serverConfig, {
+    projectId: selectedThread?.projectId,
+    threadOverride: selectedThread?.magicComposerOverride,
+  });
   const wandOverride = route.params.draftKey === draftKey ? route.params.wandOverride : undefined;
 
   if (!selectedThread) {

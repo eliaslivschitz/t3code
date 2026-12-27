@@ -9,10 +9,12 @@ import * as Schema from "effect/Schema";
 import { command, configOf, follow, valueOf } from "./coreHandlers.ts";
 import { StudioError, type OpHandlers, type TopicHandlers } from "./host.ts";
 import type { StudioMagicOps, StudioMagicTopics } from "./magicProtocol.ts";
+import { magicScopeOps, magicScopeTopics } from "./magicScopes.ts";
 
 const isThere = (key: unknown) => isSecretReference(key) || key !== "";
 
 export const magicOps: OpHandlers<StudioMagicOps> = {
+  ...magicScopeOps,
   "magic.try": {
     input: Schema.Struct({
       text: Schema.String,
@@ -60,6 +62,7 @@ export const magicOps: OpHandlers<StudioMagicOps> = {
 };
 
 export const magicTopics: TopicHandlers<StudioMagicTopics> = {
+  ...magicScopeTopics,
   "magic.engine": {
     input: Schema.Null,
     watch: ({ host, environmentId }, _input, emit) =>

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { InfoIcon, WandIcon } from "lucide-react";
@@ -14,16 +14,18 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 /** What a model row's info popover needs from its picker, kept off the memoized rows. */
 export const ModelPickerInfoContext = createContext<{
   readonly environmentId: EnvironmentId | null;
+  /** With the rules of the chat, where the picker belongs to one. */
+  readonly magicSettings: ServerSettings | undefined;
   readonly onRequestClose: (() => void) | undefined;
-}>({ environmentId: null, onRequestClose: undefined });
+}>({ environmentId: null, magicSettings: undefined, onRequestClose: undefined });
 
 function MagicComposerNote(props: { instanceId: ProviderInstanceId; slug: string }) {
-  const { environmentId, onRequestClose } = use(ModelPickerInfoContext);
+  const { environmentId, magicSettings, onRequestClose } = use(ModelPickerInfoContext);
   const navigate = useNavigate();
   const settings = useAtomValue(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : primaryServerSettingsAtom,
   );
-  const note = magicRotationNote(settings, props.instanceId, props.slug);
+  const note = magicRotationNote(magicSettings ?? settings, props.instanceId, props.slug);
   if (note === null) {
     return (
       <p className="text-muted-foreground">

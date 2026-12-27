@@ -30,6 +30,7 @@ import {
   TAIL,
   TRIAL,
 } from "./magic-stages.ts";
+import { DOCS, originOf, sourcesOf } from "./magic-scopes.ts";
 import {
   cardOf,
   changesFor,
@@ -222,13 +223,18 @@ const BINDS = [
   ),
   optional("open", "on", at("openDestination"), false),
 ];
-const PATHS = [
-  ...BINDS.map((b) => b.path),
-  ...WAY_PATHS,
-  at("allowedDestinations"),
+const RULES = [...BINDS.map((b) => b.path), ...WAY_PATHS, at("allowedDestinations")],
   // Read only here: without it the memory card has nothing to give.
-  "enableContinuityMemory",
-];
+  SHARED = ["enableContinuityMemory"];
+/** The rules that one card holds. */
+const rulesOn = (type: string) => {
+  const own = BINDS.filter((b) => b.node === type).map((b) => b.path);
+  if (own.length) return own;
+  if (DESTINATIONS.some(([, id]) => id === type)) return [at("allowedDestinations")];
+  return TAIL.has(type) || type === TRIAL || (ENDS as readonly string[]).includes(type)
+    ? []
+    : WAY_PATHS;
+};
 
 /** Where a card stands before the first tidying: it only decides who is left of whom. */
 const COLUMNS: Readonly<Record<string, number>> = {
@@ -525,9 +531,11 @@ export const magic: Pipe = {
   note: "לאן הולכת כל הודעה, ומי מחליט",
   icon: "wand",
   about:
-    "כל הודעה ששולחים נכנסת מלמעלה, ולמטה היא יוצאת ליעד, נשלחת כרגיל או נשארת בתיבה. כל מה שביניהם פתוח: אפשר להוסיף, להוריד, לחבר ולשנות כל כרטיס, או להתחיל מדרך מוכנה.",
+    "אפשר לקבוע כללים לכל המקומות, ולשנות אותם בפרויקט אחד או בשיחה אחת. כל הודעה ששולחים נכנסת מלמעלה, ולמטה היא יוצאת ליעד, נשלחת כרגיל או נשארת בתיבה. כל מה שביניהם פתוח: אפשר להוסיף, להוריד, לחבר ולשנות כל כרטיס, או להתחיל מדרך מוכנה.",
   settings: "magic-composer",
-  sources: () => [{ from: "settings", paths: PATHS }],
+  sources: (doc) => sourcesOf(doc, RULES, SHARED),
+  docs: DOCS,
+  each: ["magic.scopes"],
   topics: ["projects", "projects.all", "models", "magic.engine"],
   kit: (see) =>
     kitOf({
@@ -654,6 +662,7 @@ export const magic: Pipe = {
       }),
     );
   },
+  above: (node, desk) => originOf(desk, rulesOn(node.type)),
   below(node, desk) {
     if (node.type === TRIAL) return trialCard(desk);
     const { server, see, reading } = desk;

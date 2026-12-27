@@ -13,6 +13,7 @@ import {
   type MagicComposerEnvMode,
   type MagicComposerDraftFill,
   type MagicComposerModelRecommendation,
+  type MagicComposerOverride,
   type MagicComposerPreparedActionRef,
   type MagicComposerPrepareNewInput,
   type MagicComposerPrepareNewResult,
@@ -25,7 +26,10 @@ import {
   type RuntimeMode,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts";
-import { materializeMagicComposerTasks } from "@t3tools/shared/magicComposer";
+import {
+  materializeMagicComposerTasks,
+  resolveEffectiveMagicComposerForScope,
+} from "@t3tools/shared/magicComposer";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -309,6 +313,38 @@ export function magicModelRecommendations(
  */
 export function isMagicAssessAnswer(result: MagicComposerAssessResult): boolean {
   return result.engine !== undefined;
+}
+
+/**
+ * The settings with the Magic Composer rules that hold for one chat, or for a draft in one project.
+ * The same object comes back where neither has rules of its own.
+ */
+export function magicComposerSettingsFor<
+  Settings extends Parameters<typeof resolveEffectiveMagicComposerForScope>[0],
+>(
+  config:
+    | {
+        readonly settings: Settings;
+        readonly managedPolicy?: { readonly lockedSettings: ReadonlyArray<string> } | undefined;
+      }
+    | null
+    | undefined,
+  scope: {
+    readonly projectId?: ProjectId | null | undefined;
+    readonly threadOverride?: MagicComposerOverride | null | undefined;
+  },
+): Settings | undefined {
+  if (!config) return undefined;
+  const { settings, managedPolicy } = config;
+  const {
+    hasProjectOverride,
+    hasThreadOverride,
+    settings: magicComposer,
+  } = resolveEffectiveMagicComposerForScope(settings, {
+    ...scope,
+    lockedPaths: managedPolicy?.lockedSettings,
+  });
+  return hasProjectOverride || hasThreadOverride ? { ...settings, magicComposer } : settings;
 }
 
 /** Changes whenever settings that shape routing or enforcement change, for assess-cache keys. */

@@ -8,11 +8,11 @@ import {
 
 import {
   cleanMagicComposerOverride,
+  editMagicComposerOverride,
   magicComposerProjectKey,
   materializeMagicComposerTasks,
   resolveMagicComposerSettings,
   shouldSkipMagicAssess,
-  stripMagicComposerOverrideKeys,
 } from "./magicComposer.ts";
 
 const routeTask = (
@@ -433,14 +433,38 @@ describe("resolveMagicComposerSettings", () => {
     assert.strictEqual(resolved.hasProjectOverride, true);
     assert.strictEqual(resolved.hasThreadOverride, true);
 
-    // Reverting a single key falls back to the parent layer; clearing all keys restores inheritance.
-    const revertedThread = stripMagicComposerOverrideKeys(thread, ["undoMs"]);
-    assert.deepStrictEqual(revertedThread, { allowedDestinations: null });
-    assert.strictEqual(
-      resolveMagicComposerSettings({ global, project, thread: revertedThread }).settings.undoMs,
-      2000,
-    );
     assert.isUndefined(cleanMagicComposerOverride({}));
+  });
+
+  it("edits one layer without freezing what it inherits", () => {
+    const inherited = { ...DEFAULT_MAGIC_COMPOSER_SETTINGS, undoMs: 2000, flow: sampleFlow };
+    const edit = (
+      override: Parameters<typeof editMagicComposerOverride>[0]["override"],
+      changes: Parameters<typeof editMagicComposerOverride>[0]["changes"],
+    ) => editMagicComposerOverride({ inherited, override, changes });
+
+    assert.deepStrictEqual(edit(undefined, { enabled: true }), { enabled: true });
+    // Set back to what it would inherit, a rule follows the layer below again.
+    assert.deepStrictEqual(edit({ enabled: true, undoMs: 0 }, { undoMs: 2000 }), { enabled: true });
+    assert.isUndefined(edit({ enabled: true }, { enabled: false }));
+    assert.deepStrictEqual(edit({ enabled: true }, { undoMs: null }), {
+      enabled: true,
+      undoMs: null,
+    });
+    // A way rule alone would take the inherited drawing out of force, so the edit says which way it is.
+    const kept = edit(undefined, { requireConfirmation: true, flow: sampleFlow });
+    assert.deepStrictEqual(kept, { requireConfirmation: true, flow: sampleFlow });
+    assert.deepStrictEqual(
+      resolveMagicComposerSettings({ global: inherited, project: kept }).settings.flow,
+      sampleFlow,
+    );
+    // Without its own drawing, clearing the inherited one is a choice of this layer.
+    assert.deepStrictEqual(edit(undefined, { flow: null }), { flow: null });
+    // Dropping the rule that hid the inherited drawing must not bring the drawing back.
+    const hidden = edit({ pipeline: ["agent"] }, { pipeline: null });
+    assert.isUndefined(
+      resolveMagicComposerSettings({ global: inherited, project: hidden }).settings.flow,
+    );
   });
 
   it("keeps an inherited flow when a higher layer only overrides non-way rules", () => {

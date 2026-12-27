@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  magicComposerSettingsFor,
   mergeDraftFillWithExplicitChoices,
   planMagicComposerDestinations,
 } from "@t3tools/client-runtime/state/magic-composer";
@@ -33,6 +34,7 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -91,7 +93,14 @@ export function useMagicComposerGate(input: {
   readonly openThread: (threadId: ThreadId, targetEnvironmentId?: EnvironmentId) => void;
 }) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
-  const mcSettings = serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
+  const threadShell = useQuietThreadShell(
+    input.isServerThread ? { environmentId: input.environmentId, threadId: input.threadId } : null,
+  );
+  const settings = magicComposerSettingsFor(serverConfig, {
+    projectId: input.projectId,
+    threadOverride: threadShell?.magicComposerOverride,
+  });
+  const mcSettings = settings?.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
   const canAssess = useAtomValue(
     magicComposerEnvironment.assess.permissionAtom(input.environmentId),
   );
@@ -379,7 +388,7 @@ export function useMagicComposerGate(input: {
           ...(input.envMode ? { envMode: input.envMode } : {}),
         },
     settingsKey: JSON.stringify([
-      serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS,
+      mcSettings,
       input.runtimeMode,
       input.interactionMode,
       input.selectionKey,
@@ -397,7 +406,7 @@ export function useMagicComposerGate(input: {
         input.environmentId,
         input.draftTarget,
         previewText,
-        serverConfig?.settings,
+        settings,
         result,
       );
       if (input.isLocalDraftThread && input.applyDraftFill && result.outcome === "propose") {

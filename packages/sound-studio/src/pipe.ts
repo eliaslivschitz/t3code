@@ -26,7 +26,7 @@ import { OWN } from "./extras.ts";
 import { button, complain, fill, h, icon, iconButton, toast } from "./dom.ts";
 import type { FieldEdit } from "./fields.ts";
 import { modelField, modelsField, projectsField, threadField } from "./pickers.ts";
-import { NOTHING, OFF, PipeEdit, type Source } from "./pipe-edit.ts";
+import { askOf, NOTHING, OFF, PipeEdit, type Source } from "./pipe-edit.ts";
 import { line, PipePanel, type Tab } from "./pipe-panel.ts";
 import type { See } from "./see.ts";
 import { Refusal, type Server } from "./server.ts";
@@ -75,6 +75,8 @@ export interface Doc {
   readonly note: string;
   /** The computer that has it, where they do not all have the same. */
   readonly env?: string;
+  /** There is nothing of it to delete now. */
+  readonly bare?: boolean;
 }
 export interface Docs {
   /** Names the list, such as "המשימות". */
@@ -92,6 +94,14 @@ export interface Docs {
   without?(values: Values, id: string): Values | undefined;
   /** What deleting one loses for good, where saving it again would not bring everything back. */
   readonly final?: string;
+  /** Said instead of deleting, where the canvas stays and only what it has for itself goes. */
+  readonly clears?: {
+    readonly label: string;
+    ask(title: string): string;
+    done(title: string): string;
+  };
+  /** Whether a link may open this one, also when the list does not show it. */
+  opens?(id: string): boolean;
   /** Ways to start a new one. */
   readonly starts: readonly {
     readonly title: string;
@@ -413,7 +423,7 @@ export class PipeDesk extends PipeEdit implements Desk {
       this.stops.push(
         this.server.watch(
           source.from,
-          { paths: source.paths },
+          askOf(source),
           (data) => {
             parts.set(source, data);
             if (sources.some((s) => !s.late && !parts.has(s))) return;
@@ -765,6 +775,12 @@ export class PipeDesk extends PipeEdit implements Desk {
       if (at !== this.doc || env !== this.place) void this.openDoc({ id: at, env });
       return;
     }
+    if (this.pipe.docs?.opens?.(at)) {
+      this.wanted = undefined;
+      if (at !== this.doc || (env !== undefined && env !== this.place))
+        void this.openDoc({ id: at, env });
+      return;
+    }
     if (this.pipe.id === "assistant" && at === "select") {
       this.openTab("assistant");
       return;
@@ -823,6 +839,9 @@ export class PipeDesk extends PipeEdit implements Desk {
   get docTitle() {
     return this.docs?.find((d) => d.id === this.doc)?.title;
   }
+  get where() {
+    return this.pipe.docs?.clears ? this.docTitle : undefined;
+  }
   async openDoc({ id, env }: { id: string; env?: string | undefined } = { id: "" }, start?: Start) {
     this.doc = id;
     this.place = env;
@@ -831,9 +850,9 @@ export class PipeDesk extends PipeEdit implements Desk {
     await this.follow(start);
   }
   /** What is saved at some paths right now. */
-  private once({ from, paths }: Source, env: string | null) {
+  private once(source: Source, env: string | null) {
     return new Promise<Values>((resolve, reject) => {
-      const stop = this.server.watch(from, { paths }, resolve, reject, env);
+      const stop = this.server.watch(source.from, askOf(source), resolve, reject, env);
       setTimeout(() => {
         stop();
         reject(new Refusal("not_connected", ""));
@@ -842,16 +861,16 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   /** Asks first where there is no way back. */
   private askDelete(doc: Doc) {
-    const { final } = this.pipe.docs!;
+    const { final, clears } = this.pipe.docs!;
     if (final === undefined) return void this.deleteDoc(doc);
-    this.shell.sheet(`למחוק את "${doc.title}"?`, [
+    this.shell.sheet(clears?.ask(doc.title) ?? `למחוק את "${doc.title}"?`, [
       h("p", {}, final),
       h(
         "div",
         { class: "actions" },
         button(
-          "למחוק",
-          "trash",
+          clears?.label ?? "למחוק",
+          clears ? "undo" : "trash",
           () => {
             void this.shell.close();
             void this.deleteDoc(doc);
@@ -867,7 +886,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     const sources = this.sourcesOf(id),
       { doc, place } = this,
       env = has ?? this.server.env,
-      { final, first } = this.pipe.docs!;
+      { final, first, clears } = this.pipe.docs!;
     try {
       const was: Values = Object.assign(
           {},
@@ -878,9 +897,9 @@ export class PipeDesk extends PipeEdit implements Desk {
       // Closed first, so that its end does not look like someone else's doing.
       if (id === doc && !first) await this.openDoc();
       await this.send(changesBetween(was, without), env, sources);
-      if (id === this.doc) await this.openDoc();
+      if (id === this.doc) await this.openDoc(clears ? { id, env: place } : undefined);
       toast(
-        `"${title}" נמחק`,
+        clears?.done(title) ?? `"${title}" נמחק`,
         final === undefined
           ? {
               label: "להחזיר",
@@ -942,9 +961,9 @@ export class PipeDesk extends PipeEdit implements Desk {
                 h("span", { class: "grow" }, h("strong", {}, d.title), h("small", {}, d.note)),
                 d.id === this.doc ? icon("check") : undefined,
               ),
-              !docs.without || (this.base && !docs.without(this.base, d.id))
+              !docs.without || d.bare || (this.base && !docs.without(this.base, d.id))
                 ? undefined
-                : iconButton("מחיקה", "trash", () => {
+                : iconButton(docs.clears?.label ?? "מחיקה", docs.clears ? "undo" : "trash", () => {
                     void this.shell.close();
                     this.askDelete(d);
                   }),

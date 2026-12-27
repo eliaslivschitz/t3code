@@ -69,6 +69,8 @@ export interface Desk {
   readonly saved: readonly SavedCanvas[];
   readonly doc?: string | undefined;
   readonly docTitle?: string | undefined;
+  /** The place whose settings are open, where one canvas has several places to hold in. */
+  readonly where?: string | undefined;
   /** Answers what a person has to know about it, if anything. */
   saveAs(name: string): Promise<string | undefined>;
   drop(id: string): Promise<void>;
@@ -456,6 +458,7 @@ export class Shell {
     fill($("facts"), this.time, this.state);
     fill($("peek"), icon("page"), this.peekText, icon("up"));
     fill($("undo-fab"), this.floatingUndo, this.floatingRedo);
+    fill($("where"), this.where);
     fill(
       $("tools"),
       iconButton("הוספת צומת", "plus", () => this.pick({}), { class: "ib add" }),
@@ -1494,8 +1497,28 @@ export class Shell {
     if (this.second.textContent !== second) this.second.textContent = second;
   }
 
+  /** Says above the canvas which place is open, and lists the others. */
+  private readonly where = h("button", {
+    type: "button",
+    "aria-haspopup": "dialog",
+    onclick: () => this.sheet("בחירת מקום", [this.desk.more?.()]),
+  });
+  private drawWhere() {
+    const { where } = this.desk;
+    $("where").hidden = where === undefined;
+    if (where === undefined || this.where.dataset.at === where) return;
+    this.where.dataset.at = where;
+    fill(
+      this.where,
+      h("span", { class: "dim" }, "חל על:"),
+      h("strong", { dir: "auto" }, where),
+      icon("down"),
+    );
+  }
+
   tick() {
     this.canvas.tick();
+    this.drawWhere();
     this.desk.panel.tick();
     this.drawBar();
     const { text, rest, live } = this.desk.peek();

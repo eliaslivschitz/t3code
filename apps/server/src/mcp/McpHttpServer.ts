@@ -370,7 +370,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     { error: "linked_environments_off", message: linksDisabled },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
-  const settingsFlags = InProcessToolbox.settingsFlags(serverSettings);
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
@@ -501,7 +500,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       decisionEngine,
       beads,
       magicComposer,
-    } = yield* settingsFlags;
+    } = yield* InProcessToolbox.settingsFlags(
+      serverSettings,
+      limited.thread === undefined || Option.isNone(projections)
+        ? undefined
+        : yield* InProcessToolbox.magicComposerScopeOf(projections.value, limited.thread.threadId),
+    );
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }

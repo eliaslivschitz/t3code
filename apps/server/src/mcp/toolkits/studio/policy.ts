@@ -25,6 +25,7 @@ const isAgents = (change: Change, all: readonly Change[]) => {
     place === "memory" ||
     (place === "canvases" && path.startsWith("extras.") && isOnlyMore(change)) ||
     (place === "settings" && path.startsWith("magicComposer.")) ||
+    place === "magic.rules" ||
     (place === "tasks" &&
       (!path.endsWith(GATE) ||
         all.some(

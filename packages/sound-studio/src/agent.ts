@@ -12,7 +12,7 @@ import { differences } from "./differences.ts";
 import { OWN } from "./extras.ts";
 import { OF_DEVICE, PIPES as pipelines } from "./features/pipes.ts";
 import { savedSound } from "./features/sound-saved.ts";
-import { PipeEdit } from "./pipe-edit.ts";
+import { askOf, PipeEdit } from "./pipe-edit.ts";
 import type { Doc, Note, Pipe, Values } from "./pipe.ts";
 import { Refusal, Server, type Line } from "./server.ts";
 
@@ -121,7 +121,7 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
       stops = sources.map((source) =>
         server!.watch(
           source.from,
-          { paths: source.paths },
+          askOf(source),
           (data) => {
             here.add(source);
             got.push(data);
@@ -364,7 +364,7 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
           if (!next) throw new Impossible(`"${title}" cannot be deleted.`);
           if (steps.length > 1) throw new Impossible("Nothing can follow it.");
           return done(edit, changesBetween(edit.base!, next), {
-            changed: [`"${title}" נמחק`],
+            changed: [docs!.clears?.done(title) ?? `"${title}" נמחק`],
             problems: [],
             warnings: docs!.final ? [docs!.final] : [],
             notes: [],

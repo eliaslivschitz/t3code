@@ -188,9 +188,6 @@ export interface ManagedSettings {
   ) =>
     | { readonly _tag: "Allowed"; readonly settings: ServerSettings }
     | { readonly _tag: "Locked"; readonly path: string };
-  readonly vetMagicComposerOverride: (
-    override: MagicComposerSettingsPatch | null | undefined,
-  ) => string | undefined;
   readonly lockedPaths: ReadonlyArray<string>;
   /**
    * Put back into a stripped settings file the values `stored`, the file before this write, held
@@ -214,7 +211,6 @@ export const unmanagedSettings: ManagedSettings = {
   defaults: DEFAULT_SERVER_SETTINGS,
   applyLocks: (settings) => settings,
   vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
-  vetMagicComposerOverride: () => undefined,
   lockedPaths: [],
 };
 
@@ -311,7 +307,7 @@ const magicComposerFlowBarredBy = (lockedPaths: ReadonlyArray<string>): string |
         ),
       );
 
-/** Shared lock check for Magic Composer overrides across policy writes and thread commands. */
+/** The lock that refuses a thread's own Magic Composer rules, if one does. */
 export const findLockedMagicComposerOverridePath = (
   lockedPaths: ReadonlyArray<string>,
   override: MagicComposerSettingsPatch | null | undefined,
@@ -553,16 +549,6 @@ export function makeManagedSettings(
     return result;
   };
 
-  const vetMagicComposerOverride: ManagedSettings["vetMagicComposerOverride"] = (override) => {
-    if (override == null || locks.length === 0) return undefined;
-    const lockedValues = Object.fromEntries(
-      lockEntries
-        .filter((entry) => entry.segments[0] === "magicComposer" && entry.segments.length >= 2)
-        .map((entry) => [entry.segments[1]!, entry.decodedValue]),
-    ) as Partial<MagicComposerSettings>;
-    return findLockedMagicComposerOverridePath(lockedPaths, override, lockedValues);
-  };
-
   const vetWrite: ManagedSettings["vetWrite"] = (current, next, patch) => {
     if (locks.length === 0) return { _tag: "Allowed", settings: next };
     const before = encodeSettings(current);
@@ -669,7 +655,6 @@ export function makeManagedSettings(
       ),
       applyLocks,
       vetWrite,
-      vetMagicComposerOverride,
       lockedPaths,
     },
   };

@@ -27,10 +27,14 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hasStudio, openStudioAt } from "../studio/openStudio";
 
-/** The user's quick defaults inside the composer's wand long-press panel. */
+/** The rules that hold for this chat, inside the composer's wand long-press panel. */
 export function MagicComposerQuickConfig(props: {
   readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettings;
+  /** The chat or its project has rules of its own, so the quick choices would change nothing here. */
+  readonly hasOwnRules: boolean;
+  /** The canvas of this chat's rules, or of its project's for a draft. Older servers have neither. */
+  readonly scope: `thread:${string}` | `project:${string}` | undefined;
   readonly anchor: VoicePopupAnchor;
   readonly onClose: () => void;
   readonly onDetails: () => void;
@@ -38,9 +42,10 @@ export function MagicComposerQuickConfig(props: {
 }) {
   const gt = useGT();
   const { environmentId, mc } = props;
-  const canUpdate = useAtomValue(magicComposerSync.machinesAtom).some(
-    (machine) => machine.environmentId === environmentId,
-  );
+  const canUpdate =
+    useAtomValue(magicComposerSync.machinesAtom).some(
+      (machine) => machine.environmentId === environmentId,
+    ) && !props.hasOwnRules;
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const stages = mc.pipeline ?? ["engine"];
   const allowed = mc.allowedDestinations;
@@ -89,6 +94,12 @@ export function MagicComposerQuickConfig(props: {
             .join(", ");
   const agentModelMissing = mc.agentModelSelection == null;
 
+  const openRules = () =>
+    openStudioAt({
+      feature: "magic",
+      env: environmentId,
+      ...(props.scope ? { at: props.scope } : {}),
+    });
   const act = (run: () => void) => {
     props.onClose();
     run();
@@ -108,7 +119,11 @@ export function MagicComposerQuickConfig(props: {
               onPress={() => act(props.onOpenCanvas)}
             />
           ) : null}
-          <PopupSectionLabel>{gt`Magic Composer · Defaults`}</PopupSectionLabel>
+          <PopupSectionLabel>
+            {props.hasOwnRules
+              ? gt`Magic Composer · Own rules here`
+              : gt`Magic Composer · Defaults`}
+          </PopupSectionLabel>
           {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => {
             const needsModel = agentModelMissing && new Set<string>(preset.stages).has("agent");
             return (
@@ -123,6 +138,17 @@ export function MagicComposerQuickConfig(props: {
             );
           })}
           <PopupDivider />
+          {props.scope && hasStudio() ? (
+            <PopupRow
+              label={
+                props.scope.startsWith("thread:")
+                  ? gt`Rules for this chat`
+                  : gt`Rules for this project`
+              }
+              icon="wand.and.stars"
+              onPress={() => act(openRules)}
+            />
+          ) : null}
           <PopupRow label={gt`More options`} onPress={openMore} />
         </>
       )}
@@ -142,11 +168,11 @@ export function MagicComposerQuickConfig(props: {
             description={gt`Destinations: ${{ destinations: activeDestinations }}`}
             onPress={() => act(props.onDetails)}
           />
-          {hasStudio() ? (
+          {!props.scope && hasStudio() ? (
             <PopupRow
               label={gt`Open studio`}
               icon="wand.and.stars"
-              onPress={() => act(() => openStudioAt({ feature: "magic", env: environmentId }))}
+              onPress={() => act(openRules)}
             />
           ) : null}
           <PopupRow

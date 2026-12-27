@@ -45,6 +45,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createMagicLiveFillController,
+  magicComposerSettingsFor,
   magicModelRecommendations,
   type MagicLiveFillController,
   type MagicLiveFillExplicitChoices,
@@ -578,7 +579,11 @@ export function NewTaskFlowProvider(
   } | null>(null);
   // Compared, because the React Compiler takes the refs below as unstable after a plain call.
   const defaultMagicEnabled =
-    isMagicComposerOn(selectedEnvironmentServerConfig?.settings.magicComposer, "new") === true;
+    isMagicComposerOn(
+      magicComposerSettingsFor(selectedEnvironmentServerConfig, { projectId: selectedProject?.id })
+        ?.magicComposer,
+      "new",
+    ) === true;
   const currentWandOverride = selectedProjectDraftKey
     ? magicWandOverrides.get(selectedProjectDraftKey)
     : undefined;

@@ -241,10 +241,17 @@ export const make = Effect.fn("LiveActions.make")(function* (
    */
   const clientScope = (
     caller: LiveActionCaller,
-    thread: { readonly id: ThreadId } & McpInvocationContext.ClientModes,
+    thread: Pick<OrchestrationV2ThreadShell, "id" | "magicComposerOverride" | "projectId"> &
+      McpInvocationContext.ClientModes,
   ) =>
     Effect.map(
-      Effect.all([Clock.currentTimeMillis, InProcessToolbox.settingsFlags(settings)]),
+      Effect.all([
+        Clock.currentTimeMillis,
+        InProcessToolbox.settingsFlags(settings, {
+          projectId: thread.projectId,
+          threadOverride: thread.magicComposerOverride,
+        }),
+      ]),
       ([issuedAt, flags]) =>
         McpInvocationContext.withRuntimeModeCeiling(
           {
@@ -325,11 +332,7 @@ export const make = Effect.fn("LiveActions.make")(function* (
     if (!mayOperate(input.caller)) return [];
     const box = yield* requireToolbox;
     const shell = yield* requireThread(input.threadId);
-    const scope = yield* clientScope(input.caller, {
-      id: input.threadId,
-      runtimeMode: shell.runtimeMode,
-      interactionMode: shell.interactionMode,
-    });
+    const scope = yield* clientScope(input.caller, shell);
     const visible = (yield* box.visibleTools(scope)).filter(
       (tool) => !THREAD_CALLER_ACTIONS.has(tool.name),
     );
@@ -368,11 +371,7 @@ export const make = Effect.fn("LiveActions.make")(function* (
     if (args === undefined) return failed("arguments must be one JSON object.");
     const box = yield* requireToolbox;
     const shell = yield* requireThread(input.threadId);
-    const clientAs = yield* clientScope(input.caller, {
-      id: input.threadId,
-      runtimeMode: shell.runtimeMode,
-      interactionMode: shell.interactionMode,
-    });
+    const clientAs = yield* clientScope(input.caller, shell);
     const execute = Effect.fn("LiveActions.execute")(function* (
       scope: McpInvocationContext.McpInvocationScope,
     ) {

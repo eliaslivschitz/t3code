@@ -32,6 +32,7 @@ const SAVE = {
   voice: "voice.save",
   "voice.preferences": "voice.save",
   thread: "thread.save",
+  "magic.rules": "magic.save",
 } as const;
 /** Kept on the device in hand, so no computer has to be there and nobody has to allow it. */
 const OF_DEVICE: readonly (keyof typeof SAVE)[] = ["phone", "aloud", "voice", "voice.preferences"];
@@ -39,9 +40,13 @@ const OF_DEVICE: readonly (keyof typeof SAVE)[] = ["phone", "aloud", "voice", "v
 export interface Source {
   readonly from: keyof typeof SAVE;
   readonly paths: readonly string[];
+  /** The one project or chat that it is about, where a place keeps these for each of them. */
+  readonly about?: string;
   /** The canvas opens without waiting for it, or when it never comes. */
   readonly late?: boolean;
 }
+/** What to follow of a source. */
+export const askOf = ({ paths, about = "" }: Source) => ({ paths, about });
 const isOfDevice = ({ from }: Source) => OF_DEVICE.includes(from);
 /** What a card says while its switch is off. */
 export const OFF = "כבוי";
@@ -289,7 +294,10 @@ export class PipeEdit {
         isOfDevice(s) ||
         !this.changes.some((c) => s.paths.includes(c.path)) ||
         // A task starts work, and is no setting. Canvases and what a chat has are none either.
-        (s.from === "tasks" || s.from === "canvases" || s.from === "thread"
+        (s.from === "tasks" ||
+        s.from === "canvases" ||
+        s.from === "thread" ||
+        s.about?.startsWith("thread:")
           ? can?.operate === true
           : s.from === "memory"
             ? can?.providers === true
@@ -313,9 +321,10 @@ export class PipeEdit {
     sources = this.sources,
     saved: Values[] = [],
   ) {
-    for (const { from, paths } of sources) {
+    for (const { from, paths, about = "" } of sources) {
       const own = changes.filter((c) => paths.includes(c.path));
-      if (own.length) saved.push(await this.server.ask(SAVE[from], { changes: own }, { env }));
+      if (own.length)
+        saved.push(await this.server.ask(SAVE[from], { changes: own, about }, { env }));
     }
     return Object.assign({}, ...saved) as Values;
   }

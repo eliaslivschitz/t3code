@@ -260,7 +260,7 @@ export async function patchSettings(
 }
 
 /** Whether a computer goes by a way that was drawn. One that does not would drop it silently. */
-const walks = (call: Pick<StudioCall, "host" | "environmentId">) =>
+export const walks = (call: Pick<StudioCall, "host" | "environmentId">) =>
   configOf(call)?.environment.capabilities.magicComposerSteps !== undefined;
 /**
  * Magic Composer's rules are the user's, not one computer's. The app's sync copies them, but a

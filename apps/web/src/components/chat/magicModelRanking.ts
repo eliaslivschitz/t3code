@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  magicComposerSettingsFor,
   magicModelRecommendations,
   magicRotationCacheKey,
 } from "@t3tools/client-runtime/state/magic-composer";
 import type {
   EnvironmentId,
   MagicComposerAssessResult,
+  ServerConfig,
   ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
@@ -20,6 +22,7 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -79,17 +82,36 @@ export function rememberMagicAssessResult(
   remember(resultKey(environmentId, target, text, settings), result);
 }
 
-const noSettingsAtom = Atom.make<ServerSettings | null>(null);
+const noConfigAtom = Atom.make<ServerConfig | null>(null);
 const noPermissionAtom = Atom.make(false);
+
+/** The settings with the Magic Composer rules of the chat, or of the project a draft starts in. */
+function useMagicSettings(source: MagicRankingSource | undefined) {
+  const config = useAtomValue(
+    source ? serverEnvironment.configValueAtom(source.environmentId) : noConfigAtom,
+  );
+  const thread = useQuietThreadShell(
+    source && source.threadId !== null
+      ? { environmentId: source.environmentId, threadId: source.threadId }
+      : null,
+  );
+  const draftProjectId = useComposerDraftStore((state) =>
+    source && source.threadId === null
+      ? state.getDraftThread(source.composerTarget)?.projectId
+      : undefined,
+  );
+  return magicComposerSettingsFor(config, {
+    projectId: thread?.projectId ?? draftProjectId,
+    threadOverride: thread?.magicComposerOverride,
+  });
+}
 
 /** Magic Composer's ranked models for the composer's current prompt, best first. */
 export function useMagicModelRecommendations(source: MagicRankingSource | undefined) {
   const text = useComposerDraftStore((state) =>
     source ? (state.getComposerDraft(source.composerTarget)?.prompt ?? "") : "",
   );
-  const settings = useAtomValue(
-    source ? serverEnvironment.settingsValueAtom(source.environmentId) : noSettingsAtom,
-  );
+  const settings = useMagicSettings(source);
   const canAssess = useAtomValue(
     source
       ? magicComposerEnvironment.assess.permissionAtom(source.environmentId)
@@ -133,5 +155,5 @@ export function useMagicModelRecommendations(source: MagicRankingSource | undefi
     if (shouldAssess && key !== null) assess(key);
   }, [shouldAssess, key]);
 
-  return enabled && canAssess ? (result ?? []) : [];
+  return { settings, recommendations: enabled && canAssess ? (result ?? []) : [] };
 }

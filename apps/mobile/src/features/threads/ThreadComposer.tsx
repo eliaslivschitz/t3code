@@ -20,6 +20,7 @@ import {
   MAGIC_ROUTE_UNDO_MS,
   magicComposerFinalSendContextKey,
   magicComposerReason,
+  magicComposerSettingsFor,
   magicRewriteNote,
 } from "@t3tools/client-runtime/state/magic-composer";
 import { isMagicComposerOn } from "@t3tools/shared/magicComposerFlow";
@@ -653,8 +654,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     magicSnapshot.detachedDelivery.review.environmentId === props.environmentId
       ? magicSnapshot.detachedDelivery
       : undefined;
-  const magicComposerSettings =
-    props.serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
+  const magicSettings = magicComposerSettingsFor(props.serverConfig, {
+    projectId: props.selectedThread.projectId,
+    threadOverride: props.selectedThread.magicComposerOverride,
+  });
+  const magicComposerSettings = magicSettings?.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
   const [magicNow, setMagicNow] = useState(0);
   const detailsDisplay = magicDisplay;
   const configuredUndoMs =
@@ -2499,6 +2503,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       <MagicComposerQuickConfig
                         environmentId={props.environmentId}
                         mc={magicComposerSettings}
+                        hasOwnRules={magicSettings !== props.serverConfig?.settings}
+                        scope={
+                          props.serverConfig?.environment.capabilities.magicComposerScopes !== true
+                            ? undefined
+                            : props.isDraft
+                              ? `project:${props.selectedThread.projectId}`
+                              : `thread:${props.selectedThread.id}`
+                        }
                         anchor={magicAnchor}
                         onClose={() => setMagicAnchor(null)}
                         onDetails={() => setMagicDetailsOverride(true)}

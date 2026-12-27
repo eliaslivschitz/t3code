@@ -1,4 +1,4 @@
-import type { MagicComposerOverride, ProjectId } from "@t3tools/contracts";
+import type { MagicComposerOverride, ProjectId, ThreadId } from "@t3tools/contracts";
 import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import { isMagicComposerOn, magicComposerFlow } from "@t3tools/shared/magicComposerFlow";
 import type { McpSchema } from "effect/ai";
@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -61,12 +62,28 @@ const isAgentOnlyFlow = (composer: Parameters<typeof magicComposerFlow>[0]): boo
   return sawAgent;
 };
 
+interface MagicComposerScope {
+  readonly projectId?: ProjectId | null | undefined;
+  readonly threadOverride?: MagicComposerOverride | null | undefined;
+}
+
+/** Whose Magic Composer rules a thread works by. One that cannot be read goes by the general ones. */
+export const magicComposerScopeOf = (
+  projections: Pick<ProjectionStore.ProjectionStoreV2["Service"], "findThread">,
+  threadId: ThreadId,
+): Effect.Effect<MagicComposerScope | undefined> =>
+  projections.findThread(threadId).pipe(
+    Effect.map((thread) =>
+      thread === null
+        ? undefined
+        : { projectId: thread.projectId, threadOverride: thread.magicComposerOverride },
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 export const settingsFlags = (
   serverSettings: ServerSettings.ServerSettingsService["Service"],
-  scope?: {
-    readonly projectId?: ProjectId | null | undefined;
-    readonly threadOverride?: MagicComposerOverride | null | undefined;
-  },
+  scope?: MagicComposerScope,
 ) =>
   serverSettings.getSettings.pipe(
     Effect.map((settings) => {

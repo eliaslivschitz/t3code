@@ -4238,7 +4238,11 @@ export default function ChatView(props: ChatViewProps) {
                     onRetryNotSent: magicComposerGate.retryDelivery,
                     showActions: false,
                   },
-                  <MagicComposerQuickConfig environmentId={environmentId} />,
+                  <MagicComposerQuickConfig
+                    environmentId={environmentId}
+                    projectId={activeProject?.id}
+                    threadId={isServerThread ? threadId : null}
+                  />,
                 ),
               ]
             : []),
@@ -4273,7 +4277,11 @@ export default function ChatView(props: ChatViewProps) {
                   onRetryNotSent: magicComposerGate.retryDelivery,
                 },
                 showComposerDetails ? (
-                  <MagicComposerQuickConfig environmentId={environmentId} />
+                  <MagicComposerQuickConfig
+                    environmentId={environmentId}
+                    projectId={activeProject?.id}
+                    threadId={isServerThread ? threadId : null}
+                  />
                 ) : undefined,
               ),
             ];
