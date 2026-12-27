@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.BidiFormatter
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -244,6 +245,11 @@ class UpdatesActivity : Activity() {
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+    // A Latin name that ends in a sign, such as T3Code+, shows the sign on the wrong side inside Hebrew text.
+    private fun isolated(value: String) = BidiFormatter
+        .getInstance(resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        .unicodeWrap(value)
+
     private fun label(value: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
         text = value
         textSize = size.toFloat()
@@ -417,7 +423,7 @@ class UpdatesActivity : Activity() {
         }
         topRow.addView(
             label("●  $statusWithAttempt", 14, statusColor, true),
-            LinearLayout.LayoutParams(0, -2, 1f),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) },
         )
         val timingView = label(
             if (isFailed) {
@@ -602,8 +608,11 @@ class UpdatesActivity : Activity() {
             else -> job.action.uppercase()
         }
         line.addView(
-            label("$appName  ·  $kindText", 15, ink, true),
-            LinearLayout.LayoutParams(0, -2, 1f),
+            label("$appName  ·  $kindText", 15, ink, true).apply {
+                // The name is Latin, so the default alignment puts it against the badge in Hebrew.
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) },
         )
         val (badgeText, badgeColor) = jobStatusBadge(job)
         line.addView(label(badgeText, 13, badgeColor, true), LinearLayout.LayoutParams(-2, -2))
@@ -656,7 +665,7 @@ class UpdatesActivity : Activity() {
                 val active = build.jobs.firstOrNull { it.variant == build.activeVariant }
                     ?: build.jobs.firstOrNull { it.status == "building" || it.status == "verifying" }
                 if (active != null) {
-                    val name = variantDisplayName(active.variant)
+                    val name = isolated(variantDisplayName(active.variant))
                     when {
                         active.status == "verifying" -> getString(R.string.build_headline_verifying, name)
                         active.action == "ota" -> getString(R.string.build_headline_ota, name)
