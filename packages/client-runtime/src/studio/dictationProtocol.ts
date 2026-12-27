@@ -31,6 +31,7 @@ export interface StudioVoiceDevice {
   readonly attach: boolean;
   /** With `device`: this app runs the drawn steps by itself. `null` where a computer runs them. */
   readonly steps: {
+    readonly defaultRecognizer?: "zipformer";
     /** What its last dictation went on without. */
     readonly failures: readonly SpeechStepFailure[];
     /** Part of the models that came, from 0 to 1, while somebody waits for them. */

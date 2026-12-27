@@ -7,9 +7,10 @@ import { openStudioSession } from "@t3tools/client-runtime/studio/session";
 import type { StudioChange, ToStudio } from "@t3tools/client-runtime/studio/protocol";
 import type { SpeechSteps } from "@t3tools/contracts";
 import type * as Ways from "../ways.d.ts";
+import type { Voice } from "./app.ts";
 import type { Graph } from "./board.ts";
 import { dictation, ENGINE_PATHS } from "./features/dictation.ts";
-import { needsVoice, voiceKind } from "./features/dictation-cards.ts";
+import { DRAFT, needsVoice, voiceKind } from "./features/dictation-cards.ts";
 import { onTheWay, USUAL } from "./features/dictation-steps.ts";
 import { savedSteps, STEPS, voicesOf } from "./features/dictation-voices.ts";
 import {
@@ -40,6 +41,19 @@ const COMPUTER_ENGINE: readonly string[] = [...ENGINE_PATHS, MODEL];
 
 interface Way extends Ways.DictationWay {
   readonly graph: () => Graph;
+}
+
+// A saved copy can have a new name and new node IDs. Match the actual signal path.
+function pipeline(graph: Graph) {
+  const types = new Map(graph.nodes.map((node) => [node.id, node.type]));
+  const edges = graph.wires
+    .filter((w) => w.out !== DRAFT && w.from !== "cleanup")
+    .map((w) => {
+      const from = types.get(w.from);
+      const out = from === "voiceprint" && w.out === "gate" ? "out" : w.out;
+      return JSON.stringify([from, out, w.to === "cleanup" ? "draft" : types.get(w.to), w.in]);
+    });
+  return JSON.stringify(edges.sort());
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -78,16 +92,23 @@ class Menu {
   private lost: Refusal | undefined;
   /** Why the last choice did not work. */
   private refused: string | undefined;
+  private repair: Ways.DictationWaysView["repair"];
   private ways: readonly Way[] = [];
   private late = false;
   private due: ReturnType<typeof setTimeout> | undefined;
   private readonly end: ReturnType<typeof setTimeout>;
   private choosing: string | undefined;
 
-  constructor(server: Server, shelf: Shelf, tell: (view: Ways.DictationWaysView) => void) {
+  constructor(
+    server: Server,
+    shelf: Shelf,
+    recorded: readonly Voice[],
+    tell: (view: Ways.DictationWaysView) => void,
+  ) {
     this.tell = tell;
     this.shelf = shelf;
     this.edit = new PipeEdit(dictation, server);
+    this.edit.see.recorded = recorded;
     shelf.onChange = () => this.soon();
     server.onEnv((moved) => {
       if (moved || (this.lost && server.here?.state === "on")) this.listen();
@@ -111,6 +132,8 @@ class Menu {
       { server, see } = edit;
     for (const stop of this.stops.splice(0)) stop();
     this.lost = undefined;
+    this.refused = undefined;
+    this.repair = undefined;
     edit.base = undefined;
     see.forget();
     for (const topic of dictation.topics ?? []) {
@@ -185,6 +208,7 @@ class Menu {
       ways: ways.map(({ graph: _, ...way }) => way),
       ...(choosing === undefined ? {} : { choosing }),
       ...(refused === undefined ? {} : { trouble: refused }),
+      ...(refused && this.repair ? { repair: this.repair } : {}),
     });
   }
 
@@ -212,6 +236,7 @@ class Menu {
     const { base, reading } = this.edit;
     return (
       !reading.problems.length &&
+      !this.mute &&
       this.changes.every((c) => c.path === STEPS) &&
       meaning(base!) === meaning(reading.values)
     );
@@ -233,9 +258,12 @@ class Menu {
       };
     };
     this.reset();
-    const { presets } = edit;
+    const presets = edit.presets.filter((p) => p.quickPick);
+    const allowed = new Set(presets.map((preset) => pipeline(preset.graph())));
     return [
-      ...shelf.canvases.map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph)),
+      ...shelf.canvases
+        .filter(({ graph }) => allowed.has(pipeline(graph)))
+        .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph)),
       ...presets.map((p) => way(`made:${p.title}`, p.title, p.graph, p.note)),
     ];
   }
@@ -307,13 +335,14 @@ class Menu {
       };
     });
   }
-  async choose(id: string) {
+  async choose(id: string, readVoice?: () => Promise<Ways.DictationReference | null>) {
     if (this.choosing !== undefined) return false;
     this.choosing = id;
     this.refused = undefined;
+    this.repair = undefined;
     this.show();
     try {
-      this.refused = await this.save(id);
+      this.refused = await this.save(id, readVoice);
     } catch (no) {
       this.refused = no instanceof Error ? no.message : String(no);
     }
@@ -323,19 +352,36 @@ class Menu {
     return this.refused === undefined;
   }
   /** Answers why it was not saved, if it was not. */
-  private async save(id: string) {
+  private async save(id: string, readVoice?: () => Promise<Ways.DictationReference | null>) {
     const { edit, shelf } = this,
       way = this.ways.find((w) => w.id === id);
     if (!way || !edit.base) return "הקנבס הזה כבר לא כאן";
     if (way.current) return undefined;
-    const now = edit.toGraph(edit.base);
     this.put(way.graph);
+    const needsPersonalVoice =
+      !way.saved &&
+      edit.board.graph.nodes.some((n) => needsVoice(n.type)) &&
+      !voicesOf(edit.see, "person").some(([, name]) => name.trim() === "אני");
+    if (readVoice && (this.mute || needsPersonalVoice)) {
+      const env = edit.server.env,
+        nowBase = edit.base;
+      const voice = await readVoice();
+      if (edit.base !== nowBase || edit.server.env !== env)
+        return "החיבור השתנה. בחר שוב את ההכתבה.";
+      edit.see.recorded = voice ? [voice] : [];
+      this.put(way.graph);
+    }
+    const now = edit.toGraph(edit.base);
     const { problems } = edit.reading,
       { mute } = this,
       { sources } = edit,
       { env } = edit.server,
       changes = this.withVoices(this.changes);
-    if (problems.length) return `${problems[0]!.text}. אפשר לסדר את זה בקנבס של ההכתבה בסטודיו`;
+    if (problems.length || mute) {
+      this.repair = { feature: "dictation", at: id, ...(env ? { env } : {}) };
+    }
+    if (problems.length)
+      return `${problems[0]!.text.trim().replace(/\.+$/, "")}. אפשר לסדר את זה בקנבס של ההכתבה בסטודיו`;
     if (mute)
       return `ל־”${edit.nameOf(mute)}” אין כאן קול שמור. אפשר לבחור אותו בקנבס של ההכתבה בסטודיו`;
     if (!edit.allowed) return new Refusal("forbidden", "").message;
@@ -370,9 +416,12 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
         store.close();
         return undefined;
       }
-      const shelf = await Shelf.open(dictation.id, store, server);
+      const [shelf, recorded] = await Promise.all([
+        Shelf.open(dictation.id, store, server),
+        store.get<readonly Voice[]>("voices"),
+      ]);
       if (closed) return undefined;
-      return (menu = new Menu(server, shelf, (view) => {
+      return (menu = new Menu(server, shelf, recorded ?? [], (view) => {
         if (!closed) on(view);
       }));
     })();
@@ -381,8 +430,8 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
     (error: unknown) => closed || on({ trouble: String(error) }),
   );
   return {
-    choose(id) {
-      const chosen = met.then((found) => found?.choose(id) ?? false);
+    choose(id, readVoice) {
+      const chosen = met.then((found) => found?.choose(id, readVoice) ?? false);
       last = chosen.catch(() => undefined);
       return chosen;
     },

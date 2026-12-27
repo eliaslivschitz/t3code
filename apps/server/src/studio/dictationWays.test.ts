@@ -221,6 +221,7 @@ function open(
     first: () => heard.promise,
     next,
     now,
+    ways: () => view.ways!,
     saved: () => view.ways!.filter((w) => w.saved),
     localShelf: (feature = "dictation") => localShelves.get(feature) ?? null,
     trouble: () => view.trouble,
@@ -336,26 +337,23 @@ it("does not choose a way that waits for a voice nobody has here", async () => {
   menu.close();
 });
 
-it("requires the same saved voice before enabling both event checks", async () => {
-  const way = "made:אירוע · בידוד ואימות כפול";
+it("loads the phone's existing personal recording when choosing voice verification", async () => {
+  const way = "made:רק הקול שלי · 100% NPU";
   const empty = open({});
   await empty.first();
   expect(await empty.choose(way)).toBe(false);
   expect(empty.settings().speechSteps).toBeNull();
   empty.close();
 
-  const menu = open({
-    speechSteps: {
-      ...only("voiceprint", { who: "me" }),
-      voices: { me: { name: "אני", sound: "AAAA" } },
-    },
-  });
+  const menu = open({});
   await menu.first();
-  expect(await menu.choose(way)).toBe(true);
+  const readVoice = vi.fn(async () => ({ id: "me", name: "אני", x: new Float32Array(16000) }));
+  expect(await menu.choose(way, readVoice)).toBe(true);
+  expect(readVoice).toHaveBeenCalledOnce();
   const steps = menu.settings().speechSteps!;
+  expect(steps.voices?.me?.sound.length).toBeGreaterThan(0);
   expect(steps.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
     { who: "me", verify: true, model: "spk-base" },
-    { who: "me", verify: true, model: "spk-v2" },
   ]);
   expect(steps.wires.filter((w) => w.to === "zipformer")).toEqual([
     { from: "gate-audio", out: "out", to: "zipformer", in: "in" },
@@ -382,7 +380,26 @@ it("lists local canvases and saves locally even when computer canvas backup neve
   const menu = open(
     { speechSteps: between("zipformer", { pause: 1.9 }), hexLanguage: "en" },
     {
-      localCanvases: { canvases: [localCanvas], dropped: [] },
+      localCanvases: {
+        canvases: [
+          localCanvas,
+          {
+            id: "renamed",
+            name: "עותק",
+            graph: {
+              nodes: [
+                ...localCanvas.graph.nodes,
+                { id: "other", type: "other-voices", x: 20, y: 200, params: {} },
+              ],
+              wires: [
+                ...localCanvas.graph.wires,
+                { from: "one", out: "out", to: "other", in: "in" },
+              ],
+            },
+          },
+        ],
+        dropped: [],
+      },
       stallCanvasesSubscribe: true,
       failCanvasesPut: true,
       statusSteps: null,
@@ -397,7 +414,7 @@ it("lists local canvases and saves locally even when computer canvas backup neve
     await menu.next();
     expect(menu.trouble()).toBeUndefined();
     expect(menu.settings().hexLanguage).toBe("en");
-    expect(menu.localShelf()?.canvases).toHaveLength(2);
+    expect(menu.localShelf()?.canvases).toHaveLength(3);
   } finally {
     menu.close();
   }
@@ -440,7 +457,7 @@ it("refuses to replace an unsaved pipeline when storage is not durable and backu
   }
 });
 
-it("offers the 100% NPU default and both dual-speaker experimental pipelines", async () => {
+it("keeps experimental pipelines and their renamed copies out of the microphone menu", async () => {
   const menu = open({
     speechSteps: {
       ...only("voiceprint", { who: "me" }),
@@ -458,16 +475,15 @@ it("offers the 100% NPU default and both dual-speaker experimental pipelines", a
       { who: "me", verify: true, model: "spk-base", learn: true },
     ]);
 
-    for (const id of [
+    const hidden = [
+      "made:אירוע · בידוד ואימות כפול",
       "made:ניסוי · פיצול קולות ואז תמלול (אני + אחרים)",
       "made:ניסוי · תמלול הכול ואז פיצול (אני + אחרים)",
-    ]) {
-      expect(await menu.choose(id)).toBe(true);
-      await menu.next();
-      const dual = menu.settings().speechSteps!;
-      expect(dual.nodes.some((n) => n.type === "other-voices")).toBe(true);
-      expect(dual.wires.some((w) => w.to === "other-voices")).toBe(true);
-      expect(dual.wires.some((w) => w.to === "draft")).toBe(true);
+    ];
+    for (const id of hidden) {
+      expect(menu.ways().some((way) => way.id === id)).toBe(false);
+      expect(await menu.choose(id)).toBe(false);
+      expect(menu.settings().speechSteps).toEqual(npu);
     }
   } finally {
     menu.close();

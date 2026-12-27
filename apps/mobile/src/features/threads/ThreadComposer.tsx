@@ -2404,7 +2404,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     size={usesLargeControls ? "large" : "regular"}
                     state={voiceInput.state}
                     statusLabel={voicePresentation.statusLabel}
-                    rawAudio={acceptsAudio && rawAudioEnabled === true}
+                    {...(acceptsAudio ? { rawAudio: rawAudioEnabled === true } : {})}
                     isAvailable={voiceInput.isAvailable}
                     disabled={isSubmissionLocked || geminiLive.running}
                     onStart={startVoiceInput}

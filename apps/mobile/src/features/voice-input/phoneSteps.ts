@@ -21,6 +21,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
+import { isPlusFold } from "../layout/plus-fold";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
 import {
@@ -58,9 +59,6 @@ const drawnWayAtom = Atom.make((get) => {
     null
   );
 });
-export const drawnStepsAtom = Atom.make((get) =>
-  get(voiceGrantAtom) ? null : (get(drawnWayAtom)?.steps ?? null),
-).pipe(Atom.withLabel("mobile:voice-input:drawn-steps"));
 // A system recognizer can be ready before the catalog or its cached studio settings.
 export const floatingRouteReadyAtom = Atom.make((get) => {
   if (!get(voiceGrantLoadedAtom)) return false;
@@ -75,6 +73,16 @@ export const floatingRouteReadyAtom = Atom.make((get) => {
   }
   return true;
 });
+
+// The local worker supplies Zipformer for an empty path, just as it does for audio captions.
+const localDefault: SpeechSteps = { nodes: [], wires: [] };
+export const drawnStepsAtom = Atom.make((get) => {
+  if (get(voiceGrantAtom)) return null;
+  if (isPlusFold && !get(floatingRouteReadyAtom)) return null;
+  const steps = get(drawnWayAtom)?.steps;
+  if (steps) return steps;
+  return isPlusFold && runsDrawnSteps ? localDefault : null;
+}).pipe(Atom.withLabel("mobile:voice-input:drawn-steps"));
 
 const helperAtom = Atom.make((get) => get(drawnWayAtom)?.prepared ?? null).pipe(
   Atom.withLabel("mobile:voice-input:steps-helper"),

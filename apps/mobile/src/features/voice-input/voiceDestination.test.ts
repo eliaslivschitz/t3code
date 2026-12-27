@@ -6,10 +6,17 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { environmentCatalog } from "../../connection/catalog";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { floatingRouteReadyAtom, phoneSteps, phoneStepsTranscriberAtom } from "./phoneSteps";
+import {
+  drawnStepsAtom,
+  floatingRouteReadyAtom,
+  phoneSteps,
+  phoneStepsRouteAtom,
+  phoneStepsTranscriberAtom,
+} from "./phoneSteps";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
+  fold: false,
   read: vi.fn<() => Promise<string | null>>(async () => null),
   write: vi.fn(),
   markerRead: vi.fn<() => string>(),
@@ -19,6 +26,12 @@ const mocks = vi.hoisted(() => ({
   steps: undefined as SpeechSteps | null | undefined,
   fetch: vi.fn<typeof fetch>(),
 }));
+vi.mock("../layout/plus-fold", () => ({
+  get isPlusFold() {
+    return mocks.fold;
+  },
+}));
+vi.mock("../../native/hexPcmRecorder", () => ({ hasNativeHexPcmRecorder: () => true }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
@@ -336,5 +349,41 @@ it("waits for the saved local steps and cancels a batch page before returning to
     mocks.steps = undefined;
     mocks.catalogReady = false;
     mocks.probe.mockClear();
+  }
+});
+
+it("uses the Fold's local recognizer for live and batch text only after loading the saved route", () => {
+  const registry = appAtomRegistry;
+  mocks.fold = true;
+  const unmount = registry.mount(drawnStepsAtom);
+  try {
+    chooseVoiceDestination(null);
+    expect(registry.get(phoneStepsRouteAtom)).toBeNull();
+    mocks.catalogReady = true;
+    registry.refresh(environmentCatalog.catalogValueAtom);
+    expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
+    mocks.steps = null;
+    registry.refresh(environmentServerConfigsAtom);
+    expect(registry.get(drawnStepsAtom)).toEqual({ nodes: [], wires: [] });
+    expect(registry.get(phoneStepsRouteAtom)?.open).toBeTypeOf("function");
+    expect(registry.get(phoneStepsTranscriberAtom)).not.toBeNull();
+    mocks.steps = {
+      nodes: [{ id: "model", type: "whisper", params: { lang: "he" } }],
+      wires: [
+        { from: "mic", out: "out", to: "model", in: "in" },
+        { from: "model", out: "out", to: "draft", in: "in" },
+      ],
+    };
+    registry.refresh(environmentServerConfigsAtom);
+    expect(registry.get(drawnStepsAtom)).toEqual(mocks.steps);
+    chooseVoiceDestination(EnvironmentId.make("my-server"));
+    expect(registry.get(phoneStepsRouteAtom)).toBeNull();
+    expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
+  } finally {
+    unmount();
+    registry.reset();
+    mocks.fold = false;
+    mocks.steps = undefined;
+    mocks.catalogReady = false;
   }
 });

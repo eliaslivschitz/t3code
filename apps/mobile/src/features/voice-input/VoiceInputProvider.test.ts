@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
+vi.mock("../layout/plus-fold", () => ({ isPlusFold: false }));
 
 vi.mock("expo", () => ({
   requireNativeModule: () => ({}),

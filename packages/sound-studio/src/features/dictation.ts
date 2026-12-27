@@ -154,6 +154,7 @@ function known({ type }: Pick<BoardNode, "type">, base: Values, see: See): Param
 }
 
 interface Made {
+  readonly quickPick?: boolean | "computer";
   readonly title: string;
   readonly local?: true;
   readonly note: string;
@@ -173,9 +174,10 @@ const USUAL = ["mic > engine > draft"],
     (() => {
       const preset = npuDefaultWay();
       return {
+        quickPick: true,
         ...preset,
         local: true as const,
-        note: preset.note + ". דורש קול שמור (״אני״) באולפן קול",
+        note: preset.note + ". בחירה מסנכרנת את דגימת ״אני״ להגדרות",
         way: [...preset.way, "zipformer > draft"],
       };
     })(),
@@ -191,6 +193,7 @@ const USUAL = ["mic > engine > draft"],
     }),
     {
       title: "הרגיל",
+      quickPick: true,
       note: "עברית ועוד שפות, תוך כדי דיבור",
       cards: {
         engine: {
@@ -204,6 +207,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "רק עברית",
+      quickPick: "computer",
       note: "תוך כדי דיבור, עם מודל אחד ובלי לבדוק שפות אחרות",
       cards: { engine: HEBREW },
       way: USUAL,
@@ -211,6 +215,7 @@ const USUAL = ["mic > engine > draft"],
     ...[true, false].map((full) => {
       const preset = focusWay(full);
       return {
+        quickPick: !full,
         ...preset,
         cards: {
           ...preset.cards,
@@ -224,16 +229,19 @@ const USUAL = ["mic > engine > draft"],
     }),
     {
       title: "מקום רועש",
+      quickPick: true,
       note: "קודם מורידים את הרעש, ורק אז מתמללים",
       way: ["mic > dpdfnet > engine > draft"],
     },
     {
       title: "רק הקול שלי",
+      quickPick: true,
       note: "מה שאחרים אומרים ליד המיקרופון לא נכנס. צריך קול שמור",
       way: ["mic > gate-audio > engine > draft", "mic > voiceprint > gate/gate-audio"],
     },
     {
       title: "רק כשמדברים",
+      quickPick: true,
       note: "שקט ורעשים שבין המשפטים לא הופכים למילים",
       way: ["mic > gate-audio > engine > draft", "mic > vad > gate/gate-audio"],
     },
@@ -255,18 +263,21 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "בלי Hex",
+      quickPick: true,
       local: true,
       note: "Zipformer של ivrit.ai · עברית תוך כדי דיבור",
       way: ["mic > zipformer > draft"],
     },
     {
       title: "עברית עם ניקוי רעשים",
+      quickPick: true,
       local: true,
       note: "DPDFNet מנקה את השמע לפני התמלול החי ב־Zipformer",
       way: ["mic > dpdfnet > zipformer > draft"],
     },
     {
       title: "תמלול מדויק בעברית",
+      quickPick: true,
       local: true,
       note: "Whisper Turbo של ivrit.ai · כותב אחרי הפסקה בדיבור ודורש יותר זיכרון",
       cards: { whisper: { lang: "he" } },
@@ -274,6 +285,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "המנוע המובנה",
+      quickPick: "computer",
       note: "הטקסט נכנס בבת אחת. מה שנבחר ל־Hex נשאר שמור",
       cards: { engine: { speechEngine: "builtin" } },
       way: USUAL,
@@ -648,7 +660,13 @@ export const dictation: Pipe = {
       .sort((a, b) => (onDevice(desk.see) ? Number(!!b.local) - Number(!!a.local) : 0))
       .map((m) => ({
         title: m.title,
-        note: m.note,
+        quickPick: m.quickPick === true || (m.quickPick === "computer" && !onDevice(desk.see)),
+        note:
+          m.quickPick === true &&
+          m.way === USUAL &&
+          onDevice(desk.see)?.defaultRecognizer === "zipformer"
+            ? "תמלול חי בעברית במכשיר עם Zipformer"
+            : m.note,
         graph: () => made(m, desk),
       })),
   above: recognizerPicker,

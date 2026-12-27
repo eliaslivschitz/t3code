@@ -99,8 +99,10 @@ export function wayOf(values: Values, see: See) {
     cleanup = values[CLEANUP] ?? device?.cleanup,
     name = see.computer(device?.computer)?.label ?? "מחשב אחר",
     away = device?.route === "computer" && device.computer !== see.env ? device : undefined,
-    /** The device in hand runs this canvas. Without cards of its own it uses the system's words. */
-    own = onDevice(see) !== undefined && hasDrawnSteps(savedSteps(values)),
+    /** Some local hosts also run their own recognizer on an empty canvas. */
+    own =
+      onDevice(see) !== undefined &&
+      (device?.steps?.defaultRecognizer === "zipformer" || hasDrawnSteps(savedSteps(values))),
     /** Why the speech recognition of this computer does nothing for this device. */
     elsewhere = away
       ? `קורה ב־${name}`

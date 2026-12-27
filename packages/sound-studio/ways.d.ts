@@ -22,15 +22,22 @@ export interface DictationWaysView {
   readonly choosing?: string;
   /** Why there is no list, or why the last choice did not work, in words. */
   readonly trouble?: string;
+  /** Only a refused configuration has a canvas to repair. */
+  readonly repair?: { readonly feature: "dictation"; readonly at: string; readonly env?: string };
 }
 export interface DictationWays {
   /**
    * Makes dictation go this way, on every device, and answers whether it does. A drawn way that
    * nobody saved is saved first, so choosing loses nothing.
    */
-  choose(id: string): Promise<boolean>;
+  choose(id: string, readVoice?: () => Promise<DictationReference | null>): Promise<boolean>;
   /** Tells nothing more. What is being saved is still saved. */
   close(): void;
+}
+export interface DictationReference {
+  readonly id: string;
+  readonly name: string;
+  readonly x: Float32Array;
 }
 export declare function openDictationWays(
   host: StudioHost,

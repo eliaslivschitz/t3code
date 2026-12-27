@@ -8,6 +8,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { chooseDraftCorrection, loadDraftCorrectionEnabled } from "./draftCorrectionPreference";
 import { drawnStepsAtom, phoneSteps, runsDrawnSteps } from "./phoneSteps";
+import { isPlusFold } from "../layout/plus-fold";
 import { runSpeech, voiceGrantAtom } from "./voiceDestination";
 
 const saved = new Set<() => void>();
@@ -54,7 +55,13 @@ export const studioVoice: StudioVoice = {
       // Only the web and desktop composers clean a transcript.
       cleanup: null,
       attach: preferences.rawAudioEnabled === true,
-      steps: runsDrawnSteps ? { failures: failures(), loading: loading() } : null,
+      steps: runsDrawnSteps
+        ? {
+            failures: failures(),
+            loading: loading(),
+            ...(isPlusFold ? { defaultRecognizer: "zipformer" as const } : {}),
+          }
+        : null,
     };
   },
   save: async ({ correction }) => {

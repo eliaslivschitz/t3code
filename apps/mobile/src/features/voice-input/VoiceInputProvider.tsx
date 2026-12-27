@@ -34,10 +34,12 @@ import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   drawnStepsAtom,
+  floatingRouteReadyAtom,
   phoneSteps,
   phoneStepsRouteAtom,
   phoneStepsTranscriberAtom,
 } from "./phoneSteps";
+import { isPlusFold } from "../layout/plus-fold";
 import {
   cloudVoiceKeysAtom,
   voiceGrantAtom,
@@ -136,6 +138,7 @@ const deviceTranscriberAtom = Atom.make(
 export const voiceInputAvailableAtom = Atom.make((get) => {
   if (!get(dictationEnabledAtom)) return false;
   if (getNativeShowcaseScene() !== null) return true;
+  if (isPlusFold && !get(floatingRouteReadyAtom)) return false;
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
   const transcriber = get(deviceTranscriberAtom);

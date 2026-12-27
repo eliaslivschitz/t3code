@@ -508,7 +508,11 @@ export function recording(desk: PipeDesk) {
     try {
       const heard = await (device!.route === "device"
         ? // The first time also downloads the models, and a phone is slower than a computer.
-          desk.server.ask("voice.hear.device", { sound, steps: steps! }, { seconds: 1800, signal })
+          desk.server.ask(
+            "voice.hear.device",
+            { sound, steps: steps ?? { nodes: [], wires: [] } },
+            { seconds: 1800, signal },
+          )
         : desk.server.ask(
             "voice.hear",
             { sound, steps },

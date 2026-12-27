@@ -263,6 +263,7 @@ export class PipeDesk extends PipeEdit implements Desk {
   /** The canvas was not on screen yet: its cards may need places, and the view a start. */
   private unseen: "place" | "look" | undefined;
   private wanted: string | undefined;
+  private loadingVoices = false;
   /** Nobody chose one of many canvases yet, so the first of the list is as good as any. */
   private any = true;
   /** New canvases that were not saved yet, by id. The list shows them too. */
@@ -496,9 +497,9 @@ export class PipeDesk extends PipeEdit implements Desk {
     if (this.wanted !== undefined) this.goTo(this.wanted);
   }
   shown() {
+    if (this.pipe.voices && !this.loadingVoices) void this.hearVoices();
     this.settleView();
     this.pictures?.look(true);
-    if (this.pipe.voices) void this.hearVoices();
   }
   left() {
     this.capture?.cancel();
@@ -507,8 +508,14 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   /** Looked up each time, because the sound canvas may have recorded another one meanwhile. */
   private async hearVoices() {
-    this.see.recorded = (await this.store.get<readonly Voice[]>("voices")) ?? [];
+    this.loadingVoices = true;
+    try {
+      this.see.recorded = (await this.store.get<readonly Voice[]>("voices")) ?? [];
+    } finally {
+      this.loadingVoices = false;
+    }
     this.check();
+    if (this.wanted !== undefined && this.shell.desk === this) this.goTo(this.wanted);
   }
   extra(def: NodeDef) {
     const text = this.pipe.extra?.(def);
@@ -736,7 +743,24 @@ export class PipeDesk extends PipeEdit implements Desk {
     if (doc) {
       if (at !== this.doc) void this.openDoc(doc);
     } else if (!this.base || list === undefined) this.wanted = at;
-    else if (this.board.node(at)) this.shell.show(at);
+    else if (this.pipe.id === "dictation" && (at.startsWith("made:") || at.startsWith("saved:"))) {
+      if (this.loadingVoices || this.shell.desk !== this) {
+        this.wanted = at;
+        return;
+      }
+      // Opening a configuration error must never replace unfinished work or apply settings.
+      if (!this.dirty) {
+        const graph = at.startsWith("made:")
+          ? this.presets.find((p) => p.title === at.slice(5))?.graph()
+          : this.saved.find((c) => c.id === at.slice(6))?.graph;
+        if (graph) this.shell.load(graph);
+      }
+      // A recording local to this canvas can already have resolved the menu's missing voice.
+      const node =
+        this.reading.problems.find((problem) => problem.node)?.node ??
+        this.board.graph.nodes.find((n) => "who" in n.params)?.id;
+      if (node && this.board.node(node)) this.shell.show(node);
+    } else if (this.board.node(at)) this.shell.show(at);
   }
   /** Shows a run on the canvas, or nothing. */
   look(run: Run | undefined) {

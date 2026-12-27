@@ -377,6 +377,11 @@ function DictationButtonPopup(props: {
         <>
           <DictationPipelinesList
             state={pipelines}
+            onRepair={
+              canOpenStudio
+                ? (place) => navigateOut(controls.close, () => openStudioAt(place))
+                : undefined
+            }
             onChosen={() => {
               if (props.rawAudio) void savePreferences({ rawAudioEnabled: false });
               controls.close();

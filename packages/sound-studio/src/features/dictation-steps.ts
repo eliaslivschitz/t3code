@@ -113,7 +113,14 @@ const between = ({ nodes, wires }: Graph) => ({
 /** What to save for the way on a canvas. `before` is the canvas of what is saved now. */
 export function stepsOf(graph: Graph, before: Graph, base: Values, see: See): Json {
   const way = between(graph);
-  if (sameCanvas(way, between(before))) return base[STEPS] ?? null;
+  const missingRecording = way.nodes.some(
+    ({ type, params }) =>
+      needsVoice(type) &&
+      typeof params.who === "string" &&
+      !savedSteps(base)?.voices?.[params.who] &&
+      see.recorded.some((voice) => voice.id === params.who),
+  );
+  if (!missingRecording && sameCanvas(way, between(before))) return base[STEPS] ?? null;
   if (sameCanvas(way, between(USUAL))) return null;
   const voices = voicesFor(
     way.nodes.flatMap(({ type, params }) =>
@@ -170,7 +177,8 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     const who = checks[0]?.params.who;
     if (!who || !voices.some(([id]) => id === who) || checks.some((n) => n.params.who !== who))
       problems.push({
-        text: "צריך לבחור את אותו קול שמור בכל שלבי הבידוד והאימות. אפשר להקליט קול בשם ״אני״ באולפן קול ולבחור שוב את הקנבס.",
+        ...(checks[0] ? { node: checks[0].id } : {}),
+        text: "בחרו את אותו קול שמור בכל צומתי הבידוד והאימות. אם עוד אין קול שמור, הקליטו את ״אני״ באולפן הקול.",
       });
     if (
       checks.some((n) => !way.has(n.id)) ||

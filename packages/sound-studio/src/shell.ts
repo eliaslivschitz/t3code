@@ -21,6 +21,7 @@ import type { Server } from "./server.ts";
 type Child = Parameters<typeof h>[2];
 
 export interface Preset {
+  readonly quickPick?: boolean;
   readonly title: string;
   readonly note: string;
   graph(): Graph;
