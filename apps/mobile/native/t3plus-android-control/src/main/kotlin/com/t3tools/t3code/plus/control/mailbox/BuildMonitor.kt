@@ -7,6 +7,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
+internal enum class BuildMonitorAvailability {
+    AVAILABLE,
+    UNCONFIGURED,
+    UNSUPPORTED,
+    UNREACHABLE,
+}
+
 internal data class BuildMonitorSnapshot(
     val environmentId: String?,
     val configured: Boolean,
@@ -14,6 +21,7 @@ internal data class BuildMonitorSnapshot(
     val build: RemoteAndroidBuild?,
     val hasPendingMailboxJobs: Boolean,
     val fetchedAtMs: Long,
+    val availability: BuildMonitorAvailability = BuildMonitorAvailability.AVAILABLE,
 )
 
 /**
@@ -21,6 +29,20 @@ internal data class BuildMonitorSnapshot(
  * Never runs in the background and never revokes enrollments on transient errors or older servers.
  */
 internal object BuildMonitor {
+    private sealed interface HostPollResult {
+        val pendingCount: Int
+
+        data class Supported(val response: RemoteBuildStatusResponse) : HostPollResult {
+            override val pendingCount: Int get() = response.pendingCount
+        }
+
+        data class Unsupported(val environmentId: String, override val pendingCount: Int) : HostPollResult
+
+        data object Unreachable : HostPollResult {
+            override val pendingCount: Int get() = 0
+        }
+    }
+
     @Volatile
     internal var clientFactory: () -> MailboxClient = { UpdateMailboxExecutor.clientFactory() }
 
@@ -44,6 +66,7 @@ internal object BuildMonitor {
                     build = null,
                     hasPendingMailboxJobs = false,
                     fetchedAtMs = now,
+                    availability = BuildMonitorAvailability.UNCONFIGURED,
                 )
             }
 
@@ -51,22 +74,29 @@ internal object BuildMonitor {
             val preferred = preferredEnvironmentId?.let { id ->
                 enrollments.firstOrNull { it.environmentId == id }
             }
-            var responses = if (!scanAll && preferred != null) {
-                listOfNotNull(fetchOne(appCtx, client, preferred))
+            var results = if (!scanAll && preferred != null) {
+                listOf(fetchOne(appCtx, client, preferred))
             } else {
                 fetchAll(appCtx, client, enrollments)
             }
 
             // If the remembered builder host didn't answer as configured, re-scan all enrollments.
-            if (!scanAll && preferred != null && responses.none { it.configured }) {
+            if (
+                !scanAll &&
+                preferred != null &&
+                results.none { it is HostPollResult.Supported && it.response.configured }
+            ) {
                 preferredEnvironmentId = null
                 val rest = enrollments.filter { it.environmentId != preferred.environmentId }
                 if (rest.isNotEmpty()) {
-                    responses = responses + fetchAll(appCtx, client, rest)
+                    results = results + fetchAll(appCtx, client, rest)
                 }
             }
 
-            val configuredResponses = responses.filter { it.configured }
+            val configuredResponses = results
+                .filterIsInstance<HostPollResult.Supported>()
+                .map { it.response }
+                .filter { it.configured }
             val selected = configuredResponses.maxWithOrNull(
                 compareBy<RemoteBuildStatusResponse> { buildPriority(it.build?.state) }
                     .thenBy { it.build?.updatedAt ?: 0L },
@@ -75,13 +105,21 @@ internal object BuildMonitor {
                 preferredEnvironmentId = selected.environmentId
             }
 
+            val availability = when {
+                selected != null -> BuildMonitorAvailability.AVAILABLE
+                results.any { it is HostPollResult.Unsupported } -> BuildMonitorAvailability.UNSUPPORTED
+                results.any { it is HostPollResult.Unreachable } -> BuildMonitorAvailability.UNREACHABLE
+                else -> BuildMonitorAvailability.UNCONFIGURED
+            }
+
             BuildMonitorSnapshot(
                 environmentId = selected?.environmentId,
                 configured = selected != null,
                 watcherRunning = selected?.watcherRunning == true,
                 build = selected?.build,
-                hasPendingMailboxJobs = responses.any { it.pendingCount > 0 },
+                hasPendingMailboxJobs = results.any { it.pendingCount > 0 },
                 fetchedAtMs = System.currentTimeMillis(),
+                availability = availability,
             )
         }
 
@@ -89,29 +127,46 @@ internal object BuildMonitor {
         context: Context,
         client: MailboxClient,
         enrollments: List<MailboxEnrollment>,
-    ): List<RemoteBuildStatusResponse> = coroutineScope {
+    ): List<HostPollResult> = coroutineScope {
         enrollments.map { enrollment ->
             async { fetchOne(context, client, enrollment) }
-        }.awaitAll().filterNotNull()
+        }.awaitAll()
     }
 
     private suspend fun fetchOne(
         context: Context,
         client: MailboxClient,
         enrollment: MailboxEnrollment,
-    ): RemoteBuildStatusResponse? {
-        val first = runCatching { client.getBuildStatus(enrollment) }.getOrNull() ?: return null
-        val result = if (first is MailboxHttpResult.AuthRevoked && first.reason == "unknown_token") {
+    ): HostPollResult {
+        val statusResult = withTokenRetry(context, enrollment) { client.getBuildStatus(it) }
+            ?: return HostPollResult.Unreachable
+        return when (statusResult) {
+            is MailboxHttpResult.Ok -> HostPollResult.Supported(statusResult.value)
+            is MailboxHttpResult.NotFound -> {
+                // Older servers predate /build-status; fall back to /ping so pending updates still surface.
+                val pingResult = withTokenRetry(context, enrollment) { client.ping(it) }
+                val pending = (pingResult as? MailboxHttpResult.Ok)?.value?.pendingCount ?: 0
+                HostPollResult.Unsupported(enrollment.environmentId, pending)
+            }
+            is MailboxHttpResult.AuthRevoked,
+            is MailboxHttpResult.TransientFailure,
+            -> HostPollResult.Unreachable
+        }
+    }
+
+    private suspend fun <T> withTokenRetry(
+        context: Context,
+        enrollment: MailboxEnrollment,
+        call: suspend (MailboxEnrollment) -> MailboxHttpResult<T>,
+    ): MailboxHttpResult<T>? {
+        val first = runCatching { call(enrollment) }.getOrNull() ?: return null
+        if (first is MailboxHttpResult.AuthRevoked && first.reason == "unknown_token") {
             val fresh = MailboxEnrollmentStore.getEnrollment(context, enrollment.environmentId)
             if (fresh != null && !fresh.authRevoked && fresh.mailboxToken != enrollment.mailboxToken) {
-                runCatching { client.getBuildStatus(fresh) }.getOrNull() ?: first
-            } else {
-                first
+                return runCatching { call(fresh) }.getOrNull() ?: first
             }
-        } else {
-            first
         }
-        return (result as? MailboxHttpResult.Ok)?.value
+        return first
     }
 
     private fun buildPriority(state: String?): Int = when (state) {

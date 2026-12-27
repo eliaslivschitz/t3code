@@ -10,7 +10,9 @@ import com.t3tools.t3code.plus.control.LitePairGate
 import com.t3tools.t3code.plus.control.R
 import com.t3tools.t3code.plus.control.UpdatesActivity
 import com.t3tools.t3code.plus.control.UpdateReview
+import com.t3tools.t3code.plus.control.mailbox.BuildMonitorAvailability
 import com.t3tools.t3code.plus.control.mailbox.BuildMonitorSnapshot
+import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
 import com.t3tools.t3code.plus.control.mailbox.RemoteAndroidBuild
 import com.t3tools.t3code.plus.control.mailbox.RemoteBuildError
 import com.t3tools.t3code.plus.control.mailbox.RemoteBuildJob
@@ -273,5 +275,62 @@ class InstallDoorNotificationTest {
         assertTrue(failedTexts.any { it.contains(screen.getString(R.string.build_status_failed)) })
         assertTrue(failedTexts.contains(screen.getString(R.string.build_error_stage, "build-apk:plus")))
         assertTrue(failedTexts.contains("Gradle assembleRelease exited 1"))
+    }
+
+    @Test
+    fun updatesActivityHandlesLegacy404AndUnreachableMonitorStates() {
+        MailboxEnrollmentStore.setEnabled(app, false)
+        val screen = Robolectric.buildActivity(UpdatesActivity::class.java).setup().get()
+        fun texts() = screen.window.decorView.allViews.filterIsInstance<TextView>().map { it.text.toString() }
+        val now = System.currentTimeMillis()
+
+        // Legacy 404 server with pending mailbox updates must NOT show "No updates waiting".
+        screen.applyBuildSnapshot(
+            BuildMonitorSnapshot(
+                environmentId = null,
+                configured = false,
+                watcherRunning = false,
+                build = null,
+                hasPendingMailboxJobs = true,
+                fetchedAtMs = now,
+                availability = BuildMonitorAvailability.UNSUPPORTED,
+            ),
+        )
+        val legacyPending = texts()
+        assertFalse(legacyPending.contains(screen.getString(R.string.update_empty)))
+        assertTrue(legacyPending.contains(screen.getString(R.string.build_pending_updates)))
+        assertTrue(legacyPending.contains(screen.getString(R.string.build_monitor_unsupported)))
+
+        // Legacy 404 server with no pending updates still explains live monitoring needs a newer server.
+        screen.applyBuildSnapshot(
+            BuildMonitorSnapshot(
+                environmentId = null,
+                configured = false,
+                watcherRunning = false,
+                build = null,
+                hasPendingMailboxJobs = false,
+                fetchedAtMs = now + 1,
+                availability = BuildMonitorAvailability.UNSUPPORTED,
+            ),
+        )
+        val legacyIdle = texts()
+        assertTrue(legacyIdle.contains(screen.getString(R.string.update_empty)))
+        assertTrue(legacyIdle.contains(screen.getString(R.string.build_monitor_unsupported)))
+
+        // Unreachable PC shows unknown/unreachable state rather than falsely claiming no updates.
+        screen.applyBuildSnapshot(
+            BuildMonitorSnapshot(
+                environmentId = null,
+                configured = false,
+                watcherRunning = false,
+                build = null,
+                hasPendingMailboxJobs = false,
+                fetchedAtMs = now + 2,
+                availability = BuildMonitorAvailability.UNREACHABLE,
+            ),
+        )
+        val unreachable = texts()
+        assertFalse(unreachable.contains(screen.getString(R.string.update_empty)))
+        assertTrue(unreachable.contains(screen.getString(R.string.build_monitor_unreachable)))
     }
 }

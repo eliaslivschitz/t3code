@@ -371,3 +371,277 @@ it.effect(
       }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("preserves Windows CRLF log tails and multi-line CRLF error messages", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+    yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-build-status-crlf-"));
+    try {
+      NodeFS.mkdirSync(NodePath.join(dir, "logs"), { recursive: true });
+      const now = yield* Clock.currentTimeMillis;
+
+      expect(sanitizeBuildText("> Task :app:compileReleaseKotlin\r")).toBe(
+        "> Task :app:compileReleaseKotlin",
+      );
+      expect(sanitizeBuildText("Downloading 10%\rDownloading 85%\r\n")).toBe("Downloading 85%");
+      expect(
+        sanitizeBuildText("Gradle failed\r\nExecution failed in C:\\work\\app.gradle\r\n"),
+      ).toBe("Gradle failed Execution failed in app.gradle");
+
+      const sha1 = "1".repeat(40);
+      const logFile = `${sha1.slice(0, 10)}-build-apk-plus.log`;
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "logs", logFile),
+        [
+          "> Task :app:bundleReleaseJsAndAssets\r\n",
+          "Downloading 20%\rDownloading 100%\r\n",
+          "\u001b[32m> Task :app:compileReleaseKotlin\u001b[0m\r\n",
+        ].join(""),
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "build-progress.json"),
+        JSON.stringify({
+          version: 1,
+          state: "running",
+          sourceSha: sha1,
+          pid: 5001,
+          stage: "building",
+          startedAt: now - 30_000,
+          updatedAt: now - 1_000,
+          activeVariant: "plus",
+          activeLogFile: logFile,
+          jobs: [{ variant: "plus", action: "apk", status: "building" }],
+        }),
+      );
+      const crlfStatus = yield* readAndroidReleaseBuildStatus({
+        releaseDir: dir,
+        sql,
+        isPidAlive: (pid) => pid === 5001,
+        systemUptimeMs: 3_600_000,
+      });
+      expect(crlfStatus.build?.currentTask).toBe(":app:compileReleaseKotlin");
+      expect(crlfStatus.build?.logTail).toEqual([
+        "> Task :app:bundleReleaseJsAndAssets",
+        "Downloading 100%",
+        "> Task :app:compileReleaseKotlin",
+      ]);
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("does not let an in-flight Plus delivery hide a Lite build or delivery failure", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+    yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-build-status-fail-"));
+    try {
+      const now = yield* Clock.currentTimeMillis;
+
+      // Same-commit partial failure: Plus is delivering while Lite failed to build.
+      const sha2 = "2".repeat(40);
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "build-progress.json"),
+        JSON.stringify({
+          version: 1,
+          state: "failed",
+          sourceSha: sha2,
+          commitSubject: "feat: paired release",
+          pid: 5002,
+          stage: "build-apk:lite",
+          startedAt: now - 120_000,
+          updatedAt: now - 5_000,
+          jobs: [
+            { variant: "plus", action: "apk", status: "published", versionCode: 81 },
+            {
+              variant: "lite",
+              action: "apk",
+              status: "failed",
+              versionCode: 41,
+              reason: "Lite signing failed",
+            },
+          ],
+          error: {
+            stage: "build-apk:lite",
+            message: "Lite signing failed",
+          },
+        }),
+      );
+      yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('job-plus-2','queued')`;
+      yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+        'd-plus-2','plus',81,'job-plus-2','offered',${now - 10_000},
+        ${JSON.stringify({ sourceSha: sha2, variant: "plus", kind: "apk" })},NULL,1
+      )`;
+
+      const partialFailure = yield* readAndroidReleaseBuildStatus({
+        releaseDir: dir,
+        sql,
+        isPidAlive: () => false,
+        systemUptimeMs: 3_600_000,
+      });
+      expect(partialFailure.build?.state).toBe("failed");
+      expect(partialFailure.build?.sourceSha).toBe(sha2);
+      expect(partialFailure.build?.error?.stage).toBe("build-apk:lite");
+      expect(partialFailure.build?.jobs).toEqual([
+        expect.objectContaining({
+          variant: "plus",
+          status: "published",
+          deliveryState: "offered",
+        }),
+        expect.objectContaining({
+          variant: "lite",
+          status: "failed",
+          reason: "Lite signing failed",
+        }),
+      ]);
+
+      // Older Plus delivery (sha2) must not hide a newer commit failure (sha3).
+      const sha3 = "3".repeat(40);
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "build-progress.json"),
+        JSON.stringify({
+          version: 1,
+          state: "failed",
+          sourceSha: sha3,
+          pid: 5003,
+          stage: "planner",
+          startedAt: now - 4_000,
+          updatedAt: now - 2_000,
+          error: { stage: "planner", message: "Planner failed on sha3" },
+        }),
+      );
+      const newerFailure = yield* readAndroidReleaseBuildStatus({
+        releaseDir: dir,
+        sql,
+        isPidAlive: () => false,
+        systemUptimeMs: 3_600_000,
+      });
+      expect(newerFailure.build?.state).toBe("failed");
+      expect(newerFailure.build?.sourceSha).toBe(sha3);
+      expect(newerFailure.build?.error?.message).toBe("Planner failed on sha3");
+
+      // Same-commit delivery failure on Lite must not be hidden by in-flight Plus delivery.
+      const sha5 = "5".repeat(40);
+      yield* sql`DELETE FROM android_release_intent`;
+      yield* sql`DELETE FROM android_update_mailbox_jobs`;
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "build-progress.json"),
+        JSON.stringify({
+          version: 1,
+          state: "completed",
+          sourceSha: sha5,
+          pid: 5005,
+          stage: "done",
+          startedAt: now - 60_000,
+          updatedAt: now - 10_000,
+          jobs: [
+            { variant: "plus", action: "apk", status: "published", versionCode: 85 },
+            { variant: "lite", action: "ota", status: "published" },
+          ],
+        }),
+      );
+      yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('job-plus-5','queued'),('job-lite-5','failed')`;
+      yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+        'd-plus-5','plus',85,'job-plus-5','offered',${now - 5_000},
+        ${JSON.stringify({ sourceSha: sha5, variant: "plus", kind: "apk" })},NULL,1
+      ),(
+        'd-lite-5','lite-ota',NULL,'job-lite-5','failed',${now - 4_000},
+        ${JSON.stringify({ sourceSha: sha5, variant: "lite", kind: "ota" })},'Phone rejected OTA archive',0
+      )`;
+      const deliveryFailure = yield* readAndroidReleaseBuildStatus({
+        releaseDir: dir,
+        sql,
+        isPidAlive: () => false,
+        systemUptimeMs: 3_600_000,
+      });
+      expect(deliveryFailure.build?.state).toBe("failed");
+      expect(deliveryFailure.build?.sourceSha).toBe(sha5);
+      expect(deliveryFailure.build?.error?.message).toBe("Phone rejected OTA archive");
+      expect(deliveryFailure.build?.jobs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ variant: "plus", deliveryState: "offered" }),
+          expect.objectContaining({
+            variant: "lite",
+            deliveryState: "failed",
+            reason: "Phone rejected OTA archive",
+          }),
+        ]),
+      );
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "keeps in-flight deliveries scoped to one commit SHA instead of mixing older commits",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+      yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-build-status-sha-"));
+      try {
+        const now = yield* Clock.currentTimeMillis;
+        const sha4 = "4".repeat(40);
+        const sha5 = "5".repeat(40);
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "build-progress.json"),
+          JSON.stringify({
+            version: 1,
+            state: "completed",
+            sourceSha: sha5,
+            commitSubject: "feat: plus only",
+            pid: 5005,
+            stage: "done",
+            startedAt: now - 60_000,
+            updatedAt: now - 10_000,
+            jobs: [
+              { variant: "plus", action: "apk", status: "published", versionCode: 85 },
+              { variant: "lite", action: "skip", status: "skipped", reason: "No Lite changes" },
+            ],
+          }),
+        );
+        yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('job-plus-5','queued'),('job-lite-4','queued')`;
+        yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+        'd-plus-5','plus',85,'job-plus-5','offered',${now - 5_000},
+        ${JSON.stringify({ sourceSha: sha5, variant: "plus", kind: "apk" })},NULL,1
+      ),(
+        'd-lite-4','lite',40,'job-lite-4','offered',${now - 60_000},
+        ${JSON.stringify({ sourceSha: sha4, variant: "lite", kind: "apk" })},NULL,1
+      )`;
+
+        const scopedDelivery = yield* readAndroidReleaseBuildStatus({
+          releaseDir: dir,
+          sql,
+          isPidAlive: () => false,
+          systemUptimeMs: 3_600_000,
+        });
+        expect(scopedDelivery.build?.state).toBe("delivering");
+        expect(scopedDelivery.build?.sourceSha).toBe(sha5);
+        expect(scopedDelivery.build?.jobs).toEqual([
+          expect.objectContaining({
+            variant: "plus",
+            action: "apk",
+            versionCode: 85,
+            deliveryState: "offered",
+          }),
+          expect.objectContaining({
+            variant: "lite",
+            action: "skip",
+            status: "skipped",
+            deliveryState: null,
+          }),
+        ]);
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

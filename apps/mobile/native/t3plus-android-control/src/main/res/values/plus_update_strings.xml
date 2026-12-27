@@ -68,6 +68,9 @@
     <string name="build_log_hide">Hide live log</string>
     <string name="build_error_stage">Failed at %1$s</string>
     <string name="build_downloading_now">Downloading ready update from PC…</string>
+    <string name="build_pending_updates">Update waiting on PC. Tap refresh to download.</string>
+    <string name="build_monitor_unsupported">Live build monitoring requires a newer PC server.</string>
+    <string name="build_monitor_unreachable">Could not reach PC to check for running builds or updates.</string>
     <string name="build_duration_sec">%1$ds</string>
     <string name="build_duration_min">%1$dm %2$02ds</string>
     <string name="build_duration_hour">%1$dh %2$02dm</string>

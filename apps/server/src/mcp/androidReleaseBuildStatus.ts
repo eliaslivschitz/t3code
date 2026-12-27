@@ -190,9 +190,17 @@ function defaultIsPidAlive(pid: number): boolean {
 }
 
 export function sanitizeBuildText(raw: string, maxChars = MAX_LINE_CHARS): string {
-  const withoutAnsi = raw.replace(ANSI_ESCAPE_PATTERN, "");
-  const segments = withoutAnsi.split("\r");
-  const visible = (segments[segments.length - 1] ?? "").trim();
+  const withoutAnsi = raw.replace(ANSI_ESCAPE_PATTERN, "").replace(/\r\n/g, "\n");
+  const visible = withoutAnsi
+    .split("\n")
+    .map((line) => {
+      const trimmedCr = line.replace(/\r+$/, "");
+      const segments = trimmedCr.split("\r");
+      return (segments[segments.length - 1] ?? "").trim();
+    })
+    .filter((line) => line.length > 0)
+    .join(" ")
+    .trim();
   if (!visible) return "";
   const redacted = visible
     .replace(
@@ -304,7 +312,7 @@ const readBoundedLogTail = Effect.fn("AndroidReleaseBuildStatus.readBoundedLogTa
       const buffer = Buffer.alloc(toRead);
       if (toRead > 0) await handle.read(buffer, 0, toRead, start);
       const text = buffer.toString("utf8");
-      const rawLines = text.split("\n");
+      const rawLines = text.split(/\r?\n/);
       // Drop a partial first line when reading from the middle of a larger log.
       if (start > 0 && rawLines.length > 1) rawLines.shift();
       const lines = rawLines
@@ -396,7 +404,7 @@ const readDeliveryIntents = Effect.fn("AndroidReleaseBuildStatus.readDeliveryInt
      FROM android_release_intent i
      LEFT JOIN android_update_mailbox_jobs j ON j.job_id = i.job
      WHERE (i.target IN ('plus', 'lite') AND i.winner = 1)
-        OR (i.target IN ('plus-ota', 'lite-ota') AND i.state IN ('pending', 'offered', 'imported'))
+        OR (i.target IN ('plus-ota', 'lite-ota') AND i.state IN ('pending', 'offered', 'imported', 'failed', 'held'))
      ORDER BY i.since DESC`.pipe(Effect.orElseSucceed(() => []));
 
   const byVariant = new Map<"plus" | "lite", DeliveryIntentSummary>();
@@ -616,50 +624,177 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       };
     }
 
+    // Resolve any recent unresolved build failure first so an in-flight delivery
+    // from the same commit (partial failure) or an older commit cannot mask it.
+    let recentBuildFailure: AndroidReleaseBuildSnapshot | null = null;
+    if (
+      Option.isSome(progress) &&
+      progress.value.state === "failed" &&
+      progress.value.sourceSha !== lastCompletedSha &&
+      nowMs - progress.value.updatedAt < RECENT_WINDOW_MS
+    ) {
+      const p = progress.value;
+      const error = p.error
+        ? {
+            stage: p.error.stage,
+            message: sanitizeBuildText(p.error.message, 260) || p.error.stage,
+          }
+        : yield* readLatestFailureForSha(input.releaseDir, p.sourceSha);
+      const jobs: Array<AndroidReleaseBuildJobStatus> = (p.jobs ?? []).map((job) => {
+        const intent = intents.get(job.variant);
+        const matchingIntent = intent && intent.sourceSha === p.sourceSha ? intent : undefined;
+        return {
+          variant: job.variant,
+          action: job.action,
+          status: job.status,
+          versionCode: job.versionCode ?? matchingIntent?.versionCode ?? null,
+          reason: job.reason ? sanitizeBuildText(job.reason, 200) || null : null,
+          summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
+          startedAt: job.startedAt ?? null,
+          finishedAt: job.finishedAt ?? null,
+          deliveryState: matchingIntent ? deliveryPhaseForIntent(matchingIntent) : null,
+        };
+      });
+      recentBuildFailure = {
+        state: "failed",
+        sourceSha: p.sourceSha,
+        shortSha: p.sourceSha.slice(0, 10),
+        commitSubject: p.commitSubject ? sanitizeBuildText(p.commitSubject, 140) || null : null,
+        attempt: p.attempt ?? 1,
+        stage: error?.stage ?? p.stage,
+        stageStartedAt: p.stageStartedAt ?? null,
+        startedAt: p.startedAt,
+        updatedAt: p.updatedAt,
+        activeVariant: null,
+        currentTask: null,
+        heavyQueue: null,
+        jobs,
+        logUpdatedAt: null,
+        logTail: [],
+        error,
+      };
+    } else if (
+      Option.isSome(watcher) &&
+      watcher.value.lastAttemptedSha &&
+      watcher.value.lastAttemptedSha !== lastCompletedSha &&
+      typeof watcher.value.lastExitCode === "number" &&
+      watcher.value.lastExitCode !== 0
+    ) {
+      const updatedAt = watcher.value.updatedAt ? Date.parse(watcher.value.updatedAt) : Number.NaN;
+      if (Number.isFinite(updatedAt) && nowMs - updatedAt < RECENT_WINDOW_MS) {
+        const sha = watcher.value.lastAttemptedSha;
+        const error = yield* readLatestFailureForSha(input.releaseDir, sha);
+        if (error) {
+          recentBuildFailure = {
+            state: "failed",
+            sourceSha: sha,
+            shortSha: sha.slice(0, 10),
+            commitSubject: null,
+            attempt: 1,
+            stage: error.stage,
+            stageStartedAt: null,
+            startedAt: updatedAt,
+            updatedAt,
+            activeVariant: null,
+            currentTask: null,
+            heavyQueue: null,
+            jobs: [],
+            logUpdatedAt: null,
+            logTail: [],
+            error,
+          };
+        }
+      }
+    }
+
     // 3. Build finished and artifacts are currently being verified or offered for download.
-    const activeDeliveries = [...intents.values()].filter((intent) =>
-      isInFlightDelivery(intent, nowMs),
-    );
-    if (activeDeliveries.length > 0) {
-      const newest = activeDeliveries.toSorted((left, right) => right.since - left.since)[0]!;
+    const activeDeliveries = [...intents.values()]
+      .filter((intent) => isInFlightDelivery(intent, nowMs))
+      .toSorted((left, right) => right.since - left.since);
+    const newestDelivery = activeDeliveries[0];
+
+    if (
+      recentBuildFailure &&
+      (!newestDelivery ||
+        recentBuildFailure.sourceSha === newestDelivery.sourceSha ||
+        recentBuildFailure.updatedAt >= newestDelivery.since)
+    ) {
+      return {
+        configured: true,
+        watcherRunning,
+        lastCompletedSha,
+        lastCompletedShortSha,
+        build: recentBuildFailure,
+      };
+    }
+
+    if (newestDelivery) {
+      const deliverySha = newestDelivery.sourceSha;
+      const intentsForSha = [...intents.values()].filter(
+        (intent) => intent.sourceSha === deliverySha,
+      );
+      const intentByVariant = new Map(intentsForSha.map((intent) => [intent.variant, intent]));
       const matchingProgress =
-        Option.isSome(progress) && progress.value.sourceSha === newest.sourceSha
+        Option.isSome(progress) && progress.value.sourceSha === deliverySha
           ? progress.value
           : undefined;
-      const jobs: Array<AndroidReleaseBuildJobStatus> = activeDeliveries.map((intent) => {
-        const fromProgress = matchingProgress?.jobs?.find((job) => job.variant === intent.variant);
-        return {
+
+      const jobs: Array<AndroidReleaseBuildJobStatus> = [];
+      const seenVariants = new Set<"plus" | "lite">();
+      for (const job of matchingProgress?.jobs ?? []) {
+        seenVariants.add(job.variant);
+        const intent = intentByVariant.get(job.variant);
+        const deliveryFailed = intent?.state === "failed" || intent?.state === "held";
+        jobs.push({
+          variant: job.variant,
+          action: intent?.kind ?? job.action,
+          status: intent ? "published" : job.status,
+          versionCode: intent?.versionCode ?? job.versionCode ?? null,
+          reason:
+            (deliveryFailed ? intent.reason : null) ??
+            (job.reason ? sanitizeBuildText(job.reason, 200) || null : null) ??
+            intent?.reason ??
+            null,
+          summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
+          startedAt: job.startedAt ?? null,
+          finishedAt: job.finishedAt ?? intent?.since ?? null,
+          deliveryState: intent ? deliveryPhaseForIntent(intent) : null,
+        });
+      }
+      for (const intent of intentsForSha) {
+        if (seenVariants.has(intent.variant)) continue;
+        jobs.push({
           variant: intent.variant,
           action: intent.kind,
           status: "published",
-          versionCode: intent.versionCode ?? fromProgress?.versionCode ?? null,
-          reason: fromProgress?.reason
-            ? sanitizeBuildText(fromProgress.reason, 200) || null
-            : intent.reason,
-          summary: fromProgress?.summary
-            ? sanitizeBuildText(fromProgress.summary, 200) || null
-            : null,
-          startedAt: fromProgress?.startedAt ?? null,
-          finishedAt: fromProgress?.finishedAt ?? intent.since,
+          versionCode: intent.versionCode,
+          reason: intent.reason,
+          summary: null,
+          startedAt: null,
+          finishedAt: intent.since,
           deliveryState: deliveryPhaseForIntent(intent),
-        };
-      });
+        });
+      }
+
+      const failedDelivery = intentsForSha.find(
+        (intent) => intent.state === "failed" || intent.state === "held",
+      );
       return {
         configured: true,
         watcherRunning,
         lastCompletedSha,
         lastCompletedShortSha,
         build: {
-          state: "delivering",
-          sourceSha: newest.sourceSha,
-          shortSha: newest.sourceSha.slice(0, 10),
+          state: failedDelivery ? "failed" : "delivering",
+          sourceSha: deliverySha,
+          shortSha: deliverySha.slice(0, 10),
           commitSubject: matchingProgress?.commitSubject
             ? sanitizeBuildText(matchingProgress.commitSubject, 140) || null
             : null,
           attempt: matchingProgress?.attempt ?? 1,
-          stage: "delivering",
-          stageStartedAt: newest.since,
-          startedAt: matchingProgress?.startedAt ?? newest.since,
+          stage: failedDelivery ? `deliver-${failedDelivery.variant}` : "delivering",
+          stageStartedAt: newestDelivery.since,
+          startedAt: matchingProgress?.startedAt ?? newestDelivery.since,
           updatedAt: nowMs,
           activeVariant: null,
           currentTask: null,
@@ -667,7 +802,12 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
           jobs,
           logUpdatedAt: null,
           logTail: [],
-          error: null,
+          error: failedDelivery
+            ? {
+                stage: `deliver-${failedDelivery.variant}`,
+                message: failedDelivery.reason ?? `Delivery ${failedDelivery.state}`,
+              }
+            : null,
         },
       };
     }
@@ -723,94 +863,14 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       }
     }
 
-    // 4. Recent unresolved failure on the latest attempted commit.
-    if (
-      Option.isSome(progress) &&
-      progress.value.state === "failed" &&
-      progress.value.sourceSha !== lastCompletedSha &&
-      nowMs - progress.value.updatedAt < RECENT_WINDOW_MS
-    ) {
-      const p = progress.value;
-      const error = p.error
-        ? {
-            stage: p.error.stage,
-            message: sanitizeBuildText(p.error.message, 260) || p.error.stage,
-          }
-        : yield* readLatestFailureForSha(input.releaseDir, p.sourceSha);
+    if (recentBuildFailure) {
       return {
         configured: true,
         watcherRunning,
         lastCompletedSha,
         lastCompletedShortSha,
-        build: {
-          state: "failed",
-          sourceSha: p.sourceSha,
-          shortSha: p.sourceSha.slice(0, 10),
-          commitSubject: p.commitSubject ? sanitizeBuildText(p.commitSubject, 140) || null : null,
-          attempt: p.attempt ?? 1,
-          stage: error?.stage ?? p.stage,
-          stageStartedAt: p.stageStartedAt ?? null,
-          startedAt: p.startedAt,
-          updatedAt: p.updatedAt,
-          activeVariant: null,
-          currentTask: null,
-          heavyQueue: null,
-          jobs: (p.jobs ?? []).map((job) => ({
-            variant: job.variant,
-            action: job.action,
-            status: job.status,
-            versionCode: job.versionCode ?? null,
-            reason: job.reason ? sanitizeBuildText(job.reason, 200) || null : null,
-            summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
-            startedAt: job.startedAt ?? null,
-            finishedAt: job.finishedAt ?? null,
-            deliveryState: null,
-          })),
-          logUpdatedAt: null,
-          logTail: [],
-          error,
-        },
+        build: recentBuildFailure,
       };
-    }
-
-    if (
-      Option.isSome(watcher) &&
-      watcher.value.lastAttemptedSha &&
-      watcher.value.lastAttemptedSha !== lastCompletedSha &&
-      typeof watcher.value.lastExitCode === "number" &&
-      watcher.value.lastExitCode !== 0
-    ) {
-      const updatedAt = watcher.value.updatedAt ? Date.parse(watcher.value.updatedAt) : Number.NaN;
-      if (Number.isFinite(updatedAt) && nowMs - updatedAt < RECENT_WINDOW_MS) {
-        const sha = watcher.value.lastAttemptedSha;
-        const error = yield* readLatestFailureForSha(input.releaseDir, sha);
-        if (error) {
-          return {
-            configured: true,
-            watcherRunning,
-            lastCompletedSha,
-            lastCompletedShortSha,
-            build: {
-              state: "failed",
-              sourceSha: sha,
-              shortSha: sha.slice(0, 10),
-              commitSubject: null,
-              attempt: 1,
-              stage: error.stage,
-              stageStartedAt: null,
-              startedAt: updatedAt,
-              updatedAt,
-              activeVariant: null,
-              currentTask: null,
-              heavyQueue: null,
-              jobs: [],
-              logUpdatedAt: null,
-              logTail: [],
-              error,
-            },
-          };
-        }
-      }
     }
 
     return {

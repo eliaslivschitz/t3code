@@ -25,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.t3tools.t3code.plus.control.doors.InstallDoor
 import com.t3tools.t3code.plus.control.mailbox.BuildMonitor
+import com.t3tools.t3code.plus.control.mailbox.BuildMonitorAvailability
 import com.t3tools.t3code.plus.control.mailbox.BuildMonitorSnapshot
 import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
 import com.t3tools.t3code.plus.control.mailbox.RemoteAndroidBuild
@@ -278,9 +279,12 @@ class UpdatesActivity : Activity() {
 
     private fun render(force: Boolean) {
         val updates = UpdateReview.read(this)
-        val build = monitorSnapshot?.build
+        val snapshot = monitorSnapshot
+        val build = snapshot?.build
         val key = buildString {
             append(build?.toString() ?: "none")
+            append('|').append(snapshot?.availability?.name ?: "none")
+            append('|').append(snapshot?.hasPendingMailboxJobs ?: false)
             append('|').append(drainingMailbox)
             append('|').append(logExpanded)
             append('|').append(notesExpanded.sorted().joinToString(","))
@@ -299,11 +303,31 @@ class UpdatesActivity : Activity() {
 
         if (build != null) {
             renderBuildMonitorCard(build)
+        } else if (drainingMailbox || snapshot?.hasPendingMailboxJobs == true) {
+            val statusCard = column().apply {
+                background = rounded(surface)
+                setPadding(dp(20), dp(16), dp(20), dp(16))
+            }
+            val messageRes = if (drainingMailbox) R.string.build_downloading_now else R.string.build_pending_updates
+            statusCard.row(label(getString(messageRes), 15, accent, true))
+            if (snapshot?.availability == BuildMonitorAvailability.UNSUPPORTED) {
+                statusCard.row(label(getString(R.string.build_monitor_unsupported), 13, muted), 6)
+            }
+            list.row(statusCard)
         }
 
         val door = InstallDoor(this)
         if (updates.isEmpty() && build == null) {
-            list.row(label(getString(R.string.update_empty), 16, muted))
+            if (!drainingMailbox && snapshot?.hasPendingMailboxJobs != true) {
+                if (snapshot?.availability == BuildMonitorAvailability.UNREACHABLE) {
+                    list.row(label(getString(R.string.build_monitor_unreachable), 15, muted))
+                } else {
+                    list.row(label(getString(R.string.update_empty), 16, muted))
+                    if (snapshot?.availability == BuildMonitorAvailability.UNSUPPORTED) {
+                        list.row(label(getString(R.string.build_monitor_unsupported), 13, muted), 8)
+                    }
+                }
+            }
             return
         }
         for (update in updates) {
@@ -345,6 +369,15 @@ class UpdatesActivity : Activity() {
                 card.row(label(getString(R.string.update_ota), 14, muted), 10)
             }
             card.addNotes(update.pkg, item)
+        }
+        if (build == null && !drainingMailbox && snapshot?.hasPendingMailboxJobs != true) {
+            when (snapshot?.availability) {
+                BuildMonitorAvailability.UNSUPPORTED ->
+                    list.row(label(getString(R.string.build_monitor_unsupported), 13, muted), 16)
+                BuildMonitorAvailability.UNREACHABLE ->
+                    list.row(label(getString(R.string.build_monitor_unreachable), 13, muted), 16)
+                else -> Unit
+            }
         }
     }
 

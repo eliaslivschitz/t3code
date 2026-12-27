@@ -594,8 +594,13 @@ class UpdateMailboxTest {
         val requestedTokens = mutableListOf<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                assertEquals("/api/android-updates/mailbox/build-status", request.path)
                 val auth = request.getHeader("Authorization").orEmpty()
+                if (request.path == "/api/android-updates/mailbox/ping" && auth == "DPoP tok-old-host") {
+                    return MockResponse().setResponseCode(200).setBody(
+                        """{"ok":true,"enrollmentId":"enr-1","clientId":"t3plus-fold","environmentId":"env-old","pendingCount":0}""",
+                    )
+                }
+                assertEquals("/api/android-updates/mailbox/build-status", request.path)
                 requestedTokens.add(auth)
                 return when (auth) {
                     "DPoP tok-old-host" -> MockResponse().setResponseCode(404).setBody("""{"ok":false}""")
@@ -649,6 +654,7 @@ class UpdateMailboxTest {
 
         val first = BuildMonitor.poll(app, scanAll = true)
         assertTrue(first.configured)
+        assertEquals(BuildMonitorAvailability.AVAILABLE, first.availability)
         assertEquals("env-pc", first.environmentId)
         assertTrue(first.watcherRunning)
         assertTrue(first.hasPendingMailboxJobs)
@@ -666,5 +672,48 @@ class UpdateMailboxTest {
         val second = BuildMonitor.poll(app, scanAll = false)
         assertEquals("env-pc", second.environmentId)
         assertEquals(listOf("DPoP tok-pc-host"), requestedTokens)
+    }
+
+    @Test
+    fun older404HostFallsBackToPingForPendingUpdatesWithoutRevoking() = runBlocking {
+        BuildMonitor.resetPreferredEnvironment()
+        enroll(envId = "env-legacy-pc", token = "tok-legacy")
+
+        val paths = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths.add(request.path.orEmpty())
+                return when (request.path) {
+                    "/api/android-updates/mailbox/build-status" -> MockResponse()
+                        .setResponseCode(404)
+                        .setBody("""{"ok":false}""")
+                    "/api/android-updates/mailbox/ping" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"enrollmentId":"enr-1","clientId":"t3plus-fold","environmentId":"env-legacy-pc","pendingCount":2}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val snapshot = BuildMonitor.poll(app, scanAll = true)
+        assertFalse(snapshot.configured)
+        assertEquals(BuildMonitorAvailability.UNSUPPORTED, snapshot.availability)
+        assertTrue(snapshot.hasPendingMailboxJobs)
+        assertFalse(MailboxEnrollmentStore.getEnrollment(app, "env-legacy-pc")!!.authRevoked)
+        assertEquals(
+            listOf("/api/android-updates/mailbox/build-status", "/api/android-updates/mailbox/ping"),
+            paths,
+        )
+
+        // Transient 503 reports UNREACHABLE without revoking the enrollment.
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(503).setBody("""{"ok":false,"error":"unavailable"}""")
+        }
+        val unreachable = BuildMonitor.poll(app, scanAll = true)
+        assertFalse(unreachable.configured)
+        assertEquals(BuildMonitorAvailability.UNREACHABLE, unreachable.availability)
+        assertFalse(unreachable.hasPendingMailboxJobs)
+        assertFalse(MailboxEnrollmentStore.getEnrollment(app, "env-legacy-pc")!!.authRevoked)
     }
 }

@@ -68,6 +68,9 @@
     <string name="build_log_hide">הסתרת לוג חי</string>
     <string name="build_error_stage">נכשל בשלב %1$s</string>
     <string name="build_downloading_now">מוריד עדכון מוכן מהמחשב…</string>
+    <string name="build_pending_updates">יש עדכון שממתין במחשב. לחץ על רענון להורדה.</string>
+    <string name="build_monitor_unsupported">מעקב חי אחר בילד דורש גרסת שרת עדכנית יותר במחשב.</string>
+    <string name="build_monitor_unreachable">לא ניתן להתחבר למחשב כרגע כדי לבדוק בילדים או עדכונים.</string>
     <string name="build_duration_sec">%1$d שנ׳</string>
     <string name="build_duration_min">%1$d דק׳ %2$02d שנ׳</string>
     <string name="build_duration_hour">%1$d שע׳ %2$02d דק׳</string>
