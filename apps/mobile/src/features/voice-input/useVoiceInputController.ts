@@ -118,7 +118,11 @@ export function useVoiceInputController(input: {
       )
         return;
       const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
-      if (captured.supportsLive && global.isHexLiveAvailable) {
+      if (
+        captured.supportsLive &&
+        global.isHexLiveAvailable &&
+        (!captured.recordingHandler || sendAfterQuiet)
+      ) {
         void hexLiveSession.start({
           ...(sendAfterQuiet
             ? {
@@ -213,6 +217,7 @@ export function useVoiceInputController(input: {
     elapsedSeconds: global.elapsedSeconds,
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
+    caption: owns && global.rawAudio ? global.caption : undefined,
     isBusy,
     /** Another draft holds the microphone. */
     busyElsewhere: global.isBusy && !owns,

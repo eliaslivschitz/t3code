@@ -13000,7 +13000,6 @@
   "95954cda3130bded": "Send approval feedback without attachments or added context.",
   "3dc87739c7bec663": "Could not edit message",
   "2d70e3b344c65591": "The conversation couldn't be displayed",
-  "1c1894ff235aba86": "Studio agent",
   "f4e9c2e1fc3eff02": ["Editing: ", ["target"]],
   "851391293bfc5270": "Clear focused node",
   "3931dd33281646aa": "Starting the task…",
@@ -16398,18 +16397,6 @@
   "97ca310ba856e385": "Set agent model in Settings",
   "13029b55ab63c6c6": "Always confirm: On",
   "1791e50efa68d9ac": "Always confirm: Off",
-  "e49587d62fe95679": [
-    "Destinations: ",
-    ["destinations"],
-    " · Runs on its own above ",
-    ["percent"],
-    "%"
-  ],
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "f57ea5fc5cc3c944": "Move to Trash",
   "f5bf8f4b8b09d71d": "Link as",
   "f5f626ff3683c670": "Gortex code map",
@@ -16585,5 +16572,20 @@
   "a5d534393985b2b4": "Arrows show where agents on each machine can work.",
   "af62f47adc48f93d": "Public",
   "97fbdbbff412a096": [["connected"], " of ", ["total"], " connected"],
-  "07f3fda0c3f835b7": [["reachable"], " of ", ["total"], " reachable"]
+  "07f3fda0c3f835b7": [["reachable"], " of ", ["total"], " reachable"],
+  "026b7e50f3e0563e": "Magic Composer details",
+  "05043dd52091ec7a": "Edit in Studio",
+  "1af02778ace0c9b7": ["Destinations: ", ["destinations"]],
+  "3989d25c8197511a": "No enabled hooks for this thread",
+  "3e79878abe5685bc": "Check the assistant workspace before starting a call.",
+  "57799fbf58cad8b5": "Manage your custom pipeline in Settings",
+  "5e4ac284f399880e": "Thread pipeline",
+  "629ae97af7b6f27f": "Connect to the assistant server with permission to send messages.",
+  "9ba73889342782cd": "Your messages go the way you drew in the studio",
+  "a5c510be6394cee8": "All threads",
+  "b52bdd22fd555ba9": "Search pipelines",
+  "c1fe374c641d6b6d": "No runs yet",
+  "c8bba0b961454015": ["Selected: ", ["name"]],
+  "cb3dc639f8c24984": "Latest run",
+  "d963d175a37acb15": "Changes to shared pipelines can affect other threads."
 }

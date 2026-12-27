@@ -251,9 +251,10 @@ export class Shelf {
     const gone = new Set([...this.dropped, ...deleted]);
     await this.keep((was) => {
       const all = new Map([...was, ...this.canvases, ...usable].map((c) => [c.id, c]));
+      // The phone app runs this too, and Hermes has no `toSorted`.
       return [...all.values()]
         .filter(({ id }) => !gone.has(id))
-        .toSorted((a, b) => savedAt(b) - savedAt(a));
+        .sort((a, b) => savedAt(b) - savedAt(a));
     });
   }
   /**

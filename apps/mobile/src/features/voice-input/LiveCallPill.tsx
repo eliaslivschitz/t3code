@@ -2,9 +2,10 @@ import {
   liveCallFailureText,
   liveProviderNames,
   type LiveLevels,
+  type LiveCaptionsStore,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT, useMessages } from "gt-react-native";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -106,6 +107,20 @@ function PillButton(props: {
   );
 }
 
+function AssistantCaptions({ store }: { readonly store: LiveCaptionsStore }) {
+  const { text } = useSyncExternalStore(store.subscribe, store.get);
+  if (!text) return null;
+  return (
+    <Text
+      numberOfLines={3}
+      className="text-sm text-foreground"
+      style={{ writingDirection: "auto" }}
+    >
+      {text}
+    </Text>
+  );
+}
+
 /** While the composer a call began in is off screen: the call, the way back to it, and hang up. */
 export function LiveCallPill() {
   const session = liveCallSession();
@@ -118,6 +133,7 @@ export function LiveCallPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const errorText = useLiveCallErrorText();
+  const [expanded, setExpanded] = useState(false);
   if (!call) return null;
   const provider = liveProviderNames[call.provider];
   const failed = phase === "idle" && error !== null;
@@ -137,15 +153,20 @@ export function LiveCallPill() {
         }}
       >
         <Pressable
+          accessibilityState={call.owner.assistant ? { expanded } : undefined}
           accessibilityLabel={
             failed
               ? errorText(error, call)
-              : `${gt`Back to the ${{ provider }} call`}: ${call.owner.title}`
+              : call.owner.assistant
+                ? gt`T3 Assistant`
+                : `${gt`Back to the ${{ provider }} call`}: ${call.owner.title}`
           }
           accessibilityRole="button"
           className="min-h-[30px] min-w-0 shrink flex-row items-center gap-2 px-1.5 active:opacity-70"
           hitSlop={{ top: 6, bottom: 6 }}
-          onPress={call.owner.open}
+          onPress={
+            call.owner.assistant ? () => setExpanded((visible) => !visible) : call.owner.open
+          }
         >
           {failed ? (
             <Text
@@ -161,12 +182,29 @@ export function LiveCallPill() {
           ) : (
             <>
               <LiveCallOrb phase={phase} levels={call.levels} />
-              <Text className="min-w-0 shrink text-xs text-foreground" numberOfLines={1}>
-                {call.owner.title}
-              </Text>
+              <View className="min-w-0 shrink gap-0.5">
+                <Text className="text-xs text-foreground" numberOfLines={1}>
+                  {call.owner.title}
+                </Text>
+                {call.owner.assistant && expanded ? (
+                  <>
+                    <Text className="text-xs text-foreground-muted">{provider}</Text>
+                    {call.captions && <AssistantCaptions store={call.captions} />}
+                  </>
+                ) : null}
+              </View>
             </>
           )}
         </Pressable>
+        {call.owner.assistant && expanded && !failed ? (
+          <PillButton
+            label={gt`Open thread`}
+            icon="bubble.left.and.bubble.right"
+            size={17}
+            tint="accent-icon"
+            onPress={call.owner.open}
+          />
+        ) : null}
         {visual === "screen" ? (
           <PillButton
             label={gt`Stop sharing screen`}

@@ -13,6 +13,7 @@ export type HexPcmRecorderInput = {
 
 export type HexPcmRecorderHandle = {
   prepareToRecordAsync(): Promise<void>;
+  prepareVoiceMessageAsync?(): Promise<string>;
   start(): void;
   readFrame(): Promise<Uint8Array | null>;
   stop(): Promise<void>;

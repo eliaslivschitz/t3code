@@ -133,6 +133,15 @@ export type StudioToolbarAction =
 export interface StudioToolbar {
   readonly revision: number;
   readonly picker: string;
+  readonly pipelines?:
+    | readonly {
+        readonly key: string;
+        readonly group: string;
+        readonly title: string;
+        readonly note: string;
+        readonly active: boolean;
+      }[]
+    | undefined;
   readonly title: string;
   readonly label: string;
   readonly icon: string;

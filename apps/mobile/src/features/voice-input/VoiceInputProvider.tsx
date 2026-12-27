@@ -18,6 +18,7 @@ import {
 } from "../../lib/microphonePriority";
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
+import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
@@ -26,11 +27,17 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
+import { voiceMessageRecorder } from "./voiceMessageRecorder";
 import { HexLiveMobileSession } from "./hexLiveMobileSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { phoneStepsRouteAtom, phoneStepsTranscriberAtom } from "./phoneSteps";
+import {
+  drawnStepsAtom,
+  phoneSteps,
+  phoneStepsRouteAtom,
+  phoneStepsTranscriberAtom,
+} from "./phoneSteps";
 import {
   cloudVoiceKeysAtom,
   voiceGrantAtom,
@@ -150,7 +157,7 @@ export const voiceInputAtom = Atom.make((get) => {
   let releaseLegacyRecording: (() => Promise<void>) | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
-    void session.controller.appMovedToBackground();
+    void session.appMovedToBackground();
     hexLiveSession.appMovedToBackground();
   });
   // True only during acquire. The displaced token cancels synchronously, and that cancel
@@ -208,16 +215,34 @@ export const voiceInputAtom = Atom.make((get) => {
     return preferredMicrophoneInput(inputs, order);
   };
   const recorder = createLazyVoiceRecorder({
-    getDestination: () =>
-      session.getSnapshot().rawAudio ||
-      registry.get(voiceRouteAtom) !== null ||
-      registry.get(phoneStepsTranscriberAtom) !== null
+    getDestination: () => {
+      if (session.getSnapshot().rawAudio) return "message";
+      return registry.get(voiceRouteAtom) !== null ||
+        registry.get(phoneStepsTranscriberAtom) !== null
         ? "environment"
-        : "local",
-    create: (destination) =>
-      destination === "local"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
-        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
+        : "local";
+    },
+    create: (destination) => {
+      if (destination === "local") return createVoiceRecorder(VOICE_RECORDING_OPTIONS);
+      if (destination === "message") {
+        const pcm = createHexPcmRecorder();
+        const message =
+          pcm &&
+          voiceMessageRecorder(
+            pcm,
+            (options) =>
+              phoneSteps.open({
+                ...options,
+                // A bare mic → draft uses the phone's streaming Zipformer recognizer.
+                steps: registry.get(drawnStepsAtom) ?? { nodes: [], wires: [] },
+                localOnly: true,
+              }),
+            (text) => session.showCaption(text),
+          );
+        if (message) return message;
+      }
+      return new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS);
+    },
     onStatus: (status: RecordingStatus) => {
       session.controller.handleRecorderStatus({
         isFinished: status.isFinished,

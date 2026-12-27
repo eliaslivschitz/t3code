@@ -1,7 +1,14 @@
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  lifecycleHookFlows,
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+  type LifecycleHookSettings,
+} from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { use } from "react";
-import { ScrollView } from "react-native";
+import { use, useState } from "react";
+import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -29,7 +36,7 @@ const flattenItems = (items: ReadonlyArray<AppBarMenuItem>): ActionItem[] =>
   items.flatMap((item) => ("items" in item ? flattenItems(item.items) : [item]));
 
 // These open another pane of this inspector; every other row opens a route over it.
-const IN_PLACE_ITEM_IDS = new Set(["thread-files", "thread-agents", "git-more"]);
+const IN_PLACE_ITEM_IDS = new Set(["thread-pipeline", "thread-files", "thread-agents", "git-more"]);
 
 /** The saved thread's actions, the inspector pane that replaces the header's menu. */
 export function ThreadActionsPane(props: {
@@ -41,6 +48,15 @@ export function ThreadActionsPane(props: {
   readonly onOpenFiles: (() => void) | null;
   readonly onOpenAgents: (() => void) | null;
   readonly studio?: {
+    readonly context?:
+      | {
+          readonly id: ThreadId;
+          readonly project: ProjectId;
+          readonly model: string;
+          readonly status: string | null;
+          readonly hooks: LifecycleHookSettings | undefined;
+        }
+      | undefined;
     readonly shown: boolean;
     readonly onPress: () => void;
   } | null;
@@ -61,6 +77,21 @@ export function ThreadActionsPane(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const context = props.studio?.context;
+  const [expandedThread, expand] = useState<ThreadId | null>(null);
+  const expanded = context && expandedThread === context.id;
+  const hooks =
+    expanded && context.hooks
+      ? lifecycleHookFlows(context.hooks).filter(
+          ({ scope, enabled, action }) =>
+            enabled &&
+            action !== "off" &&
+            (scope.type === "global" ||
+              (scope.type === "project"
+                ? scope.projectId === context.project
+                : scope.threadId === context.id)),
+        )
+      : [];
   const insets = useSafeAreaInsets();
   const closeInspectorSheet = use(InspectorSheetContext);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
@@ -128,15 +159,23 @@ export function ThreadActionsPane(props: {
               onPress: props.onOpenAgents,
             }
           : null,
-        props.studio
+        context && !props.studio?.shown
           ? {
-              id: "thread-studio",
-              title: gt`Studio`,
-              icon: "waveform",
-              selected: props.studio.shown,
-              onPress: props.studio.onPress,
+              id: "thread-pipeline",
+              title: gt`Thread pipeline`,
+              icon: "arrow.triangle.branch",
+              selected: expanded,
+              onPress: () => expand(expanded ? null : context.id),
             }
-          : null,
+          : props.studio
+            ? {
+                id: "thread-studio",
+                title: props.studio.shown ? gt`Show chat` : gt`Studio`,
+                icon: "waveform",
+                selected: props.studio.shown,
+                onPress: props.studio.onPress,
+              }
+            : null,
         props.sideChats
           ? {
               id: "thread-side-chats",
@@ -223,7 +262,52 @@ export function ThreadActionsPane(props: {
         >
           {sections.map((section) => (
             <ListSection key={section.id} title={section.title}>
-              {section.items.map(row)}
+              {section.items.map((item) =>
+                item.id === "thread-pipeline" && expanded && context ? (
+                  <View key={item.id}>
+                    {row(item)}
+                    <ListRowLayout label={gt`Model`} description={context.model} />
+                    <ListRowLayout
+                      label={gt`Latest run`}
+                      description={context.status ?? gt`No runs yet`}
+                    />
+                    {context.hooks ? (
+                      hooks.length ? (
+                        hooks.map((hook) => (
+                          <ListRowLayout
+                            key={hook.id}
+                            label={hook.name}
+                            description={
+                              hook.scope.type === "thread"
+                                ? gt`This thread`
+                                : hook.scope.type === "project"
+                                  ? gt`Project`
+                                  : gt`All threads`
+                            }
+                          />
+                        ))
+                      ) : (
+                        <ListRowLayout label={gt`No enabled hooks for this thread`} />
+                      )
+                    ) : null}
+                    <ListActionRow
+                      icon="waveform"
+                      label={gt`Edit in Studio`}
+                      description={gt`Changes to shared pipelines can affect other threads.`}
+                      onPress={() =>
+                        props.studio &&
+                        press({
+                          id: "thread-studio",
+                          title: gt`Studio`,
+                          onPress: props.studio.onPress,
+                        })
+                      }
+                    />
+                  </View>
+                ) : (
+                  row(item)
+                ),
+              )}
             </ListSection>
           ))}
         </ScrollView>

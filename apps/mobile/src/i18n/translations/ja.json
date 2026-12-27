@@ -12487,7 +12487,6 @@
   "95954cda3130bded": "承認のフィードバックは、添付ファイルや追加のコンテキストなしで送信してください。",
   "3dc87739c7bec663": "メッセージを編集できませんでした",
   "2d70e3b344c65591": "会話を表示できませんでした",
-  "1c1894ff235aba86": "スタジオエージェント",
   "f4e9c2e1fc3eff02": ["編集中: ", ["target"]],
   "851391293bfc5270": "ノードのフォーカスを解除",
   "3931dd33281646aa": "タスクを開始しています…",
@@ -15651,7 +15650,6 @@
   "97ca310ba856e385": "設定でエージェントのモデルを設定",
   "13029b55ab63c6c6": "常に確認: オン",
   "1791e50efa68d9ac": "常に確認: オフ",
-  "e49587d62fe95679": ["送信先: ", ["destinations"], " · 上記 ", ["percent"], "% で自動実行"],
   "f57ea5fc5cc3c944": "ゴミ箱に移動",
   "f5bf8f4b8b09d71d": "リンク種別:",
   "f5f626ff3683c670": "Gortex code map",
@@ -15989,11 +15987,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -16042,5 +16035,20 @@
   "8c94c5e82de4d0a1": "パイプラインを切り替え",
   "07c0228ccabbb5af": "Studioを開く",
   "a17d5364be5269db": "実行結果とツール",
-  "7f3e5dff6c93e8de": "チャットを表示"
+  "7f3e5dff6c93e8de": "チャットを表示",
+  "026b7e50f3e0563e": "Magic Composer の詳細",
+  "05043dd52091ec7a": "Studio で編集",
+  "1af02778ace0c9b7": ["送信先: ", ["destinations"]],
+  "3989d25c8197511a": "このスレッドで有効なフックはありません",
+  "3e79878abe5685bc": "通話前にアシスタントのワークスペースを確認してください。",
+  "57799fbf58cad8b5": "設定でカスタムパイプラインを管理",
+  "5e4ac284f399880e": "スレッドのパイプライン",
+  "629ae97af7b6f27f": "メッセージ送信権限でアシスタントのサーバーに接続してください。",
+  "9ba73889342782cd": "メッセージは Studio で作成したフローに従います",
+  "a5c510be6394cee8": "すべてのスレッド",
+  "b52bdd22fd555ba9": "パイプラインを検索",
+  "c1fe374c641d6b6d": "実行履歴なし",
+  "c8bba0b961454015": ["選択中: ", ["name"]],
+  "cb3dc639f8c24984": "前回の実行",
+  "d963d175a37acb15": "共有パイプラインの変更は他のスレッドに影響する場合があります。"
 }

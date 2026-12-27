@@ -14186,7 +14186,6 @@
   "95954cda3130bded": "Wyślij feedback zatwierdzenia bez załączników ani dodanego kontekstu.",
   "3dc87739c7bec663": "Nie udało się edytować wiadomości",
   "2d70e3b344c65591": "Nie udało się wyświetlić rozmowy",
-  "1c1894ff235aba86": "Agent Studio",
   "f4e9c2e1fc3eff02": ["Edycja: ", ["target"]],
   "851391293bfc5270": "Wyczyść skupienie na węźle",
   "3931dd33281646aa": "Uruchamianie zadania…",
@@ -17542,13 +17541,6 @@
   "97ca310ba856e385": "Ustaw model agenta w Ustawieniach",
   "13029b55ab63c6c6": "Zawsze potwierdzaj: wł.",
   "1791e50efa68d9ac": "Zawsze potwierdzaj: wył.",
-  "e49587d62fe95679": [
-    "Cele: ",
-    ["destinations"],
-    " · Działa samodzielnie powyżej ",
-    ["percent"],
-    "%"
-  ],
   "f57ea5fc5cc3c944": "Przenieś do kosza",
   "f5bf8f4b8b09d71d": "Połącz jako",
   "f5f626ff3683c670": "Gortex code map",
@@ -17886,11 +17878,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -17939,5 +17926,20 @@
   "8c94c5e82de4d0a1": "Zmień potok",
   "07c0228ccabbb5af": "Otwórz Studio",
   "a17d5364be5269db": "Wyniki uruchomienia i narzędzia",
-  "7f3e5dff6c93e8de": "Pokaż czat"
+  "7f3e5dff6c93e8de": "Pokaż czat",
+  "026b7e50f3e0563e": "Szczegóły Magic Composer",
+  "05043dd52091ec7a": "Edytuj w Studio",
+  "1af02778ace0c9b7": ["Miejsca docelowe: ", ["destinations"]],
+  "3989d25c8197511a": "Brak aktywnych reguł w tym wątku",
+  "3e79878abe5685bc": "Przed rozmową sprawdź obszar roboczy asystenta.",
+  "57799fbf58cad8b5": "Zarządzaj własnym przepływem w ustawieniach",
+  "5e4ac284f399880e": "Przepływ wątku",
+  "629ae97af7b6f27f": "Połącz się z serwerem asystenta z uprawnieniem do wysyłania wiadomości.",
+  "9ba73889342782cd": "Wiadomości przechodzą przez przepływ utworzony w Studio",
+  "a5c510be6394cee8": "Wszystkie wątki",
+  "b52bdd22fd555ba9": "Szukaj przepływów",
+  "c1fe374c641d6b6d": "Brak uruchomień",
+  "c8bba0b961454015": ["Wybór: ", ["name"]],
+  "cb3dc639f8c24984": "Ostatnie uruchomienie",
+  "d963d175a37acb15": "Zmiany we wspólnych przepływach mogą wpłynąć na inne wątki."
 }

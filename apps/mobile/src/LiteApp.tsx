@@ -1,3 +1,5 @@
+import { LiteAssistantContext } from "./features/connection/LiteAssistantContext";
+import { ExistingThreadSettingsRouteScreen } from "./features/threads/ThreadSettingsSheet";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as SplashScreen from "expo-splash-screen";
@@ -19,7 +21,7 @@ import {
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { LiteConnectionsScreen } from "./features/connection/LiteConnectionsScreen";
-import { LiteThreadEntry } from "./features/connection/LiteThreadEntry";
+import { LiteThreadEntry, warmLiteSession } from "./features/connection/LiteThreadEntry";
 import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
 import { installPrivateUpdates } from "./features/updates/private-updates";
 import { UpdateNotice } from "./features/updates/UpdateNotice";
@@ -64,6 +66,7 @@ const appServiceDisposers = [
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
   installAppearanceRuntime(),
+  warmLiteSession(),
   installThreadOutboxDelivery(),
   installComposerAttachmentUploads(),
   installTailscaleSignIn(),
@@ -79,6 +82,7 @@ const LiteStack = createNativeStackNavigator({
   screens: {
     LiteEntry: LiteThreadEntry,
     Thread: ThreadRouteScreen,
+    ThreadSettingsSheet: ExistingThreadSettingsRouteScreen,
     Connections: { screen: LiteConnectionsScreen, if: isEmbeddedTailscaleAvailable },
   },
 });
@@ -134,7 +138,9 @@ function LiteContent() {
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                <LiteAssistantContext value={true}>
+                  <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                </LiteAssistantContext>
                 <UpdateNotice />
                 <Dialog.Host />
               </NativeLayoutMetricsProvider>

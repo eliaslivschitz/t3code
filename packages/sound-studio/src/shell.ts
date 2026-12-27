@@ -172,6 +172,19 @@ const NAV_GROUPS: readonly NavGroup[] = [
   },
 ];
 
+interface NavEntry {
+  readonly key: string;
+  readonly groupId: string;
+  readonly groupTitle: string;
+  readonly icon: string;
+  readonly title: string;
+  readonly note: string;
+  readonly badges?: readonly { text: string; tone?: "" | "primary" | "muted" }[];
+  readonly active: boolean;
+  readonly status?: string | undefined;
+  readonly run: () => void;
+}
+
 interface DevMethodEntry {
   readonly id: string;
   readonly title: string;
@@ -288,7 +301,10 @@ export class Shell {
               note: `טיוטה · ${d.steps.length} שלבים`,
             });
           }
-          if (items.length) this.devMethods = items;
+          if (items.length) {
+            this.devMethods = items;
+            this.publishToolbar();
+          }
         },
         () => undefined,
       );
@@ -471,7 +487,11 @@ export class Shell {
       if (!document.documentElement.classList.contains("thread")) return;
       switch (action) {
         case "choose":
-          this.choose();
+          if (tool === undefined) this.choose();
+          else
+            this.navigationEntries()
+              .find((row) => row.key === tool)
+              ?.run();
           break;
         case "go":
           this.activate();
@@ -715,6 +735,81 @@ export class Shell {
     this.runs.onclick = () => void this.open(other.id);
   }
 
+  private navigationEntries(): NavEntry[] {
+    const byId = new Map(this.features.map((f) => [f.id, f] as const));
+    const out: NavEntry[] = [];
+    for (const group of NAV_GROUPS) {
+      if (group.id === "general") {
+        const gen = byId.get("general");
+        if (gen && isHere(gen)) {
+          out.push({
+            groupId: group.id,
+            groupTitle: group.title,
+            key: "general:blank",
+            icon: "plus",
+            title: "קנבס ריק חדש",
+            note: "לוח חופשי בסגנון n8n: שלב מצלמה, מיקרופון, סוכנים והוקים",
+            active: this.feature.id === "general" && this.desk.doc === "general-blank",
+            run: () => void this.open("general", "general-blank").catch(complain),
+          });
+        }
+      }
+      for (const id of group.featureIds) {
+        const f = byId.get(id);
+        if (!f) continue;
+        const status = isHere(f) ? f.running?.() : undefined;
+        const title =
+          id === "sound"
+            ? "מעבדה חיה ושמורים"
+            : id === "threads"
+              ? "ברירת מחדל · שיחות והוקים"
+              : id === "general"
+                ? "הקנבסים הכלליים שלי"
+                : f.title;
+        const badges: { text: string; tone?: "" | "primary" | "muted" }[] = [];
+        if (id === "threads") {
+          badges.push({ text: "ברירת מחדל", tone: "primary" });
+          badges.push({ text: "שלבים קבועים", tone: "muted" });
+        }
+        if (id === "development") {
+          // Show each adaptive-development method directly inside the Threads group!
+          for (const method of this.devMethods) {
+            out.push({
+              groupId: group.id,
+              groupTitle: group.title,
+              key: "development:" + method.id,
+              icon: "tidy",
+              title: method.title,
+              note: method.note,
+              ...(method.id === "adaptive-development"
+                ? { badges: [{ text: "ברירת מחדל", tone: "primary" as const }] }
+                : {}),
+              active: this.feature.id === "development" && this.desk.doc === method.id,
+              run: () => void this.open("development", method.id).catch(complain),
+            });
+          }
+          continue;
+        }
+        out.push({
+          groupId: group.id,
+          groupTitle: group.title,
+          key: f.id,
+          icon: f.icon,
+          title,
+          note: f.note,
+          badges,
+          active: f === this.feature && !(id === "general" && this.desk.doc === "general-blank"),
+          status,
+          run: () => {
+            if (isHere(f)) void this.open(f.id).catch(complain);
+            else f.go();
+          },
+        });
+      }
+    }
+    return out;
+  }
+
   /** Unified Studio Navigator: searchable, grouped by sub-project, with Threads + Adaptive Dev and General blank canvas. */
   choose() {
     const search = h("input", {
@@ -729,90 +824,6 @@ export class Shell {
 
     const badge = (text: string, tone: "" | "primary" | "muted" = "") =>
       h("span", { class: `nav-badge${tone ? ` ${tone}` : ""}` }, text);
-
-    interface NavEntry {
-      readonly groupId: string;
-      readonly groupTitle: string;
-      readonly icon: string;
-      readonly title: string;
-      readonly note: string;
-      readonly badges?: readonly { text: string; tone?: "" | "primary" | "muted" }[];
-      readonly active: boolean;
-      readonly status?: string | undefined;
-      readonly run: () => void;
-    }
-
-    const entries = (): NavEntry[] => {
-      const byId = new Map(this.features.map((f) => [f.id, f] as const));
-      const out: NavEntry[] = [];
-      for (const group of NAV_GROUPS) {
-        if (group.id === "general") {
-          const gen = byId.get("general");
-          if (gen && isHere(gen)) {
-            out.push({
-              groupId: group.id,
-              groupTitle: group.title,
-              icon: "plus",
-              title: "קנבס ריק חדש",
-              note: "לוח חופשי בסגנון n8n: שלב מצלמה, מיקרופון, סוכנים והוקים",
-              active: this.feature.id === "general" && this.desk.doc === "general-blank",
-              run: () => void this.open("general", "general-blank").catch(complain),
-            });
-          }
-        }
-        for (const id of group.featureIds) {
-          const f = byId.get(id);
-          if (!f) continue;
-          const status = isHere(f) ? f.running?.() : undefined;
-          const title =
-            id === "sound"
-              ? "מעבדה חיה ושמורים"
-              : id === "threads"
-                ? "ברירת מחדל · שיחות והוקים"
-                : id === "general"
-                  ? "הקנבסים הכלליים שלי"
-                  : f.title;
-          const badges: { text: string; tone?: "" | "primary" | "muted" }[] = [];
-          if (id === "threads") {
-            badges.push({ text: "ברירת מחדל", tone: "primary" });
-            badges.push({ text: "שלבים קבועים", tone: "muted" });
-          }
-          if (id === "development") {
-            // Show each adaptive-development method directly inside the Threads group!
-            for (const method of this.devMethods) {
-              out.push({
-                groupId: group.id,
-                groupTitle: group.title,
-                icon: "tidy",
-                title: method.title,
-                note: method.note,
-                ...(method.id === "adaptive-development"
-                  ? { badges: [{ text: "ברירת מחדל", tone: "primary" as const }] }
-                  : {}),
-                active: this.feature.id === "development" && this.desk.doc === method.id,
-                run: () => void this.open("development", method.id).catch(complain),
-              });
-            }
-            continue;
-          }
-          out.push({
-            groupId: group.id,
-            groupTitle: group.title,
-            icon: f.icon,
-            title,
-            note: f.note,
-            badges,
-            active: f === this.feature && !(id === "general" && this.desk.doc === "general-blank"),
-            status,
-            run: () => {
-              if (isHere(f)) void this.open(f.id).catch(complain);
-              else f.go();
-            },
-          });
-        }
-      }
-      return out;
-    };
 
     const renderRow = (entry: NavEntry, showGroup = false) =>
       h(
@@ -844,7 +855,7 @@ export class Shell {
 
     const draw = () => {
       const q = search.value.trim().toLowerCase();
-      const all = entries();
+      const all = this.navigationEntries();
       if (q) {
         const matched = all.filter((e) =>
           `${e.title} ${e.note} ${e.groupTitle}`.toLowerCase().includes(q),
@@ -1383,6 +1394,13 @@ export class Shell {
     if (!this.server || !this.desk || !this.feature) return;
     const { go } = this.desk.bar();
     const group = this.groupOf(this.feature.id);
+    const pipelines = this.navigationEntries().map(({ key, groupTitle, title, note, active }) => ({
+      key,
+      group: groupTitle,
+      title,
+      note,
+      active,
+    }));
     const picker = group?.title ?? "סטודיו";
     const title = this.desk.docTitle ?? this.feature.title;
     const focus = this.currentFocus();
@@ -1394,6 +1412,7 @@ export class Shell {
     const tools = this.desk.tools?.() ?? [];
     const key = JSON.stringify([
       picker,
+      pipelines,
       title,
       go.label,
       go.icon,
@@ -1411,6 +1430,7 @@ export class Shell {
       t: "toolbar",
       revision: ++this.revision,
       picker,
+      pipelines,
       title,
       label: go.label,
       icon: go.icon,

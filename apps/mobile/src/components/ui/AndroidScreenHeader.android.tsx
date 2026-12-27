@@ -3,6 +3,7 @@ import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
@@ -65,56 +66,61 @@ export function AndroidScreenHeader(props: {
     headerWidth >= 600,
   );
 
-  if (hidden) return <View className="bg-header" style={{ height: paddingTop }} />;
+  const [barHeight, setBarHeight] = useState(0);
+  const reduceMotion = useReducedMotion();
   return (
     <View
-      onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
-      className="border-b border-header-border bg-header"
-      style={{
-        paddingTop,
-        paddingBottom,
-        borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
-      }}
+      className="overflow-hidden bg-header"
+      style={{ paddingTop }}
+      pointerEvents={hidden ? "none" : "auto"}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
     >
-      {inFormSheet ? (
-        <View
-          pointerEvents="none"
-          className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-        />
-      ) : null}
-      <NativeAppBar
-        navigationIcon={
-          props.onBack || props.leading ? (
-            <View collapsable={false} className="flex-row items-center">
-              {props.onBack ? (
-                <IconButton
-                  accessibilityLabel={gt`Navigate up`}
-                  icon="arrow.left"
-                  tintColorClassName="accent-header-foreground"
-                  onPress={props.onBack}
-                />
-              ) : null}
+      <Animated.View
+        onLayout={(event) => {
+          setHeaderWidth(event.nativeEvent.layout.width);
+          setBarHeight(event.nativeEvent.layout.height);
+        }}
+        className="border-b border-header-border bg-header"
+        style={{
+          paddingBottom,
+          marginTop: hidden ? -barHeight : 0,
+          opacity: hidden ? 0 : 1,
+          transitionProperty: ["marginTop", "opacity"],
+          transitionDuration: reduceMotion ? 0 : 190,
+          transitionTimingFunction: "ease-out",
+          borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
+        }}
+      >
+        {inFormSheet ? (
+          <View
+            pointerEvents="none"
+            className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+          />
+        ) : null}
+        <NativeAppBar
+          navigationIcon={
+            props.onBack || props.leading ? (
+              <View collapsable={false} className="flex-row items-center">
+                {props.onBack ? (
+                  <IconButton
+                    accessibilityLabel={gt`Navigate up`}
+                    icon="arrow.left"
+                    tintColorClassName="accent-header-foreground"
+                    onPress={props.onBack}
+                  />
+                ) : null}
 
-              {props.leading}
-            </View>
-          ) : undefined
-        }
-        title={
-          props.titleContent ? (
-            <RNHostView matchContents={{ vertical: true }}>
-              <View collapsable={false}>{props.titleContent}</View>
-            </RNHostView>
-          ) : !props.subtitle ? (
-            <NativeText
-              color={colors["--color-header-foreground"]}
-              maxLines={1}
-              overflow="ellipsis"
-              style={titleTypography}
-            >
-              {props.title}
-            </NativeText>
-          ) : (
-            <Column>
+                {props.leading}
+              </View>
+            ) : undefined
+          }
+          title={
+            props.titleContent ? (
+              <RNHostView matchContents={{ vertical: true }}>
+                <View collapsable={false}>{props.titleContent}</View>
+              </RNHostView>
+            ) : !props.subtitle ? (
               <NativeText
                 color={colors["--color-header-foreground"]}
                 maxLines={1}
@@ -123,78 +129,89 @@ export function AndroidScreenHeader(props: {
               >
                 {props.title}
               </NativeText>
-              {props.subtitle ? (
+            ) : (
+              <Column>
                 <NativeText
-                  color={
-                    props.subtitleAccent
-                      ? colors["--color-primary-text"]
-                      : colors["--color-foreground-muted"]
-                  }
+                  color={colors["--color-header-foreground"]}
                   maxLines={1}
                   overflow="ellipsis"
-                  style={subtitleTypography}
+                  style={titleTypography}
                 >
-                  {props.subtitle}
+                  {props.title}
                 </NativeText>
-              ) : null}
-            </Column>
-          )
-        }
-        actions={
-          visibleActions.length > 0 || overflowActions.length > 0 || props.trailing ? (
-            <View collapsable={false} className="flex-row items-center">
-              {visibleActions.map((action) =>
-                action.loading ? (
-                  <View
-                    key={action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    className="size-12 items-center justify-center"
+                {props.subtitle ? (
+                  <NativeText
+                    color={
+                      props.subtitleAccent
+                        ? colors["--color-primary-text"]
+                        : colors["--color-foreground-muted"]
+                    }
+                    maxLines={1}
+                    overflow="ellipsis"
+                    style={subtitleTypography}
                   >
-                    <AppActivityIndicator colorClassName="accent-header-foreground" />
-                  </View>
-                ) : (
-                  <AndroidHeaderIconButton
-                    key={action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    disabled={action.disabled}
-                    selected={action.selected}
-                    icon={action.icon}
-                    iconScale={action.iconScale}
-                    onPress={action.onPress}
-                  />
-                ),
-              )}
-              {overflowActions.length > 0 ? (
-                <AndroidAnchoredMenu
-                  actions={overflowActions.map((action, index) => ({
-                    id: String(index),
-                    title: action.accessibilityLabel,
-                    subtitle: action.subtitle,
-                    state: action.selected ? "on" : undefined,
-                    attributes: {
-                      disabled: Boolean(action.disabled),
-                      destructive: action.destructive,
-                    },
-                  }))}
-                  onPressAction={({ nativeEvent }) =>
-                    overflowActions[Number(nativeEvent.event)]?.onPress()
-                  }
-                >
-                  {(open) => (
-                    <IconButton
-                      accessibilityLabel={gt`More actions`}
-                      icon="ellipsis"
-                      tintColorClassName="accent-header-foreground"
-                      onPress={open}
+                    {props.subtitle}
+                  </NativeText>
+                ) : null}
+              </Column>
+            )
+          }
+          actions={
+            visibleActions.length > 0 || overflowActions.length > 0 || props.trailing ? (
+              <View collapsable={false} className="flex-row items-center">
+                {visibleActions.map((action) =>
+                  action.loading ? (
+                    <View
+                      key={action.accessibilityLabel}
+                      accessibilityLabel={action.accessibilityLabel}
+                      className="size-12 items-center justify-center"
+                    >
+                      <AppActivityIndicator colorClassName="accent-header-foreground" />
+                    </View>
+                  ) : (
+                    <AndroidHeaderIconButton
+                      key={action.accessibilityLabel}
+                      accessibilityLabel={action.accessibilityLabel}
+                      disabled={action.disabled}
+                      selected={action.selected}
+                      icon={action.icon}
+                      iconScale={action.iconScale}
+                      onPress={action.onPress}
                     />
-                  )}
-                </AndroidAnchoredMenu>
-              ) : null}
-              {props.trailing}
-            </View>
-          ) : undefined
-        }
-      />
+                  ),
+                )}
+                {overflowActions.length > 0 ? (
+                  <AndroidAnchoredMenu
+                    actions={overflowActions.map((action, index) => ({
+                      id: String(index),
+                      title: action.accessibilityLabel,
+                      subtitle: action.subtitle,
+                      state: action.selected ? "on" : undefined,
+                      attributes: {
+                        disabled: Boolean(action.disabled),
+                        destructive: action.destructive,
+                      },
+                    }))}
+                    onPressAction={({ nativeEvent }) =>
+                      overflowActions[Number(nativeEvent.event)]?.onPress()
+                    }
+                  >
+                    {(open) => (
+                      <IconButton
+                        accessibilityLabel={gt`More actions`}
+                        icon="ellipsis"
+                        tintColorClassName="accent-header-foreground"
+                        onPress={open}
+                      />
+                    )}
+                  </AndroidAnchoredMenu>
+                ) : null}
+                {props.trailing}
+              </View>
+            ) : undefined
+          }
+        />
+      </Animated.View>
     </View>
   );
 }

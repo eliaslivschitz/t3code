@@ -9,7 +9,8 @@ import { AtomRegistry } from "effect/reactivity";
 import * as Linking from "expo-linking";
 import { useGT } from "gt-react-native";
 import { AppText } from "../../components/ui/AppText";
-import { LoadingScreen } from "../../components/LoadingScreen";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { isEmbeddedTailscaleAvailable } from "../../lib/native/tailnet";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -37,6 +38,9 @@ function plusMessage(gt: ReturnType<typeof useGT>, key: LiteConnectionErrorKey):
 }
 
 const sessionAtom = connectionAtomRuntime.atom(ensureLiteSession()).pipe(Atom.keepAlive);
+
+// Validate the saved session while the Lite splash and navigation are mounting.
+export const warmLiteSession = () => appAtomRegistry.mount(sessionAtom);
 
 export function LiteThreadEntry() {
   const gt = useGT();
@@ -76,9 +80,8 @@ export function LiteThreadEntry() {
         pairing.current = false;
         setShowPairingInput(true);
         setPairingError(gt`Could not connect with that pairing link.`);
-      } finally {
-        setPairingBusy(false);
       }
+      setPairingBusy(false);
     },
     [canPair, gt],
   );
@@ -117,7 +120,16 @@ export function LiteThreadEntry() {
   }, [canPair, pairWithLink]);
 
   if (pairingBusy || !canPair) {
-    return <LoadingScreen message={gt`Connecting…`} />;
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-screen">
+        <SymbolView name="robot" size={36} tintColorClassName="accent-primary" type="monochrome" />
+        <AppText className="font-t3-semibold text-xl text-foreground">{gt`T3 Assistant`}</AppText>
+        <View className="flex-row items-center gap-2">
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+          <AppText className="text-foreground-muted">{gt`Connecting…`}</AppText>
+        </View>
+      </View>
+    );
   }
   const failure =
     session._tag === "Failure" ? liteConnectionErrorKey(Cause.squash(session.cause)) : "failed";

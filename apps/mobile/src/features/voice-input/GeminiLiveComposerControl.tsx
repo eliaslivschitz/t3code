@@ -1,6 +1,4 @@
 import {
-  assistantRequest,
-  takeAssistantRequest,
   isLiveKeyFailure,
   liveCaptionPlaceholder,
   liveCaptionStatus,
@@ -12,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { useFocusEffect } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
@@ -49,7 +47,6 @@ import { environmentSession } from "../../state/session";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { hasStudio, openStudioAt } from "../studio/openStudio";
-import { DictationPipelinesList, useDictationPipelines } from "./DictationPipelinesList";
 import {
   GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS,
   LIVE_CALL_PRESENTER,
@@ -115,6 +112,7 @@ function LiveIconButton({
   ...props
 }: {
   readonly buttonRef?: Ref<ViewInstance> | undefined;
+  readonly label?: string | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly accessibilityHint?: string;
@@ -153,7 +151,8 @@ function LiveIconButton({
         if (event.nativeEvent.actionName === "options") onLongPress?.();
       }}
       className={cn(
-        "size-[44px] shrink-0 items-center justify-center",
+        "h-[44px] shrink-0 flex-row items-center justify-center",
+        props.label ? "rounded-full bg-subtle-strong pl-1 pr-3" : "w-[44px]",
         !props.disabled && "active:opacity-70",
       )}
       disabled={props.disabled}
@@ -205,6 +204,11 @@ function LiveIconButton({
           ))
         )}
       </View>
+      {props.label ? (
+        <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={1}>
+          {props.label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -231,7 +235,6 @@ function GeminiLiveButtonPopup(props: {
 }) {
   const gt = useGT();
   const closeInspectorSheet = use(InspectorSheetContext);
-  const pipelines = useDictationPipelines(props.idle);
   const canOpenStudio = hasStudio();
   const canOpenLiveSettings = hasLiveSettings();
   const canOpenVoiceSettings = hasVoiceSettings();
@@ -269,7 +272,6 @@ function GeminiLiveButtonPopup(props: {
                 controls.close();
               }}
             />
-            <DictationPipelinesList state={pipelines} separated onChosen={controls.close} />
             {showMore ? (
               <>
                 <PopupDivider />
@@ -366,6 +368,7 @@ function GeminiLiveButtonPopup(props: {
 
 /** Phone button beside the dictation mic: start, cancel while connecting, or hang up. */
 export function GeminiLiveComposerControl(props: {
+  readonly showProviderName?: boolean;
   readonly call: GeminiLiveCall;
   readonly owner: LiveCallOwner;
   /** Read when a call starts, so it stays with this thread after the composer moves on. */
@@ -389,8 +392,6 @@ export function GeminiLiveComposerControl(props: {
   const screen = snapshot.visual === "screen";
   const name = liveProviderNames[provider];
   const available = Option.isSome(prepared) && isLiveDuplexAudioAvailable();
-  const focused = useIsFocused();
-  const request = useSyncExternalStore(assistantRequest.subscribe, assistantRequest.get);
   function start(options: LiveCallOptions) {
     void session.start(
       props.owner,
@@ -398,20 +399,6 @@ export function GeminiLiveComposerControl(props: {
       { title: gt`${{ name }} call`, text: props.owner.title, hangUp: gt`Hang up` },
     );
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request once navigation reaches its owner
-  useEffect(() => {
-    if (
-      !request ||
-      !focused ||
-      !available ||
-      props.disabled ||
-      props.call.running ||
-      AppState.currentState !== "active"
-    )
-      return;
-    const options = takeAssistantRequest(request, props.owner.environmentId, props.options());
-    if (options) start(options);
-  });
   if (idle && !available) return null;
   const openPopup = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
@@ -434,6 +421,7 @@ export function GeminiLiveComposerControl(props: {
       ) : null}
       <LiveIconButton
         buttonRef={phoneButtonRef}
+        label={props.showProviderName ? name : undefined}
         size={props.size}
         icon="phone"
         active={snapshot.phase === "active"}

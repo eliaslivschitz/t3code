@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import expo.modules.audio.RecordingInputRoute
 import expo.modules.audio.getMapFromDeviceInfo
@@ -12,6 +13,7 @@ import expo.modules.audio.recordingInputs
 import expo.modules.audio.recordingInputUid
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.sharedobjects.SharedObject
+import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.log10
@@ -48,6 +50,7 @@ internal class HexPcmRecorder(
   private var audio: AudioRecord? = null
   private var capacityBytes = 32000
   private var frames: Channel<ByteArray>? = null
+  private var attachment: File? = null
   @Volatile private var worker: Job? = null
   private var microphoneStopped = CompletableDeferred<Result<Unit>>()
   private var inputSelection: Job? = null
@@ -68,6 +71,7 @@ internal class HexPcmRecorder(
   fun prepare() {
     check(!isRecording) { "Another voice recording is active." }
     abortInternal()
+    attachment = null
     inputCanceled = false
     stopping = false
     sourceStopped = false
@@ -109,18 +113,33 @@ internal class HexPcmRecorder(
     }
   }
 
+  fun prepareVoiceMessage(): String {
+    prepare()
+    val file = File.createTempFile("voice-", ".m4a", context.cacheDir)
+    attachment = file
+    return Uri.fromFile(file).toString()
+  }
+
   fun start() {
     val recorder = requireNotNull(audio) { "The microphone is not prepared." }
     val channel = requireNotNull(frames) { "The microphone is not prepared." }
     check(worker == null && !sourceReleased) { "The microphone is not prepared." }
 
+    val file = attachment
     worker = scope.launch {
       var result = runCatching {
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
           "The microphone could not start."
         }
-        captureLoop(recorder, channel)
+        if (file == null) {
+          captureLoop(recorder, channel, null)
+        } else {
+          VoiceMessageEncoder(file).use { encoder ->
+            captureLoop(recorder, channel, encoder)
+            encoder.finish()
+          }
+        }
       }
       result = finishSource(result)
       val failure = result.exceptionOrNull()
@@ -142,7 +161,11 @@ internal class HexPcmRecorder(
     }
   }
 
-  private suspend fun captureLoop(recorder: AudioRecord, channel: Channel<ByteArray>) {
+  private suspend fun captureLoop(
+    recorder: AudioRecord,
+    channel: Channel<ByteArray>,
+    encoder: VoiceMessageEncoder?
+  ) {
     val buffer = ByteArray(3200)
     var drained = 0
     while (true) {
@@ -169,8 +192,12 @@ internal class HexPcmRecorder(
         drained += evenCount
         if (drained > capacityBytes + buffer.size) break
       }
+      encoder?.write(buffer, evenCount)
+      // A stalled caption must never truncate the voice message or skip a hole in its transcript.
       val sent = channel.trySend(buffer.copyOf(evenCount))
-      if (!sent.isSuccess) {
+      if (!sent.isSuccess && encoder != null) {
+        channel.close()
+      } else if (!sent.isSuccess) {
         throw VoiceTranscriptionException(
           "audio-overflow",
           "Hex live dictation fell behind microphone capture."

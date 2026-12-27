@@ -12081,7 +12081,6 @@
   "95954cda3130bded": "发送审批反馈时请不要带附件或额外上下文。",
   "3dc87739c7bec663": "无法编辑消息",
   "2d70e3b344c65591": "无法显示对话",
-  "1c1894ff235aba86": "工作室智能体",
   "f4e9c2e1fc3eff02": ["正在编辑：", ["target"]],
   "851391293bfc5270": "清除聚焦节点",
   "3931dd33281646aa": "正在启动任务…",
@@ -15238,7 +15237,6 @@
   "97ca310ba856e385": "在设置中设置代理模型",
   "13029b55ab63c6c6": "始终确认：开",
   "1791e50efa68d9ac": "始终确认：关",
-  "e49587d62fe95679": ["目标：", ["destinations"], " · 超过 ", ["percent"], "% 时自行运行"],
   "f57ea5fc5cc3c944": "移入回收站",
   "f5bf8f4b8b09d71d": "关联为",
   "f5f626ff3683c670": "Gortex code map",
@@ -15576,11 +15574,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -15629,5 +15622,20 @@
   "8c94c5e82de4d0a1": "切换流程",
   "07c0228ccabbb5af": "打开 Studio",
   "a17d5364be5269db": "运行结果与工具",
-  "7f3e5dff6c93e8de": "显示聊天"
+  "7f3e5dff6c93e8de": "显示聊天",
+  "026b7e50f3e0563e": "Magic Composer 详情",
+  "05043dd52091ec7a": "在 Studio 中编辑",
+  "1af02778ace0c9b7": ["目标: ", ["destinations"]],
+  "3989d25c8197511a": "此会话没有启用的钩子",
+  "3e79878abe5685bc": "通话前请检查助手工作区。",
+  "57799fbf58cad8b5": "在设置中管理自定义流程",
+  "5e4ac284f399880e": "会话流程",
+  "629ae97af7b6f27f": "请使用有权发送消息的账号连接助手服务器。",
+  "9ba73889342782cd": "消息将按照你在 Studio 中绘制的流程处理",
+  "a5c510be6394cee8": "所有会话",
+  "b52bdd22fd555ba9": "搜索流程",
+  "c1fe374c641d6b6d": "尚未运行",
+  "c8bba0b961454015": ["已选择: ", ["name"]],
+  "cb3dc639f8c24984": "上次运行",
+  "d963d175a37acb15": "修改共享流程可能会影响其他会话。"
 }

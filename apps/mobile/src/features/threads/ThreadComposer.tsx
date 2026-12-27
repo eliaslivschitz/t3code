@@ -1,5 +1,8 @@
+import { LiteAssistantContext } from "../connection/LiteAssistantContext";
+import { useContext } from "react";
 import { Button } from "../../components/ui/Button";
 import { useChromeHidden, useSetChromeHidden } from "../layout/ScrollChrome";
+import type { VoicePopupAnchor } from "../voice-input/VoiceButtonPopup";
 import { MagicComposerQuickConfig } from "./MagicComposerQuickConfig";
 import { MagicRouteCard } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
@@ -84,6 +87,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedReaction,
+  useReducedMotion,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -975,8 +979,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (uri, { signal, durationMillis }) =>
+        ? (uri, { signal, durationMillis }, caption) =>
             attachVoiceRecording({
+              caption,
               environmentId: props.environmentId,
               driver: selectedProviderStatus?.driver,
               selectableModels: modelOptions
@@ -1372,7 +1377,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (props.isDraft ? props.magicComposerChoices?.wandOverride : wandOverride) ??
     isMagicComposerOn(magicComposerSettings, props.isDraft ? "new" : "existing");
   const suppressMagicPressRef = useRef(false);
-  const openMagicDetails = () => setMagicDetailsOverride(true);
+  const wandRef = useRef<import("react-native").ViewInstance>(null);
+  const [magicAnchor, setMagicAnchor] = useState<VoicePopupAnchor | null>(null);
+  const openMagicDetails = () => {
+    wandRef.current?.measureInWindow((x, y, width, height) => {
+      if (width <= 0 || height <= 0) return;
+      setMagicDetailsOverride(false);
+      setMagicAnchor({ x, y, width, height, keyboardWasVisible: Keyboard.isVisible() });
+    });
+  };
   const showMagicDetails = () => {
     suppressMagicPressRef.current = true;
     openMagicDetails();
@@ -1464,9 +1477,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const liteAssistant = useContext(LiteAssistantContext);
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
+    <View className={compactEditor.isExpanded || liteAssistant ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
         modelOption={currentModelOption}
@@ -1475,7 +1489,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
-        iconOnly={!compactEditor.isExpanded}
+        iconOnly={!liteAssistant && !compactEditor.isExpanded}
         onPress={openSettings}
       />
     </View>
@@ -1508,8 +1522,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
 
   const setChromeHidden = useSetChromeHidden();
+  const [openHeight, setOpenHeight] = useState(0);
+  const motionDuration = useReducedMotion() ? 0 : 190;
   const collapsed =
     useChromeHidden() &&
+    openHeight > 0 &&
+    !magicAnchor &&
+    !isFocused &&
     !props.isDraft &&
     !props.redirectsApproval &&
     !isExpanded &&
@@ -1544,12 +1563,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       {/* Keep the native editor mounted and measured so expanding restores its draft and caret. */}
       <Animated.View
         className="w-full self-center"
+        onLayout={(event) => setOpenHeight(event.nativeEvent.layout.height)}
         accessibilityElementsHidden={collapsed}
         importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
         pointerEvents={collapsed ? "none" : "auto"}
         style={{
           maxWidth: props.contentMaxWidth,
-          ...(collapsed ? { position: "absolute", bottom: 0, opacity: 0 } : {}),
+          marginTop: collapsed ? 48 - openHeight : 0,
+          opacity: collapsed ? 0 : 1,
+          transformOrigin: "right bottom",
+          transform: [{ scale: collapsed ? 0.85 : 1 }],
+          transitionProperty: ["marginTop", "opacity", "transform"],
+          transitionDuration: motionDuration,
+          transitionTimingFunction: "ease-out",
         }}
       >
         {props.draftControls}
@@ -1632,6 +1658,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {voiceInput.caption ? (
+          <View className="mb-2 max-h-16 justify-end px-3" style={{ overflow: "scroll" }}>
+            <Text className="text-sm text-foreground" style={{ writingDirection: "auto" }}>
+              {voiceInput.caption.slice(-400)}
+            </Text>
+          </View>
+        ) : null}
         {voiceInput.correctionState ? (
           <ComposerCorrectionBar
             key={voiceInput.correctionPreview?.id ?? voiceInput.correctionState}
@@ -1832,18 +1865,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
               </View>
               <ScrollView className="max-h-80" nestedScrollEnabled>
-                {magicDetailsOverride === true ? (
-                  <MagicComposerQuickConfig
-                    environmentId={props.environmentId}
-                    mc={magicComposerSettings}
-                    onOpenCanvas={() => {
-                      setMagicDetailsOverride(false);
-                      (navigation as { navigate: (name: string) => void }).navigate(
-                        "SettingsMagicComposer",
-                      );
-                    }}
-                  />
-                ) : null}
                 <Text className="mb-2 text-xs text-foreground-muted">
                   {gt`Current status: ${{ status: messages(magicDisplay.label) }}`}
                   {magicSnapshot.status === "holding" && magicSnapshot.undoUntil !== undefined
@@ -2342,7 +2363,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                {!isGeminiLiveIdle || (props.canOperateThread && !isDictationActive) ? (
+                {!isGeminiLiveIdle ||
+                (!liteAssistant && props.canOperateThread && !isDictationActive) ? (
                   <GeminiLiveComposerControl
                     call={geminiLive}
                     owner={{
@@ -2408,7 +2430,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   />
                 ) : (
                   <>
+                    {magicAnchor ? (
+                      <MagicComposerQuickConfig
+                        environmentId={props.environmentId}
+                        mc={magicComposerSettings}
+                        anchor={magicAnchor}
+                        onClose={() => setMagicAnchor(null)}
+                        onDetails={() => setMagicDetailsOverride(true)}
+                        onOpenCanvas={() => {
+                          (navigation as { navigate: (name: string) => void }).navigate(
+                            "SettingsMagicComposer",
+                          );
+                        }}
+                      />
+                    ) : null}
                     <Pressable
+                      ref={wandRef}
+                      collapsable={false}
                       accessibilityRole="button"
                       accessibilityLabel={
                         effectiveMagicEnabled ? gt`Magic Composer on` : gt`Magic Composer off`
@@ -2457,7 +2495,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
-      {collapsed ? (
+      <Animated.View
+        pointerEvents={collapsed ? "auto" : "none"}
+        accessibilityElementsHidden={!collapsed}
+        importantForAccessibility={collapsed ? "auto" : "no-hide-descendants"}
+        className="absolute end-3"
+        style={{
+          bottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
+          opacity: collapsed ? 1 : 0,
+          transform: [{ scale: collapsed ? 1 : 0.65 }],
+          transitionProperty: ["opacity", "transform"],
+          transitionDuration: motionDuration,
+          transitionTimingFunction: "ease-out",
+        }}
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Expand composer`}
@@ -2473,7 +2524,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <View className="absolute end-0 top-0 size-3 rounded-full border-2 border-primary bg-primary-foreground" />
           ) : null}
         </Pressable>
-      ) : null}
+      </Animated.View>
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

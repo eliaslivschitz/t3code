@@ -12387,7 +12387,6 @@
   "95954cda3130bded": "첨부 파일이나 추가 컨텍스트 없이 승인 피드백을 보내세요.",
   "3dc87739c7bec663": "메시지를 편집할 수 없습니다",
   "2d70e3b344c65591": "대화를 표시할 수 없습니다",
-  "1c1894ff235aba86": "스튜디오 에이전트",
   "f4e9c2e1fc3eff02": ["편집 중: ", ["target"]],
   "851391293bfc5270": "노드 포커스 해제",
   "3931dd33281646aa": "작업 시작 중…",
@@ -15564,7 +15563,6 @@
   "97ca310ba856e385": "설정에서 에이전트 모델 설정",
   "13029b55ab63c6c6": "항상 확인: 켬",
   "1791e50efa68d9ac": "항상 확인: 끔",
-  "e49587d62fe95679": ["대상: ", ["destinations"], " · 위 ", ["percent"], "%에서 자동 실행"],
   "f57ea5fc5cc3c944": "휴지통으로 이동",
   "f5bf8f4b8b09d71d": "다음으로 연결:",
   "f5f626ff3683c670": "Gortex code map",
@@ -15902,11 +15900,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -15955,5 +15948,20 @@
   "8c94c5e82de4d0a1": "파이프라인 전환",
   "07c0228ccabbb5af": "Studio 열기",
   "a17d5364be5269db": "실행 결과 및 도구",
-  "7f3e5dff6c93e8de": "채팅 보기"
+  "7f3e5dff6c93e8de": "채팅 보기",
+  "026b7e50f3e0563e": "Magic Composer 세부 정보",
+  "05043dd52091ec7a": "Studio에서 편집",
+  "1af02778ace0c9b7": ["대상: ", ["destinations"]],
+  "3989d25c8197511a": "이 스레드에 활성화된 훅이 없습니다",
+  "3e79878abe5685bc": "통화 전에 어시스턴트 작업 공간을 확인하세요.",
+  "57799fbf58cad8b5": "설정에서 맞춤 파이프라인 관리",
+  "5e4ac284f399880e": "스레드 파이프라인",
+  "629ae97af7b6f27f": "메시지 전송 권한으로 어시스턴트 서버에 연결하세요.",
+  "9ba73889342782cd": "메시지는 Studio에서 만든 흐름을 따릅니다",
+  "a5c510be6394cee8": "모든 스레드",
+  "b52bdd22fd555ba9": "파이프라인 검색",
+  "c1fe374c641d6b6d": "실행 기록 없음",
+  "c8bba0b961454015": ["선택됨: ", ["name"]],
+  "cb3dc639f8c24984": "최근 실행",
+  "d963d175a37acb15": "공유 파이프라인을 변경하면 다른 스레드에 영향을 줄 수 있습니다."
 }

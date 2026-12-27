@@ -46,7 +46,7 @@ import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { StudioActionsSheet } from "./StudioActionsSheet";
+import { StudioActionsSheet, StudioPipelineSheet } from "./StudioActionsSheet";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
@@ -81,6 +81,7 @@ export function ThreadBar(props: {
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [studioSheetOpen, setStudioSheetOpen] = useState(false);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
@@ -89,14 +90,6 @@ export function ThreadBar(props: {
   const snoozeKey = thread && menu?.snooze ? `${thread.environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
-  if (props.onOpenStudio) {
-    titleMenu.push({
-      id: "studio",
-      title: gt`Studio`,
-      icon: "waveform",
-      onPress: props.onOpenStudio,
-    });
-  }
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
@@ -147,6 +140,11 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const studio = props.studio?.controls;
+  if (!studio && pickerOpen) setPickerOpen(false);
+  const choose = () => {
+    if (studio?.pipelines?.length && studio.selectPipeline) setPickerOpen(true);
+    else studio?.choose();
+  };
   if (!studio && studioSheetOpen) setStudioSheetOpen(false);
   const chatActions: ReadonlyArray<AppBarAction> | undefined =
     !studio && props.showStudioToggle && props.onOpenStudio
@@ -170,7 +168,7 @@ export function ThreadBar(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${studio.picker} · ${studio.title}`}
-                onPress={studio.choose}
+                onPress={choose}
                 className="min-h-10 flex-row items-center gap-1.5"
               >
                 <SymbolView
@@ -206,6 +204,7 @@ export function ThreadBar(props: {
             subtitle: props.subtitle,
           })}
       subtitleAccent={props.subtitleAccent}
+      {...(studio && props.studio ? { onBack: props.studio.close, guardBack: true } : {})}
       onBackToList={showBack ? goBack : undefined}
       backInSplitView={
         props.onReturnToThread
@@ -267,9 +266,11 @@ export function ThreadBar(props: {
     />
   );
   const studioSheet =
-    studio && studioSheetOpen ? (
+    studio && pickerOpen ? (
+      <StudioPipelineSheet studio={studio} onClose={() => setPickerOpen(false)} />
+    ) : studio && studioSheetOpen ? (
       <StudioActionsSheet
-        studio={studio}
+        studio={{ ...studio, choose }}
         onClose={() => setStudioSheetOpen(false)}
         onSwitchToChat={props.studio?.close}
         onOpenThreadPage={props.studio?.onOpenThreadPage}

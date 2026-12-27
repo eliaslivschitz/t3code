@@ -95,6 +95,8 @@ export function RoundButton(props: {
         width: size,
         height: size,
         backgroundColor: CAMERA_COLORS.glass,
+        borderColor: "rgba(255,255,255,0.35)",
+        borderWidth: 1,
         opacity: props.disabled ? 0.35 : 1,
       }}
     >
@@ -119,7 +121,7 @@ export function GalleryButton(props: {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       hitSlop={8}
-      className="h-14 w-14 items-center justify-center overflow-hidden rounded-xl border-2 border-white/80 active:scale-95"
+      className="h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-white/40 active:scale-95"
       style={{ backgroundColor: CAMERA_COLORS.glass }}
     >
       {props.thumbnail ? (

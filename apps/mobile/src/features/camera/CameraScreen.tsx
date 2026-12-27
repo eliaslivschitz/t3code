@@ -956,7 +956,7 @@ function CameraScreenInner({
       <RoundButton
         icon="gearshape"
         label={gt`Camera settings`}
-        size={40}
+        size={44}
         onPress={() => openSheet("settings")}
       />
       {cameraErrorsToSend(cameraErrors.records).length > 0 ? (
@@ -996,7 +996,7 @@ function CameraScreenInner({
         icon="arrow.triangle.2.circlepath.camera"
         label={gt`Switch camera`}
         disabled={!otherFacing}
-        size={52}
+        size={56}
         onPress={() => otherFacing && setLensId(otherFacing.id)}
       />
     </View>
@@ -1070,7 +1070,7 @@ function CameraScreenInner({
               <RoundButton
                 icon="xmark"
                 label={gt`Close camera`}
-                size={40}
+                size={44}
                 onPress={() => navigation.goBack()}
               />
             )}
@@ -1108,10 +1108,12 @@ function CameraScreenInner({
           </View>
         </View>
         {docked ? null : (
-          <View pointerEvents="box-none" className="flex-row items-center gap-2">
+          <View
+            pointerEvents="box-none"
+            className="flex-row flex-wrap items-center justify-center gap-2"
+          >
             {micPill}
             {aiPill}
-            <View pointerEvents="none" className="flex-1" />
             {!recording && activeMode ? (
               <CameraPill
                 label={gt`Format ${{ format: formatMode(activeMode) }}`}
@@ -1185,14 +1187,18 @@ function CameraScreenInner({
       ) : dockedBelow ? null : (
         <View
           pointerEvents="box-none"
-          className="absolute left-0 right-0 gap-5"
-          style={{ bottom: insets.bottom + 24 }}
+          className="absolute gap-3"
+          style={{ bottom: insets.bottom + 16, left: insets.left + 12, right: insets.right + 12 }}
         >
           <View pointerEvents="box-none" className="flex-row justify-center gap-2">
             {badges}
             {done}
           </View>
-          <View pointerEvents="box-none" className="flex-row items-center justify-between px-10">
+          <View
+            pointerEvents="box-none"
+            className="w-full max-w-[460px] flex-row items-center justify-between self-center rounded-full px-5 py-2"
+            style={{ backgroundColor: "rgba(0,0,0,0.42)" }}
+          >
             {gallery}
             {shutter}
             {flip}

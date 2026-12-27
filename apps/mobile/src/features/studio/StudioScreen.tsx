@@ -240,7 +240,9 @@ function StudioPage(
   }, [ready, frame]);
   useHardwareBack(!failed || !!props.onClose, () => {
     if (session.current?.back()) return true;
-    return false;
+    if (!props.onClose) return false;
+    props.onClose();
+    return true;
   });
 
   if (failed)

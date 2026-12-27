@@ -13031,7 +13031,6 @@
   "95954cda3130bded": "Skicka feedback om godkännandet utan bilagor eller tillagd kontext.",
   "3dc87739c7bec663": "Kunde inte redigera meddelandet",
   "2d70e3b344c65591": "Konversationen kunde inte visas",
-  "1c1894ff235aba86": "Studioagent",
   "f4e9c2e1fc3eff02": ["Redigerar: ", ["target"]],
   "851391293bfc5270": "Rensa fokuserad nod",
   "3931dd33281646aa": "Startar uppgiften…",
@@ -16273,7 +16272,6 @@
   "97ca310ba856e385": "Ange agentmodell i inställningarna",
   "13029b55ab63c6c6": "Bekräfta alltid: på",
   "1791e50efa68d9ac": "Bekräfta alltid: av",
-  "e49587d62fe95679": ["Mål: ", ["destinations"], " · Körs själv över ", ["percent"], "%"],
   "f57ea5fc5cc3c944": "Flytta till papperskorgen",
   "f5bf8f4b8b09d71d": "Länka som",
   "f5f626ff3683c670": "Gortex code map",
@@ -16611,11 +16609,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -16664,5 +16657,20 @@
   "8c94c5e82de4d0a1": "Byt pipeline",
   "07c0228ccabbb5af": "Öppna Studio",
   "a17d5364be5269db": "Körresultat och verktyg",
-  "7f3e5dff6c93e8de": "Visa chatt"
+  "7f3e5dff6c93e8de": "Visa chatt",
+  "026b7e50f3e0563e": "Information om Magic Composer",
+  "05043dd52091ec7a": "Redigera i Studio",
+  "1af02778ace0c9b7": ["Mål: ", ["destinations"]],
+  "3989d25c8197511a": "Inga aktiva krokar för tråden",
+  "3e79878abe5685bc": "Kontrollera assistentens arbetsyta före samtalet.",
+  "57799fbf58cad8b5": "Hantera ditt eget flöde i inställningarna",
+  "5e4ac284f399880e": "Trådens flöde",
+  "629ae97af7b6f27f": "Anslut till assistentens server med behörighet att skicka meddelanden.",
+  "9ba73889342782cd": "Meddelanden följer flödet du skapade i Studio",
+  "a5c510be6394cee8": "Alla trådar",
+  "b52bdd22fd555ba9": "Sök flöden",
+  "c1fe374c641d6b6d": "Inga körningar ännu",
+  "c8bba0b961454015": ["Valt: ", ["name"]],
+  "cb3dc639f8c24984": "Senaste körning",
+  "d963d175a37acb15": "Ändringar i delade flöden kan påverka andra trådar."
 }

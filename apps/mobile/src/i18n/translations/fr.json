@@ -13197,7 +13197,6 @@
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "3dc87739c7bec663": "Impossible de modifier le message",
   "2d70e3b344c65591": "La conversation n’a pas pu être affichée",
-  "1c1894ff235aba86": "Agent Studio",
   "f4e9c2e1fc3eff02": ["Modification : ", ["target"]],
   "851391293bfc5270": "Effacer le nœud ciblé",
   "3931dd33281646aa": "Démarrage de la tâche…",
@@ -16479,13 +16478,6 @@
   "97ca310ba856e385": "Définissez le modèle d'agent dans les réglages",
   "13029b55ab63c6c6": "Toujours confirmer : activé",
   "1791e50efa68d9ac": "Toujours confirmer : désactivé",
-  "e49587d62fe95679": [
-    "Destinations : ",
-    ["destinations"],
-    " · S'exécute seule au-dessus de ",
-    ["percent"],
-    "%"
-  ],
   "f57ea5fc5cc3c944": "Mettre à la corbeille",
   "f5bf8f4b8b09d71d": "Lier comme",
   "f5f626ff3683c670": "Gortex code map",
@@ -16823,11 +16815,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -16876,5 +16863,20 @@
   "8c94c5e82de4d0a1": "Changer de pipeline",
   "07c0228ccabbb5af": "Ouvrir Studio",
   "a17d5364be5269db": "Résultats d’exécution et outils",
-  "7f3e5dff6c93e8de": "Afficher le chat"
+  "7f3e5dff6c93e8de": "Afficher le chat",
+  "026b7e50f3e0563e": "Détails de Magic Composer",
+  "05043dd52091ec7a": "Modifier dans Studio",
+  "1af02778ace0c9b7": ["Destinations : ", ["destinations"]],
+  "3989d25c8197511a": "Aucun déclencheur actif pour ce fil",
+  "3e79878abe5685bc": "Vérifiez l’espace de travail de l’assistant avant l’appel.",
+  "57799fbf58cad8b5": "Gérez votre flux personnalisé dans les réglages",
+  "5e4ac284f399880e": "Flux du fil",
+  "629ae97af7b6f27f": "Connectez-vous au serveur de l’assistant avec le droit d’envoyer des messages.",
+  "9ba73889342782cd": "Vos messages suivent le flux créé dans Studio",
+  "a5c510be6394cee8": "Tous les fils",
+  "b52bdd22fd555ba9": "Rechercher des flux",
+  "c1fe374c641d6b6d": "Aucune exécution",
+  "c8bba0b961454015": ["Sélection : ", ["name"]],
+  "cb3dc639f8c24984": "Dernière exécution",
+  "d963d175a37acb15": "La modification des flux partagés peut affecter d’autres fils."
 }

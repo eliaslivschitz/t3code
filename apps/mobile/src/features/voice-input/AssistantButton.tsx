@@ -1,7 +1,18 @@
-import { requestAssistant, resolveAssistantThread } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope, missingWorkspacePath } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { environmentSession, readEnvironmentScope } from "../../state/session";
+import { mobileLiveNotebook } from "./geminiLiveNotebook";
+import { useLiveThreadTools } from "./useLiveThreadTools";
+import {
+  assistantRequest,
+  takeAssistantRequest,
+  liveProviderNames,
+  requestAssistant,
+  resolveAssistantThread,
+} from "@t3tools/client-runtime/voice-input";
 import { useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
-import { Alert, Pressable, type ViewStyle } from "react-native";
+import { Alert, AppState, Pressable, type ViewStyle } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -9,16 +20,32 @@ import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { voiceInputAtom } from "./VoiceInputProvider";
 import { liveCallSession } from "./geminiLiveMobileSession";
 
 export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
+  const liveTools = useLiveThreadTools(select);
   const workspace = useWorkspaceTabControls();
   return () => {
+    if (AppState.currentState !== "active") return;
     const session = liveCallSession().getSnapshot();
     if (session.phase !== "idle" && session.call) {
-      session.call.owner.open();
+      if (!session.call.owner.assistant) session.call.owner.open();
+      return;
+    }
+    const { session: mic, hexLiveSession } = appAtomRegistry.get(voiceInputAtom);
+    if (
+      [mic, hexLiveSession].some((source) => {
+        const { phase } = source.getSnapshot().state;
+        return phase !== "idle" && phase !== "error";
+      })
+    ) {
+      Alert.alert(
+        gt`T3 Assistant`,
+        gt`Another call or recording is using audio. Try again when it ends.`,
+      );
       return;
     }
     const thread = resolveAssistantThread(
@@ -27,6 +54,26 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
     );
     if (!thread) {
       Alert.alert(gt`T3 Assistant`, gt`Name one thread “T3 Assistant” in the assistant project.`);
+      return;
+    }
+    if (
+      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ||
+      Option.isNone(
+        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(thread.environmentId)),
+      )
+    ) {
+      Alert.alert(
+        gt`T3 Assistant`,
+        gt`Connect to the assistant server with permission to send messages.`,
+      );
+      return;
+    }
+    const project = appAtomRegistry
+      .get(environmentProjects.projectsAtom)
+      .find((p) => p.id === thread.projectId && p.environmentId === thread.environmentId);
+    const cwd = thread.worktreePath ?? project?.workspaceRoot;
+    if (cwd && missingWorkspacePath(thread.runtime?.lastError) === cwd) {
+      Alert.alert(gt`T3 Assistant`, gt`Check the assistant workspace before starting a call.`);
       return;
     }
     requestAssistant(thread, () => ({
@@ -39,10 +86,34 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
       projects: appAtomRegistry.get(environmentProjects.projectsAtom),
       threads: appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom),
     }));
-    (select ?? selectDetail)({
-      name: "Thread",
-      params: { environmentId: thread.environmentId, threadId: thread.id },
-    });
+    const request = assistantRequest.get();
+    const options =
+      request &&
+      takeAssistantRequest(request, thread.environmentId, {
+        ...liveTools(thread, false, false),
+        thread: thread.title,
+        threadId: thread.id,
+      });
+    if (!options) return;
+    const book = mobileLiveNotebook();
+    const provider = book.provider();
+    const name = liveProviderNames[provider];
+    const title = gt`T3 Assistant`;
+    void liveCallSession().start(
+      {
+        key: `assistant:${thread.environmentId}:${thread.id}`,
+        assistant: true,
+        title,
+        environmentId: thread.environmentId,
+        open: () =>
+          (select ?? selectDetail)({
+            name: "Thread",
+            params: { environmentId: thread.environmentId, threadId: thread.id },
+          }),
+      },
+      { ...options, provider, preferences: book.preferences(provider), onRecord: book.saveCall },
+      { title: gt`${{ name }} call`, text: title, hangUp: gt`Hang up` },
+    );
   };
 }
 

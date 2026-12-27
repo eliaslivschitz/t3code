@@ -13187,7 +13187,6 @@
   "95954cda3130bded": "Sende Feedback zur Genehmigung ohne Anhänge oder zusätzlichen Kontext.",
   "3dc87739c7bec663": "Nachricht konnte nicht bearbeitet werden",
   "2d70e3b344c65591": "Die Unterhaltung konnte nicht angezeigt werden",
-  "1c1894ff235aba86": "Studio-Agent",
   "f4e9c2e1fc3eff02": ["Bearbeitet: ", ["target"]],
   "851391293bfc5270": "Knotenfokus aufheben",
   "3931dd33281646aa": "Aufgabe wird gestartet…",
@@ -16463,7 +16462,6 @@
   "97ca310ba856e385": "Agent-Modell in den Einstellungen festlegen",
   "13029b55ab63c6c6": "Immer bestätigen: Ein",
   "1791e50efa68d9ac": "Immer bestätigen: Aus",
-  "e49587d62fe95679": ["Ziele: ", ["destinations"], " · Läuft selbstständig ab ", ["percent"], "%"],
   "f57ea5fc5cc3c944": "In den Papierkorb",
   "f5bf8f4b8b09d71d": "Verknüpfen als",
   "f5f626ff3683c670": "Gortex code map",
@@ -16801,11 +16799,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -16854,5 +16847,20 @@
   "8c94c5e82de4d0a1": "Pipeline wechseln",
   "07c0228ccabbb5af": "Studio öffnen",
   "a17d5364be5269db": "Ausführungsergebnisse und Werkzeuge",
-  "7f3e5dff6c93e8de": "Chat anzeigen"
+  "7f3e5dff6c93e8de": "Chat anzeigen",
+  "026b7e50f3e0563e": "Magic Composer-Details",
+  "05043dd52091ec7a": "In Studio bearbeiten",
+  "1af02778ace0c9b7": ["Ziele: ", ["destinations"]],
+  "3989d25c8197511a": "Keine aktiven Hooks für diesen Thread",
+  "3e79878abe5685bc": "Prüfe vor dem Anruf den Arbeitsbereich des Assistenten.",
+  "57799fbf58cad8b5": "Eigene Pipeline in den Einstellungen verwalten",
+  "5e4ac284f399880e": "Thread-Pipeline",
+  "629ae97af7b6f27f": "Verbinde dich mit dem Assistentenserver mit Berechtigung zum Senden von Nachrichten.",
+  "9ba73889342782cd": "Nachrichten folgen dem in Studio erstellten Ablauf",
+  "a5c510be6394cee8": "Alle Threads",
+  "b52bdd22fd555ba9": "Pipelines suchen",
+  "c1fe374c641d6b6d": "Noch keine Ausführungen",
+  "c8bba0b961454015": ["Ausgewählt: ", ["name"]],
+  "cb3dc639f8c24984": "Letzte Ausführung",
+  "d963d175a37acb15": "Änderungen an gemeinsamen Pipelines können andere Threads betreffen."
 }

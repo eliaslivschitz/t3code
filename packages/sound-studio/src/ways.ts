@@ -59,12 +59,13 @@ function meaning(values: Values) {
   const name = (id: string) => names.get(id) ?? id,
     lines = [
       ...steps.nodes.map((n) => {
-        const params = Object.entries(n.params).toSorted(([a], [b]) => (a < b ? -1 : 1));
+        // The phone app runs this too, and Hermes has no `toSorted`.
+        const params = Object.entries(n.params).sort(([a], [b]) => (a < b ? -1 : 1));
         return JSON.stringify([name(n.id), params]);
       }),
       ...steps.wires.map((w) => JSON.stringify([name(w.from), w.out, name(w.to), w.in])),
     ];
-  return JSON.stringify(lines.toSorted());
+  return JSON.stringify(lines.sort());
 }
 
 class Menu {

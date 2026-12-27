@@ -12,10 +12,15 @@ import {
   type MagicComposerPipelinePresetId,
 } from "@t3tools/shared/magicComposer";
 import { useGT } from "gt-react-native";
-import { ScrollView, View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import {
+  PopupChoiceRow,
+  PopupDivider,
+  PopupRow,
+  PopupSectionLabel,
+  VoiceButtonPopup,
+  type VoicePopupAnchor,
+} from "../voice-input/VoiceButtonPopup";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { magicComposerSync } from "../../state/magicComposerSync";
 import { serverEnvironment } from "../../state/server";
@@ -26,6 +31,9 @@ import { hasStudio, openStudioAt } from "../studio/openStudio";
 export function MagicComposerQuickConfig(props: {
   readonly environmentId: EnvironmentId;
   readonly mc: MagicComposerSettings;
+  readonly anchor: VoicePopupAnchor;
+  readonly onClose: () => void;
+  readonly onDetails: () => void;
   readonly onOpenCanvas: () => void;
 }) {
   const gt = useGT();
@@ -81,68 +89,73 @@ export function MagicComposerQuickConfig(props: {
             .join(", ");
   const agentModelMissing = mc.agentModelSelection == null;
 
+  const act = (run: () => void) => {
+    props.onClose();
+    run();
+  };
   return (
-    <View className="mb-2.5 gap-2 border-b border-border-subtle pb-2.5">
-      <View className="flex-row items-center justify-between gap-2">
-        <Text numberOfLines={1} className="flex-1 text-2xs font-t3-medium text-foreground-muted">
-          {gt`Magic Composer · Defaults`}
-        </Text>
-        {hasStudio() ? (
-          <Button
-            size="compact"
-            tone="text"
-            label={gt`Open studio`}
-            onPress={() => openStudioAt({ feature: "magic", env: environmentId })}
-          />
-        ) : null}
-        <Button
-          size="compact"
-          tone="text"
-          label={gt`All settings →`}
-          onPress={props.onOpenCanvas}
-        />
-      </View>
-
-      {mc.flow === undefined ? (
+    <VoiceButtonPopup
+      anchor={props.anchor}
+      title={gt`Magic Composer`}
+      onClose={props.onClose}
+      renderMain={({ openMore }) => (
         <>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 6 }}
-          >
-            {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => (
-              <Button
-                key={preset.id}
-                size="compact"
-                tone={isSameMagicPipeline(stages, preset.stages) ? "primary" : "secondary"}
-                label={presetLabel(preset.id)}
-                disabled={
-                  !canUpdate || (agentModelMissing && new Set<string>(preset.stages).has("agent"))
-                }
-                onPress={() => save({ pipeline: [...preset.stages] })}
-              />
-            ))}
-          </ScrollView>
-          {agentModelMissing ? (
-            <Text className="text-2xs text-foreground-muted">{gt`Set agent model in Settings`}</Text>
+          {mc.flow !== undefined ? (
+            <PopupRow
+              label={gt`Your messages go the way you drew in the studio`}
+              description={gt`Manage your custom pipeline in Settings`}
+              icon="checkmark"
+              onPress={() => act(props.onOpenCanvas)}
+            />
           ) : null}
-
-          <Button
-            size="compact"
-            tone={mc.requireConfirmation === true ? "primary" : "secondary"}
-            label={
-              mc.requireConfirmation === true ? gt`Always confirm: On` : gt`Always confirm: Off`
-            }
-            disabled={!canUpdate}
-            onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
+          <PopupSectionLabel>{gt`Magic Composer · Defaults`}</PopupSectionLabel>
+          {MAGIC_COMPOSER_PIPELINE_PRESETS.map((preset) => {
+            const needsModel = agentModelMissing && new Set<string>(preset.stages).has("agent");
+            return (
+              <PopupChoiceRow
+                key={preset.id}
+                label={presetLabel(preset.id)}
+                selected={mc.flow === undefined && isSameMagicPipeline(stages, preset.stages)}
+                description={needsModel ? gt`Set agent model in Settings` : undefined}
+                disabled={!canUpdate || needsModel || mc.flow !== undefined}
+                onPress={() => act(() => save({ pipeline: [...preset.stages] }))}
+              />
+            );
+          })}
+          <PopupDivider />
+          <PopupRow label={gt`More options`} onPress={openMore} />
+        </>
+      )}
+      renderMore={() => (
+        <>
+          {mc.flow === undefined ? (
+            <PopupRow
+              label={
+                mc.requireConfirmation === true ? gt`Always confirm: On` : gt`Always confirm: Off`
+              }
+              disabled={!canUpdate}
+              onPress={() => save({ requireConfirmation: mc.requireConfirmation !== true })}
+            />
+          ) : null}
+          <PopupRow
+            label={gt`Magic Composer details`}
+            description={gt`Destinations: ${{ destinations: activeDestinations }}`}
+            onPress={() => act(props.onDetails)}
+          />
+          {hasStudio() ? (
+            <PopupRow
+              label={gt`Open studio`}
+              icon="wand.and.stars"
+              onPress={() => act(() => openStudioAt({ feature: "magic", env: environmentId }))}
+            />
+          ) : null}
+          <PopupRow
+            label={gt`All settings →`}
+            icon="gearshape"
+            onPress={() => act(props.onOpenCanvas)}
           />
         </>
-      ) : null}
-      <Text className="text-2xs text-foreground-muted">
-        {mc.flow === undefined
-          ? gt`Destinations: ${{ destinations: activeDestinations }} · Runs on its own above ${{ percent: Math.round(mc.autoConfidence * 100) }}%`
-          : gt`Destinations: ${{ destinations: activeDestinations }} · Your messages go the way you drew in the studio`}
-      </Text>
-    </View>
+      )}
+    />
   );
 }

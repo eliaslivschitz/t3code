@@ -281,6 +281,9 @@ class T3VoiceTranscriptionModule : Module() {
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: HexPcmRecorder ->
         withContext(Dispatchers.IO) { recorder.prepare() }
       }
+      AsyncFunction("prepareVoiceMessageAsync") Coroutine { recorder: HexPcmRecorder ->
+        withContext(Dispatchers.IO) { recorder.prepareVoiceMessage() }
+      }
       Function("start") { recorder: HexPcmRecorder -> recorder.start() }
       AsyncFunction("readFrame") Coroutine { recorder: HexPcmRecorder -> recorder.readFrame() }
       AsyncFunction("stop") Coroutine { recorder: HexPcmRecorder -> recorder.stop() }

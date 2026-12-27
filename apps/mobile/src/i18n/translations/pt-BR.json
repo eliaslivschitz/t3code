@@ -13142,7 +13142,6 @@
   "95954cda3130bded": "Envie o feedback da aprovação sem anexos nem contexto adicional.",
   "3dc87739c7bec663": "Não foi possível editar a mensagem",
   "2d70e3b344c65591": "Não foi possível exibir a conversa",
-  "1c1894ff235aba86": "Agente do Studio",
   "f4e9c2e1fc3eff02": ["Editando: ", ["target"]],
   "851391293bfc5270": "Limpar foco do nó",
   "3931dd33281646aa": "Iniciando a tarefa…",
@@ -16407,13 +16406,6 @@
   "97ca310ba856e385": "Defina o modelo do agente nas configurações",
   "13029b55ab63c6c6": "Sempre confirmar: Ativado",
   "1791e50efa68d9ac": "Sempre confirmar: Desativado",
-  "e49587d62fe95679": [
-    "Destinos: ",
-    ["destinations"],
-    " · Executa sozinho acima de ",
-    ["percent"],
-    "%"
-  ],
   "f57ea5fc5cc3c944": "Mover para a lixeira",
   "f5bf8f4b8b09d71d": "Vincular como",
   "f5f626ff3683c670": "Gortex code map",
@@ -16751,11 +16743,6 @@
   "132f6779084838f7": "Each finished edit is saved once in Downloads, T3 Camera",
   "bac7df825c90f940": "Finished edits stay on the computer until you download them",
   "28c011d70eebbf33": "Filter threads to this project",
-  "ae7b297e53d36992": [
-    "Destinations: ",
-    ["destinations"],
-    " · Your messages go the way you drew in the studio"
-  ],
   "44f5cf858266ac56": "Go back to the usual way?",
   "b27ba8a65dd41798": "The way you drew is deleted, and the settings you had before it apply again.",
   "a2391a168b0e50ad": [
@@ -16804,5 +16791,20 @@
   "8c94c5e82de4d0a1": "Trocar pipeline",
   "07c0228ccabbb5af": "Abrir Studio",
   "a17d5364be5269db": "Resultados de execução e ferramentas",
-  "7f3e5dff6c93e8de": "Mostrar chat"
+  "7f3e5dff6c93e8de": "Mostrar chat",
+  "026b7e50f3e0563e": "Detalhes do Magic Composer",
+  "05043dd52091ec7a": "Editar no Studio",
+  "1af02778ace0c9b7": ["Destinos: ", ["destinations"]],
+  "3989d25c8197511a": "Nenhum gatilho ativo nesta conversa",
+  "3e79878abe5685bc": "Confira o espaço de trabalho do assistente antes de ligar.",
+  "57799fbf58cad8b5": "Gerencie seu fluxo personalizado em Configurações",
+  "5e4ac284f399880e": "Fluxo da conversa",
+  "629ae97af7b6f27f": "Conecte-se ao servidor do assistente com permissão para enviar mensagens.",
+  "9ba73889342782cd": "As mensagens seguem o fluxo que você criou no Studio",
+  "a5c510be6394cee8": "Todas as conversas",
+  "b52bdd22fd555ba9": "Buscar fluxos",
+  "c1fe374c641d6b6d": "Nenhuma execução ainda",
+  "c8bba0b961454015": ["Seleção: ", ["name"]],
+  "cb3dc639f8c24984": "Última execução",
+  "d963d175a37acb15": "Alterações nos fluxos compartilhados podem afetar outras conversas."
 }

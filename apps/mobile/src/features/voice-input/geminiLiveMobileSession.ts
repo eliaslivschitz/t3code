@@ -74,6 +74,7 @@ export const LIVE_CALL_PRESENTER = "live-call";
 
 /** The composer a call began in. */
 export type LiveCallOwner = {
+  readonly assistant?: boolean;
   /** Its draft: the thread's own, or the new task's until that is sent. */
   readonly key: string;
   readonly title: string;

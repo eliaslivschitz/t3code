@@ -27,7 +27,11 @@ export type VoiceInputTarget = {
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
-  readonly recordingHandler?: VoiceRecordingHandler | null;
+  readonly recordingHandler?:
+    | ((
+        ...args: [...Parameters<VoiceRecordingHandler>, caption?: string]
+      ) => ReturnType<VoiceRecordingHandler>)
+    | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -41,6 +45,7 @@ export type VoiceInputSnapshot = {
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly rawAudio: boolean;
+  readonly caption?: string | undefined;
 };
 
 export type VoiceRecordingSample = {
@@ -129,7 +134,10 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       ...dependencies,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
-      getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      getRecordingHandler: () => {
+        const handler = this.target?.recordingHandler;
+        return handler ? (uri, options) => handler(uri, options, this.snapshot.caption) : null;
+      },
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
@@ -198,6 +206,24 @@ export class VoiceInputSession {
 
   openDraft(): void {
     this.target?.open?.();
+  }
+
+  showCaption(caption: string) {
+    if (
+      this.snapshot.rawAudio &&
+      this.snapshot.state.phase === "recording" &&
+      caption !== this.snapshot.caption
+    ) {
+      this.publish({ ...this.snapshot, caption });
+    }
+  }
+
+  appMovedToBackground() {
+    if (this.snapshot.rawAudio && this.snapshot.state.phase === "recording") {
+      this.pendingSend = null;
+      return this.controller.stop();
+    }
+    return this.controller.appMovedToBackground();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -272,6 +298,7 @@ export class VoiceInputSession {
     this.publish({
       ...this.snapshot,
       rawAudio,
+      caption: undefined,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
     return this.controller.start();
@@ -319,6 +346,10 @@ export class VoiceInputSession {
       ...this.snapshot,
       state,
       rawAudio: Boolean(this.target?.recordingHandler),
+      caption:
+        state.phase === "recording" || state.phase === "transcribing"
+          ? this.snapshot.caption
+          : undefined,
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,

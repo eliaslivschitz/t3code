@@ -114,6 +114,17 @@ const Message = Schema.Union([
     t: Schema.Literal("toolbar"),
     revision: Schema.Int,
     picker: Schema.String,
+    pipelines: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          key: Schema.String,
+          group: Schema.String,
+          title: Schema.String,
+          note: Schema.String,
+          active: Schema.Boolean,
+        }),
+      ),
+    ),
     title: Schema.String,
     label: Schema.String,
     icon: Schema.String,
@@ -154,6 +165,7 @@ function messageOf(cause: Cause.Cause<unknown>) {
 
 export interface ThreadStudioControls extends StudioToolbar {
   readonly choose: () => void;
+  readonly selectPipeline?: (key: string) => void;
   readonly go: () => void;
   readonly undo: () => void;
   readonly redo: () => void;
@@ -356,6 +368,7 @@ export function openStudioSession(
           publish?.({
             ...message,
             choose: () => invoke("choose"),
+            selectPipeline: (key) => invoke("choose", key),
             go: () => invoke("go"),
             undo: () => invoke("undo"),
             redo: () => invoke("redo"),

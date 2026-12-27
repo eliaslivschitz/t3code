@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { TextInput } from "react-native";
+import { AppText } from "../../components/ui/AppText";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import { useGT } from "gt-react-native";
 
@@ -117,6 +120,65 @@ export function StudioActionsSheet(props: {
             ) : null}
           </ListSection>
         ) : null}
+      </SheetScrollView>
+    </Sheet>
+  );
+}
+
+export function StudioPipelineSheet(props: {
+  readonly studio: ThreadStudioControls;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const match = query.trim().toLowerCase();
+  const groups = new Map<string, NonNullable<ThreadStudioControls["pipelines"]>[number][]>();
+  for (const row of props.studio.pipelines ?? []) {
+    if (![row.group, row.title, row.note].some((value) => value.toLowerCase().includes(match)))
+      continue;
+    const group = groups.get(row.group) ?? [];
+    group.push(row);
+    groups.set(row.group, group);
+  }
+  return (
+    <Sheet title={gt`Switch pipeline`} onClose={props.onClose}>
+      <SheetScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: 12,
+          paddingBottom: 24,
+          gap: 16,
+        }}
+      >
+        <TextInput
+          accessibilityLabel={gt`Search pipelines`}
+          placeholder={gt`Search pipelines`}
+          value={query}
+          onChangeText={setQuery}
+          className="min-h-12 rounded-xl bg-grouped-card px-4 text-base text-foreground"
+          clearButtonMode="while-editing"
+        />
+        {groups.size === 0 ? (
+          <AppText className="text-foreground-muted">{gt`No results`}</AppText>
+        ) : null}
+        {Array.from(groups, ([name, items]) => (
+          <ListSection key={name} title={name}>
+            {items.map((row) => (
+              <ListActionRow
+                key={row.key}
+                icon={row.active ? "checkmark" : "arrow.triangle.branch"}
+                label={row.title}
+                description={row.note}
+                accessibilityLabel={row.active ? gt`Selected: ${{ name: row.title }}` : row.title}
+                onPress={() => {
+                  props.onClose();
+                  props.studio.selectPipeline?.(row.key);
+                }}
+              />
+            ))}
+          </ListSection>
+        ))}
       </SheetScrollView>
     </Sheet>
   );

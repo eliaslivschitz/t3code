@@ -49,6 +49,9 @@ const only = (type: string, params = {}) => ({
     { from: "one", out: "gate", to: "gate", in: "gate" },
   ],
 });
+const nativeToSorted = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted");
+const nativeToReversed = Object.getOwnPropertyDescriptor(Array.prototype, "toReversed");
+
 /** A phone, which never cleans a transcript, with a computer that has these settings. */
 function open(
   saved: Partial<typeof ServerSettings.Encoded>,
@@ -63,6 +66,16 @@ function open(
 ) {
   // The engine of the phone app has none.
   vi.stubGlobal("structuredClone", undefined);
+  Object.defineProperty(Array.prototype, "toSorted", {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(Array.prototype, "toReversed", {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
   const localShelves = new Map<string, StudioLocalShelf>();
   if (options.localCanvases) localShelves.set("dictation", options.localCanvases);
   const save = vi.fn(async () => undefined),
@@ -229,7 +242,11 @@ function open(
     },
   };
 }
-afterEach(() => void vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  if (nativeToSorted) Object.defineProperty(Array.prototype, "toSorted", nativeToSorted);
+  if (nativeToReversed) Object.defineProperty(Array.prototype, "toReversed", nativeToReversed);
+});
 
 it("keeps the chosen recognizer on the phone through a pipeline change", async () => {
   const menu = open({ speechSteps: between("whisper", { lang: "en" }) });

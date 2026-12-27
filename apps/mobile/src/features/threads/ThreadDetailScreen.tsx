@@ -1803,7 +1803,8 @@ function ThreadDetailBody(
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const showScrollToEndButton =
+    !props.onCloseStudio && !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -2371,12 +2372,8 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {props.onCloseStudio && props.studioControls?.focus ? (
+                      {props.onCloseStudio && props.studioControls?.focus?.nodeId ? (
                         <View className="mb-1 flex-row items-center gap-2 px-3">
-                          <Text className="text-xs font-t3-semibold text-primary">
-                            <Text importantForAccessibility="no">✦ </Text>
-                            {gt`Studio agent`}
-                          </Text>
                           <Pressable
                             accessibilityRole="button"
                             onPress={props.studioControls.focusNode}

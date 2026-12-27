@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/speech";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import {
   isComposerFileValidationError,
@@ -30,6 +31,7 @@ import { appendComposerDraftAttachments } from "../../state/use-composer-drafts"
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
+  readonly caption: string | undefined;
   readonly environmentId: string;
   readonly draftKey: string;
   readonly uri: string;
@@ -78,6 +80,12 @@ export async function attachVoiceRecording(input: {
           msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
         ),
       });
+    }
+    if (Platform.OS === "android") {
+      const caption = input.caption;
+      if (caption)
+        await mobileTranscripts.capture(input.environmentId, attachment, async () => caption);
+      return;
     }
     return {
       reading: mobileTranscripts.capture(input.environmentId, attachment, async (signal) => {

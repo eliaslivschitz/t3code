@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createLazyVoiceRecorder, type VoiceRecordingInput } from "./lazyVoiceRecorder";
+import { voiceMessageRecorder } from "./voiceMessageRecorder";
 
 type Status = { readonly isFinished: boolean };
 type State = { readonly isRecording: boolean };
@@ -38,6 +39,47 @@ function createNativeRecorder(uri: string) {
 }
 
 describe("createLazyVoiceRecorder", () => {
+  it("shows successive local hypotheses without replaying the audio or changing them after stop", async () => {
+    const frame = Promise.withResolvers<Uint8Array | null>();
+    const pcm = {
+      ...createNativeRecorder("file:///message.m4a"),
+      prepareVoiceMessageAsync: async () => "file:///message.m4a",
+      getStatus: () => ({ isRecording: true, durationMillis: 100, metering: 0, canRecord: true }),
+      setInput: async () => {},
+      cancelInputSelection: vi.fn(),
+      start: vi.fn(),
+      cancel: vi.fn(async () => {}),
+      readFrame: () => frame.promise,
+    };
+    const show = vi.fn();
+    let late = () => {};
+    const finish = vi.fn();
+    const message = voiceMessageRecorder(
+      pcm,
+      ({ onUpdate }) => {
+        const partial = (seq: number, add: string, tentative: string) =>
+          onUpdate({ sessionId: "audio", seq, add, tentative });
+        partial(1, "", "בוק");
+        partial(2, "בוקר", "טו");
+        partial(3, "", "טוב");
+        late = () => partial(4, "late", "");
+        return { feedPcm16le: vi.fn(), finish, cancel: vi.fn() };
+      },
+      show,
+    )!;
+    await message.prepareToRecordAsync();
+    message.record();
+    await Promise.resolve();
+    expect(show.mock.calls.flat()).toEqual(["בוק", "בוקר טו", "בוקר טוב"]);
+    await message.stop();
+    late();
+    frame.resolve(null);
+    expect(show).toHaveBeenCalledTimes(3);
+    expect(finish).not.toHaveBeenCalled();
+    expect(message.uri).toBe("file:///message.m4a");
+    expect(pcm.stop).toHaveBeenCalledOnce();
+  });
+
   it("switches between local live capture and an encoded file only for the next recording", async () => {
     let destination: "local" | "environment" = "local";
     const local = createNativeRecorder("file:///local.pcm");
