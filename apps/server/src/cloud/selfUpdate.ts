@@ -26,6 +26,7 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
+  isCustomBuildVersion,
 } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -151,7 +152,9 @@ export function trackSwitchBlockReason(input: {
     : null;
 }
 
-export const make = Effect.fn("cloud.server_self_update.make")(function* () {
+export const make = Effect.fn("cloud.server_self_update.make")(function* (
+  serverVersion: string = packageJson.version,
+) {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -168,6 +171,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const installing = yield* Ref.make(false);
+  const customBuild = isCustomBuildVersion(serverVersion);
 
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
@@ -182,7 +186,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const crossesTrackUnsafely = (input: ServerSelfUpdateInput) =>
     trackSwitchBlockReason({
-      serverVersion: packageJson.version,
+      serverVersion,
       targetVersion: input.targetVersion,
       targetDatabaseMigration: input.targetDatabaseMigration,
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
@@ -197,6 +201,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     );
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
+    }
+    if (customBuild) {
+      return yield* failWith(
+        "This server runs a custom build of T3 Code and does not install official releases. Install a newer custom build on its machine.",
+      );
     }
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
@@ -311,12 +320,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }).pipe(Effect.onError(() => (stageOnly ? Effect.void : Ref.set(installing, false))));
   });
 
-  const channel = cliReleaseChannelOf(packageJson.version);
+  const channel = cliReleaseChannelOf(serverVersion);
   if (
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
     channel !== "preview" &&
+    !customBuild &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
@@ -331,7 +341,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       if (
         !isExactServiceVersion(targetVersion) ||
         targetVersion === refused ||
-        compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0
+        compareExactServiceVersions(targetVersion, staged ?? serverVersion) <= 0
       )
         return;
       yield* update({ targetVersion, stageOnly: true }).pipe(

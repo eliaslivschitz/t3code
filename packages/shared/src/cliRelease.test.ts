@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  isCustomBuildVersion,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
@@ -41,5 +46,13 @@ describe("cliRelease", () => {
     expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
     expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+  });
+
+  it("tells a custom build from every released version", () => {
+    expect(isCustomBuildVersion("0.1.17-dev.20261227.1+8d8413692")).toBe(true);
+    expect(isCustomBuildVersion("0.1.14-dev.1")).toBe(true);
+    expect(isCustomBuildVersion("0.1.18")).toBe(false);
+    expect(isCustomBuildVersion("0.1.18-nightly.20261227.3796")).toBe(false);
+    expect(isCustomBuildVersion("0.1.18-preview.20261227.2+dev.1")).toBe(false);
   });
 });

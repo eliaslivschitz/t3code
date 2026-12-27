@@ -3,6 +3,7 @@ import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  isCustomBuildVersion,
 } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -34,6 +35,7 @@ const get = (url: string, accept: string) =>
 const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(function* (
   currentVersion: string,
 ) {
+  if (isCustomBuildVersion(currentVersion)) return null;
   const stable = cliReleaseChannelOf(currentVersion) === "stable";
   const first = stable
     ? [

@@ -700,6 +700,30 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     }),
   );
 
+  it.effect("keeps the build staged after a custom build, not an official release", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const running = "1.0.0-dev.20261225.2+abc";
+      const next = "1.0.0-dev.20261227.1+def";
+      const { baseDir, versionsDir } = yield* setup([running, next, "1.0.1"]);
+
+      const removed = yield* prunePinnedRuntimes({
+        baseDir,
+        keep: [running],
+        preserveUpdateFor: running,
+      }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p42\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.deepEqual(removed, ["1.0.1"]);
+      assert.deepEqual(
+        (yield* fs.readDirectory(versionsDir)).toSorted(),
+        [running, next].toSorted(),
+      );
+    }),
+  );
+
   it.effect.each([
     { name: "the process list is unavailable", state: undefined, lsof: "" },
     { name: "the service state is unparseable", state: "{", lsof: "p1\nftxt\nn/sbin/launchd\n" },

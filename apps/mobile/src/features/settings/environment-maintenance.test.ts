@@ -86,4 +86,11 @@ describe("environment release checks", () => {
     );
     expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", signal)).toBeNull();
   });
+
+  it("offers a custom build no official release", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect(await findEnvironmentUpdate("0.1.17-dev.20261227.1+8d8413692", signal)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

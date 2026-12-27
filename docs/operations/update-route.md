@@ -47,6 +47,8 @@ The phone, the web app and the desktop app show their own version in Settings > 
 
 `scripts/lib/build-commit.ts` adds the commit. `scripts/stage-local-server.ts` uses it for the server on the PC. An agent that builds a server in another way sets `APP_VERSION` to the version with its commit, and gives the script that swaps the server the same text.
 
+The version of a server built here carries `-dev.`, as in `0.1.17-dev.20261227.1+1a2b3c4d5`. That part keeps it away from the public releases: such a server refuses the app's own server update, downloads no release by itself, and a phone shows it as up to date. A server named without it takes the next official release over the fork's build.
+
 ## Exceptions
 
 - **A page that an agent writes to the phone** (`app:/pages/`, `writePage`) opens at once. It is for trying a page without a release, and a release must not depend on it. A copy of the sound studio opens only while it is newer than the page that came with the app.

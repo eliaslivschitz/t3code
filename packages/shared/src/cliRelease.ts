@@ -90,6 +90,13 @@ export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   return channel === "nightly" || channel === "preview" ? channel : "stable";
 }
 
+/** A build made outside the release pipeline, such as `0.1.17-dev.20261227.1+abc`. No public
+ * release continues it: one installed over it drops that build's own changes, and its database
+ * can hold changes the release cannot read. Its successor is staged on its machine. */
+export function isCustomBuildVersion(version: string): boolean {
+  return /^[^-+]+-dev\./.test(version);
+}
+
 /** Whether updating between these versions crosses Stable and Nightly. Preview builds cross nothing.
  * Hosts refuse a crossing outside a track switch, which checks the database first. */
 export function crossesReleaseTrack(fromVersion: string, toVersion: string): boolean {

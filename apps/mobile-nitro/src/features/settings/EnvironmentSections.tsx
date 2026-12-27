@@ -300,7 +300,9 @@ export function ServerUpdateSection(props: {
       : release === null
         ? null
         : release.targetVersion === null
-          ? m(msg("You are up to date."))
+          ? props.outdated
+            ? m(msg("No newer version is available yet."))
+            : m(msg("You are up to date."))
           : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   return (

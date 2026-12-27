@@ -22,6 +22,7 @@ import {
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
+  isCustomBuildVersion,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
 
@@ -1107,6 +1108,8 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
   const completed: Array<string> = [];
   // A staged update has no launcher record until the user requests installation.
   let newest = input.preserveUpdateFor;
+  // No release is the update of a custom build, so one staged beside it is unused.
+  const customOnly = newest !== undefined && isCustomBuildVersion(newest);
   for (const version of entries) {
     if (version.startsWith(PINNED_RUNTIME_STAGING_PREFIX)) {
       // A crashed or interrupted install leaves its staging directory behind.
@@ -1137,6 +1140,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       if (
         newest !== undefined &&
         cliReleaseChannelOf(version) === cliReleaseChannelOf(newest) &&
+        (!customOnly || isCustomBuildVersion(version)) &&
         compareExactServiceVersions(version, newest) > 0
       ) {
         newest = version;

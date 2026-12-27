@@ -42,6 +42,7 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly serverVersion?: string;
 }
 
 // Three full days before the test clock's start, so background staging runs.
@@ -170,7 +171,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provide(NodeCrypto.layer),
   );
   yield* secrets.set("environment-uptime", alwaysOnHistory);
-  const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+  const selfUpdate = yield* ServerSelfUpdate.make(options.serverVersion).pipe(
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
@@ -284,6 +285,23 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       yield* TestClock.adjust("1 hour");
       expect([...service.urls, ...desktop.urls]).toEqual([]);
       expect([...service.order, ...desktop.order]).toEqual([]);
+    }),
+  );
+
+  it.effect("a custom build takes no release, to install or to stage", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, urls } = yield* makeHarness({
+        serverVersion: "1.0.0-dev.20261227.1+8d8413692",
+      });
+      // Background staging asks with stageOnly, so refusing it is what keeps a release out.
+      for (const stageOnly of [false, true]) {
+        expect(
+          (yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly }).pipe(Effect.flip))
+            .reason,
+        ).toContain("custom build");
+      }
+      expect(urls).toEqual([]);
+      expect(order).toEqual([]);
     }),
   );
 
