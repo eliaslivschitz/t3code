@@ -469,6 +469,38 @@ const readRecentBuildOutcomes = Effect.fn("AndroidReleaseBuildStatus.readRecentB
   },
 );
 
+const readLatestSuccessAtForSha = Effect.fn("AndroidReleaseBuildStatus.readLatestSuccessAtForSha")(
+  function* (releaseDir: string, sha: string, nowMs: number): Effect.fn.Return<number | null> {
+    const buildsDir = NodePath.join(releaseDir, "builds");
+    const prefix = `${sha}-`;
+    const entries = yield* tryIo(() => NodeFSP.readdir(buildsDir)).pipe(
+      Effect.orElseSucceed(() => [] as Array<string>),
+    );
+    const matching = entries.filter((name) => name.startsWith(prefix) && name.endsWith(".json"));
+    let latest: number | null = null;
+    for (const name of matching) {
+      const fullPath = NodePath.join(buildsDir, name);
+      const stat = yield* tryIo(() => NodeFSP.stat(fullPath)).pipe(Effect.option);
+      if (Option.isNone(stat) || !stat.value.isFile()) continue;
+      const raw = yield* readFileOpt(fullPath);
+      if (Option.isNone(raw)) continue;
+      const parsed = decodeBuildOutcome(raw.value);
+      if (Option.isNone(parsed)) continue;
+      if (!isSuccessfulOutcome(parsed.value)) continue;
+      const finishedAt = parsed.value.finishedAt ? Date.parse(parsed.value.finishedAt) : Number.NaN;
+      const at = Number.isFinite(finishedAt)
+        ? finishedAt
+        : Math.abs(nowMs - stat.value.mtimeMs) < 365 * 24 * 3_600_000
+          ? Math.round(stat.value.mtimeMs)
+          : null;
+      if (at !== null && (latest === null || at > latest)) {
+        latest = at;
+      }
+    }
+    return latest;
+  },
+);
+
 interface TerminalFailureSummary {
   readonly sourceSha: string;
   readonly stage: string;
@@ -855,7 +887,32 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       return false;
     })();
 
-    let latestCleanSuccessAt: number | null = null;
+    const watcherUpdatedAt =
+      Option.isSome(watcher) && watcher.value.updatedAt
+        ? Date.parse(watcher.value.updatedAt)
+        : Number.NaN;
+
+    // Ground-truth completion time of lastCompletedSha so a newer manual retry failure on the
+    // same SHA is never hidden, while failures older than that completion stay suppressed.
+    let lastCompletedSuccessAt: number | null = null;
+    if (lastCompletedSha !== null) {
+      const outcomeAt = yield* readLatestSuccessAtForSha(input.releaseDir, lastCompletedSha, nowMs);
+      if (outcomeAt !== null) {
+        lastCompletedSuccessAt = outcomeAt;
+      } else if (
+        Option.isSome(watcher) &&
+        Number.isFinite(watcherUpdatedAt) &&
+        (watcher.value.lastExitCode === 0 ||
+          (watcher.value.lastAttemptedSha === lastCompletedSha &&
+            watcher.value.lastExitCode !== 1) ||
+          (watcher.value.lastAttemptedSha === undefined &&
+            watcher.value.lastExitCode === undefined))
+      ) {
+        lastCompletedSuccessAt = watcherUpdatedAt;
+      }
+    }
+
+    let latestCleanSuccessAt: number | null = lastCompletedSuccessAt;
     for (const outcome of recentOutcomes) {
       if (!isSuccessfulOutcome(outcome)) continue;
       if (latestCleanSuccessAt === null || outcome.finishedAtMs > latestCleanSuccessAt) {
@@ -870,11 +927,8 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       latestCleanSuccessAt = effectiveProgress.updatedAt;
     }
 
-    const isFailureSuperseded = (sourceSha: string, failureAt: number): boolean => {
-      if (sourceSha === lastCompletedSha) return true;
-      if (latestCleanSuccessAt !== null && latestCleanSuccessAt >= failureAt) return true;
-      return false;
-    };
+    const isFailureSuperseded = (failureAt: number): boolean =>
+      latestCleanSuccessAt !== null && latestCleanSuccessAt >= failureAt;
 
     // Resolve the newest unresolved build failure across build-progress.json and terminal
     // failures/*.json using actual failure timestamps (never mutable watcher.updatedAt).
@@ -887,7 +941,7 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       effectiveProgress &&
       effectiveProgress.state === "failed" &&
       nowMs - effectiveProgress.updatedAt < RECENT_WINDOW_MS &&
-      !isFailureSuperseded(effectiveProgress.sourceSha, effectiveProgress.updatedAt)
+      !isFailureSuperseded(effectiveProgress.updatedAt)
     ) {
       const p = effectiveProgress;
       const matchingFailureRecord = recentFailures.find(
@@ -952,10 +1006,6 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       watcher.value.lastExitCode !== 0
         ? watcher.value.lastAttemptedSha
         : null;
-    const watcherUpdatedAt =
-      Option.isSome(watcher) && watcher.value.updatedAt
-        ? Date.parse(watcher.value.updatedAt)
-        : Number.NaN;
 
     let recordFailure: {
       readonly at: number;
@@ -969,7 +1019,7 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
           ? watcherUpdatedAt
           : null);
       if (effectiveAt === null || nowMs - effectiveAt >= RECENT_WINDOW_MS) continue;
-      if (isFailureSuperseded(record.sourceSha, effectiveAt)) continue;
+      if (isFailureSuperseded(effectiveAt)) continue;
       if (recordFailure === null || effectiveAt > recordFailure.at) {
         recordFailure = {
           at: effectiveAt,

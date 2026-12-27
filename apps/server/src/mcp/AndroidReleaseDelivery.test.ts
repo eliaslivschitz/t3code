@@ -1150,3 +1150,147 @@ it.effect(
       }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect(
+  "surfaces a newer manual failure on lastCompletedSha while still rejecting older failures superseded by completion",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+      yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+      const now = yield* Clock.currentTimeMillis;
+
+      // 1. Earlier completion on shaX (even >24h ago, with watcher restart afterward) must NOT hide
+      //    a newer manual retry failure on the same shaX (neither as idle nor as delivering).
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-manual-same-sha-"));
+        try {
+          NodeFS.mkdirSync(NodePath.join(dir, "builds"), { recursive: true });
+          NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+          const shaX = "9".repeat(40);
+          // Previous successful build completed 30h ago.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "builds", `${shaX}-8001.json`),
+            JSON.stringify({
+              sha: shaX,
+              pid: 8001,
+              attemptId: "att-old-ok",
+              exitCode: 0,
+              startedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 31 * 3_600_000)),
+              finishedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 30 * 3_600_000)),
+            }),
+          );
+          // Watcher restarted recently while still holding lastCompletedSha = shaX.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastCompletedSha: shaX,
+              lastAttemptedSha: shaX,
+              lastExitCode: 0,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 2_000)),
+            }),
+          );
+          // New manual retry of shaX fails 30s ago.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "failed",
+              sourceSha: shaX,
+              pid: 8002,
+              attemptId: "att-manual-fail",
+              stage: "build-apk:lite",
+              startedAt: now - 90_000,
+              updatedAt: now - 30_000,
+              jobs: [
+                { variant: "plus", action: "apk", status: "published", versionCode: 99 },
+                { variant: "lite", action: "apk", status: "failed", reason: "Manual retry failed" },
+              ],
+              error: { stage: "build-apk:lite", message: "Manual retry failed" },
+            }),
+          );
+          yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('j-plus-99','queued')`;
+          yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+            'd-plus-99','plus',99,'j-plus-99','offered',${now - 35_000},
+            ${JSON.stringify({ sourceSha: shaX, variant: "plus", kind: "apk" })},NULL,1
+          )`;
+
+          const manualFail = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(manualFail.build?.state).toBe("failed");
+          expect(manualFail.build?.sourceSha).toBe(shaX);
+          expect(manualFail.build?.error?.message).toBe("Manual retry failed");
+
+          // Same case without builds/<sha>-*.json (using watcher-state completion timestamp < failureAt).
+          NodeFS.rmSync(NodePath.join(dir, "builds", `${shaX}-8001.json`));
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastCompletedSha: shaX,
+              lastAttemptedSha: shaX,
+              lastExitCode: 0,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 300_000)),
+            }),
+          );
+          const manualFailNoOutcome = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(manualFailNoOutcome.build?.state).toBe("failed");
+          expect(manualFailNoOutcome.build?.sourceSha).toBe(shaX);
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      // 2. Regression check: an OLD failure on shaX BEFORE shaX later completed cleanly
+      //    must still be rejected (both via watcher-state and via builds/ outcome).
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-old-fail-cleared-"));
+        try {
+          NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+          const shaX = "e".repeat(40);
+          yield* sql`DELETE FROM android_release_intent`;
+          yield* sql`DELETE FROM android_update_mailbox_jobs`;
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "failures", `${shaX.slice(0, 12)}-old-terminal.json`),
+            JSON.stringify({
+              sourceSha: shaX,
+              attemptId: "att-old-fail",
+              stage: "build-apk:plus",
+              message: "Old failure before clean completion",
+              recordedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 300_000)),
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastCompletedSha: shaX,
+              lastAttemptedSha: shaX,
+              lastExitCode: 0,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 60_000)),
+            }),
+          );
+          const supersededByWatcher = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(supersededByWatcher.build).toBeNull();
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
