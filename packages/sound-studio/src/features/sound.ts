@@ -1,7 +1,8 @@
 import { forgetLearning } from "../voice-learning.ts";
 import type { App, Voice } from "../app.ts";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
-import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import type { Json, StudioToolAction } from "@t3tools/client-runtime/studio/protocol";
+import { diffGraphChanges, formatGraphDiffToast } from "../pipe.ts";
 import { openMic, type Mic } from "../audio.ts";
 import { COLUMN, ROW, type Field, type Graph as AnyGraph } from "../board.ts";
 import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.ts";
@@ -208,7 +209,8 @@ class SoundDesk implements Desk {
     });
   };
   drop = (id: string) => this.shelf.drop(id);
-  load(graph: AnyGraph, savedId?: string) {
+  load(graph: AnyGraph, savedId?: string, label?: string) {
+    this.board.pipelineName = label ?? "";
     this.board.replace(clean(graph as Graph));
     if (!savedId) this.follow(undefined);
     // Loading from the shelf also lays out the graph in this turn.
@@ -216,6 +218,54 @@ class SoundDesk implements Desk {
       queueMicrotask(() => {
         this.follow({ id: savedId, saved: graph, loaded: structuredClone(this.board.graph) });
       });
+  }
+
+  tools(): readonly StudioToolAction[] {
+    const source = this.board.results ? this.board.take?.name || this.board.results.sourceName : "";
+    const runSummary = source ? `מקור: ${source}` : undefined;
+    return [
+      {
+        id: "words",
+        title: "תמלול לפי צומת",
+        note: runSummary ?? "טקסט מתומלל עם מקור, פייפליין וזמן הרצה",
+        icon: "words",
+      },
+      {
+        id: "time",
+        title: "ציר זמן שמע",
+        note: runSummary ?? "רצועות שמע ודוברים לאורך ההרצה",
+        icon: "time",
+      },
+      {
+        id: "test",
+        title: "ניסוי והשוואת מסלולים",
+        note: "השוואת דיוק ומהירות בין ענפים בקנבס",
+        icon: "test",
+      },
+      {
+        id: "takes",
+        title: "הקלטות וקבצי מקור",
+        note: `${this.board.takes.length + 1} מקורות זמינים (כולל דוגמה)`,
+        icon: "takes",
+      },
+      {
+        id: "voices",
+        title: "קולות ומילים שמורים",
+        note: `${this.board.voices.length} דגימות קול במכשיר`,
+        icon: "mic",
+      },
+    ];
+  }
+
+  openTool(id: string) {
+    if (id === "voices") {
+      this.voices();
+      return;
+    }
+    if (id === "words" || id === "time" || id === "test" || id === "takes") {
+      this.board.tab = id;
+      this.shell.read();
+    }
   }
 
   private syncSaved() {
@@ -236,8 +286,17 @@ class SoundDesk implements Desk {
         toast("הקנבס השמור השתנה. כדי לטעון אותו מחדש פותחים את רשימת הקנבסים.");
       return;
     }
-    this.load(structuredClone(next.graph), next.id);
-    if (this.shell.desk === this) this.shell.canvas.fit();
+    const prevGraph = structuredClone(this.board.graph);
+    const nextGraph = structuredClone(next.graph);
+    const diff = diffGraphChanges(prevGraph, nextGraph);
+    this.load(nextGraph, next.id, next.name);
+    if (this.shell.desk === this) {
+      this.shell.canvas.fit();
+      if (diff) {
+        this.shell.canvas.highlightChanges(diff);
+        toast(formatGraphDiffToast(diff));
+      }
+    }
   }
 
   offers = (def: NodeDef) => !missingHere(def, this.board.here);
@@ -313,13 +372,124 @@ class SoundDesk implements Desk {
         )
       : undefined;
   }
-  /** Which processor the node runs on. */
+  private nodeResultCard(id: string) {
+    const { board } = this,
+      def = board.def(id),
+      results = board.results;
+    if (!def.outputs.length) return undefined;
+    const metaParts = results
+      ? [
+          results.pipelineName || board.pipelineLabel(results.graph),
+          board.take?.name || results.sourceName,
+          results.createdAt
+            ? new Date(results.createdAt).toLocaleTimeString("he", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "",
+        ].filter(Boolean)
+      : [];
+    const meta = metaParts.join(" · ");
+
+    if (results) {
+      for (const port of def.outputs) {
+        const key = `${id}.${port.id}`;
+        const lane = results.lanes.get(key);
+        if (!lane) continue;
+        if (lane.kind === "text") {
+          const items = results.text(key);
+          const fullText = items
+            .map((i) => i.text)
+            .join(" ")
+            .trim();
+          return h(
+            "div",
+            { class: "node-result" },
+            h(
+              "div",
+              { class: "node-result-head" },
+              h("span", {}, "תוצאת הצומת"),
+              fullText
+                ? iconButton("העתקת תוצאת הצומת", "copy", () => {
+                    void navigator.clipboard
+                      .writeText(fullText)
+                      .then(() => toast("תוצאת הצומת הועתקה"))
+                      .catch(() => toast("הדפדפן לא מאפשר העתקה כאן"));
+                  })
+                : undefined,
+            ),
+            meta ? h("div", { class: "node-result-meta" }, meta) : undefined,
+            h("div", { class: "node-result-text" }, fullText || "הצומת רץ אך לא זוהה בו טקסט."),
+          );
+        }
+        if (lane.kind === "audio" && lane.samples > 0) {
+          const playing = board.hearing === key && board.player.playing;
+          return h(
+            "div",
+            { class: "node-result" },
+            h(
+              "div",
+              { class: "node-result-head" },
+              h("span", {}, `פלט שמע (${clock(lane.samples / SR)})`),
+              iconButton(
+                playing ? "עצירת האזנה" : "האזנה לפלט הצומת",
+                playing ? "pause" : "play",
+                () => {
+                  void board.hear(key);
+                },
+              ),
+            ),
+            meta ? h("div", { class: "node-result-meta" }, meta) : undefined,
+          );
+        }
+        if (lane.kind === "speakers") {
+          const countSpeakers = new Set([...lane.items.values()].map((s) => s.speaker)).size;
+          return h(
+            "div",
+            { class: "node-result" },
+            h(
+              "div",
+              { class: "node-result-head" },
+              h("span", {}, `תוצאת הצומת · ${countSpeakers} דוברים`),
+              button("ציר זמן", "time", () => this.openTool("time"), { class: "b quiet" }),
+            ),
+            meta ? h("div", { class: "node-result-meta" }, meta) : undefined,
+          );
+        }
+        if (lane.kind === "events") {
+          return h(
+            "div",
+            { class: "node-result" },
+            h(
+              "div",
+              { class: "node-result-head" },
+              h("span", {}, `תוצאת הצומת · ${lane.items.length} אירועים`),
+            ),
+            meta ? h("div", { class: "node-result-meta" }, meta) : undefined,
+          );
+        }
+      }
+    }
+    if (def.role === "source") return undefined;
+    return h(
+      "div",
+      { class: "node-result" },
+      h("div", { class: "node-result-head" }, h("span", {}, "תוצאת הצומת")),
+      h(
+        "div",
+        { class: "node-result-meta" },
+        "עוד אין הרצה בצומת הזה. הפעל את הפייפליין כדי לראות כאן את הפלט שלו.",
+      ),
+    );
+  }
+  /** Node result card + which processor the node runs on. */
   below(id: string) {
     const { board, shell } = this,
       { here } = board,
       n = board.node(id)!,
-      can = devicesOf(n, here);
-    if ((!modelsOf(n).length && !board.def(id).tool) || !can.length) return undefined;
+      can = devicesOf(n, here),
+      resultCard = this.nodeResultCard(id);
+    if ((!modelsOf(n).length && !board.def(id).tool) || !can.length) return resultCard;
     const names = ["cpu", "gpu", "npu"] as const,
       places = placesOf(n, here.native),
       place = board.state(id)?.place,
@@ -332,39 +502,42 @@ class SoundDesk implements Desk {
               ? "NPU עובד רק מתוך T3Code+‎ בטלפון."
               : "אין GPU זמין לעמוד הזה.",
         );
-    return h(
-      "div",
-      { class: "field" },
-      h("span", { class: "label" }, "על מה לרוץ"),
+    return [
+      resultCard,
       h(
         "div",
-        { class: "seg" },
-        names.map((d) =>
-          h(
-            "button",
-            {
-              type: "button",
-              "aria-pressed": String(n.device === d),
-              disabled: !can.includes(d),
-              onclick: () => {
-                board.setDevice(id, d);
-                shell.again();
+        { class: "field" },
+        h("span", { class: "label" }, "על מה לרוץ"),
+        h(
+          "div",
+          { class: "seg" },
+          names.map((d) =>
+            h(
+              "button",
+              {
+                type: "button",
+                "aria-pressed": String(n.device === d),
+                disabled: !can.includes(d),
+                onclick: () => {
+                  board.setDevice(id, d);
+                  shell.again();
+                },
               },
-            },
-            DEVICE_NAMES[d],
+              DEVICE_NAMES[d],
+            ),
           ),
         ),
+        why.length ? h("small", {}, [...new Set(why)].join(" ")) : undefined,
+        places.length > 1
+          ? h(
+              "small",
+              {},
+              `הצומת משלב כמה מודלים. חלק מהם רצים על ${DEVICE_NAMES[places.find((d) => d !== n.device)!]}.`,
+            )
+          : undefined,
+        place ? h("small", {}, place) : undefined,
       ),
-      why.length ? h("small", {}, [...new Set(why)].join(" ")) : undefined,
-      places.length > 1
-        ? h(
-            "small",
-            {},
-            `הצומת משלב כמה מודלים. חלק מהם רצים על ${DEVICE_NAMES[places.find((d) => d !== n.device)!]}.`,
-          )
-        : undefined,
-      place ? h("small", {}, place) : undefined,
-    );
+    ];
   }
   actions(id: string) {
     const { board, shell } = this,

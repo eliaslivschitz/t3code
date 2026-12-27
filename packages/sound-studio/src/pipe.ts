@@ -1,6 +1,7 @@
 import { applyChanges, changesBetween, mergeEdit } from "@t3tools/client-runtime/studio/changes";
 import type {
   StudioChange,
+  StudioToolAction,
   StudioTopic,
   StudioTopics,
   StudioValues,
@@ -458,7 +459,13 @@ export class PipeDesk extends PipeEdit implements Desk {
     if (mine.problems.length || merged.conflicts)
       return open ? this.refresh() : this.put(graph, kept.base);
     const next = this.toGraph(merged.values);
-    return this.put(next, now, place(next, graph));
+    const diff = open ? diffGraphChanges(graph, next) : undefined;
+    this.put(next, now, place(next, graph));
+    if (diff && this.shell.desk === this) {
+      this.shell.canvas.highlightChanges(diff);
+      toast(formatGraphDiffToast(diff));
+    }
+    return;
   }
   private edits({ base, graph }: Draft) {
     const { values, problems } = this.fromGraph(this.whole(graph, base), base);
@@ -743,6 +750,12 @@ export class PipeDesk extends PipeEdit implements Desk {
   openTab(id: string) {
     this.panel.show(id);
     if (this.shell.narrow.matches) this.shell.read();
+  }
+  tools(): readonly StudioToolAction[] {
+    return this.panel.tabsMeta();
+  }
+  openTool(id: string) {
+    this.openTab(id);
   }
 
   /** The canvases of this feature. `null` when there is no list here. */
@@ -1171,6 +1184,41 @@ class PipeFace implements Face {
   get none() {
     return this.desk.none;
   }
+}
+
+export function diffGraphChanges(prev: Graph, next: Graph) {
+  const prevNodes = new Map(prev.nodes.map((n) => [n.id, JSON.stringify(n.params)]));
+  const prevWires = new Set(prev.wires.map((w) => `${w.from}:${w.out}->${w.to}:${w.in}`));
+  const addedNodes = next.nodes.filter((n) => !prevNodes.has(n.id)).map((n) => n.id);
+  const changedNodes = next.nodes
+    .filter((n) => prevNodes.has(n.id) && prevNodes.get(n.id) !== JSON.stringify(n.params))
+    .map((n) => n.id);
+  const addedWires = next.wires
+    .map((w) => `${w.from}:${w.out}->${w.to}:${w.in}`)
+    .filter((key) => !prevWires.has(key));
+  if (!addedNodes.length && !changedNodes.length && !addedWires.length) return undefined;
+  return { addedNodes, changedNodes, addedWires };
+}
+
+export function formatGraphDiffToast(diff: {
+  readonly addedNodes: readonly string[];
+  readonly changedNodes: readonly string[];
+  readonly addedWires: readonly string[];
+}) {
+  const parts: string[] = [];
+  if (diff.addedNodes.length)
+    parts.push(
+      diff.addedNodes.length === 1 ? "נוסף צומת" : `נוספו ${diff.addedNodes.length} צמתים`,
+    );
+  if (diff.changedNodes.length)
+    parts.push(
+      diff.changedNodes.length === 1 ? "צומת עודכן" : `${diff.changedNodes.length} צמתים עודכנו`,
+    );
+  if (diff.addedWires.length)
+    parts.push(
+      diff.addedWires.length === 1 ? "חיבור חדש" : `${diff.addedWires.length} חיבורים חדשים`,
+    );
+  return `הקנבס עודכן: ${parts.join(" · ")}`;
 }
 
 export const pipeFeature = (pipe: Pipe, server: Server, store: Store): Feature => ({

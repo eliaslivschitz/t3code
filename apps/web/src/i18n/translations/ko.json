@@ -21255,11 +21255,9 @@
     ["version"],
     "을(를) 다시 설치하세요."
   ],
-  "beb5e887d05e6b3a": "다시 실행",
   "a603eec21fd47433": "화면에 맞추기",
   "b0da8f3b42836ab7": "카드 정리",
   "a9b9894e066d7c07": "템플릿 및 저장 항목",
-  "a3e7b630e7d48bcc": "캔버스 작업",
   "df162abdb36b8891": "노드 추가",
   "3b8acdb14b33d855": "노드",
   "9e415f0ae5ad30e1": "제공자 업데이트가 중단되었습니다",
@@ -24606,5 +24604,6 @@
   "240d7fb19faae448": "Where the time went",
   "dec483893666588d": "Longest steps",
   "78258a630e2c20fe": [["environment"], "에서 연결됨"],
-  "07f3fda0c3f835b7": [["total"], "개 중 ", ["reachable"], "개에 연결 가능"]
+  "07f3fda0c3f835b7": [["total"], "개 중 ", ["reachable"], "개에 연결 가능"],
+  "f993130aa235a7c0": "Studio 작업"
 }

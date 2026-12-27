@@ -60,12 +60,25 @@ const empty = (kind: Kind): Lane =>
 export class Results {
   readonly lanes = new Map<string, Lane>();
   graph: Graph;
+  createdAt: number;
+  sourceName: string;
+  pipelineName: string;
   /** Rises with every change, so a view knows when it is out of date. */
   version = 0;
   /** What each node cost, kept with the results so branches can be compared later. */
   costs: Record<string, { rate: number; devices: readonly Device[] }> = {};
-  constructor(graph: Graph) {
+  constructor(
+    graph: Graph,
+    meta?: {
+      readonly createdAt?: number;
+      readonly sourceName?: string;
+      readonly pipelineName?: string;
+    },
+  ) {
     this.graph = graph;
+    this.createdAt = meta?.createdAt ?? Date.now();
+    this.sourceName = meta?.sourceName ?? "";
+    this.pipelineName = meta?.pipelineName ?? "";
   }
   add(key: string, kind: Kind, item: Item) {
     let lane = this.lanes.get(key);
@@ -119,6 +132,9 @@ export class Results {
     const strip = (s: Strip) => ({ step: s.step, data: s.data.slice(0, s.length) });
     return {
       graph: structuredClone(this.graph),
+      createdAt: this.createdAt,
+      sourceName: this.sourceName,
+      pipelineName: this.pipelineName,
       costs: this.costs,
       lanes: [...this.lanes].map(([key, l]) => [
         key,
@@ -132,7 +148,11 @@ export class Results {
   }
   static load(saved: unknown): Results {
     const s = saved as ReturnType<Results["save"]>,
-      r = new Results(s.graph),
+      r = new Results(s.graph, {
+        ...(typeof s.createdAt === "number" ? { createdAt: s.createdAt } : {}),
+        ...(typeof s.sourceName === "string" ? { sourceName: s.sourceName } : {}),
+        ...(typeof s.pipelineName === "string" ? { pipelineName: s.pipelineName } : {}),
+      }),
       strip = (x: { step: number; data: Uint8Array }) => new Strip(x.step, x.data);
     r.costs = s.costs;
     for (const [key, raw] of s.lanes as [string, never][]) {

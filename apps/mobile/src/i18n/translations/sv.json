@@ -13083,8 +13083,6 @@
   "a87c05459518cd4a": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller ta bort det först.",
   "7fa8a4d836b4d075": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "df162abdb36b8891": "Lägg till nod",
-  "a3e7b630e7d48bcc": "Åtgärder för arbetsyta",
-  "beb5e887d05e6b3a": "Gör om",
   "b0da8f3b42836ab7": "Ordna kort",
   "a9b9894e066d7c07": "Mallar och sparade",
   "895fa5806e9d7771": ["Ljud · ", ["size"]],
@@ -16660,5 +16658,11 @@
   "a5d534393985b2b4": "Pilarna visar var agenterna på varje dator kan arbeta.",
   "af62f47adc48f93d": "Publik",
   "97fbdbbff412a096": [["connected"], " av ", ["total"], " anslutna"],
-  "07f3fda0c3f835b7": [["reachable"], " av ", ["total"], " nåbara"]
+  "07f3fda0c3f835b7": [["reachable"], " av ", ["total"], " nåbara"],
+  "f993130aa235a7c0": "Studio-åtgärder",
+  "fb5c8f81e8083f72": "Arbetsyta",
+  "8c94c5e82de4d0a1": "Byt pipeline",
+  "07c0228ccabbb5af": "Öppna Studio",
+  "a17d5364be5269db": "Körresultat och verktyg",
+  "7f3e5dff6c93e8de": "Visa chatt"
 }

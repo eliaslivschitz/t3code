@@ -109,6 +109,13 @@ export interface StudioFocus {
   readonly graphSummary?: string | undefined;
 }
 
+export interface StudioToolAction {
+  readonly id: string;
+  readonly title: string;
+  readonly note?: string | undefined;
+  readonly icon?: string | undefined;
+}
+
 export type StudioToolbarAction =
   | "choose"
   | "go"
@@ -118,6 +125,8 @@ export type StudioToolbarAction =
   | "tidy"
   | "add"
   | "boards"
+  | "results"
+  | "tool"
   | "focus"
   | "unfocus";
 
@@ -134,6 +143,7 @@ export interface StudioToolbar {
   readonly canAdd?: boolean | undefined;
   readonly editable?: boolean | undefined;
   readonly focus?: StudioFocus | undefined;
+  readonly tools?: readonly StudioToolAction[] | undefined;
 }
 
 export type FromStudio =
@@ -155,7 +165,12 @@ export type FromStudio =
   | { readonly t: "covered"; readonly covered: boolean };
 
 export type ToStudio =
-  | { readonly t: "toolbar"; readonly action: StudioToolbarAction; readonly revision: number }
+  | {
+      readonly t: "toolbar";
+      readonly action: StudioToolbarAction;
+      readonly revision: number;
+      readonly tool?: string | undefined;
+    }
   /** Answers `hello`. A later one means that the app started over: watches must be opened again. */
   | {
       readonly t: "ready";

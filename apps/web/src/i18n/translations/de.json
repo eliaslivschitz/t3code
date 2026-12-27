@@ -22441,11 +22441,9 @@
     ["version"],
     " erneut über die Update-Schaltfläche."
   ],
-  "beb5e887d05e6b3a": "Wiederholen",
   "a603eec21fd47433": "An Bildschirm anpassen",
   "b0da8f3b42836ab7": "Karten anordnen",
   "a9b9894e066d7c07": "Vorlagen und Gespeichertes",
-  "a3e7b630e7d48bcc": "Canvas-Aktionen",
   "df162abdb36b8891": "Knoten hinzufügen",
   "3b8acdb14b33d855": "Knoten",
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
@@ -25896,5 +25894,6 @@
   "240d7fb19faae448": "Where the time went",
   "dec483893666588d": "Longest steps",
   "78258a630e2c20fe": ["Verknüpft von ", ["environment"]],
-  "07f3fda0c3f835b7": [["reachable"], " von ", ["total"], " erreichbar"]
+  "07f3fda0c3f835b7": [["reachable"], " von ", ["total"], " erreichbar"],
+  "f993130aa235a7c0": "Studio-Aktionen"
 }

@@ -46,17 +46,22 @@ import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { StudioActionsSheet } from "./StudioActionsSheet";
 import { buildThreadHeaderActions, type ThreadMenuRow } from "./threadHeaderItems";
 
 /** The thread bar's chrome, shared by saved threads and drafts. */
 interface StudioTitle {
   readonly controls: ThreadStudioControls;
   readonly close: () => void;
+  readonly onOpenThreadPage?: (() => void) | undefined;
+  readonly onOpenThreadActions?: (() => void) | undefined;
 }
 
 export function ThreadBar(props: {
   readonly studio?: StudioTitle | undefined;
   readonly onOpenStudio?: (() => void) | undefined;
+  /** Shows a pinned Studio toggle button in the header's right-side action slot (same slot as Chat toggle when Studio is open). */
+  readonly showStudioToggle?: boolean | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
@@ -76,6 +81,7 @@ export function ThreadBar(props: {
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
+  const [studioSheetOpen, setStudioSheetOpen] = useState(false);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
@@ -141,6 +147,20 @@ export function ThreadBar(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const studio = props.studio?.controls;
+  if (!studio && studioSheetOpen) setStudioSheetOpen(false);
+  const chatActions: ReadonlyArray<AppBarAction> | undefined =
+    !studio && props.showStudioToggle && props.onOpenStudio
+      ? [
+          {
+            accessibilityLabel: gt`Open Studio`,
+            icon: "waveform",
+            onPress: props.onOpenStudio,
+            separateBackground: false,
+            pinned: true,
+          },
+          ...(props.actions ?? []),
+        ]
+      : props.actions;
   const bar = (
     <AppBar
       title={props.title}
@@ -149,9 +169,9 @@ export function ThreadBar(props: {
             interactiveTitle: (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${props.title} · ${studio.picker} · ${studio.title}`}
+                accessibilityLabel={`${studio.picker} · ${studio.title}`}
                 onPress={studio.choose}
-                className="min-h-10 flex-row items-center gap-1"
+                className="min-h-10 flex-row items-center gap-1.5"
               >
                 <SymbolView
                   name="arrow.triangle.branch"
@@ -159,19 +179,27 @@ export function ThreadBar(props: {
                   tintColorClassName="accent-primary-text"
                 />
                 <View className="shrink">
-                  <AppText numberOfLines={1} className="text-xs font-semibold">
-                    {props.title}
-                  </AppText>
-                  <AppText numberOfLines={1} className="text-xs text-muted-foreground">
-                    {studio.title}
+                  <View className="flex-row items-center gap-1">
+                    <AppText
+                      textRole="footnote"
+                      numberOfLines={1}
+                      className="shrink font-t3-semibold text-header-foreground"
+                    >
+                      {studio.title}
+                    </AppText>
+                    <SymbolView
+                      name="chevron.down"
+                      size={11}
+                      tintColorClassName="accent-foreground-muted"
+                    />
+                  </View>
+                  <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
+                    {studio.picker}
                   </AppText>
                 </View>
               </Pressable>
             ),
             optionsVersion: studio,
-            onClose: props.studio?.close,
-            closeAccessibilityLabel: gt`Return to chat`,
-            closeIcon: "bubble.left.and.bubble.right" as const,
           }
         : {
             titleMenu: { items: titleMenu, paneWidth: panes.contentPaneWidth },
@@ -197,6 +225,7 @@ export function ThreadBar(props: {
                       accessibilityLabel: gt`Add node`,
                       icon: "plus" as const,
                       onPress: studio.add,
+                      separateBackground: false,
                       pinned: true,
                     },
                   ]
@@ -211,66 +240,56 @@ export function ThreadBar(props: {
                       ? "checkmark"
                       : "play",
                 onPress: studio.go,
+                separateBackground: false,
                 pinned: true,
                 disabled: studio.disabled,
                 destructive: studio.stopping || studio.icon === "record",
               },
-            ]
-          : props.actions
-      }
-      menus={
-        studio
-          ? [
               {
-                title: gt`Canvas actions`,
-                icon: "ellipsis.circle",
-                items: [
-                  {
-                    id: "undo",
-                    title: gt`Undo`,
-                    icon: "arrow.uturn.backward",
-                    disabled: !studio.canUndo,
-                    onPress: studio.undo,
-                  },
-                  {
-                    id: "redo",
-                    title: gt`Redo`,
-                    icon: "arrow.uturn.forward",
-                    disabled: !studio.canRedo,
-                    onPress: studio.redo,
-                  },
-                  {
-                    id: "fit",
-                    title: gt`Fit to screen`,
-                    icon: "arrow.up.left.and.arrow.down.right",
-                    onPress: studio.fit,
-                  },
-                  {
-                    id: "tidy",
-                    title: gt`Tidy cards`,
-                    icon: "flowchart",
-                    onPress: studio.tidy,
-                  },
-                  {
-                    id: "boards",
-                    title: gt`Templates and saved`,
-                    icon: "square.grid.2x2",
-                    onPress: studio.boards,
-                  },
-                ],
+                accessibilityLabel: gt`Show chat`,
+                icon: "bubble.left.and.bubble.right" as const,
+                onPress: props.studio!.close,
+                separateBackground: false,
+                pinned: true,
+              },
+              {
+                accessibilityLabel: gt`Studio actions`,
+                icon: "ellipsis.circle" as const,
+                onPress: () => setStudioSheetOpen(true),
+                separateBackground: false,
+                pinned: true,
               },
             ]
-          : props.menu
-            ? [props.menu]
-            : []
+          : chatActions
       }
+      menus={studio ? [] : props.menu ? [props.menu] : []}
       hideBottomBorder
     />
   );
-  if (!thread || !customFor || customFor !== snoozeKey) return bar;
+  const studioSheet =
+    studio && studioSheetOpen ? (
+      <StudioActionsSheet
+        studio={studio}
+        onClose={() => setStudioSheetOpen(false)}
+        onSwitchToChat={props.studio?.close}
+        onOpenThreadPage={props.studio?.onOpenThreadPage}
+        onOpenThreadActions={props.studio?.onOpenThreadActions}
+      />
+    ) : null;
+  if (!thread || !customFor || customFor !== snoozeKey) {
+    return studioSheet ? (
+      <>
+        {bar}
+        {studioSheet}
+      </>
+    ) : (
+      bar
+    );
+  }
   return (
     <>
       {bar}
+      {studioSheet}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
         <CustomSnoozeSheet
           onClose={() => setCustomFor(null)}
@@ -310,6 +329,7 @@ export function useOpenInDevinRow(
 export function ThreadHeader(props: {
   readonly studio?: StudioTitle | undefined;
   readonly onOpenStudio?: (() => void) | undefined;
+  readonly showStudioToggle?: boolean | undefined;
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
@@ -361,8 +381,17 @@ export function ThreadHeader(props: {
 
   return (
     <ThreadBar
-      studio={props.studio}
+      studio={
+        props.studio
+          ? {
+              ...props.studio,
+              onOpenThreadPage: props.onOpenThreadPage,
+              onOpenThreadActions: props.onOpenActionsInspector,
+            }
+          : undefined
+      }
       onOpenStudio={props.onOpenStudio}
+      showStudioToggle={props.showStudioToggle}
       thread={props.thread}
       title={props.title}
       subtitle={props.subtitle}

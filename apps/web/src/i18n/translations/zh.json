@@ -20878,11 +20878,9 @@
     ["version"],
     "。"
   ],
-  "beb5e887d05e6b3a": "重做",
   "a603eec21fd47433": "适配屏幕",
   "b0da8f3b42836ab7": "整理卡片",
   "a9b9894e066d7c07": "模板与已保存",
-  "a3e7b630e7d48bcc": "画布操作",
   "df162abdb36b8891": "添加节点",
   "3b8acdb14b33d855": "节点",
   "9e415f0ae5ad30e1": "提供方更新已中断",
@@ -24216,5 +24214,6 @@
   "240d7fb19faae448": "Where the time went",
   "dec483893666588d": "Longest steps",
   "78258a630e2c20fe": ["关联自 ", ["environment"]],
-  "07f3fda0c3f835b7": ["可访问 ", ["reachable"], "/", ["total"]]
+  "07f3fda0c3f835b7": ["可访问 ", ["reachable"], "/", ["total"]],
+  "f993130aa235a7c0": "Studio 操作"
 }

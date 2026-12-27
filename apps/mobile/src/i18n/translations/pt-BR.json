@@ -13194,8 +13194,6 @@
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "7fa8a4d836b4d075": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
   "df162abdb36b8891": "Adicionar nó",
-  "a3e7b630e7d48bcc": "Ações da tela",
-  "beb5e887d05e6b3a": "Refazer",
   "b0da8f3b42836ab7": "Organizar cartões",
   "a9b9894e066d7c07": "Modelos e salvos",
   "895fa5806e9d7771": ["Áudio · ", ["size"]],
@@ -16800,5 +16798,11 @@
   "a5d534393985b2b4": "As setas mostram onde os agentes de cada máquina podem trabalhar.",
   "af62f47adc48f93d": "Pública",
   "97fbdbbff412a096": [["connected"], " de ", ["total"], " conectados"],
-  "07f3fda0c3f835b7": [["reachable"], " de ", ["total"], " acessíveis"]
+  "07f3fda0c3f835b7": [["reachable"], " de ", ["total"], " acessíveis"],
+  "f993130aa235a7c0": "Ações do Studio",
+  "fb5c8f81e8083f72": "Tela",
+  "8c94c5e82de4d0a1": "Trocar pipeline",
+  "07c0228ccabbb5af": "Abrir Studio",
+  "a17d5364be5269db": "Resultados de execução e ferramentas",
+  "7f3e5dff6c93e8de": "Mostrar chat"
 }

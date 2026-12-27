@@ -13239,8 +13239,6 @@
   "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "7fa8a4d836b4d075": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
   "df162abdb36b8891": "Knoten hinzufügen",
-  "a3e7b630e7d48bcc": "Canvas-Aktionen",
-  "beb5e887d05e6b3a": "Wiederholen",
   "b0da8f3b42836ab7": "Karten anordnen",
   "a9b9894e066d7c07": "Vorlagen und Gespeichertes",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
@@ -16850,5 +16848,11 @@
   "a5d534393985b2b4": "Die Pfeile zeigen, auf welchen Rechnern die Agenten des jeweiligen Rechners arbeiten können.",
   "af62f47adc48f93d": "Öffentlich",
   "97fbdbbff412a096": [["connected"], " von ", ["total"], " verbunden"],
-  "07f3fda0c3f835b7": [["reachable"], " von ", ["total"], " erreichbar"]
+  "07f3fda0c3f835b7": [["reachable"], " von ", ["total"], " erreichbar"],
+  "f993130aa235a7c0": "Studio-Aktionen",
+  "fb5c8f81e8083f72": "Arbeitsfläche",
+  "8c94c5e82de4d0a1": "Pipeline wechseln",
+  "07c0228ccabbb5af": "Studio öffnen",
+  "a17d5364be5269db": "Ausführungsergebnisse und Werkzeuge",
+  "7f3e5dff6c93e8de": "Chat anzeigen"
 }

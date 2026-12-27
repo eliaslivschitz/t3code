@@ -218,6 +218,7 @@ export class Engine {
     clips: ReadonlyMap<string, Track>,
     resumed?: Resumed,
     stillVisible?: () => boolean,
+    pipelineName?: string,
   ): Promise<void> {
     await this.cancel();
     if (stillVisible && !stillVisible()) return;
@@ -228,6 +229,8 @@ export class Engine {
         name,
         created: Date.now(),
         samples: 0,
+        source: "mic",
+        ...(pipelineName ? { pipeline: pipelineName } : {}),
         ...(ephemeral ? {} : { open: true }),
       },
       { id } = recording,
@@ -305,7 +308,7 @@ export class Engine {
       }
     }
     this.mic = mic;
-    this.begin(graph, recording, clips);
+    this.begin(graph, recording, clips, pipelineName);
     this.head = resumed?.from ?? 0;
     this.tracks.set(
       `mic/${id}`,
@@ -329,13 +332,19 @@ export class Engine {
     this.o.onChange();
   }
   /** Runs the graph over sound that already exists, as fast as the device allows. */
-  async file(graph: Graph, recording: Recording, source: Track, clips: ReadonlyMap<string, Track>) {
+  async file(
+    graph: Graph,
+    recording: Recording,
+    source: Track,
+    clips: ReadonlyMap<string, Track>,
+    pipelineName?: string,
+  ) {
     await this.cancel();
     this.ephemeral = false;
     const turn = ++this.turn,
       all = new Map(clips);
     for (const n of graph.nodes) if (n.type === "mic") all.set(n.id, source);
-    this.begin(graph, recording, all);
+    this.begin(graph, recording, all, pipelineName);
     this.phase = "file";
     this.end = Math.max(0, ...[...all.values()].map((t) => t.samples));
     this.o.onChange();
@@ -345,11 +354,20 @@ export class Engine {
     this.o.onChange();
     if (turn === this.turn) void this.feed();
   }
-  private begin(graph: Graph, recording: Recording, clips: ReadonlyMap<string, Track>) {
+  private begin(
+    graph: Graph,
+    recording: Recording,
+    clips: ReadonlyMap<string, Track>,
+    pipelineName?: string,
+  ) {
     this.graph = structuredClone(graph);
     this.free();
     this.recording = recording;
-    this.results = new Results(this.graph);
+    this.results = new Results(this.graph, {
+      createdAt: Date.now(),
+      sourceName: recording.name,
+      ...(pipelineName ? { pipelineName } : {}),
+    });
     this.states.clear();
     this.tracks = new Map();
     this.clips = new Map(clips);

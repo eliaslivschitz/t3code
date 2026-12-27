@@ -12,6 +12,8 @@ export interface Recording {
   readonly name: string;
   readonly created: number;
   readonly samples: number;
+  readonly source?: "mic" | "file" | "demo";
+  readonly pipeline?: string;
   /** Still set after a crash, which is how an interrupted recording is recognised. */
   readonly open?: boolean;
   readonly gaps?: readonly Gap[];

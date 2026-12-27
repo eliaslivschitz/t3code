@@ -14238,8 +14238,6 @@
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "df162abdb36b8891": "Dodaj węzeł",
-  "a3e7b630e7d48bcc": "Akcje płótna",
-  "beb5e887d05e6b3a": "Ponów",
   "b0da8f3b42836ab7": "Uporządkuj karty",
   "a9b9894e066d7c07": "Szablony i zapisane",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
@@ -17935,5 +17933,11 @@
   "a5d534393985b2b4": "Strzałki pokazują, gdzie mogą pracować agenci z danego urządzenia.",
   "af62f47adc48f93d": "Publiczne",
   "97fbdbbff412a096": ["Połączonych: ", ["connected"], " z ", ["total"]],
-  "07f3fda0c3f835b7": ["Dostępne ", ["reachable"], " z ", ["total"]]
+  "07f3fda0c3f835b7": ["Dostępne ", ["reachable"], " z ", ["total"]],
+  "f993130aa235a7c0": "Akcje Studio",
+  "fb5c8f81e8083f72": "Kanwa",
+  "8c94c5e82de4d0a1": "Zmień potok",
+  "07c0228ccabbb5af": "Otwórz Studio",
+  "a17d5364be5269db": "Wyniki uruchomienia i narzędzia",
+  "7f3e5dff6c93e8de": "Pokaż czat"
 }

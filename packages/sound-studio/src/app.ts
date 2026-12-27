@@ -60,6 +60,8 @@ export class App extends Board<GraphNode, NodeDef> {
   /** The recording shown in the panel. It is the running one while something runs. */
   take: Recording | undefined;
   results: Results | undefined;
+  /** Human label for the loaded preset or saved canvas, carried into run attribution. */
+  pipelineName = "";
   /** What was really said, for scoring. */
   said = "";
   names: Record<string, string> = {};
@@ -141,7 +143,13 @@ export class App extends Board<GraphNode, NodeDef> {
     for (const { id, samples, running } of takes) {
       const created = parseInt(id.slice(1), 36),
         known = this.takes.find((t) => t.id === id),
-        recording: Recording = known ?? { id, name: nameAt(created), created, samples: 0 },
+        recording: Recording = known ?? {
+          id,
+          name: nameAt(created),
+          created,
+          samples: 0,
+          source: "mic",
+        },
         have = await store.stored(id),
         // Whole blocks only: the last one is still filling up on the phone.
         from = Math.floor(have / STORED_BLOCK) * STORED_BLOCK;
@@ -310,6 +318,14 @@ export class App extends Board<GraphNode, NodeDef> {
     await this.rejoining;
     return this.engine.phase === "live";
   }
+  pipelineLabel(graph: Graph = this.graph) {
+    if (this.pipelineName && graph === this.graph) return this.pipelineName;
+    if (graph.nodes.some((n) => n.type === "other-voices")) return "אני + קולות אחרים";
+    if (graph.nodes.some((n) => n.type === "voiceprint")) return "מיקוד בקול שלי";
+    if (graph.nodes.some((n) => n.type === "mic")) return "אולפן קול · מיקרופון";
+    if (graph.nodes.some((n) => n.type === "speak")) return "הקראת טקסט";
+    return "אולפן קול";
+  }
   async record(current: () => boolean) {
     if (await this.recording()) return;
     this.player.stop();
@@ -319,6 +335,7 @@ export class App extends Board<GraphNode, NodeDef> {
       await this.clips(this.graph),
       undefined,
       current,
+      this.pipelineLabel(),
     );
     if (!current()) return;
     this.at = 0;
@@ -337,10 +354,17 @@ export class App extends Board<GraphNode, NodeDef> {
             name: "דוגמה בעברית",
             created: 0,
             samples: (await this.demoTrack()).samples,
+            source: "demo",
           }),
       track = (await this.trackOf(take.id))!;
     this.player.stop();
-    await this.engine.file(this.graph, take, track, await this.clips(this.graph));
+    await this.engine.file(
+      this.graph,
+      take,
+      track,
+      await this.clips(this.graph),
+      this.pipelineLabel(),
+    );
     this.names = {};
     this.followed();
     const aloud = take === TYPED && this.engine.recording === TYPED && this.aloud();
@@ -430,6 +454,8 @@ export class App extends Board<GraphNode, NodeDef> {
       name: file.name.replace(/\.[^.]+$/, ""),
       created: Date.now(),
       samples: x.length,
+      source: "file",
+      pipeline: this.pipelineLabel(),
     });
     await this.reload();
     return id;

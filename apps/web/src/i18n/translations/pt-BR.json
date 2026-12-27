@@ -22380,11 +22380,9 @@
     ["version"],
     " novamente pelo botão de atualização."
   ],
-  "beb5e887d05e6b3a": "Refazer",
   "a603eec21fd47433": "Ajustar à tela",
   "b0da8f3b42836ab7": "Organizar cartões",
   "a9b9894e066d7c07": "Modelos e salvos",
-  "a3e7b630e7d48bcc": "Ações da tela",
   "df162abdb36b8891": "Adicionar nó",
   "3b8acdb14b33d855": "Nó",
   "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
@@ -25847,5 +25845,6 @@
   "240d7fb19faae448": "Where the time went",
   "dec483893666588d": "Longest steps",
   "78258a630e2c20fe": ["Vinculado a partir de ", ["environment"]],
-  "07f3fda0c3f835b7": [["reachable"], " de ", ["total"], " acessíveis"]
+  "07f3fda0c3f835b7": [["reachable"], " de ", ["total"], " acessíveis"],
+  "f993130aa235a7c0": "Ações do Studio"
 }

@@ -15,18 +15,17 @@ import {
   ChevronDownIcon,
   CircleIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderKanbanIcon,
   LayoutGridIcon,
   Maximize2Icon,
   PlayIcon,
   PlusIcon,
-  Redo2Icon,
   SquareIcon,
-  Undo2Icon,
   WorkflowIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { observeResize } from "../../lib/observeResize";
 
 const StudioPage = lazy(async () => ({
@@ -111,26 +110,6 @@ export function ThreadStudioToolbar() {
         <Button
           variant="ghost"
           size="icon-sm"
-          disabled={!controls.canUndo}
-          aria-label={gt`Undo`}
-          title={gt`Undo`}
-          onClick={controls.undo}
-        >
-          <Undo2Icon className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          disabled={!controls.canRedo}
-          aria-label={gt`Redo`}
-          title={gt`Redo`}
-          onClick={controls.redo}
-        >
-          <Redo2Icon className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
           aria-label={gt`Fit to screen`}
           title={gt`Fit to screen`}
           onClick={controls.fit}
@@ -155,6 +134,30 @@ export function ThreadStudioToolbar() {
         >
           <FolderKanbanIcon className="size-4" />
         </Button>
+        {(controls.tools?.length ?? 0) > 0 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={gt`Studio actions`}
+                  title={gt`Studio actions`}
+                />
+              }
+            >
+              <EllipsisIcon className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {controls.tools?.map((tool) => (
+                <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>
+                  <FileTextIcon className="size-4" />
+                  {tool.title}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
       </div>
       <div className="sm:hidden">
         <Menu>
@@ -163,22 +166,14 @@ export function ThreadStudioToolbar() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={gt`Canvas actions`}
-                title={gt`Canvas actions`}
+                aria-label={gt`Studio actions`}
+                title={gt`Studio actions`}
               />
             }
           >
             <EllipsisIcon className="size-4" />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem disabled={!controls.canUndo} onClick={controls.undo}>
-              <Undo2Icon className="size-4" />
-              {gt`Undo`}
-            </MenuItem>
-            <MenuItem disabled={!controls.canRedo} onClick={controls.redo}>
-              <Redo2Icon className="size-4" />
-              {gt`Redo`}
-            </MenuItem>
             <MenuItem onClick={controls.fit}>
               <Maximize2Icon className="size-4" />
               {gt`Fit to screen`}
@@ -191,6 +186,13 @@ export function ThreadStudioToolbar() {
               <FolderKanbanIcon className="size-4" />
               {gt`Templates and saved`}
             </MenuItem>
+            {(controls.tools?.length ?? 0) > 0 ? <MenuSeparator /> : null}
+            {controls.tools?.map((tool) => (
+              <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>
+                <FileTextIcon className="size-4" />
+                {tool.title}
+              </MenuItem>
+            ))}
           </MenuPopup>
         </Menu>
       </div>

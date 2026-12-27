@@ -785,7 +785,20 @@ export function NewTaskDraftScreen(props: {
         submittedThreadParams(
           String(message.environmentId),
           String(message.threadId),
-          studioOpen ? { ...props.studioPlace, env: String(message.environmentId) } : undefined,
+          studioOpen
+            ? {
+                ...props.studioPlace,
+                ...(studioControls?.focus?.feature
+                  ? {
+                      feature: studioControls.focus.feature,
+                      ...(studioControls.focus.canvasId
+                        ? { at: studioControls.focus.canvasId }
+                        : {}),
+                    }
+                  : {}),
+                env: String(message.environmentId),
+              }
+            : undefined,
         ),
       ),
     );
@@ -1229,6 +1242,7 @@ export function NewTaskDraftScreen(props: {
                   : undefined
               }
               onOpenStudio={!studioOpen ? () => setStudioOpen(true) : undefined}
+              showStudioToggle={!studioOpen}
               title={gt`Studio`}
               subtitle={selectedEnvironmentLabel}
             />

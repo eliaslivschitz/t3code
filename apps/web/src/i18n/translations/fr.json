@@ -22471,11 +22471,9 @@
     ["version"],
     " depuis le bouton de mise à jour."
   ],
-  "beb5e887d05e6b3a": "Rétablir",
   "a603eec21fd47433": "Ajuster à l'écran",
   "b0da8f3b42836ab7": "Ranger les cartes",
   "a9b9894e066d7c07": "Modèles et enregistrés",
-  "a3e7b630e7d48bcc": "Actions du canevas",
   "df162abdb36b8891": "Ajouter un nœud",
   "3b8acdb14b33d855": "Nœud",
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
@@ -25952,5 +25950,6 @@
   "240d7fb19faae448": "Where the time went",
   "dec483893666588d": "Longest steps",
   "78258a630e2c20fe": ["Associé depuis ", ["environment"]],
-  "07f3fda0c3f835b7": [["reachable"], " sur ", ["total"], " accessibles"]
+  "07f3fda0c3f835b7": [["reachable"], " sur ", ["total"], " accessibles"],
+  "f993130aa235a7c0": "Actions Studio"
 }
