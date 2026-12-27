@@ -3,6 +3,7 @@ import { composerRequiresModifier } from "@t3tools/client-runtime/composer-short
 import { GeminiLiveButton } from "./GeminiLiveButton";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
+import { webTranscripts } from "../../speech/recordingTranscripts";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -116,6 +117,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { createPortal, flushSync } from "react-dom";
@@ -178,7 +180,7 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
-import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
+import { liveProviderNames, recordingEditorText } from "@t3tools/client-runtime/voice-input";
 import { useLiveCall } from "../../speech/liveCall";
 import { liveCaptionsBannerItem } from "./liveCaptionsBanner";
 import {
@@ -987,6 +989,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
+  const recordingCaption = useSyncExternalStore(webTranscripts.subscribe, () =>
+    questionAttachmentTarget ? "" : webTranscripts.draft(environmentId, composerFiles),
+  );
+  const editorPrompt = recordingEditorText(prompt, recordingCaption);
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
     const contextIds = new Set(collectInlineContextIds(prompt));
@@ -1739,11 +1745,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly separateRecording?: boolean },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
-      appendReference: questionAttachmentTarget === null,
+      appendReference: questionAttachmentTarget === null && !options?.separateRecording,
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {
@@ -1912,7 +1918,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptRef.current = prompt;
   }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
   if (!activePendingProgress) {
-    const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
+    const boundedCursor = promptCursorClamper.clamp(editorPrompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
   }
 
@@ -2134,6 +2140,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       return;
     }
+    if (recordingCaption) {
+      if (!textChanged || nextPrompt === editorPrompt) {
+        setComposerCursor(nextCursor);
+        return;
+      }
+      webTranscripts.edited(environmentId, composerFiles);
+    }
     onTypingGuardDraftChange();
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
@@ -2232,7 +2245,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
-      files: composerFiles,
+      // A microphone recording sits beside the text. Replacing all its words must keep the audio.
+      files: composerFiles.filter(
+        (file) => voiceMessageDuration(file) === null || inlineFileIdSet.has(file.id),
+      ),
       queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
         ({ attachment, contextIds }) => ({
           attachment,
@@ -2366,7 +2382,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     contextIds: string[];
   } => {
     const editorSnapshot = composerEditorRef.current?.readSnapshot();
-    if (editorSnapshot) {
+    if (editorSnapshot && !(recordingCaption && editorSnapshot.value === editorPrompt)) {
       return editorSnapshot;
     }
     return {
@@ -2437,7 +2453,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     acceptsAudio,
     attachAudio: async (wav) => {
       const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
+      const { staged } = await stageComposerAttachments([file], { separateRecording: true });
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
       saveVoiceRecording(file);
       return file;
@@ -5410,7 +5426,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+                    value={
+                      activePendingProgress ? activePendingProgress.customAnswer : editorPrompt
+                    }
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}

@@ -109,7 +109,7 @@ export function useComposerAttachmentIntake(input: {
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly separateRecording?: boolean },
   ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
@@ -178,6 +178,7 @@ export function useComposerAttachmentIntake(input: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
+      readonly separateRecording?: boolean;
       readonly focus?: boolean;
     },
   ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
@@ -346,11 +347,14 @@ export function useComposerAttachmentIntake(input: {
       selection: { start: number; end: number } | undefined,
       addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
+      const { addedIds, committedIds } = addComposerFilesToDraft(
+        files,
+        options?.separateRecording ? { ...addOptions, separateRecording: true } : addOptions,
+      );
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
-      if (storedFiles.length > 0) {
+      if (storedFiles.length > 0 && !options?.separateRecording) {
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),

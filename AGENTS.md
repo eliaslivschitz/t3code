@@ -147,6 +147,8 @@ Read the matching doc before changing code in that area; code review enforces th
 
 ## Taste
 
+- When a configuration error tells someone where to fix it, make the message itself an accessible action that opens that exact setting or canvas in the right environment. Preserve the draft and selection. Use the same destination as the regular controls, and keep plain error text when no destination is available.
+
 - Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb.
 - Client mutations use `createEnvironmentRpcCommand`, declare protected methods in `CLIENT_GUARDED_RPC_SCOPES`, and gate UI with `permissionAtom` (server stays authoritative). Keep raw RPC clients inside `rpc/`.
 - Server features are Effect services using `Effect.fn("Service.operation")` with thin transport handlers; see [02_effect-services.md](docs/internals/02_effect-services.md).

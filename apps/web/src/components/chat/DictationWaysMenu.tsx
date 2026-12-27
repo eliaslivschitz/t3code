@@ -55,7 +55,15 @@ export function DictationWaysMenu({
   const choose = async (id: string) => {
     if (await menu.current?.choose(id)) onChosen();
   };
-  const { ways, choosing, trouble } = view;
+  const { ways, choosing, trouble, repair } = view;
+  const openCanvas = (
+    place: NonNullable<DictationWaysView["repair"]> | { feature: "dictation" },
+  ) => {
+    onChosen();
+    const { feature, ...search } = place;
+    if (!openInChat(place))
+      void router.navigate({ to: "/studio/{-$feature}", params: { feature }, search });
+  };
   const group = (label: string, saved: boolean) => {
     const list = (ways ?? []).filter((way) => way.saved === saved);
     return list.length === 0 ? null : (
@@ -83,7 +91,13 @@ export function DictationWaysMenu({
 
   return (
     <>
-      {trouble === undefined ? null : (
+      {trouble === undefined ? null : repair ? (
+        <MenuItem onClick={() => openCanvas(repair)} className="max-w-80 whitespace-normal">
+          <span dir="auto" className="text-xs text-destructive underline">
+            {trouble}
+          </span>
+        </MenuItem>
+      ) : (
         <p role="alert" dir="auto" className="max-w-80 px-2 py-1 text-xs text-destructive">
           {trouble}
         </p>
@@ -109,15 +123,7 @@ export function DictationWaysMenu({
       {showOpenCanvas ? (
         <>
           <MenuSeparator />
-          <MenuItem
-            onClick={() => {
-              if (!openInChat({ feature: "dictation" }))
-                void router.navigate({
-                  to: "/studio/{-$feature}",
-                  params: { feature: "dictation" },
-                });
-            }}
-          >
+          <MenuItem onClick={() => openCanvas({ feature: "dictation" })}>
             <T>Open the canvas</T>
           </MenuItem>
         </>

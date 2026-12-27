@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { webTranscripts } from "~/speech/recordingTranscripts";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -17,7 +18,10 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -1412,6 +1416,64 @@ it.each([
   await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
 });
+
+it.each(["untouched", "edited", "cleared"])(
+  "keeps the recording and sends caption text only after editing (%s)",
+  async (action) => {
+    const thread = threadWithHistory("voice-edit-" + action, 1);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    using _uploads = acceptAttachmentUploads();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    const file = new File([new Uint8Array(32044)], "recording-1700000000001.wav", {
+      type: "audio/wav",
+    });
+    const recording = {
+      type: "file" as const,
+      id: "voice-test",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    };
+    useComposerDraftStore.getState().addFiles(threadRef, [recording], { appendReference: false });
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0]
+          ?.uploadedAttachmentId,
+      ).toBe("upload-1"),
+    );
+    await webTranscripts.capture(ENVIRONMENT_ID, recording, async () => "בוקר טוב");
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toHaveTextContent("בוקר טוב");
+    await userEvent.click(editor);
+    await userEvent.keyboard("{End}");
+    if (action === "edited") await userEvent.keyboard("!");
+    if (action === "cleared") {
+      await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+      await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+    }
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          text: action === "edited" ? "בוקר טוב!" : ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          attachments: [expect.objectContaining({ id: "upload-1", type: "file" })],
+        }),
+      ),
+    );
+  },
+);
 
 it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {
   const thread = threadWithHistory("thread-voice-reload", 1);

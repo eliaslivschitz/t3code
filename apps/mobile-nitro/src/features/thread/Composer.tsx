@@ -208,7 +208,7 @@ import {
   isLocalAppleSpeechAvailable,
 } from "../voice/voiceSession.ts";
 import { nitroTranscripts } from "../../state/recordingTranscripts.ts";
-import { transcribeLocalRecording } from "@t3tools/client-runtime/voice-input";
+import { recordingEditorText, transcribeLocalRecording } from "@t3tools/client-runtime/voice-input";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -938,6 +938,20 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
+  const caption = useSyncExternalStore(nitroTranscripts.subscribe, () =>
+    nitroTranscripts.draft(environmentId, attachments),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native editor owns its document, while Send reads draftRef.
+  useLayoutEffect(() => {
+    const handle = editor.current;
+    if (!handle) return;
+    const text = recordingEditorText(draftRef.current, caption);
+    if (handle.readDocument().text === text) return;
+    handle.setDocument(
+      { text, selectionStart: text.length, selectionEnd: text.length },
+      latestChipsFor.current(text),
+    );
+  }, [caption]);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
@@ -2155,7 +2169,7 @@ export const Composer = memo(function Composer(props: {
                 }}
                 onAttach={(handle) => {
                   editor.current = handle;
-                  const text = draftRef.current;
+                  const text = recordingEditorText(draftRef.current, caption);
                   handle.setDocument(
                     {
                       text,
@@ -2170,6 +2184,10 @@ export const Composer = memo(function Composer(props: {
                   };
                 }}
                 onChange={(state) => {
+                  if (caption) {
+                    if (state.text === recordingEditorText(draftRef.current, caption)) return;
+                    nitroTranscripts.edited(environmentId, attachments);
+                  }
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
                   if (
                     offeredPromptSuggestion !== null &&
