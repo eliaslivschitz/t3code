@@ -45,6 +45,8 @@ export type SideChatMessage = Pick<
   readonly titleSeed: string;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
   readonly overviewSideChat?: true;
+  /** Starts the side chat in the background without opening its panel tab. */
+  readonly background?: true;
 };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
@@ -89,15 +91,17 @@ export function useSideChat(input: {
     threadRef: ScopedThreadRef,
     content: SideChatStart,
     reuseUnconfirmed = true,
-  ): Promise<boolean> => {
+  ): Promise<ScopedThreadRef | null> => {
     const { message, draft } = content;
     const { runtimeMode, modelSelection } = input.readSettings();
     const readShell = (targetThreadId: ThreadId) =>
       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
     const turnKey = message === undefined ? undefined : sideChatTurnKey(message);
     const overview = message?.overviewSideChat;
+    const background = message?.background === true;
+    const silent = Boolean(overview) || background;
     const reused =
-      !overview && reuseUnconfirmed
+      !silent && reuseUnconfirmed
         ? unconfirmedForks.readReusable(threadRef, readShell, turnKey)
         : null;
     const { targetThreadId, commandId } = reused ?? {
@@ -110,7 +114,7 @@ export function useSideChat(input: {
         environmentId: targetRef.environmentId,
         input: { threadId: targetThreadId, messageId: reused.messageId },
       });
-      if (isAtomCommandInterrupted(confirmed)) return false;
+      if (isAtomCommandInterrupted(confirmed)) return null;
       if (confirmed._tag === "Failure" || !confirmed.value) {
         const warning = [
           m(SIDE_CHAT_UNCONFIRMED),
@@ -127,14 +131,14 @@ export function useSideChat(input: {
         void confirmation?.then((forget) => {
           if (forget) unconfirmedForks.clear(threadRef, commandId, turnKey);
         });
-        return false;
+        return null;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
       useRightPanelStore.getState().openThread(threadRef, targetThreadId);
-      return true;
+      return targetRef;
     }
     // Stored before sending so a reload while the fork is in flight still resends it.
-    if (!overview) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
+    if (!silent) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -149,12 +153,12 @@ export function useSideChat(input: {
     if (fork._tag === "Failure") {
       if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(threadRef, commandId);
       reportFailure(fork, m(msg("Could not start a side chat.")));
-      return false;
+      return null;
     }
     if (!(await waitForThreadShell(targetRef))) {
       if (reused !== null) unconfirmedForks.clear(threadRef, commandId);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
-      return false;
+      return null;
     }
     unconfirmedForks.clear(threadRef, commandId);
     const sideChat = readShell(targetThreadId);
@@ -166,7 +170,7 @@ export function useSideChat(input: {
           sideChat.lineage.parentThreadId !== threadRef.threadId))
     ) {
       input.onError(m(msg("The side chat is no longer available.")));
-      return false;
+      return null;
     }
     // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
@@ -188,7 +192,7 @@ export function useSideChat(input: {
       if (mode._tag === "Failure") {
         reportFailure(mode, m(msg("Could not set the side chat's permission mode.")));
         discard();
-        return false;
+        return null;
       }
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
@@ -197,12 +201,13 @@ export function useSideChat(input: {
         titleSeed,
         draftAttachments: _draftAttachments,
         overviewSideChat: _overview,
+        background: _background,
         ...turnMessage
       } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
 
-      if (!overview) {
+      if (!silent) {
         unconfirmedForks.write(
           threadRef,
           { targetThreadId, commandId: turnId, messageId },
@@ -229,7 +234,7 @@ export function useSideChat(input: {
           discard();
         }
         reportFailure(turn, m(msg("Could not send the side chat message.")));
-        return false;
+        return null;
       }
       unconfirmedForks.clear(threadRef, turnId, turnKey);
     } else {
@@ -237,12 +242,12 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
-    if (!overview) useRightPanelStore.getState().openThread(threadRef, targetThreadId);
-    return true;
+    if (!silent) useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    return targetRef;
   };
-  const begin = async (content: SideChatStart) => {
+  const begin = async (content: SideChatStart): Promise<ScopedThreadRef | null> => {
     const { threadRef } = input;
-    if (!threadRef || pendingRef.current) return false;
+    if (!threadRef || pendingRef.current) return null;
     pendingRef.current = true;
     return start(threadRef, content).finally(() => {
       pendingRef.current = false;
@@ -250,7 +255,12 @@ export function useSideChat(input: {
   };
   return {
     available: input.threadRef !== null,
-    open: useStableCallback((message?: SideChatMessage) => begin(message ? { message } : {})),
+    open: useStableCallback(
+      async (message?: SideChatMessage) => (await begin(message ? { message } : {})) !== null,
+    ),
+    openBackground: useStableCallback((message: SideChatMessage) =>
+      begin({ message: { ...message, background: true } }),
+    ),
     openDraft: useStableCallback((draft: string) => {
       if (!input.threadRef || pendingRef.current) return false;
       void begin({ draft });

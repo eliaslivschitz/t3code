@@ -1,3 +1,6 @@
+import { splitAssistantChoices } from "@t3tools/shared/assistantChoices";
+import { AssistantChoicesCard } from "./AssistantChoicesCard";
+import { AssistantExplainBubble } from "./AssistantExplainBubble";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -104,12 +107,52 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               skills={ctx.skills}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onExplainConcept={
+                ctx.onExplain
+                  ? (term, contextSnippet) =>
+                      ctx.onExplain?.({
+                        messageId: row.message.id,
+                        text: term,
+                        ...(contextSnippet ? { contextSnippet } : {}),
+                      })
+                  : undefined
+              }
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
               mediaSizes={row.message.mediaSizes}
             />
           </AssistantCitationSource>
         </div>
+        {(() => {
+          const submitChoice = ctx.onSubmitAssistantChoice;
+          if (!submitChoice) return null;
+          return splitAssistantChoices(messageText)
+            .filter((part) => part.kind === "choices")
+            .map((part) => (
+              <AssistantChoicesCard
+                key={`choice:${part.sourceOffset}`}
+                block={part.block}
+                isLatestAssistantMessage={ctx.latestOpenChoiceMessageId === row.message.id}
+                canOperate={ctx.canOperateThread}
+                onSubmitChoice={submitChoice}
+              />
+            ));
+        })()}
+        {ctx.activeExplain &&
+        ctx.activeExplain.messageId === row.message.id &&
+        ctx.onCloseExplain &&
+        ctx.onRetryExplain &&
+        ctx.onOpenExplainSideChat &&
+        ctx.explainRuntimeMode ? (
+          <AssistantExplainBubble
+            target={ctx.activeExplain}
+            onClose={ctx.onCloseExplain}
+            onRetry={ctx.onRetryExplain}
+            onOpenSideChat={ctx.onOpenExplainSideChat}
+            runtimeMode={ctx.explainRuntimeMode}
+            modelSelection={ctx.explainModelSelection}
+          />
+        ) : null}
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (

@@ -191,3 +191,42 @@ export function buildPendingUserInputAnswers(
 
   return Object.fromEntries(entries);
 }
+
+/**
+ * Returns the immediate answer payload for a single-question, single-select tap.
+ * Returns null for multi-question forms, multi-select, typed custom answers, attachments,
+ * blocked drafts, or unknown option values so those keep their explicit Submit flow.
+ */
+export function resolveOneTapSingleSelectSubmission(
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+  questionId: string,
+  optionValue: string,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+): Record<string, PendingUserInputAnswer> | null {
+  if (questions.length !== 1) return null;
+  const question = questions[0];
+  if (!question || question.id !== questionId || question.multiSelect === true) return null;
+  const draft = drafts[question.id];
+  if (draft?.attachmentsBlocked) return null;
+  if ((draft?.attachmentCount ?? 0) > 0) return null;
+  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer) !== null) {
+    return null;
+  }
+  const resolved = resolvePendingUserInputOptionValue(question, optionValue);
+  if (resolved === null) return null;
+  return { [question.id]: resolved };
+}
+
+/**
+ * Guards explicit inline choices against stale messages, duplicate taps, and in-flight turns.
+ */
+export function canSubmitAssistantChoice(input: {
+  readonly isLatestAssistantMessage: boolean;
+  readonly isAnswered: boolean;
+  readonly isSending: boolean;
+  readonly canOperate: boolean;
+}): boolean {
+  return (
+    input.canOperate && input.isLatestAssistantMessage && !input.isAnswered && !input.isSending
+  );
+}

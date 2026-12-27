@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  canSubmitAssistantChoice,
   isPendingUserInputOptionSelected,
+  resolveOneTapSingleSelectSubmission,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -158,5 +160,107 @@ describe("buildPendingUserInputAnswers", () => {
         scope,
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveOneTapSingleSelectSubmission", () => {
+  it("submits immediately for a single-question single-select option", () => {
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [singleSelectQuestion],
+        singleSelectQuestion.id,
+        "Orchestration-first",
+        {},
+      ),
+    ).toEqual({ scope: "Orchestration-first" });
+
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [nativeChoiceQuestion],
+        nativeChoiceQuestion.id,
+        " first\t",
+        {},
+      ),
+    ).toEqual({ result: " first\t" });
+  });
+
+  it("refuses one-tap submit for multi-question, multi-select, typed text, attachments, or unknown options", () => {
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [singleSelectQuestion, compatQuestion],
+        singleSelectQuestion.id,
+        "Orchestration-first",
+        {},
+      ),
+    ).toBeNull();
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [{ ...singleSelectQuestion, multiSelect: true }],
+        singleSelectQuestion.id,
+        "Orchestration-first",
+        {},
+      ),
+    ).toBeNull();
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [singleSelectQuestion],
+        singleSelectQuestion.id,
+        "Orchestration-first",
+        { scope: { customAnswer: "Typed note" } },
+      ),
+    ).toBeNull();
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [singleSelectQuestion],
+        singleSelectQuestion.id,
+        "Orchestration-first",
+        { scope: { attachmentCount: 1 } },
+      ),
+    ).toBeNull();
+    expect(
+      resolveOneTapSingleSelectSubmission(
+        [singleSelectQuestion],
+        singleSelectQuestion.id,
+        "Not an option",
+        {},
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("canSubmitAssistantChoice", () => {
+  it("allows only the latest unanswered choice while idle and operable", () => {
+    expect(
+      canSubmitAssistantChoice({
+        isLatestAssistantMessage: true,
+        isAnswered: false,
+        isSending: false,
+        canOperate: true,
+      }),
+    ).toBe(true);
+    expect(
+      canSubmitAssistantChoice({
+        isLatestAssistantMessage: false,
+        isAnswered: false,
+        isSending: false,
+        canOperate: true,
+      }),
+    ).toBe(false);
+    expect(
+      canSubmitAssistantChoice({
+        isLatestAssistantMessage: true,
+        isAnswered: true,
+        isSending: false,
+        canOperate: true,
+      }),
+    ).toBe(false);
+    expect(
+      canSubmitAssistantChoice({
+        isLatestAssistantMessage: true,
+        isAnswered: false,
+        isSending: true,
+        canOperate: true,
+      }),
+    ).toBe(false);
   });
 });

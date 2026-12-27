@@ -2,9 +2,12 @@ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkill
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { AssistantExplainTarget } from "@t3tools/client-runtime/assistant-explain";
 import type {
+  ModelSelection,
   ProviderApprovalDecision,
   ResponseContextRecord,
+  RuntimeMode,
   RuntimeRequestId,
   WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
@@ -74,6 +77,21 @@ export interface TimelineRowSharedState {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
+  onSubmitAssistantChoice?: ((replyText: string, choiceId: string) => Promise<boolean>) | undefined;
+  latestOpenChoiceMessageId?: string | null | undefined;
+  activeExplain?: AssistantExplainTarget | null | undefined;
+  onExplain?:
+    | ((input: {
+        readonly messageId: string;
+        readonly text: string;
+        readonly contextSnippet?: string;
+      }) => void)
+    | undefined;
+  onCloseExplain?: (() => void) | undefined;
+  onRetryExplain?: (() => void) | undefined;
+  onOpenExplainSideChat?: ((sideChatRef: ScopedThreadRef) => void) | undefined;
+  explainRuntimeMode?: RuntimeMode | undefined;
+  explainModelSelection?: ModelSelection | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;

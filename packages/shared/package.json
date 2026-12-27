@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./assistantChoices": "./src/assistantChoices.ts",
+    "./assistantConcepts": "./src/assistantConcepts.ts",
     "./assistantInbox": "./src/assistantInbox.ts",
     "./serviceSelectionLock": "./src/serviceSelectionLock.ts",
     "./projectThreadTopics": "./src/projectThreadTopics.ts",

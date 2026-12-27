@@ -6,7 +6,13 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import {
+  BookOpenTextIcon,
+  CopyIcon,
+  MessagesSquareIcon,
+  QuoteIcon,
+  Volume2Icon,
+} from "lucide-react";
 import {
   type MouseEvent,
   use,
@@ -43,6 +49,7 @@ export function AssistantSelectionToolbar({
   onCite,
   getShortcutContext,
   onAskInSideChat,
+  onExplain,
   readFromHere,
 }: {
   viewport: HTMLElement | null;
@@ -52,6 +59,12 @@ export function AssistantSelectionToolbar({
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
+  /** Opens the anchored explanation bubble for the selected text via a background side chat. */
+  onExplain?: (input: {
+    readonly messageId: MessageId;
+    readonly text: string;
+    readonly contextSnippet?: string;
+  }) => void;
   /** Reads a reply aloud from the start of the selection. */
   readFromHere?: {
     readonly canRead: (messageId: MessageId) => boolean;
@@ -79,7 +92,7 @@ export function AssistantSelectionToolbar({
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;
     const citeButton = citeButtonRef.current;
-    if (citeButton && !citeButton.disabled) {
+    if (onCite) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
@@ -91,7 +104,18 @@ export function AssistantSelectionToolbar({
       ) {
         event.preventDefault();
         event.stopPropagation();
-        citeButton.click();
+        if (citeButton && !citeButton.disabled) {
+          citeButton.click();
+        } else if (
+          selection &&
+          selection.citation.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH
+        ) {
+          if (onCite(selection.citation, selection.sourceAnchor)) {
+            view.getSelection()?.removeAllRanges();
+            actionsRef.current?.cancel();
+            setSelection(null);
+          }
+        }
         return;
       }
     }
@@ -267,6 +291,29 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
+  const copySelection = () => {
+    const text = selection.citation.text;
+    void view.navigator.clipboard?.writeText(text).catch(() => {});
+    view.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  const explainSelection = () => {
+    if (!onExplain) return;
+    const contextSnippet = [
+      selection.citation.prefix ?? "",
+      selection.citation.text,
+      selection.citation.suffix ?? "",
+    ]
+      .join("")
+      .trim();
+    onExplain({
+      messageId: selection.citation.messageId,
+      text: selection.citation.text,
+      ...(contextSnippet ? { contextSnippet } : {}),
+    });
+    view.getSelection()?.removeAllRanges();
+    dismiss();
+  };
   const { messageId } = selection.citation;
   const readable = readFromHere?.canRead(messageId) === true;
   const read = () => {
@@ -275,7 +322,9 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  if (!onCite && !onAskInSideChat && !onExplain && !readable) return null;
+  // When onExplain is enabled, show the compact 2-button toolbar requested (Copy + Expand).
+  const compactExplainBar = onExplain !== undefined;
   return createPortal(
     <div
       ref={toolbarRef}
@@ -291,7 +340,19 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      {onCite ? (
+      {compactExplainBar ? (
+        <>
+          <Button type="button" size="sm" variant="ghost" onClick={copySelection}>
+            <CopyIcon aria-hidden="true" />
+            {gt({ context: "verb" })`Copy`}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={explainSelection}>
+            <BookOpenTextIcon aria-hidden="true" />
+            {gt`Expand`}
+          </Button>
+        </>
+      ) : null}
+      {!compactExplainBar && onCite ? (
         <Button
           ref={citeButtonRef}
           type="button"
@@ -308,13 +369,13 @@ export function AssistantSelectionToolbar({
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
       ) : null}
-      {onAskInSideChat ? (
+      {!compactExplainBar && onAskInSideChat ? (
         <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
           <MessagesSquareIcon aria-hidden="true" />
           {gt`Ask in side chat`}
         </Button>
       ) : null}
-      {readable ? (
+      {!compactExplainBar && readable ? (
         <Button type="button" size="sm" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}

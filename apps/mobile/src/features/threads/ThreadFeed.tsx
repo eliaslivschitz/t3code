@@ -1,3 +1,14 @@
+import type { AssistantExplainTarget } from "@t3tools/client-runtime/assistant-explain";
+import { splitAssistantChoices } from "@t3tools/shared/assistantChoices";
+import {
+  buildExplainPrompt,
+  linkifyAssistantConceptsMarkdown,
+  parseConceptHref,
+} from "@t3tools/shared/assistantConcepts";
+import { AssistantChoicesCard } from "./AssistantChoicesCard";
+import { AssistantExplainBubble } from "./AssistantExplainBubble";
+import { useStartSideChat } from "./useStartSideChat";
+import { uuidv4 } from "../../lib/uuid";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
@@ -100,6 +111,8 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  CommandId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
@@ -383,6 +396,7 @@ import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
+  useQuietThreadShell,
   useQuietThreadShellSelector,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
@@ -1529,6 +1543,14 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onExplain?:
+    | ((input: {
+        readonly messageId: string;
+        readonly text: string;
+        readonly contextSnippet?: string;
+      }) => void)
+    | undefined;
+  readonly linkifyConcepts?: boolean | undefined;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
@@ -1551,6 +1573,9 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
+  const conceptMarkdown = props.linkifyConcepts
+    ? linkifyAssistantConceptsMarkdown(liveMarkdown)
+    : liveMarkdown;
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
@@ -1576,7 +1601,17 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     ...props.linkHandlers,
     fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints, props.reply),
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
-    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
+    onLinkPress: (href) => {
+      const concept = parseConceptHref(href);
+      if (concept && props.onExplain && props.citationSource) {
+        props.onExplain({
+          messageId: String(props.citationSource.messageId),
+          text: concept,
+        });
+        return;
+      }
+      props.linkHandlers.onLinkPress(href, props.reply);
+    },
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
     linkCustomization: (href) =>
@@ -1586,10 +1621,21 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   return (
     <>
       <AssistantMarkdownBlocks
-        markdown={liveMarkdown}
+        markdown={conceptMarkdown}
         liveFoldPath={props.liveFoldPath}
         liveFolds={props.liveFolds}
         onCopyThought={props.onCopyThought}
+        onExplainText={
+          props.onExplain && props.citationSource
+            ? (text) => {
+                if (!text.trim()) return;
+                props.onExplain?.({
+                  messageId: String(props.citationSource!.messageId),
+                  text,
+                });
+              }
+            : undefined
+        }
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1663,6 +1709,7 @@ function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
+  readonly onExplainText?: ((text: string) => void) | undefined;
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
@@ -1731,6 +1778,7 @@ function AssistantMarkdownBlocks(props: {
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
         onCopyThought: props.onCopyThought,
+        onExplainText: props.onExplainText,
         onCiteText: props.onCiteText
           ? (text: string) =>
               props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
@@ -2261,6 +2309,24 @@ type AssistantMessageRowProps = {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  readonly canOperateThread?: boolean | undefined;
+  readonly isLatestAssistantMessage?: boolean | undefined;
+  readonly onSubmitAssistantChoice?:
+    | ((replyText: string, choiceId: string) => Promise<boolean>)
+    | undefined;
+  readonly activeExplain?: AssistantExplainTarget | null | undefined;
+  readonly onExplain?:
+    | ((input: {
+        readonly messageId: string;
+        readonly text: string;
+        readonly contextSnippet?: string;
+      }) => void)
+    | undefined;
+  readonly onCloseExplain?: (() => void) | undefined;
+  readonly onRetryExplain?: (() => void) | undefined;
+  readonly onOpenExplainSideChat?: ((sideChatRef: ScopedThreadRef) => void) | undefined;
+  readonly explainRuntimeMode?: import("@t3tools/contracts").RuntimeMode | undefined;
+  readonly explainModelSelection?: import("@t3tools/contracts").ModelSelection | undefined;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
   readonly onCancelPendingWorkRowCopy: () => void;
@@ -2309,6 +2375,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
+            onExplain={props.onExplain}
+            linkifyConcepts={showAssistantMeta && !message.streaming}
             liveFolds={props.markdownFolds}
             liveFoldPath={props.liveFoldPath}
             markdownStyles={props.markdownStyles}
@@ -2321,6 +2389,37 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             readAloudReadable={showAssistantMeta}
           />
         </MarkdownImageAvailableWidthContext>
+      ) : null}
+      {(() => {
+        const submitChoice = props.onSubmitAssistantChoice;
+        if (!submitChoice) return null;
+        return splitAssistantChoices(renderedText)
+          .filter((part) => part.kind === "choices")
+          .map((part) => (
+            <AssistantChoicesCard
+              key={`choice:${part.sourceOffset}`}
+              block={part.block}
+              isLatestAssistantMessage={props.isLatestAssistantMessage === true}
+              canOperate={props.canOperateThread === true}
+              onSubmitChoice={submitChoice}
+            />
+          ));
+      })()}
+      {props.activeExplain &&
+      props.activeExplain.messageId === String(message.id) &&
+      props.onCloseExplain &&
+      props.onRetryExplain &&
+      props.onOpenExplainSideChat &&
+      props.explainRuntimeMode &&
+      props.explainModelSelection ? (
+        <AssistantExplainBubble
+          target={props.activeExplain}
+          onClose={props.onCloseExplain}
+          onRetry={props.onRetryExplain}
+          onOpenSideChat={props.onOpenExplainSideChat}
+          runtimeMode={props.explainRuntimeMode}
+          modelSelection={props.explainModelSelection}
+        />
       ) : null}
       <MessageAttachmentList
         attachments={attachments}
@@ -2443,6 +2542,24 @@ function renderFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
+    readonly canOperateThread: boolean;
+    readonly latestOpenChoiceMessageId: string | null;
+    readonly onSubmitAssistantChoice:
+      | ((replyText: string, choiceId: string) => Promise<boolean>)
+      | undefined;
+    readonly activeExplain: AssistantExplainTarget | null;
+    readonly onExplain:
+      | ((input: {
+          readonly messageId: string;
+          readonly text: string;
+          readonly contextSnippet?: string;
+        }) => void)
+      | undefined;
+    readonly onCloseExplain: () => void;
+    readonly onRetryExplain: () => void;
+    readonly onOpenExplainSideChat: (sideChatRef: ScopedThreadRef) => void;
+    readonly explainRuntimeMode: import("@t3tools/contracts").RuntimeMode | undefined;
+    readonly explainModelSelection: import("@t3tools/contracts").ModelSelection | undefined;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -3251,6 +3368,16 @@ function renderFeedEntry(
         skills={props.skills}
         onCiteAssistantText={props.onCiteAssistantText}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
+        canOperateThread={props.canOperateThread}
+        isLatestAssistantMessage={props.latestOpenChoiceMessageId === String(message.id)}
+        onSubmitAssistantChoice={props.onSubmitAssistantChoice}
+        activeExplain={props.activeExplain}
+        onExplain={props.onExplain}
+        onCloseExplain={props.onCloseExplain}
+        onRetryExplain={props.onRetryExplain}
+        onOpenExplainSideChat={props.onOpenExplainSideChat}
+        explainRuntimeMode={props.explainRuntimeMode}
+        explainModelSelection={props.explainModelSelection}
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
         onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
@@ -3763,6 +3890,102 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const quietShell = useQuietThreadShell(threadRef);
+  const canOperateThread = readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const startSideChat = useStartSideChat();
+  const openLinkedThread = useOpenLinkedThread();
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [activeExplain, setActiveExplain] = useState<AssistantExplainTarget | null>(null);
+  const startExplain = useStableCallback(
+    (input: {
+      readonly messageId: string;
+      readonly text: string;
+      readonly contextSnippet?: string;
+    }) => {
+      const term = input.text.trim();
+      if (!term || !quietShell) return;
+      setActiveExplain({
+        messageId: input.messageId,
+        term,
+        ...(input.contextSnippet ? { contextSnippet: input.contextSnippet } : {}),
+        sideChatRef: null,
+        status: "starting",
+      });
+      void startSideChat
+        .startBackground(
+          threadRef,
+          {
+            text: buildExplainPrompt({ text: term, contextSnippet: input.contextSnippet }),
+            attachments: [],
+            draftAttachments: [],
+            titleSeed: term.slice(0, 60),
+          },
+          {
+            runtimeMode: quietShell.runtimeMode,
+            modelSelection: quietShell.modelSelection,
+          },
+        )
+        .then((sideChatRef) => {
+          setActiveExplain((current) => {
+            if (!current || current.messageId !== input.messageId || current.term !== term) {
+              return current;
+            }
+            return sideChatRef
+              ? { ...current, sideChatRef, status: "open" }
+              : { ...current, status: "error" };
+          });
+        });
+    },
+  );
+  const closeExplain = useStableCallback(() => setActiveExplain(null));
+  const retryExplain = useStableCallback(() => {
+    if (!activeExplain) return;
+    startExplain({
+      messageId: activeExplain.messageId,
+      text: activeExplain.term,
+      ...(activeExplain.contextSnippet ? { contextSnippet: activeExplain.contextSnippet } : {}),
+    });
+  });
+  const openExplainSideChat = useStableCallback((sideChatRef: ScopedThreadRef) => {
+    openLinkedThread({
+      environmentId: String(sideChatRef.environmentId),
+      threadId: String(sideChatRef.threadId),
+    });
+  });
+  const submitAssistantChoice = useStableCallback(async (replyText: string) => {
+    if (!quietShell || !canOperateThread) return false;
+    const result = await startTurn({
+      environmentId: props.environmentId,
+      input: {
+        commandId: CommandId.make(uuidv4()),
+        threadId: props.threadId,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          role: "user",
+          text: replyText,
+          attachments: [],
+        },
+        modelSelection: quietShell.modelSelection,
+        titleSeed: replyText.slice(0, 60),
+        runtimeMode: quietShell.runtimeMode,
+        interactionMode: "default",
+        createdAt: new Date().toISOString(),
+        resendAfterSocketLoss: false,
+      },
+    });
+    return result._tag === "Success";
+  });
+  let latestOpenChoiceMessageId: string | null = null;
+  for (let index = props.feed.length - 1; index >= 0; index -= 1) {
+    const candidate = props.feed[index];
+    if (!candidate || candidate.type !== "message") continue;
+    if (candidate.message.role === "user") break;
+    if (candidate.message.role === "assistant") {
+      latestOpenChoiceMessageId = String(candidate.message.id);
+      break;
+    }
+  }
   // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens
   // opened over it, such as a file preview, keep it reading.
   const readsHere = useCallback(
@@ -4174,6 +4397,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);
       if (instructionsPath) openSkillInstructions(instructionsPath);
+      return;
+    }
+    const concept = parseConceptHref(href);
+    if (concept) {
+      startExplain({
+        messageId: latestOpenChoiceMessageId ?? String(props.threadId),
+        text: concept,
+      });
       return;
     }
     // Safari would open the phone's own localhost, so these open on the device by default.
@@ -5669,6 +5900,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
+            canOperateThread,
+            latestOpenChoiceMessageId,
+            onSubmitAssistantChoice: canOperateThread ? submitAssistantChoice : undefined,
+            activeExplain,
+            onExplain: quietShell ? startExplain : undefined,
+            onCloseExplain: closeExplain,
+            onRetryExplain: retryExplain,
+            onOpenExplainSideChat: openExplainSideChat,
+            explainRuntimeMode: quietShell?.runtimeMode,
+            explainModelSelection: quietShell?.modelSelection,
             threadId: props.threadId,
             measuredFolds,
             markdownFolds,

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./assistant-explain": {
+      "types": "./src/assistantExplain.ts",
+      "default": "./src/assistantExplain.ts"
+    },
     "./scroll-chrome": "./src/scrollChrome.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",

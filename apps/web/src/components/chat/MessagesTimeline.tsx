@@ -1,3 +1,4 @@
+import type { AssistantExplainTarget } from "@t3tools/client-runtime/assistant-explain";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readLiveTimelineRows } from "./liveTimelineText";
 import type { LiveThreadReader } from "@t3tools/client-runtime/voice-input";
@@ -285,6 +286,18 @@ interface MessagesTimelineProps {
   ) => boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
+  onSubmitAssistantChoice?: (replyText: string, choiceId: string) => Promise<boolean>;
+  activeExplain?: AssistantExplainTarget | null;
+  onExplain?: (input: {
+    readonly messageId: string;
+    readonly text: string;
+    readonly contextSnippet?: string;
+  }) => void;
+  onCloseExplain?: () => void;
+  onRetryExplain?: () => void;
+  onOpenExplainSideChat?: (sideChatRef: import("@t3tools/contracts").ScopedThreadRef) => void;
+  explainRuntimeMode?: import("@t3tools/contracts").RuntimeMode;
+  explainModelSelection?: import("@t3tools/contracts").ModelSelection | undefined;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -432,6 +445,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCiteAssistantText,
   getShortcutContext,
   onAskAssistantTextInSideChat,
+  onSubmitAssistantChoice,
+  activeExplain,
+  onExplain,
+  onCloseExplain,
+  onRetryExplain,
+  onOpenExplainSideChat,
+  explainRuntimeMode,
+  explainModelSelection,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -1544,6 +1565,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  // Only the final assistant message with no user reply after it may submit inline choices.
+  let latestOpenChoiceMessageId: string | null = null;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const candidate = rows[index];
+    if (!candidate || candidate.kind !== "message") continue;
+    if (candidate.message.role === "user") break;
+    if (candidate.message.role === "assistant") {
+      latestOpenChoiceMessageId = candidate.message.id;
+      break;
+    }
+  }
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
@@ -1571,6 +1603,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onFileOpen,
     onUseArtifactTemplate,
     onSendAppMessage,
+    onSubmitAssistantChoice,
+    latestOpenChoiceMessageId,
+    activeExplain,
+    onExplain,
+    onCloseExplain,
+    onRetryExplain,
+    onOpenExplainSideChat,
+    explainRuntimeMode,
+    explainModelSelection,
     onAppFullscreenChange,
     onFileDownload,
     openPullRequest,
@@ -1966,7 +2007,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
-            {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
+            {(onCiteAssistantText || onAskAssistantTextInSideChat || onExplain || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar
                 isWorking={isWorking}
@@ -1977,6 +2018,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(onAskAssistantTextInSideChat
                   ? { onAskInSideChat: onAskAssistantTextInSideChat }
                   : {})}
+                {...(onExplain ? { onExplain } : {})}
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}

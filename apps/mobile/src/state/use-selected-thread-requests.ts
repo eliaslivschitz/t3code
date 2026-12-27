@@ -414,21 +414,27 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
-  const onSubmitUserInput = async () => {
+  const onSubmitUserInput = async (override?: {
+    readonly requestId: RuntimeRequestId;
+    readonly answers: Record<string, string | ReadonlyArray<string>>;
+  }) => {
     if (
       !selectedThreadShell ||
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
-      !activePendingUserInputAnswers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
+    const targetRequestId = override?.requestId ?? activePendingUserInput.requestId;
+    if (targetRequestId !== activePendingUserInput.requestId) return;
+    const answersToSubmit = override?.answers ?? activePendingUserInputAnswers;
+    if (!answersToSubmit) return;
 
     const responseKey = questionAttachmentDraftKey(
       selectedThreadShell.environmentId,
       selectedThreadShell.id,
-      activePendingUserInput.requestId,
+      targetRequestId,
       "",
     );
     if (userInputResponsesInFlight.current.has(responseKey)) return;
@@ -440,7 +446,7 @@ export function useSelectedThreadRequests() {
       const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
-        activePendingUserInput.requestId,
+        targetRequestId,
         question.id,
       );
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
@@ -473,13 +479,13 @@ export function useSelectedThreadRequests() {
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
-    setRespondingUserInputId(activePendingUserInput.requestId);
+    setRespondingUserInputId(targetRequestId);
     const result = await respondToUserInput({
       environmentId: selectedThreadShell.environmentId,
       input: {
         threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
+        requestId: targetRequestId,
+        answers: answersToSubmit,
         ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
@@ -487,14 +493,12 @@ export function useSelectedThreadRequests() {
       },
     });
     userInputResponsesInFlight.current.delete(responseKey);
-    setRespondingUserInputId((current) =>
-      current === activePendingUserInput.requestId ? null : current,
-    );
+    setRespondingUserInputId((current) => (current === targetRequestId ? null : current));
     if (result._tag === "Success") {
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
-        activePendingUserInput.requestId,
+        targetRequestId,
       );
     }
     return result;

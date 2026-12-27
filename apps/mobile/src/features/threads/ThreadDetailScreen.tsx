@@ -421,7 +421,10 @@ export interface ThreadDetailScreenProps {
     questionId: string,
     customAnswer: string,
   ) => void;
-  readonly onSubmitUserInput: () => Promise<unknown>;
+  readonly onSubmitUserInput: (override?: {
+    readonly requestId: RuntimeRequestId;
+    readonly answers: Record<string, string | ReadonlyArray<string>>;
+  }) => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
   readonly showContent?: boolean;
 }

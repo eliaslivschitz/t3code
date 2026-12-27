@@ -94,6 +94,10 @@ import React, {
 } from "react";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
+import {
+  linkifyAssistantConceptsMarkdown,
+  parseConceptHref,
+} from "@t3tools/shared/assistantConcepts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
@@ -290,6 +294,7 @@ interface ChatMarkdownProps {
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
+  onExplainConcept?: ((term: string, contextSnippet?: string) => void) | undefined;
   onRunShellCommand?: ((command: string) => void) | undefined;
   imageBaseDir?: string | undefined;
   /** Sizes the server read for this message's local images; placeholders take them before loading. */
@@ -762,6 +767,7 @@ function useChatMarkdownState(
     previewMarkdownFences = false,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
+    onExplainConcept,
     onRunShellCommand,
     imageBaseDir,
     mediaSizes,
@@ -1357,6 +1363,7 @@ function useChatMarkdownState(
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
+    onExplainConcept,
     onRunShellCommand,
     openChangeRequestLink,
     startDeferredLinkOpen,
@@ -1603,9 +1610,27 @@ const CHAT_MARKDOWN_COMPONENTS = {
       fileLinkChip,
       renderContextReference,
       windowsDrivePaths,
+      onExplainConcept,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
+    const concept = href ? parseConceptHref(href) : null;
+    if (concept) {
+      return (
+        <button
+          type="button"
+          data-assistant-concept={concept}
+          className="inline cursor-pointer rounded-xs border-b border-dotted border-muted-foreground/60 text-inherit transition-colors hover:border-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onExplainConcept?.(concept, text.slice(0, 600));
+          }}
+        >
+          {children}
+        </button>
+      );
+    }
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
     const leading = before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
@@ -2592,12 +2617,16 @@ function ChatMarkdown({
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
   });
+  const renderText =
+    !inline && !isStreaming && props.onExplainConcept
+      ? linkifyAssistantConceptsMarkdown(text)
+      : text;
   const sources =
     streamingBlocks === null
       ? [
           <MarkdownSource
             key={0}
-            text={text}
+            text={renderText}
             offset={0}
             markdown={markdown}
             cache={!props.isStreaming}

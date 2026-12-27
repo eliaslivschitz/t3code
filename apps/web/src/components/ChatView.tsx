@@ -1,3 +1,5 @@
+import type { AssistantExplainTarget } from "@t3tools/client-runtime/assistant-explain";
+import { buildExplainPrompt } from "@t3tools/shared/assistantConcepts";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -3783,6 +3785,62 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
+  const [activeExplain, setActiveExplain] = useState<AssistantExplainTarget | null>(null);
+  const startExplainStable = useStableCallback(
+    (input: {
+      readonly messageId: string;
+      readonly text: string;
+      readonly contextSnippet?: string;
+    }) => {
+      const term = input.text.trim();
+      if (!term || !sideChat.available || sideChatDisabledReason !== null) return;
+      setActiveExplain({
+        messageId: input.messageId,
+        term,
+        ...(input.contextSnippet ? { contextSnippet: input.contextSnippet } : {}),
+        sideChatRef: null,
+        status: "starting",
+      });
+      void sideChat
+        .openBackground({
+          text: buildExplainPrompt({ text: term, contextSnippet: input.contextSnippet }),
+          attachments: [],
+          draftAttachments: [],
+          titleSeed: term.slice(0, 60),
+        })
+        .then((sideChatRef) => {
+          setActiveExplain((current) => {
+            if (!current || current.messageId !== input.messageId || current.term !== term) {
+              return current;
+            }
+            return sideChatRef
+              ? { ...current, sideChatRef, status: "open" }
+              : { ...current, status: "error" };
+          });
+        });
+    },
+  );
+  const closeExplainStable = useStableCallback(() => setActiveExplain(null));
+  const retryExplainStable = useStableCallback(() => {
+    if (!activeExplain) return;
+    startExplainStable({
+      messageId: activeExplain.messageId,
+      text: activeExplain.term,
+      ...(activeExplain.contextSnippet ? { contextSnippet: activeExplain.contextSnippet } : {}),
+    });
+  });
+  const openExplainSideChatStable = useStableCallback((sideChatRef: ScopedThreadRef) => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().openThread(activeThreadRef, sideChatRef.threadId);
+  });
+  const submitAssistantChoiceStable = useStableCallback(async (replyText: string) => {
+    try {
+      await sendAppMessage(replyText);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -4965,6 +5023,16 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  onSubmitAssistantChoice={submitAssistantChoiceStable}
+                  activeExplain={activeExplain}
+                  {...(sideChat.available && sideChatDisabledReason === null
+                    ? { onExplain: startExplainStable }
+                    : {})}
+                  onCloseExplain={closeExplainStable}
+                  onRetryExplain={retryExplainStable}
+                  onOpenExplainSideChat={openExplainSideChatStable}
+                  explainRuntimeMode={runtimeMode}
+                  explainModelSelection={activeThread?.modelSelection}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

@@ -453,8 +453,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCopyThought || props.onCiteText || props.onReadFromSelection
+            props.onExplainText ||
+            props.onCopyThought ||
+            props.onCiteText ||
+            props.onReadFromSelection
               ? [
+                  ...(props.onExplainText
+                    ? [
+                        {
+                          text: gt`Expand`,
+                          icon: "text.bubble",
+                          onPress: ({ text }: { text: string }) => props.onExplainText?.(text),
+                        },
+                      ]
+                    : []),
                   ...(props.onCopyThought
                     ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
                     : []),

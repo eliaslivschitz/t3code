@@ -40,6 +40,7 @@ import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   isPendingUserInputOptionSelected,
+  resolveOneTapSingleSelectSubmission,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -71,7 +72,10 @@ export interface PendingUserInputCardProps {
     questionId: string,
     customAnswer: string,
   ) => void;
-  readonly onSubmit: () => Promise<unknown>;
+  readonly onSubmit: (override?: {
+    readonly requestId: RuntimeRequestId;
+    readonly answers: Record<string, string | ReadonlyArray<string>>;
+  }) => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
 }
 
@@ -299,13 +303,26 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
                           responseDisabled && "opacity-45",
                         )}
-                        onPress={() =>
+                        onPress={() => {
                           props.onSelectOption(
                             props.pendingUserInput.requestId,
                             question,
                             optionValue,
-                          )
-                        }
+                          );
+                          if (!props.canOperateThread || responseDisabled) return;
+                          const oneTapAnswers = resolveOneTapSingleSelectSubmission(
+                            props.pendingUserInput.questions,
+                            question.id,
+                            optionValue,
+                            props.drafts,
+                          );
+                          if (oneTapAnswers !== null) {
+                            void props.onSubmit({
+                              requestId: props.pendingUserInput.requestId,
+                              answers: oneTapAnswers,
+                            });
+                          }
+                        }}
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text
