@@ -24,7 +24,6 @@ import type {
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  CLOUD_SPEECH_LABELS,
   EnvironmentId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -32,7 +31,6 @@ import {
 import type {
   EnvironmentSpeechModel,
   EnvironmentSpeechStatus,
-  HexLanguage,
   ProjectId,
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
@@ -42,7 +40,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, msg, useGT } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { getComposerDraftGeneration } from "~/composerDraftStore";
@@ -59,8 +57,6 @@ import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
-import { useAppleSpeechLocales } from "./appleSpeech";
-import { transcribeAppleRecording } from "./browserVoiceInput";
 import { webTranscripts } from "./recordingTranscripts";
 import { readCorrectionTerms } from "./correctionTerms";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
@@ -91,9 +87,6 @@ import {
   type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
-
-/** A product name, shown untranslated. */
-export const APPLE_SPEECH_LABEL = "Apple Speech";
 
 const NULL_PRESENTATION_ATOM = Atom.make<BaseEnvironmentPresentation | null>(null);
 
@@ -187,21 +180,13 @@ type HookInput = {
 
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
- * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
- * on the device; the latter becomes a grant only on a mic press.
+ * recording is abandoned the moment that choice changes or its connection drops.
  */
 export function useVoiceTranscriptionDestination() {
-  const gt = useGT();
   const hydrated = useClientSettingsHydrated();
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
-  const appleSpeechAvailable = useAppleSpeechLocales().length > 0;
-  const device = hydrated && grant?.destination.kind === "device";
-  const environmentId =
-    hydrated && grant && grant.destination.kind !== "device"
-      ? grant.destination.environmentId
-      : null;
+  const environmentId = hydrated && grant ? grant.destination.environmentId : null;
   const environmentPresentationAtom =
     environmentId === null
       ? NULL_PRESENTATION_ATOM
@@ -222,21 +207,13 @@ export function useVoiceTranscriptionDestination() {
   );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
-  const provider = cloud?.provider;
-  const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   const supported = useAtomValue(environmentPresentationAtom, (presentation) => {
     const capabilities = presentation?.serverConfig?.environment.capabilities;
-    return provider
-      ? capabilities?.cloudVoiceTranscription === true
-      : capabilities?.voiceTranscription === true || capabilities?.hexVoice === true;
+    return capabilities?.voiceTranscription === true || capabilities?.hexVoice === true;
   });
   const hexVoiceSupported = useAtomValue(
     environmentPresentationAtom,
-    (presentation) =>
-      !device &&
-      !provider &&
-      presentation?.serverConfig?.environment.capabilities.hexVoice === true,
+    (presentation) => presentation?.serverConfig?.environment.capabilities.hexVoice === true,
   );
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
@@ -246,16 +223,9 @@ export function useVoiceTranscriptionDestination() {
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
     environmentId,
-    ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
-    ...(provider ? { cloudProvider: provider } : {}),
-    ...(model ? { cloudModel: model } : {}),
     ...(hexVoiceSupported ? { hexVoiceSupported: true as const } : {}),
     grantId: grant?.id ?? null,
-    label: device
-      ? APPLE_SPEECH_LABEL
-      : provider && environmentLabel !== null
-        ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
-        : environmentLabel,
+    label: environmentLabel,
     prepared: supported && canDictate ? connection : null,
   };
 }
@@ -279,10 +249,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
-  const onDevice = destination.onDevice === true;
   const grantId = destination.grantId;
-  const cloudProvider = destination.cloudProvider;
-  const cloudModel = destination.cloudModel;
   const draftSupportsCleanup = useAtomValue(
     environmentPresentations.presentationAtom(input.environmentId),
     (presentation) => {
@@ -300,8 +267,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     (settings) => ({
       speechEngine: settings.speechEngine,
       hexLive: settings.hexLive,
-      hexLanguage: settings.hexLanguage,
-      hexOtherModelEnabled: settings.hexOtherModelEnabled,
       atOnce: entersAtOnce(settings.speechSteps),
     }),
   );
@@ -310,8 +275,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     AuthSettingsWriteScope,
   );
   const hexEngineActive =
-    !onDevice &&
-    !cloudProvider &&
     prepared !== null &&
     destination.hexVoiceSupported === true &&
     hexSettings.speechEngine === "hex";
@@ -344,9 +307,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { session, destinationSession } = useRetainedVoiceInputSession({
     prepared,
     grantId,
-    onDevice,
-    cloudProvider,
-    cloudModel,
   });
   const hexSession = useRetainedHexLiveSession({
     enabled: hexLiveMode,
@@ -452,7 +412,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
-    if (rawAudio || !prepared || cloudProvider) return;
+    if (rawAudio || !prepared) return;
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
@@ -464,8 +424,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       disposed = true;
     };
-  }, [prepared, cloudProvider, rawAudio]);
-  const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
+  }, [prepared, rawAudio]);
+  const currentStatus = status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
@@ -719,8 +679,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               });
             }
             const file = await current.attachAudio(encodeSpeechWav(samples));
-            if (!file || !grantId || cloudProvider || (!onDevice && !destination.clientHost))
-              return;
+            if (!file || !grantId || !destination.clientHost) return;
             const consent = bindAudioGrant(grantId);
             const pcm = new Uint8Array(samples.buffer);
             void webTranscripts.capture(
@@ -729,8 +688,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               async (captionSignal) => {
                 if (!consent()) return "";
                 const speechLanguage = startContext.clientSettings.speechLanguage;
-                if (onDevice)
-                  return transcribeAppleRecording(pcm, speechLanguage, consent, captionSignal);
                 if (!prepared) return "";
                 const result = await runEnvironmentSpeech(
                   transcribeEnvironmentPcm(
@@ -978,10 +935,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
-    if (onDevice || cloudProvider) {
-      await destinationSession.start(createTarget());
-      return;
-    }
     if (!prepared) return;
     setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
@@ -1061,11 +1014,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     grantId === null
       ? Boolean(destination.localDefaultEnvironmentId) ||
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
-      : onDevice ||
-        (prepared !== null &&
-          (cloudProvider !== undefined ||
-            hexEngineActive ||
-            (status?.prepared === prepared && status.value?.supported !== false)));
+      : prepared !== null &&
+        (hexEngineActive || (status?.prepared === prepared && status.value?.supported !== false));
   const resolveHexUnrecovered = useStableCallback((keep: boolean) => {
     const ownerKey = latestRef.current.input.ownerKey;
     // Re-check persisted generation right at Restore time so cleared/sent drafts are never resurrected.
@@ -1091,16 +1041,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     transcriptionEnvironmentLabel: destination.label,
     hexEngineActive,
     hexLiveMode,
-    hexQuickMenu:
-      hexEngineActive && destination.environmentId && canWriteHexSettings
-        ? {
-            environmentId: destination.environmentId,
-            live: hexSettings.hexLive,
-            language: hexSettings.hexLanguage as HexLanguage,
-            otherModelEnabled: hexSettings.hexOtherModelEnabled,
-          }
-        : null,
-    choosesWay: !onDevice && !cloudProvider && prepared !== null && canWriteHexSettings,
+    choosesWay: prepared !== null && canWriteHexSettings,
     hexUnrecoveredText,
     resolveHexUnrecovered,
     statusMessage: hexLiveMode && hexOwns ? hexSnapshot.statusMessage : null,
@@ -1163,8 +1104,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     rawAudio,
     prewarm: useStableCallback(() => {
-      if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
-        return;
+      if (rawAudio || !grantId || !prepared || state.phase !== "idle") return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));

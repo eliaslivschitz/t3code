@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../../platform/native.ts";
@@ -9,7 +9,7 @@ const MARKER_FILE = "voice-audio-grant-id";
 
 const Grant = Schema.Struct({
   id: Schema.NonEmptyString,
-  destination: VoiceTranscriptionDestination,
+  destination: Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
 });
 export type VoiceGrant = typeof Grant.Type;
 const decodeGrant = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr(Grant)));

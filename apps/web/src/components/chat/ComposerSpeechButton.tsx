@@ -1,7 +1,5 @@
-import { useStudioOpener } from "../studio/StudioWorkspace";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { HEX_LANGUAGES, type EnvironmentId, type HexLanguage } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
@@ -20,7 +18,6 @@ import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
@@ -31,44 +28,9 @@ import {
   useVoiceInputSessionSnapshot,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-export type HexQuickMenuConfig = {
-  readonly environmentId: EnvironmentId;
-  readonly live: boolean;
-  readonly language: HexLanguage;
-  readonly otherModelEnabled: boolean;
-};
-
-const HEX_LANGUAGE_LABELS: Record<HexLanguage, string> = {
-  auto: "Any language",
-  he: "Hebrew",
-  en: "English",
-  ar: "Arabic",
-  ru: "Russian",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  uk: "Ukrainian",
-};
 
 type DownloadProgress = { downloaded: number; total: number } | null;
 
@@ -145,8 +107,6 @@ type SpeechControlsProps = {
    * beside this control, so the control keeps one size in every state.
    */
   floatingStatus?: boolean | undefined;
-  /** Hex dictation settings, in the menu that right-click, long-press or the context-menu key opens. */
-  hexQuickMenu?: HexQuickMenuConfig | null | undefined;
   /** Adds the canvases of the studio to that menu, where a computer hears and may be changed. */
   choosesWay?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
@@ -163,6 +123,7 @@ type SpeechControlsProps = {
  * icon before it. It never moves or grows.
  */
 function ComposerSpeechButton(props: SpeechControlsProps) {
+  const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
@@ -208,8 +169,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const hexMenu = props.hexQuickMenu ?? null;
-  const quickMenu = idle && (hexMenu !== null || props.choosesWay === true);
+  const quickMenu = idle && props.choosesWay === true;
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -304,112 +264,17 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       {button}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuPopup anchor={anchorRef} side="top" align="end">
-          {props.choosesWay ? (
-            <>
-              <DictationWaysMenu showOpenCanvas={false} onChosen={() => setMenuOpen(false)} />
-              <MenuSeparator />
-            </>
-          ) : null}
-          <SpeechMoreOptionsSub hexMenu={hexMenu} onClose={() => setMenuOpen(false)} />
-        </MenuPopup>
-      </Menu>
-    </>
-  );
-}
-
-function SpeechMoreOptionsSub({
-  hexMenu,
-  onClose,
-}: {
-  hexMenu: HexQuickMenuConfig | null;
-  onClose(): void;
-}) {
-  const navigate = useNavigate();
-  const openInChat = useStudioOpener();
-  return (
-    <MenuSub>
-      <MenuSubTrigger>
-        <T>More options</T>
-      </MenuSubTrigger>
-      <MenuSubPopup>
-        {hexMenu ? (
-          <>
-            <HexMenuItems config={hexMenu} />
-            <MenuSeparator />
-          </>
-        ) : null}
-        <MenuItem
-          onClick={() => {
-            onClose();
-            if (!openInChat({ feature: "dictation" }))
-              void navigate({ to: "/studio/{-$feature}", params: { feature: "dictation" } });
-          }}
-        >
-          <T>Open the canvas</T>
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            onClose();
-            void navigate({ to: "/settings/voice" });
-          }}
-        >
-          <T>Dictation settings</T>
-        </MenuItem>
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
-
-/** What the idle mic's quick menu changes about Hex. */
-function HexMenuItems({ config }: { config: HexQuickMenuConfig }) {
-  const gt = useGT();
-  const updateEnvironmentSettings = useUpdateEnvironmentSettings(config.environmentId);
-  return (
-    <>
-      <MenuGroup>
-        <MenuGroupLabel>
-          <T>Hex dictation</T>
-        </MenuGroupLabel>
-        <MenuCheckboxItem
-          checked={config.live}
-          onCheckedChange={(checked) => updateEnvironmentSettings({ hexLive: checked })}
-        >
-          <T>Live dictation</T>
-        </MenuCheckboxItem>
-        <MenuCheckboxItem
-          checked={config.otherModelEnabled}
-          onCheckedChange={(checked) =>
-            updateEnvironmentSettings({ hexOtherModelEnabled: checked })
-          }
-        >
-          <T>Model for other languages</T>
-        </MenuCheckboxItem>
-      </MenuGroup>
-      <MenuSeparator />
-      <MenuSub>
-        <MenuSubTrigger>
-          {gt`Hex hears: ${{ language: HEX_LANGUAGE_LABELS[config.language] }}`}
-        </MenuSubTrigger>
-        <MenuSubPopup>
-          <MenuRadioGroup
-            value={config.language}
-            onValueChange={(value) => {
-              if (HEX_LANGUAGES.includes(value as HexLanguage)) {
-                updateEnvironmentSettings({ hexLanguage: value as HexLanguage });
-              }
+          <DictationWaysMenu onChosen={() => setMenuOpen(false)} />
+          <MenuItem
+            onClick={() => {
+              setMenuOpen(false);
+              void navigate({ to: "/settings/voice" });
             }}
           >
-            {HEX_LANGUAGES.map((code) => (
-              <MenuRadioItem key={code} value={code} closeOnClick>
-                <span className="flex items-center justify-between gap-3">
-                  {HEX_LANGUAGE_LABELS[code]}
-                  <MenuRadioItemIndicator />
-                </span>
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </MenuSubPopup>
-      </MenuSub>
+            <T>Dictation settings</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </>
   );
 }

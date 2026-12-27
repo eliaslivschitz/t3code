@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
@@ -90,89 +90,21 @@ async function withVoicePanel(
   );
 }
 
-it("cancelling a provider's setup keeps the current destination and writes nothing", async () => {
+it("limits microphone consent to the Studio computer and lets the user turn it off", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
-  const writes: unknown[] = [];
   await withVoicePanel(
-    (url, request, init) => {
-      if (url.pathname === "/api/voice/cloud/keys")
-        return Promise.resolve(Response.json({ openai: false, xai: true }));
-      if (url.pathname !== "/api/voice/cloud/openai/key") return null;
-      return new Request(request, init).json().then((body) => {
-        writes.push(body);
-        return new Response(null, { status: 204 });
-      });
-    },
+    () => null,
     async (screen) => {
       const destination = screen.getByRole("combobox", { name: "Transcribe with" });
       await expect.element(destination).toHaveTextContent("Laptop");
+      await expect
+        .element(screen.getByRole("button", { name: "Open studio" }).first())
+        .toBeVisible();
       await destination.click();
-      await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByRole("button", { name: "Cancel" }).click();
-      await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("Laptop");
-      expect(writes).toEqual([]);
-    },
-  );
-});
-
-it("enables the chosen provider only after a successful setup", async () => {
-  chooseAudioDestination({ kind: "environment", environmentId: id });
-  const writes: unknown[] = [];
-  let rejectNextWrite = true;
-  await withVoicePanel(
-    (url, request, init) => {
-      if (url.pathname === "/api/voice/cloud/keys")
-        return Promise.resolve(Response.json({ openai: writes.length > 0, xai: true }));
-      if (url.pathname !== "/api/voice/cloud/openai/key") return null;
-      if (rejectNextWrite) {
-        rejectNextWrite = false;
-        return Promise.resolve(new Response(null, { status: 403 }));
-      }
-      return new Request(request, init).json().then((body) => {
-        writes.push(body);
-        return new Response(null, { status: 204 });
-      });
-    },
-    async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
-      await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByRole("combobox", { name: "OpenAI API key source" }).click();
-      await page.getByRole("option", { name: "Work vault" }).click();
-      await dialog.getByLabelText("OpenAI API key reference").fill("op://Work/Voice/key");
-      await userEvent.keyboard("{Enter}");
-      await expect.element(dialog.getByRole("alert")).toBeVisible();
-      expect(writes).toEqual([]);
-      await expect.element(dialog.getByRole("button", { name: "Save and enable" })).toBeEnabled();
-      await dialog.getByLabelText("OpenAI API key reference").click();
-      await userEvent.keyboard("{Enter}");
-      await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("OpenAI via Laptop");
-      expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
-    },
-  );
-});
-
-it("uses a provider's saved key without writing it, and turns dictation off", async () => {
-  chooseAudioDestination({ kind: "environment", environmentId: id });
-  await withVoicePanel(
-    (url) =>
-      url.pathname === "/api/voice/cloud/keys"
-        ? Promise.resolve(Response.json({ openai: false, xai: true }))
-        : null,
-    async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
-      await page.getByRole("option", { name: "Grok Voice Transcribe via Laptop" }).click();
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Use Grok Voice Transcribe" })
-        .click();
-      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
-      await destination.click();
+      await expect.element(page.getByRole("option", { name: "Laptop", exact: true })).toBeVisible();
+      expect(page.getByRole("option", { name: /via Laptop|Apple Speech/ }).elements()).toHaveLength(
+        0,
+      );
       await page.getByRole("option", { name: "Off", exact: true }).click();
       await expect.element(destination).toHaveTextContent("Off");
     },
@@ -181,40 +113,46 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
 
 it("finishes an OpenRouter sign-in with a pasted code", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
-  const codes: unknown[] = [];
-  using _tab = vi
-    .spyOn(window, "open")
-    .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
-  await withVoicePanel(
-    (url, request, init) => {
-      if (url.pathname === "/api/voice/cloud/keys")
-        return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }));
-      if (url.pathname === "/api/voice/cloud/openrouter/sign-in")
-        return Promise.resolve(
-          Response.json({ authorizationUrl: "https://openrouter.ai/auth", state: "test-state" }),
-        );
-      if (url.pathname !== "/api/voice/cloud/openrouter/sign-in/code")
-        return Promise.resolve(new Response(null, { status: 404 }));
-      return new Request(request, init).json().then((body) => {
-        codes.push(body);
-        return new Response(null, { status: 204 });
-      });
-    },
-    async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
-      await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
-      await dialog.getByLabelText("Code from OpenRouter").fill("test-code");
-      await dialog.getByRole("button", { name: "Finish" }).click();
-      await expect.element(dialog).not.toBeInTheDocument();
-      expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
-      await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
-    },
-    // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
-    "http://192.0.2.1",
-  );
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({ readAloud: DEFAULT_READ_ALOUD_SETTINGS });
+  try {
+    const codes: unknown[] = [];
+    using _tab = vi
+      .spyOn(window, "open")
+      .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
+    await withVoicePanel(
+      (url, request, init) => {
+        if (url.pathname === "/api/voice/cloud/keys")
+          return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }));
+        if (url.pathname === "/api/voice/cloud/openrouter/sign-in")
+          return Promise.resolve(
+            Response.json({ authorizationUrl: "https://openrouter.ai/auth", state: "test-state" }),
+          );
+        if (url.pathname !== "/api/voice/cloud/openrouter/sign-in/code")
+          return Promise.resolve(new Response(null, { status: 404 }));
+        return new Request(request, init).json().then((body) => {
+          codes.push(body);
+          return new Response(null, { status: 204 });
+        });
+      },
+      async (screen) => {
+        const destination = screen.getByRole("combobox", { name: "Read-aloud provider" });
+        await destination.click();
+        await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+        await dialog.getByLabelText("Code from OpenRouter").fill("test-code");
+        await dialog.getByRole("button", { name: "Finish" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
+        await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
+      },
+      // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
+      "http://192.0.2.1",
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
 });
 
 it("confirms a read-aloud provider in its key dialog, after the key lookup", async () => {

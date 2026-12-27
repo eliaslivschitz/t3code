@@ -297,13 +297,10 @@ export function VoiceModelRow(props: {
   );
 }
 
-/** The environment's local-model method: chosen by its mark, opens the model list. */
 export function LocalModelChoice(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly selected: boolean;
   readonly hexActive?: boolean;
-  readonly onSelect: () => void;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -322,10 +319,9 @@ export function LocalModelChoice(props: {
               ? status.reason
               : gt`Hex selected on this environment`
         }
-        selected={props.selected}
-        onPress={() => {
-          if (!props.selected) props.onSelect();
-        }}
+        selected
+        disabled
+        onPress={() => {}}
       />
     );
   }
@@ -342,7 +338,7 @@ export function LocalModelChoice(props: {
               ? status.reason
               : gt`Checking…`
         }
-        selected={props.selected}
+        selected
         disabled
         onPress={() => {}}
       />
@@ -364,12 +360,7 @@ export function LocalModelChoice(props: {
               ? gt`No model installed · Choose one to download`
               : gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`
       }
-      selected={props.selected}
-      onPress={() => {
-        if (!props.selected) props.onSelect();
-        // Switching to an installed model needs no further step.
-        if (props.selected || !active) open();
-      }}
+      onPress={open}
     />
   );
 }

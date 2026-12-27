@@ -66,8 +66,9 @@ export const askOf = ({ params: { ask } }: ChainNode) =>
 
 const isStep = (n: { readonly type: string }) => !Object.hasOwn(ENDS, n.type);
 
-export const requiresVoice = (graph: ChainGraph) =>
-  graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true);
+const filtersVoice = (n: ChainNode) =>
+  n.type === "voiceprint" || n.type === "isolate" || n.type === "keyword";
+export const requiresVoice = (graph: ChainGraph) => graph.nodes.some(filtersVoice);
 
 /**
  * Plans the steps and closes the way where it would lose words: a draft that nothing writes takes
@@ -92,9 +93,7 @@ export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainPr
   if (requiresVoice(given)) {
     const missing = given.nodes.find(
       (n) =>
-        n.type === "voiceprint" &&
-        n.params.verify === true &&
-        !second.graph.nodes.some((m) => m.id === n.id),
+        filtersVoice(n) && (!second.graph.nodes.includes(n) || !guardsDraft(second.graph, n.id)),
     );
     if (missing)
       problems.push({
@@ -117,7 +116,7 @@ export const shapeWithout = (graph: ChainGraph, left: Iterable<string>): ChainGr
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
 
-/** A detector must actually guard what reaches the assistant, including every branch of a mix. */
+/** A detector must guard every branch of a mix that reaches the draft. */
 function guardsDraft(graph: ChainGraph, detector: string) {
   const checked = new Map<string, boolean>();
   const guarded = (id: string): boolean => {
@@ -140,6 +139,28 @@ function guardsDraft(graph: ChainGraph, detector: string) {
     return required;
   };
   return guarded("draft");
+}
+
+function recordingProblem(steps: SpeechSteps, node: ChainNode): ChainProblem | undefined {
+  const {
+    id,
+    type,
+    voice,
+    params: { who },
+  } = node;
+  const word = type === "keyword";
+  if (
+    voice &&
+    voice.length >= SR &&
+    typeof who === "string" &&
+    (steps.voices?.[who]?.word === true) === word
+  )
+    return undefined;
+  return {
+    id,
+    type,
+    message: word ? "צריך לבחור הקלטה של מילת ההפעלה." : "צריך לבחור קול שמור לסינון.",
+  };
 }
 
 /** Unlike a local draft, a call must never heal a broken wire by forwarding unfiltered speech. */
@@ -173,20 +194,9 @@ export function shapeForAssistant(
       problems.push({ id, type, message: "השלב הזה לא זמין בשיחה חיה." });
       continue;
     }
-    if (type !== "voiceprint" && type !== "keyword" && type !== "isolate") continue;
-    const who = node.params.who;
-    const word = type === "keyword";
-    if (
-      !node.voice ||
-      node.voice.length < SR ||
-      typeof who !== "string" ||
-      (steps.voices?.[who]?.word === true) !== word
-    )
-      problems.push({
-        id,
-        type,
-        message: word ? "צריך לבחור הקלטה של מילת ההפעלה." : "צריך לבחור קול שמור לסינון.",
-      });
+    if (!filtersVoice(node)) continue;
+    const issue = recordingProblem(steps, node);
+    if (issue) problems.push(issue);
     else if (!problems.length && !guardsDraft(graph, id))
       problems.push({
         id,
@@ -197,20 +207,25 @@ export function shapeForAssistant(
   return { graph: problems.length ? { nodes: [], wires: [] } : graph, problems };
 }
 
-const OWN_EAR = "own-ear";
-/** For a place without a recognition: a step that hears by itself does what the recognition would. */
-export function shapeWithOwnEar(given: ChainGraph, type: string): ReturnType<typeof shape> {
+/** A phone runs only a recognizer on the canvas. A broken connection must not install another. */
+export function shapeForDevice(steps: SpeechSteps): ReturnType<typeof shape> {
+  const given = graphOf(steps);
   const { graph, problems } = shape(given);
-  if (!usesEngine(graph)) return { graph, problems };
-  const id = OWN_EAR,
-    renamed = (at: string) => (at === "engine" ? id : at);
-  return {
-    graph: {
-      nodes: [...graph.nodes.filter((n) => n.id !== "engine"), { id, type, params: {} }],
-      wires: graph.wires.map((w) => ({ ...w, from: renamed(w.from), to: renamed(w.to) })),
-    },
-    problems,
-  };
+  const missing = usesEngine(graph) || !graph.wires.some((w) => w.to === "draft");
+  if (missing)
+    problems.push({
+      id: "draft",
+      type: "draft",
+      message: "צריך לחבר בקנבס את Zipformer או Whisper Turbo לטיוטה.",
+    });
+  for (const node of given.nodes) {
+    if (!filtersVoice(node)) continue;
+    const issue = recordingProblem(steps, node);
+    if (issue) problems.push(issue);
+  }
+  if (missing || (requiresVoice(given) && problems.length))
+    return { graph: { nodes: [], wires: [] }, problems };
+  return { graph, problems };
 }
 /** Steps stand between the recognition and the draft, so its open text is not shown. */
 export const hasTextSteps = (graph: ChainGraph) =>
@@ -260,11 +275,10 @@ export type StepsReply = {
 export const triedCards = (
   cards: ReadonlyArray<SpeechStepCard>,
   failed: ReadonlyMap<string, string>,
-): ReadonlyArray<SpeechStepCard> =>
-  [
-    ...cards.filter(({ id }) => !failed.has(id)),
-    ...[...failed].map(([id, why]) => ({ ...cards.find((c) => c.id === id), id, failed: why })),
-  ].map((card) => (card.id === OWN_EAR ? { ...card, id: "engine" } : card));
+): ReadonlyArray<SpeechStepCard> => [
+  ...cards.filter(({ id }) => !failed.has(id)),
+  ...[...failed].map(([id, why]) => ({ ...cards.find((c) => c.id === id), id, failed: why })),
+];
 
 /** What the nodes of a tried way gave, in short. */
 class Trace {
@@ -273,14 +287,9 @@ class Trace {
 
   /** What moved since this was last asked, and who has not finished with what it was given. */
   drain() {
-    const original = (id: string) => (id === OWN_EAR ? "engine" : id);
-    const activity = [...this.activity].map((w) => ({
-      ...w,
-      from: original(w.from),
-      to: original(w.to),
-    }));
+    const activity = [...this.activity];
     this.activity.clear();
-    return { activity, working: [...this.working].map(original) };
+    return { activity, working: [...this.working] };
   }
   private readonly models = new Map<string, Set<string>>();
 

@@ -150,6 +150,8 @@ export interface Pipe {
   readonly each?: readonly PlainTopic[];
   readonly docs?: Docs;
   toGraph(values: Values, see: See, doc: string): Graph;
+  /** Bring a saved canvas from an older client into the device's current format. */
+  restore?(graph: Graph, see: See): Graph;
   fromGraph(graph: Graph, base: Values, see: See, doc: string): Reading;
   /** Follows a change of one card with what goes along with it. `key` is empty for a new card. */
   settle?(graph: Graph, node: BoardNode, key: string, base: Values | undefined, see: See): void;
@@ -379,7 +381,19 @@ export class PipeDesk extends PipeEdit implements Desk {
           topic,
           null,
           (data) => {
+            const before = this.see.get("voice.device")?.route;
             this.see.set(topic, data);
+            if (
+              topic === "voice.device" &&
+              this.pipe.restore &&
+              this.base &&
+              before !== this.see.get("voice.device")?.route
+            ) {
+              // The local route may arrive after the shared computer canvas.
+              const old = this.board.graph;
+              const graph = this.dirty ? this.pipe.restore(old, this.see) : this.toGraph(this.base);
+              if (graph !== old) this.put(graph, this.base, place(graph, old));
+            }
             this.heard();
           },
           (no) => {

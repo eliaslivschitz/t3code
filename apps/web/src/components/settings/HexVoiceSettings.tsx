@@ -1,15 +1,6 @@
 import { getEnvironmentHexStatus } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  DEFAULT_HEX_MODEL,
-  DEFAULT_HEX_OTHER_MODEL,
-  HEX_LANGUAGES,
-  type EnvironmentHexStatus,
-  type HexLanguage,
-  type SpeechEngine,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, type EnvironmentHexStatus } from "@t3tools/contracts";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -21,91 +12,16 @@ import { useEnvironmentScope } from "~/state/session";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-
-const HEX_LANGUAGE_LABELS: Record<HexLanguage, string> = {
-  auto: "Any language (Auto)",
-  he: "Hebrew",
-  en: "English",
-  ar: "Arabic",
-  ru: "Russian",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  uk: "Ukrainian",
-};
-
-const FALLBACK_HEX_MODELS = [
-  DEFAULT_HEX_MODEL,
-  DEFAULT_HEX_OTHER_MODEL,
-  "parakeet_unified_en",
-] as const;
-
-export function SpeechEngineRow(props: {
-  readonly prepared: PreparedConnection;
-  readonly speechEngine: SpeechEngine;
-}) {
-  const gt = useGT();
-  const setting = useSearchableSetting();
-  const canWriteSettings = useEnvironmentScope(
-    props.prepared.environmentId,
-    AuthSettingsWriteScope,
-  );
-  const updateSettings = useUpdateEnvironmentSettings(props.prepared.environmentId);
-
-  return (
-    <SettingsRow
-      {...setting("speech-engine")}
-      title={gt`Speech engine`}
-      description={
-        props.speechEngine === "hex"
-          ? gt`Hex runs locally on this environment with live dictation and automatic Hebrew/English model routing.`
-          : gt`Choose between T3’s built-in local transcription and Hex.`
-      }
-      control={
-        <Select
-          value={props.speechEngine}
-          disabled={!canWriteSettings}
-          onValueChange={(value) => {
-            if (value === "builtin" || value === "hex") {
-              updateSettings({ speechEngine: value });
-            }
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Speech engine`} className="max-w-56">
-            <SelectValue>
-              {props.speechEngine === "hex" ? gt`Hex (local)` : gt`Built-in`}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            <SelectItem value="builtin">
-              <T>Built-in</T>
-            </SelectItem>
-            <SelectItem value="hex">
-              <T>Hex (local)</T>
-            </SelectItem>
-          </SelectPopup>
-        </Select>
-      }
-    />
-  );
-}
 
 export function HexVoiceSettings(props: { readonly prepared: PreparedConnection }) {
   const gt = useGT();
   const setting = useSearchableSetting();
   const environmentId = props.prepared.environmentId;
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const envSettings = useEnvironmentSettings(environmentId, (settings) => ({
-    speechEngine: settings.speechEngine,
-    hexLive: settings.hexLive,
     hexLanguage: settings.hexLanguage,
     hexModel: settings.hexModel,
     hexOtherModel: settings.hexOtherModel,
@@ -116,28 +32,10 @@ export function HexVoiceSettings(props: { readonly prepared: PreparedConnection 
   const [hexStatus, setHexStatus] = useState<EnvironmentHexStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [hexPathDraft, setHexPathDraft] = useState(envSettings.hexPath);
-  const [modelDraft, setModelDraft] = useState(envSettings.hexModel);
-  const [otherModelDraft, setOtherModelDraft] = useState(envSettings.hexOtherModel);
-  const [syncedSettings, setSyncedSettings] = useState({
-    hexPath: envSettings.hexPath,
-    hexModel: envSettings.hexModel,
-    hexOtherModel: envSettings.hexOtherModel,
-  });
-  if (
-    syncedSettings.hexPath !== envSettings.hexPath ||
-    syncedSettings.hexModel !== envSettings.hexModel ||
-    syncedSettings.hexOtherModel !== envSettings.hexOtherModel
-  ) {
-    setSyncedSettings({
-      hexPath: envSettings.hexPath,
-      hexModel: envSettings.hexModel,
-      hexOtherModel: envSettings.hexOtherModel,
-    });
-    if (syncedSettings.hexPath !== envSettings.hexPath) setHexPathDraft(envSettings.hexPath);
-    if (syncedSettings.hexModel !== envSettings.hexModel) setModelDraft(envSettings.hexModel);
-    if (syncedSettings.hexOtherModel !== envSettings.hexOtherModel) {
-      setOtherModelDraft(envSettings.hexOtherModel);
-    }
+  const [syncedPath, setSyncedPath] = useState(envSettings.hexPath);
+  if (syncedPath !== envSettings.hexPath) {
+    setSyncedPath(envSettings.hexPath);
+    setHexPathDraft(envSettings.hexPath);
   }
 
   const probeEpoch = useRef(0);
@@ -176,15 +74,6 @@ export function HexVoiceSettings(props: { readonly prepared: PreparedConnection 
     return () => window.clearInterval(timer);
   }, [isTransitionalPhase, refreshStatus, props.prepared, statusTriggerKey]);
 
-  const catalogModelIds = [
-    ...new Set([
-      ...(hexStatus?.models.map((entry) => entry.id) ?? []),
-      ...FALLBACK_HEX_MODELS,
-      envSettings.hexModel,
-      envSettings.hexOtherModel,
-    ]),
-  ].filter(Boolean);
-
   const phaseBadgeVariant =
     hexStatus?.phase === "ready"
       ? "secondary"
@@ -216,126 +105,6 @@ export function HexVoiceSettings(props: { readonly prepared: PreparedConnection 
             >
               <RefreshCwIcon />
             </Button>
-          </div>
-        }
-      />
-
-      <SettingsRow
-        {...setting("hex-live")}
-        title={gt`Live dictation`}
-        description={gt`Show words in the message box as you speak. When off, the microphone records and Hex transcribes after you stop.`}
-        control={
-          <Switch
-            aria-label={gt`Live dictation`}
-            disabled={!canWriteSettings}
-            checked={envSettings.hexLive}
-            onCheckedChange={(checked) => updateSettings({ hexLive: checked })}
-          />
-        }
-      />
-
-      <SettingsRow
-        {...setting("hex-language")}
-        title={gt`Language`}
-        description={gt`Auto detects the language phrase by phrase using both models. Picking a specific language locks Hex to that language.`}
-        control={
-          <Select
-            value={envSettings.hexLanguage}
-            disabled={!canWriteSettings}
-            onValueChange={(value) => {
-              if (HEX_LANGUAGES.includes(value as HexLanguage)) {
-                updateSettings({ hexLanguage: value as HexLanguage });
-              }
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Hex language`} className="max-w-56">
-              <SelectValue>{HEX_LANGUAGE_LABELS[envSettings.hexLanguage]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {HEX_LANGUAGES.map((code) => (
-                <SelectItem key={code} value={code}>
-                  {HEX_LANGUAGE_LABELS[code]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-
-      <SettingsRow
-        {...setting("hex-model")}
-        title={gt`Primary model`}
-        description={gt`Hex catalog model id. Default is ivrit_whisper_large_v3_turbo (Hebrew).`}
-        control={
-          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 @min-[32rem]/settings-row:w-auto">
-            <Select
-              value={envSettings.hexModel}
-              disabled={!canWriteSettings}
-              onValueChange={(value) => {
-                if (value) updateSettings({ hexModel: value });
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Hex primary model`} className="max-w-64">
-                <SelectValue>{envSettings.hexModel}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {catalogModelIds.map((id) => (
-                  <SelectItem key={id} value={id}>
-                    {id}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <Input
-              size="compact"
-              aria-label={gt`Custom primary model id`}
-              value={modelDraft}
-              disabled={!canWriteSettings}
-              className="w-44"
-              onChange={(event) => setModelDraft(event.target.value)}
-              onBlur={() => {
-                const trimmed = modelDraft.trim();
-                if (trimmed && trimmed !== envSettings.hexModel) {
-                  updateSettings({ hexModel: trimmed });
-                } else {
-                  setModelDraft(envSettings.hexModel);
-                }
-              }}
-            />
-          </div>
-        }
-      />
-
-      <SettingsRow
-        {...setting("hex-other-model")}
-        title={gt`Model for other languages`}
-        description={gt`Loaded alongside a single-language primary model (such as ivrit) when Language is Auto so English and other languages are transcribed accurately.`}
-        control={
-          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto">
-            {envSettings.hexOtherModelEnabled ? (
-              <Input
-                size="compact"
-                aria-label={gt`Model for other languages id`}
-                value={otherModelDraft}
-                disabled={!canWriteSettings}
-                className="w-48"
-                onChange={(event) => setOtherModelDraft(event.target.value)}
-                onBlur={() => {
-                  const trimmed = otherModelDraft.trim();
-                  if (trimmed && trimmed !== envSettings.hexOtherModel) {
-                    updateSettings({ hexOtherModel: trimmed });
-                  } else {
-                    setOtherModelDraft(envSettings.hexOtherModel);
-                  }
-                }}
-              />
-            ) : null}
-            <Switch
-              aria-label={gt`Enable model for other languages`}
-              disabled={!canWriteSettings}
-              checked={envSettings.hexOtherModelEnabled}
-              onCheckedChange={(checked) => updateSettings({ hexOtherModelEnabled: checked })}
-            />
           </div>
         }
       />

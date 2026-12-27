@@ -8703,10 +8703,7 @@
   "f6bc8f8c0e17ca35": "마이크 연결이 끊어졌습니다.",
   "3e1df3d43cf21feb": "마이크 캡처가 중지되지 않았습니다.",
   "2189dabefce2613a": "음성 받아쓰기에 실패했습니다. 설정 → 음성에서 대상을 확인하세요.",
-  "e1c1bdc2166fee84": "설정 → 음성에서 OpenRouter 모델을 선택하세요.",
   "8af3d20d36190e87": "음성 입력을 시작할 수 없습니다",
-  "5dc7320dc334362a": "Apple Speech는 이 언어를 지원하지 않습니다.",
-  "a14781cd50458095": "이 Mac에서는 Apple Speech를 사용할 수 없습니다.",
   "7e735a3b67b2254b": "언어와 일치하는 모델이 없습니다. 음성 설정에서 모델을 선택하거나 언어를 변경하세요.",
   "9fd5212336a33d65": "받아쓰기 모델을 불러올 수 없습니다. 연결을 확인하고 다시 시도하세요.",
   "9e9ada12d7c7276a": "음성 입력을 사용할 수 없습니다",
@@ -15631,7 +15628,6 @@
   ],
   "9fcba6ab75be131d": "제거",
   "5a7141d30e272792": "설치",
-  "73076e4b1abe7154": "OpenRouter 모델",
   "3dd684fce2f7fd48": "받아쓰기 모델 검색",
   "d6a83a50104ff552": "이 변경 사항을 저장할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
   "e1a304bf7c2b8eb1": "API 키",
@@ -15645,49 +15641,11 @@
   "0dc44541671c825b": [["company"], " API 키 참조"],
   "3bb51add3e84fb82": "API 키 입력",
   "715783d9968a9d2d": "URL이나 시크릿 참조가 아닌 API 키를 입력하세요.",
-  "8edea18701ee8b41": "키를 업데이트해도 받아쓰기는 계속 켜져 있습니다.",
-  "92c8d5032c9246f6": "저장된 키를 유지하려면 비워 두세요.",
   "822380c2ff0a8309": [["company"], " 키를 제거할까요?"],
   "4be7d75a16e7a2a4": [["company"], " 키 관리"],
-  "1802ae99e5708939": ["받아쓰기에 ", ["name"], "을(를) 사용할까요?"],
-  "157d15b1d1012d1b": [
-    ["environment"],
-    "에서 받아쓰기에 ",
-    ["name"],
-    "을(를) 사용하는 모든 사람이 액세스를 잃습니다."
-  ],
-  "636c62695431ec29": [
-    ["environment"],
-    "에 받아쓰기 액세스 권한이 있는 사람은 누구나 이 API 키를 사용할 수 있습니다."
-  ],
   "7f4aa5f6eee7e85e": "저장하고 사용",
   "55ae05e6ccee9daa": "키 저장",
-  "a2f4d7c36423bbe5": "일치하는 받아쓰기 모델이 없습니다.",
-  "cba461bbc218917d": [
-    "OpenRouter에 더 이상 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "이(가) 없습니다. 다른 모델을 선택할 때까지 받아쓰기가 꺼져 있습니다."
-  ],
-  "abc5b1602a61a94e": [
-    "계속하려면 받아쓰기 액세스 권한으로 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "에 연결하세요."
-  ],
   "1d33877ef8ea3559": "API 키 다시 불러오기",
-  "ac17621b48da9bb1": [
-    "OpenRouter 받아쓰기를 사용하려면 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "을(를) 업데이트하세요."
-  ],
   "d7acad5dde4c1d1b": "API 키를 확인하는 중…",
   "8257030da7a4ad4e": "모델",
   "e3202f9db28aaf1c": [
@@ -15704,7 +15662,6 @@
     },
     "에 저장된 API 키를 사용합니다. 이 선택은 이 기기에만 적용됩니다."
   ],
-  "04d1b655740efd75": "이 선택은 이 기기에만 적용됩니다. 공유를 중지하려면 끄기를 선택하세요.",
   "7c34683f9c12650d": "키 제거…",
   "0e8b39933f68ff59": "키 제거",
   "7ae64169e7158c7c": [
@@ -20195,8 +20152,6 @@
   "87f5a4a50c13781c": "받아쓰기 테스트",
   "8315d9aff8b15b04": "인식된 음성이 없습니다. 다시 시도하세요.",
   "170505c0489f4421": "모델 테스트 닫기",
-  "a836a4f621b15434": "Apple Speech(사용할 수 없음)",
-  "f08f50f15e5fb4d4": "키 관리",
   "a00f790f49e96b07": "다운로드 안 됨",
   "5d91deb6e6c5cb88": "준비됨",
   "4d871031e861d3a5": "Ready. Add a Gemini key to look up earlier messages.",
@@ -20219,24 +20174,17 @@
   "2852779774344558": "선택한 환경(사용할 수 없음)",
   "53e6bb4bce806746": "사용할 수 없는 환경",
   "5e9c9a38a3605adb": "모델이 지원하는 언어를 확인하는 중…",
-  "93fbea9e08d34925": "자동은 Mac의 언어를 사용합니다. 언어는 처음 사용할 때 다운로드됩니다.",
-  "366c2e196d62d437": "제공자가 언어를 자동으로 감지합니다.",
   "b85ba380508d8652": [["model"], "이(가) 언어를 자동으로 감지합니다."],
   "d05b9862a47ea56a": [["model"], "은(는) 고정된 언어 하나를 사용합니다."],
-  "4f9d7ec0c5b02f83": "이 모델은 고정된 언어 하나를 사용합니다.",
   "8acdb96ca18744ad": "영어로 번역",
   "aa89f6777d9766de": "어떤 언어로 말해도 영어 텍스트를 얻습니다.",
   "a80be162a9d3b484": "무음 필터링",
-  "8a0ee30310422da0": "Apple Speech가 무음을 자체적으로 처리합니다.",
-  "faa84e2e7a110a61": "OpenAI가 무음을 직접 처리합니다.",
   "3483526c02430954": "받아쓰기 전에 무음과 배경 소음을 건너뜁니다.",
   "668fb6a958fc31ba": "군말 제거",
-  "0d6a19b554e8592c": "Apple Speech에서는 사용할 수 없습니다.",
   "a72926e04273ad08": "받아쓰기에서 “음”, “어” 같은 말을 뺍니다.",
   "d1ea42d0cb13accf": "사전",
   "855880dd1df18bb9": "내 사전",
   "4aff6a945816a99f": "원하는 철자로 표기할 이름과 용어입니다. 이 기기에 저장됩니다.",
-  "cd726016f1362d1f": "기본 제공",
   "41713934f94f2521": [
     {
       "i": 1,
@@ -20258,7 +20206,6 @@
   "790951b4fc82052f": "모델 테스트",
   "a3eda37e8d337ebb": "한 문장을 말해 보세요. 정리를 건너뛰므로 모델이 들은 그대로 확인할 수 있습니다.",
   "c613b9c5d54f3c91": "마이크 새로 고침",
-  "1119a2b45988a069": "이 Mac에서",
   "23196cabaa71f1da": "환경에서",
   "0380a55af2abd035": [
     {
@@ -20268,7 +20215,6 @@
     "을(를) 통한 클라우드"
   ],
   "625f25278bc683ba": "선택한 환경(사용할 수 없음)",
-  "e69e34d4f44d4136": "기본 제공",
   "cddc988a3dec56bf": "기준 브랜치가 추적하는 원격 브랜치의 최신 커밋을 사용하며, 이름이 달라도 마찬가지입니다. 그렇지 않으면 origin의 같은 이름 브랜치를 사용합니다. 해당 원격 브랜치가 없으면 로컬 브랜치를 사용합니다.",
   "16c4d5f3c37666d0": "새 워크트리를 원격에서 시작 기본값으로 재설정",
   "d013fecdabd3c75f": "기본적으로 새 워크트리를 원격에서 시작",
@@ -22481,7 +22427,6 @@
   "172bd168010e1783": "일치하는 음성 모델이 없습니다.",
   "15cf1e5f6faf65ee": "일치하는 음성이 없습니다.",
   "466fedece1f482ae": "모델",
-  "b04d07a7e53f477b": "받아쓰기를 전사하는 OpenRouter 모델입니다.",
   "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["풀 리퀘스트 ", ["references"], " 감시 중"],
   "8aa9ad39cfb09049": "릴레이가 이 환경의 에이전트 활동 업데이트를 제한하고 있습니다.",
@@ -22811,23 +22756,6 @@
   "f50e3d0a2b067ba7": "이 플랫폼에서는 홈 화면 위젯을 지원하지 않습니다. T3 Code 휴대폰 앱의 다음 버전에서 이 위젯을 추가할 수 있습니다.",
   "a0a40e4f3b7652dd": [["label"], " 항목"],
   "6bfbb7478e35f0f6": "사전",
-  "08af79b31299d04c": [
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        {
-          "i": 3,
-          "v": "v"
-        },
-        "을(를) 통한 "
-      ]
-    },
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
   "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
   "215ec8bfe5df602c": "스킬 지침을 아직 이 메시지에 삽입하는 중입니다.",
@@ -23103,13 +23031,11 @@
   "0e01074cc43f8d7d": "예상 비용",
   "0e3a36edeaf77ed8": "Sending soon. Undo keeps the draft in the composer.",
   "0f16a3119b70c646": "Active hook runs",
-  "0f221bba5c30ee5b": "Live dictation",
   "0f2dab1cf58ee950": "Hide recently done",
   "0f615ee20466710c": "Loading OpenWA…",
   "0fa8a0ab0224ffdd": [["skill"], " 보기"],
   "0fc7d6bf50194d16": "주제를 정리하는 중…",
   "108157482ac6cba6": "OpenWA configuration",
-  "10c31e1ddab5a27b": "Hex (local)",
   "10d39475278ef70e": "An abandoned branch no longer holds this task open. Restore takes that back.",
   "10dd299ab951138d": "Script",
   "111a4167e43e7a12": "열린 풀 리퀘스트가 없습니다.",
@@ -23180,7 +23106,6 @@
     " failed"
   ],
   "195c70d4e38d315a": "stopped",
-  "1966b39b5c464662": "Choose between T3’s built-in local transcription and Hex.",
   "1a5d65832fb5c365": "Thread id",
   "1aa22f509d9ec199": "e.g. \"Implementation and debugging go to a strong coding model at medium effort.\"",
   "af03a44510a4fdee": "안내",
@@ -23244,7 +23169,6 @@
   "24242fc102fe2291": "Danger zone",
   "2434c24bae2b76d4": "Toggle thread page",
   "24533fcbe230ba87": "열린 PR",
-  "2474e82cffe8d787": "Hex live dictation",
   "2498d55babd6ad6a": "Chat",
   "24d40be77424ca6c": "Running…",
   "24d9f1f9f2d3f24b": "Suspects",
@@ -23269,7 +23193,6 @@
   "2a3a26c070955a55": "카메라 켜기",
   "2a3f5a3dc1afa2e0": "Extraction model not saved",
   "2aa5e153880e1c54": "일치하는 스킬이 없습니다",
-  "2ac4dab7f8c5bc4c": "Model for other languages",
   "2b0a511ee39ca675": "메모리 기록",
   "2b26af7657ed54c7": "같은 프롬프트에서 함께 분할됨",
   "2b6cef5b6ecbde46": "What happens with the result",
@@ -23396,7 +23319,6 @@
   "08db1e3697e6160f": "에이전트 모델 선택",
   "4497cc6fa9cf2c04": "View by",
   "44a4764e946f857c": "Hex program",
-  "450a1591ef327593": "Custom primary model id",
   "450f5fb6aa139d04": "자동 분할된 주제:",
   "455e6947c3fa3971": "Allowed effort levels",
   "456f46dba726c775": "Look back (hours)",
@@ -23435,7 +23357,6 @@
     ]
   ],
   "4a9b4bdfc8ebef01": "스킬 참조",
-  "4abeac52f743eb2d": "Hex (local)",
   "4acbd1f861635814": "대화형 WebGL 스레드 그래프 열기",
   "4b105c80b77f55a1": "Add header",
   "4b600395ccdec9fc": "연결",
@@ -23512,7 +23433,6 @@
   "539314bfd5a5fc8b": "세부 정보",
   "53ef7181b13b94e0": [["topic"], " 이름 바꾸기"],
   "547a04026e556bbb": "Transcript",
-  "5486d5c0689dcf02": "hex language auto hebrew english bilingual",
   "556d12e4dc6885e8": "WebGL을 사용할 수 없음",
   "563ee2f692cce6c1": "관련됨",
   "56b74515b80d312a": "스킬 검색",
@@ -23609,7 +23529,6 @@
   "66e7a4d5210d1e2c": "magic composer model rotation notes",
   "66f913e97eedb754": "필터 지우기",
   "670663e6cb7f8616": "에이전트 초안 사용",
-  "6763e7c9042b6a12": "Model for other languages",
   "67c9bd2275813f35": "Plan",
   "67eedea6d2f9c5bb": "mcp tools servers http stdio oauth headers environment variables openwa whatsapp honcho lobu",
   "68130d591eff12f7": "Hex executable path",
@@ -23699,7 +23618,6 @@
   "752419dfcabfdebf": "Connection",
   "762bfaea14ee061e": "Keep draft",
   "76f0bd01f293dde5": "The turn ended, but the record may still show unfinished work.",
-  "76f0d504c29e24bf": "Primary model",
   "77e5b59c0256c0da": "그래프에 아직 스레드가 없습니다",
   "782e7cc1ec35da51": "Would send as-is",
   "7875f9a60a1001ca": "Hex status",
@@ -23752,7 +23670,6 @@
   "7c10e63fae5e5f73": "유사한 주제:",
   "7c2cb6e8c70deed2": "On demand",
   "7c82fae4cbf66d41": "Hex live transcription stopped responding.",
-  "7c8cac63d2068042": "Hex model for other languages",
   "7cf8eee0d8aa5446": "Last 24 hours",
   "7cfd15bb86a227ae": "Recent hook runs",
   "7d08e6e4109ce421": "Custom OAuth client",
@@ -23764,7 +23681,6 @@
   "7f2d7529f237d92f": "설정된 MCP 서버가 없습니다.",
   "7f497684d621ec9c": [["topic"], "(으)로 이동"],
   "7fade2c759adc13c": "현재 활동",
-  "7fc7b6a999280629": "hex model ivrit whisper turbo primary",
   "8007b56ceae1844b": "Tap Link a device and scan this code. It refreshes on its own.",
   "8011021635c3e137": "Keep together",
   "8058acf5f4c090bc": "Confidence",
@@ -23773,7 +23689,6 @@
   "80d5c0dcde4d5fda": "openwa whatsapp connection status disconnected linked qr scan pairing code start session reconnect relink",
   "80fd0b3ec40ad4d9": "The last message says what comes next, and nothing ran after it.",
   "811ce350e908f36f": ["stalled ", ["percent"], "%"],
-  "81b5589e615775b8": "Show words in the message box as you speak. When off, the microphone records and Hex transcribes after you stop.",
   "81c9fa2bcb61c6da": "Use project default",
   "81cdafb8f6e822fd": "휴대전화에서 이미지 생성",
   "8202775d2ece83c7": "Show it in the thread",
@@ -23835,7 +23750,6 @@
   "8a911530c3f27d8c": "아직 프로젝트가 없습니다.",
   "1ee1d2d24a85ed7a": "사이드바 스레드를 프로젝트별로 필터링",
   "8abf0fe1a6e186ae": "magic composer routing instructions prompt jev gemini",
-  "8b00c29f33242696": "Model for other languages id",
   "8b213642c9e641ef": "Cancelled",
   "8b27f532d2acd3c2": "Session expired",
   "8b8284a9f7565d74": "Stall watchdog status",
@@ -23843,7 +23757,6 @@
   "8bbfda63ba61bb6d": "Beads health",
   "7fb6506bfc3dee0c": "bd와 Dolt 확인 중…",
   "8bcb2174415df170": "Result",
-  "8bd5a54d0ffc92c3": "Hex runs locally on this environment with live dictation and automatic Hebrew/English model routing.",
   "8bfa21e2559255d7": "스킬 불러오는 중…",
   "8c06b8a49e5593db": [
     ["stage"],
@@ -23867,7 +23780,6 @@
   "8d5ac77cc0f6921f": "In progress",
   "8e4718c779c60cce": "해결됨",
   "8e637c754bf34708": "Rule name",
-  "8f212fd4e086c50d": "Speech engine",
   "8f23599dea25a671": "Tried to answer thread page reactions",
   "8f2f68b22a4164db": "This client has no built-in browser.",
   "8f71371785a24789": "New hook",
@@ -23915,7 +23827,6 @@
   "96f70f9defca1b22": "How sure it must be about what to do before the watchdog acts.",
   "972334b269bdd611": "Compact",
   "972af2754dad73b7": "WhatsApp connection",
-  "973877f3793b623c": "hex live dictation streaming real time composer",
   "97c277145297b507": "Updated the thread page",
   "97dd03db78374f17": "Sync tasks with threads",
   "030223429f54b41e": "What settling, archiving or deleting a thread does to its open tasks. Turning this on again brings back the usual: settling closes them, archiving or deleting leaves them waiting for you.",
@@ -24049,7 +23960,6 @@
   "ad3347dced159180": "매일 첫 프롬프트부터 마지막 메시지까지의 시간을 측정합니다.",
   "ad53b731b2569481": "Loading Beads…",
   "ad633a108414f3a7": "Injected",
-  "adc28dcdd64bb6d3": "Hex primary model",
   "adf7d5e9c283109e": "Magic Composer on for this draft",
   "ae1c9e0d4d33375a": "Keep this work together?",
   "ae30259cea5578af": "Reconnect this environment to see the stall watchdog.",
@@ -24220,8 +24130,6 @@
   ],
   "c69348ff1b88a635": "On the phone, open WhatsApp → Settings → Linked devices.",
   "c69e385a55066390": "토큰 사용량이 기록된 턴",
-  "c70098bfe4481ade": "Enable model for other languages",
-  "c7201e3daf83c699": "Hex catalog model id. Default is ivrit_whisper_large_v3_turbo (Hebrew).",
   "c7694ba0083b26d9": "Signing",
   "c79e28e406cb0dc8": "Check every (minutes)",
   "c7c75738f5df0ede": "options",
@@ -24312,7 +24220,6 @@
   "d3d7f764a2b36521": "Inline in openwa.json",
   "d3e8771755d37b5d": ["Delete the hook rule ", ["name"], "? Its past runs stay in the list."],
   "d3f6164f8c060c3e": "Start session",
-  "d43f2ea2aec3e45c": ["Hex hears: ", ["language"]],
   "d477c5ef1d765528": "Only the checked destinations may receive routed work.",
   "d499fd0b93ad2df7": "설정 세부 정보 표시",
   "d49e107d8c78c912": "Shared",
@@ -24399,7 +24306,6 @@
   "def3899ca2cfc2f9": "Blocked",
   "df02f53e926ff41c": "Also run on subagent and workflow threads",
   "df18a99a647a02cf": "Reopen task",
-  "df6fe0976b8dfdbb": "Live dictation",
   "dfb94dded396c202": "Beads settings",
   "dfca6d1daf53cdd5": "Choose a script",
   "dfda06afb190c2e6": "프로젝트 주제 분류",
@@ -24426,7 +24332,6 @@
   "e42fb2349e517fc9": "Choose how much assessment and delivery detail to keep visible in the composer.",
   "e463f69652134727": "그래프 맞추기",
   "e50e145e589f05ac": "예상 활동 시간",
-  "e5129636d30d0325": "Loaded alongside a single-language primary model (such as ivrit) when Language is Auto so English and other languages are transcribed accurately.",
   "e52034ee3ae544a2": "이미지 보내기",
   "e56acc440ae9b8e8": "Where the rule applies",
   "e56f3836c3b9d51c": "길게 눌러 음성 제공업체 선택",
@@ -24490,7 +24395,6 @@
     },
     " · Memory engine"
   ],
-  "ef77b563ae926dff": "Hex dictation",
   "f04cf6a938519a51": "another project",
   "f0e0657f34e8ef13": "Open",
   "f10ff54a6e1a7797": "hooks lifecycle active runs limit per thread when an agent finishes",
@@ -24566,14 +24470,11 @@
   ],
   "3f12d8e2a85491d1": "The call dropped and couldn't reconnect.",
   "2e9100920db76ed7": "The call ended after 15 minutes without a word.",
-  "fa7aaca650a96afa": "hex other model bilingual english detector second model",
-  "fa8877b16b824657": "Hex language",
   "faad6107dab7a78c": "Judged",
   "fb244a6d57253b96": "Detail level",
   "fb285df968ee40f5": "Could not refresh",
   "fb2d5977fa6e2ee3": "다음 단계",
   "fb488ef29f2d542f": "스킬을 불러올 수 없습니다",
-  "fb5d026fac5bc6c5": "Auto detects the language phrase by phrase using both models. Picking a specific language locks Hex to that language.",
   "fbd0db7e9a98c2be": "Workflow",
   "fc237d3746300004": "게스트 메시지 대기 중",
   "fc297d955da884b3": "Open MCP servers",

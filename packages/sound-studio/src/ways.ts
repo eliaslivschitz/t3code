@@ -11,7 +11,7 @@ import type { Voice } from "./app.ts";
 import type { Graph } from "./board.ts";
 import { dictation, ENGINE_PATHS } from "./features/dictation.ts";
 import { DRAFT, needsVoice, voiceKind } from "./features/dictation-cards.ts";
-import { onTheWay, USUAL } from "./features/dictation-steps.ts";
+import { COMPUTER_STEPS, effectiveSteps, onTheWay } from "./features/dictation-steps.ts";
 import { savedSteps, STEPS, voicesOf } from "./features/dictation-voices.ts";
 import {
   CLEANUP,
@@ -20,11 +20,11 @@ import {
   MODEL,
   PROMPT,
   onDevice,
-  wayOf,
-  whyLate,
+  unavailableRoute,
 } from "./features/dictation-way.ts";
 import { WORDS } from "./features/dictation-words.ts";
 import { PipeEdit } from "./pipe-edit.ts";
+import type { See } from "./see.ts";
 import type { Values } from "./pipe.ts";
 import { Refusal, Server } from "./server.ts";
 import { Shelf } from "./shelf.ts";
@@ -64,8 +64,8 @@ const nameOfNow = (now = new Date()) =>
   `הקנבס של ${now.getDate()}.${now.getMonth() + 1}, ${two(now.getHours())}:${two(now.getMinutes())}`;
 
 /** The same cards on the same way say the same, whatever ids they were drawn with. */
-function meaning(values: Values) {
-  const steps = savedSteps(values) ?? USUAL;
+function meaning(values: Values, see: See) {
+  const steps = effectiveSteps(values, see);
   const names = new Map<string, string>(),
     count = new Map<string, number>();
   for (const { id, type } of steps.nodes) {
@@ -206,8 +206,18 @@ class Menu {
     const { edit, lost, late } = this;
     if (lost) return this.tell({ trouble: lost.message });
     if (!edit.base) return late ? this.tell({ trouble: "אין תשובה מהמחשב" }) : undefined;
-    if (!late && this.missing.has("voice.device")) return;
     const device = edit.see.get("voice.device");
+    if (!device) {
+      this.ways = [];
+      return !late && this.missing.has("voice.device")
+        ? undefined
+        : this.tell({ trouble: "לא הצלחתי לקרוא את הגדרות הקול במכשיר." });
+    }
+    const blocked = unavailableRoute(edit.see);
+    if (blocked) {
+      this.ways = [];
+      return this.tell({ trouble: blocked });
+    }
     if (!late && device?.route !== "device" && this.missing.has("voice.status")) return;
     if (this.deviceWay && this.shared) {
       const steps = onDevice(edit.see) ? this.deviceWay.read() : undefined;
@@ -271,7 +281,7 @@ class Menu {
       !reading.problems.length &&
       !this.mute &&
       this.changes.every((c) => c.path === STEPS) &&
-      meaning(base!) === meaning(reading.values)
+      meaning(base!, this.edit.see) === meaning(reading.values, this.edit.see)
     );
   }
   private list(): readonly Way[] {
@@ -287,7 +297,7 @@ class Menu {
         graph,
         current,
         saved: note === undefined,
-        note: note === undefined ? this.cards() : (this.instead() ?? note),
+        note: note === undefined ? this.cards() : note,
       };
     };
     this.reset();
@@ -296,17 +306,14 @@ class Menu {
     const saved = shelf.canvases
       .filter(
         ({ graph, dictationApproved }) =>
-          dictationApproved === true || allowed.has(pipeline(graph)),
+          dictationApproved === true ||
+          allowed.has(pipeline(dictation.restore?.(graph, edit.see) ?? graph)),
       )
       .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph));
-    // On a phone whose default recognizer is Zipformer, the explicit and
-    // default routes sound the same. Keep the current route's original id.
-    const builtins = new Map<string, Way>();
-    for (const p of presets) {
-      const item = way(`made:${p.title}`, p.quickTitle ?? p.title, p.graph, p.note);
-      if (item.current || !builtins.has(item.title)) builtins.set(item.title, item);
-    }
-    return [...saved, ...builtins.values()];
+    return [
+      ...saved,
+      ...presets.map((p) => way(`made:${p.title}`, p.quickTitle ?? p.title, p.graph, p.note)),
+    ];
   }
   /** What the open canvas has between the microphone and the draft, in the order of the way. */
   private cards() {
@@ -318,13 +325,6 @@ class Menu {
       .join(", ");
   }
 
-  /** What a ready-made canvas does on a device that hears by itself and leaves it out. */
-  private instead() {
-    const { reading, see } = this.edit;
-    return onDevice(see) && !wayOf(reading.values, see).own
-      ? whyLate(reading.values, see)
-      : undefined;
-  }
   /** A card on the open canvas that waits for a voice which only another device has. */
   private get mute() {
     const { board, see } = this.edit,
@@ -349,7 +349,7 @@ class Menu {
     const { values } = edit.reading;
     edit.base = now;
     return (
-      meaning(values) === meaning(now) &&
+      meaning(values, edit.see) === meaning(now, edit.see) &&
       Object.keys(now).every(
         (path) =>
           path === STEPS || ignored.includes(path) || equalJson(now[path]!, values[path] ?? null),
@@ -363,10 +363,7 @@ class Menu {
     return changes.map((change) => {
       if (change.path !== STEPS) return change;
       const next = change.next as unknown as SpeechSteps | null,
-        steps = next ?? {
-          nodes: USUAL.nodes.map(({ id, type }) => ({ id, type, params: {} })),
-          wires: USUAL.wires,
-        };
+        steps = next ?? COMPUTER_STEPS;
       return {
         ...change,
         next: {
@@ -426,7 +423,7 @@ class Menu {
     if (mute)
       return `ל־”${edit.nameOf(mute)}” אין כאן קול שמור. אפשר לבחור אותו בקנבס של ההכתבה בסטודיו`;
     if (this.deviceWay && onDevice(edit.see)) {
-      this.deviceWay.save(savedSteps(edit.reading.values));
+      this.deviceWay.save(effectiveSteps(edit.reading.values, edit.see));
       return undefined;
     }
     if (!edit.allowed) return new Refusal("forbidden", "").message;

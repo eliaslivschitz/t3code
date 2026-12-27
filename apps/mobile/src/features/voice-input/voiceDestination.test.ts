@@ -1,9 +1,15 @@
+import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import type { ToStepsPage } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId, type SpeechSteps } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  voiceGrantAtom,
+  voiceGrantLoadedAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { environmentCatalog } from "../../connection/catalog";
 import { environmentServerConfigsAtom } from "../../state/server";
 import {
@@ -17,7 +23,6 @@ import { readVoiceGrant } from "./voiceGrantStorage";
 import { liteDictation } from "./liteDictation";
 
 const mocks = vi.hoisted(() => ({
-  fold: false,
   read: vi.fn<() => Promise<string | null>>(async () => null),
   write: vi.fn(),
   markerRead: vi.fn<() => string>(),
@@ -26,11 +31,6 @@ const mocks = vi.hoisted(() => ({
   catalogReady: false,
   steps: undefined as SpeechSteps | null | undefined,
   fetch: vi.fn<typeof fetch>(),
-}));
-vi.mock("../layout/plus-fold", () => ({
-  get isPlusFold() {
-    return mocks.fold;
-  },
 }));
 vi.mock("../../native/hexPcmRecorder", () => ({ hasNativeHexPcmRecorder: () => true }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { appVariant: "lite" } } } }));
@@ -166,6 +166,34 @@ it.each(["secure store", "marker"])(
   },
 );
 
+it("does not turn a stored cloud choice into consent to any pipeline", async () => {
+  const registry = appAtomRegistry;
+  const grant = {
+    id: "legacy",
+    destination: { kind: "cloud", provider: "openai", environmentId: "my-server" },
+  };
+  mocks.read.mockResolvedValueOnce(JSON.stringify(grant));
+  mocks.markerRead.mockReturnValueOnce(grant.id);
+  const loaded = Promise.withResolvers<void>();
+  const stop = registry.subscribe(
+    voiceGrantLoadedAtom,
+    (ready) => {
+      if (ready) loaded.resolve();
+    },
+    { immediate: true },
+  );
+  try {
+    await loaded.promise;
+    expect(registry.get(voiceGrantAtom)).toEqual(grant);
+    expect(registry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    expect(registry.get(phoneStepsRouteAtom)).toBeNull();
+    expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
+  } finally {
+    stop();
+    registry.reset();
+  }
+});
+
 it("keeps local as the default and never reuses consent for an offline or reselected host", async () => {
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
   try {
@@ -210,59 +238,6 @@ it("keeps local as the default and never reuses consent for an offline or resele
       ["https://my-server.test/api/voice/status", "error"],
       ["https://my-server.test/api/voice/transcribe", "error"],
     ]);
-    chooseVoiceDestination(host, "openai");
-    const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!;
-    mocks.fetch.mockResolvedValueOnce(Response.json({ openai: false, xai: true }));
-    const missingKey = await cloud.prepare(options);
-    await expect(missingKey.start?.("file:///voice.m4a", options)).rejects.toMatchObject({
-      code: "unavailable",
-      message: expect.stringContaining("Add your OpenAI API key"),
-    });
-    mocks.fetch.mockResolvedValueOnce(Response.json({ openai: true, xai: true }));
-    const recorded = await cloud.prepare(options);
-    chooseVoiceDestination(host, "xai");
-    await expect(recorded.transcribe("file:///voice.m4a", options)).rejects.toThrow(
-      "Your transcription choice changed.",
-    );
-    mocks.fetch
-      .mockResolvedValueOnce(Response.json({ openai: true, xai: true }))
-      .mockResolvedValueOnce(Response.json({ text: "cloud" }));
-    const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
-    await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
-    mocks.fetch.mockResolvedValueOnce(
-      Response.json(
-        {
-          _tag: "CloudSpeechError",
-          provider: "xai",
-          reason: "rejected-key",
-        },
-        { status: 422 },
-      ),
-    );
-    await expect(next.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
-      _tag: "VoiceTranscriptionError",
-      code: "transcription-failed",
-      message: expect.stringContaining("rejected this API key"),
-    });
-    expect(mocks.fetch.mock.calls.slice(2).map(([url]) => new URL(String(url)).pathname)).toEqual([
-      "/api/voice/cloud/keys",
-      "/api/voice/cloud/keys",
-      "/api/voice/cloud/keys",
-      "/api/voice/cloud/xai/transcribe",
-      "/api/voice/cloud/xai/transcribe",
-    ]);
-    // OpenRouter without a model is no destination; with one, the exact id travels with the audio.
-    chooseVoiceDestination(host, "openrouter");
-    expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
-    chooseVoiceDestination(host, "openrouter", "acme/transcribe-1");
-    mocks.fetch
-      .mockResolvedValueOnce(Response.json({ openai: true, xai: true, openrouter: true }))
-      .mockResolvedValueOnce(Response.json({ text: "routed" }));
-    const routed = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
-    await expect(routed.transcribe("file:///voice.m4a", options)).resolves.toBe("routed");
-    const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
-    expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
-    expect(upload.searchParams.get("model")).toBe("acme/transcribe-1");
     const failWrite = () => {
       throw new Error("Device storage is unavailable");
     };
@@ -275,6 +250,31 @@ it("keeps local as the default and never reuses consent for an offline or resele
     unmount();
     appAtomRegistry.reset();
   }
+});
+
+it("keeps the speaker gate when replacing a legacy device recognition endpoint", () => {
+  const steps: SpeechSteps = {
+    nodes: [
+      { id: "zipformer", type: "voiceprint", params: { who: "me" } },
+      { id: "engine", type: "engine", params: {} },
+    ],
+    voices: { me: { name: "Me", sound: "sample" } },
+    wires: [
+      { from: "mic", out: "out", to: "zipformer", in: "in" },
+      { from: "zipformer", out: "out", to: "engine", in: "in" },
+      { from: "engine", out: "out", to: "draft", in: "in" },
+    ],
+  };
+  const migrated = deviceDictationSteps(steps);
+  expect(migrated.voices).toEqual(steps.voices);
+  expect(migrated.nodes[0]).toEqual(steps.nodes[0]);
+  expect(migrated.nodes[1]?.type).toBe("zipformer");
+  expect(migrated.wires.map(({ from, to }) => [from, to])).toEqual([
+    ["mic", "zipformer"],
+    ["zipformer", "zipformer-2"],
+    ["zipformer-2", "draft"],
+  ]);
+  expect(deviceDictationSteps(migrated)).toBe(migrated);
 });
 
 it("uses the Lite choice for live and recorded dictation only on the device", () => {
@@ -291,7 +291,7 @@ it("uses the Lite choice for live and recorded dictation only on the device", ()
     chooseVoiceDestination(null);
     expect(registry.get(drawnStepsAtom)).toEqual(steps);
     liteDictation!.save(null);
-    expect(registry.get(drawnStepsAtom)).toBeNull();
+    expect(registry.get(drawnStepsAtom)).toEqual(deviceDictationSteps(null));
   } finally {
     registry.reset();
   }
@@ -363,7 +363,8 @@ it("waits for the saved local steps and cancels a batch page before returning to
     mocks.steps = null;
     registry.refresh(environmentServerConfigsAtom);
     expect(registry.get(floatingRouteReadyAtom)).toBe(true);
-    expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
+    expect(registry.get(drawnStepsAtom)).toEqual(deviceDictationSteps(null));
+    expect(registry.get(phoneStepsTranscriberAtom)).not.toBeNull();
   } finally {
     cancel.abort();
     release?.();
@@ -375,9 +376,8 @@ it("waits for the saved local steps and cancels a batch page before returning to
   }
 });
 
-it("uses the Fold's local recognizer for live and batch text only after loading the saved route", () => {
+it("uses the default device pipeline for live and batch text only after loading the saved route", () => {
   const registry = appAtomRegistry;
-  mocks.fold = true;
   const unmount = registry.mount(drawnStepsAtom);
   try {
     chooseVoiceDestination(null);
@@ -387,7 +387,7 @@ it("uses the Fold's local recognizer for live and batch text only after loading 
     expect(registry.get(phoneStepsTranscriberAtom)).toBeNull();
     mocks.steps = null;
     registry.refresh(environmentServerConfigsAtom);
-    expect(registry.get(drawnStepsAtom)).toEqual({ nodes: [], wires: [] });
+    expect(registry.get(drawnStepsAtom)).toEqual(deviceDictationSteps(null));
     expect(registry.get(phoneStepsRouteAtom)?.open).toBeTypeOf("function");
     expect(registry.get(phoneStepsTranscriberAtom)).not.toBeNull();
     mocks.steps = {
@@ -405,7 +405,6 @@ it("uses the Fold's local recognizer for live and batch text only after loading 
   } finally {
     unmount();
     registry.reset();
-    mocks.fold = false;
     mocks.steps = undefined;
     mocks.catalogReady = false;
   }

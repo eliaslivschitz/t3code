@@ -89,7 +89,6 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
     })) as never,
 }));
 vi.mock(import("../../speech/browserVoiceInput"), () => ({
-  createAppleSpeechVoiceInputPlatform: vi.fn() as never,
   createBrowserVoiceInputPlatform: (() => ({
     recorder: {
       uri: "blob:recording",

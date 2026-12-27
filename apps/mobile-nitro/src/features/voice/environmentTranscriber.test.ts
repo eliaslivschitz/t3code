@@ -1,7 +1,27 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SpeechUpload } from "@t3tools/shared/speech";
+import { vi } from "vite-plus/test";
 
 import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";
+import { readVoiceGrant } from "./voiceGrantStorage.ts";
+
+const store = vi.hoisted(() => ({ getSecureItem: vi.fn(), readCacheFile: vi.fn() }));
+vi.mock("../../platform/native.ts", () => ({ t3Platform: () => store }));
+
+it("never treats an old cloud grant as consent to send recordings to an environment pipeline", async () => {
+  const environmentId = "laptop";
+  store.readCacheFile.mockResolvedValue("grant");
+  store.getSecureItem.mockReturnValue(
+    JSON.stringify({
+      id: "grant",
+      destination: { kind: "cloud", environmentId, provider: "openai" },
+    }),
+  );
+  expect(await readVoiceGrant()).toBeNull();
+  const grant = { id: "grant", destination: { kind: "environment", environmentId } };
+  store.getSecureItem.mockReturnValue(JSON.stringify(grant));
+  expect(await readVoiceGrant()).toEqual(grant);
+});
 
 describe("createEnvironmentTranscriber", () => {
   it("uploads the decoded 16-bit signed PCM as recorded", async () => {

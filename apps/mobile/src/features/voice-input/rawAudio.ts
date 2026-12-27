@@ -6,7 +6,6 @@ import {
   transcribeLocalRecording,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
-import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { localCaptionTranscriberAtom } from "./phoneSteps";
 import { mobileTranscripts } from "./recordingTranscripts";
@@ -98,8 +97,7 @@ export async function attachVoiceRecording(input: {
     }
     return {
       reading: mobileTranscripts.capture(input.environmentId, attachment, async (signal) => {
-        const engine =
-          appAtomRegistry.get(localCaptionTranscriberAtom) ?? (await getLocalVoiceTranscriber());
+        const engine = appAtomRegistry.get(localCaptionTranscriberAtom);
         return transcribeLocalRecording(engine, input.uri, signal);
       }),
     };

@@ -1,5 +1,5 @@
 import {
-  activeAudioChoice as activeChoice,
+  activeAudioChoice,
   AudioChoice,
   type AudioDestination,
   AudioGrant as Grant,
@@ -7,7 +7,6 @@ import {
   VOICE_AUDIO_GRANT_STORAGE_KEY as AUDIO_KEY,
   voiceAudioGrantSavedKey as savedKey,
 } from "@t3tools/client-runtime/voice-input";
-import type { VoiceTranscriptionDestination } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
@@ -19,7 +18,16 @@ import {
   writeLocalStorageValue,
 } from "../hooks/useLocalStorage";
 
-export type { AudioDestination };
+type Machine = Extract<AudioDestination, { kind: "environment" }>;
+
+// A legacy cloud or OS grant never authorizes a computer, even the local default.
+function activeChoice(choice: AudioChoice, marker: string | null | undefined) {
+  const active = activeAudioChoice(choice, marker);
+  if (!active || active === "off") return active;
+  return active.destination.kind === "environment"
+    ? { id: active.id, destination: active.destination }
+    : ("off" as const);
+}
 
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
@@ -90,24 +98,8 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
     window.localStorage.removeItem(savedKey(old.id));
 }
 
-export function chooseAudioDestination(destination: AudioDestination | null) {
+export function chooseAudioDestination(destination: Machine | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
-}
-
-export function pendingCloudAudioChoice(
-  destination: Extract<VoiceTranscriptionDestination, { kind: "cloud" }>,
-) {
-  const choice = readChoice();
-  const pending = { id: randomUUID(), destination };
-  replaceChoice(
-    { pending, previous: activeChoice(choice, readSaveMarker(pendingGrant(choice)?.id)) },
-    choice,
-  );
-  // A late response can acknowledge only its own choice, never write the destination another tab picked.
-  return () => {
-    if (pendingGrant(readChoice())?.id === pending.id)
-      writeLocalStorageValue(savedKey(pending.id), true, false, Schema.Boolean);
-  };
 }
 
 // Bind this recording to this act of consent, even if the user later reselects the same destination.

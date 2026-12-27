@@ -1,9 +1,7 @@
 import type { StudioTopics } from "@t3tools/client-runtime/studio/protocol";
-import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import { button, complain } from "../dom.ts";
 import type { Note, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
-import { savedSteps } from "./dictation-voices.ts";
 
 export const MODEL = "speechPostProcessingModelSelection",
   THRESHOLD = "speechCorrectionThreshold";
@@ -91,6 +89,15 @@ export const onDevice = (see: See) => {
   return device?.route === "device" ? (device.steps ?? undefined) : undefined;
 };
 
+export function unavailableRoute(see: See) {
+  const device = see.get("voice.device");
+  if (device?.route === "cloud")
+    return "ההכתבה בענן אינה חלק מהפייפליין. צריך לבחור פייפליין מקומי או מחשב בהגדרות הקול.";
+  if (device?.route === "device" && !device.steps)
+    return "המכשיר לא יכול להריץ פייפליין מקומי. צריך לחבר מחשב ולבחור אותו בהגדרות הקול.";
+  return undefined;
+}
+
 /** The way that the sound of the device in hand takes, next to the computer on the canvas. */
 export function wayOf(values: Values, see: See) {
   const device = see.get("voice.device"),
@@ -99,20 +106,9 @@ export function wayOf(values: Values, see: See) {
     cleanup = values[CLEANUP] ?? device?.cleanup,
     name = see.computer(device?.computer)?.label ?? "מחשב אחר",
     away = device?.route === "computer" && device.computer !== see.env ? device : undefined,
-    /** Some local hosts also run their own recognizer on an empty canvas. */
-    own =
-      onDevice(see) !== undefined &&
-      (device?.steps?.defaultRecognizer === "zipformer" || hasDrawnSteps(savedSteps(values))),
+    own = onDevice(see) !== undefined,
     /** Why the speech recognition of this computer does nothing for this device. */
-    elsewhere = away
-      ? `קורה ב־${name}`
-      : device?.route === "cloud"
-        ? "שירות בענן מתמלל במקומו"
-        : device?.route === "device" && !own
-          ? "במכשיר הזה עובד במקומו התמלול של המכשיר"
-          : undefined,
-    /** The same about the steps around it, which a service in the cloud does not replace. */
-    stepsElsewhere = device?.route === "cloud" ? undefined : elsewhere,
+    elsewhere = away ? `קורה ב־${name}` : unavailableRoute(see),
     /** Whether words come while they are spoken. Only those are checked and corrected. */
     live = own
       ? device!.live
@@ -128,7 +124,7 @@ export function wayOf(values: Values, see: See) {
     away,
     own,
     elsewhere,
-    stepsElsewhere,
+    stepsElsewhere: elsewhere,
     live,
     /** Why this computer does not correct what is dictated on this device. */
     unfixed:
@@ -148,28 +144,26 @@ export function wayOf(values: Values, see: See) {
 
 /** Why the words cannot come while they are spoken, whatever the draft asks for. */
 export function whyLate(values: Values, see: See) {
-  const { device, live, own, away } = wayOf(values, see);
+  const { device, live, away } = wayOf(values, see);
   if (live) return undefined;
+  const unavailable = unavailableRoute(see);
+  if (unavailable) return unavailable;
   if (device?.live === false) return "האפליקציה במכשיר הזה יודעת להכניס טקסט רק בסוף.";
-  if (device?.route === "device" && !own)
-    return `התמלול של המכשיר הזה נותן את הטקסט רק בסוף.${onDevice(see) ? " עם כרטיס תמלול בקנבס הוא נכנס תוך כדי דיבור." : ""}`;
-  if (device?.route === "cloud") return "שירות בענן מתמלל רק הקלטה שלמה.";
   if (away) return undefined;
   return values.speechEngine === "hex"
     ? "בכרטיס של התמלול בחרת שהמילים לא ייכנסו תוך כדי דיבור."
-    : "המנוע המובנה מתמלל רק הקלטה שלמה. בכרטיס של התמלול אפשר לבחור Hex.";
+    : "המודל במחשב מתמלל הקלטה שלמה. בכרטיס התמלול אפשר לבחור Hex.";
 }
 
 /** Who hears the sound of this device. */
 export function routeSays(values: Values, see: See) {
-  const { device, name, away, own } = wayOf(values, see);
+  const { device, name, away } = wayOf(values, see);
   switch (device?.route) {
     case "computer":
       return away ? `הקול הולך אל ${name}` : "הקול הולך למחשב שלך";
     case "cloud":
-      return `הקול הולך אל ${[device.service, device.model].filter(Boolean).join(", ")}`;
     case "device":
-      return own ? "הפייפליין רץ במכשיר הזה" : "תמלול המערכת במכשיר הזה";
+      return unavailableRoute(see) ?? "הפייפליין רץ במכשיר הזה";
     case "off":
       return "ההכתבה כבויה במכשיר הזה";
     case "unset":
@@ -200,14 +194,12 @@ export function builtinSays(id: unknown, see: See) {
   return `${model.name} · ${state}`;
 }
 export function engineSays(values: Values, see: See) {
-  const { device, own } = wayOf(values, see);
-  if (device?.route === "device")
-    return own ? "Zipformer · עברית במכשיר" : "תמלול המערכת · בסוף ההקלטה";
+  if (onDevice(see)) return "כדי להשתמש בנוד של המחשב צריך לבחור מחשב בהגדרות הקול.";
   // A line that starts with a Latin letter would run from left to right.
   if (values.speechEngine !== "hex")
     return see.get("voice.status")?.builtin?.models.some((m) => m.id === values.speechModelId)
       ? `עם ${builtinSays(values.speechModelId, see)}`
-      : "עם המנוע המובנה";
+      : "עם מודל תמלול במחשב";
   const phase = see.get("voice.status")?.hex?.phase;
   return [
     `עם Hex${phase ? `, ${PHASES[phase]}` : ""}`,
@@ -220,11 +212,11 @@ function engineTrouble(values: Values, see: See) {
   const status = see.get("voice.status");
   if (values.speechEngine === "hex") {
     const phase = status?.hex?.phase;
-    if (phase === "unavailable") return "אין כאן Hex, אז אין תמלול. אפשר לבחור את המנוע המובנה";
+    if (phase === "unavailable") return "אין כאן Hex. אפשר לבחור מודל אחר בכרטיס התמלול.";
     if (phase === "failed") return "המנוע Hex לא הצליח לעבוד. הסיבה כתובה בעמוד ההגדרות";
     return hexRoles(values, see).trouble;
   }
-  if (status?.builtin?.supported === false) return "המנוע המובנה לא עובד במחשב מהסוג הזה";
+  if (status?.builtin?.supported === false) return "המודל הזה לא עובד במחשב מהסוג הזה";
   const model = status?.builtin?.models.find((m) => m.id === values.speechModelId);
   return model && model.state !== "installed"
     ? "המודל עוד לא מותקן. מורידים אותו בעמוד ההגדרות"

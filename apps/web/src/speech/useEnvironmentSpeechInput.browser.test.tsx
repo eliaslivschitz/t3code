@@ -20,12 +20,7 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
-import {
-  chooseAudioDestination,
-  chooseTranscriptCleanup,
-  bindAudioGrant,
-  pendingCloudAudioChoice,
-} from "./voiceConsent";
+import { chooseAudioDestination, chooseTranscriptCleanup, bindAudioGrant } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -58,7 +53,6 @@ const mocks = vi.hoisted(() => ({
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
   draft: "",
-  appleSpeech: false,
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
@@ -195,13 +189,7 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       return { text: `Cleaned ${transcript}` };
     }),
 }));
-vi.mock("./appleSpeech", () => ({
-  useAppleSpeechLocales: () => (mocks.appleSpeech ? ["en-US"] : []),
-}));
 vi.mock("./browserVoiceInput", () => ({
-  createAppleSpeechVoiceInputPlatform: (
-    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
-  ) => mockPlatform("apple-speech", input),
   createBrowserVoiceInputPlatform: (input: Parameters<typeof createBrowserVoiceInputPlatform>[0]) =>
     mockPlatform(input.prepared.environmentId, input),
 }));
@@ -227,11 +215,7 @@ function mockPlatform(
         return {
           locale: "en",
           transcribe: async () => {
-            mocks.transcribeCalls.push(
-              input.cloudProvider
-                ? `${[input.cloudProvider, (input as { cloudModel?: string }).cloudModel].filter(Boolean).join(":")} via ${environmentId}`
-                : environmentId,
-            );
+            mocks.transcribeCalls.push(environmentId);
             const next = mocks.transcripts.shift() ?? "dictated";
             if (next instanceof Error) throw next;
             return next;
@@ -278,7 +262,6 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.transcripts = [];
   mocks.committed.mockClear();
   mocks.draft = "";
-  mocks.appleSpeech = false;
   mocks.storedDraft = "";
 }
 
@@ -419,37 +402,31 @@ it.each([["revoked", null]])(
   },
 );
 
-it.each([true])(
-  "transcribes on this Mac with Apple Speech, never an environment, when available is %s",
-  async (available) => {
+it.each([
+  { kind: "device" },
+  { kind: "cloud", provider: "openrouter", environmentId: "env-b", model: "acme/transcribe-1" },
+])(
+  "keeps a retired $kind grant dormant without authorizing another destination",
+  async (destination) => {
     setup();
-    mocks.appleSpeech = available;
-    chooseAudioDestination({ kind: "device" });
+    mocks.cloudVoiceCapable.add("env-b");
+    const key = "t3code:voice-audio-grant:v1";
+    const stored = JSON.stringify({ id: "retired", destination });
+    window.localStorage.setItem(key, stored);
     await using _screen = await render(<Probe />);
     expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
-    expect(mocks.voice.available).toBe(available);
+    expect(mocks.voice.available).toBe(false);
+    expect(bindAudioGrant("retired")()).toBe(false);
     await act(() => mocks.voice.start());
-    if (!available) {
-      expectNoAudioSent();
-      return;
-    }
-    await act(() => mocks.voice.stop());
-    expect(new Set([...mocks.platforms, ...mocks.transcribeCalls])).toEqual(
-      new Set(["apple-speech"]),
-    );
-    expect(mocks.statusRequests).toEqual([]);
-    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+    expectNoAudioSent();
+    expect(window.localStorage.getItem(key)).toBe(stored);
   },
 );
 
-it.each([["a stored thread draft keeps recording into it", true, false]])(
+it.each([["a stored thread draft keeps recording into it", true]])(
   "when the editor switches owner mid-recording, %s",
-  async (_name, persistent, onDevice) => {
+  async (_name, persistent) => {
     setup({ destination: "env-a" });
-    if (onDevice) {
-      mocks.appleSpeech = true;
-      chooseAudioDestination({ kind: "device" });
-    }
     mocks.storedDraft = "Earlier text";
     const view = (ownerKey: string) => (
       <>
@@ -477,7 +454,7 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     await page.getByRole("button", { name: "Stop voice input" }).click();
 
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
-    expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
+    expect(mocks.transcribeCalls).toEqual(["env-a"]);
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
@@ -631,14 +608,18 @@ it("revokes across windows even before the storage event and survives stale pref
     const grant = JSON.parse(storage.getItem(key)!) as { id: string };
     const canSend = bindAudioGrant(grant.id);
     expect(canSend()).toBe(true);
-    const saved = pendingCloudAudioChoice({
-      kind: "cloud",
-      provider: "openai",
-      environmentId: EnvironmentId.make("env-a"),
-    });
+    storage.setItem(
+      key,
+      JSON.stringify({
+        previous: grant,
+        pending: {
+          id: "old",
+          destination: { kind: "cloud", provider: "openai", environmentId: "env-a" },
+        },
+      }),
+    );
     expect(canSend()).toBe(true);
     storage.removeItem(key);
-    saved();
     expect(storage.getItem(key)).toBeNull();
     expect(canSend()).toBe(false);
     writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, wordWrap: false });
@@ -651,29 +632,6 @@ it("revokes across windows even before the storage event and survives stale pref
   } finally {
     other.remove();
   }
-});
-
-it("sends audio to OpenRouter only under a device grant naming the exact model", async () => {
-  setup();
-  mocks.cloudVoiceCapable.add("env-b");
-  const key = "t3code:voice-audio-grant:v1";
-  const destination = { kind: "cloud", environmentId: "env-b", provider: "openrouter" };
-  window.localStorage.setItem(key, JSON.stringify({ id: "no-model", destination }));
-  {
-    await using _screen = await render(<Probe />);
-    await act(() => mocks.voice.start());
-    expectNoAudioSent();
-  }
-  const model = "acme/transcribe-1";
-  window.localStorage.setItem(
-    key,
-    JSON.stringify({ id: "model", destination: { ...destination, model } }),
-  );
-  await using _screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  await act(() => mocks.voice.stop());
-  expect(mocks.transcribeCalls).toEqual([`openrouter:${model} via env-b`]);
-  expect(mocks.statusRequests).toEqual([]);
 });
 
 it("cleans text on a cloud-only draft environment only while cleanup is separately enabled", async () => {

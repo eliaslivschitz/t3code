@@ -3,7 +3,6 @@ import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   encodePcm16Base64,
   entersAtOnce,
-  hasDrawnSteps,
   openStepsPageStream,
   rewriteEnvironmentTranscript,
   type FromStepsPage,
@@ -22,7 +21,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
-import { isPlusFold } from "../layout/plus-fold";
+import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { liteStepsAtom } from "./liteDictation";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
@@ -49,7 +48,7 @@ export const runsDrawnSteps = hasNativeHexPcmRecorder() || hasEnvironmentVoiceCa
  */
 const drawnWayAtom = Atom.make((get) => {
   const all = [...get(environmentServerConfigsAtom)].map(([id, { environment, settings }]) => ({
-    steps: hasDrawnSteps(settings.speechSteps) ? settings.speechSteps : null,
+    steps: settings.speechSteps ?? null,
     shares: environment.capabilities.userSettingsSync === true,
     prepared: get(wordsConnectionAtom(id)),
   }));
@@ -61,7 +60,7 @@ const drawnWayAtom = Atom.make((get) => {
     null
   );
 });
-// A system recognizer can be ready before the catalog or its cached studio settings.
+// Wait for the saved route before choosing a default pipeline.
 export const floatingRouteReadyAtom = Atom.make((get) => {
   if (!get(voiceGrantLoadedAtom)) return false;
   if (get(voiceGrantAtom)) return true;
@@ -76,16 +75,12 @@ export const floatingRouteReadyAtom = Atom.make((get) => {
   return true;
 });
 
-// The local worker supplies Zipformer for an empty path, just as it does for audio captions.
-const localDefault: SpeechSteps = { nodes: [], wires: [] };
 export const drawnStepsAtom = Atom.make((get) => {
-  if (get(voiceGrantAtom)) return null;
-  if (isPlusFold && !get(floatingRouteReadyAtom)) return null;
+  if (!runsDrawnSteps || get(voiceGrantAtom) || !get(voiceGrantLoadedAtom)) return null;
   const local = get(liteStepsAtom);
-  if (local !== undefined) return local;
-  const steps = get(drawnWayAtom)?.steps;
-  if (steps) return steps;
-  return isPlusFold && runsDrawnSteps ? localDefault : null;
+  if (local !== undefined) return deviceDictationSteps(local);
+  if (!get(floatingRouteReadyAtom)) return null;
+  return deviceDictationSteps(get(drawnWayAtom)?.steps);
 }).pipe(Atom.withLabel("mobile:voice-input:drawn-steps"));
 
 const helperAtom = Atom.make((get) => get(drawnWayAtom)?.prepared ?? null).pipe(
@@ -380,8 +375,5 @@ export const phoneStepsTranscriberAtom = Atom.make((get) =>
   recordingTranscriber(get(drawnStepsAtom), false),
 );
 export const localCaptionTranscriberAtom = Atom.make((get) =>
-  recordingTranscriber(
-    get(drawnStepsAtom) ?? (isPlusFold && runsDrawnSteps ? localDefault : null),
-    true,
-  ),
+  recordingTranscriber(get(drawnStepsAtom) ?? deviceDictationSteps(null), true),
 );

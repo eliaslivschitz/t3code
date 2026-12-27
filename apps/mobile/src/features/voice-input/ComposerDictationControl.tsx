@@ -361,7 +361,11 @@ function DictationButtonPopup(props: {
   const canOpenSettings = hasVoiceSettings();
   const destination = useAtomValue(voiceGrantAtom)?.destination;
   const route =
-    destination?.kind === "cloud" ? gt`Cloud` : destination ? gt`Computer` : gt`This device`;
+    destination?.kind === "cloud"
+      ? gt`Transcription unavailable`
+      : destination
+        ? gt`Computer`
+        : gt`This device`;
   const current = pipelines.view.ways?.find((way) => way.current);
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
 

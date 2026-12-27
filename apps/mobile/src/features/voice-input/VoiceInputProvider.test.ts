@@ -3,7 +3,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
-vi.mock("../layout/plus-fold", () => ({ isPlusFold: false }));
 
 vi.mock("expo", () => ({
   requireNativeModule: () => ({}),
@@ -24,17 +23,20 @@ vi.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: async () => {},
   deactivateKeepAwake: async () => {},
 }));
+const audioRecorder = vi.hoisted(() => vi.fn());
 vi.mock("expo-audio", () => ({
-  AudioModule: {},
+  AudioModule: {
+    AudioRecorder: function AudioRecorder() {
+      return audioRecorder();
+    },
+  },
   RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
   getRecordingPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
   requestRecordingPermissionsAsync: async () => ({ granted: true }),
   setAudioModeAsync: vi.fn(async () => {}),
   setIsAudioActiveAsync: async () => {},
 }));
-vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
 vi.mock("../../native/hexPcmRecorder", () => ({ createHexPcmRecorder: vi.fn() }));
-vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
 vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
@@ -57,15 +59,16 @@ import { isAudioSessionHeld } from "../../lib/audioSession";
 import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
 import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
-import { createVoiceRecorder } from "../../native/voiceRecorder";
+import { phoneStepsTranscriberAtom } from "./phoneSteps";
+import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
+import { voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 import { voiceHexLiveRouteAtom } from "./voiceDestination";
 
 function setupLocalRecorder() {
   const setInput = vi.fn();
-  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
+  audioRecorder.mockReturnValue({
     uri: "file:///voice.m4a",
     prepareToRecordAsync: async () => {},
     record() {},
@@ -105,7 +108,7 @@ it("uses the loaded microphone order when recording starts", async () => {
     }),
   );
   const setInput = setupLocalRecorder();
-  registry.set(localVoiceTranscriberAtom, {
+  registry.set(phoneStepsTranscriberAtom as Atom.Writable<VoiceTranscriber | null>, {
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
   const { session } = registry.get(voiceInputAtom);
@@ -130,7 +133,7 @@ it("holds back a restart until what was said is in its draft", async () => {
   );
   const transcribing = Promise.withResolvers<void>();
   const transcript = Promise.withResolvers<string>();
-  registry.set(localVoiceTranscriberAtom, {
+  registry.set(phoneStepsTranscriberAtom as Atom.Writable<VoiceTranscriber | null>, {
     prepare: async () => ({
       locale: "en-US",
       transcribe: () => {
@@ -180,7 +183,7 @@ it("keeps the local recording audio session when delayed Hex cancellation finish
     mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ microphones: [] }>>,
     AsyncResult.success({ microphones: [] }),
   );
-  registry.set(localVoiceTranscriberAtom, {
+  registry.set(phoneStepsTranscriberAtom as Atom.Writable<VoiceTranscriber | null>, {
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
   setupLocalRecorder();

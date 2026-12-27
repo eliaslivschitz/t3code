@@ -21,7 +21,7 @@ function load() {
   }
 }
 
-// An explicit null selects the system recognizer even when the PC has a pipeline.
+// An explicit null selects the default device pipeline even when the PC has a pipeline.
 export const liteStepsAtom = Atom.make<SpeechSteps | null | undefined>(load()).pipe(Atom.keepAlive);
 
 export const liteDictation: DeviceDictationWay | undefined = lite

@@ -27,7 +27,7 @@ import {
   type DictationWaysView,
   type DeviceDictationWay,
 } from "@t3tools/sound-studio/ways";
-import { graphOf, shapeWithOwnEar } from "@t3tools/sound-studio/steps";
+import { shapeForDevice } from "@t3tools/sound-studio/steps";
 import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
@@ -51,7 +51,7 @@ const only = (type: string, params = {}) => ({
     { from: "gate", out: "out", to: "engine", in: "in" },
     { from: "engine", out: "out", to: "draft", in: "in" },
     { from: "mic", out: "out", to: "one", in: "in" },
-    { from: "one", out: "gate", to: "gate", in: "gate" },
+    { from: "one", out: "out", to: "gate", in: "gate" },
   ],
 });
 const nativeToSorted = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted");
@@ -70,7 +70,6 @@ function open(
     readonly statusSteps?: readonly string[] | null;
     readonly voiceSteps?: {
       readonly failures: readonly [];
-      readonly defaultRecognizer?: "zipformer";
     } | null;
   } = {},
 ) {
@@ -281,7 +280,7 @@ it("lets Lite choose Zipformer on the device without writing the shared settings
     expect(await menu.choose("made:בלי Hex")).toBe(true);
     await menu.next();
     expect(menu.trouble()).toBeUndefined();
-    expect(menu.now().map((way) => way.title)).toEqual(["בלי Hex"]);
+    expect(menu.now().map((way) => way.title)).toEqual(["עברית חיה · Zipformer"]);
     expect(local?.nodes.some((node) => node.type === "zipformer")).toBe(true);
     expect(menu.settings().speechSteps).toEqual(shared.speechSteps);
   } finally {
@@ -290,10 +289,10 @@ it("lets Lite choose Zipformer on the device without writing the shared settings
   const reopened = open(shared, options);
   try {
     await reopened.first();
-    expect(reopened.now().map((way) => way.title)).toEqual(["בלי Hex"]);
-    expect(await reopened.choose("made:הרגיל")).toBe(true);
+    expect(reopened.now().map((way) => way.title)).toEqual(["עברית חיה · Zipformer"]);
+    expect(await reopened.choose("made:עברית עם ניקוי רעשים")).toBe(true);
     await reopened.next();
-    expect(local).toBeNull();
+    expect(local?.nodes.map((node) => node.type)).toEqual(["dpdfnet", "zipformer"]);
     expect(reopened.ways().some((way) => way.id === "shared")).toBe(true);
     expect(await reopened.choose("shared")).toBe(true);
     await reopened.next();
@@ -313,7 +312,7 @@ it("keeps the chosen recognizer on the phone through a pipeline change", async (
     await menu.next();
     const steps = menu.settings().speechSteps;
     expect(hasDrawnSteps(steps)).toBe(true);
-    const { graph, problems } = shapeWithOwnEar(graphOf(steps!), "zipformer");
+    const { graph, problems } = shapeForDevice(steps!);
     expect(problems).toEqual([]);
     expect(graph.nodes.find((n) => n.id === "whisper")).toMatchObject({
       type: "whisper",
@@ -327,7 +326,7 @@ it("keeps the chosen recognizer on the phone through a pipeline change", async (
 
     expect(await menu.choose("made:עברית עם ניקוי רעשים")).toBe(true);
     await menu.next();
-    const cleaned = shapeWithOwnEar(graphOf(menu.settings().speechSteps!), "zipformer");
+    const cleaned = shapeForDevice(menu.settings().speechSteps!);
     expect(cleaned.problems).toEqual([]);
     expect(cleaned.graph.wires.map((w) => [w.from, w.to])).toEqual([
       ["mic", "dpdfnet"],
@@ -346,12 +345,12 @@ it("keeps the way that nobody saved when another one is chosen", async () => {
   });
   await menu.first();
   // It is that ready-made one, but with another pause.
-  expect(menu.now().map((w) => w.title)).toEqual(["בלי Hex"]);
+  expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · Zipformer"]);
 
-  expect(await menu.choose("made:הרגיל")).toBe(true);
+  expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(true);
   await menu.next();
-  expect(menu.settings().speechSteps).toBeNull();
-  expect(menu.now().map((w) => w.title)).toEqual(["הרגיל"]);
+  expect(menu.settings().speechSteps?.nodes.map((node) => node.type)).toEqual(["whisper"]);
+  expect(menu.now().map((w) => w.title)).toEqual(["אחרי הפסקה בדיבור · Whisper Turbo"]);
 
   const [was] = menu.saved();
   expect(await menu.choose(was!.id)).toBe(true);
@@ -364,12 +363,13 @@ it("keeps the way that nobody saved when another one is chosen", async () => {
   menu.close();
 });
 
-it("shows one live Fold option for each effective route and keeps the active choice", async () => {
-  const menu = open({}, { voiceSteps: { failures: [], defaultRecognizer: "zipformer" } });
+it("offers only explicit Studio recognizers on a phone and keeps the active choice", async () => {
+  const menu = open({});
   try {
     await menu.first();
     const names = menu.ways().map((w) => w.title);
     expect(names).toHaveLength(4);
+    expect(menu.ways().some((w) => w.id === "made:הרגיל")).toBe(false);
     expect(names).toContain("אחרי הפסקה בדיבור · Whisper Turbo");
     expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · Zipformer"]);
     expect(await menu.choose("made:עברית עם ניקוי רעשים")).toBe(true);
@@ -377,6 +377,30 @@ it("shows one live Fold option for each effective route and keeps the active cho
     expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה עם ניקוי רעשים"]);
   } finally {
     menu.close();
+  }
+});
+
+it("does not offer computer engines when the device cannot run a local pipeline", async () => {
+  const menu = open({}, { voiceSteps: null });
+  try {
+    await menu.first();
+    expect(menu.trouble()).toContain("לחבר מחשב");
+    expect(menu.ways()).toBeUndefined();
+    expect(menu.save).not.toHaveBeenCalled();
+  } finally {
+    menu.close();
+  }
+});
+
+it("refuses a missing recognizer or a disconnected voice filter without running raw audio", () => {
+  const route = between("zipformer");
+  expect(shapeForDevice({ nodes: [], wires: [] }).graph.wires).toEqual([]);
+  const voices = { me: { name: "Me", sound: btoa("a".repeat(8_000)) } };
+  for (const id of ["disconnected", "draft"]) {
+    const nodes = [...route.nodes, { id, type: "voiceprint", params: { who: "me" } }];
+    const result = shapeForDevice({ ...route, nodes, voices });
+    expect(result.graph.wires).toEqual([]);
+    expect(result.problems.some((problem) => problem.id === id)).toBe(true);
   }
 });
 
@@ -421,9 +445,9 @@ it("leaves the voices and the choices of the device alone", async () => {
     },
   });
   await menu.first();
-  expect(await menu.choose("made:הרגיל")).toBe(true);
+  expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(true);
   await menu.next();
-  expect(menu.now().map((w) => w.title)).toEqual(["הרגיל"]);
+  expect(menu.now().map((w) => w.title)).toEqual(["אחרי הפסקה בדיבור · Whisper Turbo"]);
   menu.correctOnCanvases();
   expect(await menu.choose(menu.saved()[0]!.id)).toBe(true);
   await menu.next();
@@ -564,7 +588,7 @@ it("preserves saved voices when switching before remote canvases arrive", async 
   );
   try {
     await menu.first();
-    expect(await menu.choose("made:הרגיל")).toBe(true);
+    expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(true);
     await menu.next();
     expect(menu.settings().speechSteps?.voices).toEqual({ me: { name: "Me", sound: "AAAA" } });
   } finally {
@@ -579,7 +603,7 @@ it("refuses to replace an unsaved pipeline when storage is not durable and backu
   );
   try {
     await menu.first();
-    expect(await menu.choose("made:הרגיל")).toBe(false);
+    expect(await menu.choose("made:תמלול מדויק בעברית")).toBe(false);
     expect(menu.trouble()).toContain("לא שמור");
     expect(menu.settings().speechSteps?.nodes).toMatchObject([
       { type: "zipformer", params: { pause: 1.9 } },

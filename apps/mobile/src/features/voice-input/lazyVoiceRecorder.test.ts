@@ -126,25 +126,25 @@ describe("createLazyVoiceRecorder", () => {
     }
   });
 
-  it("switches between local live capture and an encoded file only for the next recording", async () => {
-    let destination: "local" | "environment" = "local";
+  it("switches between a voice message and an encoded file only for the next recording", async () => {
+    let destination: "message" | "dictation" = "message";
     const local = createNativeRecorder("file:///local.pcm");
     const nextLocal = createNativeRecorder("file:///next-local.pcm");
     const encoded = createNativeRecorder("file:///environment.m4a");
     const localRecorders = [local, nextLocal];
     const recorder = createLazyVoiceRecorder({
       getDestination: () => destination,
-      create: (mode) => (mode === "local" ? localRecorders.shift()! : encoded),
+      create: (mode) => (mode === "message" ? localRecorders.shift()! : encoded),
       onStatus: () => {},
     });
     await recorder.prepareToRecordAsync();
-    destination = "environment";
+    destination = "dictation";
     expect(recorder.uri).toBe(local.prepared);
     await recorder.stop();
     await recorder.prepareToRecordAsync();
     expect(recorder.uri).toBe(encoded.prepared);
     expect(local.release).toHaveBeenCalledOnce();
-    destination = "local";
+    destination = "message";
     await recorder.stop();
     await recorder.prepareToRecordAsync();
     expect(recorder.uri).toBe(nextLocal.prepared);

@@ -26,9 +26,9 @@ Native modules in `Modules/`:
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
   paints from its cached snapshot during the push. Android stubs the files as empty.
 - `T3Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
-  `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
-  (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
-  transcription fallback yet, and pool simulators cannot record (the host has no microphone).
+  `apps/mobile`. The native module records and decodes audio. Only an explicitly authorized
+  environment can transcribe a recording through its Studio pipeline. Raw audio attachments
+  do not require a transcription grant. Pool simulators cannot record (the host has no microphone).
 - `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.

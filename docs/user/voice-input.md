@@ -18,20 +18,19 @@ Dictation is the default. It still applies to other editors and models that don�
 
 These destinations apply to dictation. With **Raw audio**, the recording can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.
 
-- **Web and desktop**: When T3 Code runs on the computer you are using (the desktop app, or a browser on `localhost`), the first microphone press picks that computer, downloads its speech model once, and keeps your audio there. Anywhere else, dictation waits until you choose a destination in **Settings → Voice → Transcribe with**, which is also where you change it:
-  - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
-  - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
-  - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
-- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
-  - **Your own pipeline**: When the dictation canvas in the [studio](./studio.md) has cards of its own, **This device** runs them on the phone, and the audio stays there. The first dictation downloads the models, and you can talk meanwhile. A canvas that keeps the usual recognition card uses a small Hebrew model for it on the phone. A card that rewrites text, and the correction of the draft, send the words, not the audio, to a model through a connected environment. To see what each card does before you save, record up to a minute in the **ניסיון** tab of the canvas.
+Dictation runs through the pipeline in [Studio](./studio.md). Pick where it runs in **Settings → Voice** and choose the recognizer on the canvas.
 
-When a client sends an M4A recording for local transcription, the host needs FFmpeg on its PATH to decode it. Cloud dictation can forward M4A without FFmpeg.
+- On **web and desktop**, choose a connected computer under **Transcribe with**. When T3 Code runs on the computer you are using, the first microphone press can set up that computer automatically. A previous Apple Speech or direct cloud selection stays off until you choose a computer.
+- On **iOS and Android**, **Transcribe on → This device** keeps microphone audio on the phone. The initial pipeline connects the microphone to Zipformer and then to your draft. The first use downloads the model. Open Studio to choose a different local pipeline. A text rewrite or draft correction can send words to a connected computer. Keep T3 Code open while dictating on Android.
+- To use a computer from your phone, choose it under **Transcribe on** and confirm that T3 Code may send it recordings. A previous direct cloud selection needs a new choice. If the chosen computer is unavailable, dictation stops.
+
+A host that receives M4A recordings needs FFmpeg on its PATH to decode them.
 
 ## Where settings live
 
 To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
-**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Raw audio** (off by default). Everything else is under **Advanced**: Microphone, Recognition, Models, and the project dictionary. Settings search opens **Advanced** for you.
+Open the dictation pipeline from **Settings → Voice** to change the recognizer or connect processing steps. Microphones and local model downloads are under **Advanced**.
 
 ## Set up a local transcription model
 
@@ -42,20 +41,16 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 ## Hex live dictation (local)
 
-When transcribing on a connected environment, you can switch **Settings → Voice → Speech engine** to **Hex (local)** to run stock [Hex](https://anoma.ly/hex/) (`hex service --embedded`) on that host:
+Choose a connected computer for dictation, then open the dictation pipeline in Studio. Select [Hex](https://anoma.ly/hex/) on the recognition node. Connect the microphone to that node and its text output to the draft.
 
-- **Live dictation** (on by default): Words appear directly in the composer at your cursor as you speak, distinguishing tentative words from finalized phrases while letting you edit manually without losing edits. Undo reverses the dictated text in one step while keeping manual edits separate. Turning **Live dictation** off keeps Hex active in batch mode (transcribing after you stop).
-- **Bilingual routing**: Defaults to `ivrit_whisper_large_v3_turbo` (Hebrew) paired with `whisper_large_v3_turbo` (**Model for other languages**) under **Language: Auto**, routing each phrase to the right model automatically.
-- **Quick menu**: Right-click (or long-press on touch, or `Shift+F10`) the composer microphone button to choose a **Dictation pipeline**, toggle **Live dictation** or **Model for other languages**, or switch **Language** mid-session.
-- **Hex program**: Auto-detects official and portable Hex installs on Windows (and `PATH` on macOS/Linux), or accepts an explicit executable path (requires provider-management permission).
-- **Switching back**: Changing **Speech engine** back to **Built-in** stops Hex and restores your built-in model selection.
+With live dictation enabled, words appear at the cursor as you speak. You can edit them as you go. Turning live dictation off keeps Hex active and transcribes after you stop. To switch back, select the computer’s built-in model on the node.
 
 ## Dictate and shortcuts
 
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
-- To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. The choice holds for every device until you change it, and a canvas you never saved is kept under a new name.
+- To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. T3 Code saves an unsaved canvas under a new name before switching.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
 ## Dictate in another Android app
@@ -102,7 +97,7 @@ Tap the microphone to review a draft. With the double check selected and an empt
 
 Tap the phone beside the composer to call about the thread you are in, and tap it again to hang up. Hold it before you start to choose the voice provider.
 
-Every machine that hosts your threads needs its own key for the provider you call. **Settings → Live voice** checks each machine and saves a key on one or all of them. It is the same key as in [**Settings → API keys**](./secrets.md#save-api-keys-once), so Decision Engine uses the same Gemini key and cloud dictation the same OpenAI key. ChatGPT Live also needs a Gemini key to look up earlier messages in the thread. Without a saved Gemini key, T3 Code uses `GEMINI_API_KEY` from that server's environment, which every agent and terminal on the server can also read.
+Every machine that hosts your threads needs its own key for the provider you call. **Settings → Live voice** checks each machine and saves a key on one or all of them. It is the same key as in [**Settings → API keys**](./secrets.md#save-api-keys-once), so Decision Engine uses the same Gemini key. ChatGPT Live also needs a Gemini key to look up earlier messages in the thread. Without a saved Gemini key, T3 Code uses `GEMINI_API_KEY` from that server's environment, which every agent and terminal on the server can also read.
 
 Ask what the agent is doing, send a message, or stop a run. To change the queue directly, try “Remove the second message from the queue” or “Move the last message to the front.” You can also edit a queued message, send it to the running agent now, or resume a held queue. Asking for status or editing the queue does not send a message to the agent.
 

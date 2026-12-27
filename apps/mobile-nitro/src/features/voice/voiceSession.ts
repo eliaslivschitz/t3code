@@ -3,27 +3,19 @@ import {
   VoiceInputController,
   isFloatingDictation,
   resolveVoiceInputState,
-  VoiceTranscriptionError,
-  throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
-  type PreparedVoiceTranscription,
   type VoiceDraftSnapshot,
   type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
   type VoiceRecorder,
-  type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
-import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
@@ -41,7 +33,6 @@ const NO_SPEECH_NOTE_MS = 2_500;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
-const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function deviceMicrophoneOrder(
   saved?: ReadonlyArray<MicrophoneEntry>,
@@ -56,74 +47,6 @@ function normalizeDecibels(decibels: number): number {
   const floor = 10 ** (NOISE_FLOOR_DECIBELS / 20);
   return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
 }
-
-/** The first of the user's languages Apple's on-device model supports. */
-async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
-  const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
-    let supported: string | undefined;
-    try {
-      supported = await voice.prepareAppleSpeech(locale);
-    } catch (cause) {
-      throwIfVoiceTranscriptionAborted(signal);
-      throw new VoiceTranscriptionError({
-        code: "preparation-failed",
-        ...translatableMessage(msg("Voice transcription could not prepare this language.")),
-        cause,
-      });
-    }
-    throwIfVoiceTranscriptionAborted(signal);
-    if (supported !== undefined) return supported;
-  }
-  throw new VoiceTranscriptionError({
-    code: "unsupported-locale",
-    ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
-  });
-}
-
-export const appleTranscriber: VoiceTranscriber = {
-  async prepare({ signal }): Promise<PreparedVoiceTranscription> {
-    throwIfVoiceTranscriptionAborted(signal);
-    const voice = getNativeVoice();
-    if (!voice.isAppleSpeechAvailable()) {
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        ...translatableMessage(
-          msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
-        ),
-      });
-    }
-    // The model downloads while recording; transcription waits for it.
-    let locale = "auto";
-    const model = prepareAppleLocale(signal).then((supported) => (locale = supported));
-    void model.catch(() => {});
-    return {
-      get locale() {
-        return locale;
-      },
-      start: async () => {
-        await model;
-        return null;
-      },
-      transcribe: async (path, { signal: transcribeSignal }) => {
-        const resolved = await model;
-        try {
-          const text = await voice.transcribeWithAppleSpeech(path, resolved);
-          throwIfVoiceTranscriptionAborted(transcribeSignal);
-          return text;
-        } catch (cause) {
-          throwIfVoiceTranscriptionAborted(transcribeSignal);
-          if (isVoiceTranscriptionError(cause)) throw cause;
-          throw new VoiceTranscriptionError({
-            code: "transcription-failed",
-            ...translatableMessage(msg("Voice transcription failed.")),
-            cause,
-          });
-        }
-      },
-    };
-  },
-};
 
 export type VoiceInputTarget = {
   readonly ownerKey: string;
@@ -309,11 +232,7 @@ class GlobalVoiceSession {
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
-      getTranscriber: () => {
-        const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber;
-        return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
-      },
+      getTranscriber: () => appAtomRegistry.get(voiceRouteAtom)?.transcriber ?? null,
       requestPermission: async () => {
         const voice = getNativeVoice();
         const current = voice.microphonePermission();
@@ -350,7 +269,10 @@ class GlobalVoiceSession {
   }
 
   private handleStateChange(state: VoiceInputState): void {
-    if (state.phase === "idle" && (this.target?.recordingHandler || isFloatingDictation(this.target?.ownerKey))) {
+    if (
+      state.phase === "idle" &&
+      (this.target?.recordingHandler || isFloatingDictation(this.target?.ownerKey))
+    ) {
       this.target = null;
     }
     const previousPhase = this.snapshot.state.phase;
@@ -454,83 +376,6 @@ class GlobalVoiceSession {
 
 export const globalVoiceSession = new GlobalVoiceSession();
 
-// apps/mobile's localVoiceTranscriberAtom: on Android unavailable until the first probe settles,
-// and probed again on foreground because a language model can install while the app is away.
-let localSpeechAvailable = false;
-let localSpeechProbed = false;
-let localSpeechProbeGeneration = 0;
-const localSpeechListeners = new Set<() => void>();
-
-// apps/mobile's whenLaunchSettled: the Android probe binds the system speech service on the main
-// thread, so it waits for the first Chats rows to draw, or 3 s on a launch that lists none.
-let launchSettled: Promise<void> | undefined;
-function whenLaunchSettled(): Promise<void> {
-  return (launchSettled ??= new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 3000);
-    onFirstThreadRowsLoaded(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  }));
-}
-
-function probeLocalSpeech(): void {
-  const generation = ++localSpeechProbeGeneration;
-  void whenLaunchSettled()
-    // Render and subscribe both ask at launch; only the newest probe reaches the service.
-    .then(() =>
-      generation === localSpeechProbeGeneration ? getNativeVoice().hasOnDeviceSpeech() : false,
-    )
-    .catch(() => false)
-    .then((available) => {
-      if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
-      localSpeechAvailable = available;
-      for (const listener of localSpeechListeners) listener();
-    });
-}
-
-let stopLocalSpeechAppState: (() => void) | null = null;
-
-function subscribeLocalSpeech(listener: () => void): () => void {
-  localSpeechListeners.add(listener);
-  if (stopLocalSpeechAppState === null) {
-    // Nothing watched the foreground while no one was subscribed.
-    if (localSpeechProbed) probeLocalSpeech();
-    stopLocalSpeechAppState = onAppStateChange((state) => {
-      if (state === "active") probeLocalSpeech();
-    });
-  }
-  return () => {
-    localSpeechListeners.delete(listener);
-    if (localSpeechListeners.size > 0) return;
-    stopLocalSpeechAppState?.();
-    stopLocalSpeechAppState = null;
-  };
-}
-
-export function isLocalAppleSpeechAvailable(): boolean {
-  if (!localSpeechProbed) {
-    localSpeechProbed = true;
-    // Apple's answer is immediate, so the mic is there on the composer's first frame.
-    if (Platform.OS === "ios") {
-      try {
-        localSpeechAvailable = getNativeVoice().isAppleSpeechAvailable();
-      } catch {
-        localSpeechAvailable = false;
-      }
-    } else probeLocalSpeech();
-  }
-  return localSpeechAvailable;
-}
-
-export function useLocalSpeechAvailable(): boolean {
-  return useSyncExternalStore(
-    subscribeLocalSpeech,
-    isLocalAppleSpeechAvailable,
-    isLocalAppleSpeechAvailable,
-  );
-}
-
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
@@ -540,8 +385,7 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
   );
   const m = useMessages();
-  const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
+  const isAvailable = enabled && route?.transcriber != null;
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),

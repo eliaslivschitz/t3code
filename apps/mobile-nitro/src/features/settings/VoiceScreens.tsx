@@ -1,4 +1,3 @@
-import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -18,12 +17,9 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
-  CloudSpeechModelId,
   CloudSpeechProvider,
   isSecretReference,
-  type CloudSpeechModel,
   type EnvironmentId,
   type EnvironmentSpeechModel,
   type SecretProviderId,
@@ -32,7 +28,6 @@ import {
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -59,11 +54,8 @@ import {
   chooseVoiceDestination,
   cloudVoiceConnectionAtom,
   cloudVoiceKeysAtom,
-  cloudVoiceModelsAtom,
-  type CloudVoiceDestination,
   getNativeVoice,
   installVoiceModel,
-  pendingCloudVoiceChoice,
   removeVoiceModel,
   selectVoiceModel,
   setCloudVoiceKey,
@@ -88,7 +80,7 @@ import {
   microphoneEntryKey,
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
-import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
+import { deviceMicrophoneOrder } from "../voice/voiceSession.ts";
 import {
   ActionRow,
   ChoiceRow,
@@ -104,8 +96,6 @@ const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
 
 const isApiKey = Schema.is(CloudSpeechApiKey);
-const isModelId = Schema.is(CloudSpeechModelId);
-const MODEL_ROWS = 6;
 
 const MICROPHONE_KINDS: Record<
   MicrophoneKind,
@@ -177,12 +167,9 @@ function EnvironmentDestinationRow(props: {
   readonly displayUrl: string | null;
   readonly connected: boolean;
   readonly selected: boolean;
-  readonly onOpenCloud: () => void;
 }) {
   const m = useMessages();
-  const local = useAtomValue(voiceConnectionAtom(props.environmentId)) !== null;
-  const cloud = useAtomValue(cloudVoiceConnectionAtom(props.environmentId)) !== null;
-  const usable = local || cloud;
+  const usable = useAtomValue(voiceConnectionAtom(props.environmentId)) !== null;
 
   return (
     <ChoiceRow
@@ -198,15 +185,11 @@ function EnvironmentDestinationRow(props: {
       }
       onPress={() => {
         if (props.selected) return;
-        if (!local) {
-          props.onOpenCloud();
-          return;
-        }
         void confirmAlert({
           title: m(msg`Send microphone audio to ${{ environment: props.label }}?`),
-          message: m(
-            msg`Finished recordings will be sent to ${{ destination: props.displayUrl ?? props.label }} for transcription. You can switch back to This device at any time.`,
-          ),
+          message: [m(msg("Send finished recordings to this environment.")), props.displayUrl]
+            .filter(Boolean)
+            .join("\n"),
           confirmTitle: m(msg("Use environment")),
         }).then((confirmed) => {
           if (confirmed) void saveVoiceDestination(props.environmentId, m);
@@ -219,8 +202,6 @@ function EnvironmentDestinationRow(props: {
 function LocalModelMethodRow(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly selected: boolean;
-  readonly onSelect: () => void;
   readonly onOpenModels: () => void;
 }) {
   const m = useMessages();
@@ -245,7 +226,7 @@ function LocalModelMethodRow(props: {
               ? status.reason
               : m(msg("Checking…"))
         }
-        selected={props.selected}
+        selected={false}
         disabled
         onPress={() => {}}
       />
@@ -273,12 +254,8 @@ function LocalModelMethodRow(props: {
       icon="waveform"
       title={active?.model ?? m(msg("Local model"))}
       subtitle={description}
-      detail={props.selected ? m(msg("Selected")) : undefined}
       chevron
-      onPress={() => {
-        if (!props.selected) props.onSelect();
-        if (props.selected || !active) props.onOpenModels();
-      }}
+      onPress={props.onOpenModels}
     />
   );
 }
@@ -625,38 +602,10 @@ function RecommendedModelRows(props: {
   );
 }
 
-function CloudVoiceStatus(props: {
-  readonly destination: CloudVoiceDestination;
-  readonly label: string;
-}) {
-  const m = useMessages();
-  const usable = useAtomValue(cloudVoiceConnectionAtom(props.destination.environmentId)) !== null;
-  return (
-    <GroupedRow
-      icon="cloud"
-      title={`${CLOUD_SPEECH_LABELS[props.destination.provider]}${
-        props.destination.provider === "openrouter" ? ` · ${props.destination.model}` : ""
-      }`}
-      subtitle={
-        usable
-          ? m(msg`Audio is sent through ${{ environment: props.label }} using its API key.`)
-          : m(msg("Not connected"))
-      }
-    />
-  );
-}
-
-/** Where the chosen environment's models and cloud provider are managed. */
 function EnvironmentMethodSections(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly cloudCapable: boolean;
-  readonly activeKind: "environment" | "cloud" | null;
-  readonly activeCloud: {
-    readonly provider: CloudSpeechProvider;
-    readonly model?: CloudSpeechModelId;
-  } | null;
-  readonly onSelectLocal: () => void;
   readonly onOpenModels: () => void;
   readonly onOpenCloud: () => void;
 }) {
@@ -670,8 +619,6 @@ function EnvironmentMethodSections(props: {
         <LocalModelMethodRow
           environmentId={props.environmentId}
           label={props.label}
-          selected={props.activeKind === "environment"}
-          onSelect={props.onSelectLocal}
           onOpenModels={props.onOpenModels}
         />
       </GroupedSection>
@@ -681,18 +628,7 @@ function EnvironmentMethodSections(props: {
           <GroupedRow
             icon="cloud"
             title={m(msg("Cloud provider"))}
-            subtitle={
-              props.activeCloud
-                ? `${CLOUD_SPEECH_LABELS[props.activeCloud.provider]}${
-                    props.activeCloud.provider === "openrouter" && props.activeCloud.model
-                      ? ` · ${props.activeCloud.model}`
-                      : ""
-                  }`
-                : cloudUsable
-                  ? m(msg("Use your own API key"))
-                  : m(msg("Not connected"))
-            }
-            detail={props.activeCloud ? m(msg("Selected")) : undefined}
+            subtitle={cloudUsable ? m(msg("API key")) : m(msg("Not connected"))}
             chevron={cloudUsable}
             onPress={cloudUsable ? props.onOpenCloud : undefined}
           />
@@ -721,10 +657,8 @@ export function VoiceScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const [permission, setPermission] = useState(readMicPermission);
-  const localSpeechAvailable = useLocalSpeechAvailable();
   const studioEnvironment =
     grantEnvironment ?? presentations.find((entry) => entry.connection.phase === "connected");
-  const destination = grant?.destination ?? null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
@@ -769,8 +703,7 @@ export function VoiceScreen() {
       ) : null}
       <GroupedSection title={m(msg("Transcribe on"))}>
         <ChoiceRow
-          title={m(msg("This device"))}
-          description={m(msg("Audio stays on this device and is transcribed here."))}
+          title={m(msg("Off"))}
           selected={grant === null}
           onPress={() => void saveVoiceDestination(null, m)}
         />
@@ -785,7 +718,6 @@ export function VoiceScreen() {
               displayUrl={displayUrl}
               connected={env.connection.phase === "connected"}
               selected={grant?.destination.environmentId === envId}
-              onOpenCloud={() => navigation.push("CloudVoice", { environmentId: envId })}
             />
           );
         })}
@@ -800,38 +732,7 @@ export function VoiceScreen() {
         ) : null}
       </GroupedSection>
 
-      {destination === null ? (
-        <GroupedSection
-          {...(localSpeechAvailable
-            ? {}
-            : {
-                footer:
-                  Platform.OS === "android"
-                    ? m(
-                        msg(
-                          "On-device transcription is not available on this device. Choose a connected environment above to transcribe with a local server model or a cloud provider.",
-                        ),
-                      )
-                    : m(
-                        msg(
-                          "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Choose a connected environment above to transcribe on a server or cloud provider.",
-                        ),
-                      ),
-              })}
-        >
-          <GroupedRow
-            icon="iphone"
-            title={m(msg("On-device transcription"))}
-            subtitle={
-              localSpeechAvailable ? m(msg("Ready")) : m(msg("Not available on this device"))
-            }
-          />
-        </GroupedSection>
-      ) : grantEnvironmentId === null ? null : destination.kind === "cloud" ? (
-        <GroupedSection>
-          <CloudVoiceStatus destination={destination} label={grantLabel} />
-        </GroupedSection>
-      ) : (
+      {grantEnvironmentId === null ? null : (
         <GroupedSection>
           <EnvironmentVoiceStatus
             key={grantEnvironmentId}
@@ -909,7 +810,7 @@ export function VoiceScreen() {
 export function VoiceAdvancedScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { presentations, grant, grantEnvironment } = useGrantEnvironment();
+  const { presentations, grantEnvironment } = useGrantEnvironment();
   const preferences = useAtomValue(preferencesAtom);
   const [permission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
@@ -952,12 +853,9 @@ export function VoiceAdvancedScreen() {
     }
   };
 
-  const activeCloudDestination = grant?.destination.kind === "cloud" ? grant.destination : null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantCloudCapable =
-    grantEnvironment !== undefined &&
-    (grantEnvironment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
-      activeCloudDestination?.environmentId === grantEnvironmentId);
+    grantEnvironment?.serverConfig?.environment.capabilities.cloudVoiceTranscription === true;
 
   return (
     <SettingsPage lazy>
@@ -966,13 +864,6 @@ export function VoiceAdvancedScreen() {
           environmentId={grantEnvironmentId}
           label={grantEnvironment.entry.target.label}
           cloudCapable={grantCloudCapable}
-          activeKind={grant?.destination.kind ?? null}
-          activeCloud={
-            activeCloudDestination?.environmentId === grantEnvironmentId
-              ? activeCloudDestination
-              : null
-          }
-          onSelectLocal={() => void saveVoiceDestination(grantEnvironmentId, m)}
           onOpenModels={() => navigation.push("VoiceModels", { environmentId: grantEnvironmentId })}
           onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
         />
@@ -1020,96 +911,12 @@ export function VoiceAdvancedScreen() {
   );
 }
 
-function CloudModelPickerSection(props: {
-  readonly models: ReadonlyArray<CloudSpeechModel>;
-  readonly value: string;
-  readonly current: string | undefined;
-  readonly disabled: boolean;
-  readonly onChange: (model: CloudSpeechModelId) => void;
-}) {
-  const m = useMessages();
-  const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
-  const needle = foldSearchText(query.trim());
-  const selected = props.models.find((model) => model.id === props.value);
-  const matches = props.models.filter((model) =>
-    foldSearchText(`${model.name} ${model.id}`).includes(needle),
-  );
-  const shown = showAll ? matches : matches.slice(0, MODEL_ROWS);
-  const delisted =
-    props.current !== undefined && !props.models.some((model) => model.id === props.current);
-
-  return (
-    <GroupedSection
-      title={m(msg("Model"))}
-      {...(delisted
-        ? {
-            footer: m(
-              msg`${{ provider: "OpenRouter" }} no longer lists ${{ model: props.current }}. Dictation stays off until you choose another model.`,
-            ),
-          }
-        : {})}
-    >
-      <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
-        <TextInput
-          defaultValue={query}
-          placeholder={m(msg("Search transcription models"))}
-          onTextChanged={(change) => setQuery(change.text)}
-          layout={{ height: 40 }}
-        />
-      </View>
-      {selected && !shown.some((model) => model.id === selected.id) ? (
-        <ChoiceRow
-          title={selected.name}
-          description={selected.id}
-          selected
-          disabled={props.disabled}
-          onPress={() => {}}
-        />
-      ) : null}
-      {shown.map((model) => (
-        <ChoiceRow
-          key={model.id}
-          title={model.name}
-          description={model.id}
-          selected={model.id === props.value}
-          disabled={props.disabled}
-          onPress={() => props.onChange(model.id)}
-        />
-      ))}
-      {matches.length === 0 ? (
-        <TextBlock lines={[m(msg("No transcription model matches."))]} />
-      ) : matches.length > shown.length ? (
-        <ActionRow
-          icon="chevron.down"
-          title={m(
-            msg`${plural(
-              { count: matches.length },
-              {
-                one: part`Show all ${{ count: matches.length }} models`,
-                other: part`Show all ${{ count: matches.length }} models`,
-              },
-            )}`,
-          )}
-          onPress={() => setShowAll(true)}
-        />
-      ) : null}
-    </GroupedSection>
-  );
-}
-
 export function CloudVoiceScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environmentId } = useRoute().params as SettingsRoutes["CloudVoice"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  const grant = useAtomValue(voiceGrantAtom);
-  const active =
-    grant?.destination.kind === "cloud" && grant.destination.environmentId === environmentId
-      ? grant.destination
-      : null;
-
   const connection = useAtomValue(cloudVoiceConnectionAtom(environmentId));
   const keysAtom = cloudVoiceKeysAtom(environmentId);
   const keysResult = useAtomValue(keysAtom);
@@ -1117,18 +924,8 @@ export function CloudVoiceScreen() {
   const canManage = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
-  const [editing, setEditing] = useState<{
-    readonly provider: CloudSpeechProvider;
-    readonly enable: boolean;
-  } | null>(null);
-  const catalogAtom = cloudVoiceModelsAtom(
-    editing?.provider === "openrouter" ? environmentId : null,
-  );
-  const modelsResult = useAtomValue(catalogAtom);
-  const reloadModels = useAtomRefresh(catalogAtom);
-
+  const [editing, setEditing] = useState<CloudSpeechProvider | null>(null);
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState("");
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -1147,20 +944,7 @@ export function CloudVoiceScreen() {
       : isApiKey(draft.trim())
         ? draft.trim()
         : undefined;
-  const activeModel = active?.provider === "openrouter" ? active.model : undefined;
-
-  const commitGrant = async (commit: () => Promise<void>) => {
-    try {
-      await commit();
-    } catch {
-      alert(
-        m(msg("Could not enable cloud dictation")),
-        m(msg("Check device storage and choose the provider again.")),
-      );
-    }
-  };
-
-  const beginEdit = (provider: CloudSpeechProvider, enable: boolean) => {
+  const beginEdit = (provider: CloudSpeechProvider) => {
     const stored = serverConfig?.settings.cloudSpeechCredentials?.[provider];
     const ref =
       isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
@@ -1168,20 +952,11 @@ export function CloudVoiceScreen() {
         : null;
     setSourceId(ref?.provider ?? null);
     setDraft(ref?.reference ?? "");
-    setModel(provider === "openrouter" ? (activeModel ?? "") : "");
-    setEditing({ provider, enable });
+    setEditing(provider);
   };
 
-  const changeKey = async (
-    provider: CloudSpeechProvider,
-    value: SettingsSecretValue | null,
-    chosen?: CloudSpeechModelId,
-  ) => {
+  const changeKey = async (provider: CloudSpeechProvider, value: SettingsSecretValue | null) => {
     if (!connection || !canManage || saving) return;
-    const commit =
-      value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
-        ? pendingCloudVoiceChoice(environmentId, provider, chosen)
-        : null;
     setSaving(true);
     const result = await runAtomCommand(appAtomRegistry, setCloudVoiceKey, {
       prepared: connection,
@@ -1196,7 +971,6 @@ export function CloudVoiceScreen() {
       );
       return;
     }
-    if (commit) await commitGrant(commit);
     reloadKeys();
     navigation.goBack();
   };
@@ -1226,64 +1000,28 @@ export function CloudVoiceScreen() {
   if (editing === null) {
     return (
       <SettingsPage lazy>
-        <GroupedSection
-          footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
-        >
+        <GroupedSection title={m(msg("API key"))}>
           {CloudSpeechProvider.literals.map((provider) => {
             const label = CLOUD_SPEECH_LABELS[provider];
-            const routed = provider === "openrouter";
             const key = saved[provider];
-            const isActive = active?.provider === provider;
-            const description =
-              key === undefined
-                ? m(msg("Update the environment to use this provider"))
-                : isActive && routed
-                  ? canManage
-                    ? m(msg`${{ model: activeModel ?? "" }} · Tap to change model or key`)
-                    : m(msg`${{ model: activeModel ?? "" }} · Tap to change model`)
-                  : isActive && key && canManage
-                    ? m(msg("Tap to manage key"))
+            const editable = key !== undefined && canManage && !saving;
+            return (
+              <GroupedRow
+                key={provider}
+                icon="key"
+                title={label}
+                subtitle={
+                  key === undefined
+                    ? m(msg("Update the environment to use this provider"))
                     : key
-                      ? routed
-                        ? m(msg("API key saved · choose a model to use it"))
-                        : m(msg("API key saved"))
+                      ? m(msg("API key saved"))
                       : canManage
                         ? m(msg("Add an API key to use this provider"))
-                        : m(msg("Ask an environment administrator to add an API key"));
-            return (
-              <ChoiceRow
-                key={provider}
-                title={label}
-                description={description}
-                selected={isActive}
-                disabled={key === undefined || (!key && !canManage) || saving}
-                onPress={() => {
-                  if (routed) {
-                    beginEdit(provider, !isActive);
-                    return;
-                  }
-                  if (!key) {
-                    beginEdit(provider, true);
-                    return;
-                  }
-                  if (isActive) {
-                    if (canManage) beginEdit(provider, false);
-                    return;
-                  }
-                  void confirmAlert({
-                    title: m(msg`Use ${{ provider: label }} for dictation?`),
-                    message: m(
-                      msg`${{ disclosure: cloudSpeechDisclosure(provider, envLabel, m) }} Select This device to stop sharing.`,
-                    ),
-                    confirmTitle: m(msg`Use ${{ provider: label }}`),
-                  }).then((confirmed) => {
-                    if (confirmed) {
-                      void commitGrant(pendingCloudVoiceChoice(environmentId, provider)).then(() =>
-                        navigation.goBack(),
-                      );
-                    }
-                  });
-                }}
+                        : m(msg("Ask an environment administrator to add an API key"))
+                }
+                disabled={!editable}
+                chevron={editable}
+                onPress={editable ? () => beginEdit(provider) : undefined}
               />
             );
           })}
@@ -1292,95 +1030,16 @@ export function CloudVoiceScreen() {
     );
   }
 
-  const { provider } = editing;
+  const provider = editing;
   const label = CLOUD_SPEECH_LABELS[provider];
-  const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
-  const routed = provider === "openrouter";
-  const disclosure = cloudSpeechDisclosure(provider, envLabel, m);
   const key = saved[provider];
-  const isActive = active?.provider === provider;
-  const catalog = AsyncResult.isSuccess(modelsResult) ? (modelsResult.value?.models ?? null) : null;
-  const modelChosen = isModelId(model) && (catalog?.some((entry) => entry.id === model) ?? false);
-  const modelChanged = model !== (activeModel ?? "");
-  const original = serverConfig?.settings.cloudSpeechCredentials?.[provider];
-  const keyChanged =
-    credential !== undefined &&
-    !(
-      isSecretReference(credential) &&
-      isSecretReference(original) &&
-      original.provider === credential.provider &&
-      original.reference === credential.reference
-    );
-  const routedReady =
-    modelChosen &&
-    (draft.trim() ? credential !== undefined : Boolean(key)) &&
-    (!isActive || modelChanged || keyChanged);
-
-  const submit = () => {
-    if (routed) {
-      if (!routedReady || !isModelId(model)) return;
-      const grantChanges = !isActive || modelChanged;
-      if (credential !== undefined && keyChanged) {
-        void changeKey(provider, credential, model);
-        return;
-      }
-      if (grantChanges) {
-        void commitGrant(() => chooseVoiceDestination(environmentId, provider, model)).then(() =>
-          navigation.goBack(),
-        );
-      } else {
-        navigation.goBack();
-      }
-      return;
-    }
-    if (credential) void changeKey(provider, credential);
-  };
-
   const keyFooter =
     draft && !credential
       ? (source?.invalidReferenceMessage ?? m(msg("Enter a valid API key.")))
-      : routed
-        ? key && !credential
-          ? m(
-              msg(
-                "Uses the API key saved on this environment. The model choice applies only to this device.",
-              ),
-            )
-          : m(msg`Anyone with dictation access to ${{ environment: envLabel }} can bill this key.`)
-        : editing.enable
-          ? m(msg`Anyone with dictation access to ${{ environment: envLabel }} can bill this key.`)
-          : m(
-              msg`Updates the ${{ company }} key on ${{ environment: envLabel }}. Your dictation destination stays the same.`,
-            );
+      : m(msg`Anyone with dictation access to ${{ environment: envLabel }} can bill this key.`);
 
   return (
     <SettingsPage lazy>
-      <Note>{disclosure}</Note>
-      {routed ? (
-        catalog ? (
-          <CloudModelPickerSection
-            models={catalog}
-            value={model}
-            current={activeModel}
-            disabled={saving}
-            onChange={setModel}
-          />
-        ) : (
-          <GroupedSection title={m(msg("Model"))}>
-            <ActionRow
-              icon="arrow.clockwise"
-              title={
-                AsyncResult.isFailure(modelsResult)
-                  ? m(msg("Could not load models · Retry"))
-                  : m(msg("Loading transcription models…"))
-              }
-              disabled={!AsyncResult.isFailure(modelsResult)}
-              onPress={reloadModels}
-            />
-          </GroupedSection>
-        )
-      ) : null}
-
       {canManage ? (
         <GroupedSection title={m(msg("API key"))} footer={keyFooter}>
           {sources.length > 0 ? (
@@ -1472,33 +1131,18 @@ export function CloudVoiceScreen() {
         </GroupedSection>
       ) : null}
 
-      {canManage || routed ? (
+      {canManage ? (
         <GroupedSection>
-          {routed && !key && !canManage ? (
-            <ActionRow
-              icon="lock"
-              title={m(msg`Ask an administrator to add an ${{ provider: "OpenRouter" }} key`)}
-              disabled
-              onPress={() => {}}
-            />
-          ) : (
-            <ActionRow
-              icon="checkmark.circle"
-              title={
-                routed
-                  ? isActive
-                    ? m(msg("Save"))
-                    : m(msg("Save and enable"))
-                  : editing.enable
-                    ? m(msg("Save and enable"))
-                    : m(msg("Save key"))
-              }
-              busy={saving}
-              disabled={routed ? !routedReady : !credential}
-              onPress={submit}
-            />
-          )}
-          {key && canManage ? (
+          <ActionRow
+            icon="checkmark.circle"
+            title={m(msg("Save key"))}
+            busy={saving}
+            disabled={!credential}
+            onPress={() => {
+              if (credential) void changeKey(provider, credential);
+            }}
+          />
+          {key ? (
             <ConfirmRow
               icon="trash"
               title={m(msg("Remove key from environment"))}
@@ -1520,7 +1164,6 @@ export function CloudVoiceScreen() {
           disabled={saving}
           onPress={() => {
             setDraft("");
-            setModel("");
             setEditing(null);
           }}
         />

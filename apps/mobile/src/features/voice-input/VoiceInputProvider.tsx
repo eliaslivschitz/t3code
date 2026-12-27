@@ -1,3 +1,4 @@
+import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import { useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,15 +17,12 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "../../lib/microphonePriority";
-import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
-import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
-  type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { voiceMessageRecorder } from "./voiceMessageRecorder";
@@ -34,14 +32,11 @@ import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   drawnStepsAtom,
-  floatingRouteReadyAtom,
   phoneSteps,
   phoneStepsRouteAtom,
   phoneStepsTranscriberAtom,
 } from "./phoneSteps";
-import { isPlusFold } from "../layout/plus-fold";
 import {
-  cloudVoiceKeysAtom,
   voiceGrantAtom,
   voiceHexLiveRouteAtom,
   voiceRouteAtom,
@@ -49,8 +44,6 @@ import {
 } from "./voiceDestination";
 import { subscribeAppActive } from "../../lib/appState";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
-import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
-import { whenLaunchSettled } from "../../lib/launchSettled";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -79,21 +72,6 @@ function keepScreenAwake(tag: string): () => void {
 export const deviceMicrophoneOrder = (saved?: ReadonlyArray<MicrophoneEntry>) =>
   microphoneOrder(saved, Platform.OS === "android" ? "android" : "ios");
 
-/**
- * "checking" until the first availability probe settles; re-probed on foreground. The Android
- * probe binds Google's speech service, so it waits until the launch splash is gone.
- */
-export const localVoiceTranscriberAtom = makePermissionStatusAtom<
-  VoiceTranscriber | null | "checking"
->({
-  label: "mobile:voice-input:transcriber",
-  initial: "checking",
-  read: async () => {
-    if (Platform.OS === "android") await whenLaunchSettled();
-    return getLocalVoiceTranscriber().catch(() => null);
-  },
-}).pipe(Atom.keepAlive);
-
 export const rawAudioChoiceAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
@@ -109,13 +87,7 @@ const dictationEnabledAtom = Atom.make((get) => {
   if (!get(dictationWantedAtom)) return false;
   const destination = get(voiceGrantAtom)?.destination;
   if (!destination) return true;
-  if (destination.kind === "cloud") {
-    const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
-    const keys = get(keysAtom);
-    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
-    if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
-    return false;
-  }
+  if (destination.kind === "cloud") return false;
   const statusAtom = voiceSpeechStatusAtom(destination.environmentId);
   const result = get(statusAtom);
   const status = AsyncResult.getOrElse(result, () => null);
@@ -130,19 +102,12 @@ export const liveAvailableAtom = Atom.make(
   (get) => get(dictationWantedAtom) && get(liveRouteAtom) !== null,
 );
 
-/** This device's own transcription: the way drawn in the studio, or else the system's. */
-const deviceTranscriberAtom = Atom.make(
-  (get) => get(phoneStepsTranscriberAtom) ?? get(localVoiceTranscriberAtom),
-);
-
 export const voiceInputAvailableAtom = Atom.make((get) => {
   if (!get(dictationEnabledAtom)) return false;
   if (getNativeShowcaseScene() !== null) return true;
-  if (isPlusFold && !get(floatingRouteReadyAtom)) return false;
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
-  const transcriber = get(deviceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
+  return get(phoneStepsTranscriberAtom) !== null;
 });
 
 /**
@@ -218,15 +183,8 @@ export const voiceInputAtom = Atom.make((get) => {
     return preferredMicrophoneInput(inputs, order);
   };
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => {
-      if (session.getSnapshot().rawAudio) return "message";
-      return registry.get(voiceRouteAtom) !== null ||
-        registry.get(phoneStepsTranscriberAtom) !== null
-        ? "environment"
-        : "local";
-    },
+    getDestination: () => (session.getSnapshot().rawAudio ? "message" : "dictation"),
     create: (destination) => {
-      if (destination === "local") return createVoiceRecorder(VOICE_RECORDING_OPTIONS);
       if (destination === "message") {
         const pcm = createHexPcmRecorder();
         const message =
@@ -236,8 +194,7 @@ export const voiceInputAtom = Atom.make((get) => {
             (options) =>
               phoneSteps.open({
                 ...options,
-                // A bare mic → draft uses the phone's streaming Zipformer recognizer.
-                steps: registry.get(drawnStepsAtom) ?? { nodes: [], wires: [] },
+                steps: registry.get(drawnStepsAtom) ?? deviceDictationSteps(null),
                 localOnly: true,
               }),
             (text) => session.showCaption(text),
@@ -266,8 +223,7 @@ export const voiceInputAtom = Atom.make((get) => {
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
-      const transcriber = registry.get(deviceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
+      return registry.get(phoneStepsTranscriberAtom);
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {

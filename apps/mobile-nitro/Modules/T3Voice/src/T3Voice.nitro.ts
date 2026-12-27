@@ -15,7 +15,7 @@ export interface VoiceAudioInput {
   readonly type: string;
 }
 
-/** Dictation for the composer: a recorder, PCM decoder, audio route picker, and Apple on-device speech (iOS 26+). */
+/** Dictation for the composer: a recorder, PCM decoder and audio route picker. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Voice" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Voice" } })
 export declare class T3Voice extends HybridObject {
@@ -55,16 +55,6 @@ export declare class T3Voice extends HybridObject {
   /** Decodes a finished recording file into 16 kHz mono signed 16-bit little-endian PCM bytes. */
   decodeRecording(path: string): Promise<ArrayBuffer>;
 
-  /** Whether this device has Apple's on-device transcriber. Languages are known only after prepare. */
-  isAppleSpeechAvailable(): boolean;
-  /**
-   * Whether on-device transcription can run: `isAppleSpeechAvailable` on iOS; on Android the
-   * recognizer must also have a language installed or offered, which an emulator image lacks.
-   */
-  hasOnDeviceSpeech(): Promise<boolean>;
   /** The user's preferred languages, most preferred first. */
   preferredLocales(): string[];
-  /** Installs the model for `locale` if needed; resolves the matched locale, or undefined when unsupported. */
-  prepareAppleSpeech(locale: string): Promise<string | undefined>;
-  transcribeWithAppleSpeech(path: string, locale: string): Promise<string>;
 }

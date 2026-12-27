@@ -1,11 +1,5 @@
+import { effectiveSpeechLanguage, encodeSpeechPcm16 } from "@t3tools/shared/speech";
 import {
-  cloudSpeechLanguages,
-  effectiveSpeechLanguage,
-  encodeSpeechPcm16,
-} from "@t3tools/shared/speech";
-import {
-  requireCloudSpeechKey,
-  transcribeCloudPcm,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   openSpeechStream,
@@ -21,10 +15,8 @@ import type {
   SpeechStreamText,
   EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
-import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
@@ -34,9 +26,6 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
   readonly prepared: PreparedConnection;
-  readonly cloudProvider?: CloudSpeechProvider | undefined;
-  /** The exact OpenRouter model the grant names; required with that provider. */
-  readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
@@ -64,21 +53,7 @@ export function createBrowserVoiceInputPlatform(input: {
           ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
           : new Uint8Array(recording);
         const result = await runEnvironmentSpeech(
-          input.cloudProvider
-            ? transcribeCloudPcm(
-                input.prepared,
-                input.cloudProvider,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-                input.cloudModel,
-              )
-            : transcribeEnvironmentPcm(
-                input.prepared,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
+          transcribeEnvironmentPcm(input.prepared, pcm, recordingOptions, input.hasAudioConsent),
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
@@ -95,22 +70,6 @@ export function createBrowserVoiceInputPlatform(input: {
         });
       }
     };
-    if (input.cloudProvider) {
-      if (input.cloudProvider === "openrouter" && !input.cloudModel)
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
-        });
-      await runEnvironmentSpeech(
-        requireCloudSpeechKey(input.prepared, input.cloudProvider),
-        options,
-      );
-      throwIfVoiceTranscriptionAborted(options.signal);
-      return {
-        locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
-        transcribe: transcribeRecording,
-      };
-    }
     const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
     throwIfVoiceTranscriptionAborted(options.signal);
     onStatus?.(status);
@@ -162,101 +121,4 @@ export function createBrowserVoiceInputPlatform(input: {
       }),
     };
   });
-}
-
-async function waitForAppleSpeech<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
-  const aborted = Promise.withResolvers<never>();
-  const onAbort = () => aborted.reject(signal.reason);
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) onAbort();
-  try {
-    return await Promise.race([request, aborted.promise]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
-}
-
-/** Records like the environment path, then transcribes in the desktop main process; audio stays on this Mac. */
-export function createAppleSpeechVoiceInputPlatform(input: {
-  readonly hasAudioConsent: () => boolean;
-  readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
-  readonly getMicrophoneId: () => string | Promise<string>;
-  readonly onLevel: (level: number) => void;
-  readonly onError: (failure: VoiceInputFailure) => void;
-}) {
-  return createBrowserPcmCapture(input, async ({ signal }) => {
-    const { speechLanguage } = input.getTranscriptionOptions();
-    const { locale, recognize } = await prepareAppleRecording(
-      speechLanguage,
-      input.hasAudioConsent,
-      signal,
-    );
-    return {
-      locale,
-      transcribe: async (uri, { signal: transcriptionSignal }) => {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        return recognize(new Uint8Array(await response.arrayBuffer()), transcriptionSignal);
-      },
-    };
-  });
-}
-
-export async function transcribeAppleRecording(
-  pcm: Uint8Array<ArrayBuffer>,
-  language: SpeechTranscriptionOptions["speechLanguage"],
-  consent: () => boolean,
-  signal: AbortSignal,
-) {
-  const { recognize } = await prepareAppleRecording(language, consent, signal);
-  return recognize(pcm, signal);
-}
-
-async function prepareAppleRecording(
-  speechLanguage: SpeechTranscriptionOptions["speechLanguage"],
-  hasAudioConsent: () => boolean,
-  signal: AbortSignal,
-) {
-  const appleSpeech = window.desktopBridge?.appleSpeech;
-  // The packaged app pins `navigator.language` to en-US, so "auto" asks the OS.
-  const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
-  if (!appleSpeech) throw new Error("Apple Speech is not available.");
-  signal.throwIfAborted();
-  const prepared = await waitForAppleSpeech(
-    appleSpeech.prepare(
-      resolveAppleSpeechLocale(readAppleSpeechLocales(), speechLanguage, system) ??
-        navigator.language,
-    ),
-    signal,
-  );
-  throwIfVoiceTranscriptionAborted(signal);
-  if (!prepared.ok) {
-    if (prepared.code === "failed") throw new Error("Apple Speech could not prepare.");
-    throw new VoiceTranscriptionError({
-      code: prepared.code,
-      ...translatableMessage(
-        prepared.code === "unsupported-locale"
-          ? msg("Apple Speech does not support this language.")
-          : msg("Apple Speech is not available on this Mac."),
-      ),
-    });
-  }
-  const locale = prepared.value;
-  return {
-    locale,
-    recognize: async (pcm: Uint8Array<ArrayBuffer>, transcriptionSignal: AbortSignal) => {
-      throwIfVoiceTranscriptionAborted(transcriptionSignal);
-      if (!hasAudioConsent())
-        throw new VoiceTranscriptionError({
-          code: "cancelled",
-          ...translatableMessage(msg("Voice transcription was cancelled.")),
-        });
-      const result = await waitForAppleSpeech(
-        appleSpeech.transcribe({ locale, pcm }),
-        transcriptionSignal,
-      );
-      throwIfVoiceTranscriptionAborted(transcriptionSignal);
-      if (!result.ok) throw new Error("Apple Speech could not transcribe.");
-      return result.value;
-    },
-  };
 }

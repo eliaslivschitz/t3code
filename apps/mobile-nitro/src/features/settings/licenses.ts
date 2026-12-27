@@ -114,14 +114,6 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Max Brunsfeld and tree-sitter contributors"),
   },
   {
-    key: "apple-speech-t3voice",
-    name: "Apple Speech engine (adapted from @react-native-ai/apple)",
-    version: msg`vendored in ${{ module: "T3Voice" }}`,
-    license: "MIT",
-    source: "https://github.com/callstackincubator/ai",
-    noticeText: mitNotice("Copyright (c) Callstack"),
-  },
-  {
     key: "ghostty",
     name: "Ghostty (libghostty-vt terminal emulator)",
     version: msg("bundled native library"),

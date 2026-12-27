@@ -10,7 +10,7 @@ export const studioVoice: StudioVoice = {
     const { dictationEnabled, rawAudioEnabled } = appAtomRegistry.get(preferencesAtom);
     const grant = appAtomRegistry.get(voiceGrantAtom);
     return {
-      destination: dictationEnabled ? (grant?.destination ?? { kind: "device" }) : "off",
+      destination: dictationEnabled && grant ? grant.destination : "off",
       // This app writes the words down when the recording ends, and leaves them as they came.
       live: false,
       corrects: "sound",

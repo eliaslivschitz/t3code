@@ -92,15 +92,5 @@ module.exports = {
           },
         ]
       : []),
-    // Expo skips symlinks when hashing local modules. The personal apps run on Android only.
-    ...(isPersonal
-      ? []
-      : [
-          {
-            type: "file",
-            filePath: "../../native/apple-speech/AppleSpeechEngine.swift",
-            reasons: ["appleSpeech"],
-          },
-        ]),
   ],
 };

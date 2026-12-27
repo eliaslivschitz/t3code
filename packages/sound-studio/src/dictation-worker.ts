@@ -5,12 +5,11 @@ import { filesOf } from "@t3tools/sound-studio/chain";
 import {
   askOf,
   concat,
-  graphOf,
   requiresVoice,
   SR,
   StepsDictation,
   shapeForAssistant,
-  shapeWithOwnEar,
+  shapeForDevice,
   triedCards,
   type StepsHost,
   type StepsReply,
@@ -36,8 +35,6 @@ const post = (
   self.postMessage(message);
 };
 
-/** The recognition that a phone has of its own, where the way leaves that to a computer. */
-const OWN_EAR = "zipformer";
 const DEVICE = "cpu";
 /** After a wait the words come piece by piece, and not all at once at the end. */
 const MOST = 2 * SR;
@@ -100,8 +97,8 @@ async function follow(key: string, files: readonly Pinned[]) {
 function open({ key, steps, stopOnQuiet, tried, assistant }: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = assistant
     ? shapeForAssistant(steps, assistant)
-    : shapeWithOwnEar(graphOf(steps), OWN_EAR);
-  if (assistant && problems.length) throw new Error(problems[0]!.message);
+    : shapeForDevice(steps);
+  if (!graph.wires.length) throw new Error(problems[0]?.message ?? "אין פייפליין מחובר");
   const names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
     remote = new Map<string, Device>(),
     active = new Set<string>();
@@ -121,8 +118,6 @@ function open({ key, steps, stopOnQuiet, tried, assistant }: Extract<ToStepsPage
     ...Object.values(ORT_CPU),
     ...[...names].flatMap(([name, file]) => (remote.has(name) ? [] : [file])),
   ]);
-  if (requiresVoice(graph) && problems.length)
-    throw new Error("אימות הקול לא מחובר. צריך לבחור שוב את מסלול ההכתבה.");
   candidate = undefined;
   const checks = graph.nodes.filter((n) => n.type === "voiceprint" && n.params.verify === true);
   const who = checks[0]?.params.who;

@@ -11,8 +11,6 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
-  CloudSpeechModelId,
-  CloudSpeechProvider,
   ClientSettings,
   EnvironmentId,
   EnvironmentSpeechStatus,
@@ -28,10 +26,8 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
-import {
-  createAppleSpeechVoiceInputPlatform,
-  createBrowserVoiceInputPlatform,
-} from "./browserVoiceInput";
+import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
+import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
@@ -96,11 +92,9 @@ export type VoiceInputSessionActivity = {
 };
 
 type SessionKey = {
-  /** Apple Speech and attachment-only sessions don't need an environment. */
+  /** Attachment-only sessions don't need an environment. */
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
-  readonly cloudProvider: CloudSpeechProvider | undefined;
-  readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
 const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, preview: null };
@@ -214,13 +208,13 @@ export class VoiceInputSession {
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
           prepared: key.prepared,
-          cloudProvider: key.cloudProvider,
-          cloudModel: key.cloudModel,
           onText: (preview) => {
             if (!this.disposed) this.publishActivity({ ...this.activity, preview });
           },
         })
-      : createAppleSpeechVoiceInputPlatform(platformInput);
+      : createBrowserPcmCapture(platformInput, async () => {
+          throw new Error("Attachment-only recording");
+        });
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
@@ -476,12 +470,7 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
 }
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
-  return (
-    session.key.prepared === key.prepared &&
-    session.key.grantId === key.grantId &&
-    session.key.cloudProvider === key.cloudProvider &&
-    session.key.cloudModel === key.cloudModel
-  );
+  return session.key.prepared === key.prepared && session.key.grantId === key.grantId;
 }
 
 function findSession(key: SessionKey): VoiceInputSession | null {
@@ -526,25 +515,21 @@ function activeRecording() {
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
-  readonly onDevice?: boolean | undefined;
-  readonly cloudProvider?: CloudSpeechProvider | undefined;
-  readonly cloudModel?: CloudSpeechModelId | undefined;
 }) {
   const [rawAudio] = useRawAudioChoice();
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
-  const { cloudProvider, cloudModel } = input;
-  const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
+  const prepared = input.prepared;
+  const grantId = prepared ? input.grantId : null;
   const ready = grantId !== null || rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession({ prepared, grantId });
+  }, [ready, prepared, grantId]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ prepared, grantId }) : null,
   );
   return { session: recording ?? destinationSession, destinationSession };
 }

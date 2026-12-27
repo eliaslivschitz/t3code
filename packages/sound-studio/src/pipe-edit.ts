@@ -172,6 +172,7 @@ export class PipeEdit {
   }
   /** A canvas from somewhere else, with every step that is always there. */
   whole(graph: Graph, values: Values) {
+    graph = this.pipe.restore?.(graph, this.see) ?? graph;
     const { kit } = this.board,
       now = this.toGraph(values),
       // Another version of this page may not know all fields, and those say what is saved.

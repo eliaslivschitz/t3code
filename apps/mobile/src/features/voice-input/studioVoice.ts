@@ -8,7 +8,6 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { chooseDraftCorrection, loadDraftCorrectionEnabled } from "./draftCorrectionPreference";
 import { drawnStepsAtom, phoneSteps, runsDrawnSteps } from "./phoneSteps";
-import { isPlusFold } from "../layout/plus-fold";
 import { runSpeech, voiceGrantAtom } from "./voiceDestination";
 
 const saved = new Set<() => void>();
@@ -59,7 +58,6 @@ export const studioVoice: StudioVoice = {
         ? {
             failures: failures(),
             loading: loading(),
-            ...(isPlusFold ? { defaultRecognizer: "zipformer" as const } : {}),
           }
         : null,
     };

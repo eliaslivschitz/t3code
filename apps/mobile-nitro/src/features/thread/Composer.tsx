@@ -202,13 +202,9 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
-import {
-  appleTranscriber,
-  globalVoiceSession,
-  isLocalAppleSpeechAvailable,
-} from "../voice/voiceSession.ts";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
 import { nitroTranscripts } from "../../state/recordingTranscripts.ts";
-import { recordingEditorText, transcribeLocalRecording } from "@t3tools/client-runtime/voice-input";
+import { recordingEditorText } from "@t3tools/client-runtime/voice-input";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -1086,15 +1082,6 @@ export const Composer = memo(function Composer(props: {
               existingCount: keptAttachments.length,
             });
             if (!attachment) return "cancelled" as const;
-            return {
-              reading: nitroTranscripts.capture(environmentId, attachment, (captionSignal) =>
-                transcribeLocalRecording(
-                  isLocalAppleSpeechAvailable() ? appleTranscriber : null,
-                  path,
-                  captionSignal,
-                ),
-              ),
-            };
           }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),

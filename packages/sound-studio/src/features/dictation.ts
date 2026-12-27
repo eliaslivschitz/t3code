@@ -1,4 +1,6 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import type { SpeechSteps } from "@t3tools/contracts";
 import { bind, readFrom, shownOn } from "../bind.ts";
 import {
   defaults,
@@ -116,8 +118,8 @@ function arrange(graph: Graph, base: Values = {}) {
   if (cleanup) attachCleanup(graph);
   showEnter(graph);
 }
-function draw(values: Values): Graph {
-  const { nodes, wires, recognizes } = drawn(values),
+function draw(values: Values, see: See): Graph {
+  const { nodes, wires, recognizes } = drawn(values, see),
     card = (id: string): BoardNode => ({
       id,
       type: id,
@@ -197,9 +199,8 @@ const USUAL = ["mic > engine > draft"],
       };
     }),
     {
-      title: "הרגיל",
-      zipformerTitle: "עברית חיה · Zipformer",
-      quickPick: true,
+      title: "Hex · עברית ועוד שפות",
+      quickPick: "computer",
       note: "עברית ועוד שפות, תוך כדי דיבור",
       cards: {
         engine: {
@@ -212,7 +213,7 @@ const USUAL = ["mic > engine > draft"],
       way: USUAL,
     },
     {
-      title: "רק עברית",
+      title: "Hex · רק עברית",
       quickPick: "computer",
       note: "תוך כדי דיבור, עם מודל אחד ובלי לבדוק שפות אחרות",
       cards: { engine: HEBREW },
@@ -234,8 +235,7 @@ const USUAL = ["mic > engine > draft"],
     }),
     {
       title: "מקום רועש",
-      zipformerTitle: "עברית חיה עם ניקוי רעשים",
-      quickPick: true,
+      quickPick: "computer",
       note: "קודם מורידים את הרעש, ורק אז מתמללים",
       way: ["mic > dpdfnet > engine > draft"],
     },
@@ -298,7 +298,7 @@ const USUAL = ["mic > engine > draft"],
       way: ["mic > whisper > draft"],
     },
     {
-      title: "המנוע המובנה",
+      title: "מודל תמלול במחשב",
       quickPick: "computer",
       note: "הטקסט נכנס בבת אחת. מה שנבחר ל־Hex נשאר שמור",
       cards: { engine: { speechEngine: "builtin" } },
@@ -345,7 +345,7 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
 
 const recognizers = ["engine", "zipformer", "whisper"];
 
-/** Only the regular recognizer has a reserved id. Its settings live outside speechSteps. */
+/** Only a computer's recognition node has a reserved id. */
 function switchRecognizer(desk: PipeEdit, id: string, type: string) {
   const { board, see } = desk,
     node = board.node(id),
@@ -356,7 +356,7 @@ function switchRecognizer(desk: PipeEdit, id: string, type: string) {
     node.type === type ||
     !recognizers.includes(node.type) ||
     !recognizers.includes(type) ||
-    (type === "engine" && board.node("engine")) ||
+    (type === "engine" && (onDevice(see) || board.node("engine"))) ||
     (type !== "engine" && lacking(type, see))
   )
     return;
@@ -383,17 +383,18 @@ function recognizerPicker(node: BoardNode, desk: PipeDesk) {
     return h(
       "p",
       { class: "said warn" },
-      "בגרסה הזו ההכתבה במכשיר משתמשת במנוע המערכת. כדי להריץ את הקנבס אפשר לבחור מחשב בהגדרות.",
+      "האפליקציה לא יכולה להריץ פייפליין מקומי. צריך לבחור מחשב בהגדרות הקול.",
     );
   const options = (
     [
-      ["engine", local ? "ברירת המחדל במכשיר" : "המנוע של המחשב"],
+      ["engine", "תמלול במחשב"],
       ["zipformer", "Zipformer · עברית חיה"],
       ["whisper", "Whisper Turbo · לפי שפה"],
     ] as const
   ).filter(
     ([type]) =>
-      type === node.type || (type === "engine" ? !board.node("engine") : !lacking(type, see)),
+      type === node.type ||
+      (type === "engine" ? !local && !board.node("engine") : !lacking(type, see)),
   );
   if (options.length < 2) return;
   return h(
@@ -431,7 +432,7 @@ function stepSays({ type, params }: BoardNode, see: See, { board }: PipeEdit) {
 /** What this device decided about a card, and the way to where that is changed. */
 function below(node: BoardNode, desk: PipeDesk) {
   const { see, reading } = desk,
-    { device, live, own } = wayOf(reading.values, see),
+    { device, live } = wayOf(reading.values, see),
     say = (text: string) => h("p", { class: "dim small" }, text),
     act = (...buttons: (HTMLElement | undefined)[]) => h("div", { class: "actions" }, ...buttons);
   switch (node.type) {
@@ -446,7 +447,7 @@ function below(node: BoardNode, desk: PipeDesk) {
           : undefined,
         act(
           personAction(desk.board, node, voicesOf(see, "person")),
-          toSettings(desk, "לבחור מי שומע"),
+          toSettings(desk, "לבחור מכשיר להכתבה"),
         ),
       );
     case "listen":
@@ -456,12 +457,7 @@ function below(node: BoardNode, desk: PipeDesk) {
     case "engine": {
       const { idle } = otherSays(reading.values, see),
         second = node.params.speechEngine === "hex" && node.params.hexOtherModelEnabled === true;
-      if (device?.route === "device")
-        return say(
-          own
-            ? "מה שנבחר כאן שייך למחשב. במכשיר הזה Zipformer לעברית עושה את זה, ואם צריך עוד שפות אפשר לשים במקום הכרטיס הזה תמלול אחר."
-            : "הגדרות המנוע של המחשב ייכנסו לתוקף כשבוחרים להכתיב דרך המחשב.",
-        );
+      if (device?.route === "device") return act(toSettings(desk, "לבחור מחשב להכתבה"));
       return h(
         "div",
         {},
@@ -475,8 +471,6 @@ function below(node: BoardNode, desk: PipeDesk) {
     }
     case "check":
     case "correct":
-      // The words of the system's recognition are not checked, and the card says so already.
-      if (device?.route === "device" && !own) return undefined;
       return say(
         device?.route === "device"
           ? "המילים עוברות בדיקה ותיקון במחשב. הקול עצמו נשאר במכשיר הזה."
@@ -544,16 +538,25 @@ export const dictation: Pipe = {
       between: KIT.between!,
       end: "draft",
     }),
-  offers: (def, desk) => def.type !== "cleanup" || typeof desk.base?.[CLEANUP] === "boolean",
+  offers: (def, desk) =>
+    def.type === "engine"
+      ? !onDevice(desk.see)
+      : def.type !== "cleanup" || typeof desk.base?.[CLEANUP] === "boolean",
   extra(def) {
     const sound = DEFS.get(def.type);
     return sound && downloadOf(sound);
   },
   toGraph: draw,
+  restore(graph, see) {
+    if (!onDevice(see) || !graph.nodes.some((n) => n.type === "engine")) return graph;
+    // Legacy phone canvases used the reserved endpoint even when all recognition was local.
+    const steps = deviceDictationSteps(graph as unknown as SpeechSteps);
+    return { nodes: [...steps.nodes] as BoardNode[], wires: [...steps.wires] };
+  },
   fromGraph(graph, base, see) {
     const values: Record<string, Json> = {
       ...readFrom(BINDS, graph, base),
-      [STEPS]: stepsOf(graph, draw(base), base, see),
+      [STEPS]: stepsOf(graph, draw(base, see), base, see),
     };
     const cleanup = graph.nodes.find((n) => n.type === "cleanup");
     if (typeof base[CLEANUP] === "boolean") values[CLEANUP] = cleanup !== undefined;
@@ -602,6 +605,7 @@ export const dictation: Pipe = {
   },
   arrange,
   name(node) {
+    if (node.type === "engine" && node.params.speechEngine === "hex") return "Hex · תמלול במחשב";
     if (node.type === "zipformer") return "עברית חיה · Zipformer";
     if (node.type === "whisper") return "תמלול מדויק · Whisper Turbo";
     return undefined;
@@ -675,21 +679,24 @@ export const dictation: Pipe = {
     return live && !entersOnce(values) ? "תוך כדי דיבור" : "אחרי שמסיימים";
   },
   presets: (desk) =>
-    MADE.filter((m) => !m.cards?.rewrite || lacking("rewrite", desk.see) === undefined)
+    MADE.filter(
+      (m) =>
+        (!m.cards?.rewrite || lacking("rewrite", desk.see) === undefined) &&
+        (!onDevice(desk.see) || m.quickPick !== "computer"),
+    )
       .sort((a, b) => (onDevice(desk.see) ? Number(!!b.local) - Number(!!a.local) : 0))
       .map((m) => ({
         title: m.title,
-        ...(onDevice(desk.see)?.defaultRecognizer === "zipformer" && m.zipformerTitle
-          ? { quickTitle: m.zipformerTitle }
-          : {}),
+        ...(onDevice(desk.see) && m.zipformerTitle ? { quickTitle: m.zipformerTitle } : {}),
         quickPick: m.quickPick === true || (m.quickPick === "computer" && !onDevice(desk.see)),
-        note:
-          m.quickPick === true &&
-          m.way === USUAL &&
-          onDevice(desk.see)?.defaultRecognizer === "zipformer"
-            ? "תמלול חי בעברית במכשיר עם Zipformer"
-            : m.note,
-        graph: () => made(m, desk),
+        note: m.note,
+        graph: () =>
+          made(
+            onDevice(desk.see)
+              ? { ...m, way: m.way.map((line) => line.replace(/\bengine\b/g, "zipformer")) }
+              : m,
+            desk,
+          ),
       })),
   above: recognizerPicker,
   below,

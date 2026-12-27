@@ -1,4 +1,6 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import { deviceDictationSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
+import type { SpeechSteps } from "@t3tools/contracts";
 import { PORTABLE } from "@t3tools/sound-studio/chain";
 import { sameCanvas } from "../bind.ts";
 import {
@@ -14,15 +16,16 @@ import {
 import type { Note, Values } from "../pipe.ts";
 import { DEFS } from "../registry.ts";
 import type { See } from "../see.ts";
+import { shapeForDevice } from "../steps.ts";
 import { DRAFT, isOwn, MIDDLE, needsVoice, voiceKind } from "./dictation-cards.ts";
 import { savedSteps, STEPS, voicesFor, voicesOf } from "./dictation-voices.ts";
-import { onDevice } from "./dictation-way.ts";
+import { onDevice, unavailableRoute } from "./dictation-way.ts";
 
 const ENGINE = "engine";
-/** A dictation without steps of its own. */
-export const USUAL: Graph = {
-  nodes: [{ id: ENGINE, type: ENGINE, x: 0, y: 0, params: {} }],
-  wires: [...wiresOf(["mic > engine > draft"])],
+/** A computer pipeline with just its selected recognition node. */
+export const COMPUTER_STEPS: SpeechSteps = {
+  nodes: [{ id: ENGINE, type: ENGINE, params: {} }],
+  wires: wiresOf(["mic > engine > draft"]),
 };
 const MOST = 40;
 const END = "draft";
@@ -80,9 +83,12 @@ export function showEnter(graph: Graph) {
     draft.params = { ...draft.params, enter: lastRewrite(graph) ? "redo" : "live" };
 }
 
-/** The saved way between the microphone and the draft, and whether the usual recognition is on it. */
-export function drawn(values: Values): Graph & { readonly recognizes: boolean } {
-  const { nodes, wires } = savedSteps(values) ?? USUAL;
+/** Draw, test, and compare the same explicit route that receives microphone frames. */
+export const effectiveSteps = (values: Values, see: See) =>
+  onDevice(see) ? deviceDictationSteps(savedSteps(values)) : (savedSteps(values) ?? COMPUTER_STEPS);
+
+export function drawn(values: Values, see: See): Graph & { readonly recognizes: boolean } {
+  const { nodes, wires } = effectiveSteps(values, see);
   return {
     nodes: nodes.flatMap(({ id, type, params }): readonly BoardNode[] => {
       const def = MIDDLE.get(type);
@@ -120,8 +126,11 @@ export function stepsOf(graph: Graph, before: Graph, base: Values, see: See): Js
       !savedSteps(base)?.voices?.[params.who] &&
       see.recorded.some((voice) => voice.id === params.who),
   );
-  if (!missingRecording && sameCanvas(way, between(before))) return base[STEPS] ?? null;
-  if (sameCanvas(way, between(USUAL))) return null;
+  const changedEngine = graph.nodes.some(
+    ({ type, params }) => type === ENGINE && params.speechEngine !== base.speechEngine,
+  );
+  if (!changedEngine && !missingRecording && sameCanvas(way, between(before)))
+    return base[STEPS] ?? null;
   const voices = voicesFor(
     way.nodes.flatMap(({ type, params }) =>
       voiceKind(type) && typeof params.who === "string" && params.who ? [params.who] : [],
@@ -171,6 +180,8 @@ export function lacking(type: string, see: See) {
 export function stepProblems(graph: Graph, values: Values, base: Values, see: See) {
   const way = onTheWay(graph),
     problems: Note[] = [];
+  const unavailable = unavailableRoute(see);
+  if (unavailable) problems.push({ node: "mic", text: unavailable });
   if (graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true)) {
     const voices = voicesOf(see, "person");
     const checks = graph.nodes.filter((n) => needsVoice(n.type) && voiceKind(n.type) === "person");
@@ -203,6 +214,22 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     problems.push({ node: "cleanup", text: "את ניקוי התמלול מחברים ישירות לפני הטיוטה" });
   if (!way.has("draft"))
     problems.push({ node: "draft", text: "המילים לא מגיעות לכאן. צריך לחבר כרטיס שמוציא טקסט" });
+  if (onDevice(see) && !problems.length) {
+    const steps = effectiveSteps(values, see);
+    if (graph.nodes.some((node) => node.type === "engine"))
+      problems.push({
+        node: "engine",
+        text: "צריך לבחור נוד תמלול מקומי או לעבור למחשב בהגדרות הקול.",
+      });
+    else if (
+      steps.nodes.some(
+        (n) => n.type === "voiceprint" || n.type === "keyword" || n.type === "isolate",
+      )
+    ) {
+      const [problem] = shapeForDevice(steps).problems;
+      if (problem) problems.push({ node: problem.id, text: problem.message });
+    }
+  }
   if (between(graph).nodes.length > MOST)
     problems.push({ text: `אפשר לשים באמצע עד ${MOST} כרטיסים` });
   if (values[STEPS] === base[STEPS]) return problems;

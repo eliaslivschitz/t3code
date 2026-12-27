@@ -165,36 +165,8 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     }
   }
 
-  func isAppleSpeechAvailable() throws -> Bool {
-    if #available(iOS 26, *) { return AppleSpeechEngine.isAvailable }
-    return false
-  }
-
-  func hasOnDeviceSpeech() throws -> any Promise<Bool> {
-    let available = try isAppleSpeechAvailable()
-    return .async { available }
-  }
-
   func preferredLocales() throws -> [String] {
     Locale.preferredLanguages
-  }
-
-  func prepareAppleSpeech(locale: String) throws -> any Promise<String?> {
-    return .async {
-      guard #available(iOS 26, *) else { throw RuntimeError("On-device transcription needs iOS 26") }
-      do {
-        return try await AppleSpeechEngine.prepare(locale)
-      } catch AppleSpeechEngine.Failure.unsupportedLocale {
-        return nil
-      }
-    }
-  }
-
-  func transcribeWithAppleSpeech(path: String, locale: String) throws -> any Promise<String> {
-    return .async {
-      guard #available(iOS 26, *) else { throw RuntimeError("On-device transcription needs iOS 26") }
-      return try await AppleSpeechEngine.transcribe(locale, file: URL(fileURLWithPath: path))
-    }
   }
 }
 

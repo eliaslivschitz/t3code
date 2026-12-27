@@ -1,5 +1,5 @@
 import type { StudioOps } from "@t3tools/client-runtime/studio/protocol";
-import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
+import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard } from "@t3tools/contracts";
 import { Monitor, openMic, type Mic } from "../audio.ts";
 import { freshId, wireKey, type Graph, type NodeDef, type Wire } from "../board.ts";
 import { button, clock, fill, h, toast } from "../dom.ts";
@@ -12,9 +12,9 @@ import type { Bar } from "../shell.ts";
 import { base64 } from "../voice-code.ts";
 import { DRAFT } from "./dictation-cards.ts";
 import { canFix, checksFirst, fixedOn, swaps, type Tried } from "./dictation-fix.ts";
-import { lacking, onTheWay, running } from "./dictation-steps.ts";
+import { effectiveSteps, lacking, onTheWay, running } from "./dictation-steps.ts";
 import { STEPS } from "./dictation-voices.ts";
-import { onDevice, toSettings, wayOf } from "./dictation-way.ts";
+import { onDevice, toSettings, unavailableRoute, wayOf } from "./dictation-way.ts";
 
 const LONGEST: typeof SPEECH_STEPS_TRY_SECONDS = 60,
   /** Fewer samples than this hold no word. */
@@ -53,20 +53,16 @@ function whyDeaf({
   if (!server.has("voice.hear")) return old;
   const device = see.get("voice.device"),
     steps = running(see),
-    choose = "לבחור מי שומע";
+    choose = "לבחור מכשיר להכתבה";
+  const unavailable = unavailableRoute(see);
+  if (unavailable) return [unavailable, choose];
   switch (device?.route) {
     case "off":
       return ["ההכתבה כבויה במכשיר הזה, אז אין מי שישמע הקלטה.", choose];
     case "unset":
       return ["עוד לא נבחר מי שומע את ההכתבות שלך, אז אין לאן לשלוח הקלטה.", choose];
     case "device":
-      if (!onDevice(see))
-        return ["הקול של ההכתבה נשאר במכשיר הזה, והדרך שכאן קורית רק כשמחשב שומע.", choose];
       if (!server.has("voice.hear.device")) return old;
-      if (!wayOf(reading.values, see).own)
-        return [
-          "מנוע המערכת מקבל דיבור ישירות מהמיקרופון. כדי לנסות הקלטה כאן, פותחים את נוד התמלול ובוחרים Zipformer או Whisper Turbo.",
-        ];
       break;
     default:
       if (!device || steps === undefined) return ["בודק מי שומע את ההכתבה במכשיר הזה."];
@@ -201,7 +197,7 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
 
 /** A recording goes through the way that is drawn now, and can go through another one again. */
 export function recording(desk: PipeDesk) {
-  const stepsNow = () => (desk.reading.values[STEPS] ?? null) as unknown as SpeechSteps | null;
+  const stepsNow = () => effectiveSteps(desk.reading.values, desk.see);
   const snapshot = () => ({
     steps: structuredClone(stepsNow()),
     trial: structuredClone(desk.board.graph),
@@ -250,7 +246,7 @@ export function recording(desk: PipeDesk) {
       {
         key,
         device: local,
-        steps: plan.steps ?? { nodes: [], wires: [] },
+        steps: plan.steps,
       },
       ({ text, activity, working: still }) => {
         if (signal.aborted) return;
@@ -381,7 +377,7 @@ export function recording(desk: PipeDesk) {
   const draw = () => {
     const no = whyDeaf(desk),
       busy = state !== "idle",
-      { cleaned, device, unfixed } = wayOf(desk.reading.values, desk.see),
+      { cleaned, unfixed } = wayOf(desk.reading.values, desk.see),
       { graph } = desk.board,
       way = onTheWay(graph),
       again = kept() !== undefined,
@@ -404,9 +400,6 @@ export function recording(desk: PipeDesk) {
                     (unfixed === undefined && canFix(desk))
                   ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
                   : "הקול לא יוצא מהמכשיר הזה.",
-              device?.route === "cloud"
-                ? "בהכתבה עצמה מתמלל שירות בענן, ובניסיון התמלול הרגיל במקומו."
-                : "",
               cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
             ]
     )
@@ -727,11 +720,7 @@ export function recording(desk: PipeDesk) {
         ? live.finish()
         : device!.route === "device"
           ? // The first time also downloads the models, and a phone is slower than a computer.
-            desk.server.ask(
-              "voice.hear.device",
-              { sound, steps: steps ?? { nodes: [], wires: [] } },
-              { seconds: 1800, signal },
-            )
+            desk.server.ask("voice.hear.device", { sound, steps }, { seconds: 1800, signal })
           : desk.server.ask(
               "voice.hear",
               { sound, steps },
