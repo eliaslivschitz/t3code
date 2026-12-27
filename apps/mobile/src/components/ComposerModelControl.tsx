@@ -20,6 +20,7 @@ export function ComposerModelControl(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  readonly showChevron?: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -88,6 +89,7 @@ export function ComposerModelControl(props: {
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
+      showChevron={props.showChevron ?? true}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (

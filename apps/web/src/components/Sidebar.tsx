@@ -3901,11 +3901,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   currentCall.owner.open();
                   return;
                 }
-                const thread = resolveAssistantThread(readThreadShells(), projects);
+                const thread = resolveAssistantThread(readThreadShells(), readProjects());
                 if (!thread) {
                   toastManager.add({
                     type: "info",
-                    title: gt`Name one thread “T3 Assistant” in the assistant project.`,
+                    title: gt`The assistant thread is unavailable. Check your connection and try again.`,
                   });
                   return;
                 }

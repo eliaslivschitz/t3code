@@ -19,6 +19,7 @@ export interface ComposerSendPresentation {
   readonly action: ActiveTurnComposerAction | null;
   readonly alternate: ActiveTurnComposerAction | null;
   readonly offersFollowUpChoice: boolean;
+  readonly independent?: boolean;
 }
 
 const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
@@ -29,6 +30,7 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
 
 export function resolveComposerSendPresentation(
   input: {
+    readonly independent?: boolean;
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
@@ -58,6 +60,16 @@ export function resolveComposerSendPresentation(
     };
   }
   const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  if (input.independent) {
+    return {
+      independent: true,
+      label: resolve(msg("Ask a side question in a new side chat")),
+      icon: "arrow.up",
+      action,
+      alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+      offersFollowUpChoice: true,
+    };
+  }
   const alternate = alternateComposerDispatchAction(action);
   return {
     label: resolve(ACTION_LABEL[action]),

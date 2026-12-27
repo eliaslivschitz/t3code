@@ -55,7 +55,7 @@ function AssistantButton() {
         if (!thread) {
           alert(
             m(msg("T3 Assistant")),
-            m(msg("Name one thread “T3 Assistant” in the assistant project.")),
+            m(msg("The assistant thread is unavailable. Check your connection and try again.")),
           );
           return;
         }

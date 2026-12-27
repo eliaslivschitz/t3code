@@ -303,6 +303,7 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
+      readonly collapsibleWhileWorking?: boolean;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
       readonly id: string;
@@ -2048,6 +2049,7 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
+    previous.display.foldActiveWork !== display.foldActiveWork ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2296,6 +2298,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 }
 
 export interface ThreadFeedDisplay {
+  readonly foldActiveWork?: boolean;
   readonly hasSubagents?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
@@ -2597,11 +2600,12 @@ export function deriveThreadFeedPresentation(
     }
   }
   const liveAgents = liveFold && agentsByRun.get(liveFold.runId);
-  if (liveFold && liveAgents) {
+  if (liveFold && (liveAgents || display.foldActiveWork)) {
     liveFold = {
       ...liveFold,
       expanded: expandedRunIds.has(liveFold.runId),
-      agents: liveAgents.counts,
+      ...(liveAgents ? { agents: liveAgents.counts } : {}),
+      ...(display.foldActiveWork ? { collapsibleWhileWorking: true } : {}),
     };
   }
   let liveFoldPlaced = false;
@@ -2628,6 +2632,27 @@ export function deriveThreadFeedPresentation(
     if (isUserMessageEntry(entry)) {
       restarts.push({ entry: feedIndex, rowsLength: result.length });
     }
+    if (
+      liveFold?.collapsibleWhileWorking &&
+      liveFoldPlaced &&
+      !liveFold.expanded &&
+      feedEntryRunId(entry) === activeRunId &&
+      !staysOutOfFold(entry) &&
+      ((entry.type === "message" &&
+        entry.message.role === "assistant" &&
+        entry.message.id !== revealedMessageId &&
+        !isAsyncFeedMessage(entry.message) &&
+        answering &&
+        !(
+          entry.message.projectedItem?.item.type === "assistant_message" &&
+          entry.message.projectedItem.item.phase === "final_answer"
+        )) ||
+        (entry.type === "activity-group" &&
+          entry.activities.every((activity) => activity.status !== "failure") &&
+          !isContextCompactionActivityGroup(entry) &&
+          !isAgentGroup(entry)))
+    )
+      continue;
     const isActiveTailGroup =
       isWorking &&
       (activeRunId !== null || runlessWorkActive) &&
@@ -2760,6 +2785,7 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    !(liveFold?.collapsibleWhileWorking && !liveFold.expanded) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>

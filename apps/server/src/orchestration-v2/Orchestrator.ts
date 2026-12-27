@@ -1,4 +1,5 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -8713,6 +8714,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // Only independent owner requests start clean. Follow-ups and background deliveries
+    // belong to the session that requested them.
+    const freshContext =
+      command.freshContext === true ||
+      (isAssistantInbox(projection.thread) &&
+        command.freshContext === undefined &&
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile") &&
+        command.context?.guest === undefined &&
+        command.scheduledTaskId === undefined &&
+        command.notification === undefined &&
+        command.idleCompaction === undefined &&
+        keepRunIds.length === 0 &&
+        command.sourcePlanRef === undefined &&
+        command.deliveryIntent !== "steer" &&
+        command.deliveryIntent !== "restart" &&
+        !isSlashCommand(command));
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -8766,7 +8784,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (transfer.type === "fork" || transfer.type === "merge_back"),
       ) ||
         [
-          dispatchProviderThread(projection, command, command.freshContext === true),
+          dispatchProviderThread(projection, command, freshContext),
           projection.providerThreads.find(
             (candidate) => candidate.id === projection.thread.activeProviderThreadId,
           ),
@@ -9228,7 +9246,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =

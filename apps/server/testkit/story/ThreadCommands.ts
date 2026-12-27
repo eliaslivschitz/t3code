@@ -105,7 +105,7 @@ interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
-  readonly creationSource?: "web" | "mcp" | "provider" | "server";
+  readonly creationSource?: "web" | "mobile" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
@@ -154,6 +154,7 @@ export const Thread = {
   create: (
     threadId: ThreadId,
     options: {
+      readonly projectId?: ProjectId;
       readonly title?: string;
       readonly modelSelection?: ModelSelection;
       readonly runtimeMode?: RuntimeMode;
@@ -170,7 +171,7 @@ export const Thread = {
         type: "thread.create",
         commandId: ctx.nextCommandId("create"),
         threadId: tid,
-        projectId: ctx.defaultProjectId,
+        projectId: options.projectId ?? ctx.defaultProjectId,
         title: options.title ?? tid,
         modelSelection: options.modelSelection ?? ctx.defaultModel,
         runtimeMode: options.runtimeMode ?? "full-access",

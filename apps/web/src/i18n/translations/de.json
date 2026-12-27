@@ -8115,7 +8115,7 @@
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
-  "9238aaba56c78cce": "Nenne im Projekt „assistant“ genau einen Chat „T3 Assistant“.",
+  "09d071c94242d670": "Der Assistenten-Chat ist nicht verfügbar. Prüfe deine Verbindung und versuche es erneut.",
   "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",

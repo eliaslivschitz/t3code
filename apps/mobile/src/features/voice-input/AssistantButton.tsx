@@ -53,7 +53,10 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
       appAtomRegistry.get(environmentProjects.projectsAtom),
     );
     if (!thread) {
-      Alert.alert(gt`T3 Assistant`, gt`Name one thread “T3 Assistant” in the assistant project.`);
+      Alert.alert(
+        gt`T3 Assistant`,
+        gt`The assistant thread is unavailable. Check your connection and try again.`,
+      );
       return;
     }
     if (

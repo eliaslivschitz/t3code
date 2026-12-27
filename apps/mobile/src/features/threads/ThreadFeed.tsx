@@ -1,3 +1,4 @@
+import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import {
   liveMessageAuthor,
   visibleLiveMessage,
@@ -2189,7 +2190,11 @@ function RunFoldButton({
         className="min-w-0 flex-1 flex-row items-center gap-2"
         style={{
           minHeight: Math.max(
-            entry.agents ? 44 : TURN_FOLD_HEIGHT - 3.5,
+            entry.collapsibleWhileWorking
+              ? 48
+              : entry.workingSince || entry.agents
+                ? 44
+                : TURN_FOLD_HEIGHT - 3.5,
             rowSizing.estimatedRowHeight,
           ),
         }}
@@ -2500,7 +2505,9 @@ function renderFeedEntry(
             );
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
-        {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
+        {entry.agentsOnly ? null : entry.workingSince &&
+          !entry.agents &&
+          !entry.collapsibleWhileWorking ? (
           <View className="min-h-11 min-w-0 flex-1 flex-row items-center">
             <RunFoldWorking
               environmentId={props.environmentId}
@@ -3611,6 +3618,7 @@ function useThreadFeedPresentation(
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
+  const foldActiveWork = useContext(LiteAssistantContext);
   const presentation = appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3625,6 +3633,7 @@ function useThreadFeedPresentation(
       props.runlessWorkActive ?? false,
       feedCache,
       {
+        foldActiveWork,
         hasSubagents: props.onOpenAgents !== undefined,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
@@ -3639,7 +3648,17 @@ function useThreadFeedPresentation(
     props.queuedMessages,
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun, feedCache);
-  return { presentation, failedRunIds };
+  const openWork =
+    foldActiveWork && expandedTurnIds.size > 0
+      ? presentation.findLast(
+          (entry) => entry.type === "run-fold" && entry.collapsibleWhileWorking && entry.expanded,
+        )
+      : undefined;
+  return {
+    presentation,
+    failedRunIds,
+    openWorkId: openWork?.type === "run-fold" ? openWork.runId : null,
+  };
 }
 
 type DisclosureLayout = {
@@ -4736,12 +4755,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
-  const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
-    props,
-    expandedTurnIds,
-    expandedWorkGroups,
-    revealedMessageId,
-  );
+  const {
+    presentation: basePresentedFeed,
+    failedRunIds,
+    openWorkId,
+  } = useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId);
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(
@@ -5507,7 +5525,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
+        if (
+          entry.collapsibleWhileWorking ||
+          entry.agents ||
+          entry.agentsOnly ||
+          entry.deferredWorkItemIds?.length
+        )
+          return undefined;
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
@@ -5878,6 +5902,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
+        {openWorkId ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Show less`}
+            className="absolute size-[48px] items-center justify-center rounded-full border border-border bg-card shadow-md active:opacity-70"
+            style={{ top: anchorTopInset + 6, right: contentRightInset + 8 }}
+            onPress={() => onToggleTurnFold(openWorkId)}
+          >
+            <SymbolView name="chevron.up" size={18} tintColorClassName="accent-icon" />
+          </Pressable>
+        ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&

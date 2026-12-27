@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -28,6 +31,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  it.effect("starts each app command in the assistant inbox with its role and no old task", () => {
+    const t = ThreadId.make(assistantInbox.threadId);
+    return story(
+      Story.when(Thread.create(t, { projectId: ProjectId.make(assistantInbox.projectId) })),
+      Story.when(Thread.send(t, "Old task", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t, /Old task/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.queue(t, "New task", { creationSource: "mobile" })),
+      Story.turnStarts(t, /^(?![\s\S]*Old task)[\s\S]*T3 Assistant command router[\s\S]*New task$/),
+      Story.when(Thread.send(t, "Another task", { deliveryIntent: "auto" })),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(
+        t,
+        /^(?![\s\S]*New task)[\s\S]*T3 Assistant command router[\s\S]*Another task$/,
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, ({ runs, messages }) => {
+        assert.deepEqual(
+          runs.map((run) => run.freshContext),
+          [undefined, true, true],
+        );
+        assert.equal(new Set(runs.map((run) => run.providerThreadId)).size, 3);
+        assert.deepEqual(
+          messages.map((message) => message.text),
+          ["Old task", "New task", "Another task"],
+        );
+      }),
+    );
+  });
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");

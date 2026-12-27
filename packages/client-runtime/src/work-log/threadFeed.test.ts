@@ -2439,6 +2439,32 @@ describe("subagent continued by a later turn", () => {
     expect(live.filter((entry) => entry.type === "run-fold")).toHaveLength(2);
   });
 
+  it("folds live progress without hiding the answer or dropping work on expand", () => {
+    const entries: OrchestrationV2TurnItem[] = [
+      user("ask", run2, 1, 0),
+      reasoning("reason", run2, 2, 1),
+      { ...assistant("progress", run2, 3, 2), phase: "commentary" },
+      assistant("unphased", run2, 4, 3),
+      { ...assistant("answer", run2, 5, 4), phase: "final_answer" },
+    ];
+    const feed = buildThreadFeed(entries.map((entry, index) => projected(entry, index)));
+    const cache = createThreadFeedCache();
+    const rows = (foldActiveWork: boolean, expanded = false) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId: run2, status: "running", startedAt: at(0), completedAt: null },
+        new Set(expanded ? [run2] : []),
+        new Set(),
+        at(0),
+        false,
+        cache,
+        { foldActiveWork, toolCallVisibility: "showAll", revealedMessageId: null },
+      ).map((entry) => entry.id);
+    expect(rows(false)).toContain("progress");
+    expect(rows(true)).toEqual(["ask", `run-fold:${run2}`, "answer"]);
+    expect(rows(true, true)).toContain("progress");
+  });
+
   it("puts the live fold after a plan the settled fold leaves in view", () => {
     const planned = buildThreadFeed(
       [

@@ -8100,7 +8100,7 @@
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
   "58be89b53188dea6": "Cela efface définitivement l’historique de conversation de ce fil.",
   "2713f967f437f01d": "Échec de la suppression du fil",
-  "9238aaba56c78cce": "Dans le projet « assistant », nommez un seul fil « T3 Assistant ».",
+  "09d071c94242d670": "Le fil de l’assistant est indisponible. Vérifiez votre connexion et réessayez.",
   "2a75a0477e58f02c": ["Projets : ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Rechercher des projets",

@@ -134,7 +134,7 @@
   "307416b42698c471": "Issues",
   "9549028c19657d3b": "Flujo de trabajo",
   "5545e315c61946d3": "Asistente de T3",
-  "9238aaba56c78cce": "Asigna el nombre «T3 Assistant» a un solo hilo del proyecto «assistant».",
+  "09d071c94242d670": "El hilo del asistente no está disponible. Comprueba la conexión y vuelve a intentarlo.",
   "875130258f1dc96e": [
     "No se pudo subir '",
     ["name"],

@@ -1,3 +1,4 @@
+import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import type { EnvironmentProject, EnvironmentThreadShell } from "../state/models.ts";
 import { createLiveTimers } from "./liveTimers.ts";
 import type { M } from "gt-i18n";
@@ -15,6 +16,17 @@ export function resolveAssistantThread<T extends Thread>(
   threads: readonly T[],
   projects: readonly Project[],
 ) {
+  const home = projects.find(
+    (p) => p.environmentId === assistantInbox.environmentId && p.id === assistantInbox.projectId,
+  );
+  if (home || projects.some((p) => p.environmentId === assistantInbox.environmentId)) {
+    if (!home || home.archivedAt) return null;
+    return (
+      threads.find(
+        (t) => t.environmentId === home.environmentId && isAssistantInbox(t) && !t.archivedAt,
+      ) ?? null
+    );
+  }
   const candidates = projects.filter(
     (p) => !p.archivedAt && p.title.trim().toLowerCase() === "assistant",
   );

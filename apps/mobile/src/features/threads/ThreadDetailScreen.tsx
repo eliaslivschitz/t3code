@@ -100,7 +100,7 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ComposerSendIntent } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -285,6 +285,7 @@ import type {
 import { ThreadStudio } from "../studio/StudioScreen";
 
 export interface ThreadDetailScreenProps {
+  readonly floatingCall?: React.ReactNode;
   readonly studioPlace?:
     | import("@t3tools/client-runtime/studio/thread").ThreadStudioRequest
     | undefined;
@@ -391,13 +392,13 @@ export interface ThreadDetailScreenProps {
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
-    followUp?: ActiveTurnComposerAction,
+    followUp?: ComposerSendIntent,
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
-  ) => Promise<MessageId | null>;
+  ) => Promise<MessageId | "side-chat" | null>;
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
   readonly onLiveQueue?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["queue"];
@@ -1169,6 +1170,7 @@ function ThreadDetailBody(
   })();
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
+    props.floatingCall != null ||
     showWorkingControl ||
     queuedCount > 0 ||
     agentsSegment !== null ||
@@ -1633,7 +1635,7 @@ function ThreadDetailBody(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
         )?.approvals ?? []);
   const handleSendMessage = async (
-    followUp?: ActiveTurnComposerAction,
+    followUp?: ComposerSendIntent,
     stillSendable?: () => boolean,
   ) => {
     const scope = threadScope.current.signal;
@@ -1699,7 +1701,7 @@ function ThreadDetailBody(
       setSendingWithKeyboard(true);
       dismissingKeyboard = true;
     });
-    if (messageId === null || scope.aborted) {
+    if (messageId === null || messageId === "side-chat" || scope.aborted) {
       return messageId;
     }
 
@@ -2522,6 +2524,7 @@ function ThreadDetailBody(
                   )}
                 </View>
               </Animated.View>
+              {!questionInFlow && !composerSlotHidden ? props.floatingCall : null}
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>

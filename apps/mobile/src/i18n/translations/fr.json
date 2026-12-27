@@ -134,7 +134,7 @@
   "307416b42698c471": "Tickets",
   "9549028c19657d3b": "Workflow",
   "5545e315c61946d3": "Assistant T3",
-  "9238aaba56c78cce": "Dans le projet « assistant », nommez un seul fil « T3 Assistant ».",
+  "09d071c94242d670": "Le fil de l’assistant est indisponible. Vérifiez votre connexion et réessayez.",
   "875130258f1dc96e": [
     "Impossible d’envoyer « ",
     ["name"],

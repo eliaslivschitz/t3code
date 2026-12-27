@@ -8053,7 +8053,7 @@
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
   "2713f967f437f01d": "No se pudo eliminar el hilo",
-  "9238aaba56c78cce": "Asigna el nombre «T3 Assistant» a un solo hilo del proyecto «assistant».",
+  "09d071c94242d670": "El hilo del asistente no está disponible. Comprueba la conexión y vuelve a intentarlo.",
   "2a75a0477e58f02c": ["Proyectos: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Buscar proyectos",

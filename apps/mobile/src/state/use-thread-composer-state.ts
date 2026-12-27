@@ -117,7 +117,7 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
-  type ActiveTurnComposerAction,
+  type ComposerSendIntent,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
@@ -701,7 +701,7 @@ export function useThreadComposerState(input: {
   };
 
   const onSendMessage = async (
-    followUpOverride?: ActiveTurnComposerAction,
+    followUpOverride?: ComposerSendIntent,
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
@@ -786,7 +786,17 @@ export function useThreadComposerState(input: {
     }
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
-    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    const independent = followUpOverride === "side-chat";
+    if (
+      independent &&
+      (beforeDispatch !== undefined || selectedEnvironmentRuntime?.connectionState !== "connected")
+    )
+      return null;
+    const sideChatCommand = independent
+      ? { prompt: text }
+      : beforeDispatch === undefined
+        ? parseSideChatCommand(text)
+        : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
@@ -867,6 +877,7 @@ export function useThreadComposerState(input: {
         }
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
+        if (AsyncResult.isSuccess(started) && started.value) return "side-chat" as const;
       }
       return null;
     }

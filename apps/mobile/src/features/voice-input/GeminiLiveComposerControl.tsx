@@ -112,7 +112,7 @@ function LiveIconButton({
   ...props
 }: {
   readonly buttonRef?: Ref<ViewInstance> | undefined;
-  readonly label?: string | undefined;
+  readonly floating?: boolean | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly accessibilityHint?: string;
@@ -151,8 +151,10 @@ function LiveIconButton({
         if (event.nativeEvent.actionName === "options") onLongPress?.();
       }}
       className={cn(
-        "h-[44px] shrink-0 flex-row items-center justify-center",
-        props.label ? "rounded-full bg-subtle-strong pl-1 pr-3" : "w-[44px]",
+        "shrink-0 flex-row items-center justify-center",
+        props.floating
+          ? "absolute top-[6px] right-2 size-[48px] rounded-full border border-border bg-card shadow-md"
+          : "size-[44px]",
         !props.disabled && "active:opacity-70",
       )}
       disabled={props.disabled}
@@ -204,11 +206,6 @@ function LiveIconButton({
           ))
         )}
       </View>
-      {props.label ? (
-        <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={1}>
-          {props.label}
-        </Text>
-      ) : null}
     </Pressable>
   );
 }
@@ -368,7 +365,7 @@ function GeminiLiveButtonPopup(props: {
 
 /** Phone button beside the dictation mic: start, cancel while connecting, or hang up. */
 export function GeminiLiveComposerControl(props: {
-  readonly showProviderName?: boolean;
+  readonly floating?: boolean;
   readonly call: GeminiLiveCall;
   readonly owner: LiveCallOwner;
   /** Read when a call starts, so it stays with this thread after the composer moves on. */
@@ -421,7 +418,7 @@ export function GeminiLiveComposerControl(props: {
       ) : null}
       <LiveIconButton
         buttonRef={phoneButtonRef}
-        label={props.showProviderName ? name : undefined}
+        floating={props.floating}
         size={props.size}
         icon="phone"
         active={snapshot.phase === "active"}

@@ -16,6 +16,26 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
+export type ComposerSendIntent = ActiveTurnComposerAction | "side-chat";
+
+export function defaultToSideChat(input: {
+  readonly busy: boolean;
+  readonly available: boolean;
+  readonly connected: boolean;
+  readonly editingQueue: boolean;
+  readonly redirectsApproval: boolean;
+  readonly text: string;
+}) {
+  return (
+    input.busy &&
+    input.available &&
+    input.connected &&
+    !input.editingQueue &&
+    !input.redirectsApproval &&
+    !input.text.trimStart().startsWith("/")
+  );
+}
+
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
   readonly alternateModifier: boolean;

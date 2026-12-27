@@ -1,5 +1,5 @@
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
-import { LiteAssistantHeader } from "../voice-input/LiteAssistantHeader";
+import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { requestThreadPageSync, warmCachedThreadPage } from "../../state/threadPageCache";
 import * as Dialog from "../../components/ui/Dialog";
@@ -1731,10 +1731,30 @@ function ThreadRouteContent(
         onCloseStudio={studioOpen ? closeStudio : undefined}
         header={
           props.inspectorPresentation ? null : lite ? (
-            <LiteAssistantHeader
-              thread={selectedThread}
-              options={live}
-              canCall={canOperateThread && !missingWorkspace && selectedThreadCreation === null}
+            <AppBar
+              title={selectedThread.lineage.sideChat ? selectedThread.title : gt`T3 Assistant`}
+              trailing={
+                selectedThread.lineage.sideChat ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-[48px] justify-center px-2 active:opacity-70"
+                    onPress={() => navigation.goBack()}
+                  >
+                    <Text className="font-t3-medium text-sm text-foreground">{gt`T3 Assistant`}</Text>
+                  </Pressable>
+                ) : canShowSideChats ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: activity?.kind === "side-chats" }}
+                    className="min-h-[48px] justify-center px-2 active:opacity-70"
+                    onPress={() => toggleActivity("side-chats")}
+                  >
+                    <Text className="font-t3-medium text-sm text-foreground">
+                      {gt`Side chats`} ({sideChats.length})
+                    </Text>
+                  </Pressable>
+                ) : undefined
+              }
             />
           ) : (
             <ThreadRouteHeader
@@ -1765,6 +1785,11 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
+        floatingCall={
+          lite && canOperateThread && !missingWorkspace && selectedThreadCreation === null ? (
+            <LiteAssistantCall thread={selectedThread} options={live} />
+          ) : null
+        }
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}

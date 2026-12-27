@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import { LiveCallError } from "@t3tools/contracts";
+import { EnvironmentId, LiveCallError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
+import { resolveAssistantThread } from "./assistantCall.ts";
 import * as DateTime from "effect/DateTime";
 import {
   buildGeminiLiveSetupMessage,
@@ -21,6 +23,34 @@ import {
 import type { LiveCallFailure } from "./liveCallFailure.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
 import { createLiveCaptionsStore, liveCaptionStatus } from "./liveCaptions.ts";
+
+it("keeps assistant calls in the bound inbox after a rename or when a namesake is visible", () => {
+  const project = {
+    environmentId: EnvironmentId.make(assistantInbox.environmentId),
+    id: ProjectId.make(assistantInbox.projectId),
+    title: "assistant",
+    archivedAt: null,
+  };
+  const inbox = {
+    environmentId: project.environmentId,
+    id: ThreadId.make(assistantInbox.threadId),
+    projectId: project.id,
+    title: "Renamed",
+    archivedAt: null,
+  };
+  const other = { ...inbox, id: ThreadId.make("other"), title: "T3 Assistant" };
+  expect(resolveAssistantThread([other, inbox], [project])).toBe(inbox);
+  expect(resolveAssistantThread([other], [project])).toBeNull();
+  const remote = { ...project, environmentId: EnvironmentId.make("remote") };
+  const namesake = { ...other, environmentId: remote.environmentId };
+  expect(
+    resolveAssistantThread([namesake], [remote, { ...project, id: ProjectId.make("other") }]),
+  ).toBeNull();
+  expect(resolveAssistantThread([namesake], [remote])).toBe(namesake);
+  expect(
+    resolveAssistantThread([inbox], [{ ...project, archivedAt: "2026-01-01T00:00:00Z" }]),
+  ).toBeNull();
+});
 
 class FakeSocket {
   static all: FakeSocket[] = [];

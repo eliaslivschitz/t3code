@@ -20,6 +20,7 @@ import {
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
+import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
@@ -352,6 +353,7 @@ function omitOlderSettledShellsWith(
   const threads = input.threads.filter(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
+      isAssistantInbox(thread) ||
       thread.pinnedAt != null ||
       // Clients hide the copy a move left in the linked environment only while they hold this row.
       isMovedThreadId(thread.id) ||
@@ -455,6 +457,7 @@ function selectSubscriberThreads(
         : []
       : !options.omitOlderSettled ||
           !isOlderSettled(entry) ||
+          isAssistantInbox(entry) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||

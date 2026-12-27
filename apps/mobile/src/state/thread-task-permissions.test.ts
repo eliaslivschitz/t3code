@@ -77,6 +77,7 @@ const state = vi.hoisted(() => ({
     runtimeMode: "full-access",
     interactionMode: "default",
     runtime: null,
+    pendingBackgroundTasks: [],
     latestRun: null as unknown,
     updatedAt: "2026-06-20T00:01:00.000Z",
   },
@@ -480,7 +481,7 @@ describe("mobile task permissions", () => {
     const startSideChat = vi.fn(async () => true);
     const composer = useThreadComposerState({ startSideChat });
     expect(composer.sideChatUnavailableReason).toBeNull();
-    expect(await composer.onSendMessage()).toBeNull();
+    expect(await composer.onSendMessage()).toBe("side-chat");
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
       {
@@ -493,6 +494,21 @@ describe("mobile task permissions", () => {
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
+
+    // Lite sends the plain text to a separate turn. A new approval must never be declined by it.
+    vi.clearAllMocks();
+    state.draft = { ...state.draft, text: "a second question" };
+    const redirect = vi.fn(async () => true);
+    expect(await composer.onSendMessage("side-chat", redirect)).toBeNull();
+    expect(redirect).not.toHaveBeenCalled();
+    expect(startSideChat).not.toHaveBeenCalled();
+    expect(await composer.onSendMessage("side-chat")).toBe("side-chat");
+    expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+      { environmentId: "secondary", threadId: "thread" },
+      expect.objectContaining({ text: "a second question" }),
+      { runtimeMode: "approval-required", modelSelection: selection },
+    );
+    expect(state.enqueue).not.toHaveBeenCalled();
 
     // Attachments and context go to the side chat, bound to their uploaded ids.
     vi.clearAllMocks();
@@ -514,7 +530,7 @@ describe("mobile task permissions", () => {
       ],
       context: { version: 1, records: [imageRecord] },
     };
-    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
+    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBe("side-chat");
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
       expect.objectContaining({

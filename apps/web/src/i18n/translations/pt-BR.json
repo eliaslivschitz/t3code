@@ -8053,7 +8053,7 @@
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
-  "9238aaba56c78cce": "Dê o nome “T3 Assistant” a uma única conversa no projeto “assistant”.",
+  "09d071c94242d670": "A conversa do assistente não está disponível. Verifique a conexão e tente novamente.",
   "2a75a0477e58f02c": ["Projetos: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Pesquisar projetos",

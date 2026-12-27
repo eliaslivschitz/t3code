@@ -7991,7 +7991,7 @@
   "5e26a7ec14a66804": ["Ta bort tråden ”", ["title"], "”?"],
   "58be89b53188dea6": "Det här rensar konversationshistoriken för den här tråden permanent.",
   "2713f967f437f01d": "Det gick inte att ta bort tråden",
-  "9238aaba56c78cce": "Ge en enda tråd i projektet assistant namnet ”T3 Assistant”.",
+  "09d071c94242d670": "Assistentens tråd är inte tillgänglig. Kontrollera anslutningen och försök igen.",
   "2a75a0477e58f02c": ["Projekt: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Sök projekt",

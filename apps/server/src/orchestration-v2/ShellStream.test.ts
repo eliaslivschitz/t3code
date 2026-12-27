@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
 import type {
   ApplicationStoredEvent,
   OrchestrationV2ShellSnapshot,
@@ -486,7 +487,19 @@ describe("omitOlderSettledShells", () => {
           });
         // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
         const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
-        const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
+        const inbox = row(assistantInbox.threadId, 40, {
+          projectId: ProjectId.make(assistantInbox.projectId),
+        });
+        const all = [
+          ...newest,
+          ...steps,
+          old,
+          moved,
+          remoteParent,
+          remoteChildParent,
+          idleChild,
+          inbox,
+        ];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: Effect.succeed(
@@ -517,10 +530,15 @@ describe("omitOlderSettledShells", () => {
           "thread:import:moved",
           "remote-parent",
           "remote-child-parent",
+          inbox.id,
         ]);
-        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
+        expect(snapshot.olderSettled?.counts).toEqual([
+          { projectId: "project-a", count: 3 },
+          { projectId: inbox.projectId, count: 1 },
+        ]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
+        expect(omit(all).threads.map((thread) => thread.id)).toContain(inbox.id);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

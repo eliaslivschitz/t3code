@@ -4,6 +4,7 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -2010,6 +2011,9 @@ export const layer: Layer.Layer<
             compactionMessageIds: compactionMessageIds(),
           });
       const turnContext = [
+        run.freshContext && isAssistantInbox(projection.thread) && !providerCommand
+          ? "You are the T3 Assistant command router. Handle the current request only. Do short tasks directly. For complex work, verify the existing owner and route only the remaining work, or delegate with minimal context. Respect the owner's permissions. For an ambiguous follow-up, verify the relevant prior exchange before acting. Reply briefly in Hebrew and number any follow-up options."
+          : "",
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

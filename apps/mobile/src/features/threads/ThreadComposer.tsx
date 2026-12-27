@@ -167,6 +167,8 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  defaultToSideChat,
+  type ComposerSendIntent,
   FORK_UNAVAILABLE,
   type ActiveTurnComposerAction,
   type ForkLatest,
@@ -295,9 +297,9 @@ export interface ThreadComposerProps {
   readonly onResumeQueue: (() => Promise<void>) | null;
   /** `stillSendable` reports whether the draft is unchanged after any wait before sending. */
   readonly onSendMessage: (
-    followUp?: ActiveTurnComposerAction,
+    followUp?: ComposerSendIntent,
     stillSendable?: () => boolean,
-  ) => Promise<MessageId | null>;
+  ) => Promise<MessageId | "side-chat" | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
@@ -354,14 +356,26 @@ function SendActionButton(props: {
     <Menu
       accessibilityLabel={gt`Choose how to send this message`}
       shouldOpenOnLongPress
-      actions={actions.map((action) => ({
-        id: action,
-        title: m(FOLLOW_UP_ACTION_LABEL[action]),
-        subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
-        state: action === presentation.action ? ("on" as const) : ("off" as const),
-      }))}
+      actions={[
+        ...(presentation.independent
+          ? [{ id: "side-chat", title: gt`Side chat`, state: "on" as const }]
+          : []),
+        ...actions.map((action) => ({
+          id: action,
+          title: m(FOLLOW_UP_ACTION_LABEL[action]),
+          subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
+          state:
+            !presentation.independent && action === presentation.action
+              ? ("on" as const)
+              : ("off" as const),
+        })),
+      ]}
       onPressAction={({ nativeEvent }) =>
-        props.onSend(nativeEvent.event as ActiveTurnComposerAction)
+        props.onSend(
+          nativeEvent.event === "side-chat"
+            ? undefined
+            : (nativeEvent.event as ActiveTurnComposerAction),
+        )
       }
     >
       {button}
@@ -538,7 +552,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const magicSendRef = useRef<{
     readonly identity: MagicComposerSessionIdentity;
     readonly attachmentIds: ReadonlyArray<string>;
-    readonly followUp?: ActiveTurnComposerAction;
+    readonly followUp?: ComposerSendIntent;
   } | null>(null);
   const sendMagicHere = useEffectEvent(async (identity: MagicComposerSessionIdentity) => {
     const pending = magicSendRef.current;
@@ -575,6 +589,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       throw new Error("The message was not accepted.");
     }
     phoneSteps.accepted(identity.draftKey, identity.text);
+    if (sent.value === "side-chat") return "accepted" as const;
     if (isSkillReloadCommand(identity.text) && latest.props.projectCwd) {
       void latest.refreshProviders({
         environmentId: latest.props.environmentId,
@@ -859,8 +874,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const liteAssistant = useContext(LiteAssistantContext);
+  const independent =
+    liteAssistant &&
+    defaultToSideChat({
+      busy: props.activeThreadBusy,
+      available: props.offersSideChat === true,
+      connected: props.connectionState === "connected",
+      editingQueue: queuedEdit !== null,
+      redirectsApproval: props.redirectsApproval === true,
+      text: draftMessage,
+    });
   const sendPresentation = resolveComposerSendPresentation(
     {
+      independent,
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
@@ -1105,8 +1132,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const offeredPromptSuggestion = editorText.length === 0 ? (props.promptSuggestion ?? null) : null;
-  const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
+  const offeredPromptSuggestion =
+    !independent && editorText.length === 0 ? (props.promptSuggestion ?? null) : null;
+  const editorPlaceholder = independent
+    ? gt`Ask a side question`
+    : (offeredPromptSuggestion ?? props.placeholder);
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
@@ -1358,7 +1388,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           environmentId: input.environmentId,
         },
         attachmentIds: draftAtSend.attachments.map((attachment) => attachment.id),
-        followUp,
+        followUp: followUp ?? (independent ? "side-chat" : undefined),
       };
       await magicSession.submit(input);
     };
@@ -1487,10 +1517,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const liteAssistant = useContext(LiteAssistantContext);
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <View className={compactEditor.isExpanded || liteAssistant ? "min-w-0 shrink" : "shrink-0"}>
+    <View className={compactEditor.isExpanded && !liteAssistant ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
         modelOption={currentModelOption}
@@ -1499,7 +1528,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
-        iconOnly={!liteAssistant && !compactEditor.isExpanded}
+        iconOnly={liteAssistant || !compactEditor.isExpanded}
+        showChevron={!liteAssistant}
         onPress={openSettings}
       />
     </View>
