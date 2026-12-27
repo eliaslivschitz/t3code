@@ -145,7 +145,7 @@ internal class SoundModels(
         // The NPU may have restarted and lost the model, so another try opens it again.
         val opened = sessions.remove(spec.key)?.apply { session.close() } != null
         val step = if (opened) "המודל נפתח על ה־NPU, אבל ההרצה נכשלה" else "המודל לא נפתח על ה־NPU"
-        throw IllegalStateException("$step: ${e.message}", e)
+        throw IllegalStateException("$step. פירוט: ${e.message}", e)
     } finally {
         File(root, TRYING_READY).delete()
     }

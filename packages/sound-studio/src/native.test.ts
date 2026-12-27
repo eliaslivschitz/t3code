@@ -69,9 +69,9 @@ it("says NPU only after the phone answered without the processor", async () => {
 it("stops a failed trial with the phone's reason instead of moving to the processor", async () => {
   using _ = published();
   const { asked, places, run } = await phone(FOLD, () => ({
-    error: "המודל לא נפתח על ה־NPU: 1002",
+    error: "המודל לא נפתח על ה־NPU. פירוט: 1002",
   }));
-  await expect(run()).rejects.toThrow("המודל לא נפתח על ה־NPU: 1002");
+  await expect(run()).rejects.toThrow("המודל לא נפתח על ה־NPU. פירוט: 1002");
   expect(asked.map((r) => r.device)).toEqual(["npu"]);
   expect(places).toEqual([]);
 });
