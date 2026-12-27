@@ -532,6 +532,7 @@ function ThreadTimelineFeed(
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
+  const gt = useGT();
   const structure = useQuietThreadStructure(feedProps.detailRef);
   const acknowledgedMessages = useAtomValue(
     feedProps.detailRef === null
@@ -585,6 +586,18 @@ function ThreadTimelineFeed(
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
+  if (
+    feedProps.detailRef !== null &&
+    feed.length === 0 &&
+    (status === "empty" || status === "synchronizing")
+  ) {
+    return (
+      <View className="flex-1 items-center justify-center gap-2" accessibilityLiveRegion="polite">
+        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        <Text className="text-sm text-foreground-muted">{gt`Opening thread…`}</Text>
+      </View>
+    );
+  }
   return <ThreadFeed {...feedProps} feed={feed} />;
 }
 
