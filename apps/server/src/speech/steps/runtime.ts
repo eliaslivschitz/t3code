@@ -178,6 +178,7 @@ export function makeStepsRuntime(baseUrl: string) {
         heard: new Float32Array(0),
         add: replies.flatMap((r) => r.add || []).join(" "),
         problems: replies.flatMap((r) => r.problems),
+        ...(tried && { activity: replies.flatMap((r) => r.activity ?? []) }),
       };
       return { ...latest, open: latest.open || waiting > 0 };
     };

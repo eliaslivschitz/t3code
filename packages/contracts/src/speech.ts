@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { SpeechStepFailure } from "./speechSteps.ts";
+import { SpeechStepCard, SpeechStepFailure, SpeechSteps, SpeechStepWire } from "./speechSteps.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -556,11 +556,13 @@ export const SpeechStreamCommand = Schema.Union([
     type: Schema.Literal("start"),
     mode: Schema.Literal("hex-live"),
     protocolVersion: Schema.Literal(HEX_LIVE_PROTOCOL_VERSION),
+    trial: Schema.optionalKey(SpeechSteps),
     clientKey: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   }),
   Schema.Struct({
     type: Schema.Literal("start"),
     options: SpeechTranscriptionOptions,
+    trial: Schema.optionalKey(SpeechSteps),
     audioEncoding: SpeechAudioEncoding.pipe(
       Schema.withDecodingDefault(Effect.succeed("float32" as const)),
     ),
@@ -581,6 +583,7 @@ export type SpeechStreamText = typeof SpeechStreamText.Type;
 export const SpeechStreamEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("ready"),
+    trial: Schema.optionalKey(Schema.Literal(true)),
     mode: Schema.optionalKey(Schema.Literals(["builtin", "hex-live"])),
     protocolVersion: Schema.optionalKey(Schema.Int),
     format: Schema.optionalKey(Schema.Literals(["f32le", "pcm16le"])),
@@ -591,11 +594,13 @@ export const SpeechStreamEvent = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("update"),
+    activity: Schema.optionalKey(Schema.Array(SpeechStepWire)),
     revision: Schema.Int,
     text: Schema.NullOr(SpeechStreamText),
   }),
   Schema.Struct({
     type: Schema.Literal("hex-update"),
+    activity: Schema.optionalKey(Schema.Array(SpeechStepWire)),
     sessionId: Schema.String,
     seq: Schema.Int,
     add: Schema.String,
@@ -607,6 +612,7 @@ export const SpeechStreamEvent = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("finished"),
+    cards: Schema.optionalKey(Schema.Array(SpeechStepCard)),
     text: Schema.String,
     sessionId: Schema.optionalKey(Schema.String),
     seq: Schema.optionalKey(Schema.Int),

@@ -28,6 +28,7 @@ export interface Difference extends Note {
   readonly title: string;
   /** A new card, by its id on the canvas of the second settings. */
   readonly added?: string;
+  readonly removed?: true;
   /** The new texts, which are too long to stand in `text`. */
   readonly long?: readonly string[];
 }
@@ -56,7 +57,8 @@ export function differences(edit: PipeEdit, saved: Values, next: Values): readon
         (o) => o.type === n.type && JSON.stringify(o.params) === JSON.stringify(n.params),
       );
     };
-  for (const n of removed) if (!follows(a, n)) out.push({ title: title(n), text: "יוסר" });
+  for (const n of removed)
+    if (!follows(a, n)) out.push({ title: title(n), text: "יוסר", removed: true });
   for (const n of added)
     if (!follows(b, n)) out.push({ title: title(n), text: "יתווסף", added: n.id, long: texts(n) });
   for (const [was, now] of found)

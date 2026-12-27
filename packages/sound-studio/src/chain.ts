@@ -314,6 +314,7 @@ export class Chain implements Api.Chain {
       given = { t: from, x: x.slice(from - t) };
       this.next.set(key, t + x.length);
     }
+    this.host.passed?.(w);
     const r = this.runs.get(w.to);
     if (!r) return this.host.take(w.to, w.in, kind, given);
     this.enqueue(r, (p) => p.push(w.in, given));

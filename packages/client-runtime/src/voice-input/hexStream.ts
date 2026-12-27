@@ -8,6 +8,7 @@ import {
   SpeechStreamEvent,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import type { SpeechTrial } from "./stream.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
@@ -81,6 +82,7 @@ function takeBufferedBytes(
 /** Negotiates Hex live mode (v1, PCM16 LE), paces 1 in-flight step by `hexMs`/`soonMs`, and bounds buffer to 60s. */
 export function openHexLiveStream(input: {
   readonly url: string;
+  readonly trial?: SpeechTrial;
   readonly clientKey?: string;
   readonly signal: AbortSignal;
   readonly canSend: () => boolean;
@@ -215,6 +217,7 @@ export function openHexLiveStream(input: {
       JSON.stringify({
         type: "start",
         mode: "hex-live",
+        ...(input.trial && { trial: input.trial.steps }),
         protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
         ...(input.clientKey ? { clientKey: input.clientKey } : {}),
       }),
@@ -231,6 +234,7 @@ export function openHexLiveStream(input: {
         case "ready": {
           if (
             isReady ||
+            (input.trial && !message.trial) ||
             message.mode !== "hex-live" ||
             message.protocolVersion !== HEX_LIVE_PROTOCOL_VERSION ||
             message.format !== "pcm16le"
@@ -265,6 +269,7 @@ export function openHexLiveStream(input: {
             open: message.open,
             quietMs: message.quietMs,
           });
+          if (message.activity) input.trial?.onActivity(message.activity);
           if (!finishing && !quietTriggered && message.quietMs >= quietLimitMs) {
             quietTriggered = true;
             input.onQuietLimit?.();
@@ -285,6 +290,7 @@ export function openHexLiveStream(input: {
           closed = true;
           cleanup();
           const finalSeq = message.seq ?? lastSeq + 1;
+          if (message.cards) input.trial?.onCards(message.cards);
           resolveFinal({
             sessionId: message.sessionId ?? sessionId,
             seq: finalSeq,

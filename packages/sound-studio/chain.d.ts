@@ -102,6 +102,7 @@ export interface ChainHost {
   take(node: string, port: string, kind: Kind, item: Item): void;
   /** Every item that a node or an end gives, as it is given. */
   gave?(node: string, kind: Kind, item: Item): void;
+  passed?(wire: ChainWire): void;
   /** Nothing more comes into this node, which the host stands for or whose work it does. */
   ended?(node: string): void;
   /** The first node that failed. The chain gives nothing more after it. */

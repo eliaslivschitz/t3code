@@ -177,6 +177,7 @@ export const kitOf = <D extends NodeDef>(kit: Omit<Kit<D>, "defs">): Kit<D> => (
 export const COLUMN = 236,
   ROW = 176;
 export const freshId = () => Math.random().toString(36).slice(2, 9);
+export const wireKey = (w: Wire) => `${w.from}:${w.out}->${w.to}:${w.in}`;
 export const sameWire = (a: Wire, b: Wire) =>
   a.from === b.from && a.out === b.out && a.to === b.to && a.in === b.in;
 export const defaults = <D extends NodeDef>(def: D) =>

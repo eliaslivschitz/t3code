@@ -47,7 +47,9 @@ const STATE: Tab = {
   id: "state",
   title: "מצב",
   open: (desk) => {
-    const el = h("div"),
+    const summary = h("div", { class: "pipe-summary" }),
+      actions = h("div", { class: "actions draft-actions" }),
+      el = h("div", { class: "pipe-state" }, summary, actions),
       list = (title: string, notes: readonly Note[], look: string) =>
         notes.length
           ? [
@@ -65,24 +67,32 @@ const STATE: Tab = {
       el,
       update: () => {
         const { base, changes, reading, pipe, server } = desk,
+          save = desk.dirty && !desk.capture ? desk.saveAction : undefined,
           changed =
             base && changes.length && !reading.problems.length
               ? differences(desk, base, reading.values)
               : [];
         fill(
-          el,
-          h("p", { class: "dim small about" }, pipe.about),
+          summary,
           list("לתקן לפני השמירה", reading.problems, "bad"),
+          save?.blocked && !reading.problems.length && h("small", { class: "warn" }, save.blocked),
           changed.length
             ? [
                 h("h3", {}, "מה ישתנה אחרי השמירה"),
-                changed.map((d) => line(desk, d, { title: d.title })),
+                h(
+                  "div",
+                  { class: "changes" },
+                  changed.map((d) =>
+                    line(desk, d, {
+                      title: d.title,
+                      look: d.added !== undefined ? "added" : d.removed ? "removed" : "",
+                    }),
+                  ),
+                ),
               ]
             : undefined,
           list("כדאי לדעת", reading.warnings, "warn"),
-          desk.dirty &&
-            !desk.capture &&
-            button("לבטל שינויים", "undo", () => desk.discard(), { class: "b" }),
+          h("p", { class: "dim small about" }, pipe.about),
           pipe.settings !== undefined && server.has("app.open")
             ? h(
                 "div",
@@ -98,6 +108,25 @@ const STATE: Tab = {
                 ),
               )
             : undefined,
+        );
+        fill(
+          actions,
+          save && [
+            !reading.problems.length &&
+              button(
+                save.saving ? "שומר" : save.label,
+                "check",
+                () => void desk.save().catch(complain),
+                {
+                  class: "b main",
+                  disabled: !save.ready,
+                },
+              ),
+            button("לבטל שינויים", "undo", () => desk.discard(), {
+              class: "b",
+              disabled: save.saving,
+            }),
+          ],
         );
       },
     };

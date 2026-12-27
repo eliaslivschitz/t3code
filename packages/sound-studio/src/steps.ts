@@ -13,6 +13,7 @@ import {
   type VoiceProfile,
   type ChainNode,
   type ChainProblem,
+  type ChainWire,
   type EventItem,
   type GateItem,
   type Item,
@@ -165,6 +166,7 @@ export type StepsReply = {
   readonly problems: ReadonlyArray<ChainProblem>;
   /** What each step did so far, when a way is only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
+  readonly activity?: readonly ChainWire[];
 };
 
 /** What each card did with a tried recording, also those that it went on without. */
@@ -179,6 +181,18 @@ export const triedCards = (
 
 /** What the nodes of a tried way gave, in short. */
 class Trace {
+  readonly activity = new Set<ChainWire>();
+
+  drain() {
+    const original = (id: string) => (id === OWN_EAR ? "engine" : id);
+    const wires = [...this.activity].map((w) => ({
+      ...w,
+      from: original(w.from),
+      to: original(w.to),
+    }));
+    this.activity.clear();
+    return wires;
+  }
   private readonly models = new Map<string, Set<string>>();
 
   private readonly device: StepsHost["localDevice"];
@@ -351,11 +365,15 @@ export class StepsDictation {
   async said(add: string, tentative: string, last: boolean) {
     if (add.trim()) this.finals.push(this.timed(add.trim()));
     if (add.trim()) this.chain.push("engine", "out", "text", this.finals.at(-1)!);
+    const before = this.engineTentative;
     this.engineTentative = hasTextSteps(this.graph) ? "" : tentative.trim();
     const at = this.saidUntil,
       open: TextItem = { id: "engine", t0: at, t1: at, text: tentative.trim(), final: false };
-    for (const w of this.graph.wires)
-      if (w.from === "engine" && this.rewrites.has(w.to)) this.hold(w.to, open);
+    for (const w of this.graph.wires) {
+      if (w.from !== "engine") continue;
+      if (this.rewrites.has(w.to)) this.hold(w.to, open);
+      if (w.to === "draft" && before !== this.engineTentative) this.trace?.activity.add(w);
+    }
     if (last && !this.engineEnded) {
       this.engineEnded = true;
       this.chain.end("engine");
@@ -383,7 +401,7 @@ export class StepsDictation {
       held: this.held(),
       keepFrom: usesEngine(this.graph) ? this.heard : this.keepFrom(),
       problems,
-      ...(this.trace && { cards: this.cards(this.trace) }),
+      ...(this.trace && { cards: this.cards(this.trace), activity: this.trace.drain() }),
     };
   }
 
@@ -533,6 +551,7 @@ export class StepsDictation {
       },
       ...(this.trace && {
         gave: (node, kind, item) => this.trace?.add(node, kind, item),
+        passed: (wire) => this.trace?.activity.add(wire),
       }),
       ended: (node) => {
         if (turn === this.turn) this.rewrite(node);

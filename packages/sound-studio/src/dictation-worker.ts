@@ -206,11 +206,18 @@ function told(key: string, entry: Entry, reply: StepsReply, samples: number) {
     const before = entry.quiet;
     entry.quiet += samples;
     if (before < QUIET && entry.quiet >= QUIET) post({ op: "quiet", key });
-    return;
+    if (!reply.activity?.length) return;
+  } else {
+    entry.quiet = 0;
+    entry.tentative = reply.tentative;
   }
-  entry.quiet = 0;
-  entry.tentative = reply.tentative;
-  post({ op: "update", key, add: reply.add, tentative: reply.tentative });
+  post({
+    op: "update",
+    key,
+    add: reply.add,
+    tentative: reply.tentative,
+    ...(reply.activity && { activity: reply.activity }),
+  });
 }
 async function work(key: string, entry: Entry) {
   if (entry.busy) return;

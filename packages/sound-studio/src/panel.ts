@@ -121,6 +121,7 @@ export class Panel {
         this.render();
         return;
       }
+      this.updateTracks();
       if (fresh || this.dirty || this.app.player.playing || this.app.engine.phase === "live")
         this.draw();
     } else if (this.app.tab === "test" && fresh && !this.app.engine.running) {
@@ -544,7 +545,10 @@ export class Panel {
     const text = document.getElementById("axis-text");
     if (text)
       text.textContent = `${clock(this.from)} עד ${clock(Math.min(this.total, this.from + this.span))} מתוך ${clock(this.total)}`;
+  }
+  private updateTracks() {
     for (const el of this.host.querySelectorAll<HTMLElement>(".track")) {
+      el.classList.toggle("flowing", this.app.engine.active(el.dataset.key!));
       const on = el.dataset.key === this.app.hearing;
       if (el.classList.contains("on") === on) continue;
       el.classList.toggle("on", on);

@@ -199,6 +199,7 @@ export function openStudioSession(
   publish?: PublishStudioControls,
 ): StudioSession {
   const asks = new Map<number, AbortController>();
+  const trial: NonNullable<StudioCall["trial"]> = {};
   const watches = new Map<number, { readonly start: () => void; readonly stop: () => void }>();
   let active = true,
     closed = false,
@@ -223,7 +224,7 @@ export function openStudioSession(
     const environmentId = env ?? (local ? (host.preferredEnvironment() ?? NOWHERE) : undefined);
     if (environmentId === undefined)
       throw new StudioError("not_connected", "No computer is chosen");
-    return { host, environmentId, signal };
+    return { host, environmentId, signal, trial };
   };
 
   async function ask(request: Request) {

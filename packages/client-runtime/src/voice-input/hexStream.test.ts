@@ -39,6 +39,32 @@ class FakeWebSocket {
 }
 
 describe("openHexLiveStream", () => {
+  it("never sends trial audio if the server would use the saved graph", () => {
+    const ws = new FakeWebSocket();
+    const onError = vi.fn();
+    const steps = { nodes: [], wires: [] };
+    const stream = openHexLiveStream({
+      url: "ws://127.0.0.1:9999/ws/voice",
+      trial: { steps, onActivity: vi.fn(), onCards: vi.fn() },
+      signal: new AbortController().signal,
+      canSend: () => true,
+      onUpdate: vi.fn(),
+      onError,
+      createSocket: () => ws as unknown as WebSocket,
+    });
+    ws.open();
+    stream.feedPcm16le(new Uint8Array(3200));
+    expect(JSON.parse(String(ws.sent[0])).trial).toEqual(steps);
+    ws.serverMessage({
+      type: "ready",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      format: "pcm16le",
+    });
+    expect(onError).toHaveBeenCalledOnce();
+    expect(ws.sent).toHaveLength(1);
+  });
+
   it("negotiates hex-live protocol v1 + pcm16le, streams audio with 1 in-flight step, and drains on finish", async () => {
     const ws = new FakeWebSocket();
     const updates: HexLiveUpdate[] = [];

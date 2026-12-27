@@ -7,15 +7,25 @@ import {
   SpeechStreamEvent,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
+  type SpeechSteps,
+  type SpeechStepCard,
+  type SpeechStepWire,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
+export interface SpeechTrial {
+  readonly steps: SpeechSteps;
+  readonly onActivity: (wires: readonly SpeechStepWire[]) => void;
+  readonly onCards: (cards: readonly SpeechStepCard[]) => void;
+}
+
 /** Audio stays bounded while the environment acknowledges a small send window. */
 export function openSpeechStream(input: {
   readonly url: string;
+  readonly trial?: SpeechTrial;
   readonly options: SpeechTranscriptionOptions;
   /** PCM16 only when the environment's speech status advertises `supportsStreamPcm16`. */
   readonly audioEncoding?: SpeechAudioEncoding;
@@ -119,6 +129,7 @@ export function openSpeechStream(input: {
         JSON.stringify({
           type: "start",
           options: input.options,
+          ...(input.trial && { trial: input.trial.steps }),
           ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
           ...(input.partialText === false ? { partialText: false } : {}),
         }),
@@ -131,6 +142,8 @@ export function openSpeechStream(input: {
       const message = decodeEvent(event.data);
       switch (message.type) {
         case "ready":
+          if (input.trial && !message.trial)
+            throw translatableError(msg("Unexpected speech stream response."));
           if (isReady) throw translatableError(msg("Unexpected speech stream response."));
           isReady = true;
           clearTimeout(timer);
@@ -143,6 +156,7 @@ export function openSpeechStream(input: {
           inFlight.shift();
           clearTimeout(timer);
           if (message.text) input.onText(message.text);
+          if (message.activity) input.trial?.onActivity(message.activity);
           pump();
           if (inFlight.length || finishSent) armTimeout();
           break;
@@ -150,6 +164,7 @@ export function openSpeechStream(input: {
           if (!finishSent) throw translatableError(msg("Unexpected speech stream response."));
           closed = true;
           cleanup();
+          if (message.cards) input.trial?.onCards(message.cards);
           resolveFinal(message.text);
           socket.close();
           break;
@@ -171,22 +186,31 @@ export function openSpeechStream(input: {
   input.signal.addEventListener("abort", abort, { once: true });
   armTimeout();
   if (input.signal.aborted) abort();
+  const enqueue = (bytes: Uint8Array) => {
+    if (closed || finishing) return;
+    if (bytes.byteLength > 0) {
+      pending.push(bytes);
+      pendingBytes += bytes.byteLength;
+    }
+    try {
+      pump();
+    } catch {
+      fail(translatableError(msg("Could not send microphone audio.")));
+    }
+  };
   return {
     feed: (pcm: Float32Array) => {
       if (closed || finishing) return;
-      const bytes =
+      enqueue(
         input.audioEncoding === "pcm16"
           ? encodeSpeechPcm16(pcm)
-          : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice();
-      if (bytes.byteLength > 0) {
-        pending.push(bytes);
-        pendingBytes += bytes.byteLength;
-      }
-      try {
-        pump();
-      } catch {
-        fail(translatableError(msg("Could not send microphone audio.")));
-      }
+          : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice(),
+      );
+    },
+    feedPcm16le: (pcm: Uint8Array) => {
+      if (input.audioEncoding !== "pcm16")
+        throw translatableError(msg("Could not send microphone audio."));
+      enqueue(pcm.slice());
     },
     finish: () => {
       finishing = true;

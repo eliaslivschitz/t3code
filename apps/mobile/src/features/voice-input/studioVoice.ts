@@ -81,5 +81,8 @@ export const studioVoice: StudioVoice = {
     };
   },
   run: (request, signal) => runSpeech(request, signal),
-  ...(runsDrawnSteps && { hear: (recording, signal) => phoneSteps.hear(recording, signal) }),
+  ...(runsDrawnSteps && {
+    hear: (recording, signal) => phoneSteps.hear(recording, signal),
+    openTrial: (input) => phoneSteps.open({ ...input, tried: true }),
+  }),
 };

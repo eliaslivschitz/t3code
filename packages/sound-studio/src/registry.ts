@@ -683,7 +683,7 @@ export const NODES: readonly NodeDef[] = [
   {
     type: "gate-audio",
     group: "join",
-    title: "שמע רק כש…",
+    title: "מעבר שמע לפי תנאי",
     hint: "מעביר שמע רק כשהתנאי דלוק, ומשתיק את השאר.",
     icon: "gate",
     inputs: [AUDIO_IN, GATE_IN],

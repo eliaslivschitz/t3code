@@ -453,7 +453,7 @@ it.live.each([
   },
 );
 
-it.live("hands Hex every sample that a step held back, with one answer per frame", () => {
+it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (trial) => {
   // `pitch` keeps sound for a tenth of a second; `gtcrn` has no model here and is left out.
   const steps = {
     nodes: [
@@ -488,14 +488,17 @@ it.live("hands Hex every sample that a step held back, with one answer per frame
             heard.push(...samples);
             perFrame.push(samples.length);
             const add = final ? "שלום עולם" : "";
-            const reply = { add, tentative: "", hexMs: 0, soonMs: 0, open: !final, quietMs: 0 };
+            const tentative = !final && samples.length ? "של" : "";
+            const reply = { add, tentative, hexMs: 0, soonMs: 0, open: !final, quietMs: 0 };
             return { ...reply, sessionId: "hex", seq: perFrame.length };
           }),
         cancel: Effect.void,
       }),
   };
   const layerSteps = SpeechSteps.layer.pipe(
-    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest({ speechSteps: steps })),
+    Layer.provideMerge(
+      ServerSettings.ServerSettingsService.layerTest({ speechSteps: trial ? null : steps }),
+    ),
     Layer.provide(
       Layer.succeed(
         SpeechModelStore.SpeechModelStore,
@@ -518,6 +521,7 @@ it.live("hands Hex every sample that a step held back, with one answer per frame
         type: "start",
         mode: "hex-live",
         protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+        ...(trial && { trial: steps }),
       }),
       ...frames,
       JSON.stringify({ type: "finish" }),
@@ -558,6 +562,29 @@ it.live("hands Hex every sample that a step held back, with one answer per frame
     expect(perFrame[0]).toBe(0);
     // Pitch by zero semitones is the same sound one sample later.
     expect(heard).toEqual([0, ...spoken.subarray(0, -1)]);
+    if (trial) {
+      expect(events[0]).toMatchObject({ trial: true });
+      expect(events[1]).toMatchObject({ activity: [{ from: "mic", to: "hold" }] });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "hex-update",
+          tentative: "של",
+          activity: expect.arrayContaining([
+            expect.objectContaining({ from: "engine", to: "draft" }),
+          ]),
+        }),
+      );
+      expect(events.at(-1)).toMatchObject({
+        cards: expect.arrayContaining([
+          expect.objectContaining({ id: "hold" }),
+          expect.objectContaining({ id: "clean", failed: "gtcrn is downloading" }),
+        ]),
+      });
+      expect((yield* service.status).stepFailures).toBeUndefined();
+      return;
+    }
+    expect(events[1]).not.toHaveProperty("activity");
+    expect(events.at(-1)).not.toHaveProperty("cards");
     expect((yield* service.status).stepFailures).toEqual([
       { id: "clean", type: "gtcrn", message: "gtcrn is downloading", downloading: true },
     ]);

@@ -51,6 +51,45 @@ function connect(
   return { socket, abort, onText, onError, stream };
 }
 
+it("streams trial PCM16 unchanged after acknowledgement and reports activity before finish", async () => {
+  const socket = new TestSocket();
+  const steps = { nodes: [], wires: [] };
+  const onActivity = vi.fn(),
+    onCards = vi.fn(),
+    onText = vi.fn();
+  const stream = openSpeechStream({
+    url: "wss://environment.test/ws/voice",
+    options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    trial: { steps, onActivity, onCards },
+    audioEncoding: "pcm16",
+    signal: new AbortController().signal,
+    canSend: () => true,
+    onText,
+    onError: vi.fn(),
+    createSocket: () => socket as unknown as WebSocket,
+  });
+  const pcm = new Uint8Array([255, 127, 0, 128]);
+  stream.feedPcm16le(pcm);
+  socket.dispatchEvent(new Event("open"));
+  expect(JSON.parse(socket.sent.shift() as string)).toMatchObject({
+    trial: steps,
+    audioEncoding: "pcm16",
+  });
+  expect(socket.sent).toHaveLength(0);
+  socket.receive({ type: "ready", trial: true });
+  expect(socket.sent).toEqual([pcm]);
+  const activity = [{ from: "mic", out: "out", to: "engine", in: "in" }];
+  const text = { committed: "", tentative: "של" };
+  socket.receive({ type: "update", revision: 1, text, activity });
+  expect(onText).toHaveBeenCalledWith(text);
+  expect(onActivity).toHaveBeenCalledWith(activity);
+  const final = stream.finish();
+  const cards = [{ id: "engine", text: "שלום" }];
+  socket.receive({ type: "finished", text: "שלום", cards });
+  await expect(final).resolves.toBe("שלום");
+  expect(onCards).toHaveBeenCalledWith(cards);
+});
+
 it("drains ordered PCM before finishing and replaces tentative hypotheses", async () => {
   const { socket, stream, onText } = connect(new Float32Array([0.1]));
   stream.feed(new Float32Array([0.2]));

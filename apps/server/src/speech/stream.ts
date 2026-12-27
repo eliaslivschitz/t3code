@@ -6,6 +6,7 @@ import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamCommand,
   SPEECH_MAX_OPTIONS_BYTES,
+  SPEECH_STEPS_TRY_SECONDS,
   type SpeechStreamEvent,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -49,7 +50,9 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
   let hexStream: HexService.HexLiveSession | undefined;
-  const openSteps = steps?.open() ?? Effect.undefined;
+  let trial: SpeechSteps.SteppedDictation | undefined;
+  let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
+  const trace = () => (trial ? { activity: trial.activity() } : {});
   let hexMode = false;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
@@ -67,6 +70,14 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         const command = yield* decodeCommand(data);
         if (command.type === "start") {
           if (stream || hexStream) return yield* fail("Speech stream already started.");
+          if (command.trial && "options" in command && command.audioEncoding !== "pcm16")
+            return yield* fail("A dictation trial requires PCM16.");
+          const dictation = yield* (steps?.open(command.trial) ?? Effect.undefined).pipe(
+            Scope.provide(scope),
+          );
+          if (command.trial && !dictation)
+            return yield* fail("Live dictation trials are unavailable.");
+          if (command.trial) trial = dictation;
           if ("mode" in command && command.mode === "hex-live") {
             if (!hex)
               return yield* fail("Hex live dictation is not available on this environment.");
@@ -74,13 +85,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             const openHex = hex.openLiveSession(
               clientKey !== undefined ? { clientKey } : undefined,
             );
-            const dictation = yield* openSteps.pipe(Scope.provide(scope));
             hexStream = yield* (dictation ? steppedHexLive(dictation, openHex) : openHex).pipe(
               Scope.provide(scope),
             );
             hexMode = true;
             yield* send({
               type: "ready",
+              ...(trial && { trial: true as const }),
               mode: "hex-live",
               protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
               format: "pcm16le",
@@ -102,11 +113,10 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             partialText: command.partialText,
           };
           const openStream = speech.startStream(command.options, wire);
-          const dictation = yield* openSteps.pipe(Scope.provide(scope));
           stream = yield* (
             dictation ? steppedStream(dictation, openStream, wire) : openStream
           ).pipe(Scope.provide(scope));
-          yield* send({ type: "ready" });
+          yield* send({ type: "ready", ...(trial && { trial: true as const }) });
           return;
         }
         if (command.type === "cancel") {
@@ -120,6 +130,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
           ended = true;
           yield* send({
             type: "finished",
+            ...(trial && { cards: trial.cards() }),
             text: reply.add,
             sessionId: reply.sessionId,
             seq: reply.seq,
@@ -131,21 +142,26 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         if (!stream) return yield* fail("Start speech transcription before finishing.");
         const text = yield* stream.finish;
         ended = true;
-        yield* send({ type: "finished", text });
+        yield* send({ type: "finished", text, ...(trial && { cards: trial.cards() }) });
         yield* writer.write(new Socket.CloseEvent(1000));
       } else {
+        if (trial) {
+          remaining -= data.byteLength;
+          if (remaining < 0 || data.byteLength % 2 || !data.byteLength)
+            return yield* fail("Invalid dictation trial length.");
+        }
         if (hexStream) {
           if (data.byteLength > HEX_LIVE_MAX_STEP_BYTES)
             return yield* fail("Speech audio chunk is too large.");
           const reply = yield* hexStream.step(data, false);
-          yield* send({ type: "hex-update", ...reply });
+          yield* send({ type: "hex-update", ...reply, ...trace() });
           return;
         }
         if (data.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
           return yield* fail("Speech audio chunk is too large.");
         if (!stream) return yield* fail("Start speech transcription before sending audio.");
         const update = yield* stream.feed(data);
-        yield* send({ type: "update", ...update });
+        yield* send({ type: "update", ...update, ...trace() });
       }
     }).pipe(
       Effect.catch((cause) =>

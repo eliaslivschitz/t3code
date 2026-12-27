@@ -1,4 +1,4 @@
-import type { SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
+import type { SpeechStepCard, SpeechSteps, SpeechStepWire } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
@@ -49,6 +49,7 @@ export type FromStepsPage =
   | { readonly op: "loading"; readonly key: string; readonly got: number; readonly total: number }
   | {
       readonly op: "update";
+      readonly activity?: readonly SpeechStepWire[];
       readonly key: string;
       readonly add: string;
       readonly tentative: string;
@@ -92,6 +93,7 @@ export type StepsPageStreamInput = {
   readonly encodeBase64: (bytes: Uint8Array) => string;
   readonly rewrite: (ask: StepsPageRewrite, signal: AbortSignal) => Promise<string>;
   readonly onUpdate: (update: LiveDraftUpdate) => void;
+  readonly onActivity?: (wires: readonly SpeechStepWire[]) => void;
   readonly onQuietLimit: () => void;
   /** Part of the files that came, from 0 to 1, and null once all are here or it is `over`. */
   readonly onLoading: (share: number | null, over?: true) => void;
@@ -166,6 +168,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           add: message.add,
           tentative: message.tentative,
         });
+        input.onActivity?.(message.activity ?? []);
         break;
       case "quiet":
         input.onQuietLimit();

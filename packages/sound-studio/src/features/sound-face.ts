@@ -1,4 +1,5 @@
 import type { App } from "../app.ts";
+import type { Wire } from "../board.ts";
 import type { CardFace, Face } from "../canvas.ts";
 import { button, clock, fill, h, icon, iconButton, megabytes } from "../dom.ts";
 import { lagOf, placesOf, rateOf } from "../engine.ts";
@@ -27,6 +28,10 @@ export class SoundFace implements Face {
     this.sample = sample;
     this.onSpeaker = onSpeaker;
     this.app = app;
+  }
+
+  active(part: string | Wire) {
+    return this.app.engine.active(part);
   }
 
   title(id: string) {

@@ -1,0 +1,166 @@
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_STEPS_TRY_SECONDS,
+  SpeechSteps,
+  type SpeechStepCard,
+  type SpeechStepWire,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { getEnvironmentSpeechStreamUrl } from "../voice-input/environment.ts";
+import { openHexLiveStream } from "../voice-input/hexStream.ts";
+import { openSpeechStream } from "../voice-input/stream.ts";
+import { first } from "./coreHandlers.ts";
+import type { StudioDictationOps, StudioDictationTopics } from "./dictationProtocol.ts";
+import { ensureConnected } from "./environments.ts";
+import { StudioError, type OpHandlers, type TopicHandlers } from "./host.ts";
+
+const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100));
+const decode = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
+const join = (a: string, b: string) => [a.trim(), b.trim()].filter(Boolean).join(" ");
+
+/** The watch owns the recognizer. Unmount, cancellation and loss of consent all close it. */
+export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
+  local: true,
+  offered: (host) => !!host.voice,
+  input: Schema.Struct({ key, device: Schema.Boolean, steps: SpeechSteps }),
+  watch(call, input, emit) {
+    const { host, signal, environmentId, trial } = call;
+    const voice = host.voice!;
+    if (!trial || trial.current) throw new StudioError("conflict", "A trial is already running");
+    const check = async () => {
+      const { destination } = await voice.read();
+      const allowed =
+        destination &&
+        destination !== "off" &&
+        (input.device
+          ? destination.kind === "device"
+          : destination.kind === "environment" && destination.environmentId === environmentId);
+      if (!allowed) throw new StudioError("forbidden", "The dictation destination changed");
+      signal.throwIfAborted();
+    };
+    let consent = check();
+    const unsubscribe = voice.onChanged(() => {
+      consent = check();
+      void consent.catch(emit.lose);
+    });
+    let committed = "",
+      text = "",
+      seq = 0;
+    let cards: readonly SpeechStepCard[] = [];
+    const onActivity = (activity: readonly SpeechStepWire[]) =>
+      emit({ seq: ++seq, text, activity });
+    const onUpdate = ({ add, tentative }: { add: string; tentative: string }) => {
+      committed = join(committed, add);
+      text = join(committed, tentative);
+    };
+    const open = async () => {
+      await consent;
+      const { steps } = input;
+      const common = { signal, onError: emit.lose };
+      if (input.device) {
+        if (!voice.openTrial) throw new StudioError("unsupported", "No local dictation");
+        const stream = voice.openTrial({ ...common, steps, onUpdate, onActivity });
+        return {
+          feed: stream.feedPcm16le,
+          finish: async () => {
+            const result = await stream.finish();
+            cards = result.cards ?? [];
+            return result.text;
+          },
+        };
+      }
+      await ensureConnected(host, environmentId, signal);
+      const prepared = await first(
+        call,
+        host.session.preparedConnectionValueAtom(environmentId),
+        Option.getOrNull,
+      );
+      const engine = await first(
+        call,
+        host.server.settingsValueAtom(environmentId),
+        (value) => value?.speechEngine,
+      );
+      const url = await voice.run(getEnvironmentSpeechStreamUrl(prepared), signal);
+      await consent;
+      const options = {
+        ...common,
+        url,
+        canSend: () => !signal.aborted,
+        trial: {
+          steps,
+          onActivity,
+          onCards: (value: readonly SpeechStepCard[]) => {
+            cards = value;
+          },
+        },
+      };
+      if (engine === "hex") {
+        const stream = openHexLiveStream({ ...options, onUpdate });
+        return {
+          feed: stream.feedPcm16le,
+          finish: async () => {
+            const final = await stream.finish();
+            return join(committed, final.add);
+          },
+        };
+      }
+      const stream = openSpeechStream({
+        ...options,
+        options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        audioEncoding: "pcm16",
+        onText: (update) => {
+          text = join(update.committed, update.tentative);
+        },
+      });
+      return {
+        feed: stream.feedPcm16le,
+        finish: stream.finish,
+      };
+    };
+    const opened = open();
+    void opened.catch(emit.lose);
+    let remaining = SPEECH_STEPS_TRY_SECONDS * 32_000;
+    let finishing = false;
+    trial.current = {
+      key: input.key,
+      async feed(pcm) {
+        if (finishing) throw new StudioError("conflict", "Trial already finishing");
+        finishing = pcm === null;
+        const stream = await opened;
+        await consent;
+        signal.throwIfAborted();
+        if (pcm !== null) {
+          const bytes = decode(pcm);
+          remaining -= bytes.byteLength;
+          if (remaining < 0 || bytes.byteLength % 2 || !bytes.byteLength)
+            throw new StudioError("unsupported", "Invalid trial audio");
+          stream.feed(bytes);
+          return null;
+        }
+        const start = performance.now();
+        const result = await stream.finish();
+        return { text: result, cards, ms: Math.round(performance.now() - start) };
+      },
+    };
+    return () => {
+      unsubscribe();
+      delete trial.current;
+    };
+  },
+};
+
+export const trialFrame: OpHandlers<StudioDictationOps>["voice.frame"] = {
+  local: true,
+  offered: (host) => !!host.voice,
+  input: Schema.Struct({
+    key,
+    pcm: Schema.NullOr(Schema.String.check(Schema.isMaxLength(90_000))),
+  }),
+  async run({ trial }, input) {
+    const current = trial?.current;
+    if (!current || current.key !== input.key) throw new StudioError("unknown", "No active trial");
+    return current.feed(input.pcm);
+  },
+};

@@ -1,5 +1,5 @@
 import { Monitor, openMic, type Mic, type MicOptions } from "./audio.ts";
-import type { Wire } from "./board.ts";
+import { wireKey, type Wire } from "./board.ts";
 import { MODELS, placeOf } from "./models.ts";
 import type { Native } from "./native.ts";
 import {
@@ -159,6 +159,7 @@ export class Engine {
   ephemeral = false;
   graph: Graph = { nodes: [], wires: [] };
   readonly states = new Map<string, NodeState>();
+  private readonly activity = new Map<string, number>();
   results: Results | undefined;
   recording: Recording | undefined;
   /** Samples taken from the source since the run began. */
@@ -181,6 +182,15 @@ export class Engine {
   }
   get running() {
     return this.phase !== "idle";
+  }
+  /** Hold brief events on nodes, output tracks and wires across several 125 ms display ticks. */
+  active(part: string | Wire) {
+    if (!this.running || this.phase === "starting") return false;
+    const state = typeof part === "string" ? this.states.get(part) : undefined;
+    if (state?.status === "failed" || state?.status === "missing") return false;
+    if (state?.status === "run" && (state.sent.length || state.flushing)) return true;
+    const at = this.activity.get(typeof part === "string" ? part : wireKey(part));
+    return at !== undefined && performance.now() - at < 500;
   }
   get lag() {
     let most = 0;
@@ -369,6 +379,7 @@ export class Engine {
       ...(pipelineName ? { pipelineName } : {}),
     });
     this.states.clear();
+    this.activity.clear();
     this.tracks = new Map();
     this.clips = new Map(clips);
     this.head = 0;
@@ -644,7 +655,10 @@ export class Engine {
   }
 
   private out(from: string, port: string, kind: Kind, item: Item, track?: Track) {
-    const key = `${from}.${port}`;
+    const key = `${from}.${port}`,
+      now = performance.now();
+    this.activity.set(from, now);
+    this.activity.set(key, now);
     this.results?.add(key, kind, item);
     for (const w of this.graph.wires)
       if (w.from === from && w.out === port) this.deliver(w, kind, item, track);
@@ -656,6 +670,9 @@ export class Engine {
       if (this.phase !== "live" || s.status === "failed") return;
       try {
         this.play(s, item);
+        const now = performance.now();
+        this.activity.set(wireKey(w), now);
+        this.activity.set(s.id, now);
       } catch {
         // One output that fails must not hold back the sound going to everything else.
         this.fail(s, "ההשמעה נכשלה.");
@@ -668,6 +685,7 @@ export class Engine {
       // The answer a node waited for comes before the hours of sound that it is about.
       const sound = this.held(s) ? s.waiting.findIndex((v) => v.n) : -1;
       s.waiting.splice(sound < 0 ? s.waiting.length : sound, 0, e);
+      this.activity.set(wireKey(w), performance.now());
       this.pump(s);
       return;
     }
@@ -689,6 +707,7 @@ export class Engine {
     }
     // Every consumer hands its samples over to a worker, so each one needs its own.
     this.push(s, w.in, t, s.pending > IN_MEMORY && track ? undefined : x.slice(), x.length, track);
+    this.activity.set(wireKey(w), performance.now());
     this.pump(s);
   }
   private play(s: NodeState, item: Item) {
@@ -746,6 +765,7 @@ export class Engine {
       }
       s.waiting.shift();
       s.sent.push(e);
+      this.activity.set(s.id, performance.now());
       s.lane!.post(
         { op: "push", node: s.key, port: e.port, item: e.item },
         e.n ? [(e.item as { x: Float32Array<ArrayBuffer> }).x.buffer] : [],
@@ -778,6 +798,7 @@ export class Engine {
   /** Follows an edited graph. During a live run untouched nodes never notice. */
   edit(graph: Graph, clips: ReadonlyMap<string, Track>) {
     if (this.phase !== "live") return;
+    this.activity.clear();
     this.graph = structuredClone(graph);
     this.clips = new Map(clips);
     for (const [id, track] of clips) this.tracks.set(`${id}.out`, track);

@@ -4,6 +4,7 @@ import type {
   HexPhase,
   SpeechStepCard,
   SpeechStepFailure,
+  SpeechStepWire,
   SpeechSteps,
 } from "@t3tools/contracts";
 
@@ -61,6 +62,11 @@ export interface StudioVoiceStatus {
 }
 
 export interface StudioDictationOps {
+  /** One ordered PCM16 frame. Null drains the trial and returns the final report. */
+  "voice.frame": {
+    readonly input: { readonly key: string; readonly pcm: string | null };
+    readonly output: StudioDictationOps["voice.hear"]["output"] | null;
+  };
   /** Checks and corrects a sentence with what is saved now, the way it is done to a dictated one. */
   "voice.try": {
     readonly input: { readonly text: string };
@@ -96,6 +102,14 @@ export interface StudioDictationOps {
   };
 }
 export interface StudioDictationTopics {
+  "voice.live": {
+    readonly input: { readonly key: string; readonly device: boolean; readonly steps: SpeechSteps };
+    readonly data: {
+      readonly seq: number;
+      readonly text: string;
+      readonly activity: readonly SpeechStepWire[];
+    };
+  };
   /**
    * Whether dictated words may go to a model from this device: `voice.correction` after they stand
    * in the draft, and `voice.cleanup` before that. `null` in an app that never does it.

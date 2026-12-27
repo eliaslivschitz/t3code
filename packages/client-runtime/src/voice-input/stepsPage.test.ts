@@ -4,6 +4,8 @@ import { openStepsPageStream } from "./stepsPage.ts";
 
 it("keeps the trial trace and verified silence result across the phone bridge", async () => {
   const post = vi.fn();
+  const onUpdate = vi.fn(),
+    onActivity = vi.fn();
   const { stream, receive } = openStepsPageStream({
     key: "trial",
     steps: { nodes: [], wires: [] },
@@ -13,7 +15,8 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
     post,
     encodeBase64: () => "",
     rewrite: async () => "",
-    onUpdate: vi.fn(),
+    onUpdate,
+    onActivity,
     onQuietLimit: vi.fn(),
     onLoading: vi.fn(),
     onProblem: vi.fn(),
@@ -22,9 +25,15 @@ it("keeps the trial trace and verified silence result across the phone bridge", 
   expect(post).toHaveBeenCalledWith(
     expect.objectContaining({ op: "open", tried: true, stopOnQuiet: true }),
   );
+  const activity = [{ from: "mic", out: "out", to: "engine", in: "in" }];
+  receive({ op: "update", key: "trial", activity, add: "first", tentative: "maybe" });
+  expect(onActivity).toHaveBeenCalledWith(activity);
+  expect(onUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({ add: "first", tentative: "maybe" }),
+  );
   const result = stream.finish();
   receive({ op: "finished", key: "trial", add: "ok", verifiedQuiet: true, cards: [] });
-  expect(await result).toMatchObject({ text: "ok", verifiedQuiet: true, cards: [] });
+  expect(await result).toMatchObject({ text: "first ok", verifiedQuiet: true, cards: [] });
 });
 
 it("never delivers a late rewrite to the next page, which can reuse the request number", async () => {

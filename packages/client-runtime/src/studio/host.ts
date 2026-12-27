@@ -14,6 +14,7 @@ import type { HttpClient } from "effect/http";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import type { StepsPageStream, StepsPageStreamInput } from "../voice-input/stepsPage.ts";
 import type { createCameraTakeEnvironmentAtoms } from "../state/cameraTakes.ts";
 import type { createEnvironmentCatalogAtoms } from "../state/connections.ts";
 import type { createMagicComposerEnvironmentAtoms } from "../state/magicComposer.ts";
@@ -101,6 +102,9 @@ export interface StudioVoice {
     recording: { readonly sound: Uint8Array; readonly steps: SpeechSteps },
     signal: AbortSignal,
   ) => Promise<EnvironmentSpeechStepsTryResult>;
+  readonly openTrial?: (
+    input: Pick<StepsPageStreamInput, "steps" | "signal" | "onUpdate" | "onActivity" | "onError">,
+  ) => StepsPageStream;
 }
 
 /** How this device reads replies aloud, which every device chooses for itself. */
@@ -271,6 +275,13 @@ export const NOWHERE = EnvironmentId.make("none");
 
 /** One request of the page, with the computer it is about. */
 export interface StudioCall {
+  /** Shared only by requests from this one open Studio page. */
+  readonly trial?: {
+    current?: {
+      readonly key: string;
+      readonly feed: (pcm: string | null) => Promise<EnvironmentSpeechStepsTryResult | null>;
+    };
+  };
   readonly host: StudioHost;
   readonly environmentId: EnvironmentId;
   /** Aborts when the page stops waiting or goes away. */

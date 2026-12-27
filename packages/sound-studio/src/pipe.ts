@@ -11,6 +11,7 @@ import { sameCanvas } from "./bind.ts";
 import {
   fits,
   sameWire,
+  wireKey,
   type BoardNode,
   type Field,
   type Graph,
@@ -239,6 +240,8 @@ export class PipeDesk extends PipeEdit implements Desk {
   capture?:
     | {
         readonly bar: Bar;
+        readonly transcript: string;
+        active(part: string | Wire): boolean;
         meter(id: string): string | undefined;
         finish(): void;
         cancel(): void;
@@ -773,7 +776,7 @@ export class PipeDesk extends PipeEdit implements Desk {
   /** Opens one of the tabs next to the canvas, on a narrow screen in a sheet. */
   openTab(id: string) {
     this.panel.show(id);
-    if (this.shell.narrow.matches) this.shell.read();
+    this.shell.toggleResults(true);
   }
   tools(): readonly StudioToolAction[] {
     return this.panel.tabsMeta();
@@ -1057,9 +1060,23 @@ export class PipeDesk extends PipeEdit implements Desk {
       ? `${here.label} לא מחובר`
       : "אין עכשיו חיבור לאף מחשב";
   }
+  get saveAction() {
+    const away = this.away;
+    const blocked = away
+      ? `${away}. הטיוטה שמורה כאן`
+      : !this.allowed
+        ? "לחיבור הזה אין הרשאה לשנות את זה"
+        : undefined;
+    return {
+      label: this.pipe.saveLabel?.(this) ?? "לשמור",
+      saving: this.saving,
+      blocked,
+      ready: !this.saving && (this.reading.problems.length > 0 || !blocked),
+    };
+  }
   bar(): Bar {
     if (this.capture) return this.capture.bar;
-    const { main, away } = this,
+    const { main, away, saveAction } = this,
       { problems, warnings } = this.reading,
       headline = this.base ? (this.pipe.headline?.(this.reading.values, this.see) ?? "") : "",
       idle = !this.sources.length;
@@ -1073,8 +1090,7 @@ export class PipeDesk extends PipeEdit implements Desk {
           "bad",
         ];
       if (this.changes.length) {
-        if (away) return [`${away}. הטיוטה שמורה כאן`, "warn"];
-        if (!this.allowed) return ["לחיבור הזה אין הרשאה לשנות את זה", "warn"];
+        if (saveAction.blocked) return [saveAction.blocked, "warn"];
         if (this.clashes.length) return ["חלק מזה השתנה בינתיים גם במקום אחר", "warn"];
         return ["טיוטה · מה השתנה?", ""];
       }
@@ -1083,8 +1099,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     };
     const [text, tone] = state(),
       stopping = main?.stopping?.(this),
-      saveLabel = this.pipe.saveLabel?.(this) ?? "לשמור",
-      ready = !this.saving && (problems.length > 0 || (this.allowed && !away));
+      { label: saveLabel, ready } = saveAction;
     return {
       inspect:
         !idle && !this.saving && this.base && (tone || this.dirty)
@@ -1140,6 +1155,8 @@ export class PipeDesk extends PipeEdit implements Desk {
     else if (this.dirty) this.discard();
   }
   peek() {
+    if (this.capture?.transcript)
+      return { text: this.capture.transcript, rest: this.panel.titles, live: true };
     const open = this.docTitle;
     return { text: "", rest: open ? `${open} · ${this.panel.titles}` : this.panel.titles };
   }
@@ -1198,6 +1215,9 @@ class PipeFace implements Face {
   get path() {
     return this.desk.run?.path;
   }
+  active(part: string | Wire) {
+    return this.desk.capture?.active(part) ?? false;
+  }
   took(wire: Wire) {
     return this.desk.run?.took?.(wire) ?? true;
   }
@@ -1215,14 +1235,12 @@ class PipeFace implements Face {
 
 export function diffGraphChanges(prev: Graph, next: Graph) {
   const prevNodes = new Map(prev.nodes.map((n) => [n.id, JSON.stringify(n.params)]));
-  const prevWires = new Set(prev.wires.map((w) => `${w.from}:${w.out}->${w.to}:${w.in}`));
+  const prevWires = new Set(prev.wires.map(wireKey));
   const addedNodes = next.nodes.filter((n) => !prevNodes.has(n.id)).map((n) => n.id);
   const changedNodes = next.nodes
     .filter((n) => prevNodes.has(n.id) && prevNodes.get(n.id) !== JSON.stringify(n.params))
     .map((n) => n.id);
-  const addedWires = next.wires
-    .map((w) => `${w.from}:${w.out}->${w.to}:${w.in}`)
-    .filter((key) => !prevWires.has(key));
+  const addedWires = next.wires.map(wireKey).filter((key) => !prevWires.has(key));
   if (!addedNodes.length && !changedNodes.length && !addedWires.length) return undefined;
   return { addedNodes, changedNodes, addedWires };
 }

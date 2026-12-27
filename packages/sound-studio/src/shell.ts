@@ -419,7 +419,7 @@ export class Shell {
     else if (!this.reading) this.desk.panel.hidden?.();
   }
 
-  private toggleResults(open: boolean) {
+  toggleResults(open: boolean) {
     if (this.narrow.matches) {
       if (open) this.read();
       else void this.close();
@@ -1149,7 +1149,7 @@ export class Shell {
     this.canvas.collapse();
     this.desk.load(graph, savedId, label);
     void this.close();
-    this.desk.board.tidy(this.canvas.height);
+    this.desk.board.tidy(this.canvas.height, false);
     if (this.desk.begins) this.canvas.begin();
     else this.canvas.fit();
   }

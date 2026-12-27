@@ -282,6 +282,18 @@ p {
 #wires .line {
   stroke-width: 1.85;
   pointer-events: none;
+  transition:
+    stroke var(--motion) ease,
+    stroke-width var(--motion) ease;
+}
+#wires .line.lit {
+  stroke: var(--success);
+  stroke-width: 3.25;
+}
+#wires .line.flowing {
+  stroke: var(--success);
+  stroke-width: 4.5;
+  transition: none;
 }
 #wires .grab {
   stroke: transparent;
@@ -289,13 +301,13 @@ p {
   pointer-events: stroke;
   cursor: pointer;
 }
-#wires .on {
-  stroke-width: 5;
+#wires .line.on {
+  stroke-width: 5.5;
 }
 #wires:has(.on) .line:not(.on) {
   opacity: 0.3;
 }
-#wires .line.faded {
+#wires .line.faded:not(.flowing) {
   opacity: 0.25;
 }
 #wires .new {
@@ -367,9 +379,10 @@ p {
   margin-inline-end: -6px;
 }
 #undo-fab {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
+  grid-area: view;
+  align-self: end;
+  justify-self: end;
+  margin: 0 12px calc(67px + var(--under));
   z-index: 7;
   display: flex;
   align-items: center;
@@ -894,8 +907,20 @@ p {
 .card.off :is(h2, .live) {
   color: var(--muted-foreground);
 }
-.card.lit:not(.failed, .slow, .sel) {
+.card:is(.lit, .flowing):not(.failed, .slow, .sel, .off) {
   border-color: var(--success);
+}
+.card.lit:not(.failed, .off) {
+  background: color-mix(in srgb, var(--success) 7%, var(--card));
+}
+.card.flowing:not(.failed, .off) {
+  background: color-mix(in srgb, var(--success) 13%, var(--card));
+  outline: 3px solid color-mix(in srgb, var(--success) 45%, transparent);
+  outline-offset: 2px;
+}
+.card.flowing:not(.failed, .off) header > .i {
+  color: var(--card);
+  background: var(--success);
 }
 .card.faded {
   opacity: 0.4;
@@ -1377,6 +1402,7 @@ p {
   }
   #dock {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     grid-area: view;
     align-self: end;
@@ -1389,6 +1415,18 @@ p {
   }
   #dock > * {
     pointer-events: auto;
+  }
+  #undo-fab {
+    margin: 0;
+    align-self: center;
+    flex: none;
+  }
+  #undo-fab .ib {
+    width: var(--touch);
+    height: var(--touch);
+  }
+  #controls:has(.second[hidden]) {
+    display: none;
   }
   #controls,
   #monitor,
@@ -1408,6 +1446,12 @@ p {
     margin-left: auto;
     max-width: none;
     min-width: 0;
+  }
+  #facts:has(.state:enabled) {
+    padding-block: 0;
+  }
+  #facts .state:enabled {
+    min-height: var(--touch);
   }
   #peek,
   #monitor:has(#facts[hidden]),
@@ -1438,13 +1482,12 @@ p {
   }
   #bar .second {
     direction: rtl;
+    min-height: var(--touch);
+    max-width: none;
   }
   @media (max-width: 430px) {
     #controls:has(.second:not([hidden])) + #monitor #facts {
       padding-inline: 3px;
-    }
-    #controls:has(.runs:not([hidden])):has(.second:not([hidden])) + #monitor #facts {
-      display: none;
     }
     #peek {
       padding-inline: 7px;
@@ -1477,6 +1520,7 @@ p {
 }
 #sheet > header {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   padding: 6px 16px 2px;
@@ -1557,6 +1601,59 @@ small.warn,
 }
 .about {
   margin: 8px 0 4px;
+}
+#pane:has(> .pipe-state) {
+  padding: 0;
+}
+.pipe-state {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.pipe-summary {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 4px 14px 12px;
+}
+.pipe-summary > h3:first-child {
+  margin-top: 8px;
+}
+.changes .item {
+  padding: 6px 0;
+  min-height: 36px;
+}
+.changes button.item {
+  min-height: var(--touch);
+}
+.changes .grow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.changes small {
+  margin-inline-start: auto;
+}
+.changes .added,
+.changes .removed {
+  font-weight: 600;
+  color: var(--success);
+}
+.changes .removed {
+  color: var(--destructive);
+}
+.pipe-state .draft-actions {
+  flex: none;
+  padding: 10px 14px;
+  margin: 0;
+  border-top: 1px solid var(--border);
+}
+.pipe-state .draft-actions:empty {
+  display: none;
+}
+.draft-actions .b {
+  white-space: normal;
 }
 /* What happened somewhere, a line for every choice. */
 .story p {
@@ -1799,6 +1896,8 @@ input[type="range"] {
 
 #tabs {
   display: flex;
+  flex: none;
+  overflow-x: auto;
   gap: 2px;
   padding: 4px 8px 0;
   border-bottom: 1px solid var(--border);
@@ -1877,6 +1976,19 @@ input[type="range"] {
   width: 40px;
   height: 36px;
   margin-inline-start: -8px;
+}
+.track.flowing {
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.track .head::after {
+  content: "";
+  flex: 0 0 9px;
+  height: 9px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+}
+.track.flowing .head::after {
+  background: var(--success);
 }
 .track.on .head {
   color: var(--primary);
@@ -1987,6 +2099,9 @@ input[type="range"] {
     height: fit-content;
     border-radius: 18px;
     border-bottom: 1px solid var(--border);
+  }
+  #sheet.tall {
+    height: calc(100% - var(--bar) - 24px);
   }
   #toast {
     bottom: 96px;

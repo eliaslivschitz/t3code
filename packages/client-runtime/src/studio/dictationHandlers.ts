@@ -20,6 +20,7 @@ import {
   trySpeechSteps,
 } from "../voice-input/environment.ts";
 import { applyChanges } from "./changes.ts";
+import { liveTrial, trialFrame } from "./dictationTrial.ts";
 import { Changes, first, Paths, pick } from "./coreHandlers.ts";
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
 import type {
@@ -212,6 +213,7 @@ const isMoving = ({ hex, builtin, failures }: StudioVoiceStatus) =>
   builtin?.models.some((m) => m.state === "downloading" || m.state === "verifying") === true;
 
 export const dictationOps: OpHandlers<StudioDictationOps> = {
+  "voice.frame": trialFrame,
   "voice.try": {
     offered: hasVoice,
     input: Schema.Struct({ text: EnvironmentDraftCorrectionRequest.fields.span }),
@@ -292,6 +294,7 @@ const voicePreferences: TopicHandlers<StudioDictationTopics>["voice"] = {
 };
 
 export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
+  "voice.live": liveTrial,
   voice: voicePreferences,
   "voice.preferences": voicePreferences,
   "voice.device": {

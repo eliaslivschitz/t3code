@@ -3,6 +3,7 @@ import {
   drawn,
   isFixed,
   portName,
+  wireKey,
   type Board,
   type Field,
   type Graph,
@@ -29,6 +30,8 @@ export interface Face {
   /** Fills the middle of a card. */
   card(id: string, live: HTMLElement): CardFace;
   foot(id: string): readonly [text: string, look: "" | "failed" | "slow" | "off"];
+  /** Current work, independent of the path of a completed run. */
+  active?(part: string | Wire): boolean;
   /** The cards on the way a shown run took. Without it nothing is lit or faded. */
   readonly path?: { has(id: string): boolean } | undefined;
   /** Whether that run took a wire between two of its cards. Without it, all of them. */
@@ -80,6 +83,7 @@ export class CanvasView {
   private readonly wires = document.getElementById("wires") as unknown as SVGSVGElement;
   private readonly cards = $("cards");
   private readonly parts = new Map<string, CardParts>();
+  private readonly lines = new Map<Wire, SVGPathElement>();
   private x = 0;
   private y = 0;
   private zoom = 1;
@@ -644,6 +648,10 @@ export class CanvasView {
     const { path } = this.face;
     const viewRect = this.view.getBoundingClientRect();
     for (const [id, p] of this.parts) {
+      // A run can finish offscreen. Panning back after the last tick only moves the canvas.
+      p.el.classList.toggle("flowing", this.face.active?.(id) ?? false);
+      p.el.classList.toggle("lit", path?.has(id) ?? false);
+      p.el.classList.toggle("faded", path !== undefined && !path.has(id));
       // Skip live redraws on cards completely outside the viewport when zoomed/panned away.
       if (viewRect.width > 0 && id !== this._expandedId) {
         const left = p.el.offsetLeft * this.zoom + this.x;
@@ -665,9 +673,9 @@ export class CanvasView {
       p.el.classList.toggle("failed", look === "failed");
       p.el.classList.toggle("slow", look === "slow");
       p.el.classList.toggle("off", look === "off");
-      p.el.classList.toggle("lit", path?.has(id) ?? false);
-      p.el.classList.toggle("faded", path !== undefined && !path.has(id));
     }
+    for (const [wire, line] of this.lines)
+      line.classList.toggle("flowing", this.face.active?.(wire) ?? false);
   }
 
   private portsOf = (id: string, side: "in" | "out") =>
@@ -728,6 +736,7 @@ export class CanvasView {
     const { face } = this,
       { kit, graph } = this.board,
       seen = face.path ? graph.wires : drawn(kit, graph);
+    this.lines.clear();
     graph.wires.forEach((w, i) => {
       const a = this.portAt(w.from, "out", w.out),
         b = this.portAt(w.to, "in", w.in);
@@ -740,13 +749,14 @@ export class CanvasView {
         faded = face.path
           ? !(face.path.has(w.from) && face.path.has(w.to) && (face.took?.(w) ?? true))
           : (face.idle?.(w.from) ?? false) || (face.idle?.(w.to) ?? false),
-        wireKey = `${w.from}:${w.out}->${w.to}:${w.in}`,
-        wireAdded = this.highlightedAddedWires.has(wireKey);
-      add(
-        d,
-        `line${on ? " on" : ""}${faded ? " faded" : ""}${wireAdded ? " wire-added" : ""}`,
-        `var(${kit.kinds[kind]!.color})`,
-      );
+        wireAdded = this.highlightedAddedWires.has(wireKey(w));
+      const line = add(d, "line", `var(${kit.kinds[kind]!.color})`);
+      if (on) line.classList.add("on");
+      if (faded) line.classList.add("faded");
+      else if (face.path) line.classList.add("lit");
+      if (wireAdded) line.classList.add("wire-added");
+      if (face.active?.(w)) line.classList.add("flowing");
+      this.lines.set(w, line);
       add(d, "grab").dataset.wire = String(i);
     });
     if (this.held && this.loose) {
