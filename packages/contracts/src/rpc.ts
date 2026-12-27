@@ -289,6 +289,15 @@ import {
   ThreadResponseTimes,
   ThreadResponseTimesInput,
 } from "./responseTimes.ts";
+import {
+  UserQuestion,
+  UserQuestionUpdateInput,
+  UserQuestionsBackfillInput,
+  UserQuestionsBackfillResult,
+  UserQuestionsError,
+  UserQuestionsListInput,
+  UserQuestionsListResult,
+} from "./userQuestions.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -1062,6 +1071,10 @@ export const WS_METHODS = {
   threadsResponseTimes: "threads.responseTimes",
   threadsCheckResponseTime: "threads.checkResponseTime",
   threadsStatistics: "threads.statistics",
+
+  userQuestionsList: "userQuestions.list",
+  userQuestionsUpdate: "userQuestions.update",
+  userQuestionsBackfill: "userQuestions.backfill",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3044,6 +3057,26 @@ const WsThreadsStatisticsRpc = Rpc.make(WS_METHODS.threadsStatistics, {
   error: Schema.Union([UsageReadError, EnvironmentAuthorizationError]),
 });
 
+const userQuestionsRpcError = Schema.Union([UserQuestionsError, EnvironmentAuthorizationError]);
+
+const WsUserQuestionsListRpc = Rpc.make(WS_METHODS.userQuestionsList, {
+  payload: UserQuestionsListInput,
+  success: UserQuestionsListResult,
+  error: userQuestionsRpcError,
+});
+
+const WsUserQuestionsUpdateRpc = Rpc.make(WS_METHODS.userQuestionsUpdate, {
+  payload: UserQuestionUpdateInput,
+  success: UserQuestion,
+  error: userQuestionsRpcError,
+});
+
+const WsUserQuestionsBackfillRpc = Rpc.make(WS_METHODS.userQuestionsBackfill, {
+  payload: UserQuestionsBackfillInput,
+  success: UserQuestionsBackfillResult,
+  error: userQuestionsRpcError,
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3923,6 +3956,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsResponseTimesRpc,
   WsThreadsCheckResponseTimeRpc,
   WsThreadsStatisticsRpc,
+  WsUserQuestionsListRpc,
+  WsUserQuestionsUpdateRpc,
+  WsUserQuestionsBackfillRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

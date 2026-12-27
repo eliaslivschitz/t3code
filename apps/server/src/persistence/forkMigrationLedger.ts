@@ -23,6 +23,7 @@ export const FORK_MIGRATION_NAMES = [
   [136, "StudioChoices"],
   [137, "ResponseTimeChecks"],
   [138, "BeadsTurnJudge"],
+  [139, "UserQuestions"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));

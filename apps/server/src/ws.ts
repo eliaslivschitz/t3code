@@ -280,6 +280,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as LifecycleHooks from "./lifecycleHooks/LifecycleHooks.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
+import * as UserQuestionsService from "./userQuestions/UserQuestionsService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -3653,6 +3654,7 @@ const layerWsRpc = (
         const stallWatchdog = yield* StallWatchdog.StallWatchdog;
         const threadPage = yield* ThreadPageInteractions.ThreadPageInteractions;
         const responseTimes = yield* ResponseTimes.ResponseTimes;
+        const userQuestions = yield* UserQuestionsService.UserQuestionsService;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -5458,6 +5460,9 @@ const layerWsRpc = (
               .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
           [WS_METHODS.threadsResponseTimes]: ({ threadId }) => responseTimes.list(threadId),
           [WS_METHODS.threadsCheckResponseTime]: (input) => responseTimes.check(input),
+          [WS_METHODS.userQuestionsList]: (input) => userQuestions.list(input),
+          [WS_METHODS.userQuestionsUpdate]: (input) => userQuestions.update(input),
+          [WS_METHODS.userQuestionsBackfill]: (input) => userQuestions.backfill(input),
           [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
           [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
           [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
@@ -5715,6 +5720,7 @@ export const layer = Layer.unwrap(
     const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
     const threadPageInteractions = yield* ThreadPageInteractions.ThreadPageInteractions;
     const responseTimes = yield* ResponseTimes.ResponseTimes;
+    const userQuestions = yield* UserQuestionsService.UserQuestionsService;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5778,6 +5784,7 @@ export const layer = Layer.unwrap(
                     threadPageInteractions,
                   ),
                   Layer.succeed(ResponseTimes.ResponseTimes, responseTimes),
+                  Layer.succeed(UserQuestionsService.UserQuestionsService, userQuestions),
                 ),
               ),
               Layer.provide(

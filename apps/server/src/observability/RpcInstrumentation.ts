@@ -374,6 +374,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadsResponseTimes]: "thread-page",
   [WS_METHODS.threadsStatistics]: "thread-page",
   [WS_METHODS.threadsCheckResponseTime]: "thread-page",
+  [WS_METHODS.userQuestionsList]: "user-questions",
+  [WS_METHODS.userQuestionsUpdate]: "user-questions",
+  [WS_METHODS.userQuestionsBackfill]: "user-questions",
   [WS_METHODS.lifecycleHooksListRuns]: "lifecycle-hooks",
   [WS_METHODS.lifecycleHooksCancelRun]: "lifecycle-hooks",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;

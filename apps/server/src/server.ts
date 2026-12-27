@@ -76,6 +76,8 @@ import * as BeadsBranchMerge from "./beads/BeadsBranchMerge.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import * as BeadsThreadSync from "./beads/BeadsThreadSync.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
+import * as UserQuestionsReactor from "./userQuestions/UserQuestionsReactor.ts";
+import * as UserQuestionsService from "./userQuestions/UserQuestionsService.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
@@ -905,6 +907,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      yield* (yield* UserQuestionsReactor.UserQuestionsReactor).start();
+    }),
+  ).pipe(
+    Layer.provide(UserQuestionsReactor.layer),
+    Layer.provide(UserQuestionsService.layer),
+    Layer.provide(layerServerSettings),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       yield* (yield* BeadsThreadSync.BeadsThreadSync).start();
     }),
   ).pipe(Layer.provide(BeadsThreadSync.layer), Layer.provide(BeadsService.layer)),
@@ -1270,6 +1281,7 @@ const layerMakeRoutes = Layer.mergeAll(
         Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),
       ),
       ResponseTimes.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      UserQuestionsService.layer,
     ).pipe(Layer.provide(layerServerSettings)),
   ),
   Layer.provide(layerServerSettings),

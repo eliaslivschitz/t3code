@@ -1541,6 +1541,11 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           onDependency = step.params.onDependency;
           step = way.after(step.id);
           break;
+        case "trackQuestion":
+          // Pass-through marker: actual persistence waits for run settlement to avoid phantom rows on cancelled drafts.
+          yield* run.walk(path);
+          step = way.after(step.id);
+          break;
         case "gate": {
           const { always, sure } = step.params;
           if (always) confirm = true;

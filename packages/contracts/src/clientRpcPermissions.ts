@@ -84,6 +84,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadPageFlush]: AuthOrchestrationOperateScope,
   // Checking runs a model on this environment's providers.
   [WS_METHODS.threadsCheckResponseTime]: AuthOrchestrationOperateScope,
+  [WS_METHODS.userQuestionsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.userQuestionsBackfill]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesReadEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesRetranscribe]: AuthOrchestrationOperateScope,

@@ -47,6 +47,7 @@ const WALKED = [
   "set",
   "rewrite",
   "linked",
+  "trackQuestion",
   "gate",
 ] as const satisfies ReadonlyArray<MagicComposerStepType>;
 const INFORMING = [
@@ -77,6 +78,7 @@ const readParams = {
   set: Schema.decodeUnknownOption(MagicComposerStepParams.set),
   rewrite: Schema.decodeUnknownOption(MagicComposerStepParams.rewrite),
   linked: Schema.decodeUnknownOption(MagicComposerStepParams.linked),
+  trackQuestion: Schema.decodeUnknownOption(MagicComposerStepParams.trackQuestion),
   gate: Schema.decodeUnknownOption(MagicComposerStepParams.gate),
 };
 

@@ -260,6 +260,11 @@ export const MagicComposerStepParams = {
   linked: Schema.Struct({
     onDependency: Schema.optionalKey(Schema.NullOr(MagicComposerOnDependency)),
   }),
+  /** Pass-through marker: records question-like messages for the unified Questions view. */
+  trackQuestion: Schema.Struct({
+    rule: StepText,
+    minWords: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+  }),
   /**
    * Not sure enough: goes on through `unsure` when something is wired there, and what comes next
    * decides anew. Else it goes on through `out`, and the owner is asked before anything is sent.

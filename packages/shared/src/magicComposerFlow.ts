@@ -44,6 +44,7 @@ export const MAGIC_COMPOSER_STEPS: MagicComposerStepRules = {
   set: { effect: { _tag: "nothing" } },
   rewrite: { ask: "", model: null },
   linked: { onDependency: null },
+  trackQuestion: { rule: "", minWords: 3 },
   gate: { always: false, sure: 0.85 },
 };
 const STEP_TYPES: ReadonlySet<string> = new Set(Object.keys(MAGIC_COMPOSER_STEPS));

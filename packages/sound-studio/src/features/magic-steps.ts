@@ -367,6 +367,32 @@ export const stepDefs = (see: See): readonly NodeDef[] => [
     ],
   }),
   step({
+    type: "trackQuestion",
+    group: "path",
+    title: "מעקב שאלות",
+    hint: "מזהה שאלות ומצרף אותן לאגד השאלות כשהתשובה חוזרת. לא משנה את ההודעה או הניתוב.",
+    icon: "search",
+    fields: [
+      {
+        id: "rule",
+        type: "area",
+        label: "מילים שתמיד יסמנו שאלה",
+        value: "",
+        placeholder: "מילה או ביטוי בכל שורה (רשות)",
+      },
+      {
+        id: "minWords",
+        type: "range",
+        label: "מינימום מילים (בלי סימן שאלה)",
+        min: 1,
+        max: 20,
+        step: 1,
+        unit: "מילים",
+        value: 3,
+      },
+    ],
+  }),
+  step({
     type: "gate",
     group: "safety",
     title: "כמה בטוח צריך להיות",
@@ -635,6 +661,8 @@ export function stepProblems({ type, params }: MagicComposerStep): readonly stri
       return [effectProblem((p as Of<"set">).effect)].filter((text) => text !== undefined);
     case "rewrite":
       return long((p as Of<"rewrite">).ask, 4000);
+    case "trackQuestion":
+      return long((p as Of<"trackQuestion">).rule, 4000);
     default:
       return [];
   }
@@ -700,6 +728,12 @@ export function stepSays({ type, params: p }: BoardNode, see: See): string | und
       }
     case "rewrite":
       return String(p.ask ?? "").trim() || "עוד לא כתוב מה לשנות";
+    case "trackQuestion": {
+      const ruleWords = wordsOf(p.rule);
+      return ruleWords.length
+        ? `שומר שאלות (וגם: ${ruleWords.slice(0, 3).join(", ")})`
+        : `שומר שאלות מ־${String(p.minWords ?? 3)} מילים או עם ?`;
+    }
     case "gate":
       return p.always === true ? "תמיד שואלים אותך" : `ממשיכים לבד מ־${String(p.sure)}%`;
     case OWN:
