@@ -11,7 +11,7 @@ import {
 } from "../board.ts";
 import { button, complain, count, fill, h } from "../dom.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
-import type { Tab } from "../pipe-panel.ts";
+import { line, type Tab } from "../pipe-panel.ts";
 import type { Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
 
@@ -328,6 +328,92 @@ function warningsOf(values: Values, see: See): readonly Note[] {
 }
 
 /** The task databases. Reading them again is up to the person, and starts none. */
+/** Rehearse the numeric gate without invoking a judge or modifying any issue. */
+export function judgePreview(values: Values, done: number, confidence: number) {
+  if (values[POWER] !== true) return "מעקב המשימות כבוי";
+  if (values[JUDGE] === false) return "הבודק כבוי";
+  const reasons = [];
+  if (done / 100 < Number(values["beads.judgeDoneThreshold"] ?? 0.8))
+    reasons.push("הערכת ההשלמה נמוכה מהסף");
+  if (confidence / 100 < Number(values["beads.judgeConfidence"] ?? 0.6))
+    reasons.push("רמת הביטחון נמוכה מהסף");
+  return reasons.join(" · ") || "שני הספים מתקיימים";
+}
+const REHEARSE: Tab = {
+  id: "judge-trial",
+  title: "ניסוי החלטה",
+  open(desk) {
+    const output = h("div", { class: "story", role: "status" });
+    const sample = (label: string, value: number) => {
+      const field = h("input", {
+        type: "range",
+        min: 0,
+        max: 100,
+        value,
+        dir: "ltr",
+        "aria-label": label,
+      });
+      const displayed = h("strong");
+      const show = () => {
+        displayed.textContent = label + " · " + field.value + "%";
+      };
+      show();
+      field.oninput = () => {
+        show();
+        update();
+      };
+      return { field, el: h("label", { class: "story" }, displayed, field) };
+    };
+    const done = sample("הערכת השלמה", 80),
+      confidence = sample("רמת ביטחון", 60);
+    function update() {
+      const { base, reading, see } = desk;
+      if (!base) return fill(output, h("small", {}, "ממתין להגדרות"));
+      const result = (v: Values) =>
+        judgePreview(v, Number(done.field.value), Number(confidence.field.value));
+      const current = reading.values;
+      fill(
+        output,
+        line(desk, { node: "judge", text: result(current) }, { title: "לפי הטיוטה" }),
+        result(base) !== result(current) &&
+          line(desk, { node: "judge", text: result(base) }, { title: "לפי השמור" }),
+        see.get("magic.engine")?.ready === false &&
+          h("small", { class: "warn" }, "מנוע ההחלטות אינו זמין"),
+        current[POWER] === true && h("h3", {}, "מה יקרה למשימות פתוחות לפי כללי השיחה"),
+        current[POWER] === true &&
+          ENDS.map(([node, , key, usual], index) =>
+            line(
+              desk,
+              {
+                node,
+                text: SHORT[
+                  String(current[key] ?? (current[FOLLOW] === false ? "nothing" : usual))
+                ]!,
+              },
+              { title: ["בסגירה", "בהעברה לארכיון", "במחיקה"][index]! },
+            ),
+          ),
+      );
+    }
+    return {
+      el: h(
+        "div",
+        { class: "pipe-state" },
+        h("small", {}, "בדיקת ספים בלבד. הניסוי לא פונה למודל ולא סוגר משימות."),
+        done.el,
+        confidence.el,
+        output,
+        h(
+          "small",
+          { class: "dim" },
+          "ביצוע בפועל תלוי גם במצב השיחה, בבעלות על המשימה ובזמינות המנוע.",
+        ),
+      ),
+      update,
+    };
+  },
+};
+
 const PROJECTS: Tab = {
   id: "projects",
   title: "הפרויקטים",
@@ -546,7 +632,7 @@ export const beads: Pipe = {
       },
     })),
   below,
-  tabs: [PROJECTS],
+  tabs: [PROJECTS, REHEARSE],
   main: {
     label: "מצב הפרויקטים",
     icon: "folder",

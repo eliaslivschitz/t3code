@@ -1990,6 +1990,7 @@ function ThreadDetailBody(
             params={props.studioPlace}
             onClose={props.onCloseStudio}
             publish={props.publishStudio}
+            bottomCovered
           />
         </View>
       ) : showContent ? (

@@ -35,6 +35,7 @@ import {
   stepWarnings,
   TIDY,
 } from "./dictation-steps.ts";
+import { savedVoices } from "./dictation-archive.ts";
 import { TRY, tryDictation } from "./dictation-try.ts";
 import { STEPS, voicesOf } from "./dictation-voices.ts";
 import { personAction } from "./person-voice.ts";
@@ -436,6 +437,13 @@ function below(node: BoardNode, desk: PipeDesk) {
     say = (text: string) => h("p", { class: "dim small" }, text),
     act = (...buttons: (HTMLElement | undefined)[]) => h("div", { class: "actions" }, ...buttons);
   switch (node.type) {
+    case "other-voices":
+      return h(
+        "div",
+        { class: "story" },
+        !desk.run && say("בסיום ניסיון הכתבה אפשר לבודד ולהשמיע קולות שדיברו יחד."),
+        savedVoices(desk.store),
+      );
     case "mic":
       return h(
         "div",
@@ -647,7 +655,7 @@ export const dictation: Pipe = {
           ? "השמעה בניסיון בלבד · מומלץ לחבר אוזניות"
           : "לחבר ישירות למיקרופון או לעבור לאולפן הקול";
       case "other-voices":
-        return "קולות של דוברים אחרים מוצגים כאן בנפרד ולא נכנסים לטיוטה";
+        return "ארכיון קולות · בסוף הניסיון אפשר להאזין גם לחפיפות. הקטעים לא נכנסים לטיוטה.";
       case "mic":
         return routeSays(values, see);
       case "engine":

@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 import { expect, it } from "vite-plus/test";
 import { defaultThreadStudioPlace, studioThread } from "@t3tools/client-runtime/studio/thread";
+import { resolveStudioFrameInsets, studioFrameScript } from "./studioFrame";
 
 const native = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
@@ -66,4 +67,48 @@ it("opens only the thread's own settings from an ordinary thread", () => {
     at: "abc-123",
     env: "pc",
   });
+});
+
+it("distinguishes standalone, fallback-embedded, and composer-embedded mobile safe-area insets", () => {
+  const safeArea = { top: 44, bottom: 34, left: 0, right: 0 };
+
+  expect(
+    resolveStudioFrameInsets(safeArea, {
+      embedded: false,
+      bottomCovered: false,
+      keyboardShowing: false,
+    }),
+  ).toEqual(safeArea);
+  expect(
+    resolveStudioFrameInsets(safeArea, {
+      embedded: false,
+      bottomCovered: false,
+      keyboardShowing: true,
+    }),
+  ).toEqual({ top: 44, bottom: 0, left: 0, right: 0 });
+
+  // Draft Studio fallback sits under ThreadBar with no composer below: zero top inset, keep bottom.
+  expect(
+    resolveStudioFrameInsets(safeArea, {
+      embedded: true,
+      bottomCovered: false,
+      keyboardShowing: false,
+    }),
+  ).toEqual({ top: 0, bottom: 34, left: 0, right: 0 });
+
+  // ThreadDetailScreen mounts Studio between ThreadBar and composer: zero both top and bottom.
+  expect(
+    resolveStudioFrameInsets(safeArea, {
+      embedded: true,
+      bottomCovered: true,
+      keyboardShowing: false,
+    }),
+  ).toEqual({ top: 0, bottom: 0, left: 0, right: 0 });
+
+  expect(studioFrameScript({ top: 0, bottom: 34, left: 0, right: 0 }, "dark", true)).toContain(
+    'root.classList.toggle("thread",true)',
+  );
+  expect(studioFrameScript(safeArea, "light", false)).toContain(
+    'root.classList.toggle("thread",false)',
+  );
 });

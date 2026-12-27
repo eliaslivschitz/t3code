@@ -7,6 +7,7 @@ export type Kind = "audio" | "gate" | "text" | "speakers" | "events";
 
 /** 16 kHz mono samples; `t` is the index of the first one since the run began. */
 export interface AudioItem {
+  readonly gateOpen?: boolean;
   readonly t: number;
   readonly x: Float32Array;
 }
@@ -27,6 +28,9 @@ export interface TextItem {
 }
 /** One yes/no reading over [t, t + n), in samples. */
 export interface GateItem {
+  readonly inputs?: string;
+  /** Unscored quiet or the single half-second score that vetoed the longer average. */
+  readonly veto?: "quiet" | number;
   readonly t: number;
   readonly n: number;
   readonly v: number;
@@ -40,6 +44,8 @@ export interface EventItem {
 }
 /** Who spoke, by number. An item with a known `id` replaces the earlier one, or takes it back. */
 export interface SpeakerItem {
+  readonly t0: number;
+  readonly t1: number;
   readonly id: string;
   readonly speaker: number;
   readonly drop?: boolean;
@@ -102,7 +108,7 @@ export interface ChainHost {
   take(node: string, port: string, kind: Kind, item: Item): void;
   /** Every item that a node or an end gives, as it is given. */
   gave?(node: string, kind: Kind, item: Item): void;
-  passed?(wire: ChainWire): void;
+  passed?(wire: ChainWire, kind: Kind, item: Item): void;
   /** A node holds something it was given and has not finished with, or finished all of it. */
   working?(node: string, on: boolean): void;
   /** Nothing more comes into this node, which the host stands for or whose work it does. */

@@ -1,3 +1,4 @@
+import { assistantSnapshotKey } from "@t3tools/client-runtime/studio/changes";
 import type { AssistantPipeline, Json } from "@t3tools/client-runtime/studio/protocol";
 import { PORTABLE } from "@t3tools/sound-studio/chain";
 import { sameCanvas } from "../bind.ts";
@@ -85,6 +86,18 @@ export function assistantChoice(
   };
 }
 
+const APPLIED = "נבחר לשיחות במכשיר";
+/** An active choice is a local copy. Only the user can replace it for future calls. */
+export function assistantState(see: See, id: string, name: string, graph: Graph, base: Values) {
+  const active = see.get("assistant.active");
+  if (!active?.id || active.id !== id) return undefined;
+  if (!active.snapshot) return "הגרסה הפעילה אינה ניתנת לאימות";
+  const now = assistantChoice(graph, base, see, id, name);
+  if ("text" in now || active.name !== name || active.snapshot !== assistantSnapshotKey(now))
+    return "נדרשת הפעלה מחדש";
+  return APPLIED;
+}
+
 export function currentAssistant(see: See) {
   const active = see.get("assistant.active");
   if (active === undefined) return "בודק איזה פייפליין פעיל במכשיר…";
@@ -128,7 +141,8 @@ export const CHOICE: Tab = {
           : null;
       const disabled = busy || active === undefined;
       const option = (id: string, title: string, next: Graph, note?: string) => {
-        const chosen = active?.id === id && active.name === title;
+        const state = assistantState(desk.see, id, title, next, desk.base ?? {});
+        const chosen = state === APPLIED;
         return h(
           "button",
           {
@@ -145,11 +159,13 @@ export const CHOICE: Tab = {
             "span",
             { class: "grow" },
             h("strong", {}, chosen ? "✓ " + title : title),
+            !chosen && state && h("small", { class: "warn" }, state),
             note && h("small", {}, note),
           ),
         );
       };
       const templates = desk.pipe.docs!.starts;
+      const current = assistantState(desk.see, saved?.id ?? desk.doc, name, graph, desk.base ?? {});
       fill(
         summary,
         h("h3", {}, currentAssistant(desk.see)),
@@ -159,6 +175,7 @@ export const CHOICE: Tab = {
           "הבחירה נשמרת במכשיר הזה לשיחות הבאות. אחרי עריכה צריך להפעיל מחדש כדי לעדכן את הבחירה.",
         ),
         choice && h("h3", {}, `בקנבס · ${name}`),
+        current && h("small", { class: current === APPLIED ? "dim" : "warn" }, current),
         choice &&
           ("text" in choice
             ? line(desk, choice, { look: "warn" })

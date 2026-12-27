@@ -326,6 +326,7 @@ const gateAudio: CreateProcessor = (c) => {
       open = yes;
       c.emit("out", "audio", {
         t,
+        gateOpen: yes,
         x:
           yes && was
             ? x
@@ -369,6 +370,7 @@ const logic: CreateProcessor = (c) => {
         c.emit("out", "gate", {
           t,
           n: 1600,
+          inputs: (a?.on ? "1" : "0") + (b?.on ? "1" : "0"),
           v: either ? Math.max(x, y) : Math.min(x, y),
           on: either ? Boolean(a?.on || b?.on) : Boolean(a?.on && b?.on),
         });
@@ -418,7 +420,8 @@ const voiceprint: CreateProcessor = async (c) => {
       for (const x of frames.push(audio(item).x)) {
         const level = rms(x);
         loud = Math.max(level, loud * 0.99);
-        let v = 0;
+        let v = 0,
+          veto: "quiet" | number | undefined;
         if (level > 0.002 && level >= loud * 0.12) {
           const current = await embedding(c, model, x);
           recent = [...recent, current].slice(-span);
@@ -426,12 +429,22 @@ const voiceprint: CreateProcessor = async (c) => {
           profile?.observe(model, current, similarity);
           v = Math.max(0, dot(meanUnit(recent), reference));
           if (c.params.verify === true && similarity < threshold * 0.8) {
+            veto = similarity;
             v = 0;
             recent = [];
           }
           quiet = 0;
-        } else if (++quiet > 1) recent = [];
-        c.emit("out", "gate", { t, n: BLOCK, v, on: v >= threshold });
+        } else {
+          veto = "quiet";
+          if (++quiet > 1) recent = [];
+        }
+        c.emit("out", "gate", {
+          t,
+          n: BLOCK,
+          v,
+          on: v >= threshold,
+          ...(veto !== undefined && { veto }),
+        });
         t += BLOCK;
       }
     },
@@ -460,7 +473,8 @@ const diarize: CreateProcessor = async (c) => {
     same = num(c, "same", 0.4),
     most = num(c, "most", 8),
     me = await voiceVector(c, model),
-    HOP = SR,
+    // A finished recording can use more right context without delaying live feedback.
+    HOP = c.overlap ? 5 * SR : SR,
     voices: Voice[] = [],
     blocks = new Map<number, Float32Array | null>();
   let base = -1,
@@ -540,6 +554,11 @@ const diarize: CreateProcessor = async (c) => {
       const a = Math.max(0, frame(k * 1600)),
         b = Math.max(a + 1, Math.min(F, frame((k + 1) * 1600))),
         t = (base + k * 1600) / SR;
+      if (c.overlap) {
+        let both = 0;
+        for (let f = a; f < b; f++) if (on[0]![f]! + on[1]![f]! + on[2]![f]! >= 2) both++;
+        if (both * 2 >= b - a) c.overlap(t, t + 0.1);
+      }
       for (let s = 0; s < 3; s++) {
         const g = map[s]!;
         if (g < 0) continue;
@@ -551,6 +570,8 @@ const diarize: CreateProcessor = async (c) => {
           now && t - now.t1 < 0.35
             ? { ...now, t1: t + 0.1 }
             : { id: `s${count++}`, t0: t, t1: t + 0.1, speaker: g };
+        // Two separate turns can end in the same one-second batch.
+        if (now && now.id !== next.id && changed.has(g)) c.emit("out", "speakers", now);
         open[g] = voices[g]!.me === undefined ? next : { ...next, me: voices[g]!.me };
         changed.add(g);
       }

@@ -1,3 +1,5 @@
+import type { See } from "../see.ts";
+import { count } from "../dom.ts";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
 import { COLUMN, freshId, type BoardNode, type Graph, type Value, type Wire } from "../board.ts";
@@ -264,4 +266,24 @@ export function settle(graph: Graph, node: BoardNode, key: string, base: Values 
   } else if (key === "runs") give(graph, node.id, node.params.runs || null);
   else if (isAction(node) && MOMENTS.some((m) => m === key) && node.params[key] === true)
     give(graph, key, node.params.id);
+}
+
+export const some = (n: number) =>
+    n === 1 ? "פעולה אחת" : n ? `${count(n)} פעולות` : "אין פעולות",
+  nameOf = ({ params }: BoardNode) => String(params.name || "").trim() || "פעולה בלי שם";
+
+/** The projects of all computers, and how many actions each has in a list of its own. */
+export function rowsOf(see: See) {
+  const told = see.each("actions.projects"),
+    groups = see.get("projects.all");
+  if (!told || !groups) return undefined;
+  return groups.flatMap(({ title, on }) => {
+    const found = see.usual(
+      on.flatMap((o) => {
+        const known = told.find((t) => t.env === o.env)?.data.find((p) => p.id === o.id);
+        return known ? [{ ...known, env: o.env }] : [];
+      }),
+    );
+    return found ? [{ ...found, title }] : [];
+  });
 }

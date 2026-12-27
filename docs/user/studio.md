@@ -34,6 +34,27 @@ What you choose here is yours, and the same on all your computers. Only what bel
 
 ## Change a pipeline
 
+In **בדיקה וניטור** you can see when each settings source last answered and which cards are idle or blocked. **בדיקת שמירה ללא הפעלה** reopens a copy of the draft locally and checks whether its settings change in the process. This leaves the saved version untouched. In a collection of canvases you can also choose the canvas that opens first on this device. That choice affects navigation only.
+
+### Voice and file trials
+
+- In **הכתבה**, record a trial. Select a card and move the time slider to compare the sound, threshold and decision at the same instant. An open gate means that audio passed through. The engine may still be waiting for words.
+- In a trial with **קולות אחרים**, choose **פיצול דוברים וחפיפות** to hear the original overlap and an estimate with your own voice reduced. A voice reference is required. Models can take time to download. Separation can leave some of each voice in the other track. Only clips you choose to save appear in the local archive. Tap delete twice to remove a clip.
+- In **תמלול קבצים והקלטות**, choose a recording to test its first minute locally. Some formats take a minute to play through silently. The trial stops before external summarization. Choose the default transcription canvas on the source card.
+- In **אסיסטנט קולי**, saving a change keeps the current call settings. Use **פייפליין לשיחה** to apply the edited version to future calls on this device. A previously activated copy can differ from the canvas.
+
+### Safe previews
+
+In the voice assistant, **ניסוי עם קובץ** substitutes a local recording for the microphone. It shows the text or audio level at the assistant input without contacting a provider, changing your active choice or starting a conversation.
+
+Use **ניסוי החלטה** in Beads to compare the current and proposed completion thresholds without closing a task. In a thread, **הגדרות בפועל** shows which choices will change. You can remember navigation, code map and auto-close preferences on the device and apply them to another draft. Permissions and model choices stay with their original thread.
+
+In **קנבס כללי**, try the local text and gate example. Flip the condition and repeat the run to see where the text stops. Text, switches, logic, text gates, routing and draft previews run locally. Other cards describe a plan. The trial sends no message and starts no automation.
+
+The project actions preview shows the proposed commands and which ones would run automatically. The context preview shows inherited settings, server modes and skill choices. Both use the current draft and leave projects and agent sessions unchanged.
+
+### Edit cards and wires
+
 Tap a step to see what it does and change it. To add one, tap a connection point or a wire, and choose from the steps that can take what comes out there. Drag from one point to another to connect them, or cut a wire to take a step out of the way. What goes in at the start and what comes out at the end stay; what happens between them is yours. A few steps always happen, and those can't be removed.
 
 You don't have to begin with an empty canvas. The button in the corner lists ready ways to work, such as a Magic Composer that corrects your words before it decides, or a dictation that hears only your voice. Choosing one changes nothing until you save, so look around first. In both of them **הרגיל** (the usual) is how it works from the start. To keep a canvas of your own for later, give it a name in the same list. It is then in that list on all your devices.

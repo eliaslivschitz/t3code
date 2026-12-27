@@ -4,7 +4,7 @@ import type {
   HexPhase,
   SpeechStepCard,
   SpeechStepFailure,
-  SpeechStepWire,
+  SpeechStepActivity,
   SpeechSteps,
 } from "@t3tools/contracts";
 
@@ -105,14 +105,14 @@ export interface StudioDictationOps {
 export interface StudioDictationTopics {
   readonly "assistant.active": {
     readonly input: null;
-    readonly data: Pick<AssistantPipeline, "id" | "name"> | null;
+    readonly data: (Pick<AssistantPipeline, "id" | "name"> & { readonly snapshot?: string }) | null;
   };
   "voice.live": {
     readonly input: { readonly key: string; readonly device: boolean; readonly steps: SpeechSteps };
     readonly data: {
       readonly seq: number;
       readonly text: string;
-      readonly activity: readonly SpeechStepWire[];
+      readonly activity: readonly SpeechStepActivity[];
       /** The cards that still hold what they were given. Told where this device runs the steps. */
       readonly working?: readonly string[];
     };

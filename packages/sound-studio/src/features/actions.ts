@@ -3,8 +3,12 @@ import { count } from "../dom.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Docs, Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
+import { ACTIONS_PREVIEW } from "./actions-preview.ts";
 import {
   ACTION,
+  some,
+  nameOf,
+  rowsOf,
   ALL,
   ALONE,
   arrange,
@@ -35,9 +39,6 @@ const ORDER = "order",
     many: true,
     optional: true,
   };
-const some = (n: number) => (n === 1 ? "פעולה אחת" : n ? `${count(n)} פעולות` : "אין פעולות"),
-  nameOf = ({ params }: BoardNode) => String(params.name || "").trim() || "פעולה בלי שם";
-
 const moment = (
   type: string,
   title: string,
@@ -235,21 +236,6 @@ function warningsOf(
   return out;
 }
 
-/** The projects of all computers, and how many actions each has in a list of its own. */
-function rowsOf(see: See) {
-  const told = see.each("actions.projects"),
-    groups = see.get("projects.all");
-  if (!told || !groups) return undefined;
-  return groups.flatMap(({ title, on }) => {
-    const found = see.usual(
-      on.flatMap((o) => {
-        const known = told.find((t) => t.env === o.env)?.data.find((p) => p.id === o.id);
-        return known ? [{ ...known, env: o.env }] : [];
-      }),
-    );
-    return found ? [{ ...found, title }] : [];
-  });
-}
 const DOCS: Docs = {
   title: "הפעולות של מי",
   list(see) {
@@ -354,7 +340,7 @@ export const actions: Pipe = {
       : undefined,
   says: saysOf,
   headline: (values) => some(shownIn(values).actions.length),
-  tabs: [],
+  tabs: [ACTIONS_PREVIEW],
   main: {
     label: "פעולה חדשה",
     icon: "plus",

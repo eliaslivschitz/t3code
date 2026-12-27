@@ -7,7 +7,7 @@ import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
 import { useMatch, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { AudioLinesIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import studioHtml from "../../../../../packages/shared/assets/sound-studio.html?raw";
 import { isElectron } from "../../env";
 import { useTheme } from "../../hooks/useTheme";
@@ -19,6 +19,8 @@ const paint = (frame: HTMLIFrameElement, theme: string, embedded: boolean) => {
   if (!root) return;
   root.style.colorScheme = theme;
   if (root.classList.contains("thread") !== embedded) root.classList.toggle("thread", embedded);
+  if (root.hasAttribute("data-toolbar") !== embedded)
+    root.toggleAttribute("data-toolbar", embedded);
 };
 
 export function StudioPage({
@@ -30,7 +32,7 @@ export function StudioPage({
   place?: StudioPlace | undefined;
   visible: boolean;
   embedded: boolean;
-  publish: PublishStudioControls;
+  publish?: PublishStudioControls | undefined;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -44,11 +46,21 @@ export function StudioPage({
   );
   const [element, setElement] = useState<HTMLIFrameElement | null>(null);
   const session = useRef<StudioSession>(null);
+  const metElement = useRef<HTMLIFrameElement | null>(null);
   const link = useMatch({
     from: "/_chat/studio/{-$feature}",
     shouldThrow: false,
     select: ({ params, search }) => ({ ...search, feature: params.feature }),
     structuralSharing: true,
+  });
+
+  const syncSession = useEffectEvent((opened: StudioSession, frame: Window, origin: string) => {
+    // A fresh session starts with active=true so setActive(true) is a no-op; re-sync the kept
+    // iframe in case it was paused during the standalone <-> embedded route transition.
+    if (visible) frame.postMessage({ t: "active", active: true }, origin);
+    else opened.setActive(false);
+    if (place) opened.show(place);
+    else if (visible) opened.show({ feature: "" });
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page in the frame asks its host window for everything it shows and saves.
@@ -58,7 +70,10 @@ export function StudioPage({
     const { origin } = window;
     const opened = openStudioSession(
       createStudioHost(router),
-      (message) => frame.postMessage(message, origin),
+      (message) => {
+        if (message.t === "ready") metElement.current = element;
+        frame.postMessage(message, origin);
+      },
       undefined,
       publish,
     );
@@ -67,6 +82,12 @@ export function StudioPage({
     };
     window.addEventListener("message", receive);
     session.current = opened;
+    // Switching between standalone /studio and embedded Thread Studio keeps the iframe alive,
+    // so re-greet an already-loaded page to sync its toolbar ownership and watches.
+    if (metElement.current === element) {
+      opened.receive({ t: "hello", v: 1, page: "kept" });
+      syncSession(opened, frame, origin);
+    }
     return () => {
       window.removeEventListener("message", receive);
       session.current = null;

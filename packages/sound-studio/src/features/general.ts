@@ -1,4 +1,5 @@
 import type { Json } from "@t3tools/client-runtime/studio/protocol";
+import { sameCanvas } from "../bind.ts";
 import {
   ANY,
   clean,
@@ -15,6 +16,7 @@ import {
 } from "../board.ts";
 import type { Pipe, Values } from "../pipe.ts";
 import type { Preset } from "../shell.ts";
+import { localSteps, tryGeneral } from "./general-trial.ts";
 
 interface SavedGeneralCanvas {
   readonly id: string;
@@ -54,6 +56,16 @@ const GENERAL_GROUPS: readonly (readonly [string, string])[] = [
 ];
 
 const GENERAL_NODES: readonly NodeDef[] = [
+  {
+    type: "test-switch",
+    group: "source",
+    title: "תנאי לניסוי",
+    hint: "בחירה מקומית של כן או לא לבדיקת שערים וניתוב.",
+    icon: "gate",
+    inputs: [],
+    outputs: [GATE_OUT],
+    fields: [{ id: "on", type: "toggle", label: "התנאי מתקיים", value: true }],
+  },
   // Sources
   {
     type: "mic",
@@ -107,7 +119,7 @@ const GENERAL_NODES: readonly NodeDef[] = [
     hint: "טעינת קובץ קיים, הקלטת Zoom או וידאו.",
     icon: "file",
     inputs: [],
-    outputs: [AUDIO_OUT, VIDEO_OUT],
+    outputs: [AUDIO_OUT, { ...VIDEO_OUT, id: "video" }],
     fields: [
       {
         id: "path",
@@ -356,7 +368,7 @@ const GENERAL_NODES: readonly NodeDef[] = [
     hint: "מזהה אובייקטים, טקסט או תנועה מהמצלמה והופך לתיאור/אירוע.",
     icon: "search",
     inputs: [VIDEO_IN],
-    outputs: [TEXT_OUT, GATE_OUT],
+    outputs: [TEXT_OUT, { ...GATE_OUT, id: "gate" }],
     fields: [
       {
         id: "task",
@@ -434,7 +446,7 @@ const GENERAL_NODES: readonly NodeDef[] = [
     hint: "מריץ סוכן על הקלט (טקסט, שמע מתומלל, ראייה או אירוע).",
     icon: "robot",
     inputs: [ANY_IN],
-    outputs: [TEXT_OUT, ANY_OUT],
+    outputs: [TEXT_OUT, { ...ANY_OUT, id: "data" }],
     fields: [
       { id: "model", label: "מודל", type: "model", none: "ברירת מחדל", value: null },
       {
@@ -453,7 +465,7 @@ const GENERAL_NODES: readonly NodeDef[] = [
     hint: "מחליט אם להמשיך, לעצור או לנתב לפי הקשר.",
     icon: "shield",
     inputs: [ANY_IN],
-    outputs: [GATE_OUT, TEXT_OUT],
+    outputs: [GATE_OUT, { ...TEXT_OUT, id: "text" }],
     fields: [
       {
         id: "question",
@@ -555,7 +567,13 @@ const GENERAL_NODES: readonly NodeDef[] = [
     inputs: [ANY_IN, p("gate", "gate", "תנאי", { optional: true })],
     outputs: [p("yes", ANY, "מתאים"), p("no", ANY, "אחר")],
     fields: [
-      { id: "rule", label: "תנאי פיצול", type: "text", value: "", placeholder: "למשל: דובר = אני" },
+      {
+        id: "rule",
+        label: "כשאין תנאי מחובר, הטקסט מכיל",
+        type: "text",
+        value: "",
+        placeholder: "מילה או ביטוי",
+      },
     ],
   },
 
@@ -692,6 +710,14 @@ const TEMPLATES: readonly {
     graph: () => ({ nodes: [], wires: [] }),
   },
   {
+    title: "ניסוי מקומי · טקסט דרך שער",
+    note: "שנו את התנאי ובדקו אם הטקסט מגיע לפלט. אין שליחה לשיחה.",
+    graph: () =>
+      buildTemplate(["typed-text > gate-text > draft-out", "test-switch > gate/gate-text"], {
+        "typed-text": { text: "בדיקת שער" },
+      }),
+  },
+  {
     title: "מצלמה + מיקרופון + סוכן",
     note: "מחבר וידאו מהמצלמה ושמע מהמיקרופון אל סוכן אחד שמפיק פלט",
     graph: () =>
@@ -745,7 +771,7 @@ export const general: Pipe = {
   note: "לוח חופשי (n8n) לכל שילוב של מצלמה, קול, סוכנים והוקים",
   icon: "boards",
   about:
-    "קנבס אבסטרקטי חופשי שבו אפשר לערבב כל צומת מכל תחום: מצלמה, מיקרופון, ניקוי ותמלול, מודלי ראייה, זיכרון, סוכנים, הוקים ופלטים.",
+    "אפשר לבדוק כאן טקסט, תנאים, שערים וניתוב עד לתצוגת הטיוטה. יתר הכרטיסים מיועדים לתכנון בלבד. ניסוי לא שולח הודעות ולא מפעיל סוכנים.",
   sources: (_doc, server) => (server.has("canvases") ? [{ from: "canvases", paths: [PATH] }] : []),
   topics: ["models"],
   kit: () => GENERAL_KIT,
@@ -756,11 +782,15 @@ export const general: Pipe = {
       if (!base) return undefined;
       const saved = listOf(base);
       return [
-        {
-          id: BLANK_ID,
-          title: "קנבס ריק חדש",
-          note: "התחלה נקייה · הוסף כל צומת מכל תחום",
-        },
+        ...(saved.some((c) => c.id === BLANK_ID)
+          ? []
+          : [
+              {
+                id: BLANK_ID,
+                title: "קנבס ריק חדש",
+                note: "התחלה נקייה · הוסף כל צומת מכל תחום",
+              },
+            ]),
         ...saved.map((c) => ({
           id: c.id,
           title: c.name,
@@ -772,7 +802,6 @@ export const general: Pipe = {
     newId: () => `general-${freshId()}`,
     has: (values, id) => id === BLANK_ID || listOf(values).some((c) => c.id === id),
     without: (values, id) => {
-      if (id === BLANK_ID) return undefined;
       const saved = listOf(values);
       if (!saved.some((c) => c.id === id)) return undefined;
       return { ...values, [PATH]: saved.filter((c) => c.id !== id) as unknown as Json };
@@ -784,7 +813,7 @@ export const general: Pipe = {
     })),
   },
   toGraph(values, _see, doc) {
-    if (!doc || doc === BLANK_ID) return { nodes: [], wires: [] };
+    if (!doc) return { nodes: [], wires: [] };
     const found = listOf(values).find((c) => c.id === doc)?.graph;
     return found ? clean(GENERAL_KIT, structuredClone(found)) : { nodes: [], wires: [] };
   },
@@ -792,18 +821,19 @@ export const general: Pipe = {
     if (!doc) return { values: base, problems: [], warnings: [] };
     const saved = listOf(base);
     const isBlank = doc === BLANK_ID;
-    if (isBlank && graph.nodes.length === 0) {
+    if (isBlank && graph.nodes.length === 0 && !saved.some((c) => c.id === doc)) {
       return { values: base, problems: [], warnings: [] };
     }
-    const targetId = isBlank ? `general-${freshId()}` : doc;
-    const existing = saved.find((c) => c.id === targetId);
+    const existing = saved.find((c) => c.id === doc);
+    if (existing && sameCanvas(existing.graph, graph))
+      return { values: base, problems: [], warnings: [] };
     const nextItem: SavedGeneralCanvas = {
-      id: targetId,
+      id: doc,
       name: existing?.name ?? `קנבס חופשי ${saved.length + 1}`,
       graph,
     };
     const nextList = existing
-      ? saved.map((c) => (c.id === targetId ? nextItem : c))
+      ? saved.map((c) => (c.id === doc ? nextItem : c))
       : [...saved, nextItem];
     return {
       values: { ...base, [PATH]: nextList as unknown as Json },
@@ -811,7 +841,16 @@ export const general: Pipe = {
       warnings: [],
     };
   },
-  lacks: () => "קנבס תכנון חופשי (n8n) · נשמר ומסתנכרן גם עם סוכנים",
+  lacks: (node) => (localSteps.has(node.type) ? undefined : "תכנון בלבד · לא מופעל בניסוי המקומי"),
+  main: {
+    label: "ניסוי מקומי",
+    icon: "play",
+    playWhileEditing: true,
+    run(desk) {
+      desk.look(tryGeneral(desk.board.graph));
+      desk.openTab("verify");
+    },
+  },
   says(node) {
     switch (node.type) {
       case "agent-step":

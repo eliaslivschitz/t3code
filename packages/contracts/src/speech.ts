@@ -4,7 +4,12 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { SpeechStepCard, SpeechStepFailure, SpeechSteps, SpeechStepWire } from "./speechSteps.ts";
+import {
+  SpeechStepCard,
+  SpeechStepFailure,
+  SpeechSteps,
+  SpeechStepActivity,
+} from "./speechSteps.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -580,13 +585,13 @@ export const SpeechStreamEvent = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("update"),
-    activity: Schema.optionalKey(Schema.Array(SpeechStepWire)),
+    activity: Schema.optionalKey(Schema.Array(SpeechStepActivity)),
     revision: Schema.Int,
     text: Schema.NullOr(SpeechStreamText),
   }),
   Schema.Struct({
     type: Schema.Literal("hex-update"),
-    activity: Schema.optionalKey(Schema.Array(SpeechStepWire)),
+    activity: Schema.optionalKey(Schema.Array(SpeechStepActivity)),
     sessionId: Schema.String,
     seq: Schema.Int,
     add: Schema.String,

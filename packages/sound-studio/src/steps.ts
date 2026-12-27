@@ -1,6 +1,11 @@
 // Dictation through the steps that the user drew, for whoever runs it: a server or a phone. It uses
 // only `chain`, so that it needs neither the types of Node nor those of a browser.
-import type { SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
+import type {
+  SpeechStepActivity,
+  SpeechStepReading,
+  SpeechStepCard,
+  SpeechSteps,
+} from "@t3tools/contracts";
 import {
   Chain,
   decodeVoice,
@@ -266,7 +271,7 @@ export type StepsReply = {
   readonly problems: ReadonlyArray<ChainProblem>;
   /** What each step did so far, when a way is only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
-  readonly activity?: readonly ChainWire[];
+  readonly activity?: readonly SpeechStepActivity[];
   /** The steps that still hold something they were given, when a way is only tried. */
   readonly working?: readonly string[];
 };
@@ -280,14 +285,72 @@ export const triedCards = (
   ...[...failed].map(([id, why]) => ({ ...cards.find((c) => c.id === id), id, failed: why })),
 ];
 
+function observe(kind: Kind, item: Item): SpeechStepReading {
+  if (kind === "audio") {
+    const { t, x, gateOpen } = item as AudioItem;
+    const rms = loudness(x);
+    return {
+      at: Math.round(t / 16),
+      end: Math.round((t + x.length) / 16),
+      state:
+        gateOpen === false ? "blocked" : rms >= 0.002 ? (gateOpen ? "open" : "sound") : "quiet",
+      value: Math.round(20 * Math.log10(Math.max(0.000001, rms))),
+    };
+  }
+  if (kind === "gate") {
+    const { t, n, on, v, inputs, veto } = item as GateItem;
+    return {
+      at: Math.round(t / 16),
+      end: Math.round((t + n) / 16),
+      state: on ? "yes" : "no",
+      value: Math.round(v * 1000) / 1000,
+      ...(inputs && { inputs }),
+      ...(veto !== undefined && { veto }),
+    };
+  }
+  const { t0, t1 } = item as TextItem | EventItem | SpeakerItem;
+  const text = kind === "text" ? (item as TextItem) : undefined;
+  return {
+    at: Math.round(t0 * 1000),
+    end: Math.round(t1 * 1000),
+    state: !text ? "event" : !text.text.trim() ? "empty" : text.final ? "final" : "partial",
+  };
+}
+
 /** What the nodes of a tried way gave, in short. */
 class Trace {
-  readonly activity = new Set<ChainWire>();
+  private readonly activity = new Map<ChainWire, SpeechStepReading[]>();
+  private readonly failed = new Set<ChainWire>();
+  failure(out: ChainWire) {
+    this.failed.add(out);
+    if (!this.activity.has(out)) this.activity.set(out, []);
+  }
+  passed(wire: ChainWire, kind: Kind, item: Item) {
+    const readings = this.activity.get(wire) ?? [];
+    this.activity.set(wire, readings);
+    const reading = observe(kind, item);
+    const last = readings.at(-1);
+    // A fast detector can emit several frames per tenth. Preserve every decision change.
+    if (
+      last &&
+      last.state === reading.state &&
+      last.inputs === reading.inputs &&
+      last.end === reading.at &&
+      reading.end - last.at <= 100
+    ) {
+      readings[readings.length - 1] = { ...reading, at: last.at };
+    } else readings.push(reading);
+  }
   readonly working = new Set<string>();
 
   /** What moved since this was last asked, and who has not finished with what it was given. */
   drain() {
-    const activity = [...this.activity];
+    const activity = [...this.activity].map(([wire, readings]) => ({
+      ...wire,
+      readings,
+      ...(this.failed.has(wire) && { failed: true }),
+    }));
+    this.failed.clear();
     this.activity.clear();
     return { activity, working: [...this.working] };
   }
@@ -470,7 +533,7 @@ export class StepsDictation {
     for (const w of this.graph.wires) {
       if (w.from !== "engine") continue;
       if (this.rewrites.has(w.to)) this.hold(w.to, open);
-      if (w.to === "draft" && before !== this.engineTentative) this.trace?.activity.add(w);
+      if (w.to === "draft" && before !== this.engineTentative) this.trace?.passed(w, "text", open);
     }
     if (last && !this.engineEnded) {
       this.engineEnded = true;
@@ -656,8 +719,9 @@ export class StepsDictation {
       },
       ...(this.trace && {
         gave: (node, kind, item) => this.trace?.add(node, kind, item),
-        passed: (wire) => {
-          this.trace?.activity.add(wire);
+        passed: (wire, kind, item) => {
+          if (turn !== this.turn) return;
+          this.trace?.passed(wire, kind, item);
           this.host.moved?.();
         },
         working: (node, on) => {
@@ -673,6 +737,8 @@ export class StepsDictation {
       fail: (node, message) => {
         if (turn !== this.turn) return;
         const type = this.graph.nodes.find((n) => n.id === node)?.type ?? "";
+        if (this.trace)
+          for (const wire of this.graph.wires) if (wire.from === node) this.trace.failure(wire);
         this.broken ??= { id: node, type, message };
       },
     });
@@ -700,7 +766,10 @@ export class StepsDictation {
       }
       if (text.text.trim()) this.adds.push(this.script.named(text).text.trim());
       this.drafted = Math.max(this.drafted, text.t1);
-    } else if (Object.hasOwn(EXTRA_SINKS, node) && kind === "text") {
+    } else if (
+      kind === "text" &&
+      this.graph.nodes.some((n) => n.id === node && Object.hasOwn(EXTRA_SINKS, n.type))
+    ) {
       this.trace?.add(node, kind, item);
     } else if (kind === "text" && this.rewrites.has(node)) this.hold(node, item as TextItem);
   }

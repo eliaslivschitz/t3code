@@ -8,6 +8,7 @@ import {
   isExtra,
   known,
   mend,
+  wireKey,
   type BoardNode,
   type Graph,
   type NodeDef,
@@ -145,6 +146,27 @@ export class PipeEdit {
     const graph = this.pipe.toGraph(values, this.see, this.doc),
       path = this.extras();
     return path === undefined ? graph : withSaved(this.board.kit, graph, values[path] ?? null);
+  }
+  /** Reopen the proposed settings with this feature's own reader, without writing to any host. */
+  testSave() {
+    const values = this.reading.values;
+    const reopened = this.toGraph(values);
+    const graph = clean(this.board.kit, reopened);
+    const again = this.fromGraph(graph, values);
+    // Named pipelines persist the drawing itself. Their reader may already have removed
+    // unsupported cards or wires before the second pass. Derived layouts can renumber cards.
+    const expected = ["assistant", "transcription", "general"].includes(this.pipe.id)
+      ? this.board.graph
+      : reopened;
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    const edges = new Set(graph.wires.map(wireKey));
+    return {
+      missing:
+        expected.nodes.filter((n) => !ids.has(n.id)).length +
+        expected.wires.filter((w) => !edges.has(wireKey(w))).length,
+      problems: again.problems,
+      changed: changesBetween(values, again.values).map((change) => change.path),
+    };
   }
   protected fromGraph(graph: Graph, base: Values): Reading {
     const { kit } = this.board,

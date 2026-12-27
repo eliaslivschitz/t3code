@@ -19,6 +19,34 @@ export type SpeechStepNode = typeof SpeechStepNode.Type;
 export const SpeechStepWire = Schema.Struct({ from: Name, out: Name, to: Name, in: Name });
 export type SpeechStepWire = typeof SpeechStepWire.Type;
 
+/** Trial-only observations use the audio clock in milliseconds. No samples or words. */
+export const SpeechStepReading = Schema.Struct({
+  at: Schema.Finite,
+  end: Schema.Finite,
+  state: Schema.Literals([
+    "sound",
+    "quiet",
+    "blocked",
+    "open",
+    "yes",
+    "no",
+    "partial",
+    "final",
+    "empty",
+    "event",
+  ]),
+  value: Schema.optionalKey(Schema.Finite),
+  inputs: Schema.optionalKey(Schema.String),
+  veto: Schema.optionalKey(Schema.Union([Schema.Literal("quiet"), Schema.Finite])),
+});
+export type SpeechStepReading = typeof SpeechStepReading.Type;
+export const SpeechStepActivity = Schema.Struct({
+  ...SpeechStepWire.fields,
+  readings: Schema.optionalKey(Schema.Array(SpeechStepReading)),
+  failed: Schema.optionalKey(Schema.Boolean),
+});
+export type SpeechStepActivity = typeof SpeechStepActivity.Type;
+
 /** A voice that the user recorded, so that a node can tell it from others. */
 export const SpeechStepVoice = Schema.Struct({
   name: Schema.String.check(Schema.isMaxLength(200)),

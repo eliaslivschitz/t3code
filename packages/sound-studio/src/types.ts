@@ -7,6 +7,7 @@ export type Kind = "audio" | "gate" | "text" | "speakers" | "events";
 
 /** Contiguous 16 kHz mono samples; `t` is the index of the first one since the run began. */
 export interface AudioItem {
+  readonly gateOpen?: boolean;
   readonly t: number;
   readonly x: Float32Array;
   /** The same sound at FULL samples a second, from a node that makes its own. Only for playing. */
@@ -14,6 +15,9 @@ export interface AudioItem {
 }
 /** One yes/no reading over [t, t + n); `v` runs from 0 to 1 and `on` is the node's decision. */
 export interface GateItem {
+  readonly inputs?: string;
+  /** Unscored quiet or the single half-second score that vetoed the longer average. */
+  readonly veto?: "quiet" | number;
   readonly t: number;
   readonly n: number;
   readonly v: number;
@@ -82,6 +86,8 @@ export interface RunOptions {
 
 /** What a processor may use. It never sees the graph, the page or the device it runs on. */
 export interface NodeContext {
+  /** Raw simultaneous speech, including speakers too brief for a stable identity. */
+  readonly overlap?: (t0: number, t1: number) => void;
   readonly profile?: import("../chain.d.ts").VoiceProfile | undefined;
   readonly params: Params;
   readonly emit: <K extends Kind>(port: string, kind: K, item: Items[K]) => void;

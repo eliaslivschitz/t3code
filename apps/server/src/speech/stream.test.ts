@@ -564,7 +564,21 @@ it.live.each([false, true])("streams every sample to Hex once (trial=%s)", (tria
     expect(heard).toEqual([0, ...spoken.subarray(0, -1)]);
     if (trial) {
       expect(events[0]).toMatchObject({ trial: true });
-      expect(events[1]).toMatchObject({ activity: [{ from: "mic", to: "hold" }] });
+      expect(events[1]).toMatchObject({
+        activity: [
+          {
+            from: "mic",
+            to: "hold",
+            readings: expect.arrayContaining([
+              expect.objectContaining({
+                at: 0,
+                end: expect.any(Number),
+                state: expect.stringMatching(/^(sound|quiet)$/),
+              }),
+            ]),
+          },
+        ],
+      });
       expect(events).toContainEqual(
         expect.objectContaining({
           type: "hex-update",

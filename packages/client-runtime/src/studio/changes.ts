@@ -3,7 +3,21 @@
  * draft over when something changed elsewhere, so it must not import any runtime code.
  */
 import type { StudioChange } from "./coreProtocol.ts";
-import type { Json } from "./protocol.ts";
+import type { AssistantPipeline, Json } from "./protocol.ts";
+
+/** A small change indicator for the Studio UI. Keep local recordings and instructions off the bridge. */
+export function assistantSnapshotKey(input: AssistantPipeline): string {
+  const { steps, mode, provider, speak, instructions } = input;
+  // Object property order can change when the host decodes the stored copy.
+  const text = JSON.stringify({ steps, mode, provider, speak, instructions }, (_, value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : value,
+  );
+  let key = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) key = Math.imul(key ^ text.charCodeAt(i), 0x01000193);
+  return `${text.length}-${(key >>> 0).toString(36)}`;
+}
 
 const isObject = (value: Json): value is { readonly [key: string]: Json } =>
   value !== null && typeof value === "object" && !Array.isArray(value);

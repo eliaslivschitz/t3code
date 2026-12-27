@@ -6,6 +6,7 @@ import {
   summarizeSpeakers,
   type PlayableTrack,
 } from "./speaker-track.ts";
+import { suppressVoice } from "./split-recording.ts";
 import type { SpeakerItem } from "./types.ts";
 
 function memoryTrack(samples: Float32Array, rate = 16_000): PlayableTrack {
@@ -20,6 +21,20 @@ function memoryTrack(samples: Float32Array, rate = 16_000): PlayableTrack {
 }
 
 describe("speaker-track", () => {
+  it("keeps the other source during continuous overlap even with reversed reference polarity", () => {
+    const owner = Float32Array.from(
+      { length: 16000 },
+      (_, i) => 0.45 * Math.sin((2 * Math.PI * i) / 32),
+    );
+    const other = owner.map((_, i) => 0.25 * Math.sin((2 * Math.PI * i) / 8));
+    const mix = owner.map((v, i) => v + other[i]!);
+    const separated = suppressVoice(
+      mix,
+      owner.map((v) => -v),
+    );
+    const error = separated.reduce((sum, v, i) => sum + (v - other[i]!) ** 2, 0);
+    expect(Math.sqrt(error / mix.length)).toBeLessThan(0.015);
+  });
   it("distinguishes rapid speaker changes from actual simultaneous speech", () => {
     const items = [
       { id: "a1", t0: 0, t1: 1, speaker: 0 },

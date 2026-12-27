@@ -17,6 +17,7 @@ import { liveCallSession } from "../voice-input/geminiLiveMobileSession";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { studioThreadId, ThreadId } from "@t3tools/contracts";
 import type { ThreadStudioControls } from "@t3tools/client-runtime/studio/session";
 import type { ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
@@ -191,6 +192,7 @@ export function NewTaskDraftScreen(props: {
   });
   const [studioOpen, setStudioOpen] = useState(props.studioPlace !== undefined);
   const [studioControls, publishStudio] = useState<ThreadStudioControls | null>(null);
+  const navigationHeaderHeight = useBarOverlap();
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
@@ -840,7 +842,9 @@ export function NewTaskDraftScreen(props: {
           />
         }
       >
-        <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+        <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
+          <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+        </View>
       </ThreadScreenFallback>
     );
   }
@@ -1169,7 +1173,9 @@ export function NewTaskDraftScreen(props: {
             />
           }
         >
-          <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+          <View className="flex-1 bg-thread-canvas" style={{ marginTop: navigationHeaderHeight }}>
+            <ThreadStudio params={props.studioPlace} publish={publishStudio} />
+          </View>
         </ThreadScreenFallback>
       );
     }

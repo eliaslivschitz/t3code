@@ -20,7 +20,7 @@ import {
   getEnvironmentSpeechStatus,
   trySpeechSteps,
 } from "../voice-input/environment.ts";
-import { applyChanges } from "./changes.ts";
+import { applyChanges, assistantSnapshotKey } from "./changes.ts";
 import { liveTrial, trialFrame } from "./dictationTrial.ts";
 import { Changes, first, Paths, pick } from "./coreHandlers.ts";
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
@@ -318,7 +318,13 @@ export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
           // A broken snapshot still needs a way to clear or replace it.
           return emit({ id: "", name: "" });
         }
-        emit(current && { id: current.id, name: current.name });
+        emit(
+          current && {
+            id: current.id,
+            name: current.name,
+            snapshot: assistantSnapshotKey(current),
+          },
+        );
       };
       tell();
       return store.subscribe(tell);

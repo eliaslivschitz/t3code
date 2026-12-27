@@ -217,6 +217,7 @@ export class Shell {
   private wanted = "";
   /** What the studio itself showed last, for coming back from a canvas that stands alone. */
   private readonly usual: string;
+  readonly workerSource: string;
   private last: string | undefined;
   private closing: (() => void | Promise<void>) | undefined;
   private from: Element | null = null;
@@ -253,9 +254,11 @@ export class Shell {
     features: readonly (Feature | Elsewhere)[],
     chosen: (id: string) => void,
     usual: string,
+    workerSource: string,
     server?: Server,
   ) {
     this.usual = usual;
+    this.workerSource = workerSource;
     this.features = features;
     this.chosen = chosen;
     this.server = server;

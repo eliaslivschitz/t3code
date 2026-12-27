@@ -13,11 +13,17 @@ import { button, complain, count, h } from "../dom.ts";
 import type { PipeEdit } from "../pipe-edit.ts";
 import type { Docs, Note, Pipe, PipeDesk, Values } from "../pipe.ts";
 import type { See } from "../see.ts";
+import { CONTEXT_PREVIEW } from "./context-preview.ts";
 import {
   ALL,
   arrange,
   draw,
   inUse,
+  agentsOf,
+  TAKES_SKILLS,
+  ONLY_OURS,
+  OF_MEMORY,
+  RULES_LIMIT,
   LINK,
   isAll,
   isServer,
@@ -38,18 +44,8 @@ const WAY = "way",
   list = (names: readonly string[]) =>
     names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ו־${names.at(-1)}`;
 
-/** Agents that take the switches of the skills. The others load their own skills in any case. */
-const TAKES_SKILLS = ["claudeAgent", "codex", "opencode"],
-  /** Agents that get the tools of T3 Code, and no other server from it. */
-  ONLY_OURS = ["muse", "pi"],
-  /** The memory of T3 Code keeps a copy in these two, whoever else uses them. */
-  OF_MEMORY = ["honcho", "lobu"];
 const forMemory = (server: string, values: Values) =>
   OF_MEMORY.includes(server) && values[MEMORY] === true;
-const agentsOf = (see: See, fits: (driver: string) => boolean) => [
-  ...new Set(see.providers.filter((p) => fits(p.driver)).map((p) => p.name)),
-];
-
 const NAMES: Readonly<Record<Mode, string>> = {
     always: "תמיד",
     "on-demand": "לפי דרישה",
@@ -627,7 +623,7 @@ export const context: Pipe = {
     return {
       values,
       problems:
-        String(values[OWN] ?? "").length > 8000
+        String(values[OWN] ?? "").length > RULES_LIMIT
           ? [{ node: "rules", text: "ההוראות ארוכות מדי. עד 8,000 תווים" }]
           : [],
       warnings: warningsOf(graph, base, values, see, doc),
@@ -664,6 +660,6 @@ export const context: Pipe = {
         : "בלי שרתים";
   },
   presets: presetsOf,
-  tabs: [],
+  tabs: [CONTEXT_PREVIEW],
   main: { label: "פרויקט אחר", icon: "folder", run: (desk) => desk.shell.boards() },
 };

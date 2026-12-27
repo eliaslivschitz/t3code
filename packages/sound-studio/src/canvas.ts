@@ -32,6 +32,7 @@ export interface Face {
   foot(id: string): readonly [text: string, look: "" | "failed" | "slow" | "off"];
   /** Current work, independent of the path of a completed run. */
   active?(part: string | Wire): boolean;
+  tone?(part: string | Wire): string | undefined;
   /** The cards on the way a shown run took. Without it nothing is lit or faded. */
   readonly path?: { has(id: string): boolean } | undefined;
   /** Whether that run took a wire between two of its cards. Without it, all of them. */
@@ -649,6 +650,8 @@ export class CanvasView {
     const viewRect = this.view.getBoundingClientRect();
     for (const [id, p] of this.parts) {
       // A run can finish offscreen. Panning back after the last tick only moves the canvas.
+      const tone = this.face.tone?.(id) ?? "";
+      if (p.el.dataset.tone !== tone) p.el.dataset.tone = tone;
       p.el.classList.toggle("flowing", this.face.active?.(id) ?? false);
       p.el.classList.toggle("lit", path?.has(id) ?? false);
       p.el.classList.toggle("faded", path !== undefined && !path.has(id));
@@ -674,8 +677,11 @@ export class CanvasView {
       p.el.classList.toggle("slow", look === "slow");
       p.el.classList.toggle("off", look === "off");
     }
-    for (const [wire, line] of this.lines)
+    for (const [wire, line] of this.lines) {
+      const tone = this.face.tone?.(wire) ?? "";
+      if (line.dataset.tone !== tone) line.dataset.tone = tone;
       line.classList.toggle("flowing", this.face.active?.(wire) ?? false);
+    }
   }
 
   private portsOf = (id: string, side: "in" | "out") =>
@@ -684,9 +690,10 @@ export class CanvasView {
     const el = this.parts.get(id)?.el;
     if (!el) return undefined;
     const list = this.portsOf(id, side),
-      i = list.findIndex((p) => p.id === port),
-      // Uses rendered offsetLeft/offsetTop so wires track expanded cards and temporary shifts cleanly.
-      x = el.offsetLeft + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
+      i = list.findIndex((p) => p.id === port);
+    if (i < 0) return undefined;
+    // Use rendered offsets so wires track expanded cards and temporary shifts.
+    const x = el.offsetLeft + (el.offsetWidth * (2 * i + 1)) / (2 * list.length);
     return { x, y: side === "in" ? el.offsetTop : el.offsetTop + el.offsetHeight };
   }
   private curve(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -755,6 +762,7 @@ export class CanvasView {
       if (faded) line.classList.add("faded");
       else if (face.path) line.classList.add("lit");
       if (wireAdded) line.classList.add("wire-added");
+      line.dataset.tone = face.tone?.(w) ?? "";
       if (face.active?.(w)) line.classList.add("flowing");
       this.lines.set(w, line);
       add(d, "grab").dataset.wire = String(i);

@@ -8,6 +8,7 @@ import { Server } from "./server.ts";
 import { thread } from "./features/thread.ts";
 import { Shell, type Elsewhere, type Feature, type Listed } from "./shell.ts";
 import { Store } from "./store.ts";
+import workerSource from "studio:worker";
 
 const store = await Store.open(),
   { server, place } = await Server.meet(),
@@ -33,7 +34,13 @@ for (const pipe of [...PIPES, ...OF_DEVICE])
 if (server?.has("thread.save")) features.push(pipeFeature(thread, server, store));
 
 const last = await store.get<string>("feature"),
-  shell = new Shell(features, (id) => void store.set("feature", id), last ?? SOUND.id, server);
+  shell = new Shell(
+    features,
+    (id) => void store.set("feature", id),
+    last ?? SOUND.id,
+    workerSource,
+    server,
+  );
 await (place ? shell.visit(place) : shell.open(last ?? SOUND.id)).catch((e: unknown) => {
   report(e);
   return shell.open("");

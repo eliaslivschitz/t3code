@@ -1,3 +1,4 @@
+import type { See } from "../see.ts";
 import type { Json, StudioToolUse } from "@t3tools/client-runtime/studio/protocol";
 import { bind, readFrom, shownOn } from "../bind.ts";
 import { COLUMN, type BoardNode, type Graph, type Params, type Wire } from "../board.ts";
@@ -221,3 +222,14 @@ export function read(graph: Graph, base: Values, doc: string): Values {
   }
   return next;
 }
+
+export const RULES_LIMIT = 8000;
+/** Agents that take the switches of the skills. The others load their own skills in any case. */
+export const TAKES_SKILLS = ["claudeAgent", "codex", "opencode"],
+  /** Agents that get the tools of T3 Code, and no other server from it. */
+  ONLY_OURS = ["muse", "pi"],
+  /** The memory of T3 Code keeps a copy in these two, whoever else uses them. */
+  OF_MEMORY = ["honcho", "lobu"];
+export const agentsOf = (see: See, fits: (driver: string) => boolean) => [
+  ...new Set(see.providers.filter((p) => fits(p.driver)).map((p) => p.name)),
+];

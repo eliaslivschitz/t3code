@@ -265,14 +265,18 @@ async function work(key: string, entry: Entry) {
       if (entry.closed) return;
       if (entry.assistant && reply.problems.length) throw new Error(reply.problems[0]!.message);
       report(key, entry, reply.problems);
-      if (entry.verified && reply.problems.length)
+      if (entry.verified && reply.problems.length) {
+        if (reply.activity?.length) moving(key, entry, { activity: reply.activity, working: [] });
         throw new Error("לא ניתן לאמת את הקול. ההכתבה נעצרה.");
+      }
       // The step that hears is gone, and there is nobody else here who could.
       if (entry.assistant === "audio") {
         if (reply.heard.length) post({ op: "audio", key, pcm: base64(pcm16(reply.heard)) });
       } else if (reply.usesEngine)
         throw new Error(reply.problems.at(-1)?.message ?? "אין כאן מי שמתמלל");
       if (last) {
+        // Keep the last gated samples in the trial history without committing final words twice.
+        if (reply.activity?.length) moving(key, entry, { activity: reply.activity, working: [] });
         const save = entry.learning?.candidate();
         if (save) candidate = { key, save };
         return post({

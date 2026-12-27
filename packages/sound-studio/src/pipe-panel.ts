@@ -3,6 +3,22 @@ import { differences } from "./differences.ts";
 import { button, complain, fill, h, icon } from "./dom.ts";
 import type { Note, PipeDesk } from "./pipe.ts";
 import type { Panel } from "./shell.ts";
+import type { Source } from "./pipe-edit.ts";
+
+const SOURCE: Record<Source["from"], string> = {
+  settings: "הגדרות",
+  phone: "מכשיר",
+  tasks: "משימות",
+  memory: "זיכרון",
+  tools: "כלים",
+  canvases: "קנבסים",
+  actions: "פעולות",
+  aloud: "הקראה",
+  voice: "קול",
+  "voice.preferences": "העדפות קול",
+  thread: "שיחה",
+  "magic.rules": "כללי כתיבה",
+};
 
 export interface TabView {
   /** Kept while other tabs are open, so what was typed or found there stays. */
@@ -40,6 +56,103 @@ export const line = (
         body,
         icon("next"),
       );
+};
+
+/** A local rehearsal. No settings, tasks, recordings or project commands leave the page. */
+const CHECK: Tab = {
+  id: "verify",
+  title: "בדיקה וניטור",
+  open(desk) {
+    const result = h("div", { class: "story" }),
+      live = h("div", { class: "story" }),
+      controls = h("div", { class: "actions" }),
+      el = h("div", { class: "pipe-state" }, live, controls, result);
+    let tested: typeof desk.reading | undefined;
+    const test = () => {
+      tested = desk.reading;
+      try {
+        const { missing, problems, changed } = desk.testSave();
+        fill(
+          result,
+          h("h3", {}, "פתיחה מחדש של הטיוטה"),
+          !missing && !problems.length && !changed.length && h("p", {}, "ההגדרות חזרו ללא שינוי"),
+          missing > 0 &&
+            h("p", { class: "bad" }, `כרטיסים או חיבורים שלא עברו את הבדיקה · ${missing}`),
+          changed.map((path) =>
+            h("small", { class: "warn" }, "הערך משתנה בפתיחה מחדש · ", h("bdi", {}, path)),
+          ),
+          problems.map((n) => line(desk, n, { look: "bad" })),
+          h("small", { class: "dim" }, "בדיקה מקומית של ההגדרות. לא נשמר דבר ולא הופעלו פעולות."),
+        );
+      } catch (e) {
+        fill(
+          result,
+          h("p", { class: "bad" }, e instanceof Error ? e.message : "לא ניתן לפתוח את הטיוטה"),
+        );
+      }
+    };
+    return {
+      el,
+      update() {
+        const { base, board, reading, sourcesNow, run, saveAction } = desk;
+        if (tested !== reading) result.replaceChildren();
+        fill(
+          live,
+          h("h3", {}, "עדכון אחרון מכל מקור"),
+          !sourcesNow.size && h("small", {}, "אין מקור מחובר לקנבס הזה"),
+          [...sourcesNow].map(([s, status]) =>
+            line(
+              desk,
+              {
+                text:
+                  status.error ??
+                  (status.at
+                    ? new Date(status.at).toLocaleTimeString("he-IL")
+                    : s.late
+                      ? "ממתין · אופציונלי"
+                      : "ממתין לנתונים"),
+              },
+              { title: SOURCE[s.from], look: status.error ? "bad" : "" },
+            ),
+          ),
+          saveAction.blocked && h("small", { class: "warn" }, saveAction.blocked),
+          run && h("strong", {}, run.title),
+          base &&
+            h(
+              "h3",
+              {},
+              `${board.graph.nodes.length} כרטיסים · ${board.graph.wires.length} חיבורים`,
+            ),
+          reading.problems.map((n) => line(desk, n, { look: "bad" })),
+          board.graph.nodes.map((node) => {
+            const info =
+              desk.capture?.meter(node.id) ??
+              run?.says.get(node.id)?.[0] ??
+              desk.still(node.id) ??
+              desk.lacks(node);
+            return info
+              ? line(desk, { node: node.id, text: info }, { title: desk.nameOf(node) })
+              : undefined;
+          }),
+        );
+        fill(
+          controls,
+          base &&
+            button("בדיקת שמירה ללא הפעלה", "check", test, {
+              class: "b main",
+              disabled: !!desk.capture || !!reading.problems.length || !board.graph.nodes.length,
+            }),
+          desk.canSetStart &&
+            button(
+              desk.startHere ? "לחזור לקנבס האחרון בפתיחה" : "לפתוח קנבס זה כברירת מחדל במכשיר",
+              "boards",
+              () => void desk.toggleStart().catch(complain),
+              { class: "b" },
+            ),
+        );
+      },
+    };
+  },
 };
 
 /** How the pipeline stands: what is wrong, what is worth knowing, and what saving would change. */
@@ -145,7 +258,7 @@ export class PipePanel implements Panel {
 
   constructor(desk: PipeDesk) {
     this.desk = desk;
-    this.tabs = [STATE, ...desk.pipe.tabs];
+    this.tabs = [STATE, ...desk.pipe.tabs, CHECK];
   }
   get titles() {
     return this.tabs.map((t) => t.title).join(" · ");
@@ -191,7 +304,14 @@ export class PipePanel implements Panel {
   render() {
     this.views.get(this.open)?.update?.();
   }
-  tick() {}
+  private nextMeter = 0;
+  tick() {
+    if (this.open !== CHECK.id || !this.desk.capture || !this.pane?.offsetParent) return;
+    const now = performance.now();
+    if (now < this.nextMeter) return;
+    this.nextMeter = now + 250;
+    this.render();
+  }
   /** Follows live things only while someone can see them. */
   redraw() {
     this.hidden();

@@ -306,6 +306,47 @@ it("never replays unverified sound when a required voice check is missing or fai
   }
 });
 
+it("reports silence and a closed gate separately even when every wire carried data", async () => {
+  const { graph } = shape({
+    nodes: [node("vad"), node("gate", "gate-audio", { before: 0 })],
+    wires: [
+      wire("mic", "vad"),
+      wire("mic", "gate"),
+      wire("vad", "gate.gate"),
+      wire("gate", "engine"),
+      wire("engine", "draft"),
+    ],
+  });
+  for (const [on, audio, expected] of [
+    [0, spoken, "blocked"],
+    [1, spoken, "open"],
+    [1, new Float32Array(FRAME), "quiet"],
+  ] as const) {
+    const trial = new StepsDictation(
+      graph,
+      "trial",
+      {
+        run: async () => ({ output: { type: "float32", data: Float32Array.of(on), dims: [1, 1] } }),
+        bytes: nobody,
+        drop: () => undefined,
+        rewrite: nobody,
+      },
+      [],
+      true,
+    );
+    try {
+      const reply = await trial.sound(audio.slice(0, FRAME), false);
+      const first = (from: string) => reply.activity?.find((w) => w.from === from)?.readings?.[0];
+      expect(first("vad")).toMatchObject({ at: 0, state: on ? "yes" : "no", value: on });
+      expect(first("gate")).toMatchObject({ at: 0, state: expected });
+      expect(reply.heard.some((x) => x !== 0)).toBe(expected === "open");
+      expect(trial.progress()?.activity).toHaveLength(0);
+    } finally {
+      await trial.close();
+    }
+  }
+});
+
 it("keeps other-voices sink wired without mixing secondary speech into the draft", async () => {
   const graph = {
     nodes: [

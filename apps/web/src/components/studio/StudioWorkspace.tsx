@@ -21,7 +21,9 @@ import {
   Maximize2Icon,
   PlayIcon,
   PlusIcon,
+  Redo2Icon,
   SquareIcon,
+  Undo2Icon,
   WorkflowIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -118,6 +120,26 @@ export function ThreadStudioToolbar() {
         <Button
           variant="ghost"
           size="icon-sm"
+          disabled={!controls.canUndo}
+          aria-label={gt`Undo`}
+          title={gt`Undo`}
+          onClick={controls.undo}
+        >
+          <Undo2Icon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          disabled={!controls.canRedo}
+          aria-label={gt`Redo`}
+          title={gt`Redo`}
+          onClick={controls.redo}
+        >
+          <Redo2Icon className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
           aria-label={gt`Fit to screen`}
           title={gt`Fit to screen`}
           onClick={controls.fit}
@@ -184,6 +206,15 @@ export function ThreadStudioToolbar() {
             <EllipsisIcon className="size-4" />
           </MenuTrigger>
           <MenuPopup align="end">
+            <MenuItem disabled={!controls.canUndo} onClick={controls.undo}>
+              <Undo2Icon className="size-4" />
+              {gt`Undo`}
+            </MenuItem>
+            <MenuItem disabled={!controls.canRedo} onClick={controls.redo}>
+              <Redo2Icon className="size-4" />
+              {gt`Redo`}
+            </MenuItem>
+            <MenuSeparator />
             <MenuItem onClick={controls.fit}>
               <Maximize2Icon className="size-4" />
               {gt`Fit to screen`}
@@ -268,6 +299,9 @@ export function StudioWorkspace({ visible, children }: { visible: boolean; child
     };
   }, [slot]);
   const embedded = !visible && slot !== null;
+  const [sessionEmbedded, setSessionEmbedded] = useState(embedded);
+  if (visible && sessionEmbedded) setSessionEmbedded(false);
+  else if (embedded && !sessionEmbedded) setSessionEmbedded(true);
   return (
     <StudioSlot value={setSlot}>
       {visited ? (
@@ -285,8 +319,8 @@ export function StudioWorkspace({ visible, children }: { visible: boolean; child
             <StudioPage
               place={embedded ? mount?.place : undefined}
               visible={active}
-              embedded={embedded}
-              publish={publish}
+              embedded={sessionEmbedded}
+              publish={sessionEmbedded ? publish : undefined}
             />
           </Suspense>
         </div>

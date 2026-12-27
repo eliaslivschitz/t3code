@@ -62,6 +62,7 @@ export interface Run {
   readonly path: ReadonlySet<string>;
   /** Whether it took a wire between two of its cards. Without it, all of them. */
   took?(wire: Wire): boolean;
+  tone?(part: string | Wire): string | undefined;
   readonly says: ReadonlyMap<string, readonly [text: string, look: Look]>;
   /** The whole story of one card, above its settings. */
   above?(id: string): HTMLElement | undefined;
@@ -259,6 +260,8 @@ export class PipeDesk extends PipeEdit implements Desk {
         readonly bar: Bar;
         readonly transcript: string;
         active(part: string | Wire): boolean;
+        tone(part: string | Wire): string | undefined;
+        history(id: string): HTMLElement | undefined;
         meter(id: string): string | undefined;
         finish(): void;
         cancel(): void;
@@ -272,9 +275,38 @@ export class PipeDesk extends PipeEdit implements Desk {
   private latest: Values | undefined;
   run: Run | undefined;
   private readonly shelf: Shelf;
-  private readonly store: Store;
+  readonly store: Store;
   private readonly stops: (() => void)[] = [];
   private trouble: Refusal | undefined;
+  /** Only metadata for the open canvas. Never retain settings, voice samples or chat text here. */
+  readonly sourcesNow = new Map<Source, { at: number; error?: string }>();
+  private openedByDefault: { id: string; env?: string | undefined } | undefined;
+  private get defaultKey() {
+    return `open-default:${this.pipe.id}`;
+  }
+  get startHere() {
+    const start = this.openedByDefault;
+    return (
+      !!start &&
+      start.id === this.doc &&
+      (!start.env || start.env === (this.place ?? this.server.env))
+    );
+  }
+  get canSetStart() {
+    return (
+      !!this.doc &&
+      !!this.base &&
+      this.store.lasting &&
+      !!this.pipe.docs?.has(this.base, this.doc) &&
+      !!this.docTitle
+    );
+  }
+  async toggleStart() {
+    const next = this.startHere ? undefined : { id: this.doc, env: this.selectedDoc?.env };
+    await this.store.set(this.defaultKey, next ?? null);
+    this.openedByDefault = next;
+    this.refresh();
+  }
   private saving = false;
   /** Counts the times that this desk started over, so a late answer cannot mix two canvases. */
   private turn = 0;
@@ -321,7 +353,12 @@ export class PipeDesk extends PipeEdit implements Desk {
   static async open(pipe: Pipe, shell: Shell, server: Server, store: Store) {
     const shelf = await Shelf.open(pipe.id, store, server),
       desk = new PipeDesk(pipe, shell, server, store, shelf);
-    if (pipe.docs) desk.doc = (await store.get<string>(`doc:${pipe.id}`)) ?? "";
+    if (pipe.docs) {
+      const saved = await store.get<string | { id: string; env?: string } | null>(desk.defaultKey);
+      desk.openedByDefault = typeof saved === "string" ? { id: saved } : (saved ?? undefined);
+      desk.place = desk.openedByDefault?.env;
+      desk.doc = desk.openedByDefault?.id || (await store.get<string>(`doc:${pipe.id}`)) || "";
+    }
     void desk.follow();
     return desk;
   }
@@ -342,6 +379,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     const turn = ++this.turn;
     for (const stop of this.stops.splice(0)) stop();
     this.begin = undefined;
+    this.sourcesNow.clear();
     this.base = undefined;
     this.latest = undefined;
     this.reading = NOTHING;
@@ -390,6 +428,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     for (const stop of this.stops.splice(0)) stop();
     this.trouble = undefined;
     this.see.forget();
+    this.sourcesNow.clear();
     for (const topic of this.pipe.topics ?? [])
       this.stops.push(
         this.server.watch(
@@ -419,14 +458,17 @@ export class PipeDesk extends PipeEdit implements Desk {
       );
     const { sources } = this,
       parts = new Map<(typeof sources)[number], Values>();
-    for (const source of sources)
+    for (const source of sources) {
+      this.sourcesNow.set(source, { at: 0 });
       this.stops.push(
         this.server.watch(
           source.from,
           askOf(source),
           (data) => {
             parts.set(source, data);
-            if (sources.some((s) => !s.late && !parts.has(s))) return;
+            this.sourcesNow.set(source, { at: Date.now() });
+            if (sources.some((s) => !s.late && !parts.has(s))) return this.panel.render();
+            this.trouble = undefined;
             const got: Values = Object.assign({}, ...parts.values());
             this.latest = got;
             if (this.base) this.arrive(got, { base: this.base, graph: this.board.graph });
@@ -434,12 +476,14 @@ export class PipeDesk extends PipeEdit implements Desk {
             else this.arrive(got, kept);
           },
           (no) => {
-            if (source.late) return;
+            this.sourcesNow.set(source, { at: Date.now(), error: no.message });
+            if (source.late) return this.panel.render();
             this.trouble = no;
             this.refresh();
           },
         ),
       );
+    }
   }
 
   /** Brings what is saved now together with what the canvas has, so neither is lost. */
@@ -786,10 +830,10 @@ export class PipeDesk extends PipeEdit implements Desk {
       return;
     }
     const list = this.docs,
-      doc = list?.find((d) => d.id === at);
+      doc = list?.find((d) => d.id === at && (!env || !d.env || env === d.env));
     this.wanted = undefined;
     if (doc) {
-      if (at !== this.doc) void this.openDoc(doc);
+      if (at !== this.doc || (doc.env && doc.env !== this.place)) void this.openDoc(doc);
     } else if (!this.base || list === undefined) this.wanted = at;
     else if (this.pipe.id === "dictation" && (at.startsWith("made:") || at.startsWith("saved:"))) {
       if (this.loadingVoices || this.shell.desk !== this) {
@@ -835,9 +879,18 @@ export class PipeDesk extends PipeEdit implements Desk {
     const { docs } = this.pipe;
     return docs ? docs.list(this.see, this.base) : null;
   }
+  private get selectedDoc() {
+    const choices = this.docs?.filter((d) => d.id === this.doc);
+    const env = this.place ?? this.server.env;
+    return (
+      choices?.find((d) => d.env === env) ??
+      choices?.find((d) => !d.env) ??
+      (!this.place && choices?.length === 1 ? choices[0] : undefined)
+    );
+  }
   /** The name of the open canvas, in a feature that has many. */
   get docTitle() {
-    return this.docs?.find((d) => d.id === this.doc)?.title;
+    return this.selectedDoc?.title;
   }
   get where() {
     return this.pipe.docs?.clears ? this.docTitle : undefined;
@@ -897,6 +950,14 @@ export class PipeDesk extends PipeEdit implements Desk {
       // Closed first, so that its end does not look like someone else's doing.
       if (id === doc && !first) await this.openDoc();
       await this.send(changesBetween(was, without), env, sources);
+      if (
+        !clears &&
+        this.openedByDefault?.id === id &&
+        (!this.openedByDefault.env || this.openedByDefault.env === env)
+      ) {
+        this.openedByDefault = undefined;
+        await this.store.set(this.defaultKey, null).catch(complain);
+      }
       if (id === this.doc) await this.openDoc(clears ? { id, env: place } : undefined);
       toast(
         clears?.done(title) ?? `"${title}" נמחק`,
@@ -924,7 +985,8 @@ export class PipeDesk extends PipeEdit implements Desk {
   /** The canvases of this feature, above the ready-made ones in the same sheet. */
   more() {
     const { docs } = this.pipe,
-      list = this.docs;
+      list = this.docs,
+      selected = this.selectedDoc;
     if (!docs || list === null) return undefined;
     return [
       h("h3", {}, docs.title),
@@ -952,14 +1014,26 @@ export class PipeDesk extends PipeEdit implements Desk {
                 "button",
                 {
                   type: "button",
-                  class: `item grow${d.id === this.doc ? " on" : ""}`,
+                  class: `item grow${d.id === selected?.id && d.env === selected.env ? " on" : ""}`,
                   onclick: () => {
                     void this.shell.close();
                     void this.openDoc(d);
                   },
                 },
-                h("span", { class: "grow" }, h("strong", {}, d.title), h("small", {}, d.note)),
-                d.id === this.doc ? icon("check") : undefined,
+                h(
+                  "span",
+                  { class: "grow" },
+                  h("strong", {}, d.title),
+                  h(
+                    "small",
+                    {},
+                    d.id === this.openedByDefault?.id &&
+                      (!this.openedByDefault.env || d.env === this.openedByDefault.env)
+                      ? "נפתח כברירת מחדל · " + d.note
+                      : d.note,
+                  ),
+                ),
+                d.id === selected?.id && d.env === selected.env ? icon("check") : undefined,
               ),
               !docs.without || d.bare || (this.base && !docs.without(this.base, d.id))
                 ? undefined
@@ -1008,6 +1082,7 @@ export class PipeDesk extends PipeEdit implements Desk {
         texts.map((text) => text && h("p", { class: `said ${tone}` }, text)),
       of = (notes: readonly Note[]) => notes.filter((n) => n.node === id).map((n) => n.text);
     return [
+      this.capture?.history(id),
       this.run?.above?.(id),
       this.about(node).above?.(node, this),
       ...say("bad", of(problems)),
@@ -1262,6 +1337,9 @@ class PipeFace implements Face {
   }
   get path() {
     return this.desk.run?.path;
+  }
+  tone(part: string | Wire) {
+    return this.desk.capture?.tone(part) ?? this.desk.run?.tone?.(part);
   }
   active(part: string | Wire) {
     return this.desk.capture?.active(part) ?? false;

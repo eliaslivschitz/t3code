@@ -3,7 +3,7 @@ import {
   TextGenerationError,
   type SpeechStepCard,
   type SpeechStepFailure,
-  type SpeechStepWire,
+  type SpeechStepActivity,
   type SpeechSteps as SpeechStepsSettings,
 } from "@t3tools/contracts";
 import { filesOf, PORTABLE, type ChainGraph, type ChainNode } from "@t3tools/sound-studio/chain";
@@ -48,7 +48,7 @@ export type SteppedDictation = {
   ) => Effect.Effect<StepsReply>;
   /** What each step did, when the way is only tried. */
   readonly cards: () => ReadonlyArray<SpeechStepCard>;
-  readonly activity: () => readonly SpeechStepWire[];
+  readonly activity: () => readonly SpeechStepActivity[];
 };
 
 export class SpeechSteps extends Context.Service<
@@ -183,7 +183,7 @@ const make = Effect.gen(function* () {
     const failed = new Map([...problems, ...absent].map((p) => [p.id, p.message]));
     const own = new Map<string, SpeechStepFailure>();
     let cards: ReadonlyArray<SpeechStepCard> = [];
-    let activity: SpeechStepWire[] = [];
+    let activity: SpeechStepActivity[] = [];
     const paths = new Map<string, string>();
     const left = new Set(absent.map(({ id }) => id));
     for (const node of graph.nodes)

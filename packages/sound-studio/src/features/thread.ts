@@ -1,6 +1,8 @@
 import { bind, readFrom, shownOn } from "../bind.ts";
-import { kitOf, ROW, type NodeDef, type Port } from "../board.ts";
+import { kitOf, ROW, type NodeDef, type Params, type Port } from "../board.ts";
 import type { Pipe, Values } from "../pipe.ts";
+import { button, complain, fill, h } from "../dom.ts";
+import { line, type Tab } from "../pipe-panel.ts";
 import { RIGHTS } from "./tasks-cards.ts";
 
 const CHAT = "chat",
@@ -65,6 +67,102 @@ const NODES: readonly NodeDef[] = [
 const KEYS = NODES.map((def) => def.type),
   bindsOf = (id: string) => KEYS.map((key) => bind(key, "value", `${key}:${id}`));
 
+/** A reusable draft never carries model credentials or permission to act into a different chat. */
+const behavior = ["page", "map", "settles"] as const;
+type Behavior = Partial<Record<(typeof behavior)[number], boolean>>;
+const choiceKey = "thread:behavior";
+export function threadBehavior(values: Values, id: string): Behavior {
+  const selected: Behavior = {};
+  for (const key of behavior) {
+    const value = values[`${key}:${id}`];
+    if (typeof value === "boolean") selected[key] = value;
+  }
+  return selected;
+}
+const PREVIEW: Tab = {
+  id: "effective",
+  title: "הגדרות בפועל",
+  open(desk) {
+    const el = h("div", { class: "pipe-state" });
+    let choice: Behavior | null = null;
+    const remember = async (next: Behavior | null) => {
+      await desk.store.set(choiceKey, next);
+      choice = next;
+      update();
+    };
+    const apply = () =>
+      desk.board.change((graph) => {
+        for (const key of behavior) {
+          const node = graph.nodes.find((n) => n.type === key);
+          const value = choice?.[key];
+          if (node && typeof value === "boolean") node.params.value = value;
+        }
+      });
+    const update = () => {
+      if (!desk.base) return fill(el, h("small", {}, "ממתין להגדרות הטרד"));
+      const saved = desk.toGraph(desk.base),
+        current = threadBehavior(desk.reading.values, desk.doc);
+      const label = (value: Params, type: string) => {
+        const field = desk.board.def(type).fields[0]!;
+        return field.type === "toggle"
+          ? value.value === true
+            ? "כן"
+            : "לא"
+          : desk.see.say(field, value) || "לא נבחר";
+      };
+      fill(
+        el,
+        h("h3", {}, "עכשיו ואחרי השמירה"),
+        saved.nodes.map((n) => {
+          const after = desk.board.node(n.id);
+          if (!after) return;
+          const a = label(n.params, n.id),
+            b = label(after.params, n.id);
+          return line(
+            desk,
+            { node: n.id, text: a === b ? a : `עכשיו ${a} · אחרי שמירה ${b}` },
+            {
+              title: desk.board.def(n.id).fields[0]!.label,
+              look: n.id === "rights" && a !== b ? "warn" : "",
+            },
+          );
+        }),
+        h("h3", {}, "ברירות מחדל לשימוש חוזר במכשיר"),
+        h("small", {}, "העתקה ידנית לטיוטה בלבד. המודל והרשאות הסוכן נשארים כפי שהיו."),
+        choice &&
+          behavior.map((key) =>
+            typeof choice?.[key] === "boolean" && desk.board.node(key)
+              ? h(
+                  "small",
+                  {},
+                  desk.board.def(key).fields[0]!.label + " · " + (choice[key] ? "כן" : "לא"),
+                )
+              : undefined,
+          ),
+        h(
+          "div",
+          { class: "actions" },
+          button("לזכור את הבחירות", "check", () => void remember(current).catch(complain), {
+            class: "b",
+            disabled: !desk.store.lasting || !Object.keys(current).length,
+          }),
+          choice && button("להחיל בטיוטה", "undo", apply, { class: "b main" }),
+          choice &&
+            button("לשכוח", "trash", () => void remember(null).catch(complain), { class: "b" }),
+        ),
+      );
+    };
+    void desk.store
+      .get<Behavior>(choiceKey)
+      .then((value) => {
+        choice = value ?? null;
+        update();
+      })
+      .catch(complain);
+    return { el, update };
+  },
+};
+
 export const thread: Pipe = {
   id: "thread",
   title: "הגדרות הטרד",
@@ -115,5 +213,5 @@ export const thread: Pipe = {
         return undefined;
     }
   },
-  tabs: [],
+  tabs: [PREVIEW],
 };

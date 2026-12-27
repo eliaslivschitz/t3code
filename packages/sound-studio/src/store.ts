@@ -236,6 +236,10 @@ export class Store {
     const { db, lasting } = await openBackend();
     return new Store(db, lasting);
   }
+  /** File trials must never read or replace a user's recordings or their results. */
+  static temporary() {
+    return new Store(memory(), false);
+  }
   get = <T>(key: string) => this.db.get<T>("kv", key);
   set = (key: string, value: unknown) => this.db.put("kv", key, value);
   /** For what another window of this device may change at the same time. */

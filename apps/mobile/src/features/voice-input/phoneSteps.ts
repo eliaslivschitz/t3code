@@ -12,7 +12,7 @@ import {
   type StepsPageRewrite,
   type ToStepsPage,
 } from "@t3tools/client-runtime/voice-input";
-import { ModelSelection, type SpeechSteps, type SpeechStepWire } from "@t3tools/contracts";
+import { ModelSelection, type SpeechSteps, type SpeechStepActivity } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
@@ -198,7 +198,7 @@ class PhoneSteps {
     readonly localOnly?: boolean;
     readonly signal: AbortSignal;
     readonly onUpdate: (update: LiveDraftUpdate) => void;
-    readonly onActivity?: (wires: readonly SpeechStepWire[]) => void;
+    readonly onActivity?: (wires: readonly SpeechStepActivity[]) => void;
     readonly onLoading?: (share: number | null, over?: true) => void;
     readonly onQuietLimit?: () => void;
     readonly stopOnQuiet?: boolean;

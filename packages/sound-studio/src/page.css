@@ -318,6 +318,57 @@ p {
   stroke-width: 4.5;
   transition: none;
 }
+[data-tone="blocked"] {
+  --trial-color: var(--warning);
+}
+[data-tone="passed"] {
+  --trial-color: var(--success);
+}
+[data-tone="waiting"] {
+  --trial-color: var(--text);
+}
+[data-tone="quiet"] {
+  --trial-color: var(--muted-foreground);
+}
+[data-tone="failed"] {
+  --trial-color: var(--destructive);
+}
+#wires .line[data-tone]:not([data-tone=""]) {
+  stroke: var(--trial-color);
+  stroke-width: 3.5;
+  opacity: 1;
+}
+#wires .line[data-tone="blocked"] {
+  stroke-dasharray: 6 4;
+}
+#wires .line[data-tone="quiet"] {
+  stroke-width: 2;
+  opacity: 0.55;
+}
+.card[data-tone]:not([data-tone=""], [data-tone="passed"], .sel, .failed) {
+  border-color: var(--trial-color);
+  background: color-mix(in srgb, var(--trial-color) 8%, var(--card));
+}
+.card[data-tone]:not([data-tone=""]) footer,
+.trial-history [data-tone] {
+  color: var(--trial-color);
+}
+.trial-history {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  padding-block: 8px;
+}
+.trial-history canvas {
+  width: 100%;
+  height: 7px;
+  background: var(--border);
+  border-radius: 3px;
+}
+.trial-history input {
+  width: 100%;
+  min-height: 32px;
+}
 #wires .grab {
   stroke: transparent;
   stroke-width: 26;
@@ -1476,8 +1527,8 @@ p {
   #facts .state:enabled {
     min-height: var(--touch);
   }
-  #peek,
-  #monitor:has(#facts[hidden]),
+  #peek:not(.live),
+  #monitor:has(#facts[hidden]):not(:has(#peek.live)),
   #top,
   #tools,
   #go {

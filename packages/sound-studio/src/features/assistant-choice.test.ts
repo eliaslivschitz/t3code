@@ -1,8 +1,9 @@
+import { assistantSnapshotKey } from "@t3tools/client-runtime/studio/changes";
 import { expect, it } from "vite-plus/test";
 import { clean, wiresOf } from "../board.ts";
 import { See } from "../see.ts";
 import type { Server } from "../server.ts";
-import { assistantChoice } from "./assistant-choice.ts";
+import { assistantChoice, assistantState } from "./assistant-choice.ts";
 import { assistant } from "./voice-pipelines.ts";
 
 function studio() {
@@ -59,4 +60,31 @@ it("routes audio through the drawn speaker gate and never activates with a missi
   );
   see.recorded = [];
   expect(choose()).toMatchObject({ node: "voiceprint" });
+});
+
+it("marks an edited choice as stale without replacing the snapshot for future calls", () => {
+  const see = studio();
+  const docs = assistant.docs!;
+  const start = docs.starts[0]!;
+  const graph = start.graph(see, {}, false);
+  const id = docs.newId();
+  const choice = assistantChoice(graph, {}, see, id, start.title);
+  if ("text" in choice) throw new Error(choice.text);
+  const active = { id, name: start.title, snapshot: assistantSnapshotKey(choice) };
+  see.set("assistant.active", active);
+  const state = () => assistantState(see, id, start.title, graph, {});
+  expect(state()).toBe("נבחר לשיחות במכשיר");
+  const filter = graph.nodes.find((n) => n.type === "gtcrn")!;
+  filter.params = Object.fromEntries(Object.entries(filter.params).reverse());
+  filter.x += 60;
+  expect(state()).toBe("נבחר לשיחות במכשיר");
+  filter.params = { ...filter.params, strength: 0.3 };
+  expect(state()).toBe("נדרשת הפעלה מחדש");
+  const saved = assistant.fromGraph(graph, {}, see, id).values;
+  expect(docs.list(see, saved)?.find((item) => item.id === id)?.note).toContain("נדרשת הפעלה מחדש");
+  expect(see.get("assistant.active")).toEqual(active);
+  see.set("assistant.active", { id, name: start.title });
+  expect(state()).toBe("הגרסה הפעילה אינה ניתנת לאימות");
+  see.set("assistant.active", null);
+  expect(state()).toBeUndefined();
 });

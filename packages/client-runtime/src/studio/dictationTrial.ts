@@ -3,7 +3,7 @@ import {
   SPEECH_STEPS_TRY_SECONDS,
   SpeechSteps,
   type SpeechStepCard,
-  type SpeechStepWire,
+  type SpeechStepActivity,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -49,7 +49,7 @@ export const liveTrial: TopicHandlers<StudioDictationTopics>["voice.live"] = {
       text = "",
       seq = 0;
     let cards: readonly SpeechStepCard[] = [];
-    const onActivity = (activity: readonly SpeechStepWire[], working?: readonly string[]) =>
+    const onActivity = (activity: readonly SpeechStepActivity[], working?: readonly string[]) =>
       emit({ seq: ++seq, text, activity, ...(working && { working }) });
     const onUpdate = ({ add, tentative }: { add: string; tentative: string }) => {
       committed = join(committed, add);

@@ -9,7 +9,7 @@ import {
   type SpeechTranscriptionOptions,
   type SpeechSteps,
   type SpeechStepCard,
-  type SpeechStepWire,
+  type SpeechStepActivity,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
@@ -18,7 +18,7 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamE
 
 export interface SpeechTrial {
   readonly steps: SpeechSteps;
-  readonly onActivity: (wires: readonly SpeechStepWire[]) => void;
+  readonly onActivity: (wires: readonly SpeechStepActivity[]) => void;
   readonly onCards: (cards: readonly SpeechStepCard[]) => void;
 }
 

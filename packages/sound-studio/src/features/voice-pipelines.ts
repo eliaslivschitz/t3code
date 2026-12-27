@@ -20,7 +20,8 @@ import type { Pipe, PipeDesk, Values } from "../pipe.ts";
 import { DEFS, GROUPS, KIT, NODES, VOICES } from "../registry.ts";
 import type { See } from "../see.ts";
 import type { Preset } from "../shell.ts";
-import { CHOICE, currentAssistant, pipelineName } from "./assistant-choice.ts";
+import { FILE_TRIAL } from "./transcription-trial.ts";
+import { CHOICE, assistantState, currentAssistant, pipelineName } from "./assistant-choice.ts";
 import { voicesOf } from "./dictation-voices.ts";
 import { personalVoice } from "../focus.ts";
 import { personAction } from "./person-voice.ts";
@@ -129,7 +130,6 @@ function makeVoiceRolePipe(config: {
   readonly path: string;
   readonly defaultId: string;
   readonly defaultTitle: string;
-  readonly defaultNote: string;
   readonly includeMic: boolean;
   readonly extraNodes: readonly NodeDef[];
   readonly extraGroups: readonly (readonly [string, string])[];
@@ -153,7 +153,10 @@ function makeVoiceRolePipe(config: {
   const template = (see: See, t: (typeof config.templates)[number]): Graph => {
     const who = personalVoice(voicesOf(see, "person"));
     const graph = buildGraphFromWay(makeKit(see), t.way, t.cards, who);
-    if (live) {
+    if (!live) {
+      const file = graph.nodes.find((n) => n.type === "file-source")!;
+      file.params = { ...file.params, title: t.title };
+    } else {
       const session = graph.nodes.find((n) => n.type === "assistant-session")!;
       session.params = { ...session.params, title: t.title };
       const word = graph.nodes.find((n) => n.type === "keyword");
@@ -167,14 +170,51 @@ function makeVoiceRolePipe(config: {
   const resolveItems = (values: Values | undefined): readonly StoredVoicePipeline[] =>
     storedList(values, config.path);
 
-  const hasCustomDefault = (items: readonly StoredVoicePipeline[]) =>
-    items.some((item) => item.isDefault === true);
+  const first = (items: readonly StoredVoicePipeline[]) =>
+    (!live && items.find((i) => i.isDefault)?.id) || config.defaultId;
+
+  const loadGraph = (items: readonly StoredVoicePipeline[], see: See, doc: string) => {
+    const saved = items.find((item) => item.id === doc);
+    const graph = saved ? structuredClone(saved.graph) : defaultGraph(see);
+    if (live) {
+      // Older templates used the event port for a gate. Cleaning first would discard the wire.
+      const keywords = new Set(graph.nodes.filter((n) => n.type === "keyword").map((n) => n.id));
+      graph.wires = graph.wires.map((w) =>
+        keywords.has(w.from) && w.out === "out" && w.in === "gate" ? { ...w, out: "on" } : w,
+      );
+    } else {
+      const source = graph.nodes.find((n) => n.type === "file-source");
+      if (source)
+        source.params = {
+          ...source.params,
+          title: saved?.name ?? source.params.title ?? config.defaultTitle,
+          isDefault: first(items) === doc,
+        };
+      // Repair earlier Zoom templates before the unknown input is discarded.
+      const attribution = new Set(
+        graph.nodes.filter((n) => n.type === "who-said").map((n) => n.id),
+      );
+      graph.wires = graph.wires.map((w) =>
+        attribution.has(w.to) && w.in === "who" ? { ...w, in: "speakers" } : w,
+      );
+    }
+    return clean(makeKit(see), graph);
+  };
 
   const presetsOf = (see: See): readonly Preset[] => {
     return config.templates.map((t) => ({
       title: t.title,
       note: t.note,
-      graph: () => template(see, t),
+      graph: () => {
+        const graph = template(see, t);
+        const source = graph.nodes.find((n) => n.type === "file-source");
+        if (source)
+          source.params = {
+            ...source.params,
+            isDefault: first(resolveItems(see.base)) === see.doc,
+          };
+        return graph;
+      },
     }));
   };
 
@@ -203,38 +243,27 @@ function makeVoiceRolePipe(config: {
       list: (see, base) => {
         if (!base) return undefined;
         const items = resolveItems(base);
-        if (live) {
-          const active = see.get("assistant.active");
-          const canvases = items.some((item) => item.id === config.defaultId)
-            ? items
-            : [
-                { id: config.defaultId, name: config.defaultTitle, graph: defaultGraph(see) },
-                ...items,
-              ];
-          return canvases.map(({ id, name, graph }) => ({
+        const preferred = first(items);
+        const canvases = items.some((item) => item.id === config.defaultId)
+          ? items
+          : [
+              { id: config.defaultId, name: config.defaultTitle, graph: defaultGraph(see) },
+              ...items,
+            ];
+        return canvases.map(({ id, name, graph }) => {
+          const state = live
+            ? assistantState(see, id, name, graph, base)
+            : preferred === id
+              ? "ברירת מחדל"
+              : undefined;
+          return {
             id,
             title: name,
-            note: `${active?.id === id && active.name === name ? "נבחר לשיחות במכשיר · " : ""}${graph.nodes.length} צמתים`,
-          }));
-        }
-        const defaultBuiltIn = !hasCustomDefault(items);
-        return [
-          {
-            id: config.defaultId,
-            title: config.defaultTitle,
-            note: `${defaultBuiltIn ? "ברירת מחדל · " : ""}תבנית מערכת לקריאה בלבד · ${config.defaultNote}`,
-          },
-          ...items.map((item) => ({
-            id: item.id,
-            title: item.name,
-            note: `${item.isDefault ? "ברירת מחדל · " : ""}${item.graph.nodes.length} צמתים`,
-          })),
-        ];
+            note: `${state ? state + " · " : ""}${graph.nodes.length} צמתים`,
+          };
+        });
       },
-      first: (values) => {
-        const items = resolveItems(values);
-        return live ? config.defaultId : (items.find((i) => i.isDefault)?.id ?? config.defaultId);
-      },
+      first: (values) => first(resolveItems(values)),
       newId: () => `${config.id}-${freshId()}`,
       has: (values, id) =>
         id === config.defaultId || resolveItems(values).some((item) => item.id === id),
@@ -253,20 +282,7 @@ function makeVoiceRolePipe(config: {
         graph: (see) => template(see, t),
       })),
     },
-    toGraph(values, see, doc) {
-      if (!doc || (!live && doc === config.defaultId)) return defaultGraph(see);
-      const saved = resolveItems(values).find((item) => item.id === doc)?.graph;
-      if (!saved) return defaultGraph(see);
-      const graph = structuredClone(saved);
-      if (live) {
-        // Older templates used the event port for a gate. Cleaning first would discard the wire.
-        const keywords = new Set(graph.nodes.filter((n) => n.type === "keyword").map((n) => n.id));
-        graph.wires = graph.wires.map((w) =>
-          keywords.has(w.from) && w.out === "out" && w.in === "gate" ? { ...w, out: "on" } : w,
-        );
-      }
-      return clean(makeKit(see), graph);
-    },
+    toGraph: (values, see, doc) => loadGraph(resolveItems(values), see, doc),
     fromGraph(graph, base, see, doc) {
       if (!doc) return { values: base, problems: [], warnings: [] };
       const items = resolveItems(base);
@@ -276,44 +292,46 @@ function makeVoiceRolePipe(config: {
         problems.push({ text: "הקנבס ריק. כדאי להוסיף לפחות מקור אחד ופלט." });
       }
       const existing = items.find((item) => item.id === doc);
-      if (
-        live &&
-        sameCanvas(graph, existing?.graph ?? defaultGraph(see)) &&
-        (existing || isSystemDefault)
-      )
+      if ((existing || isSystemDefault) && sameCanvas(graph, loadGraph(items, see, doc)))
         return { values: base, problems, warnings: [] };
-      const metaNode = graph.nodes.find((n) => n.type === "pipeline-meta");
-      const targetId = !live && isSystemDefault ? `${config.id}-${freshId()}` : doc;
-      const name = live
-        ? pipelineName(graph) || existing?.name || config.title
-        : typeof metaNode?.params.title === "string" && metaNode.params.title.trim()
-          ? metaNode.params.title.trim()
-          : (existing?.name ?? `${config.title} מותאם`);
-      const markDefault =
-        !live && (metaNode?.params.isDefault === true || existing?.isDefault === true);
+      const sources = graph.nodes.filter((n) => n.type === "file-source");
+      if (!live && sources.length !== 1) problems.push({ text: "לתמלול נחוץ מקור קובץ אחד." });
+      const source = sources[0];
+      const title = source?.params.title;
+      const name =
+        (live
+          ? pipelineName(graph)
+          : typeof title === "string"
+            ? title.trim().slice(0, 100)
+            : "") ||
+        existing?.name ||
+        config.title;
+      const markDefault = !live && source?.params.isDefault === true;
+      if (source && isSystemDefault && !markDefault && first(items) === doc)
+        problems.push({
+          node: source.id,
+          text: "כדי להחליף את ברירת המחדל, בחרו פייפליין אחר וסמנו אותו כברירת המחדל.",
+        });
       const nextItem: StoredVoicePipeline = {
-        id: targetId,
+        id: doc,
         name,
         ...(markDefault ? { isDefault: true } : {}),
         graph,
       };
-      const updated = (existing
-        ? items.map((item) =>
-            item.id === targetId ? nextItem : markDefault ? { ...item, isDefault: false } : item,
-          )
-        : [
-            ...(markDefault ? items.map((item) => ({ ...item, isDefault: false })) : items),
-            nextItem,
-          ]) as unknown as Json;
+      const updated = items.map((item) => {
+        if (item.id === doc) return nextItem;
+        return markDefault && item.isDefault ? { ...item, isDefault: false } : item;
+      });
+      if (!existing) updated.push(nextItem);
       return {
-        values: { ...base, [config.path]: updated },
+        values: { ...base, [config.path]: updated as unknown as Json },
         problems,
         warnings: [],
       };
     },
     lacks: (node) =>
-      !live && customNodeTypes.has(node.type)
-        ? "שלב תכנון/ברירת מחדל. שמור וזמין גם לסוכנים דרך t3_studio"
+      !live && node.type === "transcript-summary"
+        ? "הניסוי המקומי מציג את התמלול לפני הסיכום. לא נשלח טקסט למודל סיכום."
         : undefined,
     says(node, see) {
       if (live && node.type === "mic") return currentAssistant(see);
@@ -332,7 +350,9 @@ function makeVoiceRolePipe(config: {
       if (node.type === "transcript-out") {
         return node.params.format === "srt"
           ? "פלט כתוביות עם חותמות זמן (SRT)"
-          : "תמלול מסודר לפי דוברים (זמין לסוכנים)";
+          : node.params.format === "plain"
+            ? "טקסט נקי"
+            : "תמלול מסודר לפי דוברים";
       }
       return undefined;
     },
@@ -360,19 +380,17 @@ function makeVoiceRolePipe(config: {
     headline(values, see) {
       if (live) return currentAssistant(see);
       const items = resolveItems(values);
-      const active = items.find((i) => i.isDefault);
+      const active = items.find((i) => i.id === first(items));
       return active ? `ברירת מחדל: ${active.name}` : `ברירת מחדל: ${config.defaultTitle}`;
     },
     presets: ({ see }) => presetsOf(see),
-    tabs: live ? [CHOICE] : [],
-    ...(live && {
-      main: {
-        label: CHOICE.title,
-        icon: "play",
-        playWhileEditing: true,
-        run: (desk: PipeDesk) => desk.openTab(CHOICE.id),
-      },
-    }),
+    tabs: live ? [CHOICE, FILE_TRIAL] : [FILE_TRIAL],
+    main: {
+      label: live ? CHOICE.title : FILE_TRIAL.title,
+      icon: "play",
+      playWhileEditing: true,
+      run: (desk: PipeDesk) => desk.openTab(live ? CHOICE.id : FILE_TRIAL.id),
+    },
   };
 }
 
@@ -441,6 +459,7 @@ const ASSISTANT_EXTRA: readonly NodeDef[] = [
 const TRANSCRIPTION_EXTRA: readonly NodeDef[] = [
   {
     type: "file-source",
+    single: true,
     group: "source",
     title: "קובץ שמע / וידאו / Zoom",
     hint: "קלט של הקלטת פגישה, קובץ מוקלט או שיחת טלפון לתמלול.",
@@ -448,13 +467,15 @@ const TRANSCRIPTION_EXTRA: readonly NodeDef[] = [
     inputs: [],
     outputs: [AUDIO_OUT],
     fields: [
+      { id: "title", type: "text", label: "שם הפייפליין", value: "", placeholder: "תמלול קובץ" },
+      { id: "isDefault", type: "toggle", label: "ברירת מחדל לתמלול בסטודיו", value: false },
       {
         id: "accept",
         label: "סוגי קבצים",
         type: "select",
         value: "all",
         options: [
-          ["all", "שמע ווידאו (m4a, mp3, wav, mp4, zoom)"],
+          ["all", "שמע או וידאו נתמכים במכשיר"],
           ["audio", "שמע בלבד"],
           ["video", "וידאו + חילוץ פס קול"],
         ],
@@ -465,7 +486,7 @@ const TRANSCRIPTION_EXTRA: readonly NodeDef[] = [
     type: "transcript-summary",
     group: "text",
     title: "סיכום פגישה / הקלטה",
-    hint: "מייצר סיכום מובנה, החלטות ומשימות המשך מתוך התמלול.",
+    hint: "הגדרות לסיכום עתידי. בניסוי מקומי מוצג התמלול בלבד.",
     icon: "wand",
     inputs: [TEXT_IN],
     outputs: [TEXT_OUT],
@@ -489,8 +510,8 @@ const TRANSCRIPTION_EXTRA: readonly NodeDef[] = [
   {
     type: "transcript-out",
     group: "out",
-    title: "פלט תמלול (ברירת מחדל לסוכנים)",
-    hint: "פלט התמלול הסופי שסוכן יכול להשתמש בו כשמבקשים ממנו לתמלל קובץ.",
+    title: "פלט תמלול",
+    hint: "פורמט התמלול שמופיע בתום הניסוי המקומי.",
     icon: "page",
     inputs: [TEXT_IN],
     outputs: [],
@@ -526,7 +547,6 @@ export const assistant: Pipe = makeVoiceRolePipe({
   path: "named.assistant",
   defaultId: "assistant-default-npu",
   defaultTitle: "אסיסטנט · סינון קול NPU",
-  defaultNote: "ניקוי רעש וזיהוי הקול שלך ב־NPU לפני שיחה עם האסיסטנט",
   includeMic: true,
   extraNodes: ASSISTANT_EXTRA,
   extraGroups: [["assistant", "אסיסטנט קולי"]],
@@ -590,28 +610,27 @@ export const assistant: Pipe = makeVoiceRolePipe({
 export const transcription: Pipe = makeVoiceRolePipe({
   id: "transcription",
   title: "תמלול קבצים והקלטות",
-  note: "פייפליין ברירת המחדל לתמלול Zoom, שיחות והקלטות",
+  note: "ניסוי תמלול מקומי של הדקה הראשונה בקובץ שמע או וידאו",
   about:
-    "הפייפליין לתמלול קבצים, הקלטות Zoom ושיחות. הפייפליין שמסומן כברירת מחדל משמש גם סוכנים כשמבקשים מהם לתמלל הקלטה.",
+    "הפייפליין לתמלול קבצים, הקלטות Zoom ושיחות. בכרטיס הקובץ בוחרים שם וברירת מחדל לפתיחת תמלול בסטודיו.",
   icon: "file",
   path: "named.transcription",
   defaultId: "transcription-default-zoom",
-  defaultTitle: "תמלול Zoom ושיחות · ברירת מחדל",
-  defaultNote: "ניקוי רעשים, הפרדת דוברים, Whisper Turbo וסיכום",
+  defaultTitle: "תמלול Zoom ושיחות",
   includeMic: false,
   extraNodes: TRANSCRIPTION_EXTRA,
   extraGroups: [],
   settings: "voice",
   templates: [
     {
-      title: "תמלול Zoom ושיחות · ברירת מחדל",
+      title: "תמלול Zoom ושיחות",
       note: "DPDFNet + הפרדת דוברים + Whisper Turbo + שיוך דובר + סיכום",
       cards: {
         whisper: { lang: "he" },
       },
       way: [
         "file-source > dpdfnet > whisper > who-said > transcript-summary > transcript-out",
-        "dpdfnet > diarize > who/who-said",
+        "dpdfnet > diarize > speakers/who-said",
       ],
     },
     {

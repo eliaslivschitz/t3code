@@ -10,6 +10,8 @@ import { pcm16 } from "../store.ts";
 import { SR } from "../types.ts";
 import type { Bar } from "../shell.ts";
 import { base64 } from "../voice-code.ts";
+import { trialArchive } from "./dictation-archive.ts";
+import { TrialFlow } from "./dictation-flow.ts";
 import { DRAFT } from "./dictation-cards.ts";
 import { canFix, checksFirst, fixedOn, swaps, type Tried } from "./dictation-fix.ts";
 import { effectiveSteps, lacking, onTheWay, running } from "./dictation-steps.ts";
@@ -29,6 +31,8 @@ const levelOf = (power: number) =>
 type Heard = StudioOps["voice.hear"]["output"];
 interface Result {
   readonly trial: Graph;
+  readonly flow?: TrialFlow;
+  readonly archive?: ReturnType<typeof trialArchive>;
   /** The cards that it went through, by name. */
   readonly way: string;
   readonly local: boolean;
@@ -169,21 +173,39 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
     says.set(
       card.id,
       card.failed === undefined
-        ? [short(did(card, board.def(card.id))), ""]
+        ? [
+            board.node(card.id)?.type === "other-voices"
+              ? "להשמעת פיצולים וחפיפות · לפתיחה"
+              : (result.flow?.summary(card.id) ?? short(did(card, board.def(card.id)))),
+            "",
+          ]
         : [why(card.failed), "failed"],
     );
   }
   return {
+    ...(result.archive && { stop: result.archive.stop }),
+    tone: (part) => result.flow?.tone(part),
     title: `ניסיון: הקלטה של ${clock(seconds)}`,
     path,
     says,
     above: (id) => {
       const card = cards.find((c) => c.id === id),
         text = id === "draft" ? heard.text : card?.text;
-      if (!text && card?.failed === undefined && !card?.localRun) return undefined;
+      const history = result.flow?.inspect(id);
+      if (result.archive?.id === id)
+        return h(
+          "div",
+          { class: "story" },
+          result.archive.mount,
+          text && h("p", { dir: "auto" }, text),
+          history,
+          card?.failed && why(card.failed),
+        );
+      if (!text && card?.failed === undefined && !card?.localRun) return history;
       return h(
         "div",
         { class: "story" },
+        history,
         text
           ? h("p", {}, h("small", {}, "מה שיצא מכאן בניסיון"), h("span", { dir: "auto" }, text))
           : undefined,
@@ -234,6 +256,7 @@ export function recording(desk: PipeDesk) {
     partial.textContent = "";
   };
   const openLive = (plan: ReturnType<typeof snapshot>) => {
+    const flow = new TrialFlow(plan.trial);
     const key = freshId(),
       device = plan.device!,
       direct = plan.trial.wires.find((w) => w.from === "engine" && w.to === "draft"),
@@ -245,6 +268,16 @@ export function recording(desk: PipeDesk) {
     const fail = (error: unknown) => {
       if (signal.aborted) return;
       capture.cancel();
+      if (flow.failed.length && JSON.stringify(stepsNow()) === JSON.stringify(plan.steps)) {
+        flow.finish([]);
+        desk.look({
+          title: "הניסיון נעצר · " + flow.failed.map((id) => desk.title(id)).join(" · "),
+          path: new Set<string>(),
+          says: new Map(flow.failed.map((id) => [id, ["השלב נכשל", "failed"] as const])),
+          tone: (part) => flow.tone(part),
+          above: (id) => flow.inspect(id),
+        });
+      }
       bad(error instanceof Error ? error.message : "הניסיון נקטע");
     };
     const close = desk.server.watch(
@@ -258,6 +291,7 @@ export function recording(desk: PipeDesk) {
         if (signal.aborted) return;
         const now = performance.now();
         if (text || !still?.length) answered ||= now;
+        flow.receive(activity);
         for (const wire of activity) {
           recent.set(wire.from, now);
           recent.set(wire.to, now);
@@ -285,6 +319,7 @@ export function recording(desk: PipeDesk) {
     let sent = Promise.resolve();
     return {
       plan,
+      flow,
       controller,
       feed(x: Float32Array) {
         sent = sent
@@ -359,7 +394,14 @@ export function recording(desk: PipeDesk) {
     /** Whether the recording that is made now was promised to stay on this device. */
     stays = false,
     destination = "",
-    take: { readonly sound: string; readonly seconds: number; readonly stays: boolean } | undefined,
+    take:
+      | {
+          readonly samples: Float32Array;
+          readonly sound: string;
+          readonly seconds: number;
+          readonly stays: boolean;
+        }
+      | undefined,
     asked: AbortController | undefined,
     results: readonly Result[] = [],
     drawn = "",
@@ -503,6 +545,8 @@ export function recording(desk: PipeDesk) {
   /** Why a live way shows nothing yet. On a phone the status line is all there is to read. */
   const holdup = () => {
     if (!stream || !opened) return undefined;
+    const [failed] = stream.flow.failed;
+    if (failed && desk.board.node(failed)) return desk.title(failed) + " · השלב נכשל";
     const loading = onDevice(desk.see)?.loading;
     if (typeof loading === "number") return `המודלים יורדים למכשיר · ${Math.round(loading * 100)}%`;
     // The one that waits longest is the one that the others wait for.
@@ -518,7 +562,18 @@ export function recording(desk: PipeDesk) {
       const text = partial.textContent ?? "";
       return text.length > 90 ? `…${text.slice(-88)}` : text;
     },
+    history: (id: string) => stream?.flow.inspect(id),
+    tone(part: string | Wire) {
+      if (part === "draft" && this.transcript) return "passed";
+      const tone = stream?.flow.tone(part);
+      if (tone) return tone;
+      if (part === "mic" && length) return levelText === "שקט" ? "quiet" : "passed";
+      if (typeof part === "string" && working.has(part)) return "waiting";
+      return undefined;
+    },
     active(part: string | Wire) {
+      const tone = this.tone(part);
+      if (tone) return tone === "passed";
       const at = recent.get(typeof part === "string" ? part : wireKey(part));
       if (at !== undefined && performance.now() - at < 600) return true;
       if (typeof part === "string" && working.has(part)) return true;
@@ -532,7 +587,7 @@ export function recording(desk: PipeDesk) {
       if (id === "mic") return state === "on" ? levelText : resting();
       if (id === listening) return outputLevel;
       const slow = held(id);
-      return slow && `${slow}. טעינה ראשונה של מודל יכולה לקחת דקה.`;
+      return slow ? `${slow}. טעינה ראשונה של מודל יכולה לקחת דקה.` : stream?.flow.meter(id);
     },
     get bar(): Bar {
       const live = state === "on";
@@ -540,7 +595,12 @@ export function recording(desk: PipeDesk) {
         go: live
           ? { label: stream ? "סיום הכתבה" : "עצירה וניסיון", icon: "stop", look: "stop" }
           : { label: state === "opening" ? "פותח מיקרופון" : "מעבד", icon: "mic", look: "off" },
-        text: holdup() ?? (live ? levelText : resting()),
+        text:
+          holdup() ??
+          (live
+            ? (stream?.flow.reason(!!this.transcript) ??
+              (this.transcript ? "הטקסט הגיע לטיוטה" : levelText))
+            : resting()),
         time: clock(length / SR),
         second: "ביטול",
       };
@@ -678,7 +738,7 @@ export function recording(desk: PipeDesk) {
       capture.cancel();
       return bad(x.length < SHORTEST ? "ההקלטה קצרה מדי." : "לא נשמע כלום. אולי המיקרופון מושתק.");
     }
-    take = { sound: base64(pcm16(x)), seconds: x.length / SR, stays };
+    take = { samples: x, sound: base64(pcm16(x)), seconds: x.length / SR, stays };
     results = [];
     if (destination !== route()) {
       capture.cancel();
@@ -727,7 +787,10 @@ export function recording(desk: PipeDesk) {
       const late = answered ? Math.floor((answered - opened) / 1000) : 0;
       clearLive();
       to("fixing");
+      live?.flow.finish(heard.cards.filter((c) => c.failed !== undefined).map((c) => c.id));
       const result = {
+        archive: trialArchive(desk.store, steps, recorded.samples, desk.shell.workerSource),
+        ...(live && { flow: live.flow }),
         trial,
         way,
         heard,

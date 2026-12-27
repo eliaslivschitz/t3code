@@ -11,7 +11,7 @@ import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
 import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
-import { useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -32,6 +32,7 @@ import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSettingsEnvironmentChoice } from "../settings/settings-environment-filter";
 import type { StudioScreenProps } from "./openStudio";
+import { resolveStudioFrameInsets, studioFrameScript } from "./studioFrame";
 import { createStudioHost } from "./studioHost";
 
 const hasPhoneSound = canAttachStudioPage();
@@ -54,34 +55,28 @@ function post(target: WebView<object>, message: ToStudio) {
   );
 }
 
-// Android's WebView follows the phone's theme and not the app's, and older ones do not fill
-// env(safe-area-inset-*).
-function frameScript(insets: EdgeInsets, appearance: "light" | "dark", embedded: boolean) {
-  const variables = (["top", "bottom", "left", "right"] as const).map(
-    (side) => `s.setProperty("--t3-safe-${side}","${insets[side]}px");`,
-  );
-  return `{const root=document.documentElement;const s=root.style;if(${embedded}&&!root.classList.contains("thread"))root.classList.add("thread");s.colorScheme="${appearance}";${variables.join("")}}true;`;
-}
-
 function placeOf(params: StudioScreenProps["route"]["params"]): StudioPlace | undefined {
   return params?.feature === undefined ? undefined : { ...params, feature: params.feature };
 }
 
 export function StudioScreen(props: StudioScreenProps) {
-  return <StudioContent params={props.route.params} />;
+  return <StudioContent params={props.route.params} embedded={false} />;
 }
 
 interface ThreadActions {
   readonly onClose?: (() => void) | undefined;
   readonly publish?: PublishStudioControls | undefined;
+  /** True when a composer or footer below the canvas already handles bottom safe-area and keyboard avoidance. */
+  readonly bottomCovered?: boolean | undefined;
 }
 export function ThreadStudio(
   props: ThreadActions & { readonly params: StudioScreenProps["route"]["params"] },
 ) {
-  return <StudioContent {...props} />;
+  return <StudioContent {...props} embedded />;
 }
 function StudioContent(
   props: ThreadActions & {
+    readonly embedded: boolean;
     readonly params: StudioScreenProps["route"]["params"];
   },
 ) {
@@ -91,11 +86,13 @@ function StudioContent(
 
 function StudioPage(
   props: ThreadActions & {
+    readonly embedded: boolean;
     readonly params: StudioScreenProps["route"]["params"];
     readonly onRetry: () => void;
   },
 ) {
-  const { params } = props;
+  const { params, embedded } = props;
+  const bottomCovered = props.bottomCovered ?? Boolean(props.onClose);
   const gt = useGT();
   const navigation = useNavigation();
   const linking = use(LinkingContext).options?.config;
@@ -116,14 +113,10 @@ function StudioPage(
   const keyboardShowing = useSoftKeyboardShowing();
   const { themeAppearance } = useAppearancePreferences();
   // The keyboard covers the bar at the bottom of the screen.
-  const frame = frameScript(
-    props.onClose
-      ? { ...safeArea, top: 0, bottom: 0 }
-      : keyboardShowing
-        ? { ...safeArea, bottom: 0 }
-        : safeArea,
+  const frame = studioFrameScript(
+    resolveStudioFrameInsets(safeArea, { embedded, bottomCovered, keyboardShowing }),
     themeAppearance,
-    !!props.onClose,
+    embedded,
   );
 
   const view = useRef<WebView<object>>(null);
@@ -172,7 +165,7 @@ function StudioPage(
   const openSession = useEffectEvent(() => {
     if (!ready) shownParams.current = params;
     const forwardPublish: PublishStudioControls | undefined =
-      props.publish || props.onClose
+      embedded || props.publish || props.onClose
         ? (controls) => {
             lastControlsRef.current = controls;
             publishRef.current?.(controls);
@@ -195,7 +188,10 @@ function StudioPage(
     );
     // Folding the phone hides this screen: its effects end, but the page stays. A new session
     // greets that page itself, so that the page follows its things again.
-    if (ready) opened.receive({ t: "hello", v: 1, page: "kept" });
+    if (ready) {
+      opened.receive({ t: "hello", v: 1, page: "kept" });
+      if (visible && !failed && view.current) post(view.current, { t: "active", active: true });
+    }
     return opened;
   });
   const { publish, onClose } = props;
@@ -299,7 +295,7 @@ function StudioPage(
   return (
     <View className="flex-1 bg-thread-canvas">
       {webView ? (
-        props.onClose ? (
+        bottomCovered ? (
           webView
         ) : (
           <KeyboardPaddedBody>{webView}</KeyboardPaddedBody>

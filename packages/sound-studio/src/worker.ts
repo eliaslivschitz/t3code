@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { FILES, MODELS, placeOf } from "./models.ts";
 import { drop, preferGpu, pull, rest, runHere, says } from "./ort.ts";
+import { splitRecording, type SplitPart } from "./split-recording.ts";
 import { PROCESSORS } from "./processors.ts";
 import type {
   AudioItem,
@@ -15,6 +16,7 @@ import type {
 } from "./types.ts";
 
 export type ToWorker =
+  | { op: "split"; node: string; samples: Float32Array; voice: Float32Array; threshold: number }
   | { op: "open"; node: string; type: string; params: Params; device: Device; voice: Float32Array }
   | { op: "push"; node: string; port: string; item: Item }
   | { op: "flush"; node: string }
@@ -22,6 +24,7 @@ export type ToWorker =
   | { op: "native"; devices: readonly Device[] }
   | { op: "remote"; id: number; out?: Tensors; error?: string };
 export type FromWorker =
+  | { op: "split"; node: string; part?: SplitPart }
   | { op: "opened"; node: string }
   | { op: "emit"; node: string; port: string; kind: Kind; item: Item }
   | { op: "done"; node: string; ms: number }
@@ -142,7 +145,23 @@ function enqueue(node: string, work: (p: Processor) => Promise<void> | void, aft
   });
 }
 self.addEventListener("message", ({ data }: MessageEvent<ToWorker>) => {
-  if (data.op === "native") native = data.devices;
+  if (data.op === "split") {
+    const { node, samples, voice, threshold } = data;
+    void splitRecording(
+      samples,
+      voice,
+      threshold,
+      async (model, feeds, options = {}) => {
+        await rest();
+        return runHere(node, model, "cpu", feeds, options);
+      },
+      (message) => post({ op: "note", node, message }),
+      (part) => post({ op: "split", node, part }, "track" in part ? [part.track.audio.buffer] : []),
+    ).then(
+      () => post({ op: "split", node }),
+      (e: unknown) => post({ op: "failed", node, message: message(e) }),
+    );
+  } else if (data.op === "native") native = data.devices;
   else if (data.op === "open") open(data);
   else if (data.op === "push") enqueue(data.node, (p) => p.push(data.port, data.item));
   else if (data.op === "flush")
