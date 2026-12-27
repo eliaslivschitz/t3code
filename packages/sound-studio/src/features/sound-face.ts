@@ -11,7 +11,12 @@ import { speakerHearKey, summarizeSpeakers, type SpeakerPlayMode } from "../spea
 import { SR, type TextItem } from "../types.ts";
 
 export const speakerColor = (n: number) => `hsl(${(205 + n * 137) % 360} 62% 55%)`;
-export const DEVICE_NAMES = { cpu: "CPU", gpu: "GPU", npu: "NPU" } as const;
+export const DEVICE_NAMES = {
+  cpu: "CPU",
+  gpu: "GPU",
+  npu: "NPU",
+  "npu-trial": "NPU בניסיון",
+} as const;
 export const loadText = (rate: number) =>
   rate <= 1
     ? `עומס ${Math.max(1, Math.round(rate * 100))}%`

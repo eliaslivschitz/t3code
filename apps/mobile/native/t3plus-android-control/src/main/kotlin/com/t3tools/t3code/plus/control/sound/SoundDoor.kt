@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
@@ -36,7 +37,7 @@ internal class SoundDoor private constructor(private val web: WebView, private v
         private val app = web.context.applicationContext
         private val root = File(app.filesDir, "sound-models")
         val processors by lazy { PhoneProcessors(app, root) }
-        private val runner = lazy { SoundModels(root, processors, ::send) }
+        private val runner = lazy { SoundModels(root, processors, ::send) { BbLog.w(TAG, "A model failed", it) } }
         private val kit = lazy { SoundTools(app, ::send) }
         val models by runner
         val tools by kit
@@ -94,6 +95,8 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                     SoundFrames.write(
                         answer(head)
                             .put("devices", JSONArray(devices))
+                            // Its being here also says that this app opens a model compiled for one chip.
+                            .put("chip", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "")
                             .put("tools", if (modelsOnly) JSONArray() else JSONArray(SoundTools.NAMES))
                             .put("takes", if (modelsOnly) JSONArray() else JSONArray(SoundTake.all(web.context).map(::summary))),
                     ),

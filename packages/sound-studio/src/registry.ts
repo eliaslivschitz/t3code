@@ -843,6 +843,8 @@ export interface Here {
   readonly gpu: boolean;
   /** Processors that T3Code+ runs models on for the page. */
   readonly native: ReadonlySet<Device>;
+  /** The phone's chip, from an app that can open a model compiled for it. */
+  readonly chip?: string | undefined;
   readonly tools: ReadonlySet<Tool>;
 }
 /** The devices that at least one of the node's models can use here. */
@@ -850,11 +852,12 @@ export function devicesOf(node: Pick<GraphNode, "type" | "params">, here: Here):
   const names = modelsOf(node),
     { tool } = DEFS.get(node.type)!;
   if (tool) return here.tools.has(tool) ? ["npu", "gpu", "cpu"] : [];
-  return (["cpu", "gpu", "npu"] as const).filter((d) =>
+  return (["cpu", "gpu", "npu", "npu-trial"] as const).filter((d) =>
     names.some((name) => {
       const m = MODELS[name];
       if (!m) return false;
       if (d === "npu") return m.npu !== undefined && here.native.has("npu");
+      if (d === "npu-trial") return m.trial !== undefined && here.native.has("npu-trial");
       return m.devices.includes(d) && (d === "cpu" || here.gpu || here.native.has("gpu"));
     }),
   );

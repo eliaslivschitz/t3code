@@ -1,6 +1,6 @@
 import type { Mic, MicHooks, MicOptions } from "./audio.ts";
 import type { Pinned } from "./assets.ts";
-import { MODELS } from "./models.ts";
+import { MODELS, trialBlocked, trialFiles } from "./models.ts";
 import type { Gap } from "./store.ts";
 import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool } from "./types.ts";
 
@@ -8,6 +8,8 @@ import { SR, type Device, type RunOptions, type Tensor, type Tensors, type Tool 
 export interface Native {
   readonly devices: ReadonlySet<Device>;
   readonly tools: ReadonlySet<Tool>;
+  /** The phone's chip, from an app that can open a model compiled for it. */
+  readonly chip: string | undefined;
   /** Set by the engine: how much of a model file has arrived. */
   onLoad?: (label: string, got: number, total: number) => void;
   run(
@@ -164,12 +166,43 @@ export async function connect(
     new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 20_000)),
   ]);
   if (!hello) return undefined;
-  const onCpu = new Map<string, Set<string>>();
+  const onCpu = new Map<string, Set<string>>(),
+    devices = new Set(hello.head.devices as Device[]),
+    chip = typeof hello.head.chip === "string" ? hello.head.chip : undefined;
+  if (Object.values(MODELS).some(({ trial }) => trial && !trialBlocked(trial, devices, chip)))
+    devices.add("npu-trial");
+  const kept = ({ carry, reset }: RunOptions) => ({
+    ...(carry ? { carry } : {}),
+    ...(reset ? { reset: true } : {}),
+  });
+  /** Nothing takes over from a model on trial: a silent change of processor would hide the answer. */
+  const runTrial = async (key: string, model: string, feeds: Tensors, options: RunOptions) => {
+    const { label, trial } = MODELS[model]!,
+      { open, data } = trialFiles(trial!);
+    for (const { sha256, bytes } of [open, data]) labels.set(sha256, { label, total: bytes });
+    const { head, tensors } = await ask(
+      { op: "run", node: key, device: "npu", model: open, data, ...kept(options) },
+      feeds,
+    ).catch((e: Error) => {
+      throw new Error(`הניסיון על NPU נעצר, בלי לעבור ל־CPU. ${e.message}`);
+    });
+    if (head.partial !== false)
+      throw new Error("הניסיון על NPU נעצר: הטלפון לא אישר שהכול רץ על ה־NPU.");
+    const seconds = (ms: unknown) => (Number(ms) / 1000).toFixed(1);
+    place(
+      key,
+      `${label} רץ על NPU, בלי מעבר ל־CPU. פתיחה ${seconds(head.loadMs)} שניות, הרצה אחרונה ${seconds(head.ms)} שניות.`,
+      ["npu-trial"],
+    );
+    return tensors;
+  };
   const native: Native = {
-    devices: new Set(hello.head.devices as Device[]),
+    devices,
+    chip,
     tools: new Set(hello.head.tools as Tool[]),
     takes: hello.head.takes as Native["takes"],
     async run(key, model, device, feeds, options) {
+      if (device === "npu-trial") return runTrial(key, model, feeds, options);
       if (device === "npu" && onCpu.get(key)?.has(model)) {
         device = "cpu";
         place(key, "ה־NPU לא הצליח להפעיל את המודל. רץ על CPU.", ["cpu"]);
@@ -185,8 +218,7 @@ export async function connect(
             device: target,
             model: { url: file.url, bytes: file.bytes, sha256: file.sha256 },
             ...(dims && target === "npu" ? { dims } : {}),
-            ...(options.carry ? { carry: options.carry } : {}),
-            ...(options.reset ? { reset: true } : {}),
+            ...kept(options),
           },
           feeds,
         );
@@ -242,6 +274,7 @@ export async function connect(
         models: models.flatMap((m) => [
           MODELS[m]!.cpu.sha256,
           ...(MODELS[m]!.gpu ? [MODELS[m]!.gpu!.sha256] : []),
+          ...(MODELS[m]!.trial ? [MODELS[m]!.trial!.open.sha256] : []),
         ]),
       }).catch(() => undefined),
     async openMic(options, hooks, take, from) {

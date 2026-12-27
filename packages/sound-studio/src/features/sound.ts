@@ -10,6 +10,7 @@ import { $, button, clock, h, fill, iconButton, megabytes, toast } from "../dom.
 import { rms } from "../dsp.ts";
 import { placesOf } from "../engine.ts";
 import { select, type FieldEdit } from "../fields.ts";
+import { MODELS, trialBlocked } from "../models.ts";
 import {
   dualSpeakerNodes,
   dualSpeakerWay,
@@ -494,17 +495,20 @@ class SoundDesk implements Desk {
       can = devicesOf(n, here),
       resultCard = this.nodeResultCard(id);
     if ((!modelsOf(n).length && !board.def(id).tool) || !can.length) return resultCard;
-    const names = ["cpu", "gpu", "npu"] as const,
+    const trial = modelsOf(n).flatMap((m) => MODELS[m]!.trial ?? [])[0],
+      names = ["cpu", "gpu", trial ? "npu-trial" : "npu"] as const,
       places = placesOf(n, here.native),
       place = board.state(id)?.place,
       why = names
         .filter((d) => !can.includes(d))
         .map((d) =>
-          here.native.has(d) || (d === "gpu" && here.gpu)
-            ? `המודל הזה לא רץ על ${DEVICE_NAMES[d]}.`
-            : d === "npu"
-              ? "NPU עובד רק מתוך T3Code+‎ בטלפון."
-              : "אין GPU זמין לעמוד הזה.",
+          d === "npu-trial"
+            ? trialBlocked(trial!, here.native, here.chip)
+            : here.native.has(d) || (d === "gpu" && here.gpu)
+              ? `המודל הזה לא רץ על ${DEVICE_NAMES[d]}.`
+              : d === "npu"
+                ? "NPU עובד רק מתוך T3Code+‎ בטלפון."
+                : "אין GPU זמין לעמוד הזה.",
         );
     return [
       resultCard,
@@ -532,6 +536,13 @@ class SoundDesk implements Desk {
           ),
         ),
         why.length ? h("small", {}, [...new Set(why)].join(" ")) : undefined,
+        trial && can.includes("npu-trial")
+          ? h(
+              "small",
+              {},
+              `הניסיון על NPU מוריד ${megabytes(trial.data.bytes)} בפעם הראשונה. אם הוא נכשל, הצומת נעצר ואומר למה.`,
+            )
+          : undefined,
         places.length > 1
           ? h(
               "small",

@@ -26,6 +26,7 @@ internal class SoundModels(
     private val root: File,
     private val processors: Processors,
     private val send: (ByteArray) -> Unit,
+    private val failed: (Throwable) -> Unit,
 ) : AutoCloseable {
     interface Processors {
         /** "cpu", and "gpu" or "npu" when this phone really has them. */
@@ -34,8 +35,11 @@ internal class SoundModels(
         fun use(device: String, options: OrtSession.SessionOptions)
     }
 
-    private class Spec(val url: String, val bytes: Long, val sha: String, val device: String, val dims: Map<String, Long>) {
-        val key = "$sha:$device:$dims"
+    private class Pinned(val url: String, val bytes: Long, val sha: String)
+
+    /** [data] comes with a model that was compiled ahead for one chip. [file] only names it, by its hash. */
+    private class Spec(val file: Pinned, val data: Pinned?, val device: String, val dims: Map<String, Long>) {
+        val key = "${file.sha}:$device:$dims"
     }
 
     /** What one node's model remembers. Its lock keeps a closing node from freeing tensors in use. */
@@ -75,6 +79,7 @@ internal class SoundModels(
                     else -> throw IllegalArgumentException("Unknown request $op")
                 }
             } catch (e: Throwable) {
+                if (!closed) failed(e)
                 reply.put("error", explain(e))
                 emptyList()
             }
@@ -89,17 +94,19 @@ internal class SoundModels(
         else -> (e.message ?: e.javaClass.simpleName).take(300)
     }
 
+    private fun pinned(from: JSONObject): Pinned {
+        val sha = from.getString("sha256")
+        require(SHA.matches(sha)) { "The model has no valid hash" }
+        return Pinned(from.getString("url"), from.getLong("bytes"), sha)
+    }
+
     private fun spec(head: JSONObject): Spec {
-        val model = head.getJSONObject("model")
         val dims = head.optJSONObject("dims")
         val device = head.getString("device")
-        val sha = model.getString("sha256")
         require(device in processors.names) { "$device is not available on this phone" }
-        require(SHA.matches(sha)) { "The model has no valid hash" }
         return Spec(
-            model.getString("url"),
-            model.getLong("bytes"),
-            sha,
+            pinned(head.getJSONObject("model")),
+            head.optJSONObject("data")?.let(::pinned),
             device,
             dims?.keys()?.asSequence()?.associateWith(dims::getLong).orEmpty().toSortedMap(),
         )
@@ -114,15 +121,33 @@ internal class SoundModels(
             // A graphics driver that brings the whole app down leaves this behind; see [PhoneProcessors].
             val trying = File(root, TRYING_GPU).takeIf { known == null && spec.device == "gpu" }
             trying?.apply { root.mkdirs() }?.createNewFile()
-            val loaded = known ?: open(spec).also { sessions[spec.key] = it }
-            val began = System.nanoTime()
-            val out = compute(loaded.session, head, blocks)
+            val work = { answer(spec, head, blocks, reply) }
+            val out = if (spec.data == null) work() else ready(spec, work)
             trying?.delete()
-            reply.put("ms", (System.nanoTime() - began) / 1e6)
-                .put("loadMs", loaded.ms)
-                .put("partial", loaded.partial)
             return out
         }
+    }
+
+    private fun answer(spec: Spec, head: JSONObject, blocks: List<SoundFrames.Block>, reply: JSONObject): List<SoundFrames.Block> {
+        val loaded = sessions[spec.key] ?: open(spec).also { sessions[spec.key] = it }
+        val began = System.nanoTime()
+        val out = compute(loaded.session, head, blocks)
+        reply.put("ms", (System.nanoTime() - began) / 1e6)
+            .put("loadMs", loaded.ms)
+            .put("partial", loaded.partial)
+        return out
+    }
+
+    /** A model that was compiled ahead runs on its NPU or not at all, and says at which step it stopped. */
+    private fun <T> ready(spec: Spec, work: () -> T): T = try {
+        work()
+    } catch (e: OrtException) {
+        // The NPU may have restarted and lost the model, so another try opens it again.
+        val opened = sessions.remove(spec.key)?.apply { session.close() } != null
+        val step = if (opened) "המודל נפתח על ה־NPU, אבל ההרצה נכשלה" else "המודל לא נפתח על ה־NPU"
+        throw IllegalStateException("$step: ${e.message}", e)
+    } finally {
+        File(root, TRYING_READY).delete()
     }
 
     private fun compute(session: OrtSession, head: JSONObject, blocks: List<SoundFrames.Block>): List<SoundFrames.Block> {
@@ -200,15 +225,25 @@ internal class SoundModels(
     }
 
     private fun open(spec: Spec): Loaded {
-        val file = fetch(spec)
+        val file = fetch(spec.file, "onnx")
+        spec.data?.let { fetch(it, "bin") }
         val began = System.nanoTime()
         fun loaded(path: File, partial: Boolean, compileTo: File? = null) = options(spec, !partial, compileTo).use {
             Loaded(env.createSession(path.path, it), partial, (System.nanoTime() - began) / 1_000_000)
         }
         if (spec.device == "cpu") return loaded(file, false)
+        if (spec.data != null) {
+            // Too little memory closes the whole app without a word, so the next try starts by saying so.
+            val trying = File(root, TRYING_READY)
+            check(!trying.delete()) {
+                "בניסיון הקודם האפליקציה נסגרה באמצע. אם זה קרה לבד, כנראה לא היה מספיק זיכרון. אפשר לנסות שוב."
+            }
+            trying.createNewFile()
+            return loaded(file, false)
+        }
         if (spec.device != "npu") return strictFirst { loaded(file, it) }
         // Compiling for the NPU can take a minute, so the result is kept.
-        val compiled = File(root, "${spec.sha}-${spec.dims.values.joinToString("x")}.npu.onnx")
+        val compiled = File(root, "${spec.file.sha}-${spec.dims.values.joinToString("x")}.npu.onnx")
         if (compiled.isFile) {
             try {
                 return strictFirst { loaded(compiled, it) }
@@ -247,13 +282,13 @@ internal class SoundModels(
     }
 
     /** The file whose hash was asked for, from the phone or from the network. */
-    private fun fetch(spec: Spec): File = synchronized(gates.getOrPut(spec.sha) { Any() }) {
-        val file = File(root, "${spec.sha}.onnx")
-        if (file.isFile && file.length() == spec.bytes) return file
+    private fun fetch(pinned: Pinned, kind: String): File = synchronized(gates.getOrPut(pinned.sha) { Any() }) {
+        val file = File(root, "${pinned.sha}.$kind")
+        if (file.isFile && file.length() == pinned.bytes) return file
         root.mkdirs()
-        val part = File(root, "${spec.sha}.part")
+        val part = File(root, "${pinned.sha}.part")
         val digest = MessageDigest.getInstance("SHA-256")
-        val connection = URL(spec.url).openConnection() as HttpURLConnection
+        val connection = URL(pinned.url).openConnection() as HttpURLConnection
         connection.connectTimeout = 20_000
         connection.readTimeout = 30_000
         try {
@@ -268,17 +303,17 @@ internal class SoundModels(
                         val n = input.read(buffer)
                         if (n < 0) break
                         got += n
-                        if (got > spec.bytes) throw IOException("the file is not the pinned one")
+                        if (got > pinned.bytes) throw IOException("the file is not the pinned one")
                         digest.update(buffer, 0, n)
                         output.write(buffer, 0, n)
-                        if (got - told < 1_000_000 && got != spec.bytes) continue
+                        if (got - told < 1_000_000 && got != pinned.bytes) continue
                         told = got
-                        send(SoundFrames.write(JSONObject().put("event", "load").put("of", spec.sha).put("got", got)))
+                        send(SoundFrames.write(JSONObject().put("event", "load").put("of", pinned.sha).put("got", got)))
                     }
                 }
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (got != spec.bytes || sha != spec.sha) throw IOException("the file is not the pinned one")
+            if (got != pinned.bytes || sha != pinned.sha) throw IOException("the file is not the pinned one")
             if (!part.renameTo(file)) throw IOException("could not keep the file")
             return file
         } finally {
@@ -300,6 +335,7 @@ internal class SoundModels(
 
     companion object {
         const val TRYING_GPU = "gpu.trying"
+        private const val TRYING_READY = "npu-ready.trying"
         private val SHA = Regex("[0-9a-f]{64}")
 
         private fun javaType(name: String) = when (name) {

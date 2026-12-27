@@ -8,17 +8,46 @@ export interface Model {
   readonly gpu?: Pinned;
   /** Runs on the phone's NPU once these free sizes are fixed; the phone compiles it the first time. */
   readonly npu?: Readonly<Record<string, number>>;
+  readonly trial?: Trial;
   readonly devices: readonly Device[];
   /** So quick that the page runs it itself even when the phone could. */
   readonly small?: true;
   /** Outputs that only feed the next call and so never need to leave the graphics chip. */
   readonly stays?: readonly string[];
 }
+/** A model compiled ahead for the NPU of one chip, because it is too big for the phone to compile. */
+export interface Trial {
+  /** As the phone names its own chip. */
+  readonly chip: string;
+  /** The small file that is opened. It names `data` by its hash. */
+  readonly open: Omit<Pinned, "url">;
+  readonly data: Omit<Pinned, "url">;
+  /** Where both files are. Unset while they are nowhere that a phone can download them from. */
+  readonly folder?: string;
+}
+export const trialFiles = ({ open, data, folder }: Trial) => ({
+  open: { ...open, url: `${folder}/${open.sha256}.onnx` },
+  data: { ...data, url: `${folder}/${data.sha256}.bin` },
+});
+/** Why the phone cannot try it, or nothing when it can. `chip` is unset in an app that is too old. */
+export function trialBlocked(
+  { chip, folder }: Trial,
+  native: ReadonlySet<Device>,
+  own: string | undefined,
+) {
+  if (!native.has("npu")) return "NPU עובד רק מתוך T3Code+\u200e בטלפון.";
+  if (own === undefined)
+    return "צריך גרסה חדשה יותר של T3Code+\u200e כדי לנסות את המודל הזה על NPU.";
+  if (!own.toUpperCase().includes(chip))
+    return `הקובץ ל־NPU נבנה לשבב ${chip}, ובטלפון הזה יש ${own || "שבב אחר"}.`;
+  if (!folder) return "הקובץ ל־NPU מוכן, אבל עוד אין מאיפה להוריד אותו.";
+  return undefined;
+}
 /** Where a model runs when its node is set to `device`. Parts that cannot run there stay on the CPU. */
 export function placeOf(model: Model, device: Device, native: Iterable<Device>): Device {
   const can =
-    device === "npu"
-      ? model.npu !== undefined && [...native].includes("npu")
+    device === "npu" || device === "npu-trial"
+      ? (device === "npu" ? model.npu : model.trial) !== undefined && [...native].includes(device)
       : model.devices.includes(device);
   return can ? device : "cpu";
 }
@@ -269,6 +298,17 @@ export const MODELS: Record<string, Model> = {
       url: hf(...TURBO, "onnx/encoder_model_q4f16.onnx"),
       bytes: 369947784,
       sha256: "68e295aa55129fbbf31432d16bd2a11498620dedc4aa6e5f070771b82ceb6b6d",
+    },
+    trial: {
+      chip: "SM8850",
+      open: {
+        bytes: 1024,
+        sha256: "26c467db9baa5d8a496a51c2aee8935440477a3f41c7ae4cec98259a2ff21eca",
+      },
+      data: {
+        bytes: 1375850496,
+        sha256: "d1be2c1474bac2ee3724ca8eadfd6cc41d49ec096a2d6bddc755d9451e755d6c",
+      },
     },
     devices: ["cpu", "gpu"],
   },

@@ -85,7 +85,12 @@ export class App extends Board<GraphNode, NodeDef> {
     super(KIT);
     this.store = store;
     this.native = native;
-    this.here = { gpu, native: native?.devices ?? new Set(), tools: native?.tools ?? new Set() };
+    this.here = {
+      gpu,
+      native: native?.devices ?? new Set(),
+      chip: native?.chip,
+      tools: native?.tools ?? new Set(),
+    };
     this.engine = new Engine({
       store,
       worker: URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" })),
