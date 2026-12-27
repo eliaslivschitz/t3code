@@ -56,6 +56,83 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 
+  it.effect("pulls around local changes and waits while the update touches one", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const remote = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-pull-remote-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-pull-" });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const git = (dir: string, args: ReadonlyArray<string>) =>
+        driver
+          .execute({
+            operation: "test.setupRepo",
+            cwd: dir,
+            args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const write = (name: string, text: string) =>
+        fileSystem.writeFileString(path.join(cwd, name), text);
+      const read = (name: string) => fileSystem.readFileString(path.join(cwd, name));
+
+      yield* git(remote, ["init", "--bare", "-b", "main"]);
+      yield* git(cwd, ["init", "-b", "main"]);
+      // The host's own Git config may rewrite line endings on checkout.
+      yield* git(cwd, ["config", "core.autocrlf", "false"]);
+      // Under this setting `git pull` refuses a checkout that has open files.
+      yield* git(cwd, ["config", "pull.rebase", "true"]);
+      yield* Effect.forEach(["updated.txt", "edited.txt", "kept.txt"], (name) =>
+        write(name, "base\n"),
+      );
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "base"]);
+      const base = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* Effect.forEach(["updated.txt", "edited.txt", "added.txt"], (name) =>
+        write(name, "upstream\n"),
+      );
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "upstream"]);
+      const upstream = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["push", "-u", "origin", "main"]);
+      // The remote moves on to a commit over `kept.txt` that this checkout has not fetched.
+      yield* write("kept.txt", "newer\n");
+      yield* git(cwd, ["commit", "-am", "newer"]);
+      yield* git(cwd, ["push", "origin", "main"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/main", upstream]);
+      yield* git(cwd, ["reset", "--hard", base]);
+
+      yield* write("edited.txt", "local\n");
+      yield* write("kept.txt", "local\n");
+      yield* write("new.txt", "local\n");
+      assert.equal(yield* workflow.autoPullDefaultBranch(cwd, "main"), "working-tree-changes");
+      assert.equal(yield* read("edited.txt"), "local\n");
+
+      // On a Windows or macOS disk this untracked file is the incoming `added.txt`.
+      yield* git(cwd, ["checkout", "--", "edited.txt"]);
+      yield* write("Added.txt", "local\n");
+      assert.equal(yield* workflow.autoPullDefaultBranch(cwd, "main"), "working-tree-changes");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), base);
+
+      yield* fileSystem.remove(path.join(cwd, "Added.txt"));
+      assert.deepStrictEqual(yield* workflow.autoPullDefaultBranch(cwd, "main"), {
+        status: "pulled",
+        refName: "main",
+        upstreamRef: "origin/main",
+      });
+      // The update that was compared, not the newer one that a fetch would bring.
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), upstream);
+      assert.deepStrictEqual(
+        yield* Effect.forEach(
+          ["updated.txt", "edited.txt", "added.txt", "kept.txt", "new.txt"],
+          read,
+        ),
+        ["upstream\n", "upstream\n", "upstream\n", "local\n", "local\n"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
+  );
+
   // Status polls on a WSL drive mount relax the stat check while the index refresh runs.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "shows a WSL drive checkout's hidden edit once a slow refresh finishes, and never pulls over it",
@@ -143,10 +220,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           yield* git(cwd, ["add", "."]);
           yield* git(cwd, ["commit", "-m", "asset"]);
           yield* git(cwd, ["remote", "add", "origin", remote]);
-          yield* git(cwd, ["commit", "--allow-empty", "-m", "upstream"]);
           yield* git(cwd, ["push", "-u", "origin", "main"]);
-          yield* git(cwd, ["reset", "--keep", "HEAD~1"]);
           const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          // The upstream commit rewrites the asset, built from objects alone so that this
+          // checkout's file and index entry keep the timestamps set above.
+          const object = (args: ReadonlyArray<string>, stdin: string) =>
+            driver
+              .execute({ operation: "test.setupRepo", cwd, args, stdin })
+              .pipe(Effect.map((result) => result.stdout.trim()));
+          const blob = yield* object(["hash-object", "-w", "--stdin"], "upstream\n");
+          const tree = yield* object(["mktree"], `100644 blob ${blob}\tasset.txt\n`);
+          const upstream = yield* git(cwd, ["commit-tree", tree, "-p", head, "-m", "upstream"]);
+          yield* git(cwd, ["push", "origin", `${upstream}:refs/heads/main`]);
           // Same size and mtime, new inode and contents.
           yield* fileSystem.writeFileString(`${assetPath}.copy`, "modified\n");
           yield* fileSystem.utimes(`${assetPath}.copy`, 1, 1);

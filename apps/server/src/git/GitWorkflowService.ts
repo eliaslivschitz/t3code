@@ -215,6 +215,18 @@ function nonRepositoryListRefs(): VcsListRefsResult {
 const detectionDetail = (cause: VcsError, fallback: string) =>
   cause._tag === "VcsRepositoryDetectionError" ? cause.detail : fallback;
 
+// Folded, because Windows and macOS disks keep one file for two names that differ only in case
+// or Unicode form. Git names an untracked directory `dir/`.
+const pathKey = (filePath: string) =>
+  (filePath.endsWith("/") ? filePath.slice(0, -1) : filePath).normalize("NFC").toLowerCase();
+
+const parentDirectories = (key: string) => {
+  const parents: Array<string> = [];
+  for (let end = key.lastIndexOf("/"); end > 0; end = key.lastIndexOf("/", end - 1))
+    parents.push(key.slice(0, end));
+  return parents;
+};
+
 type GitWorkflowManager = Pick<
   GitManager.GitManager["Service"],
   | "status"
@@ -290,6 +302,62 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     ensureGitCommand(operation, cwd).pipe(
       Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
     );
+
+  // A fast-forward writes only the paths that differ between HEAD and its target, so local
+  // changes elsewhere survive it. The local paths come from the full-stat status, because Git
+  // cannot protect an edit that its own stat check misses. The target is a commit id and nothing
+  // is fetched, so the update that was compared is the update that gets checked out.
+  const fastForwardAroundLocalChanges = Effect.fn(
+    "GitWorkflowService.fastForwardAroundLocalChanges",
+  )(function* (cwd: string, changedFiles: ReadonlyArray<{ readonly path: string }>) {
+    if (changedFiles.length === 0) return false;
+    const operation = "GitWorkflowService.fastForwardAroundLocalChanges";
+    const target = (yield* git.execute({
+      operation,
+      cwd,
+      args: ["rev-parse", "--verify", "@{upstream}^{commit}"],
+    })).stdout.trim();
+    // Plumbing, so the user's diff settings cannot shorten or drop a path.
+    const incoming = yield* git.execute({
+      operation,
+      cwd,
+      args: ["diff-tree", "-r", "--name-only", "--no-renames", "-z", "HEAD", target, "--"],
+      appendTruncationMarker: true,
+      stopAtOutputLimit: true,
+    });
+    // A list cut at the output cap proves nothing about the paths it dropped.
+    if (incoming.stdoutTruncated) return false;
+    const incomingFiles = new Set<string>();
+    const incomingDirectories = new Set<string>();
+    for (const filePath of incoming.stdout.split("\0")) {
+      if (filePath.length === 0) continue;
+      const key = pathKey(filePath);
+      incomingFiles.add(key);
+      for (const parent of parentDirectories(key)) incomingDirectories.add(parent);
+    }
+    // An update can also turn a file into a directory or back.
+    const touchesLocalChange = changedFiles.some((changed) => {
+      const key = pathKey(changed.path);
+      return (
+        incomingFiles.has(key) ||
+        incomingDirectories.has(key) ||
+        parentDirectories(key).some((parent) => incomingFiles.has(parent))
+      );
+    });
+    if (touchesLocalChange) return false;
+    // A deadline or a hook's long output would kill Git mid-checkout and strand a half-updated
+    // tree, and a stash would take the files away from whoever is editing them.
+    yield* git
+      .execute({
+        operation,
+        cwd,
+        args: ["-c", "merge.autoStash=false", "merge", "--ff-only", "--quiet", target],
+        timeoutMs: null,
+        appendTruncationMarker: true,
+      })
+      .pipe(Effect.ensuring(git.invalidateRefs(cwd)));
+    return true;
+  });
 
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
@@ -495,8 +563,14 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             )
               return "checkout-changed" as const;
             if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
+            if (!local.hasWorkingTreeChanges) return yield* git.pullCurrentBranch(cwd);
+            return (yield* fastForwardAroundLocalChanges(cwd, local.workingTree.files))
+              ? {
+                  status: "pulled" as const,
+                  refName: expectedBranch,
+                  upstreamRef: local.upstreamRef,
+                }
+              : ("working-tree-changes" as const);
           }),
         );
       },
