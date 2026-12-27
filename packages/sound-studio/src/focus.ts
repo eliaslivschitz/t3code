@@ -40,13 +40,13 @@ export function focusNodes(full: boolean) {
   };
 }
 
-/** 100% NPU speaker-filtering default: GTCRN + ERes2Net voiceprint on NPU, no heavy CPU VoxLock. */
+/** The runtime selects the backend per model, including CPU fallback. */
 export function npuDefaultWay() {
   const base = focusWay(false);
   return {
     ...base,
-    title: "רק הקול שלי · 100% NPU",
-    note: "ברירת המחדל להכתבה: מסנן את כל הקולות האחרים על ה־NPU ומעביר רק את הטקסט שלך",
+    title: "רק הקול שלי · עברית חיה עם ניקוי רעש",
+    note: "אחרי ניקוי רעש, דיבור שמתאים לקול השמור עובר לתמלול. הסינון עלול לפספס מילים או להעביר דיבור ברקע.",
     cards: {
       ...base.cards,
       voiceprint: { ...base.cards.voiceprint, learn: true },

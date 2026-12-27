@@ -601,7 +601,7 @@ it("keeps experimental pipelines and their renamed copies out of the microphone 
     const original = menu.settings().speechSteps!;
 
     const hidden = [
-      "made:רק הקול שלי · 100% NPU",
+      "made:רק הקול שלי · עברית חיה עם ניקוי רעש",
       "made:רק הקול שלי",
       "made:אירוע · סינון מהיר",
       "made:אירוע · בידוד ואימות כפול",

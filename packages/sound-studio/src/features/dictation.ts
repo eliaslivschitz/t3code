@@ -182,7 +182,7 @@ const USUAL = ["mic > engine > draft"],
       return {
         ...preset,
         local: true as const,
-        note: "בדיקת קול מול דגימת ״אני״. הסינון עלול לחתוך מילים. כדאי לבדוק את התמלול לפני השימוש.",
+        note: "ניקוי רעש, אימות מול קול שמור ותמלול חי ב־Zipformer. לפני אישור, בדקו שהדיבור שלכם נכנס ודיבור ברקע נחסם.",
         way: [...preset.way, "zipformer > draft"],
       };
     })(),
@@ -241,7 +241,12 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "רק הקול שלי",
-      note: "מה שאחרים אומרים ליד המיקרופון לא נכנס. צריך קול שמור",
+      note: "אימות קול לפני מנוע ההכתבה הרגיל. נדרש קול שמור. אם אי אפשר לאמת, ההכתבה נעצרת.",
+      // A previous canvas can leave an inverted gate or an unverified speaker check behind.
+      cards: {
+        voiceprint: { verify: true, learn: false },
+        "gate-audio": { before: 0, invert: false },
+      },
       way: ["mic > gate-audio > engine > draft", "mic > voiceprint > gate/gate-audio"],
     },
     {
