@@ -22,7 +22,11 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { openDictationWays, type DictationWaysView } from "@t3tools/sound-studio/ways";
+import {
+  openDictationWays,
+  type DictationWaysView,
+  type DeviceDictationWay,
+} from "@t3tools/sound-studio/ways";
 import { graphOf, shapeWithOwnEar } from "@t3tools/sound-studio/steps";
 import { hasDrawnSteps } from "@t3tools/client-runtime/voice-input/drawn-steps";
 
@@ -57,6 +61,8 @@ const nativeToReversed = Object.getOwnPropertyDescriptor(Array.prototype, "toRev
 function open(
   saved: Partial<typeof ServerSettings.Encoded>,
   options: {
+    readonly deviceWay?: DeviceDictationWay;
+    readonly readOnlySettings?: boolean;
     readonly localCanvases?: StudioLocalShelf | null;
     readonly omitLocalCanvases?: boolean;
     readonly failCanvasesPut?: boolean;
@@ -134,7 +140,9 @@ function open(
           Atom.make(
             AsyncResult.success({
               authenticated: true,
-              permissions: [AuthOrchestrationOperateScope, AuthSettingsWriteScope],
+              permissions: options.readOnlySettings
+                ? [AuthOrchestrationOperateScope]
+                : [AuthOrchestrationOperateScope, AuthSettingsWriteScope],
             }),
           ),
       },
@@ -208,10 +216,14 @@ function open(
     } as unknown as StudioHost;
   let view: DictationWaysView = {},
     heard = Promise.withResolvers<void>();
-  const menu = openDictationWays(host, (next) => {
-      view = next;
-      heard.resolve();
-    }),
+  const menu = openDictationWays(
+      host,
+      (next) => {
+        view = next;
+        heard.resolve();
+      },
+      options.deviceWay,
+    ),
     next = async () => {
       heard = Promise.withResolvers<void>();
       await heard.promise;
@@ -251,6 +263,46 @@ afterEach(() => {
   vi.unstubAllGlobals();
   if (nativeToSorted) Object.defineProperty(Array.prototype, "toSorted", nativeToSorted);
   if (nativeToReversed) Object.defineProperty(Array.prototype, "toReversed", nativeToReversed);
+});
+
+it("lets Lite choose Zipformer on the device without writing the shared settings", async () => {
+  let local: ReturnType<DeviceDictationWay["read"]>;
+  const deviceWay: DeviceDictationWay = {
+    read: () => local,
+    save: (steps) => {
+      local = steps;
+    },
+  };
+  const shared = { speechSteps: between("whisper") };
+  const options = { readOnlySettings: true, deviceWay };
+  const menu = open(shared, options);
+  try {
+    await menu.first();
+    expect(await menu.choose("made:בלי Hex")).toBe(true);
+    await menu.next();
+    expect(menu.trouble()).toBeUndefined();
+    expect(menu.now().map((way) => way.title)).toEqual(["בלי Hex"]);
+    expect(local?.nodes.some((node) => node.type === "zipformer")).toBe(true);
+    expect(menu.settings().speechSteps).toEqual(shared.speechSteps);
+  } finally {
+    menu.close();
+  }
+  const reopened = open(shared, options);
+  try {
+    await reopened.first();
+    expect(reopened.now().map((way) => way.title)).toEqual(["בלי Hex"]);
+    expect(await reopened.choose("made:הרגיל")).toBe(true);
+    await reopened.next();
+    expect(local).toBeNull();
+    expect(reopened.ways().some((way) => way.id === "shared")).toBe(true);
+    expect(await reopened.choose("shared")).toBe(true);
+    await reopened.next();
+    expect(local).toBeUndefined();
+    expect(reopened.ways().some((way) => way.id === "shared")).toBe(false);
+    expect(reopened.settings().speechSteps).toEqual(shared.speechSteps);
+  } finally {
+    reopened.close();
+  }
 });
 
 it("keeps the chosen recognizer on the phone through a pipeline change", async () => {

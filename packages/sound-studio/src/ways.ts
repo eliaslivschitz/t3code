@@ -101,13 +101,17 @@ class Menu {
   private due: ReturnType<typeof setTimeout> | undefined;
   private readonly end: ReturnType<typeof setTimeout>;
   private choosing: string | undefined;
+  private readonly deviceWay: Ways.DeviceDictationWay | undefined;
+  private shared: Values | undefined;
 
   constructor(
     server: Server,
     shelf: Shelf,
     recorded: readonly Voice[],
     tell: (view: Ways.DictationWaysView) => void,
+    deviceWay?: Ways.DeviceDictationWay,
   ) {
+    this.deviceWay = deviceWay;
     this.tell = tell;
     this.shelf = shelf;
     this.edit = new PipeEdit(dictation, server);
@@ -138,6 +142,7 @@ class Menu {
     this.refused = undefined;
     this.repair = undefined;
     edit.base = undefined;
+    this.shared = undefined;
     see.forget();
     for (const topic of dictation.topics ?? []) {
       const first = FIRST.some((t) => t === topic);
@@ -167,8 +172,10 @@ class Menu {
           { paths: source.paths },
           (data) => {
             parts.set(source, data);
-            if (sources.every((s) => s.late || parts.has(s)))
+            if (sources.every((s) => s.late || parts.has(s))) {
               edit.base = Object.assign({}, ...parts.values()) as Values;
+              this.shared = edit.base;
+            }
             this.soon();
           },
           (no) => {
@@ -202,13 +209,33 @@ class Menu {
     if (!late && this.missing.has("voice.device")) return;
     const device = edit.see.get("voice.device");
     if (!late && device?.route !== "device" && this.missing.has("voice.status")) return;
+    if (this.deviceWay && this.shared) {
+      const steps = onDevice(edit.see) ? this.deviceWay.read() : undefined;
+      edit.base =
+        steps === undefined
+          ? this.shared
+          : {
+              ...this.shared,
+              [STEPS]: steps as unknown as Values[string],
+            };
+    }
     this.ways = this.list();
     this.show();
   }
   private show() {
     const { choosing, refused, ways } = this;
+    const rows: Ways.DictationWay[] = ways.map(({ graph: _, ...way }) => way);
+    if (onDevice(this.edit.see) && this.deviceWay?.read() !== undefined) {
+      rows.push({
+        id: "shared",
+        title: "לפי ההגדרה בסטודיו",
+        note: "ביטול הבחירה המקומית וחזרה למסלול המשותף",
+        current: false,
+        saved: false,
+      });
+    }
     this.tell({
-      ways: ways.map(({ graph: _, ...way }) => way),
+      ways: rows,
       ...(choosing === undefined ? {} : { choosing }),
       ...(refused === undefined ? {} : { trouble: refused }),
       ...(refused && this.repair ? { repair: this.repair } : {}),
@@ -231,6 +258,9 @@ class Menu {
   }
   /** What choosing the open canvas saves. */
   private get changes() {
+    if (this.deviceWay && onDevice(this.edit.see)) {
+      return this.edit.changes.filter((change) => change.path === STEPS);
+    }
     const ignored = this.apart;
     return this.edit.changes.filter((c) => !ignored.includes(c.path));
   }
@@ -364,6 +394,10 @@ class Menu {
   }
   /** Answers why it was not saved, if it was not. */
   private async save(id: string, readVoice?: () => Promise<Ways.DictationReference | null>) {
+    if (id === "shared" && this.deviceWay && onDevice(this.edit.see)) {
+      this.deviceWay.save(undefined);
+      return undefined;
+    }
     const { edit, shelf } = this,
       way = this.ways.find((w) => w.id === id);
     if (!way || !edit.base) return "הקנבס הזה כבר לא כאן";
@@ -391,6 +425,10 @@ class Menu {
       return `${problems[0]!.text.trim().replace(/\.+$/, "")}. אפשר לסדר את זה בקנבס של ההכתבה בסטודיו`;
     if (mute)
       return `ל־”${edit.nameOf(mute)}” אין כאן קול שמור. אפשר לבחור אותו בקנבס של ההכתבה בסטודיו`;
+    if (this.deviceWay && onDevice(edit.see)) {
+      this.deviceWay.save(savedSteps(edit.reading.values));
+      return undefined;
+    }
     if (!edit.allowed) return new Refusal("forbidden", "").message;
     if (!this.comesBack(changes) && !(await shelf.addLocal(nameOfNow(), now)).durable)
       return "הקנבס שעובד עכשיו לא שמור, ולא הצלחתי לשמור אותו, אז לא החלפתי אותו";
@@ -400,7 +438,7 @@ class Menu {
   }
 }
 
-export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
+export const openDictationWays: typeof Ways.openDictationWays = (host, on, deviceWay) => {
   let hear: ((message: ToStudio) => void) | undefined,
     closed = false,
     menu: Menu | undefined,
@@ -428,9 +466,15 @@ export const openDictationWays: typeof Ways.openDictationWays = (host, on) => {
         store.get<readonly Voice[]>("voices"),
       ]);
       if (closed) return undefined;
-      return (menu = new Menu(server, shelf, recorded ?? [], (view) => {
-        if (!closed) on(view);
-      }));
+      return (menu = new Menu(
+        server,
+        shelf,
+        recorded ?? [],
+        (view) => {
+          if (!closed) on(view);
+        },
+        deviceWay,
+      ));
     })();
   met.then(
     (found) => found || closed || on({ trouble: "הסטודיו לא ענה" }),

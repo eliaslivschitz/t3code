@@ -23,6 +23,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { isPlusFold } from "../layout/plus-fold";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
+import { liteStepsAtom } from "./liteDictation";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
 import {
   decodeRecording,
@@ -79,6 +80,8 @@ const localDefault: SpeechSteps = { nodes: [], wires: [] };
 export const drawnStepsAtom = Atom.make((get) => {
   if (get(voiceGrantAtom)) return null;
   if (isPlusFold && !get(floatingRouteReadyAtom)) return null;
+  const local = get(liteStepsAtom);
+  if (local !== undefined) return local;
   const steps = get(drawnWayAtom)?.steps;
   if (steps) return steps;
   return isPlusFold && runsDrawnSteps ? localDefault : null;

@@ -4,6 +4,13 @@
  * `src/ways.ts` takes its types from here, so they cannot part.
  */
 import type { StudioHost } from "@t3tools/client-runtime/studio/host";
+import type { SpeechSteps } from "@t3tools/contracts";
+
+/** Device-only recognition. Undefined follows the shared way, null selects the regular recognizer. */
+export interface DeviceDictationWay {
+  read(): SpeechSteps | null | undefined;
+  save(steps: SpeechSteps | null | undefined): void;
+}
 
 export interface DictationWay {
   readonly id: string;
@@ -27,7 +34,7 @@ export interface DictationWaysView {
 }
 export interface DictationWays {
   /**
-   * Makes dictation go this way, on every device, and answers whether it does. A drawn way that
+   * Selects the local way when supplied, otherwise the shared way. A drawn way that
    * nobody saved is saved first, so choosing loses nothing.
    */
   choose(id: string, readVoice?: () => Promise<DictationReference | null>): Promise<boolean>;
@@ -42,4 +49,5 @@ export interface DictationReference {
 export declare function openDictationWays(
   host: StudioHost,
   on: (view: DictationWaysView) => void,
+  deviceWay?: DeviceDictationWay,
 ): DictationWays;

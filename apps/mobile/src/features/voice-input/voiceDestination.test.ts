@@ -14,6 +14,7 @@ import {
   phoneStepsTranscriberAtom,
 } from "./phoneSteps";
 import { readVoiceGrant } from "./voiceGrantStorage";
+import { liteDictation } from "./liteDictation";
 
 const mocks = vi.hoisted(() => ({
   fold: false,
@@ -32,6 +33,7 @@ vi.mock("../layout/plus-fold", () => ({
   },
 }));
 vi.mock("../../native/hexPcmRecorder", () => ({ hasNativeHexPcmRecorder: () => true }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { appVariant: "lite" } } } }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
@@ -47,6 +49,7 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 vi.mock("expo-secure-store", () => ({
+  getItem: () => null,
   getItemAsync: mocks.read,
   setItem: mocks.write,
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
@@ -271,6 +274,26 @@ it("keeps local as the default and never reuses consent for an offline or resele
   } finally {
     unmount();
     appAtomRegistry.reset();
+  }
+});
+
+it("uses the Lite choice for live and recorded dictation only on the device", () => {
+  const registry = appAtomRegistry;
+  const steps = { nodes: [{ id: "zipformer", type: "zipformer", params: {} }], wires: [] };
+  try {
+    chooseVoiceDestination(null);
+    liteDictation!.save(steps);
+    expect(registry.get(drawnStepsAtom)).toEqual(steps);
+    expect(registry.get(phoneStepsRouteAtom)).not.toBeNull();
+    expect(registry.get(phoneStepsTranscriberAtom)).not.toBeNull();
+    chooseVoiceDestination(EnvironmentId.make("remote"));
+    expect(registry.get(drawnStepsAtom)).toBeNull();
+    chooseVoiceDestination(null);
+    expect(registry.get(drawnStepsAtom)).toEqual(steps);
+    liteDictation!.save(null);
+    expect(registry.get(drawnStepsAtom)).toBeNull();
+  } finally {
+    registry.reset();
   }
 });
 
