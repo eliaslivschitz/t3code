@@ -14,6 +14,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.facebook.react.bridge.ReactContext
 import com.t3tools.t3code.plus.control.BbLog
+import com.t3tools.t3code.plus.control.BuildConfig
 import com.t3tools.t3code.plus.control.EntryPages
 import com.t3tools.t3code.plus.control.StudioPage
 import org.json.JSONArray
@@ -96,6 +97,7 @@ internal class SoundDoor private constructor(private val web: WebView, private v
                         answer(head)
                             .put("devices", JSONArray(devices))
                             // Its being here also says that this app opens a model compiled for one chip.
+                            .put("trialFolder", BuildConfig.WHISPER_TRIAL_FOLDER)
                             .put("chip", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "")
                             .put("tools", if (modelsOnly) JSONArray() else JSONArray(SoundTools.NAMES))
                             .put("takes", if (modelsOnly) JSONArray() else JSONArray(SoundTake.all(web.context).map(::summary))),

@@ -169,7 +169,15 @@ export async function connect(
   const onCpu = new Map<string, Set<string>>(),
     devices = new Set(hello.head.devices as Device[]),
     chip = typeof hello.head.chip === "string" ? hello.head.chip : undefined;
-  if (Object.values(MODELS).some(({ trial }) => trial && !trialBlocked(trial, devices, chip)))
+  const folder =
+    typeof hello.head.trialFolder === "string" && hello.head.trialFolder.startsWith("https://")
+      ? hello.head.trialFolder
+      : undefined;
+  devices.delete("npu-trial");
+  if (
+    folder &&
+    Object.values(MODELS).some(({ trial }) => trial && !trialBlocked(trial, devices, chip, true))
+  )
     devices.add("npu-trial");
   const kept = ({ carry, reset }: RunOptions) => ({
     ...(carry ? { carry } : {}),
@@ -177,8 +185,10 @@ export async function connect(
   });
   /** Nothing takes over from a model on trial: a silent change of processor would hide the answer. */
   const runTrial = async (key: string, model: string, feeds: Tensors, options: RunOptions) => {
-    const { label, trial } = MODELS[model]!,
-      { open, data } = trialFiles(trial!);
+    const { label, trial } = MODELS[model]!;
+    if (!trial || !folder || trialBlocked(trial, devices, chip))
+      throw new Error("הניסיון על NPU אינו זמין במכשיר הזה.");
+    const { open, data } = trialFiles(trial, folder);
     for (const { sha256, bytes } of [open, data]) labels.set(sha256, { label, total: bytes });
     const { head, tensors } = await ask(
       { op: "run", node: key, device: "npu", model: open, data, ...kept(options) },

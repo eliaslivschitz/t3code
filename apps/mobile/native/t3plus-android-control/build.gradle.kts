@@ -16,7 +16,13 @@ android {
     compileSdk = intExtra("compileSdkVersion", 37)
     ndkVersion = rootProject.extensions.extraProperties.properties["ndkVersion"]?.toString() ?: "27.1.12297006"
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
+        // The personal release can supply a private mirror. Other builds leave the trial disabled.
+        val mirror = providers.gradleProperty("t3WhisperTrialFolder").orNull.orEmpty().trimEnd('/')
+        require(mirror.isEmpty() || mirror.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*")))
+        buildConfigField("String", "WHISPER_TRIAL_FOLDER", "\"$mirror\"")
         minSdk = intExtra("minSdkVersion", 29)
         consumerProguardFiles("consumer-rules.pro")
     }

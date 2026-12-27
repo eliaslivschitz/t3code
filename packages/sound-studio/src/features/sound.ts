@@ -540,7 +540,7 @@ class SoundDesk implements Desk {
           ? h(
               "small",
               {},
-              `הניסיון על NPU מוריד ${megabytes(trial.data.bytes)} בפעם הראשונה. אם הוא נכשל, הצומת נעצר ואומר למה.`,
+              `הניסיון על NPU מוריד ${megabytes(trial.data.bytes)} בפעם הראשונה. יש להתחבר לרשת הפרטית. פענוח המילים נשאר ב־CPU. אם ההרצה על ה־NPU נכשלת, הניסיון נעצר ומוצגת הסיבה.`,
             )
           : undefined,
         places.length > 1

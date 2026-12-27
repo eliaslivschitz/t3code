@@ -22,25 +22,24 @@ export interface Trial {
   /** The small file that is opened. It names `data` by its hash. */
   readonly open: Omit<Pinned, "url">;
   readonly data: Omit<Pinned, "url">;
-  /** Where both files are. Unset while they are nowhere that a phone can download them from. */
-  readonly folder?: string;
 }
-export const trialFiles = ({ open, data, folder }: Trial) => ({
+export const trialFiles = ({ open, data }: Trial, folder: string) => ({
   open: { ...open, url: `${folder}/${open.sha256}.onnx` },
   data: { ...data, url: `${folder}/${data.sha256}.bin` },
 });
 /** Why the phone cannot try it, or nothing when it can. `chip` is unset in an app that is too old. */
 export function trialBlocked(
-  { chip, folder }: Trial,
+  { chip }: Trial,
   native: ReadonlySet<Device>,
   own: string | undefined,
+  available = native.has("npu-trial"),
 ) {
   if (!native.has("npu")) return "NPU עובד רק מתוך T3Code+\u200e בטלפון.";
   if (own === undefined)
     return "צריך גרסה חדשה יותר של T3Code+\u200e כדי לנסות את המודל הזה על NPU.";
   if (!own.toUpperCase().includes(chip))
     return `הקובץ ל־NPU נבנה לשבב ${chip}, ובטלפון הזה יש ${own || "שבב אחר"}.`;
-  if (!folder) return "הקובץ ל־NPU מוכן, אבל עוד אין מאיפה להוריד אותו.";
+  if (!available) return "הקובץ ל־NPU מוכן, אבל עוד אין מאיפה להוריד אותו.";
   return undefined;
 }
 /** Where a model runs when its node is set to `device`. Parts that cannot run there stay on the CPU. */

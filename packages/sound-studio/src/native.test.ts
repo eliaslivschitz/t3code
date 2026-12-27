@@ -32,14 +32,7 @@ async function phone(hello: Head, answer: (head: Head) => Head = () => ({})) {
 }
 const FOLD = { devices: ["cpu", "gpu", "npu"], chip: "SM8850" };
 const CARD = { type: "whisper", params: {} };
-/** The model as it is once its files are somewhere that a phone can download them from. */
-function published() {
-  const model = MODELS["whisper-enc"]!;
-  Object.assign(MODELS, {
-    "whisper-enc": { ...model, trial: { ...model.trial!, folder: "https://files.example" } },
-  });
-  return { [Symbol.dispose]: () => void Object.assign(MODELS, { "whisper-enc": model }) };
-}
+const READY = { ...FOLD, trialFolder: "https://files.example/models" };
 
 it("offers a model on trial only where it can really run, and never chooses it by itself", async () => {
   const offered = async (hello: Head) => {
@@ -47,28 +40,36 @@ it("offers a model on trial only where it can really run, and never chooses it b
     return devicesOf(CARD, { gpu: true, native: native.devices, tools: native.tools });
   };
   expect(await offered(FOLD)).not.toContain("npu-trial");
-  using _ = published();
-  expect(await offered(FOLD)).toEqual(["cpu", "gpu", "npu-trial"]);
-  expect(await offered({ ...FOLD, chip: "SM8750" })).not.toContain("npu-trial");
-  expect(await offered({ devices: FOLD.devices })).not.toContain("npu-trial");
+  expect(await offered({ ...READY, trialFolder: "http://files.example" })).not.toContain(
+    "npu-trial",
+  );
+  const unsupported = await phone({ ...READY, chip: "SM8750" });
+  await expect(unsupported.run()).rejects.toThrow("NPU");
+  expect(unsupported.asked).toEqual([]);
+  expect(await offered(READY)).toEqual(["cpu", "gpu", "npu-trial"]);
+  expect(await offered({ ...READY, chip: "SM8750" })).not.toContain("npu-trial");
+  expect(await offered({ ...READY, chip: undefined })).not.toContain("npu-trial");
   // Dictation asks for "npu" wherever a model has it, and must go on without this one.
   expect(placeOf(MODELS["whisper-enc"]!, "npu", ["cpu", "npu", "npu-trial"])).toBe("cpu");
 });
 
 it("says NPU only after the phone answered without the processor", async () => {
-  using _ = published();
-  const good = await phone(FOLD, () => ({ partial: false, ms: 400, loadMs: 6000 }));
+  const good = await phone(READY, () => ({ partial: false, ms: 400, loadMs: 6000 }));
   await good.run();
-  expect(good.asked[0]).toMatchObject({ device: "npu", data: { bytes: 1375850496 } });
+  const trial = MODELS["whisper-enc"]!.trial!;
+  expect(good.asked[0]).toMatchObject({
+    device: "npu",
+    model: { url: `${READY.trialFolder}/${trial.open.sha256}.onnx` },
+    data: { bytes: 1375850496, url: `${READY.trialFolder}/${trial.data.sha256}.bin` },
+  });
   expect(good.places).toHaveLength(1);
-  const mixed = await phone(FOLD, () => ({ partial: true, ms: 400, loadMs: 6000 }));
+  const mixed = await phone(READY, () => ({ partial: true, ms: 400, loadMs: 6000 }));
   await expect(mixed.run()).rejects.toThrow("NPU");
   expect(mixed.places).toEqual([]);
 });
 
 it("stops a failed trial with the phone's reason instead of moving to the processor", async () => {
-  using _ = published();
-  const { asked, places, run } = await phone(FOLD, () => ({
+  const { asked, places, run } = await phone(READY, () => ({
     error: "המודל לא נפתח על ה־NPU. פירוט: 1002",
   }));
   await expect(run()).rejects.toThrow("המודל לא נפתח על ה־NPU. פירוט: 1002");
