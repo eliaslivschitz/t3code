@@ -785,3 +785,368 @@ it.effect(
       }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect(
+  "handles reoffered older artifacts, newer terminal failures, watcher restarts, versioned retries, cleanup window, and busy skips",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+      yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+      yield* sql`CREATE TABLE android_release_reoffered(digest TEXT PRIMARY KEY,prior_job TEXT NOT NULL)`;
+
+      const now = yield* Clock.currentTimeMillis;
+
+      // 1. Reoffer of an older Lite artifact after Plus published & Lite failed must not hide the new failure.
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-reoffer-"));
+        try {
+          const shaOld = "1".repeat(40);
+          const shaNew = "2".repeat(40);
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "failed",
+              sourceSha: shaNew,
+              pid: 7001,
+              attemptId: "att-new",
+              stage: "build-apk:lite",
+              startedAt: now - 90_000,
+              updatedAt: now - 20_000,
+              jobs: [
+                { variant: "plus", action: "apk", status: "published", versionCode: 90 },
+                { variant: "lite", action: "apk", status: "failed", reason: "Lite build failed" },
+              ],
+              error: { stage: "build-apk:lite", message: "Lite build failed" },
+            }),
+          );
+          yield* sql`DELETE FROM android_release_intent`;
+          yield* sql`DELETE FROM android_update_mailbox_jobs`;
+          yield* sql`DELETE FROM android_release_reoffered`;
+          yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('j-plus-new','queued')`;
+          yield* sql`INSERT INTO android_release_reoffered(digest,prior_job) VALUES ('d-lite-old','j-lite-prior')`;
+          yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+            'd-plus-new','plus',90,'j-plus-new','offered',${now - 25_000},
+            ${JSON.stringify({ sourceSha: shaNew, variant: "plus", kind: "apk" })},NULL,1
+          ),(
+            'd-lite-old','lite',40,NULL,'pending',${now - 5_000},
+            ${JSON.stringify({ sourceSha: shaOld, variant: "lite", kind: "apk" })},NULL,1
+          )`;
+
+          const status = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(status.build?.state).toBe("failed");
+          expect(status.build?.sourceSha).toBe(shaNew);
+          expect(status.build?.error?.message).toBe("Lite build failed");
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      // 2. Newer terminal failure from attempt B supersedes stale failed build-progress from attempt A
+      //    (both identical SHA and distinct SHA).
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-attempt-b-"));
+        try {
+          NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+          const shaA = "3".repeat(40);
+          const shaB = "4".repeat(40);
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "failed",
+              sourceSha: shaA,
+              pid: 7002,
+              attemptId: "att-A",
+              stage: "planner",
+              startedAt: now - 120_000,
+              updatedAt: now - 100_000,
+              error: { stage: "planner", message: "Stale error A" },
+            }),
+          );
+          // Same SHA, attempt B fails later without updating progress.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "failures", `${shaA.slice(0, 12)}-b1-terminal.json`),
+            JSON.stringify({
+              sourceSha: shaA,
+              attemptId: "att-B1",
+              stage: "build-apk:lite",
+              message: "Newer same-SHA error B1",
+              recordedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 30_000)),
+            }),
+          );
+          yield* sql`DELETE FROM android_release_intent`;
+          yield* sql`DELETE FROM android_update_mailbox_jobs`;
+          yield* sql`DELETE FROM android_release_reoffered`;
+
+          const sameShaB = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(sameShaB.build?.state).toBe("failed");
+          expect(sameShaB.build?.sourceSha).toBe(shaA);
+          expect(sameShaB.build?.error?.message).toBe("Newer same-SHA error B1");
+
+          // Distinct SHA, attempt B2 fails even later.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastAttemptedSha: shaB,
+              lastExitCode: 1,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 10_000)),
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "failures", `${shaB.slice(0, 12)}-b2-terminal.json`),
+            JSON.stringify({
+              sourceSha: shaB,
+              attemptId: "att-B2",
+              stage: "build-apk:plus",
+              message: "Newer distinct-SHA error B2",
+              recordedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 10_000)),
+            }),
+          );
+          const distinctShaB = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(distinctShaB.build?.state).toBe("failed");
+          expect(distinctShaB.build?.sourceSha).toBe(shaB);
+          expect(distinctShaB.build?.error?.message).toBe("Newer distinct-SHA error B2");
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      // 3. Watcher restart rewrites watcher-state.json.updatedAt while keeping old exit code;
+      //    must NOT resurrect the previous failure after a newer successful retry.
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-restart-"));
+        try {
+          NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+          const shaPrev = "0".repeat(40);
+          const shaX = "5".repeat(40);
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "failures", `${shaX.slice(0, 12)}-old-terminal.json`),
+            JSON.stringify({
+              sourceSha: shaX,
+              attemptId: "att-fail",
+              stage: "build-apk:plus",
+              message: "Old failure before retry",
+              recordedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 300_000)),
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "completed",
+              sourceSha: shaX,
+              pid: 7003,
+              attemptId: "att-ok",
+              stage: "done",
+              startedAt: now - 120_000,
+              updatedAt: now - 60_000,
+              jobs: [{ variant: "plus", action: "apk", status: "published", versionCode: 95 }],
+            }),
+          );
+          // Watcher restarts AFTER the retry succeeded and rewrites updatedAt to now - 5s.
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastCompletedSha: shaPrev,
+              lastAttemptedSha: shaX,
+              lastExitCode: 1,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 5_000)),
+            }),
+          );
+          const afterRestart = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(afterRestart.build?.state).toBe("delivering");
+          expect(afterRestart.build?.sourceSha).toBe(shaX);
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      // 4. Same-SHA retry publishing Lite v92 must NOT inherit failed delivery of Lite v81.
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-v92-"));
+        try {
+          const shaSame = "6".repeat(40);
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "completed",
+              sourceSha: shaSame,
+              pid: 7004,
+              attemptId: "att-v92",
+              stage: "done",
+              startedAt: now - 40_000,
+              updatedAt: now - 5_000,
+              jobs: [
+                { variant: "plus", action: "apk", status: "published", versionCode: 90 },
+                { variant: "lite", action: "apk", status: "published", versionCode: 92 },
+              ],
+            }),
+          );
+          yield* sql`DELETE FROM android_release_intent`;
+          yield* sql`DELETE FROM android_update_mailbox_jobs`;
+          yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,state) VALUES ('j-plus-90','queued'),('j-lite-81','failed')`;
+          yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+            'd-plus-90','plus',90,'j-plus-90','offered',${now - 10_000},
+            ${JSON.stringify({ sourceSha: shaSame, variant: "plus", kind: "apk" })},NULL,1
+          ),(
+            'd-lite-81','lite',81,'j-lite-81','failed',${now - 120_000},
+            ${JSON.stringify({ sourceSha: shaSame, variant: "lite", kind: "apk" })},'Old v81 signer mismatch',1
+          )`;
+
+          const statusV92 = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(statusV92.build?.state).toBe("delivering");
+          expect(statusV92.build?.error).toBeNull();
+          expect(statusV92.build?.jobs).toEqual([
+            expect.objectContaining({
+              variant: "plus",
+              versionCode: 90,
+              deliveryState: "offered",
+            }),
+            expect.objectContaining({
+              variant: "lite",
+              versionCode: 92,
+              deliveryState: "verifying",
+            }),
+          ]);
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      // 5. Between writeBuildOutcome(exitCode: 0) and cleanup finish, monitor must NOT flash old failure;
+      //    and a lock-busy skip must NOT erase an unresolved failure (unlike a clean no-op).
+      {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gap-cleanup-"));
+        try {
+          NodeFS.mkdirSync(NodePath.join(dir, "builds"), { recursive: true });
+          NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+          const shaOld = "7".repeat(40);
+          const shaNew = "8".repeat(40);
+          yield* sql`DELETE FROM android_release_intent`;
+          yield* sql`DELETE FROM android_update_mailbox_jobs`;
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "watcher-state.json"),
+            JSON.stringify({
+              version: 1,
+              lastAttemptedSha: shaOld,
+              lastExitCode: 1,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 200_000)),
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "failures", `${shaOld.slice(0, 12)}-old-terminal.json`),
+            JSON.stringify({
+              sourceSha: shaOld,
+              attemptId: "att-old",
+              stage: "build-apk:plus",
+              message: "Old failure on shaOld",
+              recordedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 200_000)),
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "running",
+              sourceSha: shaNew,
+              pid: 7005,
+              attemptId: "att-cleanup",
+              stage: "delivering",
+              startedAt: now - 50_000,
+              updatedAt: now - 2_000,
+              jobs: [{ variant: "plus", action: "apk", status: "published", versionCode: 96 }],
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "builds", `${shaNew}-7005.json`),
+            JSON.stringify({
+              sha: shaNew,
+              pid: 7005,
+              attemptId: "att-cleanup",
+              exitCode: 0,
+              startedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 50_000)),
+              finishedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 1_000)),
+            }),
+          );
+
+          const duringCleanup = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: (pid) => pid === 7005,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(duringCleanup.build?.state).toBe("delivering");
+          expect(duringCleanup.build?.sourceSha).toBe(shaNew);
+
+          // Now verify lock-busy skip does NOT clear the unresolved failure on shaOld.
+          NodeFS.rmSync(NodePath.join(dir, "builds", `${shaNew}-7005.json`));
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "build-progress.json"),
+            JSON.stringify({
+              version: 1,
+              state: "skipped",
+              sourceSha: shaNew,
+              pid: 7006,
+              attemptId: "att-busy",
+              stage: "lock",
+              startedAt: now - 5_000,
+              updatedAt: now - 1_000,
+              jobs: [],
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(dir, "builds", `${shaNew}-7006.json`),
+            JSON.stringify({
+              sha: shaNew,
+              pid: 7006,
+              attemptId: "att-busy",
+              skipped: true,
+              reason: "lock-busy",
+              startedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 5_000)),
+              finishedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 1_000)),
+            }),
+          );
+          const afterBusySkip = yield* readAndroidReleaseBuildStatus({
+            releaseDir: dir,
+            sql,
+            isPidAlive: () => false,
+            systemUptimeMs: 3_600_000,
+          });
+          expect(afterBusySkip.build?.state).toBe("failed");
+          expect(afterBusySkip.build?.sourceSha).toBe(shaOld);
+        } finally {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

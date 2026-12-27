@@ -149,6 +149,7 @@ const FailureRecordSchema = Schema.Struct({
   stage: Schema.String,
   message: Schema.String,
   recordedAt: Schema.optional(Schema.String),
+  attemptId: Schema.optional(Schema.String),
   terminal: Schema.optional(Schema.Boolean),
 });
 
@@ -164,7 +165,17 @@ const BuildOutcomeSchema = Schema.Struct({
   attemptId: Schema.optional(Schema.String),
   exitCode: Schema.optional(Schema.Int),
   skipped: Schema.optional(Schema.Boolean),
+  reason: Schema.optional(Schema.String),
+  startedAt: Schema.optional(Schema.String),
+  finishedAt: Schema.optional(Schema.String),
 });
+
+type DecodedProgress = typeof BuildProgressSchema.Type;
+type DecodedProgressJob = typeof ProgressJobSchema.Type;
+type DecodedBuildOutcome = typeof BuildOutcomeSchema.Type;
+
+const MAX_RECENT_STATE_FILES = 50;
+const FAILURE_STAMP_PATTERN = /^[0-9a-f]{12}-(\d{10,16})-/;
 
 const decodeProgress = Schema.decodeUnknownOption(Schema.fromJsonString(BuildProgressSchema));
 const decodeWatcherState = Schema.decodeUnknownOption(Schema.fromJsonString(WatcherStateSchema));
@@ -330,55 +341,192 @@ const readBoundedLogTail = Effect.fn("AndroidReleaseBuildStatus.readBoundedLogTa
   return Option.getOrElse(result, () => EMPTY_LOG_TAIL);
 });
 
-const hasMatchingOutcome = Effect.fn("AndroidReleaseBuildStatus.hasMatchingOutcome")(function* (
+interface ParsedBuildOutcome {
+  readonly sha: string | null;
+  readonly pid: number | null;
+  readonly attemptId: string | null;
+  readonly exitCode: number | null;
+  readonly skipped: boolean;
+  readonly reason: string | null;
+  readonly finishedAtMs: number;
+}
+
+function isBusyOrDrySkipOutcome(outcome: {
+  readonly skipped?: boolean | undefined;
+  readonly reason?: string | null | undefined;
+}): boolean {
+  return (
+    outcome.skipped === true &&
+    (outcome.reason === "lock-busy" ||
+      outcome.reason === "worktree-busy" ||
+      outcome.reason === "dry-run")
+  );
+}
+
+function isSuccessfulOutcome(outcome: {
+  readonly skipped?: boolean | undefined;
+  readonly reason?: string | null | undefined;
+  readonly exitCode?: number | null | undefined;
+}): boolean {
+  return (
+    (outcome.skipped !== true && outcome.exitCode === 0) ||
+    (outcome.skipped === true && outcome.reason === "irrelevant")
+  );
+}
+
+function parseTimestampMs(
+  iso: string | undefined,
+  mtimeMs: number,
+  nowMs: number,
+  fileName?: string,
+): number | null {
+  if (iso) {
+    const parsed = Date.parse(iso);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (fileName) {
+    const match = FAILURE_STAMP_PATTERN.exec(fileName);
+    if (match?.[1]) {
+      const stamp = Number(match[1]);
+      if (Number.isFinite(stamp)) return stamp;
+    }
+  }
+  if (Math.abs(nowMs - mtimeMs) < RECENT_WINDOW_MS) {
+    return Math.round(mtimeMs);
+  }
+  return null;
+}
+
+function toParsedOutcome(
+  outcome: DecodedBuildOutcome,
+  mtimeMs: number,
+  nowMs: number,
+): ParsedBuildOutcome {
+  return {
+    sha: outcome.sha ?? null,
+    pid: outcome.pid ?? null,
+    attemptId: outcome.attemptId ?? null,
+    exitCode: outcome.exitCode ?? null,
+    skipped: outcome.skipped === true,
+    reason: outcome.reason ?? null,
+    finishedAtMs: parseTimestampMs(outcome.finishedAt, mtimeMs, nowMs) ?? nowMs,
+  };
+}
+
+const readMatchingOutcome = Effect.fn("AndroidReleaseBuildStatus.readMatchingOutcome")(function* (
   releaseDir: string,
   sha: string,
   pid: number,
   attemptId: string | undefined,
-) {
+  nowMs: number,
+): Effect.fn.Return<ParsedBuildOutcome | null> {
   const outcomePath = NodePath.join(releaseDir, "builds", `${sha}-${pid}.json`);
+  const stat = yield* tryIo(() => NodeFSP.stat(outcomePath)).pipe(Effect.option);
+  if (Option.isNone(stat) || !stat.value.isFile()) return null;
   const raw = yield* readFileOpt(outcomePath);
-  if (Option.isNone(raw)) return false;
+  if (Option.isNone(raw)) return null;
   const parsed = decodeBuildOutcome(raw.value);
-  if (Option.isNone(parsed)) return false;
+  if (Option.isNone(parsed)) return null;
   const outcome = parsed.value;
-  if (outcome.attemptId && attemptId && outcome.attemptId !== attemptId) return false;
-  return outcome.skipped === true || typeof outcome.exitCode === "number";
+  if (outcome.attemptId && attemptId && outcome.attemptId !== attemptId) return null;
+  if (outcome.skipped !== true && typeof outcome.exitCode !== "number") return null;
+  return toParsedOutcome(outcome, stat.value.mtimeMs, nowMs);
 });
 
-const readLatestFailureForSha = Effect.fn("AndroidReleaseBuildStatus.readLatestFailureForSha")(
-  function* (releaseDir: string, sha: string) {
-    const failuresDir = NodePath.join(releaseDir, "failures");
-    const prefix = sha.slice(0, 12);
-    const entries = yield* tryIo(() => NodeFSP.readdir(failuresDir)).pipe(
+const readRecentBuildOutcomes = Effect.fn("AndroidReleaseBuildStatus.readRecentBuildOutcomes")(
+  function* (
+    releaseDir: string,
+    nowMs: number,
+  ): Effect.fn.Return<ReadonlyArray<ParsedBuildOutcome>> {
+    const buildsDir = NodePath.join(releaseDir, "builds");
+    const entries = yield* tryIo(() => NodeFSP.readdir(buildsDir)).pipe(
       Effect.orElseSucceed(() => [] as Array<string>),
     );
-    const matching = entries.filter((name) => name.startsWith(prefix) && name.endsWith(".json"));
-    let newest:
-      | { readonly mtimeMs: number; readonly stage: string; readonly message: string }
-      | undefined;
-    for (const name of matching) {
-      const fullPath = NodePath.join(failuresDir, name);
-      const stat = yield* tryIo(() => NodeFSP.stat(fullPath)).pipe(Effect.option);
+    const jsonNames = entries.filter((name) => name.endsWith(".json"));
+    const stats: Array<{ readonly name: string; readonly mtimeMs: number }> = [];
+    for (const name of jsonNames) {
+      const stat = yield* tryIo(() => NodeFSP.stat(NodePath.join(buildsDir, name))).pipe(
+        Effect.option,
+      );
       if (Option.isNone(stat) || !stat.value.isFile()) continue;
-      const raw = yield* readFileOpt(fullPath);
-      if (Option.isNone(raw)) continue;
-      const parsed = decodeFailureRecord(raw.value);
-      if (Option.isNone(parsed)) continue;
-      if (parsed.value.sourceSha !== sha || parsed.value.terminal === false) continue;
-      if (!newest || stat.value.mtimeMs > newest.mtimeMs) {
-        newest = {
-          mtimeMs: stat.value.mtimeMs,
-          stage: parsed.value.stage,
-          message: sanitizeBuildText(parsed.value.message, 260) || parsed.value.stage,
-        };
-      }
+      if (nowMs - stat.value.mtimeMs >= RECENT_WINDOW_MS) continue;
+      stats.push({ name, mtimeMs: stat.value.mtimeMs });
     }
-    return newest ? { stage: newest.stage, message: newest.message } : null;
+    stats.sort((left, right) => right.mtimeMs - left.mtimeMs);
+    const results: Array<ParsedBuildOutcome> = [];
+    for (const item of stats.slice(0, MAX_RECENT_STATE_FILES)) {
+      const raw = yield* readFileOpt(NodePath.join(buildsDir, item.name));
+      if (Option.isNone(raw)) continue;
+      const parsed = decodeBuildOutcome(raw.value);
+      if (Option.isNone(parsed)) continue;
+      const outcome = parsed.value;
+      if (outcome.skipped !== true && typeof outcome.exitCode !== "number") continue;
+      const summary = toParsedOutcome(outcome, item.mtimeMs, nowMs);
+      if (nowMs - summary.finishedAtMs >= RECENT_WINDOW_MS) continue;
+      results.push(summary);
+    }
+    return results;
   },
 );
 
+interface TerminalFailureSummary {
+  readonly sourceSha: string;
+  readonly stage: string;
+  readonly message: string;
+  readonly attemptId: string | null;
+  readonly at: number | null;
+  readonly mtimeMs: number;
+}
+
+const readRecentTerminalFailures = Effect.fn(
+  "AndroidReleaseBuildStatus.readRecentTerminalFailures",
+)(function* (
+  releaseDir: string,
+  nowMs: number,
+): Effect.fn.Return<ReadonlyArray<TerminalFailureSummary>> {
+  const failuresDir = NodePath.join(releaseDir, "failures");
+  const entries = yield* tryIo(() => NodeFSP.readdir(failuresDir)).pipe(
+    Effect.orElseSucceed(() => [] as Array<string>),
+  );
+  const jsonNames = entries.filter((name) => name.endsWith(".json"));
+  const stats: Array<{ readonly name: string; readonly mtimeMs: number }> = [];
+  for (const name of jsonNames) {
+    const stat = yield* tryIo(() => NodeFSP.stat(NodePath.join(failuresDir, name))).pipe(
+      Effect.option,
+    );
+    if (Option.isNone(stat) || !stat.value.isFile()) continue;
+    if (nowMs - stat.value.mtimeMs >= RECENT_WINDOW_MS) continue;
+    stats.push({ name, mtimeMs: stat.value.mtimeMs });
+  }
+  stats.sort((left, right) => right.mtimeMs - left.mtimeMs);
+  const results: Array<TerminalFailureSummary> = [];
+  for (const item of stats.slice(0, MAX_RECENT_STATE_FILES)) {
+    const raw = yield* readFileOpt(NodePath.join(failuresDir, item.name));
+    if (Option.isNone(raw)) continue;
+    const parsed = decodeFailureRecord(raw.value);
+    if (Option.isNone(parsed)) continue;
+    if (parsed.value.terminal === false) continue;
+    const at = parseTimestampMs(parsed.value.recordedAt, item.mtimeMs, nowMs, item.name);
+    if (at !== null && nowMs - at >= RECENT_WINDOW_MS) continue;
+    results.push({
+      sourceSha: parsed.value.sourceSha,
+      stage: parsed.value.stage,
+      message: sanitizeBuildText(parsed.value.message, 260) || parsed.value.stage,
+      attemptId: parsed.value.attemptId ?? null,
+      at,
+      mtimeMs: item.mtimeMs,
+    });
+  }
+  results.sort((left, right) => {
+    const leftKey = left.at ?? left.mtimeMs;
+    const rightKey = right.at ?? right.mtimeMs;
+    return rightKey - leftKey;
+  });
+  return results;
+});
+
 interface DeliveryIntentSummary {
+  readonly digest: string;
   readonly variant: "plus" | "lite";
   readonly kind: "apk" | "ota";
   readonly sourceSha: string;
@@ -387,25 +535,33 @@ interface DeliveryIntentSummary {
   readonly since: number;
   readonly reason: string | null;
   readonly jobState: string | null;
+  readonly reoffered: boolean;
 }
 
 const readDeliveryIntents = Effect.fn("AndroidReleaseBuildStatus.readDeliveryIntents")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const rows = yield* sql<{
-    target: string;
-    state: string;
-    version: number | null;
-    since: number;
-    reason: string | null;
-    item: string;
-    job_state: string | null;
-  }>`SELECT i.target, i.state, i.version, i.since, i.reason, i.item, j.state AS job_state
-     FROM android_release_intent i
-     LEFT JOIN android_update_mailbox_jobs j ON j.job_id = i.job
-     WHERE (i.target IN ('plus', 'lite') AND i.winner = 1)
-        OR (i.target IN ('plus-ota', 'lite-ota') AND i.state IN ('pending', 'offered', 'imported', 'failed', 'held'))
-     ORDER BY i.since DESC`.pipe(Effect.orElseSucceed(() => []));
+  const [rows, reofferedRows] = yield* Effect.all([
+    sql<{
+      digest: string;
+      target: string;
+      state: string;
+      version: number | null;
+      since: number;
+      reason: string | null;
+      item: string;
+      job_state: string | null;
+    }>`SELECT i.digest, i.target, i.state, i.version, i.since, i.reason, i.item, j.state AS job_state
+       FROM android_release_intent i
+       LEFT JOIN android_update_mailbox_jobs j ON j.job_id = i.job
+       WHERE (i.target IN ('plus', 'lite') AND i.winner = 1)
+          OR (i.target IN ('plus-ota', 'lite-ota') AND i.state IN ('pending', 'offered', 'imported', 'failed', 'held'))
+       ORDER BY i.since DESC`.pipe(Effect.orElseSucceed(() => [])),
+    sql<{ digest: string }>`SELECT digest FROM android_release_reoffered`.pipe(
+      Effect.orElseSucceed(() => []),
+    ),
+  ]);
+  const reofferedDigests = new Set(reofferedRows.map((row) => row.digest));
 
   const byVariant = new Map<"plus" | "lite", DeliveryIntentSummary>();
   for (const row of rows) {
@@ -415,6 +571,7 @@ const readDeliveryIntents = Effect.fn("AndroidReleaseBuildStatus.readDeliveryInt
     const existing = byVariant.get(variant);
     if (existing && existing.since >= row.since) continue;
     byVariant.set(variant, {
+      digest: row.digest,
       variant,
       kind,
       sourceSha,
@@ -423,10 +580,34 @@ const readDeliveryIntents = Effect.fn("AndroidReleaseBuildStatus.readDeliveryInt
       since: row.since,
       reason: row.reason ? sanitizeBuildText(row.reason, 200) || null : null,
       jobState: row.job_state,
+      reoffered: reofferedDigests.has(row.digest),
     });
   }
   return byVariant;
 });
+
+function intentMatchesBuildJob(
+  intent: DeliveryIntentSummary,
+  job: DecodedProgressJob,
+  sourceSha: string,
+  progressStartedAt: number,
+  nowMs: number,
+): boolean {
+  if (intent.sourceSha !== sourceSha || intent.variant !== job.variant) return false;
+  if (job.status === "skipped") {
+    return isInFlightDelivery(intent, nowMs);
+  }
+  if (job.action !== "apk" && job.action !== "ota") return false;
+  if (intent.kind !== job.action) return false;
+  if (job.versionCode !== undefined && intent.versionCode !== null) {
+    if (intent.versionCode !== job.versionCode) return false;
+  }
+  if (intent.state === "failed" || intent.state === "held") {
+    const attemptStart = job.startedAt ?? progressStartedAt;
+    if (intent.since < attemptStart) return false;
+  }
+  return true;
+}
 
 function deliveryPhaseForIntent(intent: DeliveryIntentSummary): string | null {
   if (intent.state === "installed" || intent.state === "imported" || intent.state === "staged") {
@@ -468,12 +649,15 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
     const isPidAlive = input.isPidAlive ?? defaultIsPidAlive;
     const bootMs = nowMs - (input.systemUptimeMs ?? NodeOS.uptime() * 1000);
 
-    const [progressRaw, watcherRaw, heartbeatRaw, intents] = yield* Effect.all([
-      readFileOpt(NodePath.join(input.releaseDir, "build-progress.json")),
-      readFileOpt(NodePath.join(input.releaseDir, "watcher-state.json")),
-      readFileOpt(NodePath.join(input.releaseDir, "watcher-heartbeat.json")),
-      readDeliveryIntents(input.sql),
-    ]);
+    const [progressRaw, watcherRaw, heartbeatRaw, intents, recentOutcomes, recentFailures] =
+      yield* Effect.all([
+        readFileOpt(NodePath.join(input.releaseDir, "build-progress.json")),
+        readFileOpt(NodePath.join(input.releaseDir, "watcher-state.json")),
+        readFileOpt(NodePath.join(input.releaseDir, "watcher-heartbeat.json")),
+        readDeliveryIntents(input.sql),
+        readRecentBuildOutcomes(input.releaseDir, nowMs),
+        readRecentTerminalFailures(input.releaseDir, nowMs),
+      ]);
 
     const progress = Option.flatMap(progressRaw, decodeProgress);
     const watcher = Option.flatMap(watcherRaw, decodeWatcherState);
@@ -489,16 +673,31 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       : null;
     const lastCompletedShortSha = lastCompletedSha ? lastCompletedSha.slice(0, 10) : null;
 
+    const progressOutcome = Option.isSome(progress)
+      ? yield* readMatchingOutcome(
+          input.releaseDir,
+          progress.value.sourceSha,
+          progress.value.pid,
+          progress.value.attemptId,
+          nowMs,
+        )
+      : null;
+
     // Covered by the outer AndroidReleaseDelivery.readBuildStatus span.
     const isLiveBuildProcess = Effect.fnUntraced(function* (
       sha: string,
       pid: number,
       startedAt: number | undefined,
       attemptId: string | undefined,
+      knownOutcome?: ParsedBuildOutcome | null,
     ) {
       if (!isPidAlive(pid)) return false;
       if (startedAt !== undefined && startedAt + 5_000 < bootMs) return false;
-      if (yield* hasMatchingOutcome(input.releaseDir, sha, pid, attemptId)) return false;
+      const outcome =
+        knownOutcome !== undefined
+          ? knownOutcome
+          : yield* readMatchingOutcome(input.releaseDir, sha, pid, attemptId, nowMs);
+      if (outcome !== null) return false;
       return true;
     });
 
@@ -511,6 +710,7 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
         progress.value.pid,
         progress.value.startedAt,
         progress.value.attemptId,
+        progressOutcome,
       ))
     ) {
       const p = progress.value;
@@ -523,19 +723,20 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
 
       const jobs: Array<AndroidReleaseBuildJobStatus> = (p.jobs ?? []).map((job) => {
         const intent = intents.get(job.variant);
-        const deliveryState =
-          intent && intent.sourceSha === p.sourceSha ? deliveryPhaseForIntent(intent) : null;
+        const matchingIntent =
+          intent && intentMatchesBuildJob(intent, job, p.sourceSha, p.startedAt, nowMs)
+            ? intent
+            : undefined;
         return {
           variant: job.variant,
           action: job.action,
           status: job.status,
-          versionCode:
-            job.versionCode ?? (intent?.sourceSha === p.sourceSha ? intent.versionCode : null),
+          versionCode: job.versionCode ?? matchingIntent?.versionCode ?? null,
           reason: job.reason ? sanitizeBuildText(job.reason, 200) || null : null,
           summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
           startedAt: job.startedAt ?? null,
           finishedAt: job.finishedAt ?? null,
-          deliveryState,
+          deliveryState: matchingIntent ? deliveryPhaseForIntent(matchingIntent) : null,
         };
       });
 
@@ -624,25 +825,90 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       };
     }
 
-    // Resolve any recent unresolved build failure first so an in-flight delivery
-    // from the same commit (partial failure) or an older commit cannot mask it.
-    let recentBuildFailure: AndroidReleaseBuildSnapshot | null = null;
+    // If the runner already wrote a successful outcome (exitCode 0) while still cleaning up
+    // the worktree, treat progress as completed/no-op so an older failure never flashes.
+    const effectiveProgress: DecodedProgress | undefined = Option.isSome(progress)
+      ? progress.value.state === "running" &&
+        progressOutcome !== null &&
+        isSuccessfulOutcome(progressOutcome)
+        ? {
+            ...progress.value,
+            state: (progress.value.jobs ?? []).some((job) => job.status === "published")
+              ? "completed"
+              : "skipped",
+            updatedAt: Math.max(progress.value.updatedAt, progressOutcome.finishedAtMs),
+          }
+        : progress.value
+      : undefined;
+
+    const progressIsCleanSuccess = (() => {
+      if (!effectiveProgress) return false;
+      if (effectiveProgress.state === "completed") {
+        return !(progressOutcome !== null && isBusyOrDrySkipOutcome(progressOutcome));
+      }
+      if (effectiveProgress.state === "skipped") {
+        if (progressOutcome !== null) {
+          return isSuccessfulOutcome(progressOutcome);
+        }
+        return effectiveProgress.stage !== "lock" && effectiveProgress.stage !== "worktree";
+      }
+      return false;
+    })();
+
+    let latestCleanSuccessAt: number | null = null;
+    for (const outcome of recentOutcomes) {
+      if (!isSuccessfulOutcome(outcome)) continue;
+      if (latestCleanSuccessAt === null || outcome.finishedAtMs > latestCleanSuccessAt) {
+        latestCleanSuccessAt = outcome.finishedAtMs;
+      }
+    }
     if (
-      Option.isSome(progress) &&
-      progress.value.state === "failed" &&
-      progress.value.sourceSha !== lastCompletedSha &&
-      nowMs - progress.value.updatedAt < RECENT_WINDOW_MS
+      progressIsCleanSuccess &&
+      effectiveProgress &&
+      (latestCleanSuccessAt === null || effectiveProgress.updatedAt > latestCleanSuccessAt)
     ) {
-      const p = progress.value;
+      latestCleanSuccessAt = effectiveProgress.updatedAt;
+    }
+
+    const isFailureSuperseded = (sourceSha: string, failureAt: number): boolean => {
+      if (sourceSha === lastCompletedSha) return true;
+      if (latestCleanSuccessAt !== null && latestCleanSuccessAt >= failureAt) return true;
+      return false;
+    };
+
+    // Resolve the newest unresolved build failure across build-progress.json and terminal
+    // failures/*.json using actual failure timestamps (never mutable watcher.updatedAt).
+    let progressFailure: {
+      readonly at: number;
+      readonly attemptId: string | null;
+      readonly snapshot: AndroidReleaseBuildSnapshot;
+    } | null = null;
+    if (
+      effectiveProgress &&
+      effectiveProgress.state === "failed" &&
+      nowMs - effectiveProgress.updatedAt < RECENT_WINDOW_MS &&
+      !isFailureSuperseded(effectiveProgress.sourceSha, effectiveProgress.updatedAt)
+    ) {
+      const p = effectiveProgress;
+      const matchingFailureRecord = recentFailures.find(
+        (record) =>
+          record.sourceSha === p.sourceSha &&
+          (!p.attemptId || !record.attemptId || record.attemptId === p.attemptId),
+      );
       const error = p.error
         ? {
             stage: p.error.stage,
             message: sanitizeBuildText(p.error.message, 260) || p.error.stage,
           }
-        : yield* readLatestFailureForSha(input.releaseDir, p.sourceSha);
+        : matchingFailureRecord
+          ? { stage: matchingFailureRecord.stage, message: matchingFailureRecord.message }
+          : null;
       const jobs: Array<AndroidReleaseBuildJobStatus> = (p.jobs ?? []).map((job) => {
         const intent = intents.get(job.variant);
-        const matchingIntent = intent && intent.sourceSha === p.sourceSha ? intent : undefined;
+        const matchingIntent =
+          intent && intentMatchesBuildJob(intent, job, p.sourceSha, p.startedAt, nowMs)
+            ? intent
+            : undefined;
         return {
           variant: job.variant,
           action: job.action,
@@ -655,80 +921,99 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
           deliveryState: matchingIntent ? deliveryPhaseForIntent(matchingIntent) : null,
         };
       });
-      recentBuildFailure = {
-        state: "failed",
-        sourceSha: p.sourceSha,
-        shortSha: p.sourceSha.slice(0, 10),
-        commitSubject: p.commitSubject ? sanitizeBuildText(p.commitSubject, 140) || null : null,
-        attempt: p.attempt ?? 1,
-        stage: error?.stage ?? p.stage,
-        stageStartedAt: p.stageStartedAt ?? null,
-        startedAt: p.startedAt,
-        updatedAt: p.updatedAt,
-        activeVariant: null,
-        currentTask: null,
-        heavyQueue: null,
-        jobs,
-        logUpdatedAt: null,
-        logTail: [],
-        error,
+      progressFailure = {
+        at: p.updatedAt,
+        attemptId: p.attemptId ?? null,
+        snapshot: {
+          state: "failed",
+          sourceSha: p.sourceSha,
+          shortSha: p.sourceSha.slice(0, 10),
+          commitSubject: p.commitSubject ? sanitizeBuildText(p.commitSubject, 140) || null : null,
+          attempt: p.attempt ?? 1,
+          stage: error?.stage ?? p.stage,
+          stageStartedAt: p.stageStartedAt ?? null,
+          startedAt: p.startedAt,
+          updatedAt: p.updatedAt,
+          activeVariant: null,
+          currentTask: null,
+          heavyQueue: null,
+          jobs,
+          logUpdatedAt: null,
+          logTail: [],
+          error,
+        },
       };
-    } else if (
+    }
+
+    const watcherFailedSha =
       Option.isSome(watcher) &&
       watcher.value.lastAttemptedSha &&
-      watcher.value.lastAttemptedSha !== lastCompletedSha &&
       typeof watcher.value.lastExitCode === "number" &&
       watcher.value.lastExitCode !== 0
-    ) {
-      const updatedAt = watcher.value.updatedAt ? Date.parse(watcher.value.updatedAt) : Number.NaN;
-      // A newer completed/skipped progress (same SHA retried or a newer commit) supersedes an older watcher failure.
-      const supersededByProgress =
-        Option.isSome(progress) &&
-        (progress.value.state === "completed" || progress.value.state === "skipped") &&
-        Number.isFinite(updatedAt) &&
-        progress.value.updatedAt >= updatedAt;
-      if (
-        Number.isFinite(updatedAt) &&
-        !supersededByProgress &&
-        nowMs - updatedAt < RECENT_WINDOW_MS
-      ) {
-        const sha = watcher.value.lastAttemptedSha;
-        const error = yield* readLatestFailureForSha(input.releaseDir, sha);
-        if (error) {
-          recentBuildFailure = {
+        ? watcher.value.lastAttemptedSha
+        : null;
+    const watcherUpdatedAt =
+      Option.isSome(watcher) && watcher.value.updatedAt
+        ? Date.parse(watcher.value.updatedAt)
+        : Number.NaN;
+
+    let recordFailure: {
+      readonly at: number;
+      readonly attemptId: string | null;
+      readonly snapshot: AndroidReleaseBuildSnapshot;
+    } | null = null;
+    for (const record of recentFailures) {
+      const effectiveAt =
+        record.at ??
+        (watcherFailedSha === record.sourceSha && Number.isFinite(watcherUpdatedAt)
+          ? watcherUpdatedAt
+          : null);
+      if (effectiveAt === null || nowMs - effectiveAt >= RECENT_WINDOW_MS) continue;
+      if (isFailureSuperseded(record.sourceSha, effectiveAt)) continue;
+      if (recordFailure === null || effectiveAt > recordFailure.at) {
+        recordFailure = {
+          at: effectiveAt,
+          attemptId: record.attemptId,
+          snapshot: {
             state: "failed",
-            sourceSha: sha,
-            shortSha: sha.slice(0, 10),
+            sourceSha: record.sourceSha,
+            shortSha: record.sourceSha.slice(0, 10),
             commitSubject: null,
             attempt: 1,
-            stage: error.stage,
+            stage: record.stage,
             stageStartedAt: null,
-            startedAt: updatedAt,
-            updatedAt,
+            startedAt: effectiveAt,
+            updatedAt: effectiveAt,
             activeVariant: null,
             currentTask: null,
             heavyQueue: null,
             jobs: [],
             logUpdatedAt: null,
             logTail: [],
-            error,
-          };
-        }
+            error: { stage: record.stage, message: record.message },
+          },
+        };
       }
     }
 
-    // 3. Build finished and artifacts are currently being verified or offered for download.
-    const activeDeliveries = [...intents.values()]
-      .filter((intent) => isInFlightDelivery(intent, nowMs))
-      .toSorted((left, right) => right.since - left.since);
-    const newestDelivery = activeDeliveries[0];
+    let recentBuildFailure: AndroidReleaseBuildSnapshot | null = null;
+    if (progressFailure && recordFailure) {
+      const sameAttempt =
+        recordFailure.snapshot.sourceSha === progressFailure.snapshot.sourceSha &&
+        progressFailure.attemptId !== null &&
+        recordFailure.attemptId === progressFailure.attemptId;
+      recentBuildFailure =
+        !sameAttempt && recordFailure.at > progressFailure.at
+          ? recordFailure.snapshot
+          : progressFailure.snapshot;
+    } else {
+      recentBuildFailure = progressFailure?.snapshot ?? recordFailure?.snapshot ?? null;
+    }
 
-    if (
-      recentBuildFailure &&
-      (!newestDelivery ||
-        recentBuildFailure.sourceSha === newestDelivery.sourceSha ||
-        recentBuildFailure.updatedAt >= newestDelivery.since)
-    ) {
+    // An unresolved build failure is never masked by a partial same-SHA delivery,
+    // an older delivery, or a reoffered older artifact (since any newer completed build
+    // already superseded recentBuildFailure above).
+    if (recentBuildFailure) {
       return {
         configured: true,
         watcherRunning,
@@ -738,55 +1023,119 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       };
     }
 
-    if (newestDelivery) {
+    // 3. Build finished and artifacts are currently being verified or offered for download.
+    const activeDeliveries = [...intents.values()]
+      .filter((intent) => isInFlightDelivery(intent, nowMs))
+      .toSorted(
+        (left, right) =>
+          Number(left.reoffered) - Number(right.reoffered) || right.since - left.since,
+      );
+    const newestDelivery = activeDeliveries[0];
+
+    const completedAwaitingDrain =
+      effectiveProgress &&
+      effectiveProgress.state === "completed" &&
+      nowMs - effectiveProgress.updatedAt < RECENT_COMPLETE_DELIVERY_GRACE_MS
+        ? (effectiveProgress.jobs ?? []).filter((job) => {
+            if (job.status !== "published") return false;
+            const intent = intents.get(job.variant);
+            return (
+              !intent ||
+              !intentMatchesBuildJob(
+                intent,
+                job,
+                effectiveProgress.sourceSha,
+                effectiveProgress.startedAt,
+                nowMs,
+              )
+            );
+          })
+        : [];
+    const preferAwaitingDrainOverOlderDelivery =
+      completedAwaitingDrain.length > 0 &&
+      effectiveProgress !== undefined &&
+      newestDelivery !== undefined &&
+      newestDelivery.sourceSha !== effectiveProgress.sourceSha &&
+      (newestDelivery.reoffered || effectiveProgress.updatedAt > newestDelivery.since);
+
+    if (newestDelivery && !preferAwaitingDrainOverOlderDelivery) {
       const deliverySha = newestDelivery.sourceSha;
       const intentsForSha = [...intents.values()].filter(
         (intent) => intent.sourceSha === deliverySha,
       );
-      const intentByVariant = new Map(intentsForSha.map((intent) => [intent.variant, intent]));
       const matchingProgress =
-        Option.isSome(progress) && progress.value.sourceSha === deliverySha
-          ? progress.value
+        effectiveProgress &&
+        effectiveProgress.sourceSha === deliverySha &&
+        effectiveProgress.state === "completed"
+          ? effectiveProgress
           : undefined;
 
       const jobs: Array<AndroidReleaseBuildJobStatus> = [];
       const seenVariants = new Set<"plus" | "lite">();
-      for (const job of matchingProgress?.jobs ?? []) {
-        seenVariants.add(job.variant);
-        const intent = intentByVariant.get(job.variant);
-        const deliveryFailed = intent?.state === "failed" || intent?.state === "held";
-        jobs.push({
-          variant: job.variant,
-          action: intent?.kind ?? job.action,
-          status: intent ? "published" : job.status,
-          versionCode: intent?.versionCode ?? job.versionCode ?? null,
-          reason:
-            (deliveryFailed ? intent.reason : null) ??
-            (job.reason ? sanitizeBuildText(job.reason, 200) || null : null) ??
-            intent?.reason ??
-            null,
-          summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
-          startedAt: job.startedAt ?? null,
-          finishedAt: job.finishedAt ?? intent?.since ?? null,
-          deliveryState: intent ? deliveryPhaseForIntent(intent) : null,
-        });
-      }
-      for (const intent of intentsForSha) {
-        if (seenVariants.has(intent.variant)) continue;
-        jobs.push({
-          variant: intent.variant,
-          action: intent.kind,
-          status: "published",
-          versionCode: intent.versionCode,
-          reason: intent.reason,
-          summary: null,
-          startedAt: null,
-          finishedAt: intent.since,
-          deliveryState: deliveryPhaseForIntent(intent),
-        });
+      const matchedIntents: Array<DeliveryIntentSummary> = [];
+      if (matchingProgress?.jobs && matchingProgress.jobs.length > 0) {
+        for (const job of matchingProgress.jobs) {
+          seenVariants.add(job.variant);
+          const intent = intentsForSha.find(
+            (candidate) =>
+              candidate.variant === job.variant &&
+              intentMatchesBuildJob(candidate, job, deliverySha, matchingProgress.startedAt, nowMs),
+          );
+          if (intent) matchedIntents.push(intent);
+          const deliveryFailed = intent?.state === "failed" || intent?.state === "held";
+          jobs.push({
+            variant: job.variant,
+            action: intent?.kind ?? job.action,
+            status: intent ? "published" : job.status,
+            versionCode: job.versionCode ?? intent?.versionCode ?? null,
+            reason:
+              (deliveryFailed ? intent.reason : null) ??
+              (job.reason ? sanitizeBuildText(job.reason, 200) || null : null) ??
+              intent?.reason ??
+              null,
+            summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
+            startedAt: job.startedAt ?? null,
+            finishedAt: job.finishedAt ?? intent?.since ?? null,
+            deliveryState: intent
+              ? deliveryPhaseForIntent(intent)
+              : job.status === "published"
+                ? "verifying"
+                : null,
+          });
+        }
+        for (const intent of intentsForSha) {
+          if (seenVariants.has(intent.variant)) continue;
+          matchedIntents.push(intent);
+          jobs.push({
+            variant: intent.variant,
+            action: intent.kind,
+            status: "published",
+            versionCode: intent.versionCode,
+            reason: intent.reason,
+            summary: null,
+            startedAt: null,
+            finishedAt: intent.since,
+            deliveryState: deliveryPhaseForIntent(intent),
+          });
+        }
+      } else {
+        for (const intent of intentsForSha) {
+          matchedIntents.push(intent);
+          jobs.push({
+            variant: intent.variant,
+            action: intent.kind,
+            status: "published",
+            versionCode: intent.versionCode,
+            reason: intent.reason,
+            summary: null,
+            startedAt: null,
+            finishedAt: intent.since,
+            deliveryState: deliveryPhaseForIntent(intent),
+          });
+        }
       }
 
-      const failedDelivery = intentsForSha.find(
+      const failedDelivery = matchedIntents.find(
         (intent) => intent.state === "failed" || intent.state === "held",
       );
       return {
@@ -824,24 +1173,28 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
 
     // Bridge the brief gap between publishRelease and the server's 45s delivery drain.
     if (
-      Option.isSome(progress) &&
-      progress.value.state === "completed" &&
-      nowMs - progress.value.updatedAt < RECENT_COMPLETE_DELIVERY_GRACE_MS
+      effectiveProgress &&
+      effectiveProgress.state === "completed" &&
+      nowMs - effectiveProgress.updatedAt < RECENT_COMPLETE_DELIVERY_GRACE_MS
     ) {
-      const published = (progress.value.jobs ?? []).filter((job) => job.status === "published");
+      const p = effectiveProgress;
+      const published = (p.jobs ?? []).filter((job) => job.status === "published");
       const awaitingDrain = published.filter((job) => {
         const intent = intents.get(job.variant);
-        return !intent || intent.sourceSha !== progress.value.sourceSha;
+        return !intent || !intentMatchesBuildJob(intent, job, p.sourceSha, p.startedAt, nowMs);
       });
       if (awaitingDrain.length > 0) {
-        const p = progress.value;
-        const intentsForSha = [...intents.values()].filter(
-          (intent) => intent.sourceSha === p.sourceSha,
-        );
-        const failedDelivery = intentsForSha.find(
+        const matchedIntents: Array<DeliveryIntentSummary> = [];
+        for (const job of p.jobs ?? []) {
+          const intent = intents.get(job.variant);
+          if (intent && intentMatchesBuildJob(intent, job, p.sourceSha, p.startedAt, nowMs)) {
+            matchedIntents.push(intent);
+          }
+        }
+        const failedDelivery = matchedIntents.find(
           (intent) => intent.state === "failed" || intent.state === "held",
         );
-        const intentByVariant = new Map(intentsForSha.map((intent) => [intent.variant, intent]));
+        const intentByVariant = new Map(matchedIntents.map((intent) => [intent.variant, intent]));
         const jobs: Array<AndroidReleaseBuildJobStatus> = failedDelivery
           ? (p.jobs ?? []).map((job) => {
               const intent = intentByVariant.get(job.variant);
@@ -850,7 +1203,7 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
                 variant: job.variant,
                 action: intent?.kind ?? job.action,
                 status: job.status,
-                versionCode: intent?.versionCode ?? job.versionCode ?? null,
+                versionCode: job.versionCode ?? intent?.versionCode ?? null,
                 reason:
                   (isFailedIntent ? intent.reason : null) ??
                   (job.reason ? sanitizeBuildText(job.reason, 200) || null : null) ??
@@ -907,16 +1260,6 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
           },
         };
       }
-    }
-
-    if (recentBuildFailure) {
-      return {
-        configured: true,
-        watcherRunning,
-        lastCompletedSha,
-        lastCompletedShortSha,
-        build: recentBuildFailure,
-      };
     }
 
     return {
