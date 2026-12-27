@@ -1734,6 +1734,7 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : lite ? (
             <AppBar
               title={selectedThread.lineage.sideChat ? selectedThread.title : gt`T3 Assistant`}
+              subtitle={delayedConnectionLabel}
               trailing={
                 selectedThread.lineage.sideChat ? (
                   <Pressable
