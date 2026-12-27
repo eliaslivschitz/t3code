@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
+import type { LiteStackParams } from "../../LiteApp";
 import {
   draftRouteIdentity,
   isDraftThreadRoute,
@@ -14,6 +15,30 @@ const { StackRouter, CommonActions } = requireNavigation("@react-navigation/rout
   CommonActions: typeof import("@react-navigation/native").CommonActions;
   StackActions: typeof import("@react-navigation/native").StackActions;
 };
+
+it("opens a document from Lite and returns to the same conversation on Back", () => {
+  const router = StackRouter({ initialRouteName: "Thread" });
+  const options = {
+    routeNames: ["Thread", "ThreadAttachment"] satisfies (keyof LiteStackParams)[],
+    routeParamList: { Thread: { environmentId: "pc", threadId: "chat" } },
+    routeGetIdList: {},
+  };
+  const chat = router.getInitialState(options);
+  const params = {
+    ...options.routeParamList.Thread,
+    attachmentId: "file",
+    name: "דוח.txt",
+  } satisfies LiteStackParams["ThreadAttachment"];
+  const preview = router.getStateForAction(
+    chat,
+    CommonActions.navigate("ThreadAttachment", params),
+    options,
+  );
+  expect(preview?.routes.at(-1)).toMatchObject({ name: "ThreadAttachment", params });
+  if (!preview || preview.stale !== false) throw new Error("Expected a mounted preview");
+  const back = router.getStateForAction(preview, CommonActions.goBack(), options);
+  expect(back?.routes).toEqual(chat.routes);
+});
 
 describe("draft thread handoff", () => {
   it("submits in the existing route and stops suppressing the live thread selection", () => {

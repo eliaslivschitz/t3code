@@ -1137,7 +1137,8 @@ function ThreadRouteContent(
   const handleOpenThreadPage =
     selectedThread &&
     threadPageId !== null &&
-    // T3 Lite and the cover screen have no page route.
+    // Lite uses this route only for files. The cover screen has no attachment route.
+    !lite &&
     navigation.getState()?.routeNames.includes("ThreadAttachment")
       ? () => {
           const ref = {

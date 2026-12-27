@@ -1,4 +1,5 @@
 import { LiteAssistantContext } from "./features/connection/LiteAssistantContext";
+import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ExistingThreadSettingsRouteScreen } from "./features/threads/ThreadSettingsSheet";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -10,7 +11,7 @@ import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { createStaticNavigation } from "@react-navigation/native";
+import { createStaticNavigation, type StaticParamList } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 
 import { RegistryContext } from "@effect/atom-react";
@@ -82,10 +83,13 @@ const LiteStack = createNativeStackNavigator({
   screens: {
     LiteEntry: LiteThreadEntry,
     Thread: ThreadRouteScreen,
+    ThreadAttachment: AttachmentFileScreen,
     ThreadSettingsSheet: ExistingThreadSettingsRouteScreen,
     Connections: { screen: LiteConnectionsScreen, if: isEmbeddedTailscaleAvailable },
   },
 });
+
+export type LiteStackParams = StaticParamList<typeof LiteStack>;
 
 const Navigation = createStaticNavigation(LiteStack);
 

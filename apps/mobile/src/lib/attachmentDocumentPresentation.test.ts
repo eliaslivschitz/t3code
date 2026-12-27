@@ -29,3 +29,28 @@ it.each([
 ] as const)("preserves mobile's existing path for %s (%s)", (name, mimeType, expected) => {
   expect(filePreviewKind({ name, mimeType }, { richDocuments: false })).toBe(expected);
 });
+
+it("ignores repeated or non-string query fields without losing valid metadata", () => {
+  const draft = { name: "טיוטה.md", mimeType: "text/markdown", sizeBytes: 123 };
+  const repeated = {
+    name: ["a", "b"],
+    mimeType: ["text/plain", "image/png"],
+    sizeBytes: ["4", "5"],
+  };
+  expect(attachmentRouteMetadata(repeated, draft)).toEqual(draft);
+  expect(attachmentRouteMetadata(repeated)).toEqual(attachmentRouteMetadata({}));
+  expect(attachmentRouteMetadata({ name: 7, mimeType: true, sizeBytes: 42 }, draft)).toEqual(draft);
+  expect(
+    attachmentRouteMetadata(
+      { name: " דוח שנתי.csv ", mimeType: repeated.mimeType, sizeBytes: "45" },
+      draft,
+    ),
+  ).toEqual({
+    name: "דוח שנתי.csv",
+    mimeType: draft.mimeType,
+    sizeBytes: 45,
+  });
+  for (const sizeBytes of ["-1", "12px", "1.5", "9007199254740992"]) {
+    expect(attachmentRouteMetadata({ sizeBytes }, draft).sizeBytes).toBe(draft.sizeBytes);
+  }
+});
