@@ -54,7 +54,7 @@ export function ThreadPagePanel(props: {
   const { threadRef } = props;
   const shell = useThreadShell(threadRef);
   const [reloads, setReloads] = useState(0);
-  const page = useThreadPage(threadRef, { enabled: true, reloads });
+  const latest = useThreadPage(threadRef, { enabled: true, reloads });
   const markSeen = useThreadPageSeenStore((state) => state.markSeen);
   const threadKey = scopedThreadKey(threadRef);
   const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
@@ -72,6 +72,32 @@ export function ThreadPagePanel(props: {
     }
   }, [completed, threadKey]);
   const showOverview = overview?.key === threadKey && overview.open;
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const interactions = useThreadPageInteractions(threadRef, {
+    visible: latest._tag === "Ready" && !showOverview,
+    voice,
+  });
+  // A new iframe commits in-progress text as though the reader had left.
+  const [held, setHeld] = useState({ threadKey, page: latest, reloads });
+  const hold =
+    interactions.editing &&
+    held.threadKey === threadKey &&
+    held.page._tag === "Ready" &&
+    latest._tag === "Ready";
+  const page = hold ? held.page : latest;
+  const generation = hold ? held.reloads : reloads;
+  if (
+    !hold &&
+    (held.threadKey !== threadKey ||
+      held.reloads !== reloads ||
+      held.page._tag !== latest._tag ||
+      (held.page._tag === "Ready" &&
+        latest._tag === "Ready" &&
+        held.page.revision !== latest.revision))
+  ) {
+    setHeld({ threadKey, page: latest, reloads });
+  }
   const seenRevision = !showOverview && page._tag === "Ready" ? page.revision : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the revision on screen in the persisted seen store that drives the header's updated dot
   useEffect(() => {
@@ -102,13 +128,6 @@ export function ThreadPagePanel(props: {
   }, [pageSrc, hasTerminal]);
   const threadScripts =
     pageScripts !== null && pageScripts.src === pageSrc ? pageScripts.scripts : [];
-
-  const voice = useRef<ThreadPageVoiceHandle>(null);
-  const [listening, setListening] = useState(false);
-  const interactions = useThreadPageInteractions(threadRef, {
-    visible: pageSrc !== null && !showOverview,
-    voice,
-  });
 
   const reload = () => setReloads((count) => count + 1);
   const actionsMenu = (
@@ -195,7 +214,7 @@ export function ThreadPagePanel(props: {
           {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
           until the file changes or they reload, which picks up the newest URL. */}
           <HtmlRenderDocument
-            key={`${page.revision}:${reloads}`}
+            key={`${threadKey}:${page.revision}:${generation}`}
             src={page.src}
             title={shell?.title ?? gt`Thread page`}
             threadRef={threadRef}

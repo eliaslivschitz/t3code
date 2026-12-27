@@ -38,6 +38,8 @@ export interface ThreadPageRelay {
   readonly subscribe: (listener: () => void) => () => void;
   /** What to post into the page; `null` until there is something to say about it. */
   readonly shown: () => ThreadPageShown | null;
+  /** Keep the current document mounted while a reload would submit unfinished text. */
+  readonly editing: () => boolean;
   readonly refresh: () => Promise<void>;
   /** Settles once the server has everything the reader did, or can never take it. */
   readonly request: (request: ThreadPageRequest) => Promise<void>;
@@ -135,6 +137,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
   const gone = new Set<string>();
   /** What the reader was last seen typing, by kind and item, until the page reports it as done. */
   const drafts = new Map<string, ThreadPageInteraction>();
+  const editing = () => drafts.size > 0;
   /** How far down the page the reader is. */
   let place = 0;
   // Set by what the reader did here since the last send, so only that is sent as they leave.
@@ -280,6 +283,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
   };
 
   const saveDrafts = () => {
+    const hadDrafts = editing();
     for (const draft of drafts.values()) {
       const item = shown?.items.find(({ itemId }) => itemId === draft.itemId);
       // Typed and taken back to what is saved already: there is nothing new to tell.
@@ -287,6 +291,7 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       if (draft.value !== before) void interact(draft, undefined);
     }
     drafts.clear();
+    if (hadDrafts) for (const listener of listeners) listener();
   };
 
   const flush = () => {
@@ -308,12 +313,17 @@ function createThreadPageRelay(options: ThreadPageRelayOptions): HeldRelay {
       };
     },
     shown: () => shown,
+    editing,
     refresh,
     request: async (request) => {
       if (request.type === "interact") await interact(request.interaction, request.heldMs);
       else if (request.type === "draft") {
-        const { kind, itemId } = request.interaction;
-        drafts.set(`${kind} ${itemId}`, request.interaction);
+        const { kind, itemId, value } = request.interaction;
+        const key = `${kind} ${itemId}`;
+        const wasEditing = editing();
+        if (kind === "comment" && !value) drafts.delete(key);
+        else drafts.set(key, request.interaction);
+        if (wasEditing !== editing()) for (const listener of listeners) listener();
       } else if (request.type === "place") place = request.y;
       else if (request.type === "flush") await flush();
       else if (request.type === "ready") {

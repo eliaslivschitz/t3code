@@ -542,9 +542,10 @@ function start() {
   /** Choices the reader has not made yet and can get to. A box to type in is not one. */
   const openChoices = () => {
     const open = [];
-    for (const itemId of views.keys()) {
-      const item = elementFor(itemId);
-      if (item === null || answerNow(itemId) !== "") continue;
+    // The reader can sort the cards after they were mounted.
+    for (const item of document.querySelectorAll(ITEM)) {
+      const itemId = idOf(item);
+      if (!views.has(itemId) || answerNow(itemId) !== "") continue;
       const controls = controlsOf(item);
       if (controls.every(isTyped) || answerOf(controls) !== "") continue;
       let node = item;
@@ -559,10 +560,12 @@ function start() {
     const below = (item) => item.getBoundingClientRect().top > window.innerHeight / 2;
     const next = open.find(below) ?? open[0];
     if (next === undefined) return;
-    for (let node = next; node !== null; node = node.parentElement) {
+    const controls = controlsOf(next);
+    // A card can wrap a closed <details> containing the actual question.
+    for (let node = controls[0]; node !== null; node = node.parentElement) {
       if (node.tagName === "DETAILS") node.open = true;
     }
-    const target = controlBlock(next, controlsOf(next));
+    const target = controlBlock(next, controls);
     const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
     target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
     const { outline, outlineOffset } = target.style;
@@ -796,9 +799,16 @@ function start() {
       for (const item of document.querySelectorAll(ITEM)) mount(item);
       foot = buildFoot();
       makeRoom();
+      // Filtering a page changes the reachable questions without changing server state.
+      new MutationObserver(() => drawFoot()).observe(document.body, {
+        attributes: true,
+        attributeFilter: ["hidden"],
+        subtree: true,
+      });
       setInterval(tick, 1_000);
     }
     drawPage();
+    document.dispatchEvent(new Event("t3-page-answers-restored"));
     hear(hears);
     for (const box of boxes.values()) box.settle();
     if (first && !moved && state.place > 0) {

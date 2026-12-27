@@ -249,7 +249,15 @@ describe("openThreadPageRelay", () => {
     });
     const comment = { id: "c1", itemId: "Q1", kind: "comment", value: "and the" } as const;
     void relay.request({ type: "draft", interaction: comment });
+    expect(relay.editing()).toBe(true);
+    await relay.refresh();
+    expect(relay.editing()).toBe(true);
+    expect(taken).toEqual(["Next week", "Next month"]);
+    void relay.request({ type: "draft", interaction: { ...comment, value: "" } });
+    expect(relay.editing()).toBe(false);
+    void relay.request({ type: "draft", interaction: comment });
     void relay.request({ type: "interact", interaction: { ...comment, id: "c2" }, heldMs: 0 });
+    expect(relay.editing()).toBe(false);
     void relay.request({ type: "draft", interaction: { ...comment, id: "c3", value: "tests" } });
     relay.leave();
     // Back before that one was saved, and pressed "Save" on it there.
@@ -259,6 +267,7 @@ describe("openThreadPageRelay", () => {
     // The page asks to send while the comment box is still open, and learns that it can close it.
     const sent = relay.request({ type: "flush" });
     expect(relay.shown()!.queued).toContain("c4");
+    expect(relay.editing()).toBe(false);
     await sent;
     expect(taken).toEqual(["Next week", "Next month", "and the", "tests", "docs"]);
   });

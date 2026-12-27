@@ -426,22 +426,31 @@ function InteractiveThreadPage(props: {
   const [listening, setListening] = useState(false);
   const focused = useIsFocused();
   const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
-  const { state, canOperate, onRequest } = useThreadPageInteractions(props.threadRef, {
+  const { state, editing, canOperate, onRequest } = useThreadPageInteractions(props.threadRef, {
     focused,
     active,
     voice,
     initialState: props.initialState ?? null,
     ...(props.onState === undefined ? {} : { onState: props.onState }),
   });
+  // Reloading sends the host a new "ready" and commits the partial comment. Keep just the
+  // document stable while editing, so acknowledgements and the send timer stay live.
+  const [held, setHeld] = useState(props);
+  const hold =
+    editing &&
+    held.threadRef.environmentId === environmentId &&
+    held.threadRef.threadId === threadId;
+  if (!hold && held.load !== props.load) setHeld(props);
+  const document = hold ? held : props;
   return (
     <View className="flex-1">
       <TimelineThreadPage
         // The page is loaded again after each change; what the reader did on it is kept out here.
-        key={props.load}
-        {...(props.html !== undefined ? { html: props.html } : { uri: props.uri ?? "" })}
+        key={document.load}
+        {...(document.html !== undefined ? { html: document.html } : { uri: document.uri ?? "" })}
         title={props.title}
         environmentId={environmentId}
-        onLoadError={props.onLoadError}
+        onLoadError={document.onLoadError}
         threadPage={{ state, listening, onRequest }}
       />
       {canOperate && THREAD_PAGE_VOICE ? (

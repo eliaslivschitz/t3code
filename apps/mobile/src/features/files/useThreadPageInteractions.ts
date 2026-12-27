@@ -60,6 +60,7 @@ export function useThreadPageInteractions(
     }),
   );
   const state = useSyncExternalStore(relay.subscribe, relay.shown);
+  const editing = useSyncExternalStore(relay.subscribe, relay.editing);
 
   const live = canOperate && active;
   const latestRun = useThreadShell(threadRef)?.latestRun ?? null;
@@ -82,6 +83,7 @@ export function useThreadPageInteractions(
 
   return {
     state,
+    editing,
     canOperate,
     onRequest: (request: ThreadPageRequest) => {
       if (canOperate) void relay.request(request);
