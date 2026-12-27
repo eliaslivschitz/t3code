@@ -12,6 +12,7 @@ import android.text.format.Formatter
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -225,11 +226,15 @@ class UpdatesActivity : Activity() {
                 setOnClickListener { content.removeView(notice) }
             }, activity.dp(48), activity.dp(48))
             val available = content.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
-            val width = (minOf(available, activity.dp(500)) - activity.dp(28)).coerceAtLeast(1)
+            val width = (minOf(available, activity.dp(360)) - activity.dp(28)).coerceAtLeast(1)
             content.addView(notice, FrameLayout.LayoutParams(width, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = top + activity.dp(12)
+                // Keep the app bar's back and navigation controls reachable during an update.
+                topMargin = top + activity.dp(60)
             })
-            notice.postDelayed({ content.removeView(notice) }, 10_000)
+            val timeout = activity.getSystemService(AccessibilityManager::class.java)
+                ?.getRecommendedTimeoutMillis(4_000, AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
+                ?: 4_000
+            notice.postDelayed({ content.removeView(notice) }, timeout.toLong())
         }
     }
 }
