@@ -75,6 +75,8 @@ On supported Galaxy phones, open **Settings → Advanced features → Side butto
 
 First [save your voice and test the event canvases in Sound studio](./sound-studio.md#try-hebrew-dictation-in-a-crowd). Select **This device** for transcription, turn off **Raw audio**, then choose the event canvas in the dictation studio and save it. This syncs up to eight seconds of the reference recording to your settings. Hold the microphone to switch pipelines or return to your previous choice.
 
+Before you rely on it, press Play in the dictation studio and speak. If the speaker check card then shows that it matched your voice only a small part of the time, most of what you say is blocked. Record your voice again under **קולות** in Sound studio, on the device you dictate with, and try once more.
+
 The event canvases can refine a voice profile locally after a quiet, confidently matched dictation is sent from chat. The profile uses voice features. You can turn learning off on the speaker check cards or reset the profile under **קולות** in Sound studio.
 
 Tap the microphone to review a draft. With the double check selected and an empty chat draft, hold the microphone to opt into sending once after two seconds of silence. Stay in the chat. If there is too much noise, stop manually and review the draft. Speaker checks can make mistakes, especially with overlapping voices.

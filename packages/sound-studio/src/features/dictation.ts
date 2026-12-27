@@ -35,7 +35,7 @@ import {
   stepWarnings,
   TIDY,
 } from "./dictation-steps.ts";
-import { previewMic, TRY } from "./dictation-try.ts";
+import { TRY, tryDictation } from "./dictation-try.ts";
 import { STEPS, voicesOf } from "./dictation-voices.ts";
 import { personAction } from "./person-voice.ts";
 import {
@@ -703,8 +703,8 @@ export const dictation: Pipe = {
   tabs: [TRY],
   main: {
     playWhileEditing: true,
-    label: "בדיקת מיקרופון",
+    label: "ניסיון הכתבה",
     icon: "play",
-    run: previewMic,
+    run: tryDictation,
   },
 };

@@ -26,6 +26,7 @@ export const TRY: Tab = {
     };
   },
 };
-export function previewMic(desk: PipeDesk) {
-  session(desk).preview();
+/** The main button tries the way that is drawn, or opens what says why that cannot be done here. */
+export function tryDictation(desk: PipeDesk) {
+  if (!session(desk).start()) desk.openTab(TRY.id);
 }
