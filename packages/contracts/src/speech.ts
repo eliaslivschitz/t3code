@@ -94,8 +94,6 @@ export const CloudSpeechModelId = Schema.String.check(
   Schema.isPattern(/^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*$/i),
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;
-/** The OpenRouter model dictation starts with; it is changed in voice settings afterwards. */
-export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
 export const CloudSpeechModel = Schema.Struct({ id: CloudSpeechModelId, name: Schema.String });
 export type CloudSpeechModel = typeof CloudSpeechModel.Type;
 export const CloudSpeechModels = Schema.Struct({ models: Schema.Array(CloudSpeechModel) });
@@ -166,19 +164,7 @@ export type SpeechEngine = typeof SpeechEngine.Type;
 export const DEFAULT_HEX_MODEL = "ivrit_whisper_large_v3_turbo";
 export const DEFAULT_HEX_OTHER_MODEL = "whisper_large_v3_turbo";
 
-export const HEX_LANGUAGES = [
-  "auto",
-  "he",
-  "en",
-  "ar",
-  "ru",
-  "fr",
-  "de",
-  "es",
-  "it",
-  "pt",
-  "uk",
-] as const;
+const HEX_LANGUAGES = ["auto", "he", "en", "ar", "ru", "fr", "de", "es", "it", "pt", "uk"] as const;
 export const HexLanguage = Schema.Literals(HEX_LANGUAGES);
 export type HexLanguage = typeof HexLanguage.Type;
 
