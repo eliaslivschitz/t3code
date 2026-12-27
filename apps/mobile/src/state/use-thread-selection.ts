@@ -118,6 +118,9 @@ function threadDetailToShell(
     activeOrderKey: thread.activeOrderKey,
     autoSettleDisabledAt: thread.autoSettleDisabledAt,
     ...(thread.opensOnPage ? { opensOnPage: true } : {}),
+    ...(thread.magicComposerOverride
+      ? { magicComposerOverride: thread.magicComposerOverride }
+      : {}),
     pinnedAt: thread.pinnedAt,
     pinOrderKey: thread.pinOrderKey,
     snoozedUntil: thread.snoozedUntil ?? null,

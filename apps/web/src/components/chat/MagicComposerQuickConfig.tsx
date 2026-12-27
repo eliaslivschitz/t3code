@@ -108,7 +108,7 @@ export function MagicComposerQuickConfig({
       : threadId !== null
         ? `thread:${threadId}`
         : projectId && `project:${projectId}`;
-  const place = { env: environmentId, ...(at ? { at } : {}) };
+  const place = { env: environmentId, at: at ?? "all" };
 
   return (
     <div className="space-y-2 border-b border-border pb-2">

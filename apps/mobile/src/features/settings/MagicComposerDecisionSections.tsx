@@ -257,7 +257,7 @@ export function MagicComposerDecisionSections(props: {
             : undefined
         }
       >
-        <StudioSettingsRow feature="magic" environmentId={props.environmentId} />
+        <StudioSettingsRow feature="magic" at="all" environmentId={props.environmentId} />
         {isDrawn ? (
           <ListRow label={gt`Back to the usual way`} disabled={disabled} onPress={backToRules} />
         ) : mc.pipeline === undefined && mc.questions === undefined ? null : (

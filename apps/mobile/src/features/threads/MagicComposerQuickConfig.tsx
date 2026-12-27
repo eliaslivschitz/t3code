@@ -98,7 +98,7 @@ export function MagicComposerQuickConfig(props: {
     openStudioAt({
       feature: "magic",
       env: environmentId,
-      ...(props.scope ? { at: props.scope } : {}),
+      at: props.scope ?? "all",
     });
   const act = (run: () => void) => {
     props.onClose();

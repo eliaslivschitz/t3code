@@ -403,7 +403,7 @@ export function MagicComposerHowItDecidesSection({
                 {gt`Back to the usual way`}
               </Button>
             ) : null}
-            <OpenStudioButton feature="magic" environmentId={environmentId} />
+            <OpenStudioButton feature="magic" at="all" environmentId={environmentId} />
           </div>
         }
       />

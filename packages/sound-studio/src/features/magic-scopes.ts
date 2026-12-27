@@ -8,15 +8,19 @@ import { PREFIX } from "./magic-stages.ts";
 const ALL = "all",
   PROJECT = "project:",
   THREAD = "thread:",
+  /** Before the computer that has it, because two of them can have the same project or chat. */
+  AT = "@",
   /** The rules that a project or a chat chose itself, and what it is called. */
   OWN = "own",
   NAME = "name";
 export const isAll = (doc: string) => doc === ALL || doc === "";
+const isPlace = (at: string) => at.startsWith(PROJECT) || at.startsWith(THREAD),
+  /** The place without its computer, as the app knows it. */
+  placeIn = (doc: string) => doc.slice(0, doc.lastIndexOf(AT));
 export const projectIn = (doc: string) =>
-  doc.startsWith(PROJECT) ? doc.slice(PROJECT.length) : undefined;
+  doc.startsWith(PROJECT) ? placeIn(doc).slice(PROJECT.length) : undefined;
 export const threadIn = (doc: string) =>
-  doc.startsWith(THREAD) ? doc.slice(THREAD.length) : undefined;
-const isPlace = (doc: string) => projectIn(doc) !== undefined || threadIn(doc) !== undefined;
+  doc.startsWith(THREAD) ? placeIn(doc).slice(THREAD.length) : undefined;
 
 /** Where the rules of a canvas are. `shared` are settings that are the same in every place. */
 export const sourcesOf = (
@@ -27,7 +31,7 @@ export const sourcesOf = (
   isAll(doc)
     ? [{ from: "settings", paths: [...rules, ...shared] }]
     : [
-        { from: "magic.rules", about: doc, paths: [...rules, OWN, NAME] },
+        { from: "magic.rules", about: placeIn(doc), paths: [...rules, OWN, NAME] },
         { from: "settings", paths: shared },
       ];
 
@@ -50,7 +54,7 @@ function projectsOf(see: See): readonly Doc[] {
   return found
     .toSorted((a, b) => Number(b.own > 0) - Number(a.own > 0) || a.title.localeCompare(b.title))
     .map(({ env, id, own, title, elsewhere }) => ({
-      id: PROJECT + id,
+      id: PROJECT + id + AT + env,
       env,
       title,
       note: [
@@ -65,10 +69,16 @@ function projectsOf(see: See): readonly Doc[] {
 const chatsOf = (see: See): readonly Doc[] =>
   (see.each("magic.scopes") ?? []).flatMap(({ env, data }) =>
     data.threads.map(({ id, title, projectId, own }) => ({
-      id: THREAD + id,
+      id: THREAD + id + AT + env,
       env,
       title,
-      note: `שיחה ב־${see.project(projectId)} · ${own ? someOfChat(own) : "כמו בפרויקט"}`,
+      note: [
+        `שיחה ב־${see.project(projectId)}`,
+        see.nameOf(env),
+        own ? someOfChat(own) : "כמו בפרויקט",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       bare: own === 0,
     })),
   );
@@ -83,6 +93,7 @@ export const DOCS: Docs = {
           id: ALL,
           title: "כללי",
           note: "בכל פרויקט ובכל שיחה שלא נבחר בהם משהו אחר",
+          bare: true,
         },
         ...projectsOf(see),
         ...chatsOf(see),
@@ -98,12 +109,16 @@ export const DOCS: Docs = {
             id: see.doc,
             ...(see.env ? { env: see.env } : {}),
             title: name,
-            note: projectIn(see.doc) === undefined ? "שיחה" : "פרויקט",
+            note: [projectIn(see.doc) === undefined ? "שיחה" : "פרויקט", see.nameOf(see.env)]
+              .filter(Boolean)
+              .join(" · "),
           },
         ];
   },
   first: () => ALL,
-  opens: isPlace,
+  opens: (at, env) => (at === ALL ? ALL : isPlace(at) ? at + AT + (env ?? "") : undefined),
+  on: (doc) => (isPlace(doc) ? doc.slice(doc.lastIndexOf(AT) + AT.length) : undefined),
+  gone: "מה שפתחת כאן לא נמצא במחשב הזה, ולא השתנה כלום. צריך לבחור איפה לשנות את הכללים.",
   newId: () => ALL,
   has: (values, doc) => doc !== "" && (isAll(doc) || values[OWN] !== null),
   without: (values, doc) => (isAll(doc) ? undefined : { ...values, [OWN]: [] }),

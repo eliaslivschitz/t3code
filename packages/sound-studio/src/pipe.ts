@@ -101,8 +101,15 @@ export interface Docs {
     ask(title: string): string;
     done(title: string): string;
   };
-  /** Whether a link may open this one, also when the list does not show it. */
-  opens?(id: string): boolean;
+  /** The canvas that a link opens on a computer, also when the list does not show it. */
+  opens?(at: string, env: string | null): string | undefined;
+  /**
+   * The computer that a canvas is tied to. Nothing else opens in place of one that is gone, because
+   * an edit would then change something that nobody chose.
+   */
+  on?(id: string): string | undefined;
+  /** What the empty canvas says when that one is gone. */
+  readonly gone?: string;
   /** Ways to start a new one. */
   readonly starts: readonly {
     readonly title: string;
@@ -307,6 +314,8 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.openedByDefault = next;
     this.refresh();
   }
+  /** The open canvas is tied to a computer that does not have it, so there is nothing to edit. */
+  private gone = false;
   private saving = false;
   /** Counts the times that this desk started over, so a late answer cannot mix two canvases. */
   private turn = 0;
@@ -385,6 +394,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     this.reading = NOTHING;
     this.changes = [];
     this.trouble = undefined;
+    this.gone = false;
     this.run?.stop?.();
     this.run = undefined;
     this.board.open({ nodes: [], wires: [] });
@@ -392,7 +402,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     if (this.pipe.docs) this.drafts = (await this.store.get<string[]>(this.draftsKey)) ?? [];
     if (turn !== this.turn) return;
     this.begin = { kept, start };
-    this.place ??= kept?.env;
+    this.place ??= this.pipe.docs?.on?.(this.doc) ?? kept?.env;
     this.settleOn();
     this.listen();
   }
@@ -486,12 +496,31 @@ export class PipeDesk extends PipeEdit implements Desk {
     }
   }
 
+  /** Empties the canvas. A draft of it stays on this device, and is back when the place is. */
+  private lose() {
+    if (this.gone) return;
+    this.gone = true;
+    this.turn++;
+    this.base = undefined;
+    this.latest = undefined;
+    this.reading = NOTHING;
+    this.changes = [];
+    this.run?.stop?.();
+    this.run = undefined;
+    this.board.open({ nodes: [], wires: [] });
+    this.refresh();
+  }
   /** Brings what is saved now together with what the canvas has, so neither is lost. */
   private arrive(now: Values, { graph: old, base }: Partial<Kept> = {}) {
     const open = this.base !== undefined,
       kept: Draft | undefined = old && base && { graph: old, base },
       { docs } = this.pipe,
-      first = docs?.has(now, this.doc) === false ? docs.first?.(now) : undefined;
+      there = docs?.has(now, this.doc) !== false;
+    if (docs?.on?.(this.doc) !== undefined) {
+      if (!there) return this.lose();
+      if (this.gone) return void this.follow();
+    }
+    const first = there ? undefined : docs?.first?.(now);
     if (first !== undefined && (!kept || !this.edits(kept)))
       return void this.openDoc({ id: first });
     if (
@@ -819,10 +848,10 @@ export class PipeDesk extends PipeEdit implements Desk {
       if (at !== this.doc || env !== this.place) void this.openDoc({ id: at, env });
       return;
     }
-    if (this.pipe.docs?.opens?.(at)) {
+    const link = this.pipe.docs?.opens?.(at, env ?? this.server.env);
+    if (link !== undefined) {
       this.wanted = undefined;
-      if (at !== this.doc || (env !== undefined && env !== this.place))
-        void this.openDoc({ id: at, env });
+      if (link !== this.doc) void this.openDoc({ id: link });
       return;
     }
     if (this.pipe.id === "assistant" && at === "select") {
@@ -893,7 +922,13 @@ export class PipeDesk extends PipeEdit implements Desk {
     return this.selectedDoc?.title;
   }
   get where() {
-    return this.pipe.docs?.clears ? this.docTitle : undefined;
+    const { docs } = this.pipe;
+    if (!docs?.clears) return undefined;
+    if (this.gone) return "לא נמצא";
+    const title = this.docTitle,
+      computer = this.see.nameOf(docs.on?.(this.doc));
+    // A name that several computers use for a project says which one already.
+    return title && computer && !title.includes(computer) ? `${title} · ${computer}` : title;
   }
   async openDoc({ id, env }: { id: string; env?: string | undefined } = { id: "" }, start?: Start) {
     this.doc = id;
@@ -1131,6 +1166,7 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
   /** Said on the empty canvas of a feature with many, once it is known what there is to open. */
   get none() {
+    if (this.gone) return this.pipe.docs?.gone;
     return this.docs && !this.sources.length ? this.pipe.docs?.none : undefined;
   }
   /** A link of a chain can trade places, and a loose card can join it, without pulling wires. */
@@ -1206,6 +1242,7 @@ export class PipeDesk extends PipeEdit implements Desk {
     const state = (): readonly [string, Bar["tone"]] => {
       if (this.saving) return ["שומר", ""];
       if (idle) return ["", ""];
+      if (this.gone) return ["צריך לבחור איפה לשנות", "warn"];
       if (!this.base) return [this.trouble?.message ?? away ?? "טוען", away ? "warn" : ""];
       if (problems.length)
         return [
@@ -1230,8 +1267,8 @@ export class PipeDesk extends PipeEdit implements Desk {
           : undefined,
       go: stopping
         ? { label: "עצירת התצוגה", icon: "stop", look: "stop" }
-        : idle
-          ? { label: "לבחור או להתחיל", icon: "boards" }
+        : idle || this.gone
+          ? { label: this.gone ? "לבחור מקום" : "לבחור או להתחיל", icon: "boards" }
           : this.dirty && !main?.playWhileEditing
             ? {
                 label: saveLabel,
@@ -1267,7 +1304,8 @@ export class PipeDesk extends PipeEdit implements Desk {
         (this.sources.length && this.base && this.main.playWhileEditing))
     )
       return this.main.run(this);
-    if (!this.sources.length) this.shell.boards();
+    if (this.gone) this.shell.sheet("בחירת מקום", [this.more()]);
+    else if (!this.sources.length) this.shell.boards();
     else if (this.dirty) void this.save();
     else this.main?.run(this);
   }

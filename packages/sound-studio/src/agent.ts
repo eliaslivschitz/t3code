@@ -114,7 +114,7 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
     const { docs } = edit.pipe,
       got: Values[] = [];
     edit.doc = doc;
-    edit.place = env;
+    edit.place = env ?? docs?.on?.(doc);
     let trouble: Refusal | undefined;
     const { sources } = edit,
       here = new Set<(typeof sources)[number]>(),
@@ -135,8 +135,10 @@ export const openStudioAgent: typeof Agent.openStudioAgent = async (line) => {
     for (const stop of stops) stop();
     if (trouble) throw trouble;
     if (sources.some((s) => !s.late && !here.has(s))) throw new Refusal("not_connected", "");
-    const base: Values = Object.assign({}, ...got),
-      first = start || docs?.has(base, doc) !== false ? undefined : docs.first?.(base);
+    const base: Values = Object.assign({}, ...got);
+    if (docs?.on?.(doc) !== undefined && !docs.has(base, doc))
+      throw new Impossible(`"${doc}" is not there any more.`);
+    const first = start || docs?.has(base, doc) !== false ? undefined : docs.first?.(base);
     if (first !== undefined && first !== doc) return void (await load(edit, { id: first }));
     edit.base = base;
     edit.board.open(start ? edit.whole(start(base), base) : edit.toGraph(base));
