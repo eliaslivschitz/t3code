@@ -40,6 +40,7 @@ import type {
   ToStudio,
 } from "./protocol.ts";
 import { taskOps, taskTopics } from "./tasksHandlers.ts";
+import { threadOps, threadTopics } from "./threadHandlers.ts";
 
 const VERSION = 1;
 
@@ -57,6 +58,7 @@ const allOps: OpHandlers<StudioOps> = {
   ...actionOps,
   ...beadsOps,
   ...aloudOps,
+  ...threadOps,
 };
 const allTopics: TopicHandlers<StudioTopics> = {
   ...coreTopics,
@@ -71,6 +73,7 @@ const allTopics: TopicHandlers<StudioTopics> = {
   ...actionTopics,
   ...beadsTopics,
   ...aloudTopics,
+  ...threadTopics,
 };
 /** A request is typed by its name, which TypeScript cannot follow through a lookup by string. */
 const byName = <Handler extends { readonly input: Schema.Codec<unknown, unknown> }>(all: object) =>

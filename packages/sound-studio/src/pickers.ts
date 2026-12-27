@@ -19,7 +19,12 @@ function models(
   id: string,
   see: See,
   now: Chosen | null,
-  { none, answers, label }: { none?: string | undefined; answers?: boolean; label?: string },
+  {
+    none,
+    answers,
+    same,
+    label,
+  }: { none?: string | undefined; answers?: boolean; same?: boolean; label?: string },
   set: (next: Chosen | null) => void,
 ) {
   const el = h(
@@ -38,6 +43,7 @@ function models(
       ? h("option", { value: keyOf(now) }, `לא נמצא: ${now.model}`)
       : undefined,
     see.providers.map((p) => {
+      if (same && p.id !== now?.instanceId) return undefined;
       const shown = p.models.filter(
         (m) => !answers || m.answers || (now?.instanceId === p.id && now.model === m.slug),
       );
@@ -78,8 +84,12 @@ export function modelField(f: ModelField, { value, set }: FieldEdit, see: See) {
     "div",
     { class: "field" },
     h("label", { for: `f-${f.id}` }, f.label),
-    models(`f-${f.id}`, see, now, { none: f.none, answers: f.answers === true }, (next) =>
-      save(next && withOptions(next, carried(now, modelOf(see, next)) ?? [])),
+    models(
+      `f-${f.id}`,
+      see,
+      now,
+      { none: f.none, answers: f.answers === true, same: f.same === true },
+      (next) => save(next && withOptions(next, carried(now, modelOf(see, next)) ?? [])),
     ),
     now &&
       modelOf(see, now)?.options.map((option) => {

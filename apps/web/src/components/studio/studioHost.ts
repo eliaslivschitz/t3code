@@ -42,6 +42,7 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
   threads: {
     threadShellsAtom: environmentThreadShells.threadShellsAtom,
     threadShellAtom: environmentThreadShells.threadShellAtom,
+    commands: threadEnvironment,
     start: { source: "web", newId: randomUUID, turn: threadEnvironment.startTurn },
   },
   voice: studioVoice,

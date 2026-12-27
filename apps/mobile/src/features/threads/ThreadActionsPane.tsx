@@ -293,7 +293,7 @@ export function ThreadActionsPane(props: {
                     <ListActionRow
                       icon="waveform"
                       label={gt`Edit in Studio`}
-                      description={gt`Changes to shared pipelines can affect other threads.`}
+                      description={gt`Changes here affect only this thread.`}
                       onPress={() =>
                         props.studio &&
                         press({

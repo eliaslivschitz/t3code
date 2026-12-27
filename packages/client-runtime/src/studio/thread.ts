@@ -5,9 +5,15 @@ import type { StudioPlace } from "./protocol.ts";
 export type ThreadStudioRequest = Partial<StudioPlace>;
 
 /**
+ * Whether Studio itself opens inside this chat. Any other chat has only a canvas of its own
+ * settings, so shortcuts to the pipelines never open there.
+ */
+export const hostsStudio = (threadId: string, place?: ThreadStudioRequest) =>
+  isStudioThread(threadId) || (isCameraThread(threadId) && place?.feature === "camera");
+
+/**
  * Picks the Studio destination when opening Studio from inside a thread.
- * Regular threads default to the Threads pipeline rather than dropping into
- * whatever global Voice/Sound view was last opened from the main menu.
+ * Regular threads open the canvas of their own settings and nothing else.
  */
 export function defaultThreadStudioPlace(input: {
   readonly threadId: string;
@@ -15,20 +21,41 @@ export function defaultThreadStudioPlace(input: {
   readonly lastPlace?: ThreadStudioRequest | undefined;
 }): ThreadStudioRequest {
   const env = input.env ?? input.lastPlace?.env;
+  if (!isStudioThread(input.threadId) && !isCameraThread(input.threadId)) {
+    return { feature: "thread", at: input.threadId, ...(env ? { env } : {}) };
+  }
   if (input.lastPlace?.feature) {
     return { ...input.lastPlace, ...(env ? { env } : {}) };
   }
   if (isCameraThread(input.threadId)) {
     return { feature: "camera", ...(env ? { env } : {}) };
   }
-  if (isStudioThread(input.threadId)) {
-    return env ? { env } : {};
-  }
-  return { feature: "threads", ...(env ? { env } : {}) };
+  return env ? { env } : {};
 }
 
-/** Only the nearest chat can own the canvas. Never cross a draft, another server or an
- * existing standalone studio (which may already have an open microphone). */
+/**
+ * The one chat Studio always comes back to when no open chat owns the canvas. Archiving or deleting
+ * it is how a person starts over. The newest wins, so a server with several settles on one.
+ */
+export function standingStudioThread<
+  Thread extends {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly createdAt: string;
+    readonly archivedAt: string | null;
+  },
+>(threads: ReadonlyArray<Thread>, env?: string): Thread | undefined {
+  let standing: Thread | undefined;
+  for (const thread of threads) {
+    if (!isStudioThread(thread.id) || thread.archivedAt !== null) continue;
+    if (env !== undefined && thread.environmentId !== env) continue;
+    if (!standing || thread.createdAt > standing.createdAt) standing = thread;
+  }
+  return standing;
+}
+
+/** Only the nearest chat can own the canvas, when Studio opens inside it. Never cross a draft,
+ * another server or an existing standalone studio (which may already have an open microphone). */
 export function studioThread(
   stack:
     | {
@@ -52,6 +79,7 @@ export function studioThread(
       !params.threadId ||
       typeof params.environmentId !== "string" ||
       !params.environmentId ||
+      !hostsStudio(params.threadId, place) ||
       (place?.env !== undefined && place.env !== params.environmentId)
     )
       return;

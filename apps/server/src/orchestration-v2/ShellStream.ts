@@ -17,6 +17,7 @@ import {
   isLiveSubagentShell,
   isMovedThreadId,
   isOlderSettledThreadShell,
+  isStudioThread,
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
@@ -357,6 +358,8 @@ function omitOlderSettledShellsWith(
       thread.pinnedAt != null ||
       // Clients hide the copy a move left in the linked environment only while they hold this row.
       isMovedThreadId(thread.id) ||
+      // Studio reopens its one chat from the rows a client holds, also after it settled.
+      isStudioThread(thread.id) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -460,6 +463,7 @@ function selectSubscriberThreads(
           isAssistantInbox(entry) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
+          isStudioThread(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||

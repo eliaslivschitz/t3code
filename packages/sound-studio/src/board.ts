@@ -97,6 +97,8 @@ export type Field = FieldBase &
         readonly none?: string;
         /** Leaves out the models that cannot answer the server's own questions. */
         readonly answers?: true;
+        /** Only the models of the provider that it has now. */
+        readonly same?: true;
       }
     /** Rows of a model and when to use it. */
     | { readonly type: "models"; readonly value: readonly Value[] }

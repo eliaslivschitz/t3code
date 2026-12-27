@@ -5,6 +5,7 @@ import { SOUND, soundFeature } from "./features/sound.ts";
 import { report } from "./panel.ts";
 import { pipeFeature } from "./pipe.ts";
 import { Server } from "./server.ts";
+import { thread } from "./features/thread.ts";
 import { Shell, type Elsewhere, type Feature, type Listed } from "./shell.ts";
 import { Store } from "./store.ts";
 
@@ -29,9 +30,10 @@ for (const pipe of [...PIPES, ...OF_DEVICE])
     if (PIPES.includes(pipe) || server.has("aloud"))
       features.push(pipeFeature(pipe, server, store));
   }
+if (server?.has("thread.save")) features.push(pipeFeature(thread, server, store));
 
-const shell = new Shell(features, (id) => void store.set("feature", id), server),
-  last = await store.get<string>("feature");
+const last = await store.get<string>("feature"),
+  shell = new Shell(features, (id) => void store.set("feature", id), last ?? SOUND.id, server);
 await (place ? shell.visit(place) : shell.open(last ?? SOUND.id)).catch((e: unknown) => {
   report(e);
   return shell.open("");

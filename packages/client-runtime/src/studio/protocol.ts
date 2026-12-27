@@ -17,6 +17,7 @@ import type { StudioHookOps, StudioHookTopics } from "./hooksProtocol.ts";
 import type { StudioMagicOps, StudioMagicTopics } from "./magicProtocol.ts";
 import type { StudioMemoryOps, StudioMemoryTopics } from "./memoryProtocol.ts";
 import type { StudioTaskOps, StudioTaskTopics } from "./tasksProtocol.ts";
+import type { StudioThreadOps, StudioThreadTopics } from "./threadProtocol.ts";
 
 export type {
   StudioLiveCamera,
@@ -59,7 +60,8 @@ export interface StudioOps
     StudioToolOps,
     StudioActionOps,
     StudioBeadsOps,
-    StudioAloudOps {}
+    StudioAloudOps,
+    StudioThreadOps {}
 /** One thing the page can follow. It hears the current value at once and then every change. */
 export interface StudioTopics
   extends
@@ -74,11 +76,16 @@ export interface StudioTopics
     StudioToolTopics,
     StudioActionTopics,
     StudioBeadsTopics,
-    StudioAloudTopics {}
+    StudioAloudTopics,
+    StudioThreadTopics {}
 export type StudioOp = keyof StudioOps;
 export type StudioTopic = keyof StudioTopics;
 
-/** Where in the studio to land. `at` belongs to the feature, such as the id of one rule. */
+/**
+ * Where in the studio to land. `at` belongs to the feature, such as the id of one rule. `thread` is
+ * the canvas of one chat, whose id is `at`. An empty `feature` leaves such a canvas for the last
+ * one that was open in the studio itself, and otherwise changes nothing.
+ */
 export interface StudioPlace {
   readonly feature: string;
   readonly env?: string;
@@ -134,6 +141,7 @@ export type StudioToolbarAction =
 export interface StudioToolbar {
   readonly revision: number;
   readonly picker: string;
+  /** Empty on the canvas of one chat, which offers no other one and no ready-made ones. */
   readonly pipelines?:
     | readonly {
         readonly key: string;

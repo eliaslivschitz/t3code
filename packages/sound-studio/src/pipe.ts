@@ -203,6 +203,11 @@ export interface Pipe {
   readonly settings?: string;
   /** Some of its cards can use the voices that the sound canvas recorded. */
   readonly voices?: true;
+  /**
+   * About one chat, which the app names when it opens the canvas. The page then offers nothing
+   * else: no other pipelines, no ready-made or saved canvases and no steps of one's own.
+   */
+  readonly alone?: true;
 }
 
 /**
@@ -563,11 +568,13 @@ export class PipeDesk extends PipeEdit implements Desk {
     const base = this.base!,
       { nodes, wires } = this.board.graph,
       draft = !sameCanvas(this.board.graph, this.toGraph(base)),
-      kept: Kept = draft
+      kept: Kept | undefined = draft
         ? { base, graph: structuredClone(this.board.graph) }
-        : { graph: { nodes: nodes.map((n) => ({ ...n, params: {} })), wires } },
+        : this.pipe.alone
+          ? undefined // Where the cards stand is not worth keeping for every chat.
+          : { graph: { nodes: nodes.map((n) => ({ ...n, params: {} })), wires } },
       env = this.pipe.on?.(this) ?? this.place;
-    void this.store.set(this.key, env === undefined ? kept : { ...kept, env });
+    void this.store.set(this.key, kept && env !== undefined ? { ...kept, env } : kept);
     if (this.pipe.docs && this.doc) this.keepDraft(!this.pipe.docs.has(this.base!, this.doc));
   }
   private get draftsKey() {
@@ -753,7 +760,11 @@ export class PipeDesk extends PipeEdit implements Desk {
   }
 
   /** Brings a card into view and opens it. In a feature with many canvases, a canvas. */
-  goTo(at: string) {
+  goTo(at: string, env?: string) {
+    if (this.pipe.alone && !this.board.node(at)) {
+      if (at !== this.doc || env !== this.place) void this.openDoc({ id: at, env });
+      return;
+    }
     if (this.pipe.id === "assistant" && at === "select") {
       this.openTab("assistant");
       return;
@@ -1060,7 +1071,7 @@ export class PipeDesk extends PipeEdit implements Desk {
             ),
       ),
       // A card that cannot run has a button of its own for that.
-      this.lacks(board.node(id)!) === undefined ? asker(this, id) : undefined,
+      this.pipe.alone || this.lacks(board.node(id)!) !== undefined ? undefined : asker(this, id),
     ];
   }
 
@@ -1289,5 +1300,6 @@ export const pipeFeature = (pipe: Pipe, server: Server, store: Store): Feature =
   title: pipe.title,
   note: pipe.note,
   icon: pipe.icon,
+  ...(pipe.alone ? { alone: pipe.alone } : {}),
   open: (shell) => PipeDesk.open(pipe, shell, server.apart(), store),
 });

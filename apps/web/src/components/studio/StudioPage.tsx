@@ -83,8 +83,11 @@ export function StudioPage({
   }, [element, resolvedTheme, embedded]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The chat can request another pipeline without replacing its iframe.
   useLayoutEffect(() => {
-    if (element && place) session.current?.show(place);
-  }, [element, place]);
+    if (!element) return;
+    if (place) session.current?.show(place);
+    // The frame may still show the settings of one chat.
+    else if (visible) session.current?.show({ feature: "" });
+  }, [element, place, visible]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A link sends the page in the frame to one feature.
   useLayoutEffect(() => {
     if (!element || !link?.feature) return;

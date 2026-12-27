@@ -113,6 +113,7 @@ import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../p
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { defaultThreadStudioPlace } from "@t3tools/client-runtime/studio/thread";
 import { ThreadStudio } from "../studio/StudioScreen.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -477,7 +478,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ...(titleActions?.items ?? []),
     ],
     onSelect: (id: string) => {
-      if (id === "studio") navigation.setParams({studio: studioOpen ? undefined : {}});
+      if (id === "studio") navigation.setParams({studio: studioOpen ? undefined : defaultThreadStudioPlace({threadId, env: environmentId})});
       else if (id === "thread-page") navigation.push("ThreadWorkTree", threadRef);
       else void titleActions?.onSelect(id);
     },

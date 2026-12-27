@@ -6,9 +6,15 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 
-import { studioThread, type ThreadStudioRequest } from "@t3tools/client-runtime/studio/thread";
+import {
+  standingStudioThread,
+  studioThread,
+  type ThreadStudioRequest,
+} from "@t3tools/client-runtime/studio/thread";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadShells } from "../../state/threads";
 
 export type StudioScreenProps = StaticScreenProps<
   { readonly feature?: string; readonly env?: string; readonly at?: string } | undefined
@@ -21,6 +27,18 @@ function goToStudio(params?: ThreadStudioRequest) {
     return StackActions.popTo("Thread", thread, { merge: true });
   }
   if (state?.routeNames.includes("Thread")) {
+    const standing = standingStudioThread(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      params?.env,
+    );
+    if (standing) {
+      const { environmentId, id: threadId } = standing;
+      return StackActions.push("Thread", {
+        environmentId,
+        threadId,
+        studio: { ...params, env: environmentId },
+      });
+    }
     return StackActions.push("Thread", {
       draft: {
         requestId: uuidv4(),

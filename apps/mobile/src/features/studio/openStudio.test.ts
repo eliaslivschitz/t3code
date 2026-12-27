@@ -9,7 +9,7 @@ const { StackRouter, CommonActions, StackActions } = native(
   "@react-navigation/routers",
 ) as typeof import("@react-navigation/native");
 
-it("reuses the exact chat route for microphone and settings shortcuts", () => {
+it("reuses the exact studio chat route for microphone and settings shortcuts", () => {
   const router = StackRouter({});
   const options = {
     routeNames: ["Home", "Thread", "Settings", "Studio"],
@@ -18,7 +18,7 @@ it("reuses the exact chat route for microphone and settings shortcuts", () => {
   };
   const chat = router.getStateForAction(
     router.getInitialState(options),
-    CommonActions.navigate("Thread", { environmentId: "pc", threadId: "a" }),
+    CommonActions.navigate("Thread", { environmentId: "pc", threadId: "studio:a" }),
     options,
   )!;
   if (chat.stale !== false) throw new Error("Expected a mounted thread");
@@ -35,16 +35,17 @@ it("reuses the exact chat route for microphone and settings shortcuts", () => {
     expect(next.routes.map((r) => r.key)).toEqual(chat.routes.map((r) => r.key));
     expect(next.routes.at(-1)?.params).toEqual({
       environmentId: "pc",
-      threadId: "a",
+      threadId: "studio:a",
       studio: { feature: "dictation", env: "pc" },
     });
   }
   expect(studioThread(settings, { feature: "tasks", env: "vps" })).toBeUndefined();
 });
 
-it("scopes thread Studio opens to the thread instead of an unrelated global canvas", () => {
+it("opens only the thread's own settings from an ordinary thread", () => {
   expect(defaultThreadStudioPlace({ threadId: "abc-123", env: "pc" })).toEqual({
-    feature: "threads",
+    feature: "thread",
+    at: "abc-123",
     env: "pc",
   });
   expect(defaultThreadStudioPlace({ threadId: "camera:take:clip-1", env: "pc" })).toEqual({
@@ -61,8 +62,8 @@ it("scopes thread Studio opens to the thread instead of an unrelated global canv
       lastPlace: { feature: "development", at: "adaptive-development" },
     }),
   ).toEqual({
-    feature: "development",
-    at: "adaptive-development",
+    feature: "thread",
+    at: "abc-123",
     env: "pc",
   });
 });

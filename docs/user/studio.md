@@ -5,7 +5,15 @@ See how T3 Code does something from start to end on one canvas, and change it th
 - **Web and desktop**: Open **Studio** from the sidebar or the command palette.
 - **Mobile**: Open **Studio** from the apps menu or the command palette.
 
-From a chat, the dictation shortcut opens the canvas in that same thread. In T3Code+ with no matching chat open, choose a thread by name and server, or choose **Open the canvas** to work alone. On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, tap the thread title, choose **Studio**, then tap the chat icon to return in T3Code+. Your draft stays in the composer throughout.
+On mobile, Studio always returns to its own thread, with the conversation you had there, whichever chat you came from. Archive that thread to start a new one. Shortcuts to a pipeline, such as the one in the dictation menu, open there too. In T3Code+ with no matching chat open, choose a thread by name and server, or choose **Open the canvas** to work alone.
+
+## Settings of one thread
+
+**Studio** inside a thread is something else: a small canvas with what belongs to that thread only. It has its model, what its agent may do without asking, whether it opens on its page, whether it settles by itself, and Gortex where that is installed. Saving there changes no other thread and none of your general settings, and the pipelines below are not offered. To move the thread to another provider, use its composer.
+
+On web and desktop, choose **Studio** in the thread header and **Messages** to return. On mobile, open the thread's actions and choose **Thread pipeline**, then **Edit in Studio**. Tap the chat icon to return. Your draft stays in the composer throughout.
+
+## The pipelines
 
 Tap the name at the top to choose what to work on:
 

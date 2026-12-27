@@ -446,7 +446,7 @@ describe("omitOlderSettledShells", () => {
   });
 
   it.effect(
-    "keeps older settled threads that were moved here or host remote tasks, and idle subagents that host them, when trimming",
+    "keeps older settled threads that were moved here, belong to Studio or host remote tasks, and idle subagents that host them, when trimming",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -475,6 +475,7 @@ describe("omitOlderSettledShells", () => {
         });
         const old = row("old", 30);
         const moved = row("thread:import:moved", 35);
+        const studio = row("studio:standing", 36);
         // Hidden from thread lists: neither counted nor among the 25 newest.
         const step = (id: string, settledDaysAgo: number) =>
           row(id, settledDaysAgo, {
@@ -495,6 +496,7 @@ describe("omitOlderSettledShells", () => {
           ...steps,
           old,
           moved,
+          studio,
           remoteParent,
           remoteChildParent,
           idleChild,
@@ -528,16 +530,18 @@ describe("omitOlderSettledShells", () => {
           ...newest.map((thread) => thread.id),
           "new-step",
           "thread:import:moved",
+          "studio:standing",
           "remote-parent",
           "remote-child-parent",
           inbox.id,
         ]);
         expect(snapshot.olderSettled?.counts).toEqual([
-          { projectId: "project-a", count: 3 },
+          { projectId: "project-a", count: 4 },
           { projectId: inbox.projectId, count: 1 },
         ]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
+        expect(omit(all).threads.map((thread) => thread.id)).toContain("studio:standing");
         expect(omit(all).threads.map((thread) => thread.id)).toContain(inbox.id);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

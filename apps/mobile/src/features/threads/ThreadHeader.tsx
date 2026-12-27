@@ -141,6 +141,7 @@ export function ThreadBar(props: {
   }
   const studio = props.studio?.controls;
   if (!studio && pickerOpen) setPickerOpen(false);
+  const choosesPipeline = studio?.pipelines?.length !== 0;
   const choose = () => {
     if (studio?.pipelines?.length && studio.selectPipeline) setPickerOpen(true);
     else studio?.choose();
@@ -166,8 +167,9 @@ export function ThreadBar(props: {
         ? {
             interactiveTitle: (
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole={choosesPipeline ? "button" : "header"}
                 accessibilityLabel={`${studio.picker} · ${studio.title}`}
+                disabled={!choosesPipeline}
                 onPress={choose}
                 className="min-h-10 flex-row items-center gap-1.5"
               >
@@ -185,11 +187,13 @@ export function ThreadBar(props: {
                     >
                       {studio.title}
                     </AppText>
-                    <SymbolView
-                      name="chevron.down"
-                      size={11}
-                      tintColorClassName="accent-foreground-muted"
-                    />
+                    {choosesPipeline ? (
+                      <SymbolView
+                        name="chevron.down"
+                        size={11}
+                        tintColorClassName="accent-foreground-muted"
+                      />
+                    ) : null}
                   </View>
                   <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
                     {studio.picker}

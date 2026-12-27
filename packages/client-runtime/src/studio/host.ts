@@ -145,6 +145,12 @@ interface StudioComputer {
     | null;
 }
 
+/** Changes what one chat has for itself. */
+export type StudioThreadCommands = Uses<
+  ReturnType<typeof createThreadEnvironmentAtoms<never, unknown>>,
+  "setAutoSettle" | "setGortex" | "setModelSelection" | "setOpensOnPage" | "setRuntimeMode"
+>;
+
 /** Persistent device-local copy of named studio canvases, shared between Studio and native menus. */
 export interface StudioLocalCanvases {
   readonly read: (feature: string) => Promise<StudioLocalShelf | null>;
@@ -236,6 +242,8 @@ export interface StudioHost {
     >;
     /** Also finds a thread that no list shows, like the chat of a video. */
     readonly threadShellAtom?: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
+    /** Left out for an agent, which has a tool of its own for that. */
+    readonly commands?: StudioThreadCommands;
     /** Starts a chat. Left out for an agent, which has a tool of its own for that. */
     readonly start?: {
       readonly source: "web" | "mobile";

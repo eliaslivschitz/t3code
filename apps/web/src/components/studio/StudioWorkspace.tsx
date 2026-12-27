@@ -84,27 +84,35 @@ export function ThreadStudioToolbar() {
         ? CheckIcon
         : PlayIcon;
   const label = `${controls.picker} · ${controls.title}`;
+  const choosesPipeline = controls.pipelines?.length !== 0;
   return (
     <div dir="rtl" className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
       <div className="min-w-0 flex-1 sm:flex-none">
-        <Button
-          variant="outline"
-          size="sm"
-          className="max-w-full"
-          dir="rtl"
-          aria-label={label}
-          title={label}
-          onClick={controls.choose}
-        >
-          <WorkflowIcon className="hidden size-3.5 text-primary sm:block" />
-          <span className="grid min-w-0 text-start text-xs leading-tight sm:text-sm">
-            <span className="truncate font-medium">{controls.title}</span>
-            <span className="truncate text-3xs text-muted-foreground sm:hidden">
-              {controls.picker}
+        {choosesPipeline ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-w-full"
+            dir="rtl"
+            aria-label={label}
+            title={label}
+            onClick={controls.choose}
+          >
+            <WorkflowIcon className="hidden size-3.5 text-primary sm:block" />
+            <span className="grid min-w-0 text-start text-xs leading-tight sm:text-sm">
+              <span className="truncate font-medium">{controls.title}</span>
+              <span className="truncate text-3xs text-muted-foreground sm:hidden">
+                {controls.picker}
+              </span>
             </span>
-          </span>
-          <ChevronDownIcon className="size-3 shrink-0" />
-        </Button>
+            <ChevronDownIcon className="size-3 shrink-0" />
+          </Button>
+        ) : (
+          <h2 className="grid min-w-0 px-1 text-start text-xs leading-tight sm:text-sm">
+            <span className="truncate font-medium">{controls.title}</span>
+            <span className="truncate text-3xs text-muted-foreground">{controls.picker}</span>
+          </h2>
+        )}
       </div>
       <div className="hidden items-center gap-0.5 sm:flex">
         <Button
@@ -125,15 +133,17 @@ export function ThreadStudioToolbar() {
         >
           <LayoutGridIcon className="size-4" />
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={gt`Templates and saved`}
-          title={gt`Templates and saved`}
-          onClick={controls.boards}
-        >
-          <FolderKanbanIcon className="size-4" />
-        </Button>
+        {choosesPipeline ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt`Templates and saved`}
+            title={gt`Templates and saved`}
+            onClick={controls.boards}
+          >
+            <FolderKanbanIcon className="size-4" />
+          </Button>
+        ) : null}
         {(controls.tools?.length ?? 0) > 0 ? (
           <Menu>
             <MenuTrigger
@@ -182,10 +192,12 @@ export function ThreadStudioToolbar() {
               <LayoutGridIcon className="size-4" />
               {gt`Tidy cards`}
             </MenuItem>
-            <MenuItem onClick={controls.boards}>
-              <FolderKanbanIcon className="size-4" />
-              {gt`Templates and saved`}
-            </MenuItem>
+            {choosesPipeline ? (
+              <MenuItem onClick={controls.boards}>
+                <FolderKanbanIcon className="size-4" />
+                {gt`Templates and saved`}
+              </MenuItem>
+            ) : null}
             {(controls.tools?.length ?? 0) > 0 ? <MenuSeparator /> : null}
             {controls.tools?.map((tool) => (
               <MenuItem key={tool.id} onClick={() => controls.openTool(tool.id)}>

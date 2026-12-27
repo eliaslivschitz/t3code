@@ -31,6 +31,7 @@ const SAVE = {
   aloud: "aloud.save",
   voice: "voice.save",
   "voice.preferences": "voice.save",
+  thread: "thread.save",
 } as const;
 /** Kept on the device in hand, so no computer has to be there and nobody has to allow it. */
 const OF_DEVICE: readonly (keyof typeof SAVE)[] = ["phone", "aloud", "voice", "voice.preferences"];
@@ -96,7 +97,7 @@ export class PipeEdit {
     this.see = new See(server);
     const kit = pipe.kit(this.see);
     // A pipeline that knows such steps keeps them with its settings, so it takes no others.
-    this.board = new PipeBoard(pipe.lacks ? kit : withOwn(kit));
+    this.board = new PipeBoard(pipe.lacks || pipe.alone ? kit : withOwn(kit));
     this.board.onEdit = () => this.edited();
     this.board.settle = (graph, node, key) => pipe.settle?.(graph, node, key, this.base, this.see);
     this.board.arrange = (graph) => pipe.arrange?.(graph, this.base);
@@ -287,8 +288,8 @@ export class PipeEdit {
       (s) =>
         isOfDevice(s) ||
         !this.changes.some((c) => s.paths.includes(c.path)) ||
-        // A task starts work, and is no setting. Canvases are none either.
-        (s.from === "tasks" || s.from === "canvases"
+        // A task starts work, and is no setting. Canvases and what a chat has are none either.
+        (s.from === "tasks" || s.from === "canvases" || s.from === "thread"
           ? can?.operate === true
           : s.from === "memory"
             ? can?.providers === true

@@ -9,7 +9,7 @@ import { magicComposerSync } from "../../state/magicComposerSync.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { studioCanvasEnvironment } from "../../state/studioCanvases.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { chooseSettingsTarget, settingsTargetAtom } from "../settings/EnvironmentPicker.tsx";
 import { studioVoice } from "../voice/studioVoice.ts";
 
@@ -24,7 +24,7 @@ export const createStudioHost = (leave: () => void): StudioHost => ({
   cameraTakes: cameraTakeEnvironment,
   canvases: studioCanvasEnvironment,
   projects: environmentProjects,
-  threads: environmentThreadShells,
+  threads: { ...environmentThreadShells, commands: threadEnvironment },
   voice: studioVoice,
   sound: "none",
   preferredEnvironment: () => appAtomRegistry.get(settingsTargetAtom)?.environmentId ?? null,

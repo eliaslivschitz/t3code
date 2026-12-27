@@ -426,7 +426,7 @@ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import type { StudioPlace } from "@t3tools/client-runtime/studio/protocol";
-import { defaultThreadStudioPlace } from "@t3tools/client-runtime/studio/thread";
+import { defaultThreadStudioPlace, hostsStudio } from "@t3tools/client-runtime/studio/thread";
 import { ThreadStudioSlot, useStudioControls, useStudioTarget } from "./studio/StudioWorkspace";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -2569,7 +2569,7 @@ export default function ChatView(props: ChatViewProps) {
   const [studioPlace, setStudioPlace] = useState<StudioPlace>();
   const [studioThread, setStudioThread] = useState<string | null>(null);
   const studioControls = useStudioControls();
-  const canShowStudio = !embedded && !poppedOut && !backgroundThread;
+  const canShowStudio = isServerThread && !embedded && !poppedOut && !backgroundThread;
   const studioOpen =
     canShowStudio &&
     studioThread !== null &&
@@ -2586,7 +2586,8 @@ export default function ChatView(props: ChatViewProps) {
             env: environmentId,
             lastPlace: studioPlace,
           })
-        : { feature: "threads", env: environmentId };
+        : undefined;
+    if (!resolved) return false;
     setStudioPlace(
       resolved.feature
         ? {
@@ -2599,7 +2600,10 @@ export default function ChatView(props: ChatViewProps) {
     setStudioThread(activeThreadKey);
     return true;
   });
-  useStudioTarget(canShowStudio && !isThreadFindActive, openStudio);
+  const openPipelineHere = useStableCallback((place?: StudioPlace) =>
+    activeThread && hostsStudio(activeThread.id, place) ? openStudio(place) : false,
+  );
+  useStudioTarget(canShowStudio && !isThreadFindActive, openPipelineHere);
   const toggleStudio = useStableCallback(() => {
     if (studioOpen) setStudioThread(null);
     else openStudio();

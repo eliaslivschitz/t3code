@@ -58,17 +58,21 @@ export function StudioActionsSheet(props: {
         }}
       >
         <ListSection title={gt`Canvas`}>
-          <ListActionRow
-            icon="arrow.triangle.branch"
-            label={gt`Switch pipeline`}
-            description={`${studio.picker} · ${studio.title}`}
-            onPress={() => runAndClose(studio.choose)}
-          />
-          <ListActionRow
-            icon="square.grid.2x2"
-            label={gt`Templates and saved`}
-            onPress={() => runAndClose(studio.boards)}
-          />
+          {studio.pipelines?.length === 0 ? null : (
+            <>
+              <ListActionRow
+                icon="arrow.triangle.branch"
+                label={gt`Switch pipeline`}
+                description={`${studio.picker} · ${studio.title}`}
+                onPress={() => runAndClose(studio.choose)}
+              />
+              <ListActionRow
+                icon="square.grid.2x2"
+                label={gt`Templates and saved`}
+                onPress={() => runAndClose(studio.boards)}
+              />
+            </>
+          )}
           <ListActionRow
             icon="arrow.up.left.and.arrow.down.right"
             label={gt`Fit to screen`}

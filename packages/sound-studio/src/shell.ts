@@ -115,7 +115,7 @@ export interface Desk {
   /** A canvas that may be too long to show whole starts at its beginning. */
   readonly begins?: boolean;
   /** Brings one place into view, such as a card that a link names. */
-  goTo?(at: string): void;
+  goTo?(at: string, env?: string): void;
 }
 export interface Listed {
   readonly id: string;
@@ -126,6 +126,8 @@ export interface Listed {
 export interface Feature extends Listed {
   /** Called once, the first time it is chosen. */
   open(shell: Shell): Promise<Desk>;
+  /** Only a link leads here, and nothing else of the studio is offered next to it. */
+  readonly alone?: true;
   /** Something of this feature goes on while another one is on screen. */
   running?(): string | undefined;
 }
@@ -211,6 +213,9 @@ export class Shell {
   private readonly chosen: (id: string) => void;
   /** The last feature that was asked for. One that takes long to open may come after it. */
   private wanted = "";
+  /** What the studio itself showed last, for coming back from a canvas that stands alone. */
+  private readonly usual: string;
+  private last: string | undefined;
   private closing: (() => void | Promise<void>) | undefined;
   private from: Element | null = null;
   /** The open sheet is the results, which stay open while a recording starts or stops. */
@@ -245,8 +250,10 @@ export class Shell {
   constructor(
     features: readonly (Feature | Elsewhere)[],
     chosen: (id: string) => void,
+    usual: string,
     server?: Server,
   ) {
+    this.usual = usual;
     this.features = features;
     this.chosen = chosen;
     this.server = server;
@@ -340,22 +347,26 @@ export class Shell {
   }
 
   /** Goes where the app wants the page to go, also when that has a window of its own. */
-  async visit({ feature, at }: StudioPlace) {
+  async visit({ feature, at, env }: StudioPlace) {
+    if (!feature) {
+      if (!this.feature || this.feature.alone) await this.open(this.last ?? this.usual);
+      return;
+    }
     const there = this.features.find((f) => f.id === feature);
     if (there && !isHere(there)) {
       there.go();
       if (this.feature) return;
     }
-    await this.open(feature, at);
+    await this.open(feature, at, env);
   }
 
   /** Puts a feature on screen, at one place in it when `at` is given. */
-  async open(id: string, at?: string) {
+  async open(id: string, at?: string, env?: string) {
     const all = this.features.filter(isHere),
       feature = all.find((f) => f.id === id) ?? all[0]!;
     this.wanted = feature.id;
     if (feature === this.feature) {
-      if (at !== undefined) this.desk.goTo?.(at);
+      if (at !== undefined) this.desk.goTo?.(at, env);
       return;
     }
     let opening = this.opening.get(feature.id);
@@ -373,7 +384,10 @@ export class Shell {
     }
     this.feature = feature;
     this.desk = desk;
-    this.chosen(feature.id);
+    if (!feature.alone) {
+      this.last = feature.id;
+      this.chosen(feature.id);
+    }
     document.title = feature.title;
     let placed = false;
     if (this.canvas) placed = this.canvas.show(desk.board, desk.face);
@@ -398,7 +412,7 @@ export class Shell {
     if (this.server?.active !== false) desk.shown?.();
     this.tick();
     if (!placed && !desk.begins) requestAnimationFrame(() => this.canvas.fit());
-    if (at !== undefined) desk.goTo?.(at);
+    if (at !== undefined) desk.goTo?.(at, env);
   }
 
   private mountResults() {
@@ -631,7 +645,7 @@ export class Shell {
             class: "ib leave",
           })
         : undefined,
-      this.features.length > 1
+      this.features.length > 1 && !feature.alone
         ? h(
             "h1",
             {},
@@ -682,7 +696,9 @@ export class Shell {
             ),
           ),
           desk.top,
-          button("תבניות ושמורים", "boards", () => this.boards(), { class: "b quiet" }),
+          feature.alone
+            ? undefined
+            : button("תבניות ושמורים", "boards", () => this.boards(), { class: "b quiet" }),
           tools.length
             ? [
                 h("h3", {}, "תוצאות וכלים"),
@@ -739,6 +755,7 @@ export class Shell {
   }
 
   private navigationEntries(): NavEntry[] {
+    if (this.feature.alone) return [];
     const byId = new Map(this.features.map((f) => [f.id, f] as const));
     const out: NavEntry[] = [];
     for (const group of NAV_GROUPS) {
@@ -815,6 +832,7 @@ export class Shell {
 
   /** Unified Studio Navigator: searchable, grouped by sub-project, with Threads + Adaptive Dev and General blank canvas. */
   choose() {
+    if (this.feature.alone) return;
     const search = h("input", {
       type: "search",
       class: "nav-search",
@@ -1156,6 +1174,7 @@ export class Shell {
 
   /** Modern searchable Templates & Saved sheet with inline save, filter pills, and grouped cards. */
   boards() {
+    if (this.feature.alone) return;
     const { desk } = this;
     const more = desk.more?.();
     const search = h("input", {
@@ -1404,9 +1423,10 @@ export class Shell {
       note,
       active,
     }));
-    const picker = group?.title ?? "סטודיו";
+    const picker = this.feature.alone ? this.feature.note : (group?.title ?? "סטודיו");
     const title = this.desk.docTitle ?? this.feature.title;
-    const focus = this.currentFocus();
+    // What is written in the chat is not about its own settings.
+    const focus = this.feature.alone ? undefined : this.currentFocus();
     const canUndo = this.desk.board.canUndo;
     const canRedo = this.desk.board.canRedo;
     const canAdd = !this.closed;
@@ -1443,7 +1463,7 @@ export class Shell {
       canRedo,
       canAdd,
       editable: true,
-      focus,
+      ...(focus ? { focus } : {}),
       ...(tools.length ? { tools } : {}),
     });
   }

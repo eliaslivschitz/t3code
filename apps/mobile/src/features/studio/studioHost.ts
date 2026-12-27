@@ -62,6 +62,7 @@ export function createStudioHost(app: {
     threads: {
       threadShellsAtom: environmentThreadShells.threadShellsAtom,
       threadShellAtom: environmentThreadShells.threadShellAtom,
+      commands: threadEnvironment,
       start: { source: "mobile", newId: uuidv4, turn: threadEnvironment.startTurn },
     },
     phone: studioPhone,
