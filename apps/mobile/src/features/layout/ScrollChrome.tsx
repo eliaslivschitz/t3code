@@ -1,6 +1,7 @@
 import { createScrollChromeTracker } from "@t3tools/client-runtime/scroll-chrome";
 import { createContext, use, useRef, useState, type ReactNode } from "react";
 import { Keyboard, type NativeScrollEvent, type ScrollViewProps } from "react-native";
+import { Easing, ReduceMotion, useDerivedValue, withTiming } from "react-native-reanimated";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 
@@ -23,6 +24,17 @@ export function ScrollChromeProvider(props: { route: string; children: ReactNode
 
 export function useChromeHidden() {
   return use(Hidden);
+}
+
+// One interruptible UI-thread clock for all layers of a collapsing bar.
+export function useChromeCollapseProgress(hidden: boolean) {
+  return useDerivedValue(() =>
+    withTiming(hidden ? 1 : 0, {
+      duration: 260,
+      easing: Easing.inOut(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    }),
+  );
 }
 
 export function useSetChromeHidden() {

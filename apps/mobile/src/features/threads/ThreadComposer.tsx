@@ -1,7 +1,11 @@
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { useContext } from "react";
 import { Button } from "../../components/ui/Button";
-import { useChromeHidden, useSetChromeHidden } from "../layout/ScrollChrome";
+import {
+  useChromeCollapseProgress,
+  useChromeHidden,
+  useSetChromeHidden,
+} from "../layout/ScrollChrome";
 import type { VoicePopupAnchor } from "../voice-input/VoiceButtonPopup";
 import { MagicComposerQuickConfig } from "./MagicComposerQuickConfig";
 import { MagicRouteCard } from "./MagicRouteCard";
@@ -87,6 +91,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedReaction,
+  useAnimatedStyle,
   useReducedMotion,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -1523,9 +1528,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const setChromeHidden = useSetChromeHidden();
   const [openHeight, setOpenHeight] = useState(0);
-  const motionDuration = useReducedMotion() ? 0 : 190;
+  const reduceMotion = useReducedMotion();
   const collapsed =
     useChromeHidden() &&
+    !reduceMotion &&
     openHeight > 0 &&
     !magicAnchor &&
     !isFocused &&
@@ -1537,6 +1543,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !dictationError &&
     isGeminiLiveIdle &&
     queuedEdit === null;
+  // Animate around the pencil, with the editor still mounted. The backing must fade
+  // along with the editor or Android exposes the feed in the very first frame.
+  const collapse = useChromeCollapseProgress(collapsed);
+  const editorMotion = useAnimatedStyle(() => {
+    const progress = collapse.get();
+    return {
+      marginTop: (48 - openHeight) * progress,
+      opacity: 1 - progress,
+      transform: [{ scale: 1 - progress * 0.22 }],
+    };
+  });
+  const backingMotion = useAnimatedStyle(() => ({ opacity: 1 - collapse.get() }));
+  const pencilMotion = useAnimatedStyle(() => ({
+    opacity: collapse.get(),
+    transform: [{ scale: 0.65 + 0.35 * collapse.get() }],
+  }));
   return (
     <Animated.View
       pointerEvents={collapsed ? "box-none" : "auto"}
@@ -1545,21 +1567,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       style={{
         paddingTop: 6,
         paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
-        backgroundColor:
-          Platform.OS === "android" && !collapsed
-            ? themeColorWithAlpha(composerPanel, 1)
-            : undefined,
       }}
     >
-      {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
-      <View
-        className={
-          Platform.OS === "android" || collapsed
-            ? "hidden"
-            : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
-        }
-        pointerEvents="none"
-      />
+      <Animated.View pointerEvents="none" className="absolute inset-0" style={backingMotion}>
+        {/* Reanimated drops experimental_backgroundImage on Android. */}
+        {Platform.OS === "android" ? (
+          <View
+            className="flex-1"
+            style={{ backgroundColor: themeColorWithAlpha(composerPanel, 1) }}
+          />
+        ) : (
+          <View className="flex-1 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90" />
+        )}
+      </Animated.View>
       {/* Keep the native editor mounted and measured so expanding restores its draft and caret. */}
       <Animated.View
         className="w-full self-center"
@@ -1567,16 +1587,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         accessibilityElementsHidden={collapsed}
         importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
         pointerEvents={collapsed ? "none" : "auto"}
-        style={{
-          maxWidth: props.contentMaxWidth,
-          marginTop: collapsed ? 48 - openHeight : 0,
-          opacity: collapsed ? 0 : 1,
-          transformOrigin: "right bottom",
-          transform: [{ scale: collapsed ? 0.85 : 1 }],
-          transitionProperty: ["marginTop", "opacity", "transform"],
-          transitionDuration: motionDuration,
-          transitionTimingFunction: "ease-out",
-        }}
+        style={[{ maxWidth: props.contentMaxWidth, transformOrigin: "right bottom" }, editorMotion]}
       >
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
@@ -2500,14 +2511,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         accessibilityElementsHidden={!collapsed}
         importantForAccessibility={collapsed ? "auto" : "no-hide-descendants"}
         className="absolute end-3"
-        style={{
-          bottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
-          opacity: collapsed ? 1 : 0,
-          transform: [{ scale: collapsed ? 1 : 0.65 }],
-          transitionProperty: ["opacity", "transform"],
-          transitionDuration: motionDuration,
-          transitionTimingFunction: "ease-out",
-        }}
+        style={[{ bottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER }, pencilMotion]}
       >
         <Pressable
           accessibilityRole="button"

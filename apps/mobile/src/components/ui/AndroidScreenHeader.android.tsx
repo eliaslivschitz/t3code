@@ -3,7 +3,7 @@ import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
@@ -14,7 +14,7 @@ import { useScaledTextRole } from "../../features/settings/appearance/useScaledT
 import { useToolbarLayout } from "./useToolbarLayout";
 import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
-import { useChromeHidden } from "../../features/layout/ScrollChrome";
+import { useChromeCollapseProgress, useChromeHidden } from "../../features/layout/ScrollChrome";
 
 export interface AndroidHeaderAction {
   readonly accessibilityLabel: string;
@@ -58,7 +58,8 @@ export function AndroidScreenHeader(props: {
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
   const inFormSheet = use(RoutedFormSheetContext);
-  const hidden = useChromeHidden() && !inFormSheet && !props.embedded;
+  const reduceMotion = useReducedMotion();
+  const hidden = useChromeHidden() && !reduceMotion && !inFormSheet && !props.embedded;
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
@@ -67,7 +68,11 @@ export function AndroidScreenHeader(props: {
   );
 
   const [barHeight, setBarHeight] = useState(0);
-  const reduceMotion = useReducedMotion();
+  const collapse = useChromeCollapseProgress(hidden);
+  const barMotion = useAnimatedStyle(() => ({
+    marginTop: -barHeight * collapse.get(),
+    opacity: 1 - collapse.get(),
+  }));
   return (
     <View
       className="overflow-hidden bg-header"
@@ -82,15 +87,10 @@ export function AndroidScreenHeader(props: {
           setBarHeight(event.nativeEvent.layout.height);
         }}
         className="border-b border-header-border bg-header"
-        style={{
-          paddingBottom,
-          marginTop: hidden ? -barHeight : 0,
-          opacity: hidden ? 0 : 1,
-          transitionProperty: ["marginTop", "opacity"],
-          transitionDuration: reduceMotion ? 0 : 190,
-          transitionTimingFunction: "ease-out",
-          borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
-        }}
+        style={[
+          { paddingBottom, borderBottomWidth: props.hideBottomBorder ? 0 : undefined },
+          barMotion,
+        ]}
       >
         {inFormSheet ? (
           <View

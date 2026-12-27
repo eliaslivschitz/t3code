@@ -2117,7 +2117,11 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
+                    // Keep the end inset stable while reading, but don't cover the
+                    // conversation with a completed count next to the down arrow.
+                    agents={
+                      showScrollToEndButton && turnSubagents?.liveCount === 0 ? null : agentsSegment
+                    }
                     onOpenAgents={() => {
                       Keyboard.dismiss();
                       if (props.onOpenAgentsInspector) {
