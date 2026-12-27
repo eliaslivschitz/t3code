@@ -40,6 +40,7 @@ const EXTRA_SINKS: Readonly<Record<string, ChainEnd>> = {
   "other-voices": { inputs: [{ id: "in", kind: "text" }], outputs: [] },
 };
 const ALL_ENDS: Readonly<Record<string, ChainEnd>> = { ...ENDS, ...EXTRA_SINKS };
+const endpoints = Object.keys(ENDS).map((id) => ({ id, type: id, params: {} }));
 const words = (parts: readonly string[]) => parts.filter(Boolean).join(" ");
 
 const voiceOf = ({ voices = {} }: SpeechSteps, who: unknown) => {
@@ -74,7 +75,7 @@ export const requiresVoice = (graph: ChainGraph) =>
  */
 export function shape(given: ChainGraph): { graph: ChainGraph; problems: ChainProblem[] } {
   const nodes = [
-    ...Object.keys(ENDS).map((id) => ({ id, type: id, params: {} })),
+    ...endpoints,
     // Studio monitors the microphone locally. Playback never belongs in the recognition graph.
     ...given.nodes.filter((n) => n.type !== "listen" && isStep(n) && !Object.hasOwn(ENDS, n.id)),
   ];
@@ -115,6 +116,87 @@ export const shapeWithout = (graph: ChainGraph, left: Iterable<string>): ChainGr
 };
 /** The recognition is asked. It can start mid-dictation, when a step that wrote the text fails. */
 export const usesEngine = (graph: ChainGraph) => graph.wires.some((w) => w.to === "engine");
+
+/** A detector must actually guard what reaches the assistant, including every branch of a mix. */
+function guardsDraft(graph: ChainGraph, detector: string) {
+  const checked = new Map<string, boolean>();
+  const guarded = (id: string): boolean => {
+    if (id === detector) return true;
+    const previous = checked.get(id);
+    if (previous !== undefined) return previous;
+    const node = graph.nodes.find((n) => n.id === id)!;
+    const inputs = graph.wires.filter((w) => w.to === id);
+    const required =
+      node.type === "mix"
+        ? inputs.every((wire) => guarded(wire.from))
+        : node.type === "logic"
+          ? node.params.mode !== "or" && inputs.some((wire) => guarded(wire.from))
+          : inputs.some(
+              (wire) =>
+                (wire.in === "in" || (wire.in === "gate" && node.params.invert !== true)) &&
+                guarded(wire.from),
+            );
+    checked.set(id, required);
+    return required;
+  };
+  return guarded("draft");
+}
+
+/** Unlike a local draft, a call must never heal a broken wire by forwarding unfiltered speech. */
+export function shapeForAssistant(
+  steps: SpeechSteps,
+  mode: "audio" | "text",
+): ReturnType<typeof shape> {
+  const given = graphOf(steps);
+  const nodes = [...endpoints, ...given.nodes];
+  const { graph, problems } = plan({ nodes, wires: given.wires }, ALL_ENDS);
+  const draft = graph.wires.find((wire) => wire.to === "draft");
+  // Two wires entering one port would let an unfiltered branch bypass a gate.
+  const inputs = new Set(graph.wires.map((wire) => JSON.stringify([wire.to, wire.in])));
+  if (
+    graph.nodes.length !== nodes.length ||
+    graph.wires.length !== given.wires.length ||
+    inputs.size !== graph.wires.length ||
+    !draft ||
+    (mode === "audio"
+      ? !usesEngine(graph) || draft.from !== "engine"
+      : graph.wires.some((wire) => wire.from === "engine" || wire.to === "engine"))
+  )
+    problems.push({
+      id: "draft",
+      type: "draft",
+      message: "צריך לחבר את המיקרופון עד לאסיסטנט בלי שלבים מנותקים.",
+    });
+  for (const node of given.nodes) {
+    const { id, type } = node;
+    if (!isStep(node) || type === "rewrite") {
+      problems.push({ id, type, message: "השלב הזה לא זמין בשיחה חיה." });
+      continue;
+    }
+    if (type !== "voiceprint" && type !== "keyword" && type !== "isolate") continue;
+    const who = node.params.who;
+    const word = type === "keyword";
+    if (
+      !node.voice ||
+      node.voice.length < SR ||
+      typeof who !== "string" ||
+      (steps.voices?.[who]?.word === true) !== word
+    )
+      problems.push({
+        id,
+        type,
+        message: word ? "צריך לבחור הקלטה של מילת ההפעלה." : "צריך לבחור קול שמור לסינון.",
+      });
+    else if (!problems.length && !guardsDraft(graph, id))
+      problems.push({
+        id,
+        type,
+        message: "סינון הקול ומילת ההפעלה חייבים לחול על כל השמע לאסיסטנט.",
+      });
+  }
+  return { graph: problems.length ? { nodes: [], wires: [] } : graph, problems };
+}
+
 const OWN_EAR = "own-ear";
 /** For a place without a recognition: a step that hears by itself does what the recognition would. */
 export function shapeWithOwnEar(given: ChainGraph, type: string): ReturnType<typeof shape> {
@@ -135,6 +217,7 @@ export const hasTextSteps = (graph: ChainGraph) =>
   graph.wires.some((w) => w.from === "engine" && w.to !== "draft");
 
 export type StepsHost = {
+  readonly assistant?: boolean;
   readonly profile?: VoiceProfile | undefined;
   readonly localDevice?: NonNullable<SpeechStepCard["localRun"]>["device"];
   readonly run: (
@@ -341,7 +424,7 @@ export class StepsDictation {
     this.key = key;
     this.host = host;
     this.left = new Set(left);
-    this.graph = shapeWithout(graph, this.left);
+    this.graph = host.assistant ? graph : shapeWithout(graph, this.left);
     this.chain = this.build();
   }
 
@@ -351,7 +434,7 @@ export class StepsDictation {
     if (x.length) {
       const t = this.head;
       this.head += x.length;
-      if (!requiresVoice(this.base)) {
+      if (!this.host.assistant && !requiresVoice(this.base)) {
         this.kept.push(x);
         const from = Math.max(this.head - MAX_KEPT, this.keepFrom());
         while (this.kept.length && this.keptFrom + this.kept[0]!.length <= from)
@@ -593,9 +676,11 @@ export class StepsDictation {
         fresh = x.subarray(Math.max(0, this.heard - t));
       if (!fresh.length) return;
       this.forEngine.push(fresh.map(inRange));
-      const from = t + x.length - fresh.length;
-      for (let i = 0; i < fresh.length; i += LEVEL)
-        this.levels.push({ t: (from + i) / SR, v: loudness(fresh.subarray(i, i + LEVEL)) });
+      if (!this.host.assistant) {
+        const from = t + x.length - fresh.length;
+        for (let i = 0; i < fresh.length; i += LEVEL)
+          this.levels.push({ t: (from + i) / SR, v: loudness(fresh.subarray(i, i + LEVEL)) });
+      }
       this.heard = t + x.length;
     } else if (node === "draft" && kind === "text") {
       const text = item as TextItem;
@@ -620,6 +705,7 @@ export class StepsDictation {
       }
       const problem = this.broken;
       if (!problem) return;
+      if (this.host.assistant) throw new Error(problem.message);
       this.broken = undefined;
       this.problems.push(problem);
       this.rebuild(problem.id);

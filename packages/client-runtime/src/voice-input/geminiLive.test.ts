@@ -9,6 +9,7 @@ import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 import type { LiveCallFailure } from "./liveCallFailure.ts";
+import type { AssistantPipeline, OpenAssistantInput } from "./assistantPipeline.ts";
 import { GEMINI_LIVE_SETUP_TIMEOUT_MS } from "./liveConnection.ts";
 import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
@@ -233,6 +234,126 @@ it("completes setup and plays parsed pcm until the model interrupts", () => {
     session.close();
   }
 });
+
+const pipeline: AssistantPipeline = {
+  id: "personal",
+  name: "Personal",
+  mode: "audio",
+  instructions: "Short answers",
+  speak: true,
+  steps: { nodes: [], wires: [], voices: { me: { name: "Me", sound: "private-voice" } } },
+};
+
+it("never replays unfiltered microphone frames while connecting, reconnecting or after a failed gate", async () => {
+  const push = vi.fn();
+  const close = vi.fn();
+  const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({ push, close }));
+  const { session, socket, onClose } = start({
+    now: () => 0,
+    live: {
+      assistantPipeline: pipeline,
+      openAssistantInput,
+      mintToken: async () => ({ token: "next" }),
+    },
+  });
+  const [filter] = openAssistantInput.mock.calls[0]!;
+  const clean = encodePcm16Base64(Int16Array.of(2, 3));
+  session.sendAudioPcm16(pcm);
+  expect(push).toHaveBeenCalledWith(encodePcm16Base64(pcm));
+  filter.onAudio(clean);
+  ready(session, socket);
+  expect(socket.sent.join("")).not.toContain("private-voice");
+  expect(socket.sent.slice(1).map((row) => JSON.parse(row).realtimeInput.audio.data)).toEqual([
+    clean,
+  ]);
+  session.networkChanged();
+  session.sendAudioBase64("AQIDBA==");
+  await Promise.resolve();
+  const next = FakeSocket.last!;
+  expect(next).not.toBe(socket);
+  ready(session, next);
+  expect(next.sent.slice(1).map((row) => JSON.parse(row).realtimeInput.audio.data)).toEqual([
+    clean,
+  ]);
+  expect(openAssistantInput).toHaveBeenCalledOnce();
+  expect(push).toHaveBeenCalledWith("AQIDBA==");
+  filter.onError(new Error("gate failed"));
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("pipeline");
+  expect(close).toHaveBeenCalledOnce();
+  filter.onAudio(clean);
+  expect(session.sendAudioPcm16(pcm)).toBe(false);
+  expect(next.sent).toHaveLength(2);
+  expect(next.closed).toBe(true);
+});
+
+it("refuses a selected pipeline without its processor before opening a provider socket", () => {
+  const onClose = vi.fn();
+  const mintToken = vi.fn(async () => ({ token: "unused" }));
+  const session = createGeminiLiveProtocolSession({
+    assistantPipeline: pipeline,
+    mintToken,
+    onAudioPcm16: vi.fn(),
+    onInterrupted: vi.fn(),
+    onClose,
+    WebSocket: FakeSocket as unknown as GeminiLiveSocketConstructor,
+  });
+  expect(session.sendAudioPcm16(pcm)).toBe(false);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("pipeline");
+  expect(mintToken).not.toHaveBeenCalled();
+});
+
+it.each(["gemini", "openai"] as const)(
+  "sends only local words to %s and captions a silent reply",
+  (provider) => {
+    const openAssistantInput = vi.fn<OpenAssistantInput>(() => ({ push: vi.fn(), close: vi.fn() }));
+    const onEvent = vi.fn();
+    const { session, socket, onAudio, onClose } = start({
+      live: {
+        provider,
+        onEvent,
+        assistantPipeline: { ...pipeline, mode: "text", speak: false },
+        openAssistantInput,
+      },
+    });
+    const [filter] = openAssistantInput.mock.calls[0]!;
+    session.sendAudioBase64("AQIDBA==");
+    filter.onText("hello");
+    socket.open();
+    expect(socket.sent[0]).toContain("Short answers");
+    expect(socket.sent[0]).not.toContain("private-voice");
+    if (provider === "openai") {
+      expect(JSON.parse(socket.sent[0]!).session.output_modalities).toEqual(["text"]);
+      socket.receive({ type: "session.updated" });
+      expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
+        {
+          type: "conversation.item.create",
+          item: { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
+        },
+        { type: "response.create" },
+      ]);
+      socket.receive({ type: "response.output_text.delta", delta: "hi", item_id: "a" });
+    } else {
+      socket.receive({ setupComplete: {} });
+      expect(socket.sent.slice(1).map((row) => JSON.parse(row))).toEqual([
+        { realtimeInput: { text: "hello" } },
+      ]);
+      socket.receive({
+        serverContent: {
+          outputTranscription: { text: "hi" },
+          modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AQIDBA==" } }] },
+        },
+      });
+    }
+    expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "user", text: "hello" });
+    expect(onEvent).toHaveBeenCalledWith({ type: "caption", speaker: "model", text: "hi" });
+    expect(onAudio).not.toHaveBeenCalled();
+    const before = socket.sent.length;
+    filter.onAudio("AQIDBA==");
+    expect(onClose).toHaveBeenCalledExactlyOnceWith("pipeline");
+    expect(socket.sent).toHaveLength(before);
+    session.close();
+  },
+);
 
 it("fails when setup does not finish within 30s and ignores the deadline after setup", () => {
   vi.useFakeTimers();

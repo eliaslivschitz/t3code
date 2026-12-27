@@ -269,6 +269,17 @@ function GeminiLiveButtonPopup(props: {
                 controls.close();
               }}
             />
+            {canOpenStudio ? (
+              <PopupRow
+                icon="robot"
+                label={gt`Assistant pipeline`}
+                onPress={() =>
+                  navigateOut(controls.close, () =>
+                    openStudioAt({ feature: "assistant", at: "select" }),
+                  )
+                }
+              />
+            ) : null}
             {showMore ? (
               <>
                 <PopupDivider />
@@ -556,9 +567,11 @@ export function GeminiLiveCallPanel(props: {
   const needsPermission = error === "microphone_denied" || error === "camera_denied";
   const openSettings = needsPermission
     ? () => void Linking.openSettings()
-    : error !== null && isLiveKeyFailure(error) && hasLiveSettings()
-      ? props.onOpenLiveSettings
-      : undefined;
+    : error === "pipeline" && hasStudio()
+      ? () => openStudioAt({ feature: "assistant", at: "select" })
+      : error !== null && isLiveKeyFailure(error) && hasLiveSettings()
+        ? props.onOpenLiveSettings
+        : undefined;
   const errorRow =
     error === null ? null : (
       <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
@@ -581,7 +594,9 @@ export function GeminiLiveCallPanel(props: {
               openSettings();
             }}
           >
-            <Text className="text-sm font-t3-bold text-foreground">{gt`Open Settings`}</Text>
+            <Text className="text-sm font-t3-bold text-foreground">
+              {error === "pipeline" ? gt`Assistant pipeline` : gt`Open Settings`}
+            </Text>
           </Pressable>
         ) : null}
         <Pressable

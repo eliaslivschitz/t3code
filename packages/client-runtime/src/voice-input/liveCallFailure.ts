@@ -7,6 +7,7 @@ import { liveProviderNames, type LiveProvider } from "./geminiLiveHistory.ts";
 
 /** Why a call could not start, or ended without the caller hanging up. */
 export type LiveCallFailure =
+  | "pipeline"
   | LiveCallError["reason"]
   /** T3 could not reach the machine that hosts the thread. */
   | "unreachable"
@@ -41,6 +42,8 @@ export function liveCallFailureText(
   const live = liveProviderNames[call.provider];
   const service = call.provider === "openai" ? "OpenAI" : "Gemini";
   switch (failure) {
+    case "pipeline":
+      return resolve(msg`Voice processing stopped. Check the assistant pipeline in Studio.`);
     case "missing-key":
       return resolve(
         msg`${{ machine }} has no ${{ service }} key, so ${{ live }} can't start. Add one in Settings → Live voice.`,

@@ -1,14 +1,18 @@
-// The page behind dictation on a phone. It shows nothing: it only stands between the app and the
-// worker, which has the models. The app talks to it as to the studio, with message events.
+// The page behind dictation and assistant calls, between the app and the worker with the models.
 import type { FromStepsPage, ToStepsPage } from "@t3tools/client-runtime/voice-input";
 import source from "studio:worker";
 import { connect } from "./native.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
 const { ReactNativeWebView: app } = window as unknown as {
-  ReactNativeWebView: { postMessage(message: string): void };
+  ReactNativeWebView?: { postMessage(message: string): void };
 };
 const say = (message: FromStepsPage) => {
+  if (!app) {
+    // The embedded srcdoc page inherits the parent origin, even though its URL is about:srcdoc.
+    if (window.parent !== window) window.parent.postMessage(message, window.origin);
+    return;
+  }
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- the app's bridge takes no origin.
   app.postMessage(JSON.stringify(message));
 };
@@ -32,7 +36,10 @@ worker.onmessage = ({ data }: MessageEvent<FromStepsPage | Request>) => {
   );
 };
 worker.onerror = (e) => say({ op: "broken", message: e.message });
-window.addEventListener("message", ({ data }: MessageEvent<ToStepsPage>) => {
+window.addEventListener("message", ({ data, source, origin }: MessageEvent<ToStepsPage>) => {
+  if (!app && (window.parent === window || source !== window.parent || origin !== window.origin))
+    return;
+  if (!data || typeof data.op !== "string") return;
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker takes no origin.
   worker.postMessage(data);
 });

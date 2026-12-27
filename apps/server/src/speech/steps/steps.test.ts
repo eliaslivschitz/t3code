@@ -1,7 +1,7 @@
 import type { Tensors } from "@t3tools/sound-studio/chain";
 import { expect, it } from "vite-plus/test";
 
-import { concat, shape, StepsDictation } from "@t3tools/sound-studio/steps";
+import { concat, shape, shapeForAssistant, StepsDictation } from "@t3tools/sound-studio/steps";
 
 const nobody = () => Promise.reject(new Error("no model was expected"));
 const node = (id: string, type = id, params = {}) => ({ id, type, params });
@@ -39,6 +39,78 @@ const vadUntil = (calls: number) => {
     return { output: { type: "float32", data: Float32Array.of(1), dims: [1, 1] } };
   };
 };
+
+it("never repairs a disconnected assistant gate or replays raw sound when its detector fails", async () => {
+  const steps = {
+    nodes: [node("vad"), node("gate", "gate-audio", { before: 0 })],
+    wires: [
+      wire("mic", "vad"),
+      wire("mic", "gate"),
+      wire("vad", "gate.gate"),
+      wire("gate", "engine"),
+      wire("engine", "draft"),
+    ],
+  };
+  for (const missing of steps.wires) {
+    const disconnected = { ...steps, wires: steps.wires.filter((w) => w !== missing) };
+    expect(shapeForAssistant(disconnected, "audio").graph.wires).toEqual([]);
+  }
+  const { graph, problems } = shapeForAssistant(steps, "audio");
+  expect(problems).toEqual([]);
+  const assistant = new StepsDictation(graph, "live", {
+    assistant: true,
+    run: vadUntil(8),
+    bytes: nobody,
+    drop: () => undefined,
+    rewrite: nobody,
+  });
+  try {
+    const first = await assistant.sound(spoken.slice(0, FRAME), false);
+    expect(first.heard.some((sample) => sample !== 0)).toBe(true);
+    await expect(assistant.sound(spoken.slice(FRAME, FRAME * 2), false)).rejects.toThrow(
+      "the model broke",
+    );
+  } finally {
+    await assistant.close();
+  }
+});
+
+it("only permits a recorded keyword that gates all speech reaching a local assistant transcript", () => {
+  const nodes = [
+    node("keyword", "keyword", { who: "word" }),
+    node("gate", "gate-audio"),
+    node("zipformer"),
+  ];
+  const wires = [
+    wire("mic", "keyword"),
+    wire("mic", "gate"),
+    wire("keyword.on", "gate.gate"),
+    wire("gate", "zipformer"),
+    wire("zipformer", "draft"),
+  ];
+  const voices = { word: { name: "word", word: true, sound: btoa("a".repeat(8_000)) } };
+  expect(shapeForAssistant({ nodes, wires, voices }, "text").problems).toEqual([]);
+  expect(shapeForAssistant({ nodes, wires }, "text").graph.wires).toEqual([]);
+  expect(
+    shapeForAssistant({ nodes, wires: [...wires, wire("mic", "zipformer")], voices }, "text").graph
+      .wires,
+  ).toEqual([]);
+  expect(
+    shapeForAssistant(
+      {
+        nodes: [...nodes, node("mix")],
+        wires: [
+          ...wires.filter((w) => w.to !== "zipformer"),
+          wire("mic", "mix.a"),
+          wire("gate", "mix.b"),
+          wire("mix", "zipformer"),
+        ],
+        voices,
+      },
+      "text",
+    ).graph.wires,
+  ).toEqual([]);
+});
 
 it("reports local inference only for a model that returned during the trial", async () => {
   const graph = {

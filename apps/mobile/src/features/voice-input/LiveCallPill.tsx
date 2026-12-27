@@ -11,6 +11,7 @@ import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-r
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { openStudioAt } from "../studio/openStudio";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -165,7 +166,14 @@ export function LiveCallPill() {
           className="min-h-[30px] min-w-0 shrink flex-row items-center gap-2 px-1.5 active:opacity-70"
           hitSlop={{ top: 6, bottom: 6 }}
           onPress={
-            call.owner.assistant ? () => setExpanded((visible) => !visible) : call.owner.open
+            error === "pipeline"
+              ? () => {
+                  session.dismissError();
+                  openStudioAt({ feature: "assistant", at: "select" });
+                }
+              : call.owner.assistant
+                ? () => setExpanded((visible) => !visible)
+                : call.owner.open
           }
         >
           {failed ? (

@@ -23,6 +23,7 @@ export {
   type GeminiLiveAudioFrame,
 } from "./livePcm.ts";
 import type { LiveCallFailure } from "./liveCallFailure.ts";
+import type { AssistantPipeline, OpenAssistantInput } from "./assistantPipeline.ts";
 import {
   createLiveConnection,
   type GeminiLiveSocketLike,
@@ -137,6 +138,8 @@ function boundedActions(actions: readonly LiveAgentActionInfo[]) {
 
 export type LiveCallOptions = {
   assistantScreen?: string | undefined;
+  assistantPipeline?: AssistantPipeline | undefined;
+  openAssistantInput?: OpenAssistantInput | undefined;
   onAssistantAction?: ((action: string, messageId?: string, output?: string) => void) | undefined;
   provider?: LiveProvider | undefined;
   allowThreadSearch?: boolean | undefined;
@@ -173,7 +176,7 @@ export function buildGeminiLiveSetupMessage(
   const message = buildGeminiLiveContext(
     options.preferences,
     Boolean(options.onSendMessage),
-    Boolean(options.onRecord || options.onEvent),
+    Boolean(options.onRecord || options.onEvent || options.assistantPipeline?.speak === false),
     options.allowThreadSearch === true && Boolean(options.visibleThread),
     { ...options, recap },
   );
@@ -219,13 +222,18 @@ export function buildGeminiLiveContext(
   threadMessages: boolean,
   transcribe: boolean,
   threadSearch = false,
-  options?: Pick<LiveCallOptions, "thread" | "visibleThread" | "threadFeed" | "assistantScreen"> & {
+  options?: Pick<
+    LiveCallOptions,
+    "thread" | "visibleThread" | "threadFeed" | "assistantScreen" | "assistantPipeline"
+  > & {
     recap?: string | undefined;
   },
 ) {
   const tools = geminiLiveThreadTools(threadMessages, threadSearch);
   const parts = [];
   if (prefs?.instructions.trim()) parts.push({ text: prefs.instructions.trim() });
+  const pipelineInstructions = options?.assistantPipeline?.instructions.trim();
+  if (pipelineInstructions) parts.push({ text: pipelineInstructions });
   if (prefs || options?.visibleThread)
     parts.push({ text: liveReplyLanguage(prefs?.language, options?.visibleThread) });
   if (options?.visibleThread) {
@@ -342,7 +350,7 @@ export type GeminiLiveSocketConstructor = new (
 ) => GeminiLiveSocketLike;
 
 export type GeminiLiveProtocolSession = {
-  /** False when the frame did not go out yet. Words said meanwhile are kept for the next socket. */
+  /** Whether the local processor or live socket accepted the frame. */
   sendAudioPcm16: (pcm: Int16Array) => boolean;
   sendAudioBase64: (base64: string) => boolean;
   sendVideoJpegBase64: (base64: string, force?: boolean) => boolean;
@@ -465,6 +473,10 @@ export function createGeminiLiveProtocolSession(
   const now = input.now ?? Date.now;
   const timers = createLiveTimers(now);
   const openai = input.provider === "openai";
+  const pipeline = input.assistantPipeline;
+  const audible = pipeline?.speak !== false;
+  let stream: ReturnType<OpenAssistantInput> | undefined;
+  const pendingText: string[] = [];
   const silenceMs = SILENCE_MS[input.preferences?.patience ?? "quick"];
   const hearing = createLiveHearing(now, silenceMs);
   const emit = (event: LiveCallEvent) => {
@@ -577,7 +589,9 @@ export function createGeminiLiveProtocolSession(
   const waitCue = createLiveWaitCue({
     now,
     modelBusyUntil: () => playbackEnd,
-    play: (frame) => input.onAudioPcm16(frame),
+    play: (frame) => {
+      if (audible) input.onAudioPcm16(frame);
+    },
     flush: () => input.onFlushPlayback?.(),
     schedule: (run, ms) => timers.after(ms, run),
   });
@@ -589,6 +603,7 @@ export function createGeminiLiveProtocolSession(
     const quietAt = Math.max(
       playbackEnd,
       hearing.voiceAt() + (hearing.waiting() ? ANSWER_FIRST_MS : silenceMs + 450),
+      pipeline?.mode === "text" ? wordsAt + ANSWER_FIRST_MS : -Infinity,
     );
     const socket = connection.socket();
     if (!socket || quietAt > now()) {
@@ -599,8 +614,7 @@ export function createGeminiLiveProtocolSession(
     const text = queuedResults.splice(0).join("\n");
     noteAt = now();
     owed.push(text);
-    if (wire) wire.runResult(text);
-    else socket.send(JSON.stringify({ realtimeInput: { text } }));
+    sendText(socket, text);
   }
   function deliver(text: string) {
     if (settled) return;
@@ -676,22 +690,37 @@ export function createGeminiLiveProtocolSession(
     return true;
   }
 
+  function sendText(socket: GeminiLiveSocketLike, text: string) {
+    if (wire) wire.text(text);
+    else socket.send(JSON.stringify({ realtimeInput: { text } }));
+  }
+
+  function flushText() {
+    if (settled || paused || !pendingText.length) return;
+    const socket = connection.socket();
+    if (!socket) return;
+    const text = pendingText.splice(0).join(" ");
+    sendText(socket, text);
+    wordsAt = activeAt = now();
+    transcribe({ type: "transcript", speaker: "user", text: text + "\n" });
+  }
+
   /** Gemini can take seconds to notice that the caller is done; the end of the stream tells it. */
   function endWords() {
     if (openai) return;
     connection.socket()?.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
   }
 
-  function microphone(pcm: Int16Array, data: string): boolean {
-    if (settled) return false;
-    timers.tick();
+  function checkQuiet() {
+    if (paused || agentWorks || hearing.speaking() || now() < playbackEnd) activeAt = now();
+    if (now() - activeAt > QUIET_CALL_MS) finish("quiet");
+  }
+
+  function acceptedAudio(pcm: Int16Array, data: string): boolean {
     const { peak, wordsEnded } = hearing.hear(pcm, data);
     meter("user", peak);
-    if (paused || agentWorks || hearing.speaking() || now() < playbackEnd) activeAt = now();
-    if (now() - activeAt > QUIET_CALL_MS) {
-      finish("quiet");
-      return false;
-    }
+    checkQuiet();
+    if (settled) return false;
     const sent = sendAudio(data);
     if (wordsEnded) {
       if (sent) endWords();
@@ -701,10 +730,29 @@ export function createGeminiLiveProtocolSession(
     return sent;
   }
 
+  // Only accepted audio may enter the reconnect buffer, including before the first socket opens.
+  function microphone(data: string, pcm?: Int16Array): boolean {
+    if (settled) return false;
+    timers.tick();
+    if (settled) return false;
+    if (!pipeline) return acceptedAudio(pcm ?? decodePcm16Base64(data), data);
+    checkQuiet();
+    if (settled || paused || !stream) return false;
+    try {
+      stream.push(data);
+    } catch {
+      finish("pipeline");
+      return false;
+    }
+    rotate();
+    return !settled;
+  }
+
   /** Moves the call to a new socket between two turns, before Gemini cuts the old one. */
   function rotate() {
     const replying = modelTurn || now() < playbackEnd || owed.length > 0;
     if (now() < leaveAt || replying || hearing.waiting() || hearing.speaking()) return;
+    if (pipeline?.mode === "text" && now() - wordsAt < ANSWER_FIRST_MS) return;
     connection.renew("rotation");
   }
 
@@ -730,6 +778,7 @@ export function createGeminiLiveProtocolSession(
     repeating = waiting && record.transcript.at(-1)?.speaker === "user";
     for (const frame of hearing.kept()) sendAudio(frame);
     if (waiting && !hearing.speaking()) endWords();
+    flushText();
     flushResults();
   }
 
@@ -737,6 +786,11 @@ export function createGeminiLiveProtocolSession(
     if (settled) return;
     settled = true;
     connection.close();
+    try {
+      stream?.close();
+    } catch {
+      // Losing the worker must not keep the microphone open.
+    }
     waitCue.hangup();
     runLifetime.abort();
     input.signal?.removeEventListener("abort", onAbort);
@@ -866,6 +920,7 @@ export function createGeminiLiveProtocolSession(
       }
       case "audio":
         modelTurn = spoke = true;
+        if (!audible) return;
         waitCue.modelAudioStarting();
         meterPlayback(message.frame);
         input.onAudioPcm16(message.frame);
@@ -878,7 +933,10 @@ export function createGeminiLiveProtocolSession(
     text,
     item,
   }: Extract<GeminiLiveInboundEvent, { type: "transcript" }>) {
-    if (speaker === "model") modelTurn = true;
+    if (speaker === "model") {
+      modelTurn = true;
+      if (!audible) spoke = true;
+    }
     // Text trails the voice by seconds, so just after an update it can be words from before it.
     else if (text.trim() && (!hearing.listening() || now() - noteAt > 3_000)) wordsAt = now();
     const last = record.transcript.at(-1);
@@ -1246,10 +1304,44 @@ export function createGeminiLiveProtocolSession(
     }, unconfirmed);
   }
 
-  connection.start();
+  if (pipeline) {
+    try {
+      stream = input.openAssistantInput?.({
+        pipeline,
+        onAudio(data) {
+          if (settled || paused) return;
+          if (pipeline.mode !== "audio") return finish("pipeline");
+          try {
+            acceptedAudio(decodePcm16Base64(data), data);
+          } catch {
+            finish("pipeline");
+          }
+        },
+        onText(text) {
+          if (settled || paused || !text.trim()) return;
+          if (pipeline.mode !== "text") return finish("pipeline");
+          pendingText.push(text.trim());
+          flushText();
+        },
+        onError: () => finish("pipeline"),
+      });
+      if (!stream) finish("pipeline");
+      // A failed adapter may have called onError synchronously while opening.
+      if (settled) stream?.close();
+    } catch {
+      finish("pipeline");
+    }
+    if (settled) return idleSession;
+  }
+  try {
+    connection.start();
+  } catch {
+    finish("unavailable");
+    return idleSession;
+  }
   return {
-    sendAudioPcm16: (pcm) => microphone(pcm, encodePcm16Base64(pcm)),
-    sendAudioBase64: (base64) => microphone(decodePcm16Base64(base64), base64),
+    sendAudioPcm16: (pcm) => microphone(encodePcm16Base64(pcm), pcm),
+    sendAudioBase64: (base64) => microphone(base64),
     sendVideoJpegBase64(data, force = false) {
       const time = now();
       const socket = connection.socket();
@@ -1268,8 +1360,10 @@ export function createGeminiLiveProtocolSession(
     },
     networkChanged: () => connection.renew("network"),
     setPaused(next) {
+      if (paused && pipeline) activeAt = now();
       paused = next;
       emit({ type: "hold", held: next });
+      flushText();
       flushResults();
     },
     close: () => finish(null),

@@ -115,6 +115,15 @@ export function GeminiLiveButton({
     startLiveCall(owner, session, report);
   });
 
+  function openAssistantPipeline() {
+    setPanel(false);
+    if (!openInChat({ feature: "assistant", at: "select" }))
+      void navigate({
+        to: "/studio/{-$feature}",
+        params: { feature: "assistant" },
+        search: { at: "select" },
+      });
+  }
   function report(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
     toastManager.add({
       id: PROBLEM_TOAST,
@@ -122,6 +131,16 @@ export function GeminiLiveButton({
       title: problemText(problem, failed, machine),
       // Nobody was there to read why the call ended.
       ...(problem === "quiet" && { timeout: 0 }),
+      ...(problem === "pipeline" && {
+        timeout: 0,
+        actionProps: {
+          children: gt`Assistant pipeline`,
+          onClick: () => {
+            toastManager.close(PROBLEM_TOAST);
+            openAssistantPipeline();
+          },
+        },
+      }),
       ...(isLiveKeyFailure(problem) && {
         timeout: 0,
         actionProps: {
@@ -267,6 +286,7 @@ export function GeminiLiveButton({
               </MenuItem>
             </MenuGroup>
           )}
+          {!call && <MenuItem onClick={openAssistantPipeline}>{gt`Assistant pipeline`}</MenuItem>}
           <MenuSeparator />
           <MenuSub>
             <MenuSubTrigger>

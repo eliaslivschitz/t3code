@@ -9,11 +9,14 @@ import {
   requiresVoice,
   SR,
   StepsDictation,
+  shapeForAssistant,
   shapeWithOwnEar,
   triedCards,
   type StepsHost,
   type StepsReply,
 } from "@t3tools/sound-studio/steps";
+import { pcm16 } from "./store.ts";
+import { base64 } from "./voice-code.ts";
 import { VoiceLearning } from "./voice-learning.ts";
 import { ORT_CPU, type Pinned } from "./assets.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
@@ -44,6 +47,7 @@ const PROGRESS_MS = 250;
 
 interface Entry {
   readonly dictation: StepsDictation;
+  readonly assistant: "audio" | "text" | undefined;
   readonly verified: boolean;
   readonly stopOnQuiet: boolean;
   stoppedOnQuiet: boolean;
@@ -93,9 +97,12 @@ async function follow(key: string, files: readonly Pinned[]) {
   tell();
 }
 
-function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "open" }>) {
-  const { graph, problems } = shapeWithOwnEar(graphOf(steps), OWN_EAR),
-    names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
+function open({ key, steps, stopOnQuiet, tried, assistant }: Extract<ToStepsPage, { op: "open" }>) {
+  const { graph, problems } = assistant
+    ? shapeForAssistant(steps, assistant)
+    : shapeWithOwnEar(graphOf(steps), OWN_EAR);
+  if (assistant && problems.length) throw new Error(problems[0]!.message);
+  const names = new Map(graph.nodes.flatMap((n) => [...filesOf(n)])),
     remote = new Map<string, Device>(),
     active = new Set<string>();
   const strict = requiresVoice(graph);
@@ -130,6 +137,7 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
       : undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
   const host: StepsHost = {
+    assistant: !!assistant,
     profile: learning,
     localDevice: DEVICE,
     // A model that loads for the first time can hold the answer for a minute, and nothing would show.
@@ -183,6 +191,7 @@ function open({ key, steps, stopOnQuiet, tried }: Extract<ToStepsPage, { op: "op
   };
   const entry: Entry = {
     dictation: new StepsDictation(graph, key, host, [], tried),
+    assistant,
     failed: new Map(),
     verified: requiresVoice(graph),
     stopOnQuiet:
@@ -259,11 +268,15 @@ async function work(key: string, entry: Entry) {
       entry.waiting = later.length ? [later] : [];
       const reply = await entry.dictation.sound(x.slice(), last);
       if (entry.closed) return;
+      if (entry.assistant && reply.problems.length) throw new Error(reply.problems[0]!.message);
       report(key, entry, reply.problems);
       if (entry.verified && reply.problems.length)
         throw new Error("לא ניתן לאמת את הקול. ההכתבה נעצרה.");
       // The step that hears is gone, and there is nobody else here who could.
-      if (reply.usesEngine) throw new Error(reply.problems.at(-1)?.message ?? "אין כאן מי שמתמלל");
+      if (entry.assistant === "audio") {
+        if (reply.heard.length) post({ op: "audio", key, pcm: base64(pcm16(reply.heard)) });
+      } else if (reply.usesEngine)
+        throw new Error(reply.problems.at(-1)?.message ?? "אין כאן מי שמתמלל");
       if (last) {
         const save = entry.learning?.candidate();
         if (save) candidate = { key, save };
@@ -288,7 +301,9 @@ async function work(key: string, entry: Entry) {
       }
     }
   } catch (e) {
+    entry.waiting = [];
     if (!entry.closed) post({ op: "failed", key, message: message(e) });
+    entry.closed = true;
   } finally {
     entry.busy = false;
   }
@@ -352,6 +367,7 @@ self.addEventListener(
       void entry.dictation.close();
       return;
     }
+    if (entry.closed) return;
     if (m.op === "sound") {
       const x = samples(m.pcm);
       entry.learning?.hear(x);

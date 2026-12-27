@@ -26,6 +26,7 @@ export interface ModelRow {
 const EVERYWHERE: ReadonlySet<StudioTopic> = new Set([
   "projects.all",
   "voice.device",
+  "assistant.active",
   "phone.models",
   "aloud.voices",
   "aloud.catalogs",

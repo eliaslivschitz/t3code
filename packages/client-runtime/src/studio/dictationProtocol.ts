@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 
 import type { StudioChange, StudioValues } from "./coreProtocol.ts";
+import type { AssistantPipeline } from "../voice-input/assistantPipeline.ts";
 
 /** What the person chose on this device. Where the sound goes is chosen on the voice page only. */
 export interface StudioVoiceDevice {
@@ -62,6 +63,7 @@ export interface StudioVoiceStatus {
 }
 
 export interface StudioDictationOps {
+  readonly "assistant.select": { readonly input: AssistantPipeline | null; readonly output: null };
   /** One ordered PCM16 frame. Null drains the trial and returns the final report. */
   "voice.frame": {
     readonly input: { readonly key: string; readonly pcm: string | null };
@@ -102,6 +104,10 @@ export interface StudioDictationOps {
   };
 }
 export interface StudioDictationTopics {
+  readonly "assistant.active": {
+    readonly input: null;
+    readonly data: Pick<AssistantPipeline, "id" | "name"> | null;
+  };
   "voice.live": {
     readonly input: { readonly key: string; readonly device: boolean; readonly steps: SpeechSteps };
     readonly data: {

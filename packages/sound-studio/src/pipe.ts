@@ -740,6 +740,10 @@ export class PipeDesk extends PipeEdit implements Desk {
 
   /** Brings a card into view and opens it. In a feature with many canvases, a canvas. */
   goTo(at: string) {
+    if (this.pipe.id === "assistant" && at === "select") {
+      this.openTab("assistant");
+      return;
+    }
     const list = this.docs,
       doc = list?.find((d) => d.id === at);
     this.wanted = undefined;

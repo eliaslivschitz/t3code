@@ -31,6 +31,7 @@ import { studioPhone } from "../camera/studioPhone";
 import { studioReadAloud } from "../read-aloud/studioReadAloud";
 import { isSettingsRoute } from "../settings/settings-navigation";
 import { studioVoice } from "../voice-input/studioVoice";
+import { mobileAssistantPipelines } from "../voice-input/assistantPipeline";
 import { mobileLocalCanvases } from "./localCanvases";
 
 export function createStudioHost(app: {
@@ -56,6 +57,7 @@ export function createStudioHost(app: {
     cameraTakes: cameraTakeEnvironment,
     canvases: studioCanvasEnvironment,
     localCanvases: mobileLocalCanvases,
+    assistantPipelines: mobileAssistantPipelines,
     projects: environmentProjects,
     threads: {
       threadShellsAtom: environmentThreadShells.threadShellsAtom,

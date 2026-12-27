@@ -2,16 +2,20 @@ import { AuthOrchestrationOperateScope, missingWorkspacePath } from "@t3tools/co
 import * as Option from "effect/Option";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { mobileLiveNotebook } from "./geminiLiveNotebook";
+import { mobileAssistantPipelines, openMobileAssistantInput } from "./assistantPipeline";
+import { hasStudio, openStudioAt } from "../studio/openStudio";
 import { useLiveThreadTools } from "./useLiveThreadTools";
 import {
   assistantRequest,
+  assistantCallOptions,
+  liveCallFailureText,
   takeAssistantRequest,
   liveProviderNames,
   requestAssistant,
   resolveAssistantThread,
 } from "@t3tools/client-runtime/voice-input";
 import { useSyncExternalStore } from "react";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Alert, AppState, Pressable, type ViewStyle } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -25,6 +29,7 @@ import { liveCallSession } from "./geminiLiveMobileSession";
 
 export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
   const gt = useGT();
+  const m = useMessages();
   const selectDetail = useSelectWorkspaceDetail();
   const liveTools = useLiveThreadTools(select);
   const workspace = useWorkspaceTabControls();
@@ -99,8 +104,29 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
       });
     if (!options) return;
     const book = mobileLiveNotebook();
-    const provider = book.provider();
-    const name = liveProviderNames[provider];
+    let selected;
+    try {
+      selected = assistantCallOptions(
+        options,
+        book,
+        mobileAssistantPipelines,
+        openMobileAssistantInput,
+      );
+    } catch {
+      Alert.alert(
+        gt`T3 Assistant`,
+        liveCallFailureText("pipeline", { provider: book.provider(), machine: "" }, m),
+        [
+          { text: gt`Cancel`, style: "cancel" },
+          {
+            text: gt`Assistant pipeline`,
+            onPress: () => openStudioAt({ feature: "assistant", at: "select" }),
+          },
+        ],
+      );
+      return;
+    }
+    const name = liveProviderNames[selected.provider];
     const title = gt`T3 Assistant`;
     void liveCallSession().start(
       {
@@ -114,7 +140,7 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
             params: { environmentId: thread.environmentId, threadId: thread.id },
           }),
       },
-      { ...options, provider, preferences: book.preferences(provider), onRecord: book.saveCall },
+      { ...selected, onRecord: book.saveCall },
       { title: gt`${{ name }} call`, text: title, hangUp: gt`Hang up` },
     );
   };
@@ -130,6 +156,10 @@ export function AssistantButton(props: { size: number; style: ViewStyle }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`T3 Assistant`}
+      accessibilityHint={hasStudio() ? gt`Hold to choose an assistant pipeline` : undefined}
+      onLongPress={
+        hasStudio() ? () => openStudioAt({ feature: "assistant", at: "select" }) : undefined
+      }
       onPress={open}
       className="absolute items-center justify-center rounded-full border border-border bg-card shadow-md active:opacity-70"
       style={{ width: props.size, height: props.size, ...props.style }}

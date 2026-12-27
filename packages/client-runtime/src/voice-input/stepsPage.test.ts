@@ -2,6 +2,39 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { openStepsPageStream } from "./stepsPage.ts";
 
+it("stops assistant audio at the first failed step even if the page continues without it", () => {
+  const onAudio = vi.fn();
+  const onError = vi.fn();
+  const post = vi.fn();
+  const { stream, receive } = openStepsPageStream({
+    key: "call",
+    steps: { nodes: [], wires: [] },
+    assistant: { mode: "audio", onAudio },
+    signal: new AbortController().signal,
+    post,
+    encodeBase64: () => "",
+    rewrite: async () => "",
+    onUpdate: vi.fn(),
+    onQuietLimit: vi.fn(),
+    onLoading: vi.fn(),
+    onProblem: vi.fn(),
+    onError,
+  });
+  stream.feedBase64?.("raw");
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ op: "open", assistant: "audio" }));
+  receive({ op: "audio", key: "call", pcm: "filtered" });
+  receive({
+    op: "problem",
+    key: "call",
+    problem: { id: "wake", type: "keyword", message: "unavailable" },
+  });
+  receive({ op: "audio", key: "call", pcm: "raw" });
+  stream.feedBase64?.("another");
+  expect(onAudio.mock.calls).toEqual([["filtered"]]);
+  expect(onError).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenLastCalledWith({ op: "close", key: "call" });
+});
+
 it("keeps the trial trace and verified silence result across the phone bridge", async () => {
   const post = vi.fn();
   const onUpdate = vi.fn(),

@@ -1,4 +1,5 @@
-import { requestAssistant } from "@t3tools/client-runtime/voice-input";
+import { encodePcm16Base64, requestAssistant } from "@t3tools/client-runtime/voice-input";
+import { webAssistantPipelines } from "../../speech/assistantPipeline";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -37,6 +38,62 @@ function windowCalls() {
   stack.defer(() => act(endLiveCall));
   return stack;
 }
+
+it("uses the selected assistant pipeline in the embedded worker and restores direct calls when cleared", async () => {
+  const open = vi
+    .mocked(openGeminiLive)
+    .mockClear()
+    .mockResolvedValue(() => true);
+  await using calls = windowCalls();
+  const original = webAssistantPipelines.current();
+  calls.defer(() => webAssistantPipelines.select(original));
+  webAssistantPipelines.select({
+    id: "half",
+    name: "Quieter",
+    mode: "audio",
+    instructions: "",
+    speak: true,
+    steps: {
+      nodes: [{ id: "gain", type: "gain", params: { auto: false, db: -6 } }],
+      wires: [
+        { from: "mic", out: "out", to: "gain", in: "in" },
+        { from: "gain", out: "out", to: "engine", in: "in" },
+        { from: "engine", out: "out", to: "draft", in: "in" },
+      ],
+    },
+  });
+  const request = () =>
+    requestAssistant({ environmentId, id: ThreadId.make("inbox") }, () => ({
+      screen: "projects",
+      projects: [],
+      threads: [],
+    }));
+  request();
+  await using _screen = await render(<Composer thread="inbox" />);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  const { assistantPipeline, openAssistantInput } = open.mock.calls[0]![0];
+  expect(assistantPipeline?.id).toBe("half");
+  const result = Promise.withResolvers<string>();
+  const input = openAssistantInput!({
+    pipeline: assistantPipeline!,
+    onAudio: result.resolve,
+    onText: () => result.reject(new Error("Expected filtered audio")),
+    onError: result.reject,
+  });
+  calls.defer(input.close);
+  webAssistantPipelines.select(null);
+  input.push(encodePcm16Base64(new Int16Array(1600).fill(10_000)));
+  const audio = atob(await result.promise);
+  // The gain ramps from unity over the first block.
+  expect(audio.charCodeAt(audio.length - 2) + 256 * audio.charCodeAt(audio.length - 1)).toBeCloseTo(
+    5014,
+    -1,
+  );
+  await act(endLiveCall);
+  await act(request);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(open.mock.calls[1]![0].assistantPipeline).toBeUndefined();
+});
 
 it("opens the microphone once, only when the requested assistant thread mounts", async () => {
   const open = vi

@@ -290,6 +290,7 @@ export const keyword: CreateProcessor = async (c) => {
       Object.values(await c.run("keyword", { waveform: f32(x, [x.length]) }))[0]!
         .data as Float32Array,
     level = num(c, "level", 0.55),
+    hold = Math.ceil((num(c, "hold", 0.48) * SR) / STEP),
     speech = new Speech(c),
     said: boolean[] = [];
   for await (const f of speech.push(c.voice)) said.push(f.v >= 0.5);
@@ -324,6 +325,7 @@ export const keyword: CreateProcessor = async (c) => {
     longest = Math.max(...words.map((w) => w.length));
   let t = -1,
     heard: Float32Array[] = [],
+    open = 0,
     rest = 0;
   return {
     async push(_, item) {
@@ -339,6 +341,7 @@ export const keyword: CreateProcessor = async (c) => {
           yes = v >= level && rest <= 0;
         if (yes) {
           rest = 12;
+          open = hold;
           c.emit("out", "events", {
             t0: Math.max(0, t / SR - longest * 0.08),
             t1: t / SR,
@@ -346,7 +349,8 @@ export const keyword: CreateProcessor = async (c) => {
             p: v,
           });
         }
-        c.emit("on", "gate", { t: t - STEP, n: STEP, v, on: rest > 6 });
+        c.emit("on", "gate", { t: t - STEP, n: STEP, v, on: open > 0 });
+        if (open > 0) open--;
       }
     },
   };

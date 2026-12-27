@@ -15,6 +15,7 @@ import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { StepsPageStream, StepsPageStreamInput } from "../voice-input/stepsPage.ts";
+import type { createAssistantPipelines } from "../voice-input/assistantPipeline.ts";
 import type { createCameraTakeEnvironmentAtoms } from "../state/cameraTakes.ts";
 import type { createEnvironmentCatalogAtoms } from "../state/connections.ts";
 import type { createMagicComposerEnvironmentAtoms } from "../state/magicComposer.ts";
@@ -222,6 +223,7 @@ export interface StudioHost {
   >;
   /** Local-first storage for named canvases on this device, used before any server backup sync. */
   readonly localCanvases?: StudioLocalCanvases;
+  readonly assistantPipelines?: ReturnType<typeof createAssistantPipelines>;
   readonly projects: Pick<ReturnType<typeof createEnvironmentProjectAtoms>, "projectsAtom">;
   readonly threads: {
     readonly threadShellsAtom: Atom.Atom<

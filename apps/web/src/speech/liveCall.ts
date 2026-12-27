@@ -1,4 +1,5 @@
 import {
+  assistantCallOptions,
   createLiveCaptionsStore,
   createLiveLevels,
   liveCallRequests,
@@ -15,6 +16,7 @@ import { resolveLiveComposerDraftTarget, type ComposerThreadTarget } from "../co
 import { readPreparedConnection } from "../state/session";
 import { openGeminiLive, shareGeminiScreen } from "./geminiLive";
 import { webLiveNotebook } from "./geminiLiveNotebook";
+import { openWebAssistantInput, webAssistantPipelines } from "./assistantPipeline";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 
 /** How the composer that shows the call tells the window's pill, which shows it otherwise. */
@@ -112,8 +114,14 @@ export function startLiveCall(
   endLiveCall();
   endCallsInOtherWindows();
   const book = webLiveNotebook();
-  const provider = book.provider();
-  const preferences = book.preferences(provider);
+  let session;
+  try {
+    session = assistantCallOptions(options, book, webAssistantPipelines, openWebAssistantInput);
+  } catch {
+    onProblem("pipeline", book.provider(), "");
+    return;
+  }
+  const { provider, preferences } = session;
   const captions = preferences.captions ? createLiveCaptionsStore() : null;
   const levels = createLiveLevels();
   const prepared = () => readPreparedConnection(hostOf(owner));
@@ -131,7 +139,6 @@ export function startLiveCall(
     endLiveCall();
     if (problem) onProblem(problem, provider, prepared()?.label ?? machine);
   };
-  const session: LiveCallOptions = { ...options, provider, preferences };
   openGeminiLive(
     {
       ...session,

@@ -14,6 +14,7 @@ export type ToStepsPage =
       readonly op: "open";
       readonly key: string;
       readonly steps: SpeechSteps;
+      readonly assistant?: "audio" | "text";
       readonly stopOnQuiet?: boolean;
       /** The way is only tried: `finished` tells what each card did. */
       readonly tried?: true;
@@ -43,6 +44,8 @@ export type StepsPageRewrite = {
 };
 export type FromStepsPage =
   | { readonly op: "here" }
+  /** Only the audio the assistant's filters let through, PCM16LE at 16 kHz. */
+  | { readonly op: "audio"; readonly key: string; readonly pcm: string }
   /** The page itself does not work, so no dictation in it does. */
   | { readonly op: "broken"; readonly message: string }
   /** Files on their way from the internet, in bytes. Never sent when all of them were kept. */
@@ -82,12 +85,18 @@ type StepsPageResult = HexLiveFinishResult & {
 };
 export type StepsPageStream = {
   readonly feedPcm16le: (pcm: Uint8Array) => void;
+  /** A single microphone frame already encoded for the page. */
+  readonly feedBase64?: (pcm: string) => void;
   readonly finish: () => Promise<StepsPageResult>;
   readonly cancel: () => void;
 };
 export type StepsPageStreamInput = {
   readonly key: string;
   readonly steps: SpeechSteps;
+  readonly assistant?: {
+    readonly mode: "audio" | "text";
+    readonly onAudio: (pcmBase64: string) => void;
+  };
   readonly stopOnQuiet?: boolean;
   readonly tried?: boolean;
   readonly signal: AbortSignal;
@@ -138,6 +147,9 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   };
 
   const stream: StepsPageStream = {
+    feedBase64(pcm) {
+      if (!closed && !finishing && pcm) post({ op: "sound", key, pcm });
+    },
     feedPcm16le(pcm) {
       if (closed || finishing || pcm.byteLength < 2) return;
       for (let at = 0; at < pcm.byteLength; at += MOST_BYTES)
@@ -159,10 +171,14 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
   const receive = (message: FromStepsPage) => {
     if (closed || !("key" in message) || message.key !== key) return;
     switch (message.op) {
+      case "audio":
+        if (input.assistant?.mode === "audio") input.assistant.onAudio(message.pcm);
+        break;
       case "loading":
         input.onLoading(message.got < message.total ? message.got / message.total : null);
         break;
       case "update":
+        if (input.assistant?.mode === "audio") break;
         add(message.add);
         input.onUpdate({
           sessionId: key,
@@ -176,6 +192,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
         input.onQuietLimit();
         break;
       case "problem":
+        if (input.assistant) return fail(new Error(message.problem.message));
         input.onProblem(message.problem);
         break;
       case "rewrite":
@@ -218,6 +235,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
     op: "open",
     key,
     steps: input.steps,
+    ...(input.assistant && { assistant: input.assistant.mode }),
     ...(input.tried && { tried: true }),
     ...(input.stopOnQuiet ? { stopOnQuiet: true } : {}),
   });

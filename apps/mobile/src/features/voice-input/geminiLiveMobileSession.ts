@@ -274,6 +274,7 @@ export class GeminiLiveMobileSession {
       }
       if (!this.isCurrent(run)) return;
       this.connect(run, call, { ...options, provider });
+      if (!this.isCurrent(run)) return;
       await this.deps.startAudio();
       if (!this.isCurrent(run)) return;
       run.playback.start();
@@ -320,6 +321,7 @@ export class GeminiLiveMobileSession {
       },
       onClose: (failure) => this.end(run, failure),
     });
+    if (!this.isCurrent(run)) return;
     run.protocol = protocol;
     run.undo.push(
       this.deps.subscribeAudioFrames((pcmBase64) => {

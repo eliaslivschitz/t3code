@@ -4,6 +4,7 @@
  * only: runtime code in this file would end up in it.
  */
 import type { StudioActionOps, StudioActionTopics } from "./actionsProtocol.ts";
+export type { AssistantPipeline } from "../voice-input/assistantPipeline.ts";
 import type { StudioAloudOps, StudioAloudTopics } from "./aloudProtocol.ts";
 import type { StudioBeadsOps, StudioBeadsTopics } from "./beadsProtocol.ts";
 import type { StudioCameraOps, StudioCameraTopics } from "./cameraProtocol.ts";

@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { webAssistantPipelines } from "../../speech/assistantPipeline";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { cameraTakesEnvironment } from "../../state/cameraTakes";
@@ -44,6 +45,7 @@ export const createStudioHost = (router: AnyRouter): StudioHost => ({
     start: { source: "web", newId: randomUUID, turn: threadEnvironment.startTurn },
   },
   voice: studioVoice,
+  assistantPipelines: webAssistantPipelines,
   readAloud: studioReadAloud,
   sound: "here",
   // A browser that is not on one of the computers has none of its own: the page picks a connected one.

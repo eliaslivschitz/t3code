@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { acceptDraftEdits, replacementForRange } from "../voice-input/draftCorrection.ts";
+import { AssistantPipeline } from "../voice-input/assistantPipeline.ts";
 import {
   correctEnvironmentDraft,
   getEnvironmentHexStatus,
@@ -213,6 +214,15 @@ const isMoving = ({ hex, builtin, failures }: StudioVoiceStatus) =>
   builtin?.models.some((m) => m.state === "downloading" || m.state === "verifying") === true;
 
 export const dictationOps: OpHandlers<StudioDictationOps> = {
+  "assistant.select": {
+    local: true,
+    offered: (host) => !!host.assistantPipelines,
+    input: Schema.NullOr(AssistantPipeline),
+    run: async ({ host }, pipeline) => {
+      host.assistantPipelines!.select(pipeline);
+      return null;
+    },
+  },
   "voice.frame": trialFrame,
   "voice.try": {
     offered: hasVoice,
@@ -294,6 +304,26 @@ const voicePreferences: TopicHandlers<StudioDictationTopics>["voice"] = {
 };
 
 export const dictationTopics: TopicHandlers<StudioDictationTopics> = {
+  "assistant.active": {
+    local: true,
+    offered: (host) => !!host.assistantPipelines,
+    input: Schema.Null,
+    watch: ({ host }, _input, emit) => {
+      const store = host.assistantPipelines!;
+      const tell = () => {
+        let current;
+        try {
+          current = store.current();
+        } catch {
+          // A broken snapshot still needs a way to clear or replace it.
+          return emit({ id: "", name: "" });
+        }
+        emit(current && { id: current.id, name: current.name });
+      };
+      tell();
+      return store.subscribe(tell);
+    },
+  },
   "voice.live": liveTrial,
   voice: voicePreferences,
   "voice.preferences": voicePreferences,

@@ -9,6 +9,7 @@ import {
   type FromStepsPage,
   type LiveDraftUpdate,
   type StepsPageProblem,
+  type StepsPageStreamInput,
   type StepsPageRewrite,
   type ToStepsPage,
 } from "@t3tools/client-runtime/voice-input";
@@ -197,6 +198,7 @@ class PhoneSteps {
 
   open(input: {
     readonly steps: SpeechSteps;
+    readonly assistant?: StepsPageStreamInput["assistant"];
     readonly tried?: boolean;
     readonly localOnly?: boolean;
     readonly signal: AbortSignal;
@@ -235,6 +237,7 @@ class PhoneSteps {
     const opened = openStepsPageStream({
       key,
       steps,
+      ...(input.assistant && { assistant: input.assistant }),
       tried,
       signal: input.signal,
       post: (message) => {
@@ -242,7 +245,7 @@ class PhoneSteps {
         if (message.op !== "close") return;
         const own = problems.length ? { steps, list: problems } : null;
         // A way that is only tried says nothing about the last dictation.
-        this.closed(key, tried ? this.snapshot.problems : own);
+        this.closed(key, tried || input.assistant ? this.snapshot.problems : own);
       },
       stopOnQuiet: input.stopOnQuiet === true,
       encodeBase64: encodePcm16Base64,

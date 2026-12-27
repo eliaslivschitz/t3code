@@ -184,3 +184,9 @@ export {
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
 } from "./environment.ts";
+export {
+  assistantCallOptions,
+  assistantInput,
+  createAssistantPipelines,
+} from "./assistantPipeline.ts";
+export type { StepsPageStreamInput } from "./stepsPage.ts";

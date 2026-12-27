@@ -26,7 +26,7 @@ export function buildOpenAIRealtimeSetup(
     session: {
       type: "realtime",
       instructions: setup.systemInstruction?.parts.map((part) => part.text).join("\n"),
-      output_modalities: ["audio"],
+      output_modalities: [options.assistantPipeline?.speak === false ? "text" : "audio"],
       audio: {
         input: {
           format: { type: "audio/pcm", rate: GEMINI_LIVE_OUTPUT_SAMPLE_RATE },
@@ -118,7 +118,8 @@ export function createOpenAIRealtimeWire(
     if (!isRecord(event)) return [];
     switch (event.type) {
       case "response.created":
-        continuationPending = false;
+        // A second local utterance may have arrived since we requested this response.
+        if (input.assistantPipeline?.mode !== "text") continuationPending = false;
         responseActive = true;
         return [];
       case "error": {
@@ -202,10 +203,12 @@ export function createOpenAIRealtimeWire(
             ...(typeof event.item_id === "string" && { item: event.item_id }),
           },
         ];
+      case "response.output_text.delta":
       case "response.output_audio_transcript.delta":
         return typeof event.delta === "string" && event.item_id !== interruptedItem
           ? [{ type: "transcript", speaker: "model", text: event.delta }]
           : [];
+      case "response.output_text.done":
       case "response.output_audio_transcript.done":
         return [{ type: "transcript", speaker: "model", text: "\n" }];
       case "response.done": {
@@ -257,7 +260,7 @@ export function createOpenAIRealtimeWire(
   }
   return {
     parse: parseOpenAI,
-    runResult(text: string) {
+    text(text: string) {
       socket.send(
         JSON.stringify({
           type: "conversation.item.create",
