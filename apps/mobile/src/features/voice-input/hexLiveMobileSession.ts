@@ -82,6 +82,7 @@ export type HexLiveMobileTarget = {
 };
 
 export type HexLiveMobileSnapshot = {
+  readonly preview?: string;
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
   readonly label: string | null;
@@ -241,7 +242,9 @@ export class HexLiveMobileSession {
     if (run.route.atOnce) {
       run.held = { add: joined(run.held.add, update.add), tentative: update.tentative };
       // The IME can show a composing span without committing a single word of a held draft.
-      run.target.previewDraft?.(joined(run.held.add, run.held.tentative));
+      const preview = joined(run.held.add, run.held.tentative);
+      run.target.previewDraft?.(preview);
+      this.publish({ ...this.snapshot, preview });
       return;
     }
     this.writeDraft(run, update);
@@ -485,6 +488,7 @@ export class HexLiveMobileSession {
     this.stopRecordingActivity();
     this.publish({
       state: { phase: "transcribing", error: null, errorAction: null },
+      ...(this.snapshot.preview ? { preview: this.snapshot.preview } : {}),
       ownerKey: run.target.ownerKey,
       label: run.target.label ?? null,
       elapsedSeconds: this.snapshot.elapsedSeconds,

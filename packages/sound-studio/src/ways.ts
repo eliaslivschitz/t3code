@@ -263,15 +263,20 @@ class Menu {
     this.reset();
     const presets = edit.presets.filter((p) => p.quickPick);
     const allowed = new Set(presets.map((preset) => pipeline(preset.graph())));
-    return [
-      ...shelf.canvases
-        .filter(
-          ({ graph, dictationApproved }) =>
-            dictationApproved === true || allowed.has(pipeline(graph)),
-        )
-        .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph)),
-      ...presets.map((p) => way(`made:${p.title}`, p.title, p.graph, p.note)),
-    ];
+    const saved = shelf.canvases
+      .filter(
+        ({ graph, dictationApproved }) =>
+          dictationApproved === true || allowed.has(pipeline(graph)),
+      )
+      .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph));
+    // On a phone whose default recognizer is Zipformer, the explicit and
+    // default routes sound the same. Keep the current route's original id.
+    const builtins = new Map<string, Way>();
+    for (const p of presets) {
+      const item = way(`made:${p.title}`, p.quickTitle ?? p.title, p.graph, p.note);
+      if (item.current || !builtins.has(item.title)) builtins.set(item.title, item);
+    }
+    return [...saved, ...builtins.values()];
   }
   /** What the open canvas has between the microphone and the draft, in the order of the way. */
   private cards() {

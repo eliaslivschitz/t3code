@@ -406,7 +406,7 @@ export function SettingsVoiceRouteScreen() {
           >
             <SettingsSwitchRow
               label={gt`Raw audio`}
-              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              subtitle={gt`Send audio to models that support it. The transcript stays here unless you edit it.`}
               value={
                 AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
               }

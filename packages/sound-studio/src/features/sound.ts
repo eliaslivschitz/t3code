@@ -1,4 +1,5 @@
 import { forgetLearning } from "../voice-learning.ts";
+import { personAction } from "./person-voice.ts";
 import type { App, Voice } from "../app.ts";
 import { equalJson } from "@t3tools/client-runtime/studio/changes";
 import type { Json, StudioToolAction } from "@t3tools/client-runtime/studio/protocol";
@@ -130,7 +131,7 @@ class SoundDesk implements Desk {
             params: {
               ...node.params,
               ...params,
-              ...(app.kit.defs.get(type)?.voice ? { who: who ?? "" } : {}),
+              ...(app.kit.defs.get(type)?.voice === "person" ? { who: who ?? "" } : {}),
             },
           };
         }),
@@ -351,13 +352,16 @@ class SoundDesk implements Desk {
       { class: "field" },
       h("label", { for: name }, f.label),
       options.length
-        ? select(name, options, String(value || options[0]![0]), set)
+        ? kind === "person"
+          ? select(name, [["", "בחירת קול"], ...options], String(value || ""), set)
+          : select(name, options, String(value || options[0]![0]), set)
         : button(
             kind === "word" ? "להקליט את המילה" : "לשמור קול ראשון",
             "person",
             () => this.voices(),
             { class: "b" },
           ),
+      kind === "person" ? personAction(board, n, options) : undefined,
       f.hint ? h("small", {}, f.hint) : undefined,
     );
   }

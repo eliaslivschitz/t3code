@@ -15,6 +15,8 @@ import {
 import { apart, extrasOn, OWN, ownFace, together, toSave, withOwn, withSaved } from "./extras.ts";
 import type { Pipe, Reading, Values } from "./pipe.ts";
 import { See } from "./see.ts";
+import { fillPerson } from "./features/person-voice.ts";
+import { voicesOf } from "./features/dictation-voices.ts";
 import type { Server } from "./server.ts";
 import type { Preset } from "./shell.ts";
 
@@ -178,6 +180,7 @@ export class PipeEdit {
         return { ...n, params: { ...like?.params, ...n.params } };
       }),
       all = mend(kit, clean(kit, { ...graph, nodes }), now);
+    if (this.pipe.voices) fillPerson(all, voicesOf(this.see, "person"));
     apart(kit, all, this.board.arrange);
     return all;
   }

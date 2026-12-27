@@ -12,7 +12,7 @@ import {
 import { msg, mSource } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
-import { recordingTranscripts } from "./recordingTranscripts.ts";
+import { recordingEditorText, recordingTranscripts } from "./recordingTranscripts.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -147,6 +147,11 @@ describe("environment voice input", () => {
     const reopened = recordingTranscripts({ read: () => stored, write: vi.fn() });
     expect(reopened.read("local", file)).toBe("שלום");
     expect(reopened.read("other", file)).toBeUndefined();
+    expect(recordingEditorText("typed", reopened.draft("local", [file]))).toBe("typed שלום");
+    reopened.edited("other", [file]);
+    expect(reopened.draft("local", [file])).toBe("שלום");
+    reopened.edited("local", [file]);
+    expect(reopened.draft("local", [file])).toBe("");
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {

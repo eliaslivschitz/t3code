@@ -62,7 +62,10 @@ function open(
     readonly failCanvasesPut?: boolean;
     readonly stallCanvasesSubscribe?: boolean;
     readonly statusSteps?: readonly string[] | null;
-    readonly voiceSteps?: { readonly failures: readonly [] } | null;
+    readonly voiceSteps?: {
+      readonly failures: readonly [];
+      readonly defaultRecognizer?: "zipformer";
+    } | null;
   } = {},
 ) {
   // The engine of the phone app has none.
@@ -309,7 +312,23 @@ it("keeps the way that nobody saved when another one is chosen", async () => {
   menu.close();
 });
 
-const voiceShelf = (approved: boolean) => {
+it("shows one live Fold option for each effective route and keeps the active choice", async () => {
+  const menu = open({}, { voiceSteps: { failures: [], defaultRecognizer: "zipformer" } });
+  try {
+    await menu.first();
+    const names = menu.ways().map((w) => w.title);
+    expect(names).toHaveLength(4);
+    expect(names).toContain("אחרי הפסקה בדיבור · Whisper Turbo");
+    expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · Zipformer"]);
+    expect(await menu.choose("made:עברית עם ניקוי רעשים")).toBe(true);
+    await menu.next();
+    expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה עם ניקוי רעשים"]);
+  } finally {
+    menu.close();
+  }
+});
+
+const voiceShelf = (approved: boolean, who = "me") => {
   return {
     canvases: [
       {
@@ -324,7 +343,7 @@ const voiceShelf = (approved: boolean) => {
             {
               id: "one",
               type: "voiceprint",
-              params: { who: "me", verify: true, model: "spk-base" },
+              params: { who, verify: true, model: "spk-base" },
             },
             { id: "draft", type: "draft", params: {} },
           ].map((node, index) => ({ ...node, x: 0, y: 100 * index })),
@@ -393,31 +412,34 @@ it("keeps an approved voice path available after reopening the local shelf", asy
   }
 });
 
-it("loads the phone's existing personal recording when choosing voice verification", async () => {
-  const way = "saved:mine1234";
-  const empty = open({}, { localCanvases: voiceShelf(false) });
-  await empty.first();
-  expect(empty.saved()).toEqual([]);
-  expect(await empty.choose(way)).toBe(false);
-  expect(empty.settings().speechSteps).toBeNull();
-  empty.close();
+it.each(["me", ""])(
+  "loads the phone's existing personal recording when choosing voice verification (%s)",
+  async (who) => {
+    const way = "saved:mine1234";
+    const empty = open({}, { localCanvases: voiceShelf(false) });
+    await empty.first();
+    expect(empty.saved()).toEqual([]);
+    expect(await empty.choose(way)).toBe(false);
+    expect(empty.settings().speechSteps).toBeNull();
+    empty.close();
 
-  const menu = open({}, { localCanvases: voiceShelf(true) });
-  await menu.first();
-  const readVoice = vi.fn(async () => ({ id: "me", name: "אני", x: new Float32Array(16000) }));
-  const chosen = await menu.choose(way, readVoice);
-  expect(chosen, menu.trouble()).toBe(true);
-  expect(readVoice).toHaveBeenCalledOnce();
-  const steps = menu.settings().speechSteps!;
-  expect(steps.voices?.me?.sound.length).toBeGreaterThan(0);
-  expect(steps.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
-    { who: "me", verify: true, model: "spk-base" },
-  ]);
-  expect(steps.wires.filter((w) => w.to === "zipformer")).toEqual([
-    { from: "gate", out: "out", to: "zipformer", in: "in" },
-  ]);
-  menu.close();
-});
+    const menu = open({}, { localCanvases: voiceShelf(true, who) });
+    await menu.first();
+    const readVoice = vi.fn(async () => ({ id: "me", name: "אני", x: new Float32Array(16000) }));
+    const chosen = await menu.choose(way, readVoice);
+    expect(chosen, menu.trouble()).toBe(true);
+    expect(readVoice).toHaveBeenCalledOnce();
+    const steps = menu.settings().speechSteps!;
+    expect(steps.voices?.me?.sound.length).toBeGreaterThan(0);
+    expect(steps.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
+      { who: "me", verify: true, model: "spk-base" },
+    ]);
+    expect(steps.wires.filter((w) => w.to === "zipformer")).toEqual([
+      { from: "gate", out: "out", to: "zipformer", in: "in" },
+    ]);
+    menu.close();
+  },
+);
 
 it("lists local canvases and saves locally even when computer canvas backup never responds", async () => {
   const localCanvas = {

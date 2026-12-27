@@ -25,7 +25,7 @@ import { WindowHingeContext } from "../../native/window-hinge-context";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
-const BASE_POPUP_WIDTH = 268;
+const BASE_POPUP_WIDTH = 318;
 const MIN_POPUP_HEIGHT = 136;
 
 // Pipeline titles and notes often hold Hebrew text inside an English UI or vice versa.
@@ -175,9 +175,10 @@ function VoicePopupCard(props: {
         </View>
       ) : null}
       <ScrollView
+        key={page}
         bounces={false}
         keyboardShouldPersistTaps="always"
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
         style={{ flexGrow: 0, flexShrink: 1 }}
         contentContainerClassName="p-1.5"
       >
@@ -322,7 +323,7 @@ export function PopupSectionLabel(props: {
     <>
       {props.separated ? <PopupDivider /> : null}
       <Text
-        className="px-2.5 pt-1.5 pb-1 text-2xs font-t3-medium text-foreground-muted"
+        className="px-2.5 pt-2 pb-1 text-xs font-t3-semibold text-primary-text"
         style={NATURAL_DIRECTION}
       >
         {props.children}
@@ -355,6 +356,7 @@ export function PopupChoiceRow(props: {
       onPress={props.onPress}
       className={cn(
         "min-h-[40px] flex-row items-center gap-2.5 rounded-xl px-2.5 py-2",
+        props.selected && "bg-row-hover",
         !disabled && "active:bg-row-hover active:opacity-80",
         disabled && "opacity-50",
       )}
@@ -469,6 +471,8 @@ export function PopupRow(props: {
 }
 
 export function PopupMoreRow(props: {
+  readonly description?: string | undefined;
+  readonly icon?: AppSymbolName | undefined;
   readonly label?: string | undefined;
   readonly onPress: () => void;
 }) {
@@ -476,7 +480,8 @@ export function PopupMoreRow(props: {
   const chevron: AppSymbolName = I18nManager.isRTL ? "chevron.left" : "chevron.right";
   return (
     <PopupRow
-      icon="ellipsis.circle"
+      icon={props.icon ?? "ellipsis.circle"}
+      description={props.description}
       label={props.label ?? gt`More options`}
       onPress={props.onPress}
       trailing={

@@ -199,6 +199,8 @@ import {
 } from "../voice-input/GeminiLiveComposerControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
+import { mobileTranscripts } from "../voice-input/recordingTranscripts";
+import { recordingEditorText } from "@t3tools/client-runtime/voice-input";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { isAppActive } from "../../lib/appState";
 import { phoneSteps } from "../voice-input/phoneSteps";
@@ -1029,6 +1031,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     onChangeSelection: composerMenu.onSelectionChange,
   });
+  const caption = useSyncExternalStore(mobileTranscripts.subscribe, () =>
+    mobileTranscripts.draft(props.environmentId, draftAttachments, voiceInput.caption),
+  );
+  const editorText = recordingEditorText(draftMessage, caption);
   const openSettingsPage = (page: "SettingsVoice" | "SettingsGeminiLive") => {
     const open = () => navigation.navigate(page);
     if (closeInspectorSheet) closeInspectorSheet(open);
@@ -1099,8 +1105,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+  const offeredPromptSuggestion = editorText.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
@@ -1124,7 +1129,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
-    draftMessage.length > 0 || offeredPromptSuggestion !== null,
+    editorText.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
   );
   useAnimatedReaction(
@@ -1669,10 +1674,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
-        {voiceInput.caption ? (
-          <View className="mb-2 max-h-16 justify-end px-3" style={{ overflow: "scroll" }}>
-            <Text className="text-sm text-foreground" style={{ writingDirection: "auto" }}>
-              {voiceInput.caption.slice(-400)}
+        {voiceInput.captionUnavailable && isRecordingDictation ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            className="mb-1 px-3 text-xs text-foreground-muted"
+          >
+            {gt`Live transcription is unavailable. Audio is still recording.`}
+          </Text>
+        ) : null}
+        {voiceInput.heldPreview ? (
+          <View className="mx-2 mb-2 rounded-xl bg-subtle px-3 py-2">
+            <Text className="text-xs text-foreground-muted">{gt`Live preview · Inserted when you stop`}</Text>
+            <Text
+              className="text-sm text-foreground"
+              style={{ writingDirection: "auto" }}
+              numberOfLines={3}
+              ellipsizeMode="head"
+            >
+              {voiceInput.heldPreview.slice(-300)}
             </Text>
           </View>
         ) : null}
@@ -2208,7 +2227,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onInertChipPress={() => inputRef.current?.focus()}
                   ref={inputRef}
                   multiline
-                  value={draftMessage}
+                  value={editorText}
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isEditorLocked}
                   onContextPasteStart={nativePasteSubmit.beginContextPaste}
@@ -2220,6 +2239,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
+                    if (caption) {
+                      if (text === editorText) return;
+                      voiceInput.editCaption();
+                      mobileTranscripts.edited(props.environmentId, draftAttachments);
+                    }
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
                       const end = offeredPromptSuggestion.length;

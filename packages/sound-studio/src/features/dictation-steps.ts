@@ -178,7 +178,9 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     if (!who || !voices.some(([id]) => id === who) || checks.some((n) => n.params.who !== who))
       problems.push({
         ...(checks[0] ? { node: checks[0].id } : {}),
-        text: "בחרו את אותו קול שמור בכל צומתי הבידוד והאימות. אם עוד אין קול שמור, הקליטו את ״אני״ באולפן הקול.",
+        text: voices.length
+          ? "בחרו קול שמור בצומת אחד ולחצו על ״החל על כל צומתי הקול״."
+          : "אין כאן קול שמור. ודאו שהקלטת ״אני״ זמינה באולפן הקול במכשיר הזה.",
       });
     if (
       checks.some((n) => !way.has(n.id)) ||

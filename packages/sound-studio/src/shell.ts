@@ -22,6 +22,7 @@ type Child = Parameters<typeof h>[2];
 
 export interface Preset {
   readonly quickPick?: boolean;
+  readonly quickTitle?: string;
   readonly title: string;
   readonly note: string;
   graph(): Graph;

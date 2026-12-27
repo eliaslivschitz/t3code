@@ -20,6 +20,7 @@ import type { See } from "../see.ts";
 import type { Preset } from "../shell.ts";
 import { voicesOf } from "./dictation-voices.ts";
 import { personalVoice } from "../focus.ts";
+import { personAction } from "./person-voice.ts";
 
 interface StoredVoicePipeline {
   readonly id: string;
@@ -278,6 +279,7 @@ function makeVoiceRolePipe(config: {
         return h(
           "div",
           { class: "actions" },
+          personAction(desk.board, node, voicesOf(desk.see, "person")),
           button(
             "לקולות השמורים",
             "person",

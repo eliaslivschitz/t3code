@@ -35,6 +35,7 @@ import {
 } from "./dictation-steps.ts";
 import { previewMic, TRY } from "./dictation-try.ts";
 import { STEPS, voicesOf } from "./dictation-voices.ts";
+import { personAction } from "./person-voice.ts";
 import {
   CLEANUP,
   CORRECTION,
@@ -149,11 +150,16 @@ function known({ type }: Pick<BoardNode, "type">, base: Values, see: See): Param
     ...Object.fromEntries(
       Object.entries(shownOn(BINDS, type, base)).filter(([, value]) => value !== null),
     ),
-    ...(kind ? { who: voicesOf(see, kind)[0]?.[0] ?? "" } : {}),
+    ...(kind === "person"
+      ? { who: personalVoice(voicesOf(see, kind)) ?? "" }
+      : kind
+        ? { who: voicesOf(see, kind)[0]?.[0] ?? "" }
+        : {}),
   };
 }
 
 interface Made {
+  readonly zipformerTitle?: string;
   readonly quickPick?: boolean | "computer";
   readonly title: string;
   readonly local?: true;
@@ -192,6 +198,7 @@ const USUAL = ["mic > engine > draft"],
     }),
     {
       title: "הרגיל",
+      zipformerTitle: "עברית חיה · Zipformer",
       quickPick: true,
       note: "עברית ועוד שפות, תוך כדי דיבור",
       cards: {
@@ -227,6 +234,7 @@ const USUAL = ["mic > engine > draft"],
     }),
     {
       title: "מקום רועש",
+      zipformerTitle: "עברית חיה עם ניקוי רעשים",
       quickPick: true,
       note: "קודם מורידים את הרעש, ורק אז מתמללים",
       way: ["mic > dpdfnet > engine > draft"],
@@ -238,6 +246,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "רק כשמדברים",
+      zipformerTitle: "עברית חיה עם זיהוי דיבור",
       quickPick: true,
       note: "שקט ורעשים שבין המשפטים לא הופכים למילים",
       way: ["mic > gate-audio > engine > draft", "mic > vad > gate/gate-audio"],
@@ -260,6 +269,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "בלי Hex",
+      zipformerTitle: "עברית חיה · Zipformer",
       quickPick: true,
       local: true,
       note: "Zipformer של ivrit.ai · עברית תוך כדי דיבור",
@@ -267,6 +277,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "עברית עם ניקוי רעשים",
+      zipformerTitle: "עברית חיה עם ניקוי רעשים",
       quickPick: true,
       local: true,
       note: "DPDFNet מנקה את השמע לפני התמלול החי ב־Zipformer",
@@ -274,6 +285,7 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "תמלול מדויק בעברית",
+      zipformerTitle: "אחרי הפסקה בדיבור · Whisper Turbo",
       quickPick: true,
       local: true,
       note: "Whisper Turbo של ivrit.ai · כותב אחרי הפסקה בדיבור ודורש יותר זיכרון",
@@ -423,9 +435,14 @@ function below(node: BoardNode, desk: PipeDesk) {
         "div",
         {},
         device?.attach && !live
-          ? say("במכשיר הזה, מודל ששומע קול מקבל את ההקלטה עצמה, בלי תמלול.")
+          ? say(
+              "במכשיר הזה, מודל ששומע קול מקבל את ההקלטה. התמלול נשאר במכשיר כל עוד לא עורכים אותו.",
+            )
           : undefined,
-        act(toSettings(desk, "לבחור מי שומע")),
+        act(
+          personAction(desk.board, node, voicesOf(see, "person")),
+          toSettings(desk, "לבחור מי שומע"),
+        ),
       );
     case "listen":
       return say(
@@ -471,6 +488,7 @@ function below(node: BoardNode, desk: PipeDesk) {
         {},
         voiceKind(node.type)
           ? act(
+              personAction(desk.board, node, voicesOf(see, "person")),
               button(
                 "לקולות השמורים",
                 "person",
@@ -657,6 +675,9 @@ export const dictation: Pipe = {
       .sort((a, b) => (onDevice(desk.see) ? Number(!!b.local) - Number(!!a.local) : 0))
       .map((m) => ({
         title: m.title,
+        ...(onDevice(desk.see)?.defaultRecognizer === "zipformer" && m.zipformerTitle
+          ? { quickTitle: m.zipformerTitle }
+          : {}),
         quickPick: m.quickPick === true || (m.quickPick === "computer" && !onDevice(desk.see)),
         note:
           m.quickPick === true &&

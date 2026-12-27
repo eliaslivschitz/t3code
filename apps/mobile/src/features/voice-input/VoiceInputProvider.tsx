@@ -241,8 +241,10 @@ export const voiceInputAtom = Atom.make((get) => {
                 localOnly: true,
               }),
             (text) => session.showCaption(text),
+            () => session.captionUnavailable(),
           );
         if (message) return message;
+        session.captionUnavailable();
       }
       return new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS);
     },
@@ -368,6 +370,7 @@ export function useGlobalVoiceInput() {
     canRetry: !batchSnapshot.rawAudio && isTranscriberAvailable,
     isHexLiveAvailable,
     isHexLiveActive: hexActive,
+    heldPreview: hexActive ? hexSnapshot.preview : undefined,
     correctionState:
       hexSnapshot.correctionState && hexSnapshot.correctionState !== "skipped"
         ? hexSnapshot.correctionState

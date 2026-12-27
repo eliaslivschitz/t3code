@@ -39,7 +39,7 @@ function createNativeRecorder(uri: string) {
 }
 
 describe("createLazyVoiceRecorder", () => {
-  it("shows successive local hypotheses without replaying the audio or changing them after stop", async () => {
+  it("drains the last frame, keeps the final caption and ignores updates after stop", async () => {
     const frame = Promise.withResolvers<Uint8Array | null>();
     const pcm = {
       ...createNativeRecorder("file:///message.m4a"),
@@ -50,10 +50,16 @@ describe("createLazyVoiceRecorder", () => {
       start: vi.fn(),
       cancel: vi.fn(async () => {}),
       readFrame: () => frame.promise,
+      stop: vi.fn(async () => frame.resolve(null)),
     };
     const show = vi.fn();
     let late = () => {};
-    const finish = vi.fn();
+    const finish = vi.fn(async () => ({
+      sessionId: "audio",
+      seq: 4,
+      add: "טוב לכולם",
+      text: "בוקר טוב לכולם",
+    }));
     const message = voiceMessageRecorder(
       pcm,
       ({ onUpdate }) => {
@@ -73,11 +79,51 @@ describe("createLazyVoiceRecorder", () => {
     expect(show.mock.calls.flat()).toEqual(["בוק", "בוקר טו", "בוקר טוב"]);
     await message.stop();
     late();
-    frame.resolve(null);
-    expect(show).toHaveBeenCalledTimes(3);
-    expect(finish).not.toHaveBeenCalled();
+    expect(show).toHaveBeenCalledTimes(4);
+    expect(show).toHaveBeenLastCalledWith("בוקר טוב לכולם");
+    expect(finish).toHaveBeenCalledOnce();
     expect(message.uri).toBe("file:///message.m4a");
     expect(pcm.stop).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a short audio message usable if its local recognizer never finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const finish = Promise.withResolvers<{
+        sessionId: string;
+        seq: number;
+        add: string;
+        text: string;
+      }>();
+      const show = vi.fn();
+      const pcm = {
+        ...createNativeRecorder("file:///short.m4a"),
+        prepareVoiceMessageAsync: async () => "file:///short.m4a",
+        getStatus: () => ({ isRecording: true, durationMillis: 100, metering: 0, canRecord: true }),
+        setInput: async () => {},
+        cancelInputSelection: vi.fn(),
+        start: vi.fn(),
+        cancel: vi.fn(async () => {}),
+        readFrame: async () => null,
+        stop: vi.fn(async () => {}),
+      };
+      const message = voiceMessageRecorder(
+        pcm,
+        () => ({ feedPcm16le: vi.fn(), finish: () => finish.promise, cancel: vi.fn() }),
+        show,
+      )!;
+      await message.prepareToRecordAsync();
+      message.record();
+      const done = message.stop();
+      await vi.advanceTimersByTimeAsync(2600);
+      await done;
+      expect(message.uri).toBe("file:///short.m4a");
+      finish.resolve({ sessionId: "old", seq: 1, add: "late", text: "late" });
+      await Promise.resolve();
+      expect(show).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("switches between local live capture and an encoded file only for the next recording", async () => {

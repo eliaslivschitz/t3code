@@ -511,6 +511,40 @@ describe("global voice input", () => {
     expect(session.getSnapshot().caption).toBeUndefined();
   });
 
+  it("keeps a manual voice edit when late captions arrive and resets on the next recording", async () => {
+    const { session, recorder } = createSession();
+    const attach = vi.fn(async () => {});
+    const target = {
+      ...createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
+      recordingHandler: attach,
+    };
+    await session.start(target);
+    session.showCaption("original");
+    session.editCaption("other");
+    expect(session.getSnapshot().caption).toBe("original");
+    session.editCaption("draft");
+    session.showCaption("late");
+    expect(session.getSnapshot().caption).toBeUndefined();
+    await session.controller.stop();
+    expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "");
+    await session.start(target);
+    session.showCaption("next");
+    expect(session.getSnapshot().caption).toBe("next");
+    await session.controller.stop();
+  });
+
+  it("attaches the final words returned while the recorder is stopping", async () => {
+    const { session, recorder } = createSession();
+    recorder.stop.mockImplementationOnce(async () => session.showCaption("מילים אחרונות"));
+    const attach = vi.fn(async () => {});
+    await session.start({
+      ...createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
+      recordingHandler: attach,
+    });
+    await session.controller.stop();
+    expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "מילים אחרונות");
+  });
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

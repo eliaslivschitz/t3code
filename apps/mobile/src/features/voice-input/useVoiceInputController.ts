@@ -218,6 +218,11 @@ export function useVoiceInputController(input: {
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
     caption: owns && global.rawAudio ? global.caption : undefined,
+    heldPreview: owns ? global.heldPreview : undefined,
+    captionUnavailable: owns && global.rawAudio && global.captionUnavailable,
+    editCaption: () => {
+      if (input.ownerKey) session.editCaption(input.ownerKey);
+    },
     isBusy,
     /** Another draft holds the microphone. */
     busyElsewhere: global.isBusy && !owns,

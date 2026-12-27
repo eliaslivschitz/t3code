@@ -1,4 +1,6 @@
 import { forgetLearning } from "./voice-learning.ts";
+import { fillPerson } from "./features/person-voice.ts";
+import { personalVoice } from "./focus.ts";
 import DEMO from "./demo.mp3";
 import { chime, decodeFile, Player } from "./audio.ts";
 import { Board, defaults, freshId } from "./board.ts";
@@ -193,6 +195,10 @@ export class App extends Board<GraphNode, NodeDef> {
   }
   /** A canvas may have been made where there was more to choose from. */
   private settle(graph: Graph): Graph {
+    fillPerson(
+      graph,
+      this.voicesOf("person").map((v) => [v.id, v.name]),
+    );
     for (const n of graph.nodes)
       if (!devicesOf(n, this.here).includes(n.device)) n.device = this.device(n);
     return graph;
@@ -205,6 +211,8 @@ export class App extends Board<GraphNode, NodeDef> {
   }
   protected override build(def: NodeDef, at: { x: number; y: number }): GraphNode {
     const node = { type: def.type, params: defaults(def) };
+    if (def.voice === "person" && def.type !== "diarize")
+      node.params.who = personalVoice(this.voicesOf("person").map((v) => [v.id, v.name])) ?? "";
     return { id: freshId(), ...at, ...node, device: this.device(node) };
   }
   protected override adjust(n: GraphNode) {
@@ -296,7 +304,9 @@ export class App extends Board<GraphNode, NodeDef> {
         const people = this.voicesOf("person");
         const selected = this.voice(String(n.params.who));
         if (!selected || (n.params.who ? n.params.who !== selected.id : people.length !== 1))
-          return "צריך להקליט קול בכפתור ״קולות״ ולבחור שוב את הקנבס. אם יש כמה קולות, שומרים את שלך בשם ״אני״.";
+          return people.length
+            ? "בחרו את הקול שלכם והחילו אותו על כל צומתי הקול."
+            : "אין קול שמור באולפן הקול במכשיר הזה.";
         if (
           this.graph.nodes.some(
             (other) =>
@@ -304,7 +314,7 @@ export class App extends Board<GraphNode, NodeDef> {
               this.voice(String(other.params.who))?.id !== selected.id,
           )
         )
-          return "צריך לבחור את אותו קול בכל שלבי הבידוד והאימות.";
+          return "בחרו קול אחד ולחצו על ״החל על כל צומתי הקול״.";
       }
       if (!voice || n.type === "diarize" || this.voice(String(n.params.who), voice)) continue;
       return voice === "word"

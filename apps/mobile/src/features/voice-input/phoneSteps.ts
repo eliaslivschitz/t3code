@@ -372,5 +372,8 @@ export const phoneStepsTranscriberAtom = Atom.make((get) =>
   recordingTranscriber(get(drawnStepsAtom), false),
 );
 export const localCaptionTranscriberAtom = Atom.make((get) =>
-  recordingTranscriber(get(drawnStepsAtom), true),
+  recordingTranscriber(
+    get(drawnStepsAtom) ?? (isPlusFold && runsDrawnSteps ? localDefault : null),
+    true,
+  ),
 );

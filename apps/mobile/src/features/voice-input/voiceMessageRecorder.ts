@@ -14,6 +14,7 @@ export function voiceMessageRecorder(
   recorder: HexPcmRecorderHandle,
   open: OpenCaptions,
   show: (text: string) => void,
+  unavailable?: () => void,
 ): NativeVoiceRecorder<RecordingStatus, RecorderState> | null {
   if (!recorder.prepareVoiceMessageAsync) {
     recorder.release();
@@ -23,10 +24,15 @@ export function voiceMessageRecorder(
   let uri: string | null = null;
   let listener: ((status: RecordingStatus) => void) | undefined;
   let active: AbortController | null = null;
+  let reading: Promise<void> | undefined;
   const capture = async (controller: AbortController) => {
     const { signal } = controller;
     if (signal.aborted) return;
     let text = "";
+    const failed = () => {
+      if (!signal.aborted && active === controller) unavailable?.();
+      controller.abort();
+    };
     let stream: StepsPageStream | undefined;
     try {
       stream = open({
@@ -36,10 +42,10 @@ export function voiceMessageRecorder(
           text = [text, add.trim()].filter(Boolean).join(" ");
           show([text, tentative.trim()].filter(Boolean).join(" "));
         },
-        onError: () => controller.abort(),
+        onError: failed,
       });
     } catch {
-      controller.abort();
+      failed();
     }
     try {
       // Keep listening for native recording failures even if local recognition failed.
@@ -50,10 +56,11 @@ export function voiceMessageRecorder(
         try {
           stream.feedPcm16le(frame);
         } catch {
-          controller.abort();
+          failed();
         }
       }
     } catch (error) {
+      controller.abort();
       if (active === controller) {
         listener?.({
           id: uri ?? "",
@@ -63,8 +70,17 @@ export function voiceMessageRecorder(
           url: uri,
         });
       }
-    } finally {
-      controller.abort();
+      return;
+    }
+    // stop() closes the native queue after the last PCM frame. Drain it before
+    // asking for the final words, including utterances shorter than one chunk.
+    if (stream && !signal.aborted && active === controller) {
+      try {
+        const result = await stream.finish();
+        if (!signal.aborted && active === controller) show(result.text);
+      } catch {
+        // The audio file is independent of the local caption.
+      }
     }
   };
   return {
@@ -80,12 +96,28 @@ export function voiceMessageRecorder(
       recorder.start();
       const controller = new AbortController();
       active = controller;
-      void capture(controller);
+      reading = capture(controller);
     },
     async stop() {
-      active?.abort();
-      active = null;
-      await recorder.stop();
+      const controller = active;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await recorder.stop();
+        if (controller && active === controller && !controller.signal.aborted) {
+          // A slow model must never prevent the recording from being attached.
+          const limit = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 2500);
+          });
+          await Promise.race([reading, limit]);
+        }
+      } finally {
+        clearTimeout(timer);
+        controller?.abort();
+        if (active === controller) {
+          active = null;
+          reading = undefined;
+        }
+      }
     },
     getStatus: () => ({
       ...recorder.getStatus(),

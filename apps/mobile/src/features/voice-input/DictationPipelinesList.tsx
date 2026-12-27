@@ -134,14 +134,16 @@ export function DictationPipelinesList(props: {
         <>
           {savedRows.length > 0 ? (
             <>
-              <PopupSectionLabel separated={props.separated}>{gt`Saved`}</PopupSectionLabel>
+              <PopupSectionLabel
+                separated={props.separated}
+              >{gt`My saved pipelines`}</PopupSectionLabel>
               {savedRows}
             </>
           ) : null}
           {readyMadeRows.length > 0 ? (
             <>
               <PopupSectionLabel separated={savedRows.length > 0 || props.separated}>
-                {gt`Ready-made`}
+                {gt`Built-in pipelines`}
               </PopupSectionLabel>
               {readyMadeRows}
             </>

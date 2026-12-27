@@ -40,13 +40,13 @@ import { DictationPipelinesList, useDictationPipelines } from "./DictationPipeli
 import { phoneSteps } from "./phoneSteps";
 import {
   PopupChoiceRow,
-  PopupDivider,
+  PopupSectionLabel,
   PopupMoreRow,
   PopupRow,
   VoiceButtonPopup,
   type VoicePopupAnchor,
 } from "./VoiceButtonPopup";
-import { hasEnvironmentVoiceCapture } from "./voiceDestination";
+import { hasEnvironmentVoiceCapture, voiceGrantAtom } from "./voiceDestination";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -359,7 +359,11 @@ function DictationButtonPopup(props: {
   const canQuietStart = Boolean(props.onQuietStart && pipelines.offersQuietStart);
   const canOpenStudio = hasStudio();
   const canOpenSettings = hasVoiceSettings();
-  const showMore = canQuietStart || offersRawAudio || canOpenStudio || canOpenSettings;
+  const destination = useAtomValue(voiceGrantAtom)?.destination;
+  const route =
+    destination?.kind === "cloud" ? gt`Cloud` : destination ? gt`Computer` : gt`This device`;
+  const current = pipelines.view.ways?.find((way) => way.current);
+  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
 
   const navigateOut = (close: () => void, go: () => void) => {
     close();
@@ -372,80 +376,92 @@ function DictationButtonPopup(props: {
     <VoiceButtonPopup
       anchor={props.anchor}
       title={gt`Dictation`}
+      expandedTitle={gt`Choose a dictation pipeline`}
       onClose={props.onClose}
       renderMain={(controls) => (
         <>
-          <DictationPipelinesList
-            state={pipelines}
-            onRepair={
-              canOpenStudio
-                ? (place) => navigateOut(controls.close, () => openStudioAt(place))
-                : undefined
-            }
-            onChosen={() => {
-              if (props.rawAudio) void savePreferences({ rawAudioEnabled: false });
-              controls.close();
-            }}
-          />
-          {showMore ? (
+          {offersRawAudio ? (
             <>
-              <PopupDivider />
-              <PopupMoreRow onPress={controls.openMore} />
+              <PopupSectionLabel>{gt`What to send`}</PopupSectionLabel>
+              <PopupChoiceRow
+                icon="textformat"
+                label={gt`Text`}
+                description={gt`Dictate into the message field.`}
+                selected={!rawAudioEnabled}
+                disabled={!ready}
+                onPress={() => void savePreferences({ rawAudioEnabled: false })}
+              />
+              <PopupChoiceRow
+                icon="mic"
+                label={gt`Audio recording`}
+                description={gt`The transcript stays here unless you edit it.`}
+                selected={rawAudioEnabled}
+                disabled={!ready}
+                onPress={() => void savePreferences({ rawAudioEnabled: true })}
+              />
             </>
+          ) : null}
+          <PopupSectionLabel separated={offersRawAudio}>
+            {offersRawAudio && rawAudioEnabled ? gt`Text dictation settings` : gt`Transcription`}
+          </PopupSectionLabel>
+          <PopupMoreRow
+            icon="waveform"
+            label={gt`Dictation pipeline`}
+            description={
+              current?.title ??
+              (pipelines.view.ways
+                ? gt`Custom pipeline in Studio`
+                : (pipelines.view.trouble ?? gt`Loading…`))
+            }
+            onPress={controls.openMore}
+          />
+          {canOpenSettings ? (
+            <PopupRow
+              icon="gearshape"
+              label={gt`Where to transcribe`}
+              description={route}
+              onPress={() =>
+                navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
+              }
+            />
+          ) : null}
+          {canOpenStudio || canQuietStart ? (
+            <PopupSectionLabel separated>{gt`Tools`}</PopupSectionLabel>
+          ) : null}
+          {canOpenStudio ? (
+            <PopupRow
+              icon="slider.horizontal.3"
+              label={gt`Edit pipeline in Studio`}
+              description={gt`Choose your voice and test recognition.`}
+              onPress={() =>
+                navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
+              }
+            />
+          ) : null}
+          {canQuietStart ? (
+            <PopupRow
+              icon="waveform"
+              label={gt`Dictate once and send after 2 seconds of silence`}
+              disabled={pipelines.view.choosing !== undefined}
+              onPress={() => {
+                controls.close();
+                props.onQuietStart?.();
+              }}
+            />
           ) : null}
         </>
       )}
-      renderMore={
-        showMore
-          ? (controls) => (
-              <>
-                {canQuietStart ? (
-                  <PopupRow
-                    icon="waveform"
-                    label={gt`Dictate once and send after 2 seconds of silence`}
-                    disabled={pipelines.view.choosing !== undefined}
-                    onPress={() => {
-                      if (pipelines.view.choosing !== undefined) return;
-                      controls.close();
-                      props.onQuietStart?.();
-                    }}
-                  />
-                ) : null}
-                {offersRawAudio ? (
-                  <PopupChoiceRow
-                    icon="mic"
-                    label={gt`Raw audio`}
-                    description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
-                    selected={rawAudioEnabled}
-                    disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
-                    onPress={() => {
-                      void savePreferences({ rawAudioEnabled: !rawAudioEnabled });
-                      controls.close();
-                    }}
-                  />
-                ) : null}
-                {canOpenStudio ? (
-                  <PopupRow
-                    icon="waveform"
-                    label={gt`Open the canvas`}
-                    onPress={() =>
-                      navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
-                    }
-                  />
-                ) : null}
-                {canOpenSettings ? (
-                  <PopupRow
-                    icon="gearshape"
-                    label={gt`Dictation settings`}
-                    onPress={() =>
-                      navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
-                    }
-                  />
-                ) : null}
-              </>
-            )
-          : undefined
-      }
+      renderMore={(controls) => (
+        <DictationPipelinesList
+          state={pipelines}
+          onRepair={
+            canOpenStudio
+              ? (place) => navigateOut(controls.close, () => openStudioAt(place))
+              : undefined
+          }
+          onChosen={controls.backToMain}
+        />
+      )}
     />
   );
 }

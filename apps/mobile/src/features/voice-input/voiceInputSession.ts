@@ -46,6 +46,7 @@ export type VoiceInputSnapshot = {
   readonly draftHadText: boolean;
   readonly rawAudio: boolean;
   readonly caption?: string | undefined;
+  readonly captionUnavailable?: boolean;
 };
 
 export type VoiceRecordingSample = {
@@ -136,7 +137,10 @@ export class VoiceInputSession {
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => {
         const handler = this.target?.recordingHandler;
-        return handler ? (uri, options) => handler(uri, options, this.snapshot.caption) : null;
+        // An empty caption is deliberate. Only a missing one can be recovered from the file.
+        return handler
+          ? (uri, options) => handler(uri, options, this.captionEdited ? "" : this.snapshot.caption)
+          : null;
       },
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
@@ -208,10 +212,24 @@ export class VoiceInputSession {
     this.target?.open?.();
   }
 
+  private captionEdited = false;
+
+  editCaption(owner: string) {
+    if (this.ownerKey !== owner || !this.snapshot.rawAudio) return;
+    this.captionEdited = true;
+    this.publish({ ...this.snapshot, caption: undefined });
+  }
+
+  captionUnavailable() {
+    if (!this.captionEdited && this.snapshot.rawAudio)
+      this.publish({ ...this.snapshot, captionUnavailable: true });
+  }
+
   showCaption(caption: string) {
     if (
+      !this.captionEdited &&
       this.snapshot.rawAudio &&
-      this.snapshot.state.phase === "recording" &&
+      (this.snapshot.state.phase === "recording" || this.snapshot.state.phase === "transcribing") &&
       caption !== this.snapshot.caption
     ) {
       this.publish({ ...this.snapshot, caption });
@@ -293,12 +311,14 @@ export class VoiceInputSession {
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
+    this.captionEdited = false;
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({
       ...this.snapshot,
       rawAudio,
       caption: undefined,
+      captionUnavailable: false,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
     return this.controller.start();

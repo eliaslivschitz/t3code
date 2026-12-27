@@ -707,7 +707,10 @@ it("keeps the words of a draft that takes them at once until the end, also when 
       },
     );
     await session.start(target);
+    expect(session.getSnapshot().preview).toBe("first second open");
+    expect(target.readText()).toBe("Draft");
     await session.stop();
+    expect(session.getSnapshot().preview).toBeUndefined();
     session.dispose();
     return target.readText();
   };

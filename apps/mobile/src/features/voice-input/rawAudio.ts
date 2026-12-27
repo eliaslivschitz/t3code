@@ -83,8 +83,17 @@ export async function attachVoiceRecording(input: {
     }
     if (Platform.OS === "android") {
       const caption = input.caption;
-      if (caption)
+      if (caption === undefined) {
+        const engine = appAtomRegistry.get(localCaptionTranscriberAtom);
+        if (engine)
+          return {
+            reading: mobileTranscripts.capture(input.environmentId, attachment, (signal) =>
+              transcribeLocalRecording(engine, input.uri, signal),
+            ),
+          };
+      } else if (caption) {
         await mobileTranscripts.capture(input.environmentId, attachment, async () => caption);
+      }
       return;
     }
     return {

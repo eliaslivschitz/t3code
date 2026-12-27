@@ -19,6 +19,10 @@ export function recordingTranscripts(storage: Storage) {
   const texts = new Map<string, string>();
   let loaded = false;
   let writing = Promise.resolve();
+  function changed() {
+    for (const listener of listeners) listener();
+    writing = writing.then(() => storage.write(JSON.stringify([...texts]))).catch(() => {});
+  }
   function load() {
     if (loaded) return;
     loaded = true;
@@ -42,6 +46,22 @@ export function recordingTranscripts(storage: Storage) {
       load();
       return texts.get(key(environmentId, recording));
     },
+    // Only the editor sees these words. Sending still reads the original draft until a user edit.
+    draft(environmentId: string, recordings: readonly Recording[], live?: string) {
+      if (!recordings.length) return live ?? "";
+      load();
+      const captions = recordings.map((file) => texts.get(key(environmentId, file)));
+      return [...captions, live].filter(Boolean).join("\n");
+    },
+    // The edited draft now owns the text, including when the user cleared it completely.
+    edited(environmentId: string, recordings: readonly Recording[]) {
+      load();
+      let removed = false;
+      for (const file of recordings) {
+        if (texts.delete(key(environmentId, file))) removed = true;
+      }
+      if (removed) changed();
+    },
     async capture(
       environmentId: string,
       recording: Recording,
@@ -56,8 +76,7 @@ export function recordingTranscripts(storage: Storage) {
         load();
         texts.set(key(environmentId, recording), text);
         if (texts.size > 128) texts.delete(texts.keys().next().value!);
-        for (const listener of listeners) listener();
-        writing = writing.then(() => storage.write(JSON.stringify([...texts]))).catch(() => {});
+        changed();
       } catch {
         // A missing local model or failed recognition leaves the original player available.
       } finally {
@@ -65,6 +84,11 @@ export function recordingTranscripts(storage: Storage) {
       }
     },
   };
+}
+
+export function recordingEditorText(text: string, caption: string) {
+  if (!caption) return text;
+  return text && !/\s$/.test(text) ? `${text} ${caption}` : text + caption;
 }
 
 export async function transcribeLocalRecording(

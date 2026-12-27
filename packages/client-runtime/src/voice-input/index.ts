@@ -1,5 +1,6 @@
 export {
   recordingTranscripts,
+  recordingEditorText,
   transcribeLocalRecording,
   RECORDING_TRANSCRIPT_LABEL,
 } from "./recordingTranscripts.ts";
