@@ -80,6 +80,8 @@ const rowToQuestion = (row: QuestionRow): UserQuestion => ({
 
 const MAX_ORIGINAL_TEXT_CHARS = 16_000;
 const MAX_BACKFILL_THREADS = 500;
+const FAILED_ANSWER_PLACEHOLDER = "הריצה נכשלה לפני שניתנה תשובה.";
+const INTERRUPTED_ANSWER_PLACEHOLDER = "הריצה נקטעה לפני שניתנה תשובה.";
 const clipOriginal = (text: string) =>
   text.length <= MAX_ORIGINAL_TEXT_CHARS ? text : text.slice(0, MAX_ORIGINAL_TEXT_CHARS);
 
@@ -206,14 +208,14 @@ const make = Effect.gen(function* () {
     function* (input) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const status = answerStatusFromReply(input.assistantText, input.runStatus);
-      const shortA =
-        input.assistantText.trim() === ""
-          ? input.runStatus === "failed"
-            ? "הריצה נכשלה לפני שניתנה תשובה."
-            : input.runStatus === "interrupted" || input.runStatus === "cancelled"
-              ? "הריצה נקטעה לפני שניתנה תשובה."
-              : ""
-          : shortenAnswer(input.assistantText);
+      const hasReply = input.assistantText.trim() !== "";
+      const shortA = hasReply
+        ? shortenAnswer(input.assistantText)
+        : input.runStatus === "failed"
+          ? FAILED_ANSWER_PLACEHOLDER
+          : input.runStatus === "interrupted" || input.runStatus === "cancelled"
+            ? INTERRUPTED_ANSWER_PLACEHOLDER
+            : "";
       const answeredAt = status === "answered" || status === "partial" ? now : null;
       const id = questionIdFor(input.threadId, input.messageId);
       const existing = yield* sql<{ readonly id: string; readonly status: string }>`
@@ -229,7 +231,14 @@ const make = Effect.gen(function* () {
         yield* sql`
         UPDATE user_questions
         SET run_id = COALESCE(run_id, ${input.runId}),
-            short_answer = CASE WHEN short_answer = '' THEN ${shortA} ELSE short_answer END,
+            short_answer = CASE
+              WHEN status = 'open' AND (
+                short_answer = ''
+                OR (${hasReply ? 1 : 0} = 1 AND short_answer IN (${FAILED_ANSWER_PLACEHOLDER}, ${INTERRUPTED_ANSWER_PLACEHOLDER}))
+              )
+              THEN ${shortA}
+              ELSE short_answer
+            END,
             status = CASE WHEN status = 'open' THEN ${status} ELSE status END,
             answered_at = COALESCE(answered_at, ${answeredAt}),
             updated_at = ${now}

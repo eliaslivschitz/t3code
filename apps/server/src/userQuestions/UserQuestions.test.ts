@@ -193,6 +193,89 @@ describe("UserQuestionsService", () => {
       expect(hugeList.items[0]?.originalText.length).toBe(16_000);
     }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "replaces failure placeholder on retry with the same runId while preserving manual edits",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* UserQuestionsService.UserQuestionsService;
+        const threadId = ThreadId.make("thread-retry");
+        const projectId = ProjectId.make("proj-1");
+        const msgId = MessageId.make("msg-retry");
+        const runId = RunId.make("run-retry");
+        const createdAt = "2026-12-28T00:00:00.000Z";
+
+        yield* service.settleRun({
+          threadId,
+          runId,
+          projectId,
+          threadTitle: "Retry check",
+          messageId: msgId,
+          userText: "למה הבנייה נכשלה אתמול?",
+          assistantText: "",
+          runStatus: "failed",
+          createdAt,
+        });
+        const failed = yield* service.list({ threadId });
+        expect(failed.items[0]?.status).toBe("open");
+        expect(failed.items[0]?.shortAnswer).toBe("הריצה נכשלה לפני שניתנה תשובה.");
+
+        // Another empty terminal retry keeps the original failure note.
+        yield* service.settleRun({
+          threadId,
+          runId,
+          projectId,
+          threadTitle: "Retry check",
+          messageId: msgId,
+          userText: "למה הבנייה נכשלה אתמול?",
+          assistantText: "",
+          runStatus: "interrupted",
+          createdAt,
+        });
+        const stillFailed = yield* service.list({ threadId });
+        expect(stillFailed.items[0]?.status).toBe("open");
+        expect(stillFailed.items[0]?.shortAnswer).toBe("הריצה נכשלה לפני שניתנה תשובה.");
+
+        // A successful retry replaces the placeholder and marks the question answered.
+        yield* service.settleRun({
+          threadId,
+          runId,
+          projectId,
+          threadTitle: "Retry check",
+          messageId: msgId,
+          userText: "למה הבנייה נכשלה אתמול?",
+          assistantText: "הבנייה נכשלה בגלל ייבוא חסר ותוקנה בקומיט האחרון ב-main.",
+          runStatus: "completed",
+          createdAt,
+        });
+        const answered = yield* service.list({ threadId });
+        expect(answered.items[0]?.status).toBe("answered");
+        expect(answered.items[0]?.shortAnswer).toBe(
+          "הבנייה נכשלה בגלל ייבוא חסר ותוקנה בקומיט האחרון ב-main.",
+        );
+        expect(answered.items[0]?.answeredAt).not.toBeNull();
+
+        // Reopening with a manual note preserves the user's text on subsequent settle calls.
+        yield* service.update({
+          id: answered.items[0]!.id,
+          status: "open",
+          shortAnswer: "הערה ידנית שלי",
+        });
+        yield* service.settleRun({
+          threadId,
+          runId,
+          projectId,
+          threadTitle: "Retry check",
+          messageId: msgId,
+          userText: "למה הבנייה נכשלה אתמול?",
+          assistantText: "תשובה אוטומטית נוספת שלא אמורה לדרוס הערה ידנית.",
+          runStatus: "completed",
+          createdAt,
+        });
+        const preserved = yield* service.list({ threadId });
+        expect(preserved.items[0]?.shortAnswer).toBe("הערה ידנית שלי");
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });
 
 describe("readMagicComposerWay trackQuestion pass-through", () => {
