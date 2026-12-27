@@ -464,6 +464,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
+    case "thread.magic-composer-set":
     case "thread.opens-on-page-set":
     case "thread.gortex-set":
     case "thread.marked-unread":

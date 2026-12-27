@@ -112,6 +112,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.active-reordered":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
+    case "thread.magic-composer-set":
     case "thread.opens-on-page-set":
     case "thread.gortex-set":
     case "thread.visited":

@@ -1,10 +1,14 @@
 import {
+  type MagicComposerOverride,
   type MagicComposerSegment,
+  type MagicComposerSettingSource,
+  type MagicComposerSettings,
   type ProjectId,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
 } from "@t3tools/contracts";
 
+import { MAGIC_COMPOSER_WAY_RULE_KEYS } from "./magicComposerFlow.ts";
 import { workspaceRelativeFilePath } from "./path.ts";
 
 interface NamedProject {
@@ -207,4 +211,186 @@ export function isSameMagicPipeline(
   right: ReadonlyArray<MagicComposerStageKind>,
 ): boolean {
   return left.length === right.length && left.every((stage, index) => stage === right[index]);
+}
+
+const WAY_RULE_KEY_SET: ReadonlySet<string> = new Set(MAGIC_COMPOSER_WAY_RULE_KEYS);
+
+const ALL_MAGIC_COMPOSER_KEYS = [
+  "enabled",
+  "newThreadEnabled",
+  "detailLevel",
+  "autoConfidence",
+  "instructions",
+  "projectInstructions",
+  "modelInstructions",
+  "systemProjectIds",
+  "modelRotation",
+  "allowedEfforts",
+  "pipeline",
+  "flow",
+  "questions",
+  "agentModelSelection",
+  "requireConfirmation",
+  "undoMs",
+  "useMemory",
+  "recordTasks",
+  "openDestination",
+  "allowedDestinations",
+  "undoAction",
+  "onNoDecision",
+  "onDependency",
+] as const satisfies ReadonlyArray<keyof MagicComposerSettings>;
+
+type MagicComposerRuleKey = (typeof ALL_MAGIC_COMPOSER_KEYS)[number];
+
+export type MagicComposerSettingSources = Readonly<
+  Record<MagicComposerRuleKey, MagicComposerSettingSource>
+>;
+
+export function cleanMagicComposerOverride(
+  override: MagicComposerOverride | null | undefined,
+): MagicComposerOverride | undefined {
+  if (override == null) return undefined;
+  const cleaned = Object.fromEntries(
+    Object.entries(override).filter(([, value]) => value !== undefined),
+  ) as MagicComposerOverride;
+  return Object.keys(cleaned).length === 0 ? undefined : cleaned;
+}
+
+export function stripMagicComposerOverrideKeys(
+  override: MagicComposerOverride | null | undefined,
+  keys: ReadonlyArray<MagicComposerRuleKey>,
+): MagicComposerOverride | undefined {
+  if (override == null) return undefined;
+  const drop = new Set<string>(keys);
+  const next = Object.fromEntries(
+    Object.entries(override).filter(([key, value]) => !drop.has(key) && value !== undefined),
+  ) as MagicComposerOverride;
+  return Object.keys(next).length === 0 ? undefined : next;
+}
+
+function applyLayer(
+  current: MagicComposerSettings,
+  sources: Record<MagicComposerRuleKey, MagicComposerSettingSource>,
+  override: MagicComposerOverride | undefined,
+  source: Exclude<MagicComposerSettingSource, "global" | "policy">,
+): MagicComposerSettings {
+  if (override === undefined) return current;
+  const next: Record<string, unknown> = { ...current };
+  let overridesWayRuleWithoutFlow = false;
+  for (const key of ALL_MAGIC_COMPOSER_KEYS) {
+    if (!Object.hasOwn(override, key)) continue;
+    const value = override[key];
+    if (value === undefined) continue;
+    if (value === null) {
+      if (key === "agentModelSelection") next[key] = null;
+      else delete next[key];
+    } else {
+      next[key] = value;
+    }
+    sources[key] = source;
+    if (key !== "flow" && WAY_RULE_KEY_SET.has(key)) overridesWayRuleWithoutFlow = true;
+  }
+  // A higher layer changing any way-rule without supplying its own flow supersedes an inherited drawn flow.
+  if (overridesWayRuleWithoutFlow && override.flow === undefined && sources.flow !== source) {
+    delete next.flow;
+    sources.flow = source;
+  }
+  return next as MagicComposerSettings;
+}
+
+export interface MagicComposerPolicyConstraint {
+  readonly lockedPaths: ReadonlyArray<string>;
+  /** Effective top-level Magic Composer settings after managed policy locks are applied. */
+  readonly lockedSettings: MagicComposerSettings;
+}
+
+export interface ResolvedMagicComposerSettings {
+  readonly settings: MagicComposerSettings;
+  readonly sources: MagicComposerSettingSources;
+  readonly hasProjectOverride: boolean;
+  readonly hasThreadOverride: boolean;
+}
+
+/**
+ * Resolves Magic Composer settings in order: global -> project -> thread -> managed policy locks.
+ * Absent keys inherit from the lower layer; explicit `null` clears optional keys at that layer.
+ */
+export function resolveMagicComposerSettings(input: {
+  readonly global: MagicComposerSettings;
+  readonly project?: MagicComposerOverride | null | undefined;
+  readonly thread?: MagicComposerOverride | null | undefined;
+  readonly policy?: MagicComposerPolicyConstraint | undefined;
+}): ResolvedMagicComposerSettings {
+  const project = cleanMagicComposerOverride(input.project);
+  const thread = cleanMagicComposerOverride(input.thread);
+  const sources = Object.fromEntries(
+    ALL_MAGIC_COMPOSER_KEYS.map((key) => [key, "global" as MagicComposerSettingSource]),
+  ) as Record<MagicComposerRuleKey, MagicComposerSettingSource>;
+
+  let effective = applyLayer(input.global, sources, project, "project");
+  effective = applyLayer(effective, sources, thread, "thread");
+
+  const policy = input.policy;
+  if (policy !== undefined && policy.lockedPaths.length > 0) {
+    const lockedWhole = policy.lockedPaths.includes("magicComposer");
+    const next: Record<string, unknown> = lockedWhole
+      ? { ...policy.lockedSettings }
+      : { ...effective };
+    if (lockedWhole) {
+      for (const key of ALL_MAGIC_COMPOSER_KEYS) sources[key] = "policy";
+    } else {
+      let wayRuleLocked = false;
+      for (const key of ALL_MAGIC_COMPOSER_KEYS) {
+        const path = `magicComposer.${key}`;
+        const isLocked = policy.lockedPaths.some(
+          (locked) => locked === path || locked.startsWith(`${path}.`),
+        );
+        if (!isLocked) continue;
+        if (policy.lockedSettings[key] === undefined) delete next[key];
+        else next[key] = policy.lockedSettings[key];
+        sources[key] = "policy";
+        if (WAY_RULE_KEY_SET.has(key)) wayRuleLocked = true;
+      }
+      if (wayRuleLocked && !policy.lockedPaths.includes("magicComposer.flow")) {
+        delete next.flow;
+        sources.flow = "policy";
+      }
+    }
+    effective = next as MagicComposerSettings;
+  }
+
+  return {
+    settings: effective,
+    sources,
+    hasProjectOverride: project !== undefined,
+    hasThreadOverride: thread !== undefined,
+  };
+}
+
+export function resolveEffectiveMagicComposerForScope(
+  serverSettings: {
+    readonly magicComposer: MagicComposerSettings;
+    readonly projectSettingsOverrides: Readonly<
+      Record<string, { readonly magicComposer?: MagicComposerOverride | undefined } | undefined>
+    >;
+  },
+  scope: {
+    readonly projectId?: ProjectId | null | undefined;
+    readonly threadOverride?: MagicComposerOverride | null | undefined;
+    readonly lockedPaths?: ReadonlyArray<string> | undefined;
+  },
+): ResolvedMagicComposerSettings {
+  const project =
+    scope.projectId == null
+      ? undefined
+      : serverSettings.projectSettingsOverrides[scope.projectId]?.magicComposer;
+  return resolveMagicComposerSettings({
+    global: serverSettings.magicComposer,
+    project,
+    thread: scope.threadOverride,
+    ...(scope.lockedPaths !== undefined && scope.lockedPaths.length > 0
+      ? { policy: { lockedPaths: scope.lockedPaths, lockedSettings: serverSettings.magicComposer } }
+      : {}),
+  });
 }

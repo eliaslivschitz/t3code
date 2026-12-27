@@ -47,7 +47,10 @@ interface ScopedSettingsEnvironment {
 
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
-const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
+// Keep Magic Composer environment-wide in web settings until the sparse layer picker ships on all clients.
+const PROJECT_SCOPED_KEYS = new Set<string>(
+  PROJECT_SCOPED_SERVER_SETTING_KEYS.filter((key) => key !== "magicComposer"),
+);
 
 export function isProjectScopedSettingKey(key: string): key is ProjectScopedServerSettingKey {
   return PROJECT_SCOPED_KEYS.has(key);

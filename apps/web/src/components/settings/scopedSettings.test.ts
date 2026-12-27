@@ -941,4 +941,14 @@ describe("model selection patches at project scope", () => {
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
   });
+
+  it("keeps Magic Composer environment-wide until the sparse layer picker ships", () => {
+    const plan = planScopedSettingsPatch(checkout, [customized], {
+      magicComposer: { enabled: false },
+    });
+    expect(plan.serverWrites).toEqual([]);
+    expect(plan.unavailableReason).toBe(
+      "This setting is environment-wide and cannot be overridden by a project.",
+    );
+  });
 });

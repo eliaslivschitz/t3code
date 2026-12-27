@@ -8,6 +8,7 @@ import type {
   SetThreadAutoSettleInput,
   SetThreadGortexInput,
   SetThreadGroupInput,
+  SetThreadMagicComposerOverrideInput,
   SetThreadOpensOnPageInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
@@ -84,6 +85,16 @@ export const setAutoSettle =
 export const setOpensOnPage =
   (input: Pick<SetThreadOpensOnPageInput, "enabled">): ThreadShellUpdate =>
   (thread) => ({ ...thread, opensOnPage: input.enabled });
+
+export const setMagicComposerOverride =
+  (input: Pick<SetThreadMagicComposerOverrideInput, "override">): ThreadShellUpdate =>
+  (thread) => {
+    if (input.override === null) {
+      const { magicComposerOverride: _cleared, ...rest } = thread;
+      return rest;
+    }
+    return { ...thread, magicComposerOverride: input.override };
+  };
 
 export const setGortex =
   (input: Pick<SetThreadGortexInput, "enabled">): ThreadShellUpdate =>

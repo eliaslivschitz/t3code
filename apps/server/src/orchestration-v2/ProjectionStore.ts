@@ -1626,6 +1626,7 @@ export function applyToProjection(
     case "thread.active-reordered":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
+    case "thread.magic-composer-set":
     case "thread.opens-on-page-set":
     case "thread.gortex-set":
     case "thread.pull-request-synced":
@@ -2696,6 +2697,9 @@ export function threadShellFromProjection(
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
+    ...(projection.thread.magicComposerOverride === undefined
+      ? {}
+      : { magicComposerOverride: projection.thread.magicComposerOverride }),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2982,6 +2986,9 @@ function shellFromState(input: {
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
+    ...(input.state.thread.magicComposerOverride === undefined
+      ? {}
+      : { magicComposerOverride: input.state.thread.magicComposerOverride }),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
@@ -3329,6 +3336,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.active-reordered":
             case "thread.tags-updated":
             case "thread.tool-overrides-updated":
+            case "thread.magic-composer-set":
             case "thread.opens-on-page-set":
             case "thread.gortex-set":
             case "thread.visited":
@@ -4328,6 +4336,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.active-reordered" &&
             event.type !== "thread.tags-updated" &&
             event.type !== "thread.tool-overrides-updated" &&
+            event.type !== "thread.magic-composer-set" &&
             event.type !== "thread.opens-on-page-set" &&
             event.type !== "thread.gortex-set" &&
             event.type !== "thread.visited" &&

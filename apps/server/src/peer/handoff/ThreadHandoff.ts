@@ -812,7 +812,12 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const importWith = (
+        args: typeof importArgs & {
+          readonly group?: ThreadGroup;
+          readonly magicComposerOverride?: typeof thread.magicComposerOverride;
+        },
+      ) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -822,15 +827,34 @@ const make = Effect.gen(function* () {
           ),
         );
       const group = thread.group;
-      const sendImport = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      const magicComposerOverride = thread.magicComposerOverride;
+      const withOptional = {
+        ...importArgs,
+        ...(group ? { group } : {}),
+        ...(magicComposerOverride === undefined ? {} : { magicComposerOverride }),
+      };
+      const sendImport =
+        group || magicComposerOverride !== undefined
+          ? importWith(withOptional).pipe(
+              Effect.catchIf(
+                (error) =>
+                  (refusesArgument(error, "magicComposerOverride") ||
+                    refusesArgument(error, "group")) &&
+                  !refusesArgument(error, "subagentBranches"),
+                () =>
+                  group && magicComposerOverride !== undefined
+                    ? importWith({ ...importArgs, group }).pipe(
+                        Effect.catchIf(
+                          (error) =>
+                            refusesArgument(error, "group") &&
+                            !refusesArgument(error, "subagentBranches"),
+                          () => importWith(importArgs),
+                        ),
+                      )
+                    : importWith(importArgs),
+              ),
+            )
+          : importWith(importArgs);
       // Older importers treated a failed shell lookup as absence. Their workspace
       // refusals need an independent read of this exact move before releasing the source.
       const importThere = sendImport.pipe(

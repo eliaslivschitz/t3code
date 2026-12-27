@@ -52,23 +52,27 @@ export const isMagicComposerStepType = (type: string): type is MagicComposerStep
 
 export type MagicComposerStep = MagicComposerFlow["nodes"][number];
 type Wire = MagicComposerFlow["wires"][number];
+/** Rules that a drawn `flow` stands in place of. Setting any of them without `flow` supersedes an inherited `flow`. */
+export const MAGIC_COMPOSER_WAY_RULE_KEYS = [
+  "instructions",
+  "projectInstructions",
+  "modelInstructions",
+  "systemProjectIds",
+  "modelRotation",
+  "allowedEfforts",
+  "useMemory",
+  "pipeline",
+  "questions",
+  "agentModelSelection",
+  "onNoDecision",
+  "onDependency",
+  "autoConfidence",
+  "requireConfirmation",
+] as const;
 /** The rules that also say which way a message goes. */
 export type MagicComposerWayRules = Pick<
   MagicComposerSettings,
-  | "instructions"
-  | "projectInstructions"
-  | "modelInstructions"
-  | "systemProjectIds"
-  | "modelRotation"
-  | "allowedEfforts"
-  | "useMemory"
-  | "pipeline"
-  | "questions"
-  | "agentModelSelection"
-  | "onNoDecision"
-  | "onDependency"
-  | "autoConfidence"
-  | "requireConfirmation"
+  (typeof MAGIC_COMPOSER_WAY_RULE_KEYS)[number]
 >;
 
 /** Follows the wires of a way. An output leads to one step; what informs a step can be many. */

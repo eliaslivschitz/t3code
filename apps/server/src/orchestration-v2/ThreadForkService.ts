@@ -117,8 +117,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
-        // The source's page is not the fork's.
+        // The source's page and Magic Composer override are not the fork's.
         opensOnPage: _opensOnPage,
+        magicComposerOverride: _magicComposerOverride,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);

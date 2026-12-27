@@ -5,6 +5,7 @@ import {
   repositoryGroupingKeyOf,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
+import { resolveEffectiveMagicComposerForScope } from "@t3tools/shared/magicComposer";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -173,7 +174,12 @@ export const makeCandidates = Effect.fn("MagicComposerCandidates.makeCandidates"
         input.explicitEffort === true
           ? undefined
           : settingsResult._tag === "Success"
-            ? allowedEffortsOf(settingsResult.success.magicComposer)
+            ? allowedEffortsOf(
+                resolveEffectiveMagicComposerForScope(settingsResult.success, {
+                  projectId: input.projectId,
+                  lockedPaths: settings.managedPolicy?.lockedSettings,
+                }).settings,
+              )
             : [],
       );
     const repositoryReady =

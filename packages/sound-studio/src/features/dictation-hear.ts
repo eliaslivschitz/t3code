@@ -118,10 +118,16 @@ function trialSummary({ heard, local, seconds, live, late }: Result) {
     .join(" · ");
 }
 /** What a card did with the recording, in a few words. */
-function did({ text, share, labels }: SpeechStepCard, { outputs }: NodeDef) {
+function did({ text, share, labels }: SpeechStepCard, { type, outputs }: NodeDef) {
   const gives = (kind: string) => outputs.some((p) => p.kind === kind);
   if (text !== undefined || gives("text")) return text || NO_TEXT;
-  if (share !== undefined) return `כן ב־${Math.round(share * 100)}% מהזמן`;
+  if (share !== undefined) {
+    const said = `כן ב־${Math.round(share * 100)}% מהזמן`;
+    // A saved voice that sounds unlike this microphone almost never matches, and nothing else says so.
+    return type === "voiceprint" && share < 0.1
+      ? `${said}. אם זה היה הקול שלך, כדאי להקליט אותו שוב במכשיר הזה`
+      : said;
+  }
   if (gives("speakers"))
     return labels?.length
       ? labels.length === 1
@@ -341,7 +347,6 @@ export function recording(desk: PipeDesk) {
   }
   let state: "idle" | "opening" | "on" | "sending" | "fixing" = "idle",
     /** Counts the recordings, so that a microphone that opens late cannot join another one. */
-    preview = false,
     turn = 0,
     mic: Mic | undefined,
     monitor: Monitor | undefined,
@@ -383,25 +388,23 @@ export function recording(desk: PipeDesk) {
       again = kept() !== undefined,
       key = JSON.stringify([state, again, no, canStream()]);
     note.textContent = (
-      preview && busy
-        ? ["המיקרופון פתוח למדידת עוצמה בלבד. אין שמירה או שליחה לתמלול."]
-        : no && state !== "on"
-          ? [no[0]]
-          : [
-              canStream()
-                ? "מדברים עד דקה. השמע עובר בזמן אמת במסלול שפתוח בתחילת ההקלטה, גם אם עוד לא נשמר. אפשר לשנות את המסלול ולנסות שוב עם אותה הקלטה."
-                : "מדברים עד דקה. בסיום ההקלטה השמע עובר במסלול שמצויר כאן, גם אם עוד לא נשמר.",
-              desk.changes.some((c) => c.path !== STEPS)
-                ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
-                : "",
-              !here()
-                ? ""
-                : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
-                    (unfixed === undefined && canFix(desk))
-                  ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
-                  : "הקול לא יוצא מהמכשיר הזה.",
-              cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
-            ]
+      no && state !== "on"
+        ? [no[0]]
+        : [
+            canStream()
+              ? "מדברים עד דקה. השמע עובר בזמן אמת במסלול שפתוח בתחילת ההקלטה, גם אם עוד לא נשמר. אפשר לשנות את המסלול ולנסות שוב עם אותה הקלטה."
+              : "מדברים עד דקה. בסיום ההקלטה השמע עובר במסלול שמצויר כאן, גם אם עוד לא נשמר.",
+            desk.changes.some((c) => c.path !== STEPS)
+              ? `מה שהשתנה ${here() ? "" : "בתמלול הרגיל, "}בבדיקה או בתיקון נכנס לניסיון רק אחרי שמירה.`
+              : "",
+            !here()
+              ? ""
+              : graph.nodes.some((n) => n.type === "rewrite" && way.has(n.id)) ||
+                  (unfixed === undefined && canFix(desk))
+                ? "הקול לא יוצא מהמכשיר הזה, רק הטקסט נשלח למודל."
+                : "הקול לא יוצא מהמכשיר הזה.",
+            cleaned ? "הסידור של הטקסט לפני שהוא נכנס לטיוטה לא קורה בניסיון." : "",
+          ]
     )
       .filter(Boolean)
       .join(" ");
@@ -412,9 +415,7 @@ export function recording(desk: PipeDesk) {
     fill(
       acts,
       state === "on"
-        ? button(preview ? "סגירת מיקרופון" : "לסיים", "stop", () => void finish(), {
-            class: "b main",
-          })
+        ? button("לסיים", "stop", () => void finish(), { class: "b main" })
         : state === "sending" && asked
           ? button("לבטל", "close", () => capture.cancel(), { class: "b" })
           : no
@@ -528,8 +529,7 @@ export function recording(desk: PipeDesk) {
     },
     meter(id: string) {
       if (id === "draft" && this.transcript) return this.transcript;
-      if (id === "mic")
-        return state !== "on" ? resting() : preview ? `בדיקת מיקרופון · ${levelText}` : levelText;
+      if (id === "mic") return state === "on" ? levelText : resting();
       if (id === listening) return outputLevel;
       const slow = held(id);
       return slow && `${slow}. טעינה ראשונה של מודל יכולה לקחת דקה.`;
@@ -538,15 +538,11 @@ export function recording(desk: PipeDesk) {
       const live = state === "on";
       return {
         go: live
-          ? {
-              label: preview ? "סגירת מיקרופון" : stream ? "סיום הכתבה" : "עצירה וניסיון",
-              icon: "stop",
-              look: "stop",
-            }
+          ? { label: stream ? "סיום הכתבה" : "עצירה וניסיון", icon: "stop", look: "stop" }
           : { label: state === "opening" ? "פותח מיקרופון" : "מעבד", icon: "mic", look: "off" },
         text: holdup() ?? (live ? levelText : resting()),
         time: clock(length / SR),
-        second: live && preview ? "" : "ביטול",
+        second: "ביטול",
       };
     },
     finish: () => void finish(),
@@ -566,9 +562,13 @@ export function recording(desk: PipeDesk) {
       void open?.stop(false).catch(() => undefined);
     },
   };
-  const start = async (monitorOnly = false) => {
-    if (state !== "idle" || (!monitorOnly && whyDeaf(desk)) || !desk.server.active) return;
-    preview = monitorOnly;
+  /** Begins a recording, and tells whether it could. */
+  const start = () => {
+    if (state !== "idle" || whyDeaf(desk) || !desk.server.active) return false;
+    void record();
+    return true;
+  };
+  const record = async () => {
     const mine = ++turn;
     parts = [];
     length = 0;
@@ -576,7 +576,7 @@ export function recording(desk: PipeDesk) {
     failedOutput = undefined;
     stays = here();
     destination = route();
-    const plan = !preview && canStream() ? snapshot() : undefined;
+    const plan = canStream() ? snapshot() : undefined;
     time.textContent = clock(0);
     desk.look(undefined);
     to("opening");
@@ -588,12 +588,10 @@ export function recording(desk: PipeDesk) {
         {
           hear(x) {
             if (mine !== turn) return;
-            if (!preview) {
-              const chunk = x.subarray(0, Math.max(0, LONGEST * SR - length));
-              if (chunk.length) {
-                parts.push(chunk);
-                stream?.feed(chunk);
-              }
+            const chunk = x.subarray(0, Math.max(0, LONGEST * SR - length));
+            if (chunk.length) {
+              parts.push(chunk);
+              stream?.feed(chunk);
             }
             length += x.length;
             time.textContent = clock(length / SR);
@@ -623,7 +621,7 @@ export function recording(desk: PipeDesk) {
                 toast("ההשמעה נכשלה. ההקלטה נמשכת.");
               }
             }
-            if (!preview && length >= LONGEST * SR) void finish();
+            if (length >= LONGEST * SR) void finish();
           },
           lost: (reason) => {
             if (mine !== turn) return;
@@ -656,7 +654,6 @@ export function recording(desk: PipeDesk) {
   };
   const finish = async () => {
     if (state !== "on") return;
-    if (preview) return capture.cancel();
     const open = mic,
       mine = turn;
     mic = undefined;
@@ -768,6 +765,6 @@ export function recording(desk: PipeDesk) {
   return {
     el,
     update: draw,
-    preview: () => void start(true),
+    start,
   };
 }

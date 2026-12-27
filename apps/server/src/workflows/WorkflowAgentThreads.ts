@@ -387,7 +387,7 @@ const make = Effect.gen(function* () {
     branchResources: Effect.fn("WorkflowAgentThreads.branchResources")(function* (project) {
       const projectId = yield* projectIdOf(project);
       const current = yield* projectDefaults(projectId);
-      const flags = yield* settingsFlags(settings);
+      const flags = yield* settingsFlags(settings, { projectId });
       const catalog = yield* providers.getProviders;
       const now = yield* Clock.currentTimeMillis;
       return {

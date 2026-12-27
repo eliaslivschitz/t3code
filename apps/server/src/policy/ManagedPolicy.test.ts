@@ -11,6 +11,7 @@ import {
   ManagedProviderInstance,
   ManagedProviderLimits,
   ManagedUpdatesPolicy,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerSettings,
@@ -668,5 +669,82 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           "Cover every limits.providers.instances field in apps/server/src/policy/fixtures/current.json.",
         );
       }),
+  );
+
+  it.effect("enforces Magic Composer locks and flowBarredBy on project and thread overrides", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            "magicComposer.pipeline": { value: ["engine"], locked: true },
+          },
+        }),
+      );
+      const projectId = ProjectId.make("proj-mc");
+      const sampleFlow = {
+        nodes: [{ id: "from-thread", type: "from-thread", params: {} }],
+        wires: [],
+      };
+      const base = DEFAULT_SERVER_SETTINGS;
+      const allowed = policy.settings.vetWrite(
+        base,
+        {
+          ...base,
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { enabled: true } },
+          },
+        },
+        {
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { enabled: true } },
+          },
+        },
+      );
+      assert.equal(allowed._tag, "Allowed");
+
+      const deniedPipeline = policy.settings.vetWrite(
+        base,
+        {
+          ...base,
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { pipeline: ["agent"] } },
+          },
+        },
+        {
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { pipeline: ["agent"] } },
+          },
+        },
+      );
+      assert.equal(deniedPipeline._tag, "Locked");
+
+      const deniedFlow = policy.settings.vetWrite(
+        base,
+        {
+          ...base,
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { flow: sampleFlow } },
+          },
+        },
+        {
+          projectSettingsOverrides: {
+            [projectId]: { magicComposer: { flow: sampleFlow } },
+          },
+        },
+      );
+      assert.equal(deniedFlow._tag, "Locked");
+
+      assert.equal(policy.settings.vetMagicComposerOverride({ enabled: true }), undefined);
+      assert.equal(
+        policy.settings.vetMagicComposerOverride({ pipeline: ["agent"] }),
+        "magicComposer.pipeline",
+      );
+      assert.equal(
+        policy.settings.vetMagicComposerOverride({ flow: sampleFlow }),
+        "magicComposer.pipeline",
+      );
+    }),
   );
 });
