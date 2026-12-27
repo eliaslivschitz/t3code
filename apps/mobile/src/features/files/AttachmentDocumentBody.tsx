@@ -14,7 +14,8 @@ import {
 import type { WebView } from "react-native-webview";
 
 import { EmptyState } from "../../components/ui/EmptyState";
-import { useContentTopInset } from "../../components/ui/useBarInset";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { dispatchAndroidVoiceTimelineAction } from "../../lib/native/android-control";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
@@ -79,6 +80,20 @@ export interface LocalThreadPage {
   readonly fileRevision: string;
 }
 
+function AttachmentError(props: ComponentProps<typeof EmptyState>) {
+  const bottom = useUnadjustedBottomInset();
+  return (
+    <ScreenScrollView
+      className="flex-1 bg-sheet"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="flex-grow items-center justify-center px-6 pt-4"
+      contentContainerStyle={{ paddingBottom: bottom + 16 }}
+    >
+      <EmptyState {...props} />
+    </ScreenScrollView>
+  );
+}
+
 export function AttachmentDocumentBody(props: {
   readonly document: ShownDocument;
   readonly name: string;
@@ -134,24 +149,22 @@ export function AttachmentDocumentBody(props: {
   if ((page === null && document.error) || loadFailed) {
     const noPageYet = props.threadPage && document.errorMissing && !loadFailed;
     return (
-      <View className="flex-1 items-center justify-center bg-sheet px-6">
-        <EmptyState
-          title={
-            noPageYet
-              ? gt`No thread page yet`
-              : props.threadPage
-                ? gt`Thread page unavailable`
-                : gt`File unavailable`
-          }
-          detail={
-            noPageYet
-              ? gt`Ask the agent to build this thread's page: status, decisions, links, files and commands in one place it keeps up to date.`
-              : (document.error ?? gt`The page could not be loaded.`)
-          }
-          actionLabel={noPageYet ? gt`Check again` : gt`Try again`}
-          onAction={handleRetry}
-        />
-      </View>
+      <AttachmentError
+        title={
+          noPageYet
+            ? gt`No thread page yet`
+            : props.threadPage
+              ? gt`Thread page unavailable`
+              : gt`File unavailable`
+        }
+        detail={
+          noPageYet
+            ? gt`Ask the agent to build this thread's page: status, decisions, links, files and commands in one place it keeps up to date.`
+            : (document.error ?? gt`The page could not be loaded.`)
+        }
+        actionLabel={noPageYet ? gt`Check again` : gt`Try again`}
+        onAction={handleRetry}
+      />
     );
   }
   if (props.nativeViewer !== null && props.nativeViewer !== "unavailable") {
@@ -218,17 +231,15 @@ export function AttachmentDocumentBody(props: {
     );
   }
   return (
-    <View className="flex-1 items-center justify-center bg-sheet px-6">
-      <EmptyState
-        title={gt`No preview for this file`}
-        detail={
-          props.nativeError ??
-          gt`No app on this device can show this format. Save or share it to open it elsewhere.`
-        }
-        actionLabel={gt`Try again`}
-        onAction={props.onOpenNative}
-      />
-    </View>
+    <AttachmentError
+      title={gt`No preview for this file`}
+      detail={
+        props.nativeError ??
+        gt`No app on this device can show this format. Save or share it to open it elsewhere.`
+      }
+      actionLabel={gt`Try again`}
+      onAction={props.onOpenNative}
+    />
   );
 }
 

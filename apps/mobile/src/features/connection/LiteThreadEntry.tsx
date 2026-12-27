@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, TextInput, View } from "react-native";
+import { View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -8,7 +9,9 @@ import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import * as Linking from "expo-linking";
 import { useGT } from "gt-react-native";
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -44,6 +47,7 @@ export const warmLiteSession = () => appAtomRegistry.mount(sessionAtom);
 
 export function LiteThreadEntry() {
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const session = useAtomValue(sessionAtom);
   const retry = useAtomRefresh(sessionAtom);
@@ -119,50 +123,84 @@ export function LiteThreadEntry() {
     };
   }, [canPair, pairWithLink]);
 
+  const padding = {
+    paddingTop: insets.top + 16,
+    paddingBottom: insets.bottom + 16,
+    paddingLeft: insets.left + 24,
+    paddingRight: insets.right + 24,
+  };
   if (pairingBusy || !canPair) {
     return (
-      <View className="flex-1 items-center justify-center gap-3 bg-screen">
+      <ScreenScrollView
+        className="flex-1 bg-screen"
+        contentContainerClassName="flex-grow items-center justify-center gap-3"
+        contentContainerStyle={padding}
+      >
         <SymbolView name="robot" size={36} tintColorClassName="accent-primary" type="monochrome" />
-        <AppText className="font-t3-semibold text-xl text-foreground">{gt`T3 Assistant`}</AppText>
-        <View className="flex-row items-center gap-2">
+        <AppText className="text-center font-t3-semibold text-xl text-foreground">{gt`T3 Assistant`}</AppText>
+        <View className="max-w-full flex-row items-center gap-2">
           <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-          <AppText className="text-foreground-muted">{gt`Connecting…`}</AppText>
+          <AppText
+            accessibilityLiveRegion="polite"
+            className="shrink text-center text-foreground-muted"
+          >{gt`Connecting…`}</AppText>
         </View>
-      </View>
+      </ScreenScrollView>
     );
   }
   const failure =
     session._tag === "Failure" ? liteConnectionErrorKey(Cause.squash(session.cause)) : "failed";
+  const pairingLabel = gt`Paste pairing link`;
   return (
-    <View className="flex-1 justify-center gap-4 bg-screen px-6">
-      <AppText className="text-foreground">{plusMessage(gt, failure)}</AppText>
-      <Button title={gt`Try again`} onPress={retry} />
-      {showPairingInput ? (
-        <View className="gap-2">
-          <TextInput
-            value={pairingInput}
-            onChangeText={(text) => {
-              setPairingInput(text);
-              setPairingError(null);
-            }}
-            placeholder={gt`Paste pairing link`}
-            autoCapitalize="none"
-            autoCorrect={false}
-            className="rounded-lg border border-border bg-card px-3 py-2 text-foreground"
-          />
-          {pairingError ? <AppText className="text-destructive">{pairingError}</AppText> : null}
+    <ScreenScrollView
+      className="flex-1 bg-screen"
+      contentContainerClassName="flex-grow items-center justify-center"
+      contentContainerStyle={padding}
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
+    >
+      <View className="w-full max-w-[448px] gap-4">
+        <AppText accessibilityLiveRegion="polite" className="text-center text-foreground">
+          {plusMessage(gt, failure)}
+        </AppText>
+        <Button fullWidth tone="primary" label={gt`Try again`} onPress={retry} />
+        {showPairingInput ? (
+          <View className="gap-2">
+            <AppTextInput
+              accessibilityLabel={pairingLabel}
+              value={pairingInput}
+              onChangeText={(text) => {
+                setPairingInput(text);
+                setPairingError(null);
+              }}
+              placeholder={pairingLabel}
+              keyboardType="url"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {pairingError ? (
+              <AppText accessibilityLiveRegion="polite" className="text-danger-foreground">
+                {pairingError}
+              </AppText>
+            ) : null}
+            <Button
+              fullWidth
+              label={gt`Connect with pairing link`}
+              disabled={!pairingInput.trim()}
+              onPress={() => void pairWithLink(pairingInput)}
+            />
+          </View>
+        ) : (
           <Button
-            title={gt`Connect with pairing link`}
-            disabled={!pairingInput.trim()}
-            onPress={() => void pairWithLink(pairingInput)}
+            fullWidth
+            label={gt`Use pairing link`}
+            onPress={() => setShowPairingInput(true)}
           />
-        </View>
-      ) : (
-        <Button title={gt`Use pairing link`} onPress={() => setShowPairingInput(true)} />
-      )}
-      {isEmbeddedTailscaleAvailable() ? (
-        <Button title="Tailscale" onPress={() => navigation.navigate("Connections")} />
-      ) : null}
-    </View>
+        )}
+        {isEmbeddedTailscaleAvailable() ? (
+          <Button fullWidth label="Tailscale" onPress={() => navigation.navigate("Connections")} />
+        ) : null}
+      </View>
+    </ScreenScrollView>
   );
 }
