@@ -27,6 +27,7 @@ export interface Preset {
   graph(): Graph;
 }
 export interface SavedCanvas {
+  readonly dictationApproved?: true;
   readonly id: string;
   readonly name: string;
   readonly graph: Graph;

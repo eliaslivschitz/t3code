@@ -127,10 +127,15 @@ export class Shelf {
     }
   }
 
-  private async put(name: string, graph: Graph) {
+  private async put(name: string, graph: Graph, dictationApproved = false) {
     // The phone app runs this too, and its engine has no `structuredClone`.
     const copy = JSON.parse(JSON.stringify(graph)) as Graph,
-      canvas = { id: Date.now().toString(36), name, graph: copy };
+      canvas = {
+        id: Date.now().toString(36),
+        name,
+        graph: copy,
+        ...(dictationApproved ? { dictationApproved: true as const } : {}),
+      };
     // Named canvases travel between devices. Cleanup instructions and the spoken cue stay local.
     if (this.feature === "dictation")
       for (const node of copy.nodes)
@@ -143,9 +148,13 @@ export class Shelf {
     return canvas;
   }
   /** Saves locally right away without blocking on backup when local storage is durable. */
-  async addLocal(name: string, graph: Graph): Promise<{ readonly durable: boolean }> {
+  async addLocal(
+    name: string,
+    graph: Graph,
+    dictationApproved = false,
+  ): Promise<{ readonly durable: boolean }> {
     if (this.unreadable) return { durable: false };
-    await this.put(name, graph);
+    await this.put(name, graph, dictationApproved);
     const backed = this.send();
     if (this.hostLocal || this.store.lasting) {
       void backed;

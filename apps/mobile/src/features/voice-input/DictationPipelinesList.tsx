@@ -11,7 +11,6 @@ import { StudioVoiceReader, type VoiceRequest } from "./StudioVoiceReader";
 import { PopupChoiceRow, PopupSectionLabel } from "./VoiceButtonPopup";
 
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
-const NPU_DEFAULT_WAY_ID = "made:רק הקול שלי · 100% NPU";
 const loadDictationWays = () => import("./dictationWays");
 
 export type DictationPipelinesState = {
@@ -51,7 +50,7 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
 
   const ways = view.ways ?? [];
   const offersQuietStart =
-    (checks?.length ?? 0) >= 1 && ways.some((way) => way.current && way.id === NPU_DEFAULT_WAY_ID);
+    (checks?.length ?? 0) >= 1 && ways.some((way) => way.current && way.saved);
 
   return {
     view,

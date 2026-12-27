@@ -174,10 +174,9 @@ const USUAL = ["mic > engine > draft"],
     (() => {
       const preset = npuDefaultWay();
       return {
-        quickPick: true,
         ...preset,
         local: true as const,
-        note: preset.note + ". בחירה מסנכרנת את דגימת ״אני״ להגדרות",
+        note: "בדיקת קול מול דגימת ״אני״. הסינון עלול לחתוך מילים. כדאי לבדוק את התמלול לפני השימוש.",
         way: [...preset.way, "zipformer > draft"],
       };
     })(),
@@ -215,7 +214,6 @@ const USUAL = ["mic > engine > draft"],
     ...[true, false].map((full) => {
       const preset = focusWay(full);
       return {
-        quickPick: !full,
         ...preset,
         cards: {
           ...preset.cards,
@@ -235,7 +233,6 @@ const USUAL = ["mic > engine > draft"],
     },
     {
       title: "רק הקול שלי",
-      quickPick: true,
       note: "מה שאחרים אומרים ליד המיקרופון לא נכנס. צריך קול שמור",
       way: ["mic > gate-audio > engine > draft", "mic > voiceprint > gate/gate-audio"],
     },

@@ -866,6 +866,9 @@ export class PipeDesk extends PipeEdit implements Desk {
     return this.shelf.canvases;
   }
   saveAs = (name: string) => this.shelf.add(name, this.board.graph);
+  saveTestedDictation(name: string, graph: Graph) {
+    return this.shelf.addLocal(name, graph, true);
+  }
   drop = (id: string) => this.shelf.drop(id);
   /** The canvases of this feature, above the ready-made ones in the same sheet. */
   more() {

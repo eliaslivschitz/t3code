@@ -14,6 +14,7 @@ import type {
   StudioVoice,
 } from "@t3tools/client-runtime/studio/host";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { createLocalCanvases } from "@t3tools/client-runtime/studio/local-canvases";
 import { canvasKey, type Canvases } from "@t3tools/shared/studioCanvases";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -308,10 +309,43 @@ it("keeps the way that nobody saved when another one is chosen", async () => {
   menu.close();
 });
 
+const voiceShelf = (approved: boolean) => {
+  return {
+    canvases: [
+      {
+        name: "ניסיון אישי",
+        id: "mine1234",
+        ...(approved ? { dictationApproved: true } : {}),
+        graph: {
+          nodes: [
+            { id: "mic", type: "mic", params: {} },
+            { id: "gate", type: "gate-audio", params: {} },
+            { id: "zipformer", type: "zipformer", params: {} },
+            {
+              id: "one",
+              type: "voiceprint",
+              params: { who: "me", verify: true, model: "spk-base" },
+            },
+            { id: "draft", type: "draft", params: {} },
+          ].map((node, index) => ({ ...node, x: 0, y: 100 * index })),
+          wires: [
+            { from: "mic", out: "out", to: "one", in: "in" },
+            { from: "mic", out: "out", to: "gate", in: "in" },
+            { from: "one", out: "out", to: "gate", in: "gate" },
+            { from: "gate", out: "out", to: "zipformer", in: "in" },
+            { from: "zipformer", out: "out", to: "draft", in: "in" },
+          ],
+        },
+      },
+    ],
+    dropped: [],
+  };
+};
+
 it("leaves the voices and the choices of the device alone", async () => {
   const menu = open({
     speechSteps: {
-      ...only("voiceprint", { who: "me" }),
+      ...between("zipformer", { pause: 1.7 }),
       voices: { me: { name: "Me", sound: "AAAA" } },
     },
   });
@@ -329,26 +363,50 @@ it("leaves the voices and the choices of the device alone", async () => {
 });
 
 it("does not choose a way that waits for a voice nobody has here", async () => {
-  const menu = open({});
+  const menu = open({}, { localCanvases: voiceShelf(true) });
   await menu.first();
-  expect(await menu.choose("made:רק הקול שלי")).toBe(false);
-  expect(menu.trouble()).toContain("אין כאן קול שמור");
+  expect(await menu.choose("saved:mine1234")).toBe(false);
+  expect(menu.trouble()).toContain("קול שמור");
   expect(menu.settings().speechSteps).toBeNull();
   menu.close();
 });
 
+it("keeps an approved voice path available after reopening the local shelf", async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItemSync: (key: string) => data.get(key) ?? null,
+    setItemSync: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  await createLocalCanvases(storage).update({
+    feature: "dictation",
+    put: voiceShelf(true).canvases,
+  });
+  const localCanvases = await createLocalCanvases(storage).read("dictation");
+  const menu = open({}, { localCanvases });
+  try {
+    await menu.first();
+    expect(menu.saved().map((w) => w.id)).toEqual(["saved:mine1234"]);
+  } finally {
+    menu.close();
+  }
+});
+
 it("loads the phone's existing personal recording when choosing voice verification", async () => {
-  const way = "made:רק הקול שלי · 100% NPU";
-  const empty = open({});
+  const way = "saved:mine1234";
+  const empty = open({}, { localCanvases: voiceShelf(false) });
   await empty.first();
+  expect(empty.saved()).toEqual([]);
   expect(await empty.choose(way)).toBe(false);
   expect(empty.settings().speechSteps).toBeNull();
   empty.close();
 
-  const menu = open({});
+  const menu = open({}, { localCanvases: voiceShelf(true) });
   await menu.first();
   const readVoice = vi.fn(async () => ({ id: "me", name: "אני", x: new Float32Array(16000) }));
-  expect(await menu.choose(way, readVoice)).toBe(true);
+  const chosen = await menu.choose(way, readVoice);
+  expect(chosen, menu.trouble()).toBe(true);
   expect(readVoice).toHaveBeenCalledOnce();
   const steps = menu.settings().speechSteps!;
   expect(steps.voices?.me?.sound.length).toBeGreaterThan(0);
@@ -356,7 +414,7 @@ it("loads the phone's existing personal recording when choosing voice verificati
     { who: "me", verify: true, model: "spk-base" },
   ]);
   expect(steps.wires.filter((w) => w.to === "zipformer")).toEqual([
-    { from: "gate-audio", out: "out", to: "zipformer", in: "in" },
+    { from: "gate", out: "out", to: "zipformer", in: "in" },
   ]);
   menu.close();
 });
@@ -466,16 +524,12 @@ it("keeps experimental pipelines and their renamed copies out of the microphone 
   });
   try {
     await menu.first();
-    expect(await menu.choose("made:רק הקול שלי · 100% NPU")).toBe(true);
-    await menu.next();
-    const npu = menu.settings().speechSteps!;
-    expect(npu.nodes.some((n) => n.type === "isolate")).toBe(false);
-    expect(npu.nodes.some((n) => n.type === "gtcrn")).toBe(true);
-    expect(npu.nodes.filter((n) => n.type === "voiceprint").map((n) => n.params)).toMatchObject([
-      { who: "me", verify: true, model: "spk-base", learn: true },
-    ]);
+    const original = menu.settings().speechSteps!;
 
     const hidden = [
+      "made:רק הקול שלי · 100% NPU",
+      "made:רק הקול שלי",
+      "made:אירוע · סינון מהיר",
       "made:אירוע · בידוד ואימות כפול",
       "made:ניסוי · פיצול קולות ואז תמלול (אני + אחרים)",
       "made:ניסוי · תמלול הכול ואז פיצול (אני + אחרים)",
@@ -483,7 +537,7 @@ it("keeps experimental pipelines and their renamed copies out of the microphone 
     for (const id of hidden) {
       expect(menu.ways().some((way) => way.id === id)).toBe(false);
       expect(await menu.choose(id)).toBe(false);
-      expect(menu.settings().speechSteps).toEqual(npu);
+      expect(menu.settings().speechSteps).toEqual(original);
     }
   } finally {
     menu.close();

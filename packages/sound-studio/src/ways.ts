@@ -49,9 +49,12 @@ function pipeline(graph: Graph) {
   const edges = graph.wires
     .filter((w) => w.out !== DRAFT && w.from !== "cleanup")
     .map((w) => {
-      const from = types.get(w.from);
-      const out = from === "voiceprint" && w.out === "gate" ? "out" : w.out;
-      return JSON.stringify([from, out, w.to === "cleanup" ? "draft" : types.get(w.to), w.in]);
+      return JSON.stringify([
+        types.get(w.from),
+        w.out,
+        w.to === "cleanup" ? "draft" : types.get(w.to),
+        w.in,
+      ]);
     });
   return JSON.stringify(edges.sort());
 }
@@ -262,7 +265,10 @@ class Menu {
     const allowed = new Set(presets.map((preset) => pipeline(preset.graph())));
     return [
       ...shelf.canvases
-        .filter(({ graph }) => allowed.has(pipeline(graph)))
+        .filter(
+          ({ graph, dictationApproved }) =>
+            dictationApproved === true || allowed.has(pipeline(graph)),
+        )
         .map(({ id, name, graph }) => way(`saved:${id}`, name, () => graph)),
       ...presets.map((p) => way(`made:${p.title}`, p.title, p.graph, p.note)),
     ];
@@ -358,11 +364,7 @@ class Menu {
     if (!way || !edit.base) return "הקנבס הזה כבר לא כאן";
     if (way.current) return undefined;
     this.put(way.graph);
-    const needsPersonalVoice =
-      !way.saved &&
-      edit.board.graph.nodes.some((n) => needsVoice(n.type)) &&
-      !voicesOf(edit.see, "person").some(([, name]) => name.trim() === "אני");
-    if (readVoice && (this.mute || needsPersonalVoice)) {
+    if (readVoice && this.mute) {
       const env = edit.server.env,
         nowBase = edit.base;
       const voice = await readVoice();

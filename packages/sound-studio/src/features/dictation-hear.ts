@@ -1,7 +1,7 @@
 import type { StudioOps } from "@t3tools/client-runtime/studio/protocol";
 import type { SPEECH_STEPS_TRY_SECONDS, SpeechStepCard, SpeechSteps } from "@t3tools/contracts";
 import { Monitor, openMic, type Mic } from "../audio.ts";
-import type { NodeDef } from "../board.ts";
+import type { Graph, NodeDef } from "../board.ts";
 import { button, clock, fill, h, toast } from "../dom.ts";
 import { concat, peak, rms } from "../dsp.ts";
 import type { PipeDesk, Run } from "../pipe.ts";
@@ -26,6 +26,7 @@ const levelOf = (power: number) =>
 
 type Heard = StudioOps["voice.hear"]["output"];
 interface Result {
+  readonly trial: Graph;
   /** The cards that it went through, by name. */
   readonly way: string;
   readonly local: boolean;
@@ -194,6 +195,38 @@ function runOf({ board, see }: PipeDesk, seconds: number, result: Result): Run {
 
 /** A recording goes through the way that is drawn now, and can go through another one again. */
 export function recording(desk: PipeDesk) {
+  const approved = new WeakSet<Graph>();
+  function approve({ trial, heard, fixed, way }: Result) {
+    if (approved.has(trial)) return h("small", {}, "נשמר ברשימת ההכתבה");
+    if (
+      !(fixed ?? heard).text.trim() ||
+      !heard.cards.length ||
+      heard.cards.some((card) => card.failed !== undefined)
+    )
+      return;
+    const save = button(
+      "התמלול תקין · לשמור לרשימת ההכתבה",
+      "check",
+      async () => {
+        save.disabled = true;
+        try {
+          const result = await desk.saveTestedDictation(way || "הכתבה", trial);
+          if (!result.durable) {
+            toast("לא הצלחתי לשמור את המסלול במכשיר");
+            save.disabled = false;
+            return;
+          }
+          approved.add(trial);
+          save.replaceWith(h("small", {}, "נשמר ברשימת ההכתבה"));
+        } catch {
+          save.disabled = false;
+          toast("לא הצלחתי לשמור את המסלול במכשיר");
+        }
+      },
+      { class: "b" },
+    );
+    return save;
+  }
   let state: "idle" | "opening" | "on" | "sending" | "fixing" = "idle",
     /** Counts the recordings, so that a microphone that opens late cannot join another one. */
     preview = false,
@@ -305,6 +338,7 @@ export function recording(desk: PipeDesk) {
               h("small", {}, trialSummary(result)),
             ),
             fixed && swaps(fixed),
+            i === 0 && state === "idle" ? approve(result) : undefined,
             i === 0 && desk.run && desk.shell.narrow.matches
               ? h(
                   "div",
@@ -492,6 +526,7 @@ export function recording(desk: PipeDesk) {
     const { seconds, sound } = recorded,
       { signal } = (asked = new AbortController()),
       way = wayName(desk),
+      trial = JSON.parse(JSON.stringify(desk.board.graph)) as Graph,
       checked = checksFirst(desk),
       { device, unfixed } = wayOf(desk.reading.values, desk.see),
       stepsNow = () => (desk.reading.values[STEPS] ?? null) as unknown as SpeechSteps | null,
@@ -505,6 +540,7 @@ export function recording(desk: PipeDesk) {
       };
     desk.look(undefined);
     to("sending");
+    let completed = false;
     try {
       const heard = await (device!.route === "device"
         ? // The first time also downloads the models, and a phone is slower than a computer.
@@ -520,13 +556,14 @@ export function recording(desk: PipeDesk) {
           ));
       if (signal.aborted) return;
       to("fixing");
-      const result = { way, heard, checked, seconds, local: device?.route === "device" };
+      const result = { trial, way, heard, checked, seconds, local: device?.route === "device" };
       show(result, true);
       if (heard.text && unfixed === undefined && canFix(desk)) {
         const fixed = await desk.server.ask("voice.try", { text: heard.text }, { signal });
         if (signal.aborted) return;
         show({ ...result, fixed }, false);
       }
+      completed = true;
     } catch (e) {
       if (signal.aborted) return;
       // Folding the phone also starts the app's side over.
@@ -537,7 +574,7 @@ export function recording(desk: PipeDesk) {
       if (asked?.signal === signal) {
         asked = undefined;
         to("idle");
-        if (signal.aborted) tell();
+        if (completed || signal.aborted) tell();
       }
     }
   };
