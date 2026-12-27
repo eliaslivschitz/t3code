@@ -107,8 +107,8 @@ internal object BuildMonitor {
 
             val availability = when {
                 selected != null -> BuildMonitorAvailability.AVAILABLE
-                results.any { it is HostPollResult.Unsupported } -> BuildMonitorAvailability.UNSUPPORTED
                 results.any { it is HostPollResult.Unreachable } -> BuildMonitorAvailability.UNREACHABLE
+                results.any { it is HostPollResult.Unsupported } -> BuildMonitorAvailability.UNSUPPORTED
                 else -> BuildMonitorAvailability.UNCONFIGURED
             }
 
@@ -143,10 +143,13 @@ internal object BuildMonitor {
         return when (statusResult) {
             is MailboxHttpResult.Ok -> HostPollResult.Supported(statusResult.value)
             is MailboxHttpResult.NotFound -> {
-                // Older servers predate /build-status; fall back to /ping so pending updates still surface.
+                // Older servers predate /build-status; only a successful /ping proves pendingCount.
                 val pingResult = withTokenRetry(context, enrollment) { client.ping(it) }
-                val pending = (pingResult as? MailboxHttpResult.Ok)?.value?.pendingCount ?: 0
-                HostPollResult.Unsupported(enrollment.environmentId, pending)
+                if (pingResult is MailboxHttpResult.Ok) {
+                    HostPollResult.Unsupported(enrollment.environmentId, pingResult.value.pendingCount)
+                } else {
+                    HostPollResult.Unreachable
+                }
             }
             is MailboxHttpResult.AuthRevoked,
             is MailboxHttpResult.TransientFailure,

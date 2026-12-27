@@ -716,4 +716,54 @@ class UpdateMailboxTest {
         assertFalse(unreachable.hasPendingMailboxJobs)
         assertFalse(MailboxEnrollmentStore.getEnrollment(app, "env-legacy-pc")!!.authRevoked)
     }
+
+    @Test
+    fun older404HostWithFailedPingReportsUnreachableInsteadOfZeroPending() = runBlocking {
+        BuildMonitor.resetPreferredEnvironment()
+        enroll(envId = "env-legacy-flaky", token = "tok-legacy-flaky")
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/android-updates/mailbox/build-status" -> MockResponse()
+                    .setResponseCode(404)
+                    .setBody("""{"ok":false}""")
+                "/api/android-updates/mailbox/ping" -> MockResponse()
+                    .setResponseCode(503)
+                    .setBody("""{"ok":false,"error":"temporarily_unavailable"}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val flaky = BuildMonitor.poll(app, scanAll = true)
+        assertFalse(flaky.configured)
+        assertEquals(BuildMonitorAvailability.UNREACHABLE, flaky.availability)
+        assertFalse(flaky.hasPendingMailboxJobs)
+        assertFalse(MailboxEnrollmentStore.getEnrollment(app, "env-legacy-flaky")!!.authRevoked)
+
+        // Even if another older host answers ping with 0 pending, the unreachable host must keep
+        // availability UNREACHABLE so the screen does not claim "No updates waiting".
+        enroll(envId = "env-legacy-ok", token = "tok-legacy-ok")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val auth = request.getHeader("Authorization").orEmpty()
+                return when (request.path) {
+                    "/api/android-updates/mailbox/build-status" -> MockResponse()
+                        .setResponseCode(404)
+                        .setBody("""{"ok":false}""")
+                    "/api/android-updates/mailbox/ping" -> if (auth == "DPoP tok-legacy-ok") {
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"ok":true,"enrollmentId":"enr-2","clientId":"t3plus-fold","environmentId":"env-legacy-ok","pendingCount":0}""",
+                        )
+                    } else {
+                        MockResponse().setResponseCode(503).setBody("""{"ok":false}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val mixed = BuildMonitor.poll(app, scanAll = true)
+        assertFalse(mixed.configured)
+        assertEquals(BuildMonitorAvailability.UNREACHABLE, mixed.availability)
+        assertFalse(mixed.hasPendingMailboxJobs)
+    }
 }

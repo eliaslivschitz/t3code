@@ -681,7 +681,17 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
       watcher.value.lastExitCode !== 0
     ) {
       const updatedAt = watcher.value.updatedAt ? Date.parse(watcher.value.updatedAt) : Number.NaN;
-      if (Number.isFinite(updatedAt) && nowMs - updatedAt < RECENT_WINDOW_MS) {
+      // A newer completed/skipped progress (same SHA retried or a newer commit) supersedes an older watcher failure.
+      const supersededByProgress =
+        Option.isSome(progress) &&
+        (progress.value.state === "completed" || progress.value.state === "skipped") &&
+        Number.isFinite(updatedAt) &&
+        progress.value.updatedAt >= updatedAt;
+      if (
+        Number.isFinite(updatedAt) &&
+        !supersededByProgress &&
+        nowMs - updatedAt < RECENT_WINDOW_MS
+      ) {
         const sha = watcher.value.lastAttemptedSha;
         const error = yield* readLatestFailureForSha(input.releaseDir, sha);
         if (error) {
@@ -824,27 +834,39 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
         return !intent || intent.sourceSha !== progress.value.sourceSha;
       });
       if (awaitingDrain.length > 0) {
-        return {
-          configured: true,
-          watcherRunning,
-          lastCompletedSha,
-          lastCompletedShortSha,
-          build: {
-            state: "delivering",
-            sourceSha: progress.value.sourceSha,
-            shortSha: progress.value.sourceSha.slice(0, 10),
-            commitSubject: progress.value.commitSubject
-              ? sanitizeBuildText(progress.value.commitSubject, 140) || null
-              : null,
-            attempt: progress.value.attempt ?? 1,
-            stage: "delivering",
-            stageStartedAt: progress.value.updatedAt,
-            startedAt: progress.value.startedAt,
-            updatedAt: progress.value.updatedAt,
-            activeVariant: null,
-            currentTask: null,
-            heavyQueue: null,
-            jobs: awaitingDrain.map((job) => ({
+        const p = progress.value;
+        const intentsForSha = [...intents.values()].filter(
+          (intent) => intent.sourceSha === p.sourceSha,
+        );
+        const failedDelivery = intentsForSha.find(
+          (intent) => intent.state === "failed" || intent.state === "held",
+        );
+        const intentByVariant = new Map(intentsForSha.map((intent) => [intent.variant, intent]));
+        const jobs: Array<AndroidReleaseBuildJobStatus> = failedDelivery
+          ? (p.jobs ?? []).map((job) => {
+              const intent = intentByVariant.get(job.variant);
+              const isFailedIntent = intent?.state === "failed" || intent?.state === "held";
+              return {
+                variant: job.variant,
+                action: intent?.kind ?? job.action,
+                status: job.status,
+                versionCode: intent?.versionCode ?? job.versionCode ?? null,
+                reason:
+                  (isFailedIntent ? intent.reason : null) ??
+                  (job.reason ? sanitizeBuildText(job.reason, 200) || null : null) ??
+                  intent?.reason ??
+                  null,
+                summary: job.summary ? sanitizeBuildText(job.summary, 200) || null : null,
+                startedAt: job.startedAt ?? null,
+                finishedAt: job.finishedAt ?? intent?.since ?? null,
+                deliveryState: intent
+                  ? deliveryPhaseForIntent(intent)
+                  : job.status === "published"
+                    ? "verifying"
+                    : null,
+              };
+            })
+          : awaitingDrain.map((job) => ({
               variant: job.variant,
               action: job.action,
               status: "published",
@@ -854,10 +876,34 @@ export const readAndroidReleaseBuildStatus = Effect.fn("AndroidReleaseDelivery.r
               startedAt: job.startedAt ?? null,
               finishedAt: job.finishedAt ?? null,
               deliveryState: "verifying",
-            })),
+            }));
+        return {
+          configured: true,
+          watcherRunning,
+          lastCompletedSha,
+          lastCompletedShortSha,
+          build: {
+            state: failedDelivery ? "failed" : "delivering",
+            sourceSha: p.sourceSha,
+            shortSha: p.sourceSha.slice(0, 10),
+            commitSubject: p.commitSubject ? sanitizeBuildText(p.commitSubject, 140) || null : null,
+            attempt: p.attempt ?? 1,
+            stage: failedDelivery ? `deliver-${failedDelivery.variant}` : "delivering",
+            stageStartedAt: p.updatedAt,
+            startedAt: p.startedAt,
+            updatedAt: p.updatedAt,
+            activeVariant: null,
+            currentTask: null,
+            heavyQueue: null,
+            jobs,
             logUpdatedAt: null,
             logTail: [],
-            error: null,
+            error: failedDelivery
+              ? {
+                  stage: `deliver-${failedDelivery.variant}`,
+                  message: failedDelivery.reason ?? `Delivery ${failedDelivery.state}`,
+                }
+              : null,
           },
         };
       }

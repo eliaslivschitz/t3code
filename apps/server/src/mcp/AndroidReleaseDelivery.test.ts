@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -640,6 +641,145 @@ it.effect(
             deliveryState: null,
           }),
         ]);
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "does not let a stale watcher failure hide a newer completed build awaiting delivery (different or same SHA)",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE android_release_intent(digest TEXT PRIMARY KEY,target TEXT NOT NULL,version INTEGER,job TEXT,state TEXT NOT NULL,since INTEGER NOT NULL,item TEXT NOT NULL,reason TEXT,winner INTEGER NOT NULL DEFAULT 0)`;
+      yield* sql`CREATE TABLE android_update_mailbox_jobs(job_id TEXT PRIMARY KEY,state TEXT NOT NULL)`;
+
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-build-status-watcher-"));
+      try {
+        NodeFS.mkdirSync(NodePath.join(dir, "failures"), { recursive: true });
+        const now = yield* Clock.currentTimeMillis;
+
+        // 1. Stale watcher failure on shaOld must not mask a newer completed progress on shaNew awaiting drain.
+        const shaPrev = "0".repeat(40);
+        const shaOld = "a".repeat(40);
+        const shaNew = "b".repeat(40);
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "watcher-state.json"),
+          JSON.stringify({
+            version: 1,
+            lastCompletedSha: shaPrev,
+            lastAttemptedSha: shaOld,
+            lastExitCode: 1,
+            updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 600_000)),
+          }),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "failures", `${shaOld.slice(0, 12)}-failed.json`),
+          JSON.stringify({
+            sourceSha: shaOld,
+            stage: "build-apk:plus",
+            message: "Older watcher build failed",
+          }),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "build-progress.json"),
+          JSON.stringify({
+            version: 1,
+            state: "completed",
+            sourceSha: shaNew,
+            commitSubject: "feat: newer successful build",
+            pid: 6001,
+            stage: "done",
+            startedAt: now - 60_000,
+            updatedAt: now - 5_000,
+            jobs: [{ variant: "plus", action: "apk", status: "published", versionCode: 90 }],
+          }),
+        );
+
+        const newerCompleted = yield* readAndroidReleaseBuildStatus({
+          releaseDir: dir,
+          sql,
+          isPidAlive: () => false,
+          systemUptimeMs: 3_600_000,
+        });
+        expect(newerCompleted.build?.state).toBe("delivering");
+        expect(newerCompleted.build?.sourceSha).toBe(shaNew);
+        expect(newerCompleted.build?.jobs).toEqual([
+          expect.objectContaining({
+            variant: "plus",
+            status: "published",
+            deliveryState: "verifying",
+          }),
+        ]);
+
+        // 2. Same SHA failed earlier in watcher-state, then succeeded on retry in build-progress.json.
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "build-progress.json"),
+          JSON.stringify({
+            version: 1,
+            state: "completed",
+            sourceSha: shaOld,
+            commitSubject: "fix: retried same SHA",
+            pid: 6002,
+            stage: "done",
+            startedAt: now - 45_000,
+            updatedAt: now - 4_000,
+            jobs: [{ variant: "plus", action: "apk", status: "published", versionCode: 91 }],
+          }),
+        );
+        const retriedSameSha = yield* readAndroidReleaseBuildStatus({
+          releaseDir: dir,
+          sql,
+          isPidAlive: () => false,
+          systemUptimeMs: 3_600_000,
+        });
+        expect(retriedSameSha.build?.state).toBe("delivering");
+        expect(retriedSameSha.build?.sourceSha).toBe(shaOld);
+
+        // Once delivered/staged, the stale watcher failure must stay suppressed (idle).
+        yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,reason,winner) VALUES (
+          'd-plus-old-retry','plus',91,NULL,'staged',${now - 2_000},
+          ${JSON.stringify({ sourceSha: shaOld, variant: "plus", kind: "apk" })},NULL,1
+        )`;
+        const afterStaged = yield* readAndroidReleaseBuildStatus({
+          releaseDir: dir,
+          sql,
+          isPidAlive: () => false,
+          systemUptimeMs: 3_600_000,
+        });
+        expect(afterStaged.build).toBeNull();
+
+        // 3. Conversely, a NEWER watcher failure (from an older runner without build-progress.json)
+        // must still surface over an older completed build-progress.json.
+        const shaLaterFail = "c".repeat(40);
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "watcher-state.json"),
+          JSON.stringify({
+            version: 1,
+            lastCompletedSha: shaOld,
+            lastAttemptedSha: shaLaterFail,
+            lastExitCode: 1,
+            updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now - 1_000)),
+          }),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "failures", `${shaLaterFail.slice(0, 12)}-failed.json`),
+          JSON.stringify({
+            sourceSha: shaLaterFail,
+            stage: "build-apk:lite",
+            message: "Lite failed on newer watcher run",
+          }),
+        );
+        const newerWatcherFail = yield* readAndroidReleaseBuildStatus({
+          releaseDir: dir,
+          sql,
+          isPidAlive: () => false,
+          systemUptimeMs: 3_600_000,
+        });
+        expect(newerWatcherFail.build?.state).toBe("failed");
+        expect(newerWatcherFail.build?.sourceSha).toBe(shaLaterFail);
+        expect(newerWatcherFail.build?.error?.message).toBe("Lite failed on newer watcher run");
       } finally {
         NodeFS.rmSync(dir, { recursive: true, force: true });
       }
