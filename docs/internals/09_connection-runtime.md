@@ -9,7 +9,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
-  offline and auth failures wait for an explicit wakeup.
+  offline and auth failures wait for an explicit wakeup. After six failures in a row without a
+  session the machine counts as away and the supervisor parks: it stops dialling instead of
+  spending battery on a machine that is off. The app's own backend never parks, and a wait for
+  approval does not count. Wakeups do not restart the count, or a phone opened for a moment at a
+  time would never reach it.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
   otherwise a LAN address the device has left delays every reconnect.
@@ -59,15 +63,26 @@ active connections stay manageable without extending the credential's lifetime.
   client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
   authoritative snapshot in place of the child. A resumed stream trusts only the root.
 
-## Machines that are often offline
+## Machines that are away or often offline
 
+- `away` stays set from parking until a session is established or the user retries, and is saved
+  per environment, so the next app start is quiet too. While it is set, every attempt is shown as
+  "Away", without an error, a spinner, or a countdown. Being away is a normal state of a phone or
+  a laptop, not a fault to report.
+- What may dial a parked machine depends on what is known. The user's retry (`retryNow`) clears
+  `away` and climbs the whole ladder visibly. Word that the machine may be back (`wake`), such as
+  its own [announcement](./05_remote.md#peer-links) through a machine that is connected, climbs it
+  quietly: use it for every retry the user did not ask for. App resume, window focus, and network
+  changes say nothing about the machine, so they get one attempt a minute between them.
+- Code that waits for a session must treat `parked` as the end of the wait, like `blocked`.
+  Nothing is scheduled there, so an operation that keeps waiting hangs.
 - A server measures its own uptime and sets
   [`alwaysOn`](../../packages/contracts/src/environment.ts) on its descriptor. `false` marks a
   machine that is often offline, such as a laptop. Clients read it from the cached server
   configuration, because the answer matters most while the machine does not answer.
-- Code that waits for every environment, or reports one that fails to connect, must skip an
-  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
-  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
+- Code that waits for every environment, or reports one that fails to connect, must skip a machine
+  that is away, and an `alwaysOn: false` machine that is connecting or retrying, as long as
+  another machine is connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
   version), a device that is offline itself, and environments the user opened stay as they are.
 - Automatic update downloads do the opposite with an absent value: they run only on `true`,
   because a wrong guess spends a traveler's data.

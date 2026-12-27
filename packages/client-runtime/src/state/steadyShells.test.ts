@@ -553,6 +553,12 @@ describe("createSteadyShellAtoms", () => {
     later.release();
   });
 
+  it("does not wait for a machine that is away while it is dialled again", () => {
+    const away = setup({ ...retry("connecting"), away: true });
+    expect(away.registry.get(away.steady.snapshotAtom(A))).toBe(away.liveA);
+    away.release();
+  });
+
   it("shows rows that missed the update when the trailing window ends", () => {
     const catalog = Atom.make<EnvironmentCatalogState>({
       isReady: true,

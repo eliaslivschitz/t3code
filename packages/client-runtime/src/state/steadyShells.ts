@@ -448,12 +448,12 @@ export function stepSteadyShells(
 
 /**
  * The connection can bring fresh rows soon. An enabled environment starts out connecting,
- * before its supervisor reports. `alwaysOn` false: only a connected socket counts.
+ * before its supervisor reports. `expected` false: only a connected socket counts.
  */
-function activeConnection(connection: SupervisorConnectionState, alwaysOn: boolean): boolean {
-  if (connection === AVAILABLE_CONNECTION_STATE) return alwaysOn;
+function activeConnection(connection: SupervisorConnectionState, expected: boolean): boolean {
+  if (connection === AVAILABLE_CONNECTION_STATE) return expected;
   if (connection.lastFailure?.reason === "approval-pending") return false;
-  return connection.phase === "connected" || (connection.phase === "connecting" && alwaysOn);
+  return connection.phase === "connected" || (connection.phase === "connecting" && expected);
 }
 
 /** When a retry that waits out its delay connects again. Not for a host that must approve it. */
@@ -507,16 +507,17 @@ export function createSteadyShellAtoms<E>(input: {
         get(input.connectionStateAtom(environmentId)),
         () => AVAILABLE_CONNECTION_STATE,
       );
-      const alwaysOn = get(alwaysOnAtom(environmentId)) !== false;
+      // A machine that is often offline (`alwaysOn: false`) or away is not waited for until it
+      // connects.
+      const expected = get(alwaysOnAtom(environmentId)) !== false && connection.away !== true;
       inputs.push({
         environmentId,
         snapshot,
         serverSequence: snapshot?.snapshotSequence ?? null,
         status: shell.status,
         generation: shell.generation,
-        // A machine that is often offline (`alwaysOn: false`) is not waited for until it connects.
-        active: activeConnection(connection, alwaysOn),
-        retryAt: alwaysOn ? retryingAt(connection) : null,
+        active: activeConnection(connection, expected),
+        retryAt: expected ? retryingAt(connection) : null,
         rowActions: get(input.rowActionsAtom(environmentId)),
         confirmedResumes: connection.confirmedResumes ?? 0,
       });

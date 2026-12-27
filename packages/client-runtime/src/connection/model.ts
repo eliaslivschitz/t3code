@@ -184,6 +184,8 @@ export type SupervisorConnectionPhase =
   | "offline"
   | "connecting"
   | "backoff"
+  // Wanted, but the machine is away: nothing is scheduled until a wakeup, a nudge, or the user.
+  | "parked"
   | "connected"
   | "blocked";
 
@@ -205,6 +207,8 @@ export interface SupervisorConnectionState {
    * probe, so it had delivered every earlier update. Missing until the first.
    */
   readonly confirmedResumes?: number;
+  /** The last run of attempts all failed. Set until a session comes up or the user retries. */
+  readonly away?: boolean;
 }
 
 export const NO_REFUSED_ROUTES: ReadonlyArray<string> = Object.freeze([]);
@@ -222,6 +226,7 @@ export function connectionProjectionPhase(
     case "available":
     case "offline":
     case "backoff":
+    case "parked":
     case "blocked":
       return "disconnected";
   }

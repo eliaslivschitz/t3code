@@ -271,7 +271,7 @@ function EnvironmentRow(props: {
           ) : (
             <ConnectionDiagnosisDetails hostLabel={props.title} diagnosis={diagnosis} />
           )}
-          {state.retryAt ? (
+          {state.retryAt && connection?.phase !== "away" ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
               {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
             </Text>

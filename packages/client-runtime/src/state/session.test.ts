@@ -63,6 +63,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    wake: Effect.void,
     checkHttpOrigin: Ref.update(originChecks, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (

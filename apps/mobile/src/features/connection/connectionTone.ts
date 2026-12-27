@@ -47,6 +47,12 @@ export function connectionTone(
         pillClassName: "bg-danger",
         textClassName: "text-danger-foreground",
       };
+    case "away":
+      return {
+        label: resolve(msg({ context: "connection status" })`Away`),
+        pillClassName: "bg-subtle",
+        textClassName: "text-foreground-secondary",
+      };
     case "offline":
       return {
         label: resolve(msg({ context: "connection status" })`Offline`),

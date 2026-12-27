@@ -80,6 +80,7 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
     );
+    if (connection.away === true) continue;
     // An enabled environment only reads as available until its supervisor publishes.
     if (
       connection.phase === "available" ||
@@ -153,6 +154,7 @@ export const allReachableShellsLiveAtom = Atom.make((get) => {
     if (Option.isNone(state)) return false;
     const connection = state.value;
     const settledOffline =
+      connection.away === true ||
       connection.phase === "offline" ||
       connection.phase === "blocked" ||
       (connection.phase === "backoff" && connection.attempt > 2);

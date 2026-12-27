@@ -113,7 +113,7 @@ describe("update restart reconnect nudges", () => {
           },
           { phase: "blocked", lastFailure: { reason: "configuration" } },
         ]),
-        retryNow: Ref.update(retries, (count) => count + 1),
+        wake: Ref.update(retries, (count) => count + 1),
         interval: Duration.zero,
       });
 

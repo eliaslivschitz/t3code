@@ -56,6 +56,12 @@ export function presentSavedCloudEnvironmentConnection(
         statusText: connectionStatusText(connection, resolve),
         tone: "idle",
       };
+    case "away":
+      return {
+        buttonLabel: connectionStatusText(connection, resolve),
+        statusText: connectionStatusText(connection, resolve),
+        tone: "idle",
+      };
     case "available":
       return {
         buttonLabel: resolve(msg("Not connected")),

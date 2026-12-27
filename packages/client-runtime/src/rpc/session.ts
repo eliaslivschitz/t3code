@@ -319,6 +319,7 @@ export interface RpcSessionOptions {
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
+  readonly environmentOnline?: boolean;
   readonly usageLimitsCommand?: boolean;
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
@@ -469,6 +470,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(environmentThemes ? { environmentThemes: true } : {}),
       ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(options.hostPressure === true ? { hostPressure: true } : {}),
+      ...(options.environmentOnline === true ? { environmentOnline: true } : {}),
       ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
       ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),

@@ -153,6 +153,7 @@ export const serverConfigOptions = {
   sparseSettings: true,
   usageLimitSources: true,
   hostPressure: true,
+  environmentOnline: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,

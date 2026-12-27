@@ -14,6 +14,7 @@ export type EnvironmentConnectionPhase =
   | "offline"
   | "connecting"
   | "reconnecting"
+  | "away"
   | "connected"
   | "error"
   | "unsupported";
@@ -69,9 +70,15 @@ export function presentConnectionState(
       awaitingApproval: true,
     };
   }
+  // An away machine is retried quietly, so its attempts and their errors are not shown.
+  if (state.away === true && (state.phase === "connecting" || state.phase === "backoff")) {
+    return { phase: "away", error: null, traceId: null };
+  }
   switch (state.phase) {
     case "available":
       return { phase: "available", error: null, traceId: null };
+    case "parked":
+      return { phase: "away", error: null, traceId: null };
     case "offline":
       return { phase: "offline", error: null, traceId: null };
     case "connecting":
@@ -124,6 +131,8 @@ export function connectionStatusText(
       return error
         ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
         : resolve(msg("Reconnecting..."));
+    case "away":
+      return resolve(msg({ context: "connection status" })`Away`);
     case "connected":
       return resolve(msg({ context: "connection status" })`Connected`);
     case "unsupported":

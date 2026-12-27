@@ -181,7 +181,10 @@ export class EnvironmentRegistry extends Context.Service<
       | ConnectionAttemptError
       | PlatformEnvironmentRemovalError
     >;
+    /** The user asks: the attempts and their errors show again, also for an away machine. */
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /** Something other than the user expects the machine to answer: retries it from the start. */
+    readonly wake: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
@@ -262,6 +265,7 @@ export const make = Effect.gen(function* () {
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
+  const awayEnvironmentIds = new Set(yield* storage.listAway);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
@@ -432,6 +436,38 @@ export const make = Effect.gen(function* () {
       return next;
     });
 
+  const rememberAway = Effect.fn("EnvironmentRegistry.rememberAway")(function* (
+    environmentId: EnvironmentId,
+    away: boolean,
+  ) {
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if (awayEnvironmentIds.has(environmentId) === away) return;
+    if (away) awayEnvironmentIds.add(environmentId);
+    else awayEnvironmentIds.delete(environmentId);
+    yield* registrations.setAway(environmentId, away).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save whether the environment is away.", {
+          environmentId,
+          away,
+          error,
+        }),
+      ),
+    );
+  });
+
+  const wakeAnnounced = Effect.fn("EnvironmentRegistry.wakeAnnounced")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+    if (entry?.enabled !== true || lease === undefined) return;
+    const { phase } = yield* SubscriptionRef.get(lease.supervisor.state);
+    // An attempt already running may have started before the machine could answer.
+    if (phase === "parked" || phase === "backoff" || phase === "connecting") {
+      yield* lease.supervisor.wake;
+    }
+  });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
@@ -446,9 +482,12 @@ export const make = Effect.gen(function* () {
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             initialPreferredRouteId,
+            initiallyAway: awayEnvironmentIds.has(environmentId),
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
+            environmentOnline: wakeAnnounced,
             rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
+            rememberAway: (away) => rememberAway(environmentId, away),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -744,6 +783,7 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* forgetLastConnectedRoute(environmentId);
+        awayEnvironmentIds.delete(environmentId);
         yield* installEntryLocked(entry);
         return true;
       }),
@@ -895,6 +935,7 @@ export const make = Effect.gen(function* () {
               if (
                 state.phase === "connecting" ||
                 state.phase === "backoff" ||
+                state.phase === "parked" ||
                 (state.phase === "blocked" &&
                   state.lastFailure?._tag === "ConnectionBlockedError" &&
                   state.lastFailure.reason === "authentication")
@@ -1042,6 +1083,7 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* forgetLastConnectedRoute(environmentId);
+    awayEnvironmentIds.delete(environmentId);
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.delete(environmentId);
@@ -1281,6 +1323,12 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
     );
+  const wake = (environmentId: EnvironmentId) =>
+    acquireSupervisor(environmentId).pipe(
+      Effect.flatMap((supervisor) => supervisor.wake),
+      Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
+      Effect.withSpan("EnvironmentRegistry.wake"),
+    );
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,
@@ -1467,6 +1515,7 @@ export const make = Effect.gen(function* () {
     followServerLabel,
     removeRelayEnvironments,
     retryNow,
+    wake,
     setEnabled,
     setPinned,
     setCompatibility,

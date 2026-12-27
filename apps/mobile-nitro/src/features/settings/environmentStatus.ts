@@ -31,6 +31,7 @@ export function phaseColor(theme: Theme, phase: Phase): string {
     case "offline":
       return theme.danger;
     case "available":
+    case "away":
     case "unsupported":
       return theme.iconMuted;
   }

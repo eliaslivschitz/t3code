@@ -213,7 +213,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
           : environmentReconnecting
             ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-            : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+            : unavailableConnection.phase === "away"
+              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is away`
+              : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : activeEnvironment ? (

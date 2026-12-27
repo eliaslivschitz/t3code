@@ -169,6 +169,7 @@ export function resolveThreadConnectionStatus(
     case "reconnecting":
       return "reconnecting";
     case "available":
+    case "away":
     case "offline":
     case "error":
     case "unsupported":

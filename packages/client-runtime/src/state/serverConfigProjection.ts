@@ -340,6 +340,8 @@ export function applyServerConfigProjection(
           source: "live",
         });
       });
+    // News about another machine, which the connection registry acts on.
+    case "environmentOnline":
     // Callers expand compact and unchanged wire events first.
     case "compactSnapshot":
     case "snapshotUnchanged":

@@ -73,8 +73,8 @@ const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompat
 );
 
 /**
- * Cuts a T3 Connect environment's retry backoff short once a fresh discovery health check
- * confirms the host is online again, such as when the user refocuses the app.
+ * Retries a T3 Connect environment that is backing off or away once a fresh discovery health
+ * check confirms the host is online again, such as when the user refocuses the app.
  */
 const wakeBackedOffDiscoveredEnvironments = Effect.fn(
   "connection.wakeBackedOffDiscoveredEnvironments",
@@ -110,8 +110,8 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
               EnvironmentNotRegisteredError: () => Effect.undefined,
             }),
           );
-          if (connectionState?.phase === "backoff") {
-            yield* registry.retryNow(environmentId);
+          if (connectionState?.phase === "backoff" || connectionState?.phase === "parked") {
+            yield* registry.wake(environmentId);
           }
         }
       }),

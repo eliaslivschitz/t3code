@@ -105,6 +105,7 @@ export const defaultProjectFallbackReadyAtom = Atom.family((projectKey: string |
       () => AVAILABLE_CONNECTION_STATE,
     );
     return (
+      connection.away === true ||
       connection.phase === "offline" ||
       connection.phase === "blocked" ||
       (connection.phase === "backoff" && connection.attempt > 2)

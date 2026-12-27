@@ -349,6 +349,10 @@ export const Client = {
     );
   },
 
+  wake(ref: HostRef): StoryStep {
+    return doStep(`wake ${ref.environmentId}`, (state) => state.registry().wake(ref.environmentId));
+  },
+
   reconnect(
     ref: HostRef,
     options?: { readonly minGeneration?: number; readonly code?: number },

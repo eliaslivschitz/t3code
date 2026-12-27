@@ -70,8 +70,8 @@ function overallConnectionState(
 }
 
 /**
- * The enabled machines a workspace does not wait for or report: those that are often offline
- * and do not answer, while another machine is connected or can connect. Next to blocked
+ * The enabled machines a workspace does not wait for or report: those that are away, or often
+ * offline and not answering, while another machine is connected or can connect. Next to blocked
  * machines alone, such a machine is still the user's workspace.
  */
 export function leftOutEnvironmentIds(

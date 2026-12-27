@@ -151,6 +151,7 @@ import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
+import * as PeerPresence from "./peer/PeerPresence.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
@@ -265,6 +266,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkBrowserHttp from "./peer/linkBrowserHttp.ts";
 import * as LinkedChrome from "./peer/LinkedChrome.ts";
+import * as LinkPresenceHttp from "./peer/linkPresenceHttp.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
@@ -1162,6 +1164,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     LinkBrowserHttp.layer,
+    LinkPresenceHttp.layer,
     PhoneBridgeFileHttp.layer,
     AndroidUpdateMailboxHttp.layer,
     McpServerOAuth.httpLayer,
@@ -1194,6 +1197,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
+  // Lets clients of the linked environments dial this machine again if they gave it up as away.
+  Layer.effectDiscard(PeerPresence.announceOnline.pipe(Effect.forkScoped)),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
@@ -1246,6 +1251,7 @@ const layerMakeRoutes = Layer.mergeAll(
       PeerForwarding.layer,
       PeerThreadRelay.layer,
       PeerClientPairing.layer,
+      PeerPresence.layer,
       InProcessToolbox.layer,
     ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
   ),

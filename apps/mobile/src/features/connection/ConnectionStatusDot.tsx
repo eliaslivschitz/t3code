@@ -16,6 +16,7 @@ function statusDotTone(
 } {
   switch (state) {
     case "available":
+    case "away":
     case "unsupported":
       return {
         dotColor: theme["--color-icon-muted"],

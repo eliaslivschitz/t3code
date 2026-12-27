@@ -265,7 +265,7 @@ function EnvironmentPickerRow(props: {
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
-          {state.retryAt ? (
+          {state.retryAt && connection?.phase !== "away" ? (
             <Text className="text-sm text-foreground-muted">
               <T>
                 Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>

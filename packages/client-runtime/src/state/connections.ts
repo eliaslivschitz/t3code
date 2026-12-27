@@ -228,6 +228,16 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.retryNow(environmentId)),
       ),
   });
+  /** A retry the user did not ask for: a machine that is away stays shown as away. */
+  const wake = createRuntimeCommand(runtime, {
+    label: "environment-catalog:wake",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (environmentId: EnvironmentIdType) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.wake(environmentId)),
+      ),
+  });
   const checkHttpOrigin = createCheckHttpOriginCommand(runtime);
 
   return {
@@ -245,6 +255,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     reorderRoutes,
     removeRelayEnvironments,
     retryNow,
+    wake,
     checkHttpOrigin,
     setEnabled,
     setPinned,

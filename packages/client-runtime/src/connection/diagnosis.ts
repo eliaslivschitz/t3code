@@ -432,6 +432,8 @@ export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
   resolve: M = mSource,
 ): ConnectionDiagnosis | null {
+  // An away machine is not a failure to explain.
+  if (presentConnectionState(input.state).phase === "away") return null;
   const located = locate(input);
   if (located === null) return null;
   const host = input.hostLabel;

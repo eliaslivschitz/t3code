@@ -91,6 +91,7 @@ import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegis
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as PullRequestProviderRegistry from "../src/pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.ts";
+import * as PeerPresence from "../src/peer/PeerPresence.ts";
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
@@ -322,6 +323,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
+    PeerPresence.layer,
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({

@@ -52,6 +52,13 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   threads and passes operations and viewers through. Never forward the Chrome's debug port instead:
   it reaches every tab and cookie, and Disconnect would not stop it. The owner sends its tab list
   whole, so a lost or late message cannot leave the two sides apart.
+- **A machine that comes up says so; nothing asks whether it is up.** Clients stop dialling a
+  machine that is [away](./09_connection-runtime.md#machines-that-are-away-or-often-offline). Once
+  a server is ready, [`PeerPresence`](../../apps/server/src/peer/PeerPresence.ts) tells each
+  environment it links to, and that one passes the news to its connected clients as
+  `environmentOnline`. The news is a hint to dial: it is sent once per start, never stored or
+  replayed, and names an environment the receiver cannot verify, so nothing else may rest on it.
+  Links are one-way, so a machine without links of its own announces to nobody.
 
 ## Hosted web is a client
 

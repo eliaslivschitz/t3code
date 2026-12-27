@@ -267,8 +267,8 @@ export interface EnvironmentConnectionSummary {
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
   /**
-   * A machine that is often offline (`alwaysOn: false`) does not answer. That is its normal
-   * state, so a workspace does not wait for it or report it.
+   * A machine that is away, or often offline (`alwaysOn: false`), does not answer. That is its
+   * normal state, so a workspace does not wait for it or report it.
    */
   readonly isExpectedOffline?: boolean;
   readonly awaitingApproval?: true;
@@ -338,10 +338,11 @@ export function projectEnvironmentConnectionSummary(
 
 function isExpectedOffline(environment: EnvironmentPresentation): boolean {
   return (
-    environment.serverConfig?.environment.alwaysOn === false &&
-    (environment.connection.phase === "connecting" ||
-      (environment.connection.phase === "reconnecting" &&
-        environment.connection.awaitingApproval !== true))
+    environment.connection.phase === "away" ||
+    (environment.serverConfig?.environment.alwaysOn === false &&
+      (environment.connection.phase === "connecting" ||
+        (environment.connection.phase === "reconnecting" &&
+          environment.connection.awaitingApproval !== true)))
   );
 }
 

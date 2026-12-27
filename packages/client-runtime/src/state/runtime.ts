@@ -887,6 +887,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                 : Effect.never;
             case "available":
             case "offline":
+            case "parked":
             case "blocked":
               if (connectionState.lastFailure !== null) {
                 return Effect.fail(connectionState.lastFailure);

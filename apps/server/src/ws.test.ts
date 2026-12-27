@@ -122,6 +122,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
+import * as PeerPresence from "./peer/PeerPresence.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -439,6 +440,7 @@ const makeLayerConfigSources = () => {
     ExternalLauncher.layer,
     SessionStore.layer,
     PairingGrantStore.layer,
+    PeerPresence.layer,
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({
@@ -2140,6 +2142,68 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("tells only clients that ask for it that a linked environment came online", () =>
+  Effect.gen(function* () {
+    const phone = EnvironmentId.make("environment-phone");
+    const settings = yield* ServerSettings.ServerSettingsService;
+    for (const environmentOnline of [true, false]) {
+      const id = `config-online-${environmentOnline}`;
+      let listened = false;
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Queue.offerAll(responses, response.values).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer(id).pipe(
+            Layer.provide(
+              Layer.merge(
+                layerServerConfigRpcServices(id),
+                Layer.mock(PeerPresence.PeerPresence)({
+                  announced: Stream.suspend(() => {
+                    listened = true;
+                    return Stream.make(phone);
+                  }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const requestId = RpcMessage.RequestId(id);
+      const next = Queue.take(responses).pipe(
+        Effect.tap(() => server.write(0, { _tag: "Ack", requestId })),
+      );
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: environmentOnline ? { environmentOnline } : {},
+        headers: Headers.empty,
+      });
+      assert.equal((yield* next).type, "snapshot");
+      if (environmentOnline) {
+        assert.deepEqual(yield* next, {
+          version: 1,
+          type: "environmentOnline",
+          payload: { environmentId: phone },
+        });
+      } else {
+        yield* settings.updateSettings({ defaultAutoPull: false });
+        assert.equal((yield* next).type, "settingsUpdated");
+      }
+      assert.equal(listened, environmentOnline);
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>

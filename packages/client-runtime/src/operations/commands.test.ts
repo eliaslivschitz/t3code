@@ -155,6 +155,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    wake: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
 
@@ -670,7 +671,10 @@ describe("V2 environment commands", () => {
       });
       yield* TestClock.adjust("2 minutes");
       expect(waiting.pollUnsafe()).toBeUndefined();
-      yield* SubscriptionRef.set(supervisor.state, AVAILABLE_CONNECTION_STATE);
+      yield* SubscriptionRef.set(supervisor.state, {
+        ...CONNECTED_STATE,
+        phase: "parked" as const,
+      });
       expect((yield* Fiber.join(waiting))._tag).toBe("RpcClientError");
       expect(commands.map((command) => command.commandId)).toEqual([
         "command-host-gone-false",

@@ -35,6 +35,8 @@ function noticeTitle(
       return resolve(msg`${{ environment }} is unavailable`);
     case "available":
       return resolve(msg`${{ environment }} is disconnected`);
+    case "away":
+      return resolve(msg`${{ environment }} is away`);
     case "connected":
       return "";
   }
@@ -84,6 +86,7 @@ function noticeDetail(
     case "unsupported":
       return resolve(msg("Use compatible versions of the app and server to connect."));
     case "available":
+    case "away":
     case "error":
       return resolve(RECONNECT_DETAIL[resource]);
     case "connected":

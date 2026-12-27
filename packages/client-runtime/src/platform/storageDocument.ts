@@ -42,6 +42,8 @@ export const ConnectionCatalogDocument = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
   lastConnectedRoutes: Schema.optionalKey(Schema.Array(StoredLastConnectedRoute)),
+  // Environments that were away when last tried, so the next cold start retries them quietly.
+  awayEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -152,7 +154,11 @@ export function registerConnectionInCatalog(
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
-  const routed = setRoutesInCatalog(document, environmentId, routes);
+  const routed = setConnectionAwayInCatalog(
+    setRoutesInCatalog(document, environmentId, routes),
+    environmentId,
+    false,
+  );
   const next =
     routed.removedEnvironmentIds?.includes(environmentId) === true
       ? {
@@ -187,7 +193,11 @@ export function removeConnectionFromCatalog(
   environmentId: EnvironmentId,
   options?: { readonly preservePin?: boolean },
 ): ConnectionCatalogDocument {
-  const next = setRoutesInCatalog(document, environmentId, []);
+  const next = setConnectionAwayInCatalog(
+    setRoutesInCatalog(document, environmentId, []),
+    environmentId,
+    false,
+  );
   return {
     ...next,
     removedEnvironmentIds: [
@@ -258,6 +268,22 @@ export function setConnectionPinnedInCatalog(
   return {
     ...document,
     pinnedEnvironmentIds: pinned ? [...without, environmentId] : without,
+  };
+}
+
+export function setConnectionAwayInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  away: boolean,
+): ConnectionCatalogDocument {
+  const existing = document.awayEnvironmentIds ?? [];
+  const registered = document.targets.some((target) => target.environmentId === environmentId);
+  if (existing.includes(environmentId) === away || (away && !registered)) return document;
+  return {
+    ...document,
+    awayEnvironmentIds: away
+      ? [...existing, environmentId]
+      : removeCatalogValue(existing, (value) => value, environmentId),
   };
 }
 

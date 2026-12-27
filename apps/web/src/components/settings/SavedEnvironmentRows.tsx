@@ -128,6 +128,8 @@ export function savedBackendStatus(
           : resolve(msg("Connection failed")),
         tone: "error",
       };
+    case "away":
+      return { text: connectionStatusText(connection, resolve), tone: "muted" };
     case "offline":
       return { text: resolve(msg("Offline")), tone: "muted" };
     case "available":
@@ -431,6 +433,16 @@ export function SavedBackendListRow({
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
           appearance="icon"
         />
+      ) : null}
+      {enabled && environment.connection.phase === "away" ? (
+        <Button
+          type="button"
+          variant="ghost-muted"
+          size="xs"
+          onClick={() => void retryNow(environmentId)}
+        >
+          <T>Retry now</T>
+        </Button>
       ) : null}
       <span className="group/pin inline-flex">
         <SharedTooltipTrigger

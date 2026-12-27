@@ -133,6 +133,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    wake: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
@@ -2182,6 +2183,15 @@ describe("environment query lifecycle", () => {
       state: queryConnectionState({
         network: "offline",
         phase: "offline",
+        stage: null,
+        lastFailure: OFFLINE_QUERY_FAILURE,
+      }),
+      expectedFailure: OFFLINE_QUERY_FAILURE,
+    },
+    {
+      condition: "once the environment counts as away",
+      state: queryConnectionState({
+        phase: "parked",
         stage: null,
         lastFailure: OFFLINE_QUERY_FAILURE,
       }),

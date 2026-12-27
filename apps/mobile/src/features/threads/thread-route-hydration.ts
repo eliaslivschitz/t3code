@@ -28,6 +28,7 @@ export function threadRouteIsHydrating(input: {
   // Only a first attempt is worth waiting out; a reconnecting environment has already failed.
   if (
     input.connectionState === "available" ||
+    input.connectionState === "away" ||
     input.connectionState === "offline" ||
     input.connectionState === "reconnecting" ||
     input.connectionState === "error"
@@ -67,6 +68,7 @@ export function threadRouteConnectionWait(input: {
     case "available":
     case "connecting":
       return "connecting";
+    case "away":
     case "offline":
     case "reconnecting":
     case "error":

@@ -21,6 +21,7 @@ export function deriveAssetUrlState(input: {
     return input.shared;
   }
   if (
+    input.connectionPhase === "away" ||
     input.connectionPhase === "offline" ||
     input.connectionPhase === "reconnecting" ||
     input.connectionPhase === "error" ||

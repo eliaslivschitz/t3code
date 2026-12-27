@@ -1180,6 +1180,8 @@ function connectionStateText(
       return gt`Client not supported`;
     case "error":
       return gt`Connection failed`;
+    case "away":
+      return gt({ context: "connection status" })`Away`;
     case "offline":
       return gt`Offline`;
     case "available":

@@ -152,6 +152,13 @@ describe("multi-environment workspace initial shell loading", () => {
       });
       expect(workspaceConnectionStatusPresentation(leftOut)).toBeNull();
 
+      // So is one that is away, whatever its host reports.
+      registry.set(h.presentationByEnv.get(ENV_B)!, makePresentation(ENV_B, "away"));
+      const away = registry.get(h.workspaceAtom);
+      expect(away.hasPendingInitialShellSnapshot).toBe(false);
+      expect(deriveHomeEmptyState(away, 0)).toMatchObject({ title: "No projects found" });
+      expect(workspaceConnectionStatusPresentation(away)).toBeNull();
+
       // Once that alwaysOn: false env B connects, Home waits for its first snapshot.
       registry.set(
         h.presentationByEnv.get(ENV_B)!,
@@ -248,6 +255,24 @@ describe("multi-environment workspace initial shell loading", () => {
         title: "No projects found",
         loading: false,
       });
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("reports the only machine as not connected while it is away, without loading", () => {
+    const h = makeWorkspaceHarness({
+      presentations: new Map([[ENV_A, makePresentation(ENV_A, "away")]]),
+      shells: new Map([[ENV_A, { ...emptyLiveShell(), status: "synchronizing" }]]),
+    });
+    const registry = AtomRegistry.make();
+    try {
+      expect(workspaceConnectionStatusPresentation(registry.get(h.workspaceAtom))).toEqual({
+        label: "Not connected",
+        showsProgress: false,
+      });
+      registry.set(h.shellByEnv.get(ENV_A)!, { ...EMPTY_SHELL_STATE, status: "synchronizing" });
+      expect(deriveHomeEmptyState(registry.get(h.workspaceAtom), 0).loading).toBe(false);
     } finally {
       registry.dispose();
     }

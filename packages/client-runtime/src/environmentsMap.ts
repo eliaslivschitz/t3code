@@ -157,6 +157,7 @@ function routeState(environment: FleetEnvironmentInput, routeId: string): FleetR
       return "trying";
     case "unsupported":
     case "available":
+    case "away":
       return "idle";
     case "reconnecting":
     case "error":
@@ -437,7 +438,10 @@ function foldGroup(node: FleetNode): FleetFoldGroup | null {
   if (node.phase === "unsupported") return "update";
   if (!node.enabled) return "off";
   // One still dialling stays a card: it is about to change, and the user is watching it.
-  return node.phase === "offline" || node.phase === "error" || node.phase === "available"
+  return node.phase === "offline" ||
+    node.phase === "away" ||
+    node.phase === "error" ||
+    node.phase === "available"
     ? "offline"
     : null;
 }

@@ -63,6 +63,7 @@ export interface PullRequestsSearch extends PullRequestListPreferences {
 
 const SEARCH_DEBOUNCE_MS = 250;
 const UNREACHABLE_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
+  "away",
   "offline",
   "reconnecting",
   "error",

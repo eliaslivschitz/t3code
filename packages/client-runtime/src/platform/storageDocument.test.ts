@@ -30,6 +30,7 @@ import {
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setConnectionAwayInCatalog,
   setLastConnectedRouteInCatalog,
 } from "./storageDocument.ts";
 
@@ -371,6 +372,20 @@ describe("ConnectionCatalogDocument", () => {
     const bearerOnly = setRoutesInCatalog(withRelay, ENVIRONMENT_ID, [BEARER_TARGET]);
     expect(bearerOnly.credentials).toHaveLength(1);
     expect(bearerOnly.remoteDpopTokens).toEqual([]);
+  });
+
+  it("remembers an away environment until it answers, is paired again, or is removed", () => {
+    const registration = new RelayConnectionRegistration({ target: RELAY_TARGET });
+    const saved = registerConnectionInCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT, registration);
+    const away = setConnectionAwayInCatalog(saved, ENVIRONMENT_ID, true);
+
+    expect(away.awayEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+    expect(setConnectionAwayInCatalog(away, ENVIRONMENT_ID, true)).toBe(away);
+    expect(
+      setConnectionAwayInCatalog(away, ENVIRONMENT_ID, false).awayEnvironmentIds ?? [],
+    ).toEqual([]);
+    expect(registerConnectionInCatalog(away, registration).awayEnvironmentIds ?? []).toEqual([]);
+    expect(removeConnectionFromCatalog(away, ENVIRONMENT_ID).awayEnvironmentIds ?? []).toEqual([]);
   });
 
   it("remembers the last connected route and prunes it when removed or cleared", () => {

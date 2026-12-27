@@ -630,6 +630,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Relay.setStatus(relayWake, { status: "online", checkedAt: "2026-06-06T00:10:00Z" }),
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(relayWake, { minGeneration: 1 }),
+
+        // The same news reaches one that was given up as away.
+        Connection.setEndpoint(relayWake, { failSocketOpen: true }),
+        Story.Host.dropSockets(relayWake),
+        Connection.stepUntil(relayWake, { step: "5 seconds", maxSteps: 60, phase: "parked" }),
+        Story.Relay.refreshDiscovery(),
+        Story.settle(1),
+        Story.Client.expectPhase(relayWake, "parked"),
+        Connection.setEndpoint(relayWake, { failSocketOpen: false }),
+        Story.Relay.setStatus(relayWake, { status: "online", checkedAt: "2026-06-06T00:20:00Z" }),
+        Story.Relay.refreshDiscovery(),
+        Story.Client.awaitConnected(relayWake, { minGeneration: 2 }),
       );
     },
   );
@@ -974,6 +986,157 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("parks a machine that is away, and dials it only when it may be back", () => {
+    const box = Story.Host.define("env-away", {
+      label: "Phone",
+      httpBaseUrl: "http://192.168.1.70:3773",
+    });
+    const untilParked = Connection.stepUntil(box, {
+      step: "5 seconds",
+      maxSteps: 60,
+      phase: "parked",
+    });
+    const away = { phase: "away", error: null, traceId: null } as const;
+
+    return Story.make({ name: "away-machine-parks", hosts: [box] })(
+      Connection.setEndpoint(box, { failSocketOpen: true }),
+      Story.Client.registerBearer(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: { phase: "reconnecting" } }),
+      untilParked,
+      Connection.expectState(box, { phase: "parked", presented: away }),
+      Connection.expectTransport(box, { socketCount: 6 }),
+      Connection.expectStorage(box, { away: true }),
+      Story.advance("1 hour"),
+      Connection.expectTransport(box, { socketCount: 6 }),
+
+      // Focus and network changes get one attempt between them each minute.
+      Story.Network.wakeup("application-focused"),
+      Story.Client.awaitPhase(box, "connecting"),
+      Connection.expectState(box, { presented: away }),
+      Story.Client.awaitPhase(box, "parked"),
+      Story.Network.wakeup("network-changed"),
+      Story.Network.wakeup("application-active"),
+      Story.advance("59 seconds"),
+      Story.settle(),
+      Connection.expectState(box, { phase: "parked", presented: away }),
+      Connection.expectTransport(box, { socketCount: 7 }),
+      Story.advance("1 second"),
+      Story.Network.wakeup("application-active"),
+      Story.Client.awaitPhase(box, "connecting"),
+      Story.Client.awaitPhase(box, "parked"),
+      Connection.expectTransport(box, { socketCount: 8 }),
+
+      // Word that it may be back climbs the whole ladder without showing it.
+      Story.Client.wake(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: away }),
+      untilParked,
+      Connection.expectTransport(box, { socketCount: 14 }),
+
+      // Only the user makes the retries visible.
+      Story.Client.retryNow(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: { phase: "reconnecting" } }),
+      Connection.expectStorage(box, { away: false }),
+      untilParked,
+      Connection.expectTransport(box, { socketCount: 20 }),
+
+      // The next app start dials it quietly, and an answer ends the absence.
+      Story.Client.restart(),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: away }),
+      Connection.setEndpoint(box, { failSocketOpen: false }),
+      Story.advance("5 seconds"),
+      Story.Client.awaitConnected(box),
+      Connection.expectState(box, { presented: { phase: "connected" } }),
+      Connection.expectStorage(box, { away: false }),
+      Story.Host.dropSockets(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: { phase: "reconnecting" } }),
+    );
+  });
+
+  it.effect("dials a machine that is away when a connected one reports it online", () => {
+    const hub = Story.Host.define("env-hub", {
+      label: "Desktop",
+      httpBaseUrl: "http://192.168.1.71:3773",
+    });
+    const phone = Story.Host.define("env-announced", {
+      label: "Phone",
+      httpBaseUrl: "http://192.168.1.72:3773",
+    });
+    const switchedOff = Story.Host.define("env-switched-off", {
+      label: "Laptop",
+      httpBaseUrl: "http://192.168.1.73:3773",
+    });
+    const unsaved = Story.Host.define("env-unsaved", {
+      label: "Someone else's",
+      httpBaseUrl: "http://192.168.1.74:3773",
+    });
+
+    return Story.make({
+      name: "announced-machine-is-dialled",
+      hosts: [hub, phone, switchedOff, unsaved],
+    })(
+      Story.Client.registerBearer(hub),
+      Story.Client.awaitConnected(hub),
+      Story.Client.registerBearer(switchedOff),
+      Story.Client.awaitConnected(switchedOff),
+      Story.Client.setEnabled(switchedOff, false),
+      Connection.setEndpoint(phone, { failSocketOpen: true }),
+      Story.Client.registerBearer(phone),
+      Connection.stepUntil(phone, { step: "5 seconds", maxSteps: 60, phase: "parked" }),
+      Connection.expectTransport(phone, { socketCount: 6 }),
+
+      // The news may come before the machine can answer, so it climbs the whole ladder, quietly.
+      Connection.announceOnline(hub, phone),
+      Story.Client.awaitPhase(phone, "backoff"),
+      Connection.expectState(phone, { presented: { phase: "away" } }),
+      Connection.setEndpoint(phone, { failSocketOpen: false }),
+      Story.advance("5 seconds"),
+      Story.Client.awaitConnected(phone, { minGeneration: 1 }),
+      Connection.expectTransport(phone, { socketCount: 8 }),
+
+      // News about a connected, switched off or unsaved machine, and about the reporter, is ignored.
+      Connection.announceOnline(hub, phone),
+      Connection.announceOnline(hub, switchedOff),
+      Connection.announceOnline(hub, unsaved),
+      Connection.announceOnline(hub, hub),
+      Story.settle(),
+      Story.advance("1 minute"),
+      Connection.expectTransport(hub, { socketCount: 1 }),
+      Connection.expectTransport(phone, { socketCount: 8 }),
+      Connection.expectTransport(switchedOff, { socketCount: 1 }),
+      Connection.expectTransport(unsaved, { socketCount: 0 }),
+
+      // It is told once: a later drop waits for new news, not for the old one.
+      Connection.setEndpoint(phone, { failSocketOpen: true }),
+      Story.Host.dropSockets(phone),
+      Connection.stepUntil(phone, { step: "5 seconds", maxSteps: 60, phase: "parked" }),
+      Story.Client.reconnect(hub),
+      Story.settle(),
+      Story.Client.expectPhase(phone, "parked"),
+    );
+  });
+
+  it.effect("never parks the app's own backend", () => {
+    const primary = Story.Host.define("env-own-backend", {
+      label: "This computer",
+      httpBaseUrl: "http://127.0.0.1:3773",
+    });
+    return Story.make({ name: "own-backend-keeps-retrying", hosts: [primary] })(
+      Connection.setEndpoint(primary, { failSocketOpen: true }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitPhase(primary, "backoff"),
+      Connection.stepUntil(primary, { step: "10 seconds", maxSteps: 60, phase: "parked" }),
+      Connection.expectState(primary, { minAttempt: 7, presented: { phase: "reconnecting" } }),
+      Connection.setEndpoint(primary, { failSocketOpen: false }),
+      Story.advance("31 seconds"),
+      Story.Client.awaitConnected(primary),
+    );
+  });
+
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
       label: "Approval Box",
@@ -1012,6 +1175,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpRequests: { pathname: "/oauth/token", minIncrease: 3 },
       }),
       Connection.expectState(approvalBox, { minAttempt: 4 }),
+      // A wait for approval never counts as the machine being away.
+      Connection.stepUntil(approvalBox, { step: "4 seconds", maxSteps: 8, phase: "parked" }),
+      Connection.expectState(approvalBox, { minAttempt: 8, presented: { phase: "reconnecting" } }),
     );
   });
 

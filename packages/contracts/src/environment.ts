@@ -230,6 +230,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves a thread's stream, history pages and item detail to a link's session
       (`PEER_LINK_THREAD_STREAM_ROUTE`), so a client of the linking environment can read it. */
   linkThreadStream: Schema.optionalKey(Schema.Boolean),
+  /** Takes a linked environment's word that it is online (`PEER_LINK_PRESENCE_ROUTE`) and passes it
+      on to its clients as `environmentOnline`. */
+  linkPresence: Schema.optionalKey(Schema.Boolean),
   /** Has a Chrome that T3 can manage, and shares it with full-access links
       (`PEER_LINK_BROWSER_ROUTE`). Never set for a Chrome this server itself reaches over a link. */
   linkMyChrome: Schema.optionalKey(Schema.Boolean),

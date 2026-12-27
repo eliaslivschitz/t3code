@@ -158,4 +158,28 @@ describe("connection presentation", () => {
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
   });
+
+  it("shows a machine that is away quietly, and still shows what needs the user", () => {
+    const lastFailure = new ConnectionTransientError({ reason: "timeout", detail: "No answer." });
+    for (const phase of ["connecting", "backoff", "parked"] as const) {
+      const connection = presentConnectionState(
+        supervisorState({ phase, away: true, attempt: 6, lastFailure }),
+      );
+      expect(connection).toEqual({ phase: "away", error: null, traceId: null });
+      expect(connectionStatusText(connection)).toBe("Away");
+    }
+    const present = (overrides: Partial<SupervisorConnectionState>) =>
+      presentConnectionState(supervisorState({ away: true, ...overrides }));
+    expect(
+      present({
+        phase: "backoff",
+        lastFailure: new ConnectionTransientError({
+          reason: "approval-pending",
+          detail: "Approve this device.",
+        }),
+      }).awaitingApproval,
+    ).toBe(true);
+    expect(present({ phase: "blocked" }).phase).toBe("error");
+    expect(present({ phase: "offline" }).phase).toBe("offline");
+  });
 });

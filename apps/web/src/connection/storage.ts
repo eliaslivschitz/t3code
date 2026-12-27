@@ -11,6 +11,7 @@ import {
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
+  setConnectionAwayInCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
   setLastConnectedRouteInCatalog,
@@ -826,6 +827,10 @@ export const layer = Layer.effectContext(
         Effect.map(lastConnectedRoutesFromCatalog),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
+      listAway: catalog.read.pipe(
+        Effect.map((document) => document.awayEnvironmentIds ?? []),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -876,6 +881,11 @@ export const layer = Layer.effectContext(
           .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
           .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause)));
       }),
+      setAway: Effect.fn("Persistence.ConnectionRegistrationStore.setAway")((environmentId, away) =>
+        catalog
+          .update((document) => setConnectionAwayInCatalog(document, environmentId, away))
+          .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause))),
+      ),
     });
     const profileStore = ProfileStore.make({
       get: (connectionId) =>

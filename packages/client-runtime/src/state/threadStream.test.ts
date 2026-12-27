@@ -299,6 +299,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         connect: Effect.void,
         disconnect: Effect.void,
         retryNow: Effect.void,
+        wake: Effect.void,
       });
 
       const cache = Persistence.EnvironmentCacheStore.of({

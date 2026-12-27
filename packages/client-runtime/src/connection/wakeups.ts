@@ -2,6 +2,8 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
+import type { SupervisorConnectionPhase } from "./model.ts";
+
 export type ConnectionWakeup =
   | "application-active"
   | "application-active-probe"
@@ -44,8 +46,12 @@ export function shouldRelistAccountAfterWakeup(reason: ConnectionWakeup): boolea
 }
 
 // Focus fires on every window switch; any wakeup would arm a running probe's silent-socket check.
-export function reachesConnectionSupervisor(reason: ConnectionWakeup): boolean {
-  return reason !== "application-focused";
+// A parked supervisor has no socket to probe, and focus is how a visible window notices a return.
+export function reachesConnectionSupervisor(
+  reason: ConnectionWakeup,
+  phase: SupervisorConnectionPhase,
+): boolean {
+  return reason !== "application-focused" || phase === "parked";
 }
 
 export class ConnectionWakeups extends Context.Service<

@@ -31,6 +31,7 @@ import * as LinkedChrome from "./peer/LinkedChrome.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PeerPresence from "./peer/PeerPresence.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
@@ -2356,6 +2357,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const peerPresence = yield* PeerPresence.PeerPresence;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2823,6 +2825,16 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              const environmentOnlineUpdates =
+                input.environmentOnline === true
+                  ? peerPresence.announced.pipe(
+                      Stream.map((environmentId) => ({
+                        version: 1 as const,
+                        type: "environmentOnline" as const,
+                        payload: { environmentId },
+                      })),
+                    )
+                  : Stream.empty;
               // A telemetry status change rides on a settings push, so every client version
               // reads it. The stream starts with the current status, compared with the snapshot
               // above: a change between the two, such as a shell that answered, is not lost.
@@ -2872,7 +2884,10 @@ export const layerServerConfigWsRpc = (options: {
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        usageLimitSourceUpdates,
+                        Stream.merge(hostPressureUpdates, environmentOnlineUpdates),
+                      ),
                     ),
                   ),
                 ),
@@ -5713,6 +5728,7 @@ export const layer = Layer.unwrap(
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
+    const peerPresence = yield* PeerPresence.PeerPresence;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const magicComposer = yield* MagicComposer.MagicComposer;
@@ -5785,6 +5801,7 @@ export const layer = Layer.unwrap(
                   ),
                   Layer.succeed(ResponseTimes.ResponseTimes, responseTimes),
                   Layer.succeed(UserQuestionsService.UserQuestionsService, userQuestions),
+                  Layer.succeed(PeerPresence.PeerPresence, peerPresence),
                 ),
               ),
               Layer.provide(

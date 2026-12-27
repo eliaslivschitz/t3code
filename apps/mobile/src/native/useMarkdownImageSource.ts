@@ -52,6 +52,7 @@ export function useMarkdownImageSource(props: {
         media === null ||
         media.access === "unavailable" ||
         httpBaseUrl === null ||
+        connectionPhase === "away" ||
         connectionPhase === "offline" ||
         connectionPhase === "error" ||
         connectionPhase === "unsupported" ||

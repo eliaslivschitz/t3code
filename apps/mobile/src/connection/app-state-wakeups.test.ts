@@ -27,6 +27,6 @@ describe("mobileApplicationActiveWakeup", () => {
     expect(Wakeups.shouldResubscribeAfterWakeup("application-active-held")).toBe(false);
     expect(Wakeups.shouldRelistAccountAfterWakeup("application-active-held")).toBe(false);
     expect(Wakeups.resetsRetryBackoff("application-active-held")).toBe(true);
-    expect(Wakeups.reachesConnectionSupervisor("application-active-held")).toBe(true);
+    expect(Wakeups.reachesConnectionSupervisor("application-active-held", "connected")).toBe(true);
   });
 });

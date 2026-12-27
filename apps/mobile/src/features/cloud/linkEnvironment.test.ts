@@ -138,6 +138,7 @@ const linkedSupervisor = Effect.gen(function* () {
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    wake: Effect.void,
   });
 });
 

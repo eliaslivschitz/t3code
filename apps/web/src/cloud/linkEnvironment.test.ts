@@ -111,6 +111,7 @@ function layerRegistry(options?: {
           connect: Effect.void,
           disconnect: Effect.void,
           retryNow: Effect.void,
+          wake: Effect.void,
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       });
       const supervisors = new Map([

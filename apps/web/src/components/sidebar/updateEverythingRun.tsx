@@ -384,7 +384,7 @@ function followHandedOffServers(
         ).pipe(
           Stream.map((state) => AsyncResult.getOrElse(state, () => AVAILABLE_CONNECTION_STATE)),
         ),
-        retryNow: environmentCatalog.retryNow
+        wake: environmentCatalog.wake
           .run(appAtomRegistry, server.environmentId)
           .pipe(Effect.ignoreCause),
       }),

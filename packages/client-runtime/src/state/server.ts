@@ -440,11 +440,10 @@ export function validateServerUpdateReadyEvent(
 }
 
 /**
- * The sleep before each nudge is the pacer: a connection that fails instantly
- * re-enters backoff immediately and would otherwise spin a tight retry loop.
- *
- * Callers fork this as a child of the update command so it is interrupted as
- * soon as the update settles, whether it succeeds, fails, or times out.
+ * The sleep before each nudge is the pacer: a connection that fails instantly re-enters
+ * backoff immediately and would otherwise spin a tight retry loop. A restart can outlast the
+ * attempts before parking, so a parked one is nudged too. Callers fork this as a child of the
+ * update command, so it ends when the update settles.
  */
 export function nudgeReconnectDuringUpdateRestart(input: {
   readonly stateChanges: Stream.Stream<
@@ -454,17 +453,18 @@ export function nudgeReconnectDuringUpdateRestart(input: {
     },
     unknown
   >;
-  readonly retryNow: Effect.Effect<void>;
+  readonly wake: Effect.Effect<void>;
   readonly interval?: Duration.Duration;
 }): Effect.Effect<void> {
   return input.stateChanges.pipe(
     Stream.filter(
       (state) =>
         state.phase === "backoff" ||
+        state.phase === "parked" ||
         (state.phase === "blocked" && state.lastFailure?.reason === "authentication"),
     ),
     Stream.runForEach(() =>
-      Effect.sleep(input.interval ?? Duration.seconds(1)).pipe(Effect.andThen(input.retryNow)),
+      Effect.sleep(input.interval ?? Duration.seconds(1)).pipe(Effect.andThen(input.wake)),
     ),
     Effect.timeoutOption(SERVER_UPDATE_RESUME_TIMEOUT),
     Effect.ignore,
@@ -882,7 +882,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
 
     yield* nudgeReconnectDuringUpdateRestart({
       stateChanges: environmentRegistry.stateChanges(target.environmentId),
-      retryNow: environmentRegistry.retryNow(target.environmentId),
+      wake: environmentRegistry.wake(target.environmentId),
     }).pipe(Effect.forkChild);
 
     if (result.method === "desktop-app" && desktopCommitLostTransport) {

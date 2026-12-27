@@ -59,6 +59,7 @@ export interface InMemoryStorage {
   readonly disabledEnvs: Set<EnvironmentId>;
   readonly removedEnvs: Set<EnvironmentId>;
   readonly pinnedEnvs: Set<EnvironmentId>;
+  readonly awayEnvs: Set<EnvironmentId>;
   readonly lastConnectedRoutes: Map<EnvironmentId, string>;
   readonly awaitLastConnectedRoute: (
     environmentId: EnvironmentId,
@@ -138,6 +139,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const disabledEnvs = new Set<EnvironmentId>();
   const removedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
+  const awayEnvs = new Set<EnvironmentId>();
   const lastConnectedRoutes = new Map<EnvironmentId, string>();
   const lastConnectedRouteWaiters = new Set<() => void>();
   const notifyLastConnectedRouteWaiters = () => {
@@ -187,6 +189,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     disabledEnvs,
     removedEnvs,
     pinnedEnvs,
+    awayEnvs,
     lastConnectedRoutes,
     awaitLastConnectedRoute,
     profiles,
@@ -217,6 +220,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
           ),
+          listAway: Effect.sync(() => Array.from(awayEnvs)),
         }),
       );
 
@@ -248,6 +252,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
+              awayEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
@@ -307,6 +312,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }
             targetsByEnv.delete(environmentId);
             disabledEnvs.delete(environmentId);
+            awayEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
             removedEnvs.add(environmentId);
@@ -339,6 +345,11 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
                 lastConnectedRoutes.set(environmentId, routeId);
                 notifyLastConnectedRouteWaiters();
               }
+            }),
+          setAway: (environmentId, away) =>
+            Effect.sync(() => {
+              if (away) awayEnvs.add(environmentId);
+              else awayEnvs.delete(environmentId);
             }),
         }),
       );

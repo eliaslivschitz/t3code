@@ -82,7 +82,8 @@ export function createEnvironmentShellSummaryAtom(input: {
         // connected — never while it is in backoff, awaiting approval, blocked, or offline.
         const canFetchInitialSnapshot =
           phase === undefined || phase === "connected" || phase === "connecting";
-        hasSynchronizingShell ||= isSynchronizing;
+        // The shell of a machine that is away stays synchronizing until it returns.
+        hasSynchronizingShell ||= isSynchronizing && phase !== "away";
         hasPendingInitialSnapshot ||= missingSnapshot && isSynchronizing && canFetchInitialSnapshot;
         if (firstError === null) {
           firstError = Option.getOrNull(state.error)?.message ?? null;

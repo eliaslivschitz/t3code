@@ -91,6 +91,8 @@ export function connectionFloatingStatus(
       );
     case "available":
       return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
+    case "away":
+      return unavailable(resolve(msg`${{ environment: environmentLabel }} is away`));
     case "connecting":
     case "reconnecting":
     case "connected":

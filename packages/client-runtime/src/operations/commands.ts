@@ -421,7 +421,10 @@ const nextSession = (
       Stream.runHead,
     ),
     SubscriptionRef.changes(supervisor.state).pipe(
-      Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
+      Stream.filter(
+        (state) =>
+          state.phase === "available" || state.phase === "parked" || state.phase === "blocked",
+      ),
       Stream.runHead,
       Effect.as(Option.none()),
     ),

@@ -70,7 +70,9 @@ T3Code+ and T3 Lite have Tailscale built in, so the phone needs no Tailscale app
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
-### Machines that are often offline
+### Machines that are away or often offline
+
+After several failed attempts in a row, T3 Code shows a machine as **Away** and stops dialling it, which saves battery. It tries again when you choose **Retry now**, when a connected machine that it links to reports it back online, and at most once a minute when you return to the app or your network changes.
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 

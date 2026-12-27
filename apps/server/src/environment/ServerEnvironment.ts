@@ -335,6 +335,7 @@ export const make = Effect.gen(function* () {
       mcpModeLimitHeader: true,
       linkFence: true,
       linkThreadStream: true,
+      linkPresence: true,
       ...(findMyChromeExecutable(hostPlatform, yield* HostProcess.Environment) === null
         ? {}
         : { linkMyChrome: true }),

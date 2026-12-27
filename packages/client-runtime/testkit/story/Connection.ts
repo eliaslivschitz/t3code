@@ -172,6 +172,16 @@ export const Connection = {
     });
   },
 
+  announceOnline(through: HostRef, box: HostRef): StoryStep {
+    return doStep(`${through.environmentId} reports ${box.environmentId} online`, (state) => {
+      state.host(through).pushServerConfig({
+        version: 1,
+        type: "environmentOnline",
+        payload: { environmentId: box.environmentId },
+      });
+    });
+  },
+
   checkHttpOrigin(box: HostRef): StoryStep {
     return doStep(`trigger checkHttpOrigin on ${box.environmentId}`, (state) =>
       state.registry().run(
@@ -612,6 +622,7 @@ export const Connection = {
     box: HostRef,
     expected: {
       readonly disabled?: boolean;
+      readonly away?: boolean;
       readonly hasTargets?: boolean;
       readonly hasServerConfigCache?: boolean;
       readonly ownedDataCleared?: boolean;
@@ -622,6 +633,8 @@ export const Connection = {
     return expectStep(`${box.environmentId} persisted storage`, (state) => {
       if (expected.disabled !== undefined)
         expect(state.storage.disabledEnvs.has(box.environmentId)).toBe(expected.disabled);
+      if (expected.away !== undefined)
+        expect(state.storage.awayEnvs.has(box.environmentId)).toBe(expected.away);
       if (expected.hasTargets !== undefined)
         expect(state.storage.targetsByEnv.has(box.environmentId)).toBe(expected.hasTargets);
       if (expected.hasServerConfigCache !== undefined) {
