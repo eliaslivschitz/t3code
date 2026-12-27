@@ -19,6 +19,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -76,6 +77,11 @@ const rowToQuestion = (row: QuestionRow): UserQuestion => ({
   updatedAt: decodeIso(row.updated_at),
   answeredAt: row.answered_at === null ? null : decodeIso(row.answered_at),
 });
+
+const MAX_ORIGINAL_TEXT_CHARS = 16_000;
+const MAX_BACKFILL_THREADS = 500;
+const clipOriginal = (text: string) =>
+  text.length <= MAX_ORIGINAL_TEXT_CHARS ? text : text.slice(0, MAX_ORIGINAL_TEXT_CHARS);
 
 const questionIdFor = (threadId: string, messageId: string) => `uq:${threadId}:${messageId}`;
 
@@ -138,6 +144,7 @@ export class UserQuestionsService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const backfillRunning = yield* Ref.make(false);
 
   const recordPending: UserQuestionsService["Service"]["recordPending"] = Effect.fn(
     "UserQuestions.recordPending",
@@ -170,7 +177,7 @@ const make = Effect.gen(function* () {
         created_at, updated_at, answered_at
       ) VALUES (
         ${id}, ${input.threadId}, ${input.projectId}, ${input.threadTitle}, ${input.messageId}, ${input.runId},
-        ${shortQ}, ${input.text}, '', ${topic}, 'open', ${input.source},
+        ${shortQ}, ${clipOriginal(input.text)}, '', ${topic}, 'open', ${input.source},
         ${createdAt}, ${now}, NULL
       )
     `;
@@ -248,7 +255,7 @@ const make = Effect.gen(function* () {
         created_at, updated_at, answered_at
       ) VALUES (
         ${id}, ${input.threadId}, ${input.projectId}, ${input.threadTitle}, ${input.messageId}, ${input.runId},
-        ${shortQ}, ${input.userText}, ${shortA}, ${topic}, ${status}, ${source},
+        ${shortQ}, ${clipOriginal(input.userText)}, ${shortA}, ${topic}, ${status}, ${source},
         ${input.createdAt}, ${now}, ${answeredAt}
       )
     `;
@@ -381,118 +388,130 @@ const make = Effect.gen(function* () {
 
   const backfill: UserQuestionsService["Service"]["backfill"] = Effect.fn("UserQuestions.backfill")(
     function* (input) {
-      const limitThreads = input.limitThreads ?? 500;
-      const threadRows = yield* sql<{
-        readonly thread_id: string;
-        readonly project_id: string;
-        readonly title: string;
-        readonly payload_json: string;
-      }>`
+      const acquired = yield* Ref.modify(backfillRunning, (running) =>
+        running ? [false, true] : [true, true],
+      );
+      if (!acquired) {
+        return yield* new UserQuestionsError({
+          message: "A question backfill is already running.",
+        });
+      }
+      return yield* Effect.gen(function* () {
+        const limitThreads = Math.min(input.limitThreads ?? 250, MAX_BACKFILL_THREADS);
+        const threadRows = yield* sql<{
+          readonly thread_id: string;
+          readonly project_id: string;
+          readonly title: string;
+          readonly payload_json: string;
+        }>`
       SELECT thread_id, project_id, title, payload_json
       FROM orchestration_v2_projection_threads
       WHERE deleted_at IS NULL
       ORDER BY updated_at DESC
       LIMIT ${limitThreads}
     `;
-      const now = DateTime.formatIso(yield* DateTime.now);
-      let scannedThreads = 0;
-      let scannedMessages = 0;
-      let inserted = 0;
-      let skippedExisting = 0;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        let scannedThreads = 0;
+        let scannedMessages = 0;
+        let inserted = 0;
+        let skippedExisting = 0;
 
-      for (const thread of threadRows) {
-        if (isSubagentThreadPayload(thread.payload_json)) {
-          continue;
-        }
-        scannedThreads += 1;
-        const msgRows = yield* sql<{
-          readonly message_id: string;
-          readonly run_id: string | null;
-          readonly role: string;
-          readonly created_at: string;
-          readonly payload_json: string;
-        }>`
+        for (const thread of threadRows) {
+          if (isSubagentThreadPayload(thread.payload_json)) {
+            continue;
+          }
+          scannedThreads += 1;
+          const msgRows = yield* sql<{
+            readonly message_id: string;
+            readonly run_id: string | null;
+            readonly role: string;
+            readonly created_at: string;
+            readonly payload_json: string;
+          }>`
         SELECT message_id, run_id, role, created_at, payload_json
         FROM orchestration_v2_projection_messages
         WHERE thread_id = ${thread.thread_id}
         ORDER BY created_at ASC
       `;
-        const messages = msgRows.flatMap((row) => {
-          const parsed = parseMessagePayload(row.payload_json);
-          if (parsed === undefined) return [];
-          return [
-            {
-              messageId: row.message_id,
-              runId: row.run_id,
-              role: row.role,
-              createdAt: row.created_at,
-              ...parsed,
-            },
-          ];
-        });
+          const messages = msgRows.flatMap((row) => {
+            const parsed = parseMessagePayload(row.payload_json);
+            if (parsed === undefined) return [];
+            return [
+              {
+                messageId: row.message_id,
+                runId: row.run_id,
+                role: row.role,
+                createdAt: row.created_at,
+                ...parsed,
+              },
+            ];
+          });
 
-        for (let idx = 0; idx < messages.length; idx += 1) {
-          const msg = messages[idx]!;
-          if (
-            msg.role !== "user" ||
-            msg.createdBy !== "user" ||
-            msg.hasNotification ||
-            msg.text === ""
-          ) {
-            continue;
-          }
-          scannedMessages += 1;
-          if (!looksLikeUserQuestion(msg.text)) continue;
-
-          let assistantText = "";
-          for (let next = idx + 1; next < messages.length; next += 1) {
-            const candidate = messages[next]!;
+          for (let idx = 0; idx < messages.length; idx += 1) {
+            const msg = messages[idx]!;
             if (
-              candidate.role === "user" &&
-              candidate.createdBy === "user" &&
-              !candidate.hasNotification
+              msg.role !== "user" ||
+              msg.createdBy !== "user" ||
+              msg.hasNotification ||
+              msg.text === ""
             ) {
-              break;
+              continue;
             }
-            if (candidate.role === "assistant" && candidate.text !== "") {
-              assistantText = candidate.text;
+            scannedMessages += 1;
+            if (!looksLikeUserQuestion(msg.text)) continue;
+
+            let assistantText = "";
+            for (let next = idx + 1; next < messages.length; next += 1) {
+              const candidate = messages[next]!;
+              if (
+                candidate.role === "user" &&
+                candidate.createdBy === "user" &&
+                !candidate.hasNotification
+              ) {
+                break;
+              }
+              if (candidate.role === "assistant" && candidate.text !== "") {
+                assistantText = candidate.text;
+              }
             }
-          }
-          const id = questionIdFor(thread.thread_id, msg.messageId);
-          const existing = yield* sql<{ readonly id: string }>`
+            const id = questionIdFor(thread.thread_id, msg.messageId);
+            const existing = yield* sql<{ readonly id: string }>`
           SELECT id FROM user_questions
           WHERE thread_id = ${thread.thread_id} AND message_id = ${msg.messageId}
           LIMIT 1
         `;
-          if (existing.length > 0) {
-            skippedExisting += 1;
-            continue;
-          }
-          const status = answerStatusFromReply(
-            assistantText,
-            assistantText === "" ? "interrupted" : "completed",
-          );
-          const shortQ = shortenQuestion(msg.text);
-          const shortA = assistantText === "" ? "" : shortenAnswer(assistantText);
-          const topic = classifyTopic(msg.text, thread.title);
-          const answeredAt = status === "answered" || status === "partial" ? msg.createdAt : null;
-          yield* sql`
+            if (existing.length > 0) {
+              skippedExisting += 1;
+              continue;
+            }
+            const status = answerStatusFromReply(
+              assistantText,
+              assistantText === "" ? "interrupted" : "completed",
+            );
+            const shortQ = shortenQuestion(msg.text);
+            const shortA = assistantText === "" ? "" : shortenAnswer(assistantText);
+            const topic = classifyTopic(msg.text, thread.title);
+            const answeredAt = status === "answered" || status === "partial" ? msg.createdAt : null;
+            yield* sql`
           INSERT OR IGNORE INTO user_questions (
             id, thread_id, project_id, thread_title, message_id, run_id,
             short_question, original_text, short_answer, topic, status, source,
             created_at, updated_at, answered_at
           ) VALUES (
             ${id}, ${thread.thread_id}, ${thread.project_id}, ${thread.title}, ${msg.messageId}, ${msg.runId},
-            ${shortQ}, ${msg.text}, ${shortA}, ${topic}, ${status}, 'backfill',
+            ${shortQ}, ${clipOriginal(msg.text)}, ${shortA}, ${topic}, ${status}, 'backfill',
             ${msg.createdAt}, ${now}, ${answeredAt}
           )
         `;
-          inserted += 1;
+            inserted += 1;
+          }
         }
-      }
-      return { scannedThreads, scannedMessages, inserted, skippedExisting };
+        return { scannedThreads, scannedMessages, inserted, skippedExisting };
+      }).pipe(Effect.ensuring(Ref.set(backfillRunning, false)));
     },
-    Effect.mapError(toUserQuestionsError("backfill")),
+    Effect.mapError((cause) =>
+      isUserQuestionsError(cause) ? cause : toUserQuestionsError("backfill")(cause),
+    ),
   );
 
   return UserQuestionsService.of({

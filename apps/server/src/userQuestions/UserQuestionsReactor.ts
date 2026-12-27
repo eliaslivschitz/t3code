@@ -81,8 +81,8 @@ const make = Effect.gen(function* () {
       readonly payload_json: string;
     }>`
       SELECT message_id, role, created_at, payload_json
-      FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${threadId} AND run_id = ${run.id}
+      FROM orchestration_v2_projection_messages INDEXED BY orchestration_v2_projection_messages_run_idx
+      WHERE run_id = ${run.id} AND thread_id = ${threadId}
       ORDER BY created_at ASC
     `;
     let userMsg:
@@ -148,7 +148,7 @@ const make = Effect.gen(function* () {
     function* () {
       const threads = yield* KeyedLock.makeRunner<ThreadId>();
       yield* forkParked(
-        Stream.runForEach(engine.streamDomainEvents, (event) =>
+        Stream.runForEach(engine.streamReactorEvents("lifecycle"), (event) =>
           terminalRun(event) === null ? Effect.void : threads.run(event.threadId, handle(event)),
         ).pipe(
           Effect.catchCause((cause) =>

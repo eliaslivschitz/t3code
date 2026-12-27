@@ -178,6 +178,19 @@ describe("UserQuestionsService", () => {
       const filtered = yield* service.list({ query: "nginx" });
       expect(filtered.total).toBe(1);
       expect(filtered.items[0]?.topic).toBe("VPS · Docker · Coolify");
+
+      const hugeText = `איך פותרים את הבעיה הזאת? ${"א".repeat(20_000)}`;
+      yield* service.recordPending({
+        threadId,
+        projectId,
+        threadTitle: "Huge prompt",
+        messageId: MessageId.make("msg-huge"),
+        runId: null,
+        text: hugeText,
+        source: "turnEnd",
+      });
+      const hugeList = yield* service.list({ query: "פותרים" });
+      expect(hugeList.items[0]?.originalText.length).toBe(16_000);
     }).pipe(Effect.provide(makeTestLayer())),
   );
 });
