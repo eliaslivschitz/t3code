@@ -302,7 +302,13 @@ class Menu {
     };
     this.reset();
     const presets = edit.presets.filter((p) => p.quickPick);
-    const allowed = new Set(presets.map((preset) => pipeline(preset.graph())));
+    // A matching topology does not say which voice or thresholds a saved filter uses.
+    const allowed = new Set(
+      presets
+        .map((preset) => preset.graph())
+        .filter((graph) => !graph.nodes.some((node) => needsVoice(node.type)))
+        .map(pipeline),
+    );
     const saved = shelf.canvases
       .filter(
         ({ graph, dictationApproved }) =>

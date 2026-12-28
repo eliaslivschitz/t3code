@@ -277,7 +277,7 @@ async function work(key: string, entry: Entry) {
       if (last) {
         // Keep the last gated samples in the trial history without committing final words twice.
         if (reply.activity?.length) moving(key, entry, { activity: reply.activity, working: [] });
-        const save = entry.learning?.candidate();
+        const save = entry.learning?.candidate(!entry.stopOnQuiet);
         if (save) candidate = { key, save };
         return post({
           op: "finished",

@@ -97,7 +97,8 @@ export interface ChainProblem {
 }
 export interface VoiceProfile {
   reference(model: string, anchor: Float32Array): Promise<Float32Array>;
-  observe(model: string, vector: Float32Array, similarity: number): void;
+  /** Sample offset is present only for a verified, unclipped half-second. */
+  observe(model: string, vector: Float32Array, similarity: number, acceptedAt?: number): void;
 }
 export interface ChainHost {
   readonly profile?: VoiceProfile | undefined;

@@ -180,6 +180,51 @@ const USUAL = ["mic > engine > draft"],
     hexOtherModelEnabled: false,
   },
   MADE: readonly Made[] = [
+    {
+      title: "בלי Hex",
+      zipformerTitle: "עברית חיה · Zipformer",
+      quickPick: true,
+      local: true,
+      note: "כל מה שנשמע, ישר לטיוטה. בלי סינון או זיהוי דובר.",
+      way: ["mic > zipformer > draft"],
+    },
+    ...(["none", "before", "after"] as const).map((noise): Made => ({
+      title:
+        noise === "none"
+          ? "רק אני · בלי ניקוי"
+          : noise === "before"
+            ? "רק אני · ניקוי לפני הזיהוי"
+            : "רק אני · ניקוי אחרי הזיהוי",
+      quickPick: true,
+      local: true,
+      note:
+        (noise === "none"
+          ? "זיהוי מהשמע המקורי."
+          : noise === "before"
+            ? "מנקים רעש ואז מזהים את הקול שלך."
+            : "מזהים את הקול שלך ואז מנקים את מה שעבר.") + " עברית חיה. למידה מקומית אחרי שליחה.",
+      cards: {
+        voiceprint: { model: "spk-base", threshold: 0.45, span: 1.5, verify: true, learn: true },
+        "gate-audio": { before: 0, invert: false },
+        gtcrn: { strength: 1, adaptive: false },
+      },
+      way: [
+        noise === "before"
+          ? "mic > gtcrn > gate-audio > zipformer > draft"
+          : noise === "after"
+            ? "mic > gate-audio > gtcrn > zipformer > draft"
+            : "mic > gate-audio > zipformer > draft",
+        (noise === "before" ? "gtcrn" : "mic") + " > voiceprint > gate/gate-audio",
+      ],
+    })),
+    {
+      title: "רוח · עברית חיה",
+      quickPick: true,
+      local: true,
+      note: "חיתוך תדרים נמוכים וניקוי רעש לפני התמלול. כולל גם דוברים אחרים.",
+      cards: { highpass: { low: 150, high: 7800 }, gtcrn: { strength: 1, adaptive: false } },
+      way: ["mic > highpass > gtcrn > zipformer > draft"],
+    },
     (() => {
       const preset = npuDefaultWay();
       return {
@@ -272,14 +317,6 @@ const USUAL = ["mic > engine > draft"],
         },
       },
       way: ["mic > engine > rewrite > draft"],
-    },
-    {
-      title: "בלי Hex",
-      zipformerTitle: "עברית חיה · Zipformer",
-      quickPick: true,
-      local: true,
-      note: "Zipformer של ivrit.ai · עברית תוך כדי דיבור",
-      way: ["mic > zipformer > draft"],
     },
     {
       title: "עברית עם ניקוי רעשים",

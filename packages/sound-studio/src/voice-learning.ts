@@ -16,6 +16,9 @@ export class VoiceLearning {
   private readonly profile: Promise<Profile | undefined>;
   private readonly anchors = new Map<string, Float32Array>();
   private readonly rows = new Map<string, Float32Array[]>();
+  private readonly phrase: Float32Array[] = [];
+  private next = -1;
+  private best: { vector: Float32Array; score: number } | undefined;
   private readonly frames = new Framer(320, 320);
   private quiet = 0;
   private tail = 0;
@@ -49,25 +52,44 @@ export class VoiceLearning {
     if (!prior || prior.length !== anchor.length || !(dot(prior, anchor) >= 0.55)) return anchor;
     return meanUnit([anchor, anchor, anchor, prior]);
   }
-  observe(model: string, vector: Float32Array, similarity: number) {
+  observe(model: string, vector: Float32Array, similarity: number, acceptedAt?: number) {
     if (!(similarity >= 0.25)) this.uncertain = true;
     const rows = this.rows.get(model);
     if (rows && rows.length < 24 && similarity >= 0.32) rows.push(vector);
+    // Never join fragments across a pause, a veto, or different verification models.
+    const anchor = this.anchors.get(model);
+    if (!anchor || !rows || this.rows.size !== 1) return;
+    if (acceptedAt === undefined || !(similarity >= 0.45)) {
+      this.phrase.length = 0;
+      return;
+    }
+    if (acceptedAt !== this.next) this.phrase.length = 0;
+    this.next = acceptedAt + SR / 2;
+    this.phrase.push(vector);
+    if (this.phrase.length < 4) return;
+    const sample = meanUnit(this.phrase);
+    this.phrase.shift();
+    const score = dot(sample, anchor);
+    if (score >= 0.65 && score > (this.best?.score ?? 0)) this.best = { vector: sample, score };
   }
-  candidate() {
+  candidate(allowPhrase = false) {
+    // Only manual dictation can use a verified phrase in noisy surroundings. Automatic
+    // stopping still requires the full message to meet the original quiet checks.
+    const best = allowPhrase ? this.best : undefined;
     // At least 400 ms of quiet in the original microphone signal, not the filtered output.
     if (
-      this.uncertain ||
-      this.clipped > this.total * 0.02 ||
-      this.quiet < Math.max((0.4 * SR) / 320, this.total * 0.1) ||
-      !this.rows.size
+      !best &&
+      (this.uncertain ||
+        this.clipped > this.total * 0.02 ||
+        this.quiet < Math.max((0.4 * SR) / 320, this.total * 0.1) ||
+        !this.rows.size)
     )
       return;
     const samples = new Map<string, Float32Array>();
     for (const [model, rows] of this.rows) {
       if (rows.length < 4) return;
       // Compare a phrase to the enrollment. Individual half-second vowels vary much more.
-      const sample = meanUnit(rows),
+      const sample = best?.vector ?? meanUnit(rows),
         anchor = this.anchors.get(model);
       if (!anchor || !(dot(sample, anchor) >= 0.55)) return;
       samples.set(model, sample);

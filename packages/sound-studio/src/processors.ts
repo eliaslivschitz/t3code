@@ -426,13 +426,18 @@ const voiceprint: CreateProcessor = async (c) => {
           const current = await embedding(c, model, x);
           recent = [...recent, current].slice(-span);
           const similarity = dot(current, me);
-          profile?.observe(model, current, similarity);
           v = Math.max(0, dot(meanUnit(recent), reference));
           if (c.params.verify === true && similarity < threshold * 0.8) {
             veto = similarity;
             v = 0;
             recent = [];
           }
+          profile?.observe(
+            model,
+            current,
+            similarity,
+            v >= threshold && similarity >= threshold && peak(x) < 0.995 ? t : undefined,
+          );
           quiet = 0;
         } else {
           veto = "quiet";

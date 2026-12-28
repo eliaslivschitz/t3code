@@ -368,7 +368,13 @@ it("offers only explicit Studio recognizers on a phone and keeps the active choi
   try {
     await menu.first();
     const names = menu.ways().map((w) => w.title);
-    expect(names).toHaveLength(4);
+    expect(names.slice(0, 5)).toEqual([
+      "עברית חיה · Zipformer",
+      "רק אני · בלי ניקוי",
+      "רק אני · ניקוי לפני הזיהוי",
+      "רק אני · ניקוי אחרי הזיהוי",
+      "רוח · עברית חיה",
+    ]);
     expect(menu.ways().some((w) => w.id === "made:הרגיל")).toBe(false);
     expect(names).toContain("אחרי הפסקה בדיבור · Whisper Turbo");
     expect(menu.now().map((w) => w.title)).toEqual(["עברית חיה · Zipformer"]);
@@ -379,6 +385,46 @@ it("offers only explicit Studio recognizers on a phone and keeps the active choi
     menu.close();
   }
 });
+
+it.each([
+  ["רק אני · בלי ניקוי", "mic", "mic", "gate-audio"],
+  ["רק אני · ניקוי לפני הזיהוי", "gtcrn", "gtcrn", "gate-audio"],
+  ["רק אני · ניקוי אחרי הזיהוי", "mic", "mic", "gtcrn"],
+] as const)(
+  "routes %s through the owner's gate and emits live text",
+  async (title, detector, signal, recognizer) => {
+    const menu = open({ speechSteps: between("whisper") });
+    try {
+      await menu.first();
+      expect(await menu.choose("made:" + title)).toBe(false);
+      const voice = async () => ({ id: "mine", name: "אני", x: new Float32Array(32000) });
+      expect(await menu.choose("made:" + title, voice), menu.trouble()).toBe(true);
+      await menu.next();
+      const steps = menu.settings().speechSteps!;
+      expect(shapeForDevice(steps).problems).toEqual([]);
+      expect(steps.nodes.find((n) => n.type === "voiceprint")?.params).toMatchObject({
+        who: "mine",
+        learn: true,
+        verify: true,
+        threshold: 0.45,
+      });
+      expect(steps.nodes.some((n) => n.type === "draft" && n.params.enter === "once")).toBe(false);
+      const from = (id: string, port = "in") =>
+        steps.wires.filter((w) => w.to === id && w.in === port).map((w) => w.from);
+      expect(from("voiceprint")).toEqual([detector]);
+      expect(from("gate-audio", "gate")).toEqual(["voiceprint"]);
+      expect(from("gate-audio")).toEqual([signal]);
+      expect(from("zipformer")).toEqual([recognizer]);
+      expect(from("draft")).toEqual(["zipformer"]);
+      expect(from("gtcrn")).toEqual(
+        detector === "gtcrn" ? ["mic"] : recognizer === "gtcrn" ? ["gate-audio"] : [],
+      );
+      expect(menu.now().map((w) => w.title)).toEqual([title]);
+    } finally {
+      menu.close();
+    }
+  },
+);
 
 it("does not offer computer engines when the device cannot run a local pipeline", async () => {
   const menu = open({}, { voiceSteps: null });
