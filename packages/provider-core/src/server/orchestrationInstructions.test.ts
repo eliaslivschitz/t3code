@@ -6,10 +6,28 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+
+describe("T3 orchestration sections", () => {
+  it("stay under Codex's 4,000-byte entry limit with every routing flag", () => {
+    for (const nativeSubagents of [true, false])
+      for (const themeRouting of [true, false])
+        for (const widgetRouting of [true, false])
+          for (const section of t3CodeOrchestrationSections(nativeSubagents, {
+            themeRouting,
+            widgetRouting,
+          }))
+            assert.isBelow(
+              Buffer.byteLength(section, "utf8"),
+              4000,
+              `${section.slice(0, 40)} ${JSON.stringify({ nativeSubagents, themeRouting, widgetRouting })}`,
+            );
+  });
+});
 
 describe("T3 device instructions", () => {
   it.each([
