@@ -10,6 +10,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.t3tools.t3code.plus.control.batterySaverOn
 import java.util.concurrent.TimeUnit
 
 object UpdateMailboxScheduler {
@@ -50,7 +52,8 @@ object UpdateMailboxScheduler {
      *   and observes any jobs queued after the running worker listed pending jobs.
      * - Otherwise (including ENQUEUED in exponential backoff), uses REPLACE to cancel backoff and run now.
      */
-    fun enqueueImmediateDrain(context: Context) {
+    fun enqueueImmediateDrain(context: Context, manual: Boolean = false) {
+        if (!manual && context.batterySaverOn()) return
         val appCtx = context.applicationContext
         if (!MailboxEnrollmentStore.isEnabled(appCtx) ||
             MailboxEnrollmentStore.listEnrollments(appCtx).isEmpty()
@@ -65,6 +68,7 @@ object UpdateMailboxScheduler {
         }.getOrDefault(false)
         val policy = if (isRunning) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
         val request = OneTimeWorkRequestBuilder<UpdateMailboxWorker>()
+            .setInputData(workDataOf(UpdateMailboxWorker.MANUAL to manual))
             .setConstraints(connectedConstraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_DELAY_SECONDS, TimeUnit.SECONDS)
             .build()

@@ -2,8 +2,13 @@ package com.t3tools.t3code.plus.control
 
 import android.app.Activity
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.LifecycleEventListener
@@ -43,6 +48,23 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         }
     }
 
+    private var lastPowerSave = reactContext.batterySaverOn()
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            reconcilePowerMode()
+        }
+    }
+
+    private fun reconcilePowerMode() {
+        // Android can reject a background service start. Retry on resume without changing the preference.
+        runCatching { ThreadSyncService.reconcile(reactContext) }
+        val saving = reactContext.batterySaverOn()
+        if (saving != lastPowerSave && reactContext.hasActiveReactInstance()) {
+            lastPowerSave = saving
+            reactContext.emitDeviceEvent("t3PowerModeChanged", saving)
+        }
+    }
+
     private val activityListener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
             BbBridgeCoordinator.onActivityResult(requestCode)
@@ -56,6 +78,10 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         BbBridgeCoordinator.setReactContext(reactContext)
         reactContext.addActivityEventListener(activityListener)
         reactContext.addLifecycleEventListener(this)
+        ContextCompat.registerReceiver(
+            reactContext, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         UpdateNews.preferences(reactContext).registerOnSharedPreferenceChangeListener(updateListener)
         moduleScope.launch(Dispatchers.IO) {
             runCatching { UpdateMailboxScheduler.ensurePeriodicScheduled(reactContext.applicationContext) }
@@ -65,6 +91,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun invalidate() {
         reactContext.removeActivityEventListener(activityListener)
         reactContext.removeLifecycleEventListener(this)
+        reactContext.unregisterReceiver(powerReceiver)
         UpdateNews.preferences(reactContext).unregisterOnSharedPreferenceChangeListener(updateListener)
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
         BbBridgeCoordinator.setReactContext(null)
@@ -79,6 +106,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
 
     override fun onHostResume() {
         BbBridgeCoordinator.foreground = true
+        reconcilePowerMode()
     }
 
     override fun onHostPause() {
@@ -350,7 +378,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     fun drainUpdateMailboxNow(promise: Promise) {
         moduleScope.launch(Dispatchers.IO) {
             runCatching {
-                UpdateMailboxScheduler.enqueueImmediateDrain(reactContext.applicationContext)
+                UpdateMailboxScheduler.enqueueImmediateDrain(reactContext.applicationContext, manual = true)
             }.onSuccess { promise.resolve(true) }
                 .onFailure { promise.reject("MAILBOX_DRAIN", it) }
         }
@@ -391,7 +419,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         val appCtx = reactContext.applicationContext
         try {
             ThreadSyncStore.setEnabled(appCtx, enabled)
-            if (enabled) ThreadSyncService.start(appCtx) else ThreadSyncService.stop(appCtx)
+            ThreadSyncService.reconcile(appCtx)
             promise.resolve(enabled)
         } catch (error: Exception) {
             if (enabled) ThreadSyncStore.setEnabled(appCtx, false)
@@ -403,7 +431,10 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     fun isThreadSyncEnabled(): Boolean = ThreadSyncStore.isEnabled(reactContext)
 
     @ReactMethod(isBlockingSynchronousMethod = true)
-    fun isThreadSyncHolding(): Boolean = ThreadSyncService.isHolding()
+    fun isBatterySaverOn(): Boolean = reactContext.batterySaverOn()
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isThreadSyncHolding(): Boolean = ThreadSyncService.isHolding() && !isBatterySaverOn()
 
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun checkRecentUserInteraction(windowMs: Double, consume: Boolean): Boolean =

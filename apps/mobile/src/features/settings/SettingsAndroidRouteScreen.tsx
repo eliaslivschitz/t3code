@@ -26,6 +26,7 @@ import {
   getAndroidControlConsentStatus,
   getAndroidControlStatus,
   getAndroidMailboxStatus,
+  isAndroidBatterySaverOn,
   isAndroidControlAvailable,
   isAndroidUpdateMailboxAvailable,
   isThreadSyncControlAvailable,
@@ -36,6 +37,7 @@ import {
   runAndroidMailboxSelfTest,
   setAndroidControlConsentPaused,
   stopAndroidControlConsent,
+  subscribeAndroidBatterySaver,
   type AndroidControlConsentStatus,
   type AndroidControlStatusSummary,
   type AndroidMailboxStatusSummary,
@@ -88,6 +90,7 @@ export function SettingsAndroidRouteScreen() {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const update = useAndroidUpdateRow();
   const mailboxSupported = isAndroidUpdateMailboxAvailable();
+  const savingPower = useSyncExternalStore(subscribeAndroidBatterySaver, isAndroidBatterySaverOn);
   const threadSyncAvailable = isThreadSyncControlAvailable();
   const [threadSync, setThreadSync] = useState(readThreadSync);
   const [threadSyncStarting, setThreadSyncStarting] = useState(false);
@@ -133,6 +136,18 @@ export function SettingsAndroidRouteScreen() {
     }, [refresh]),
   );
 
+  useFocusEffect(
+    useCallback(() => {
+      if (savingPower || !threadSync.enabled) return;
+      setThreadSyncStarting(true);
+      const settle = setTimeout(() => {
+        setThreadSync(readThreadSync());
+        setThreadSyncStarting(false);
+      }, THREAD_SYNC_SETTLE_MS);
+      return () => clearTimeout(settle);
+    }, [savingPower, threadSync.enabled]),
+  );
+
   /** `action` resolves to what went wrong, or null. */
   async function runAction(key: string, action: () => Promise<string | null>) {
     setBusyKey(key);
@@ -163,15 +178,8 @@ export function SettingsAndroidRouteScreen() {
   }
 
   function handleToggleThreadSync(next: boolean) {
-    setThreadSyncStarting(next);
     void runAction("thread-sync", async () => {
       await setBackgroundThreadSyncEnabled(next);
-      if (next) {
-        setTimeout(() => {
-          setThreadSync(readThreadSync());
-          setThreadSyncStarting(false);
-        }, THREAD_SYNC_SETTLE_MS);
-      }
       return null;
     });
   }
@@ -201,8 +209,11 @@ export function SettingsAndroidRouteScreen() {
     mailboxStatus?.ignoringBatteryOptimizations === false ||
     mailboxStatus?.appStandbyBucketLabel === "rare" ||
     mailboxStatus?.appStandbyBucketLabel === "restricted";
+  const paused = savingPower ? gt`Paused while Battery Saver is on` : null;
   const batteryRow =
-    mailboxRestricted || status?.special?.batteryUnrestricted === false ? (
+    !savingPower &&
+    (threadSync.enabled || mailboxStatus?.enabled) &&
+    (mailboxRestricted || status?.special?.batteryUnrestricted === false) ? (
       <ListActionRow
         icon="bolt.circle"
         label={gt`Unrestricted battery recommended`}
@@ -344,7 +355,9 @@ export function SettingsAndroidRouteScreen() {
               subtitle={
                 mailboxStatus === null
                   ? gt`Checking…`
-                  : gt`Download signed updates while the app is closed`
+                  : mailboxStatus.enabled && paused
+                    ? paused
+                    : gt`Download signed updates while the app is closed`
               }
               value={mailboxStatus?.enabled ?? false}
               disabled={mailboxStatus === null || busyKey === "mailbox:toggle"}
@@ -378,9 +391,11 @@ export function SettingsAndroidRouteScreen() {
               icon="arrow.triangle.2.circlepath"
               label={gt`Keep threads in sync`}
               subtitle={
-                threadSync.enabled && !threadSync.holding && !threadSyncStarting
-                  ? gt`The background service is not active right now. Turn this off and on, or check the battery settings.`
-                  : gt`Stay connected while the phone is locked or T3Code+ is closed`
+                threadSync.enabled && paused
+                  ? paused
+                  : threadSync.enabled && !threadSync.holding && !threadSyncStarting
+                    ? gt`The background service is not active right now. Turn this off and on, or check the battery settings.`
+                    : gt`Stay connected while the phone is locked or T3Code+ is closed`
               }
               value={threadSync.enabled}
               disabled={busyKey === "thread-sync"}

@@ -6,9 +6,11 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { AppRegistry, Platform } from "react-native";
 
 import {
+  isAndroidBatterySaverOn,
   isThreadSyncControlAvailable,
   isThreadSyncEnabled,
   setThreadSyncEnabled,
+  subscribeAndroidBatterySaver,
 } from "../lib/native/android-control";
 import { appAtomRegistry } from "../state/atom-registry";
 import { refreshHotThreadKeepAliveMode } from "../state/hot-thread-keep-alive";
@@ -34,7 +36,7 @@ function releaseShells(): void {
 }
 
 function reconcile(): void {
-  if (!installed || catalog === null || !catalog.isReady || !isThreadSyncEnabled()) {
+  if (!installed || !catalog?.isReady || !isThreadSyncEnabled() || isAndroidBatterySaverOn()) {
     releaseShells();
     refreshHotThreadKeepAliveMode();
     return;
@@ -80,15 +82,16 @@ export function restartBackgroundThreadSync(): void {
 export function installBackgroundThreadSync(): () => void {
   if (!isThreadSyncControlAvailable()) return () => {};
   installed = true;
+  const unsubscribePower = subscribeAndroidBatterySaver(reconcile);
   const unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (next) => {
     catalog = next;
     reconcile();
   });
   catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
   reconcile();
-  if (isThreadSyncEnabled()) void setThreadSyncEnabled(true);
   return () => {
     installed = false;
+    unsubscribePower();
     unsubscribe();
     catalog = null;
     releaseShells();

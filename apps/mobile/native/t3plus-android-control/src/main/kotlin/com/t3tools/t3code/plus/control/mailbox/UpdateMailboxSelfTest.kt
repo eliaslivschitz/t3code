@@ -152,7 +152,7 @@ object UpdateMailboxSelfTest {
         var drainEnqueued = false
         if (nativePingOk && MailboxEnrollmentStore.isEnabled(appCtx)) {
             UpdateMailboxScheduler.ensurePeriodicScheduled(appCtx)
-            UpdateMailboxScheduler.enqueueImmediateDrain(appCtx)
+            UpdateMailboxScheduler.enqueueImmediateDrain(appCtx, manual = true)
             drainEnqueued = true
         }
 

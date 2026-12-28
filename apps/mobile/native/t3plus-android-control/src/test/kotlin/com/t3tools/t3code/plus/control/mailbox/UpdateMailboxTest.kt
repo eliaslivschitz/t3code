@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
@@ -216,6 +217,14 @@ class UpdateMailboxTest {
             }
         }
 
+        val power = shadowOf(app.getSystemService(PowerManager::class.java))
+        power.setIsPowerSaveMode(true)
+        val paused = TestListenableWorkerBuilder<UpdateMailboxWorker>(app).build()
+        assertTrue(paused.doWork() is ListenableWorker.Result.Success)
+        assertEquals(0, server.requestCount)
+        assertTrue(partFile.exists())
+
+        power.setIsPowerSaveMode(false)
         val worker = TestListenableWorkerBuilder<UpdateMailboxWorker>(app).build()
         val result = worker.doWork()
         assertTrue(result is ListenableWorker.Result.Success)

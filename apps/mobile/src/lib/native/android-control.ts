@@ -3,7 +3,7 @@ import type {
   PhoneBridgePublicJwk,
   PhoneBridgeRequestCaller,
 } from "@t3tools/contracts";
-import { NativeModules, Platform } from "react-native";
+import { DeviceEventEmitter, NativeModules, Platform } from "react-native";
 
 import { nativeImageGen } from "../../features/image-gen/nativeImageGen";
 
@@ -137,6 +137,7 @@ interface NativeT3PlusAndroidControl {
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
   setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
+  isBatterySaverOn?(): boolean;
   isThreadSyncEnabled?(): boolean;
   isThreadSyncHolding?(): boolean;
   checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
@@ -258,6 +259,16 @@ export function isAndroidControlAvailable(): boolean {
 
 export function isThreadSyncControlAvailable(): boolean {
   return typeof getNativeModule()?.setThreadSyncEnabled === "function";
+}
+
+export function isAndroidBatterySaverOn(): boolean {
+  return getNativeModule()?.isBatterySaverOn?.() === true;
+}
+
+export function subscribeAndroidBatterySaver(onChange: () => void): () => void {
+  if (!getNativeModule()?.isBatterySaverOn) return () => {};
+  const subscription = DeviceEventEmitter.addListener("t3PowerModeChanged", onChange);
+  return () => subscription.remove();
 }
 
 export function isThreadSyncEnabled(): boolean {

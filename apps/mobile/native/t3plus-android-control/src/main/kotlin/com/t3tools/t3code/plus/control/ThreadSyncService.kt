@@ -33,6 +33,10 @@ class ThreadSyncService : Service() {
 
     private val pulse = object : Runnable {
         override fun run() {
+            if (batterySaverOn()) {
+                stopSelf()
+                return
+            }
             val context = currentReactContext()
             val id = taskId
             // A reload swaps the React context and a finished task is gone for good. Either
@@ -57,7 +61,7 @@ class ThreadSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!ThreadSyncStore.isEnabled(this)) {
+        if (!ThreadSyncStore.shouldRun(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -73,7 +77,7 @@ class ThreadSyncService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!ThreadSyncStore.isEnabled(this)) return
+        if (!ThreadSyncStore.shouldRun(this)) return
         try {
             ContextCompat.startForegroundService(applicationContext, Intent(applicationContext, ThreadSyncService::class.java))
         } catch (_: RuntimeException) {
@@ -229,15 +233,17 @@ class ThreadSyncService : Service() {
         fun isHolding(nowMs: Long = System.currentTimeMillis()): Boolean =
             ThreadSyncHold.isHolding(running, lastPulseAtMs, nowMs)
 
-        fun start(context: Context) {
+        fun reconcile(context: Context) {
+            if (!ThreadSyncStore.shouldRun(context)) {
+                running = false
+                context.stopService(Intent(context, ThreadSyncService::class.java))
+                return
+            }
+            if (running) return
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, ThreadSyncService::class.java),
             )
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, ThreadSyncService::class.java))
         }
     }
 }

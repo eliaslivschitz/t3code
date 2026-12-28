@@ -5,6 +5,10 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { isAppActive, subscribeAppState } from "../lib/appState";
+import {
+  isAndroidBatterySaverOn,
+  subscribeAndroidBatterySaver,
+} from "../lib/native/android-control";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
@@ -40,7 +44,7 @@ const refreshableEnvironmentsAtom = Atom.make((get) =>
  */
 export function installSubscriptionUsageRefresh(): () => void {
   return installGatedSubscriptionUsageRefresh({
-    isAppActive,
+    isAppActive: () => isAppActive() && !isAndroidBatterySaverOn(),
     isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
     getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
     refreshEnvironment: (environmentId: EnvironmentId) =>
@@ -54,7 +58,14 @@ export function installSubscriptionUsageRefresh(): () => void {
       appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onChange),
     subscribeEnvironments: (onChange) =>
       appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange, { immediate: true }),
-    subscribeAppState,
+    subscribeAppState: (onChange) => {
+      const unsubscribeState = subscribeAppState(onChange);
+      const unsubscribePower = subscribeAndroidBatterySaver(onChange);
+      return () => {
+        unsubscribeState();
+        unsubscribePower();
+      };
+    },
     widgetPresence: subscriptionUsageWidgetPresence,
   });
 }

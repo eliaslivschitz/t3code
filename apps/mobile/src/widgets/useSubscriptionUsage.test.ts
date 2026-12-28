@@ -6,9 +6,19 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const fixture = vi.hoisted(() => ({
   appState: "active",
   appStateListeners: new Set<() => void>(),
+  savingPower: false,
+  powerListeners: new Set<() => void>(),
   widgetInstalled: true,
   widgetListeners: new Set<() => void>(),
   refreshed: [] as string[],
+}));
+
+vi.mock("../lib/native/android-control", () => ({
+  isAndroidBatterySaverOn: () => fixture.savingPower,
+  subscribeAndroidBatterySaver: (listener: () => void) => {
+    fixture.powerListeners.add(listener);
+    return () => fixture.powerListeners.delete(listener);
+  },
 }));
 
 vi.mock("./subscriptionUsageWidgetPresence", () => ({
@@ -129,8 +139,14 @@ describe("installSubscriptionUsageRefresh", () => {
     // Backgrounded: nothing refreshes yet.
     expect(fixture.refreshed).toEqual([]);
 
+    fixture.savingPower = true;
     fixture.appState = "active";
     for (const listener of fixture.appStateListeners) listener();
+    await Promise.resolve();
+    expect(fixture.refreshed).toEqual([]);
+
+    fixture.savingPower = false;
+    for (const listener of fixture.powerListeners) listener();
     await Promise.resolve();
     expect(fixture.refreshed).toEqual([connected, failed]);
 
@@ -139,6 +155,7 @@ describe("installSubscriptionUsageRefresh", () => {
     expect(fixture.refreshed).toEqual([connected, failed, syncing]);
 
     dispose();
+    expect(fixture.powerListeners.size).toBe(0);
     expect(fixture.appStateListeners.size).toBe(0);
     expect(fixture.widgetListeners.size).toBe(0);
   });
