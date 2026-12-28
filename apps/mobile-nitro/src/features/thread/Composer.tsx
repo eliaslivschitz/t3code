@@ -331,11 +331,14 @@ function DictationButton(props: {
   readonly phase: VoiceInputPhase;
   readonly large: boolean;
   readonly enabled: boolean;
+  /** Whether the recording itself is attached, or null where the model takes no audio. */
+  readonly rawAudio: boolean | null;
   readonly onStart: () => void;
   readonly onStop: () => void;
 }) {
   const m = useMessages();
-  const { phase } = props;
+  const { phase, rawAudio } = props;
+  const output = m(msg({ context: "what dictation adds to the message" })`Output`);
   const recording = phase === "recording";
   const pending = phase === "preparing" || phase === "transcribing";
   const shownPending = useDelayedStatus(phase, pending ? phase : null);
@@ -356,10 +359,42 @@ function DictationButton(props: {
           <MenuOverlay
             accessibilityTitle={m(msg("Start dictation"))}
             items={[
-              { id: "studio", title: m(msg("Open the canvas")), group: "", on: false },
-              { id: "settings", title: m(msg("Dictation settings")), group: "", on: false },
+              ...(rawAudio === null
+                ? []
+                : [
+                    {
+                      id: "text",
+                      title: m(msg("Text")),
+                      systemImage: "textformat",
+                      group: output,
+                      on: !rawAudio,
+                    },
+                    {
+                      id: "audio",
+                      title: m(msg("Audio recording")),
+                      systemImage: "mic",
+                      group: output,
+                      on: rawAudio,
+                    },
+                  ]),
+              {
+                id: "studio",
+                title: m(msg("Dictation pipeline")),
+                systemImage: "waveform",
+                group: "",
+                on: false,
+              },
+              {
+                id: "settings",
+                title: m(msg("Dictation settings")),
+                systemImage: "gearshape",
+                group: "",
+                on: false,
+              },
             ]}
             onSelect={(id) => {
+              if (id === "text" || id === "audio")
+                void savePreferences({ rawAudioEnabled: id === "audio" }).catch(() => {});
               if (id === "studio") openStudio({ feature: "dictation" });
               if (id === "settings") openVoiceSettings();
             }}
@@ -1866,6 +1901,7 @@ export const Composer = memo(function Composer(props: {
           phase={phase}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
+          rawAudio={acceptsAudio ? rawAudioEnabled === true : null}
           onStart={() => void startVoiceInput()}
           onStop={dictation.stop}
         />

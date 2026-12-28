@@ -20,7 +20,7 @@ export type DictationPipelinesState = {
 };
 
 /** Keeps the studio pipelines subscription alive across popup sub-menu transitions. */
-export function useDictationPipelines(enabled = true): DictationPipelinesState {
+export function useDictationPipelines(): DictationPipelinesState {
   const drawn = useAtomValue(drawnStepsAtom);
   const checks = drawn?.nodes.filter(
     (node) =>
@@ -31,7 +31,6 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dynamically loads and subscribes to studio dictation pipelines while the popup is open
   useEffect(() => {
-    if (!enabled) return;
     let open = true;
     void loadDictationWays().then(
       ({ followDictationWays }) => {
@@ -46,7 +45,7 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
       menu.current?.close();
       menu.current = null;
     };
-  }, [enabled]);
+  }, []);
 
   const ways = view.ways ?? [];
   const offersQuietStart =
@@ -59,24 +58,60 @@ export function useDictationPipelines(enabled = true): DictationPipelinesState {
   };
 }
 
-export function DictationPipelinesList(props: {
-  readonly state?: DictationPipelinesState | undefined;
-  readonly separated?: boolean | undefined;
-  readonly onChosen?: (() => void) | undefined;
+/** Why the last choice failed, or why there is no list, and the canvas that repairs it. */
+export function DictationPipelineTrouble(props: {
+  readonly view: DictationWaysView;
   readonly onRepair?: ((place: NonNullable<DictationWaysView["repair"]>) => void) | undefined;
 }) {
   const gt = useGT();
-  const internalState = useDictationPipelines(props.state === undefined);
-  const activeState = props.state ?? internalState;
-  const { ways, choosing, trouble, repair } = activeState.view;
+  const { onRepair } = props;
+  const { trouble, repair } = props.view;
+  if (trouble === undefined) return null;
+  return repair && onRepair ? (
+    <Pressable
+      accessibilityLiveRegion="polite"
+      accessibilityRole="button"
+      accessibilityHint={gt`Open the canvas`}
+      onPress={() => onRepair(repair)}
+      className="border-t border-border-subtle px-3.5 py-2.5 active:opacity-60"
+    >
+      <Text className="text-xs text-danger-foreground underline" style={NATURAL_DIRECTION}>
+        {trouble}
+      </Text>
+    </Pressable>
+  ) : (
+    <Text
+      accessibilityLiveRegion="polite"
+      accessibilityRole="alert"
+      className="border-t border-border-subtle px-3.5 py-2.5 text-xs text-danger-foreground"
+      style={NATURAL_DIRECTION}
+    >
+      {trouble}
+    </Text>
+  );
+}
+
+export function DictationPipelinesList(props: {
+  readonly state: DictationPipelinesState;
+  readonly onChosen: () => void;
+}) {
+  const gt = useGT();
+  const { ways, choosing, trouble } = props.state.view;
   const [request, setRequest] = useState<VoiceRequest | null>(null);
   const pending = useRef<VoiceRequest | null>(null);
+  const onPage = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the pending IndexedDB request when the popup leaves.
-  useEffect(() => () => pending.current?.reject(new Error("הבחירה בוטלה")), []);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+      pending.current?.reject(new Error("הבחירה בוטלה"));
+    };
+  }, []);
 
   const handleChoose = async (id: string) => {
     if (pending.current || choosing !== undefined) return;
-    const chosen = await activeState.choose(
+    const chosen = await props.state.choose(
       id,
       () =>
         new Promise((resolve, reject) => {
@@ -85,8 +120,10 @@ export function DictationPipelinesList(props: {
         }),
     );
     pending.current = null;
+    // Saving goes on after Back or a dismissal, and must not close what is open by then.
+    if (!onPage.current) return;
     setRequest(null);
-    if (chosen) props.onChosen?.();
+    if (chosen) props.onChosen();
   };
 
   const renderWayRows = (saved: boolean) =>
@@ -110,40 +147,18 @@ export function DictationPipelinesList(props: {
   return (
     <>
       {request && <StudioVoiceReader request={request} />}
-      {trouble === undefined ? null : repair && props.onRepair ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint={gt`Open the canvas`}
-          onPress={() => props.onRepair?.(repair)}
-          className="px-2.5 py-2 active:opacity-60"
-        >
-          <Text className="text-xs text-danger-foreground underline" style={NATURAL_DIRECTION}>
-            {trouble}
-          </Text>
-        </Pressable>
-      ) : (
-        <Text
-          accessibilityRole="alert"
-          className="px-2.5 py-2 text-xs text-danger-foreground"
-          style={NATURAL_DIRECTION}
-        >
-          {trouble}
-        </Text>
-      )}
       {ways ? (
         <>
           {savedRows.length > 0 ? (
             <>
-              <PopupSectionLabel
-                separated={props.separated}
-              >{gt`My saved pipelines`}</PopupSectionLabel>
+              <PopupSectionLabel>{gt`Saved`}</PopupSectionLabel>
               {savedRows}
             </>
           ) : null}
           {readyMadeRows.length > 0 ? (
             <>
-              <PopupSectionLabel separated={savedRows.length > 0 || props.separated}>
-                {gt`Built-in pipelines`}
+              <PopupSectionLabel separated={savedRows.length > 0}>
+                {gt`Ready-made`}
               </PopupSectionLabel>
               {readyMadeRows}
             </>

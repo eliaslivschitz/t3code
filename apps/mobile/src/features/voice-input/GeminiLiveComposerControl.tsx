@@ -8,6 +8,7 @@ import {
   type LiveCaptionsStore,
   type LiveProvider,
 } from "@t3tools/client-runtime/voice-input";
+import { assistantPipelineLabel } from "@t3tools/client-runtime/voice-input/voice-menu";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect } from "@react-navigation/native";
@@ -58,12 +59,12 @@ import {
   type LiveCallOwner,
 } from "./geminiLiveMobileSession";
 import { mobileLiveNotebook } from "./geminiLiveNotebook";
+import { mobileAssistantPipelines } from "./assistantPipeline";
 import { LiveCallOrb, useLiveCallErrorText } from "./LiveCallPill";
 import { isLiveDuplexAudioAvailable } from "./liveDuplexAudio";
 import {
   PopupChoiceRow,
   PopupDivider,
-  PopupMoreRow,
   PopupRow,
   PopupSectionLabel,
   VoiceButtonPopup,
@@ -215,9 +216,21 @@ const hasLiveSettings = () =>
   rootNavigationRef.isReady() &&
   rootNavigationRef.getRootState()?.routeNames.includes("SettingsGeminiLive") === true;
 
-const hasVoiceSettings = () =>
-  rootNavigationRef.isReady() &&
-  rootNavigationRef.getRootState()?.routeNames.includes("SettingsVoice") === true;
+function AssistantPipelineRow(props: { readonly onPress: () => void }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const name = useSyncExternalStore(mobileAssistantPipelines.subscribe, () =>
+    assistantPipelineLabel(mobileAssistantPipelines, messages),
+  );
+  return (
+    <PopupRow
+      icon="robot"
+      label={gt`Assistant pipeline`}
+      description={name}
+      onPress={props.onPress}
+    />
+  );
+}
 
 function GeminiLiveButtonPopup(props: {
   readonly anchor: VoicePopupAnchor;
@@ -232,10 +245,6 @@ function GeminiLiveButtonPopup(props: {
 }) {
   const gt = useGT();
   const closeInspectorSheet = use(InspectorSheetContext);
-  const canOpenStudio = hasStudio();
-  const canOpenLiveSettings = hasLiveSettings();
-  const canOpenVoiceSettings = hasVoiceSettings();
-  const showMore = canOpenStudio || canOpenLiveSettings || canOpenVoiceSettings;
 
   const navigateOut = (close: () => void, go: () => void) => {
     close();
@@ -243,6 +252,15 @@ function GeminiLiveButtonPopup(props: {
     if (closeInspectorSheet) closeInspectorSheet(go);
     else go();
   };
+
+  const settingsRow = (close: () => void) =>
+    hasLiveSettings() ? (
+      <PopupRow
+        icon="gearshape"
+        label={gt`Live voice settings`}
+        onPress={() => navigateOut(close, () => rootNavigationRef.navigate("SettingsGeminiLive"))}
+      />
+    ) : null;
 
   return (
     <VoiceButtonPopup
@@ -269,10 +287,9 @@ function GeminiLiveButtonPopup(props: {
                 controls.close();
               }}
             />
-            {canOpenStudio ? (
-              <PopupRow
-                icon="robot"
-                label={gt`Assistant pipeline`}
+            {hasStudio() || hasLiveSettings() ? <PopupDivider /> : null}
+            {hasStudio() ? (
+              <AssistantPipelineRow
                 onPress={() =>
                   navigateOut(controls.close, () =>
                     openStudioAt({ feature: "assistant", at: "select" }),
@@ -280,25 +297,12 @@ function GeminiLiveButtonPopup(props: {
                 }
               />
             ) : null}
-            {showMore ? (
-              <>
-                <PopupDivider />
-                <PopupMoreRow onPress={controls.openMore} />
-              </>
-            ) : null}
+            {settingsRow(controls.close)}
           </>
         ) : (
           <>
             <PopupRow
-              icon="photo"
-              label={gt`Send image`}
-              onPress={() => {
-                controls.close();
-                void props.session.shareImage();
-              }}
-            />
-            <PopupRow
-              icon={props.screen ? "eye.slash" : "eye"}
+              icon="iphone"
               label={props.screen ? gt`Stop sharing screen` : gt`Share T3 screen`}
               onPress={() => {
                 controls.close();
@@ -324,51 +328,17 @@ function GeminiLiveButtonPopup(props: {
                 }}
               />
             ) : null}
-            {showMore ? (
-              <>
-                <PopupDivider />
-                <PopupMoreRow onPress={controls.openMore} />
-              </>
-            ) : null}
+            <PopupRow
+              icon="photo"
+              label={gt`Send image`}
+              onPress={() => {
+                controls.close();
+                void props.session.shareImage();
+              }}
+            />
+            {settingsRow(controls.close)}
           </>
         )
-      }
-      renderMore={
-        showMore
-          ? (controls) => (
-              <>
-                {canOpenStudio ? (
-                  <PopupRow
-                    icon="waveform"
-                    label={gt`Open the canvas`}
-                    onPress={() =>
-                      navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
-                    }
-                  />
-                ) : null}
-                {canOpenLiveSettings ? (
-                  <PopupRow
-                    icon="phone"
-                    label={gt`Live voice settings`}
-                    onPress={() =>
-                      navigateOut(controls.close, () =>
-                        rootNavigationRef.navigate("SettingsGeminiLive"),
-                      )
-                    }
-                  />
-                ) : null}
-                {canOpenVoiceSettings ? (
-                  <PopupRow
-                    icon="mic"
-                    label={gt`Dictation settings`}
-                    onPress={() =>
-                      navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
-                    }
-                  />
-                ) : null}
-              </>
-            )
-          : undefined
       }
     />
   );

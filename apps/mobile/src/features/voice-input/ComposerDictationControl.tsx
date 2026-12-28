@@ -1,9 +1,10 @@
 import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import { dictationPipelineLabel } from "@t3tools/client-runtime/voice-input/voice-menu";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { memo, use, useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import {
   AccessibilityInfo,
@@ -36,17 +37,22 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { hasStudio, openStudioAt } from "../studio/openStudio";
-import { DictationPipelinesList, useDictationPipelines } from "./DictationPipelinesList";
+import {
+  DictationPipelinesList,
+  DictationPipelineTrouble,
+  useDictationPipelines,
+} from "./DictationPipelinesList";
 import { phoneSteps } from "./phoneSteps";
 import {
   PopupChoiceRow,
-  PopupSectionLabel,
+  PopupDivider,
   PopupMoreRow,
   PopupRow,
+  PopupSectionLabel,
   VoiceButtonPopup,
   type VoicePopupAnchor,
 } from "./VoiceButtonPopup";
-import { hasEnvironmentVoiceCapture, voiceGrantAtom } from "./voiceDestination";
+import { hasEnvironmentVoiceCapture } from "./voiceDestination";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -233,7 +239,7 @@ function VoiceActionButton(props: {
         props.onCancel
           ? [{ name: "cancel", label: gt`Cancel dictation` }]
           : props.onChoose
-            ? [{ name: "choose", label: gt`Choose a dictation pipeline` }]
+            ? [{ name: "choose", label: gt`Dictation options` }]
             : undefined
       }
       onAccessibilityAction={(event) => {
@@ -351,25 +357,27 @@ function DictationButtonPopup(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const closeInspectorSheet = use(InspectorSheetContext);
   const pipelines = useDictationPipelines();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const savingOutput = useRef(false);
+  const [outputSaving, setOutputSaving] = useState(false);
   const rawAudioEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true;
   const offersRawAudio = props.rawAudio !== undefined && hasEnvironmentVoiceCapture;
   const canQuietStart = Boolean(props.onQuietStart && pipelines.offersQuietStart);
-  const canOpenStudio = hasStudio();
-  const canOpenSettings = hasVoiceSettings();
-  const destination = useAtomValue(voiceGrantAtom)?.destination;
-  const route =
-    destination?.kind === "cloud"
-      ? gt`Transcription unavailable`
-      : destination
-        ? gt`Computer`
-        : gt`This device`;
-  const current = pipelines.view.ways?.find((way) => way.current);
-  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const outputLocked = outputSaving || !AsyncResult.isSuccess(preferences) || preferences.waiting;
+
+  const chooseOutput = async (nextRawAudio: boolean) => {
+    if (savingOutput.current) return;
+    savingOutput.current = true;
+    setOutputSaving(true);
+    await savePreferences({ rawAudioEnabled: nextRawAudio });
+    savingOutput.current = false;
+    setOutputSaving(false);
+  };
 
   const navigateOut = (close: () => void, go: () => void) => {
     close();
@@ -382,90 +390,77 @@ function DictationButtonPopup(props: {
     <VoiceButtonPopup
       anchor={props.anchor}
       title={gt`Dictation`}
-      expandedTitle={gt`Choose a dictation pipeline`}
+      expandedTitle={gt`Dictation pipeline`}
       onClose={props.onClose}
       renderMain={(controls) => (
         <>
           {offersRawAudio ? (
             <>
-              <PopupSectionLabel>{gt`What to send`}</PopupSectionLabel>
+              <PopupSectionLabel>{gt`Output`}</PopupSectionLabel>
               <PopupChoiceRow
                 icon="textformat"
                 label={gt`Text`}
-                description={gt`Dictate into the message field.`}
                 selected={!rawAudioEnabled}
-                disabled={!ready}
-                onPress={() => void savePreferences({ rawAudioEnabled: false })}
+                disabled={outputLocked}
+                onPress={() => void chooseOutput(false)}
               />
               <PopupChoiceRow
                 icon="mic"
                 label={gt`Audio recording`}
-                description={gt`The transcript stays here unless you edit it.`}
                 selected={rawAudioEnabled}
-                disabled={!ready}
-                onPress={() => void savePreferences({ rawAudioEnabled: true })}
+                disabled={outputLocked}
+                onPress={() => void chooseOutput(true)}
               />
+              <PopupDivider />
             </>
           ) : null}
-          <PopupSectionLabel separated={offersRawAudio}>
-            {offersRawAudio && rawAudioEnabled ? gt`Text dictation settings` : gt`Transcription`}
-          </PopupSectionLabel>
+          {canQuietStart ? (
+            <>
+              <PopupRow
+                icon="timer"
+                label={gt`Send after 2 seconds of silence`}
+                disabled={
+                  pipelines.view.choosing !== undefined || (offersRawAudio && rawAudioEnabled)
+                }
+                onPress={() => {
+                  controls.close();
+                  props.onQuietStart?.();
+                }}
+              />
+              <PopupDivider />
+            </>
+          ) : null}
           <PopupMoreRow
             icon="waveform"
             label={gt`Dictation pipeline`}
-            description={
-              current?.title ??
-              (pipelines.view.ways
-                ? gt`Custom pipeline in Studio`
-                : (pipelines.view.trouble ?? gt`Loading…`))
-            }
+            description={dictationPipelineLabel(pipelines.view, messages)}
             onPress={controls.openMore}
           />
-          {canOpenSettings ? (
-            <PopupRow
-              icon="gearshape"
-              label={gt`Where to transcribe`}
-              description={route}
-              onPress={() =>
-                navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
-              }
-            />
-          ) : null}
-          {canOpenStudio || canQuietStart ? (
-            <PopupSectionLabel separated>{gt`Tools`}</PopupSectionLabel>
-          ) : null}
-          {canOpenStudio ? (
-            <PopupRow
-              icon="slider.horizontal.3"
-              label={gt`Edit pipeline in Studio`}
-              description={gt`Choose your voice and test recognition.`}
-              onPress={() =>
-                navigateOut(controls.close, () => openStudioAt({ feature: "dictation" }))
-              }
-            />
-          ) : null}
-          {canQuietStart ? (
-            <PopupRow
-              icon="waveform"
-              label={gt`Dictate once and send after 2 seconds of silence`}
-              disabled={pipelines.view.choosing !== undefined}
-              onPress={() => {
-                controls.close();
-                props.onQuietStart?.();
-              }}
-            />
+          {hasVoiceSettings() ? (
+            <>
+              <PopupDivider />
+              <PopupRow
+                icon="gearshape"
+                label={gt`Dictation settings`}
+                onPress={() =>
+                  navigateOut(controls.close, () => rootNavigationRef.navigate("SettingsVoice"))
+                }
+              />
+            </>
           ) : null}
         </>
       )}
       renderMore={(controls) => (
-        <DictationPipelinesList
-          state={pipelines}
+        <DictationPipelinesList state={pipelines} onChosen={controls.close} />
+      )}
+      renderMoreFooter={(controls) => (
+        <DictationPipelineTrouble
+          view={pipelines.view}
           onRepair={
-            canOpenStudio
+            hasStudio()
               ? (place) => navigateOut(controls.close, () => openStudioAt(place))
               : undefined
           }
-          onChosen={controls.backToMain}
         />
       )}
     />

@@ -1,35 +1,36 @@
 import { useStudioOpener } from "../studio/StudioWorkspace";
+import { dictationPipelineLabel } from "@t3tools/client-runtime/voice-input/voice-menu";
 import type { DictationWays, DictationWaysView } from "@t3tools/sound-studio/ways";
 import { useRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { AudioWaveformIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
+  MenuItemLabel,
   MenuRadioGroup,
   MenuRadioItem,
   MenuRadioItemIndicator,
-  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
 } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
+import { VoiceMenuValue } from "./VoiceMenu";
 
 const loadDictationWays = () =>
   Promise.all([import("@t3tools/sound-studio/ways"), import("../studio/studioHost")]);
 
-/** The canvases of dictation, saved and ready-made. The one that is chosen works everywhere. */
-export function DictationWaysMenu({
-  onChosen,
-  showOpenCanvas = true,
-  maxListHeight,
-}: {
-  onChosen(): void;
-  showOpenCanvas?: boolean;
-  maxListHeight?: string | number;
-}) {
+/**
+ * The dictation pipeline of now, and the saved and ready-made ones to choose from. The one that is
+ * chosen works everywhere. Mount it with the menu: it follows the computers while it is there.
+ */
+export function DictationWaysMenu({ onChosen }: { onChosen(): void }) {
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const openInChat = useStudioOpener();
   const menu = useRef<DictationWays | null>(null);
@@ -52,13 +53,13 @@ export function DictationWaysMenu({
     };
   }, [router]);
 
-  const choose = async (id: string) => {
-    if (await menu.current?.choose(id)) onChosen();
-  };
   const { ways, choosing, trouble, repair } = view;
-  const openCanvas = (
-    place: NonNullable<DictationWaysView["repair"]> | { feature: "dictation" },
-  ) => {
+  const choose = async (id: string) => {
+    const ways = menu.current;
+    // A choice that lands after this menu closed must not close the next one.
+    if ((await ways?.choose(id)) && menu.current === ways) onChosen();
+  };
+  const openRepair = (place: NonNullable<typeof repair>) => {
     onChosen();
     const { feature, ...search } = place;
     if (!openInChat(place))
@@ -76,8 +77,8 @@ export function DictationWaysMenu({
             closeOnClick={false}
             disabled={choosing !== undefined}
           >
-            <span className="flex w-72 items-center justify-between gap-3">
-              <span className="w-64 shrink-0" dir="auto">
+            <span className="flex w-72 max-w-full items-center justify-between gap-3">
+              <span className="min-w-0 flex-1" dir="auto">
                 {way.title}
                 <span className="block text-xs text-muted-foreground">{way.note}</span>
               </span>
@@ -90,44 +91,42 @@ export function DictationWaysMenu({
   };
 
   return (
-    <>
-      {trouble === undefined ? null : repair ? (
-        <MenuItem onClick={() => openCanvas(repair)} className="max-w-80 whitespace-normal">
-          <span dir="auto" className="text-xs text-destructive underline">
-            {trouble}
-          </span>
-        </MenuItem>
-      ) : (
-        <p role="alert" dir="auto" className="max-w-80 px-2 py-1 text-xs text-destructive">
-          {trouble}
-        </p>
-      )}
-      {ways ? (
-        <div
-          className={cn("overflow-y-auto", maxListHeight === undefined && "max-h-72")}
-          style={maxListHeight === undefined ? undefined : { maxHeight: maxListHeight }}
-        >
-          <MenuRadioGroup
-            value={choosing ?? ways.find((way) => way.current)?.id ?? ""}
-            onValueChange={(id) => void choose(String(id))}
-          >
-            {group(gt`Saved`, true)}
-            {group(gt`Ready-made`, false)}
-          </MenuRadioGroup>
-        </div>
-      ) : trouble === undefined ? (
-        <div className="flex justify-center py-3">
-          <Spinner aria-label={gt`Loading…`} size="sm" />
-        </div>
-      ) : null}
-      {showOpenCanvas ? (
-        <>
-          <MenuSeparator />
-          <MenuItem onClick={() => openCanvas({ feature: "dictation" })}>
-            <T>Open the canvas</T>
+    <MenuSub>
+      <MenuSubTrigger>
+        <AudioWaveformIcon />
+        <MenuItemLabel>
+          <T>Dictation pipeline</T>
+        </MenuItemLabel>
+        <VoiceMenuValue>{dictationPipelineLabel(view, m)}</VoiceMenuValue>
+      </MenuSubTrigger>
+      <MenuSubPopup aria-label={gt`Dictation pipeline`}>
+        {ways ? (
+          <div className="max-h-72 overflow-y-auto">
+            <MenuRadioGroup
+              value={choosing ?? ways.find((way) => way.current)?.id ?? ""}
+              onValueChange={(id) => void choose(String(id))}
+            >
+              {group(gt`Saved`, true)}
+              {group(gt`Ready-made`, false)}
+            </MenuRadioGroup>
+          </div>
+        ) : trouble === undefined ? (
+          <div className="flex justify-center py-3">
+            <Spinner aria-label={gt`Loading…`} size="sm" />
+          </div>
+        ) : null}
+        {trouble === undefined ? null : repair ? (
+          <MenuItem onClick={() => openRepair(repair)} className="max-w-80 whitespace-normal">
+            <span dir="auto" className="text-xs text-destructive underline">
+              {trouble}
+            </span>
           </MenuItem>
-        </>
-      ) : null}
-    </>
+        ) : (
+          <p role="alert" dir="auto" className="max-w-80 px-2 py-1 text-xs text-destructive">
+            {trouble}
+          </p>
+        )}
+      </MenuSubPopup>
+    </MenuSub>
   );
 }

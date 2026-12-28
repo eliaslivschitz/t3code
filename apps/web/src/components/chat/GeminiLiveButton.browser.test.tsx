@@ -4,13 +4,20 @@ import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render, act } from "../../../test/render";
 import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
 import { endLiveCall, useLiveCall } from "~/speech/liveCall";
+import { readRawAudioChoice } from "~/speech/voiceConsent";
+import { IDLE_VOICE_STATE } from "~/speech/voiceInputSession";
+import type { DictationWaysView, openDictationWays } from "@t3tools/sound-studio/ways";
+import { ComposerSpeechControls } from "./ComposerSpeechButton";
 import { GeminiLiveButton } from "./GeminiLiveButton";
 import { LiveCallIndicator } from "./LiveCallIndicator";
 
+const ways = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@t3tools/sound-studio/ways", () => ({ openDictationWays: ways.open }));
+vi.mock("../studio/studioHost", () => ({ createStudioHost: () => ({}) }));
 vi.mock("~/speech/geminiLive", () => ({ openGeminiLive: vi.fn(), shareGeminiScreen: vi.fn() }));
 
 const environmentId = EnvironmentId.make("test");
@@ -31,6 +38,17 @@ function Composer({ thread = "thread" }: { thread?: string }) {
     />
   );
 }
+
+const menuNamed = (name: string) =>
+  page.getByRole("menu", { name, exact: true }).element() as HTMLElement;
+/** Every row of an open menu, top to bottom, without what stands beside its label. */
+const rowsOf = (name: string) =>
+  [...menuNamed(name).querySelectorAll<HTMLElement>("[role^=menuitem]")].map((row) => {
+    const label = row.querySelector("[data-slot=menu-item-label]") ?? row;
+    return label.textContent;
+  });
+const hold = (button: Element, pointerType = "mouse") =>
+  button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType }));
 
 /** The call belongs to the window, so it outlives what a test rendered. */
 function windowCalls() {
@@ -137,15 +155,9 @@ it("ends screen sharing independently and carries the call on past its composer"
   const callSignal = vi.mocked(openGeminiLive).mock.calls[0]![1];
   expect(shareGeminiScreen).not.toHaveBeenCalled();
   const callButton = screen.getByRole("button", { name: "End Gemini Live call" });
-  callButton
-    .element()
-    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-  expect(page.getByRole("menu").query()).toBeNull();
   const openOptions = async () => {
     const button = callButton.element() as HTMLButtonElement;
-    button.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
-    );
+    hold(button);
     await expect.element(page.getByRole("menu")).toBeVisible();
     await act(() => {
       button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
@@ -156,13 +168,20 @@ it("ends screen sharing independently and carries the call on past its composer"
   const pressMenuItem = (name: string) =>
     act(() => (page.getByRole("menuitem", { name, exact: true }).element() as HTMLElement).click());
   await openOptions();
-  await pressMenuItem("Share your screen with Gemini Live");
+  expect(rowsOf("Live voice")).toEqual([
+    "Share screen",
+    "Turn camera on",
+    "Send image",
+    "Live voice settings",
+  ]);
+  await pressMenuItem("Share screen");
   const first = vi.mocked(shareGeminiScreen).mock.calls[0]![0];
-  await press("Stop sharing your screen");
+  await openOptions();
+  await pressMenuItem("Stop sharing screen");
   expect(first.aborted).toBe(true);
   expect(callSignal.aborted).toBe(false);
   await openOptions();
-  await pressMenuItem("Share your screen with Gemini Live");
+  await pressMenuItem("Share screen");
   const second = vi.mocked(shareGeminiScreen).mock.calls[1]![0];
   await screen.unmount();
   expect(callSignal.aborted).toBe(false);
@@ -188,10 +207,14 @@ it("selects the provider on an idle primary hold and uses it on the next short p
       .getByRole("button", { name: "Talk to Gemini Live" })
       .element() as HTMLButtonElement;
     const calls = vi.mocked(openGeminiLive).mock.calls.length;
-    phone.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
-    );
+    hold(phone);
     await expect.element(page.getByRole("menu")).toBeVisible();
+    expect(rowsOf("Live voice")).toEqual([
+      "Gemini Live",
+      "ChatGPT Live",
+      "Assistant pipeline",
+      "Live voice settings",
+    ]);
     await act(() => {
       phone.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
       phone.click();
@@ -244,4 +267,124 @@ it("releases the previous control's call before starting a different provider", 
   } finally {
     book.selectProvider(original);
   }
+});
+
+it("names the assistant pipeline, and leads a broken one to the canvas that replaces it", async () => {
+  using _broken = vi.spyOn(webAssistantPipelines, "current").mockImplementation(() => {
+    throw new Error("corrupt");
+  });
+  await using screen = await render(<Composer />);
+  const phone = screen.getByRole("button", { name: /^Talk to/ }).element() as HTMLButtonElement;
+  phone.focus();
+  await userEvent.keyboard("{ArrowDown}");
+  const row = page.getByRole("menuitem", { name: /^Assistant pipeline/ });
+  await expect.element(row).toMatchTextContent("Needs repair");
+  await act(() => (row.element() as HTMLElement).click());
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.href).toBe("/studio/assistant?at=select"),
+  );
+});
+
+function DictationComposer(props: {
+  choosesWay?: boolean;
+  acceptsAudio?: boolean;
+  onStart?: () => void;
+}) {
+  return (
+    <ComposerSpeechControls
+      floatingStatus
+      state={IDLE_VOICE_STATE}
+      choosesWay={props.choosesWay ?? false}
+      acceptsAudio={props.acceptsAudio}
+      onStart={props.onStart ?? (() => {})}
+      onStop={() => {}}
+      onCancel={() => {}}
+      onSkipPostProcessing={() => {}}
+    />
+  );
+}
+
+it("keeps dictation's output and settings in reach without a computer to choose a pipeline on", async () => {
+  ways.open.mockReset();
+  localStorage.removeItem("t3code:voice-raw-audio:v1");
+  const onStart = vi.fn();
+  await using screen = await render(<DictationComposer acceptsAudio onStart={onStart} />);
+  const mic = screen.getByRole("button", { name: "Start voice input" });
+  hold(mic.element(), "touch");
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await act(() => (mic.element() as HTMLButtonElement).click());
+  expect(onStart).not.toHaveBeenCalled();
+  expect(rowsOf("Dictation")).toEqual(["Text", "Audio recording", "Dictation settings"]);
+  await act(() =>
+    (page.getByRole("menuitemradio", { name: "Audio recording" }).element() as HTMLElement).click(),
+  );
+  expect(readRawAudioChoice()).toBe(true);
+  await expect.element(page.getByRole("menuitemradio", { name: "Audio recording" })).toBeChecked();
+  await act(() =>
+    (page.getByRole("menuitemradio", { name: "Text" }).element() as HTMLElement).click(),
+  );
+  expect(readRawAudioChoice()).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(page.getByRole("menu").query()).toBeNull());
+
+  await screen.rerender(<DictationComposer onStart={onStart} />);
+  await act(() =>
+    mic.element().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+  );
+  expect(rowsOf("Dictation")).toEqual(["Dictation settings"]);
+  expect(ways.open).not.toHaveBeenCalled();
+});
+
+it("chooses a dictation pipeline on one nested page and offers to repair a refused one", async () => {
+  const listed = [
+    { id: "saved:a", title: "Mine", note: "", saved: true, current: true },
+    { id: "made:b", title: "Fast", note: "", saved: false, current: false },
+  ];
+  let show: (view: DictationWaysView) => void = () => {};
+  let refuses = true;
+  const close = vi.fn();
+  const choose = vi.fn(async (id: string) => {
+    if (refuses)
+      show({ ways: listed, trouble: "No voice here", repair: { feature: "dictation", at: id } });
+    return !refuses;
+  });
+  ways.open.mockReset().mockImplementation(((_host, on) => {
+    show = on;
+    on({ ways: listed });
+    return { choose, close };
+  }) satisfies typeof openDictationWays);
+  await using screen = await render(<DictationComposer choosesWay />);
+  const mic = screen.getByRole("button", { name: "Start voice input" });
+  const openPipelines = async () => {
+    await act(() => (mic.element() as HTMLElement).focus());
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const row = page.getByRole("menuitem", { name: /^Dictation pipeline/ });
+    await expect.element(row).toMatchTextContent("Mine");
+    expect(rowsOf("Dictation")).toEqual(["Dictation pipeline", "Dictation settings"]);
+    await act(() => (row.element() as HTMLElement).click());
+    await expect.element(page.getByRole("menuitemradio", { name: "Fast" })).toBeVisible();
+  };
+  const pickFast = () =>
+    act(() => (page.getByRole("menuitemradio", { name: "Fast" }).element() as HTMLElement).click());
+
+  await openPipelines();
+  await pickFast();
+  await expect.element(page.getByRole("menuitem", { name: "No voice here" })).toBeVisible();
+  expect(rowsOf("Dictation pipeline")).toEqual(["Mine", "Fast", "No voice here"]);
+  await act(() =>
+    (page.getByRole("menuitem", { name: "No voice here" }).element() as HTMLElement).click(),
+  );
+  await vi.waitFor(() =>
+    expect(decodeURIComponent(screen.router?.state.location.href ?? "")).toBe(
+      "/studio/dictation?at=made:b",
+    ),
+  );
+  await vi.waitFor(() => expect(page.getByRole("menu").query()).toBeNull());
+  expect(close).toHaveBeenCalledTimes(1);
+
+  refuses = false;
+  await openPipelines();
+  await pickFast();
+  await vi.waitFor(() => expect(page.getByRole("menu").query()).toBeNull());
+  expect(choose).toHaveBeenCalledTimes(2);
 });

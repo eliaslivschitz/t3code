@@ -2675,6 +2675,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}
             choosesWay={speechInput.choosesWay}
+            // Hex live writes into the editor as it hears, so it has no recording to attach.
+            acceptsAudio={acceptsAudio && !speechInput.hexLiveMode}
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}

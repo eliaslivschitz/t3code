@@ -50,7 +50,7 @@ With live dictation enabled, words appear at the cursor as you speak. You can ed
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
-- To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (right-click on web and desktop) and choose one. Your saved canvases come first. T3 Code saves an unsaved canvas under a new name before switching.
+- To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (or right-click it on web and desktop), open **Dictation pipeline** and choose one. With a model that accepts audio, the same menu switches between **Text** and **Audio recording**. Your saved canvases come first. T3 Code saves an unsaved canvas under a new name before switching.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
 ## Dictate in another Android app

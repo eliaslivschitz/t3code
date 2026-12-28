@@ -2,25 +2,19 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
-import { MicIcon, XIcon } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-} from "react";
+import { ALargeSmallIcon, MicIcon, SettingsIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 import { DictationWaysMenu } from "./DictationWaysMenu";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
+import { useVoiceMenu, VoiceMenu } from "./VoiceMenu";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
+import { useRawAudioChoice } from "~/speech/voiceConsent";
 import {
   IDLE_VOICE_STATE,
   SILENT_LEVEL_HISTORY,
@@ -28,7 +22,15 @@ import {
   useVoiceInputSessionSnapshot,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup } from "../ui/menu";
+import {
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+} from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -107,8 +109,13 @@ type SpeechControlsProps = {
    * beside this control, so the control keeps one size in every state.
    */
   floatingStatus?: boolean | undefined;
-  /** Adds the canvases of the studio to that menu, where a computer hears and may be changed. */
+  /**
+   * Whether the menu offers the pipelines, which needs a computer that hears and may be changed.
+   * Unset leaves out the whole menu, as in a text field inside a dialog.
+   */
   choosesWay?: boolean | undefined;
+  /** Whether the menu offers to attach the recording, which needs a model that hears audio. */
+  acceptsAudio?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
   download?: DownloadProgress | undefined;
   onStart(): void;
@@ -123,7 +130,6 @@ type SpeechControlsProps = {
  * icon before it. It never moves or grows.
  */
 function ComposerSpeechButton(props: SpeechControlsProps) {
-  const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
@@ -134,22 +140,14 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const icon =
     phase === "recording" ? "stop" : phase === "idle" || phase === "error" ? "mic" : lastIcon;
   if (icon !== lastIcon) setLastIcon(icon);
-  const [menuOpen, setMenuOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressOpenedRef = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending touch long-press timer on unmount
-  useEffect(
-    () => () => {
-      if (longPressTimerRef.current !== null) window.clearTimeout(longPressTimerRef.current);
-    },
-    [],
-  );
-  if (phase === "error" && !props.floatingStatus) return null;
   const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
+  const hasMenu = idle && !props.disabled && props.choosesWay !== undefined;
+  const menu = useVoiceMenu(hasMenu);
+  if (phase === "error" && !props.floatingStatus) return null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
   const retries =
     !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
@@ -169,49 +167,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const quickMenu = idle && props.choosesWay === true;
-  const clearLongPress = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  };
   const onClick = () => {
-    if (longPressOpenedRef.current) {
-      longPressOpenedRef.current = false;
-      return;
-    }
+    if (menu.consumeHold()) return;
     if (recording) props.onStop();
     else if (idle && !props.disabled) props.onStart();
   };
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    keepFocus(event);
-    longPressOpenedRef.current = false;
-    if (!quickMenu || event.pointerType === "mouse") return;
-    clearLongPress();
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      longPressOpenedRef.current = true;
-      setMenuOpen(true);
-    }, 500);
-  };
-  const onContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!quickMenu) return;
-    event.preventDefault();
-    setMenuOpen(true);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!quickMenu) return;
-    if (
-      (event.shiftKey && event.key === "F10") ||
-      event.key === "ContextMenu" ||
-      event.key === "ArrowDown"
-    ) {
-      event.preventDefault();
-      setMenuOpen(true);
-    }
-  };
-
   const button = (
     <SharedTooltipTrigger
       render={
@@ -221,16 +181,15 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
           aria-label={label}
-          aria-haspopup={quickMenu ? "menu" : undefined}
+          aria-haspopup={hasMenu ? "menu" : undefined}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording && !brief ? true : undefined}
           disabled={idle && props.disabled}
-          onPointerDown={onPointerDown}
-          onPointerUp={clearLongPress}
-          onPointerCancel={clearLongPress}
-          onPointerLeave={clearLongPress}
-          onContextMenu={onContextMenu}
-          onKeyDown={onKeyDown}
+          {...menu.buttonProps}
+          onPointerDown={(event) => {
+            keepFocus(event);
+            menu.buttonProps.onPointerDown(event);
+          }}
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
@@ -257,24 +216,77 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
     </SharedTooltipTrigger>
   );
 
-  if (!quickMenu) return button;
-
+  // One shape in every state, so the button keeps its focus when recording starts.
   return (
     <>
       {button}
-      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-        <MenuPopup anchor={anchorRef} side="top" align="end">
-          <DictationWaysMenu onChosen={() => setMenuOpen(false)} />
-          <MenuItem
-            onClick={() => {
-              setMenuOpen(false);
-              void navigate({ to: "/settings/voice" });
-            }}
-          >
-            <T>Dictation settings</T>
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+      {hasMenu ? (
+        <VoiceMenu menu={menu} anchor={anchorRef} title={gt`Dictation`}>
+          <DictationMenuItems
+            acceptsAudio={props.acceptsAudio === true}
+            choosesWay={props.choosesWay === true}
+            onClose={() => menu.setOpen(false)}
+          />
+        </VoiceMenu>
+      ) : null}
+    </>
+  );
+}
+
+function DictationMenuItems(props: {
+  acceptsAudio: boolean;
+  choosesWay: boolean;
+  onClose(): void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [rawAudio, setRawAudio] = useRawAudioChoice();
+  return (
+    <>
+      {props.acceptsAudio ? (
+        <>
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T context="what dictation adds to the message">Output</T>
+            </MenuGroupLabel>
+            <MenuRadioGroup
+              value={rawAudio === true ? "audio" : "text"}
+              onValueChange={(value) => setRawAudio(value === "audio")}
+            >
+              <MenuRadioItem value="text">
+                <span className="flex items-center gap-2">
+                  <ALargeSmallIcon className="text-muted-foreground" />
+                  <span className="flex-1">{gt`Text`}</span>
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+              <MenuRadioItem value="audio">
+                <span className="flex items-center gap-2">
+                  <MicIcon className="text-muted-foreground" />
+                  <span className="flex-1">{gt`Audio recording`}</span>
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            </MenuRadioGroup>
+          </MenuGroup>
+          <MenuSeparator />
+        </>
+      ) : null}
+      {props.choosesWay ? (
+        <>
+          <DictationWaysMenu onChosen={props.onClose} />
+          <MenuSeparator />
+        </>
+      ) : null}
+      <MenuItem
+        onClick={() => {
+          props.onClose();
+          void navigate({ to: "/settings/voice" });
+        }}
+      >
+        <SettingsIcon />
+        <T>Dictation settings</T>
+      </MenuItem>
     </>
   );
 }

@@ -80,6 +80,7 @@ function VoicePopupCard(props: {
   readonly title: string;
   readonly expandedTitle?: string | undefined;
   readonly page: "main" | "more";
+  readonly footer?: ReactNode;
   readonly onClose: () => void;
   readonly onBack: () => void;
   readonly children: ReactNode;
@@ -184,6 +185,7 @@ function VoicePopupCard(props: {
       >
         <Animated.View style={pageAnimatedStyle}>{props.children}</Animated.View>
       </ScrollView>
+      {props.footer}
     </Animated.View>
   );
 }
@@ -195,6 +197,8 @@ export function VoiceButtonPopup(props: {
   readonly onClose: () => void;
   readonly renderMain: (controls: VoicePopupControls) => ReactNode;
   readonly renderMore?: ((controls: VoicePopupControls) => ReactNode) | undefined;
+  /** Stays in view below the secondary page while its rows scroll. */
+  readonly renderMoreFooter?: ((controls: VoicePopupControls) => ReactNode) | undefined;
 }) {
   const gt = useGT();
   const { scale } = useAndroidControlSizing();
@@ -298,6 +302,7 @@ export function VoiceButtonPopup(props: {
             title={props.title}
             expandedTitle={props.expandedTitle}
             page={page}
+            footer={page === "more" ? props.renderMoreFooter?.(controls) : undefined}
             onClose={props.onClose}
             onBack={controls.backToMain}
           >
@@ -470,19 +475,19 @@ export function PopupRow(props: {
   );
 }
 
+/** Opens the popup's secondary page. */
 export function PopupMoreRow(props: {
   readonly description?: string | undefined;
-  readonly icon?: AppSymbolName | undefined;
-  readonly label?: string | undefined;
+  readonly icon: AppSymbolName;
+  readonly label: string;
   readonly onPress: () => void;
 }) {
-  const gt = useGT();
   const chevron: AppSymbolName = I18nManager.isRTL ? "chevron.left" : "chevron.right";
   return (
     <PopupRow
-      icon={props.icon ?? "ellipsis.circle"}
+      icon={props.icon}
       description={props.description}
-      label={props.label ?? gt`More options`}
+      label={props.label}
       onPress={props.onPress}
       trailing={
         <SymbolView

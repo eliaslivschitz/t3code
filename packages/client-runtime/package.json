@@ -389,6 +389,10 @@
       "types": "./src/voice-input/drawnSteps.ts",
       "default": "./src/voice-input/drawnSteps.ts"
     },
+    "./voice-input/voice-menu": {
+      "types": "./src/voice-input/voiceMenu.ts",
+      "default": "./src/voice-input/voiceMenu.ts"
+    },
     "./voice-input": {
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
