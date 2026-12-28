@@ -546,6 +546,11 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    // Rows take clicks once the list has opened. Before that it can sit at the end of a layout
+    // with no measured rows, and a reply that lands then is pinned instantly, as part of opening.
+    await expect
+      .element(screen.getByText(/^Earlier context 5/).first())
+      .toHaveStyle({ pointerEvents: "auto" });
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     using scrollTo = vi.spyOn(viewport, "scrollTo");
     const pinnedEnd = (behavior: ScrollBehavior) =>
@@ -1017,7 +1022,11 @@ describe("MessagesTimeline messages", () => {
     await using screen = await renderTimeline([message("Visible reply", { role: "assistant" })], {
       liveThreadRef,
     });
-    await expect.element(screen.getByText("Visible reply", { exact: true })).toBeVisible();
+    // The reader skips rows that are still transparent while the list opens, and toBeVisible
+    // already passes for those. Rows take clicks once the list has opened.
+    await expect
+      .element(screen.getByText("Visible reply", { exact: true }))
+      .toHaveStyle({ pointerEvents: "auto" });
     expect(liveThreadRef.current?.()).toContain("assistant: Visible reply");
   });
 
