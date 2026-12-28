@@ -1,0 +1,200 @@
+# The fork's own test run. ci.yml asks for Blacksmith runners only upstream has,
+# so on the fork it never starts. The steps mirror its test jobs on GitHub's free
+# runners. Failing tests keep the run green: grep the logs for FORK_TESTS_RESULT.
+# Keep in step with upstream's ci.yml test jobs (script lists, native crates), the
+# inputs of setup-ci-deps and the shape of `vp run --dry-run --json`. Rust comes
+# from the runner image, so a crate that needs a newer toolchain fails here first.
+name: Fork Tests
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A running run finishes; only the newest waiting one is kept.
+concurrency:
+  group: fork-tests
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The small suites outside the workspace packages.
+  test_scripts:
+    name: Test Scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Test preview artifact validation
+        id: python
+        continue-on-error: true
+        run: python3 -B .github/scripts/stage-preview-bundle.test.py
+
+      - name: Test release checks
+        id: node
+        continue-on-error: true
+        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+
+      - name: Test Rust crates
+        id: test
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+            cargo test --locked --manifest-path "native/$crate/Cargo.toml"
+          done
+
+      - &report
+        name: Report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          SHARD: ${{ matrix.shard || 1 }}/${{ strategy.job-total }}
+        run: |
+          log="$RUNNER_TEMP/test.log"; touch "$log"
+          outcome=$(jq -r 'if .test.outcome == "success" and all(.[]; .outcome != "failure") then "success" else "failure" end' <<< "$STEPS")
+          echo "FORK_TESTS_RESULT job=${{ github.job }} shard=$SHARD outcome=$outcome"
+          {
+            echo "### ${{ github.job }} $SHARD: $outcome"
+            echo '```'
+            jq -r 'to_entries[] | select(.value.outcome == "failure") | "failed step: \(.key)"' <<< "$STEPS"
+            sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '(^|\] ) FAIL  ' | sed -E 's/ (>|\[) .*//' | sort | uniq -c || true
+            sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E ' (Test Files|Tests)  ' || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # vp stops every task when one fails, so each package runs in its own vp here.
+  test:
+    name: Test ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - *checkout
+
+      # The desktop tests compile the browser secret helper.
+      - name: Install browser secret helper build libraries
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - &setup
+        name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Test
+        id: test
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          vp run --dry-run --json --parallel --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test > "$RUNNER_TEMP/plan.json"
+          jq -r '[.plan[] | select(.name == "test") | .package] | sort | .[]' "$RUNNER_TEMP/plan.json" |
+            awk 'NR % ${{ strategy.job-total }} == ${{ matrix.shard }} % ${{ strategy.job-total }}' > "$RUNNER_TEMP/packages"
+          cat "$RUNNER_TEMP/packages"
+          test -s "$RUNNER_TEMP/packages"
+          # The runner's trace writer can crash on surrogate pairs in test output.
+          xargs -P 2 -I{} bash -o pipefail -c 'cd "$1" || exit 1; s=$SECONDS; vp run test 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g; s|^|[$1] |"; r=$?; echo "[$1] took $((SECONDS - s))s exit $r"; exit $r' _ {} \
+            < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
+
+      - *report
+
+  test_web:
+    name: Test Web ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      PLAYWRIGHT: apps/web/node_modules/playwright
+    steps:
+      - *checkout
+      - *setup
+
+      - &playwright_version
+        name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(jq -r .version "$PLAYWRIGHT/package.json")" >> "$GITHUB_OUTPUT"
+
+      - &chromium_cache
+        name: Cache Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - &chromium
+        name: Install Chromium
+        run: |
+          node "$PLAYWRIGHT/cli.js" install --only-shell chromium
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node "$PLAYWRIGHT/cli.js" install-deps chromium
+          fi
+
+      - name: Test
+        id: test
+        continue-on-error: true
+        timeout-minutes: 30
+        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - *report
+
+  # Four files at a time, as upstream's test:cached runs them. That script also stops at the first failure.
+  test_server:
+    name: Test Server ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PLAYWRIGHT: apps/server/node_modules/playwright-core
+    steps:
+      - *checkout
+      - *setup
+      - *playwright_version
+      - *chromium_cache
+      - *chromium
+
+      - name: Test
+        id: test
+        continue-on-error: true
+        timeout-minutes: 30
+        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} --fileParallelism --maxWorkers 4 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - *report
