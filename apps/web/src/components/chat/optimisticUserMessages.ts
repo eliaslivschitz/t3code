@@ -39,7 +39,7 @@ export interface ThreadOptimisticUserMessages {
 
 export type OptimisticUserMessagesStore = Readonly<Record<string, ThreadOptimisticUserMessages>>;
 
-export const EMPTY_THREAD_OPTIMISTIC_USER_MESSAGES: ThreadOptimisticUserMessages = {
+const EMPTY_THREAD_OPTIMISTIC_USER_MESSAGES: ThreadOptimisticUserMessages = {
   entries: [],
   handoff: {},
 };
@@ -74,7 +74,7 @@ export function mountOptimisticThread(threadKey: string): () => void {
   };
 }
 
-export function isOptimisticThreadMounted(threadKey: string): boolean {
+function isOptimisticThreadMounted(threadKey: string): boolean {
   return (mountedOptimisticThreads.get(threadKey) ?? 0) > 0;
 }
 
@@ -166,7 +166,7 @@ export function reconcileOptimisticUserMessages(
   return next === current ? store : setThreadBucket(store, threadKey, next);
 }
 
-export function removeOptimisticThread(
+function removeOptimisticThread(
   store: OptimisticUserMessagesStore,
   threadKey: string,
 ): OptimisticUserMessagesStore {

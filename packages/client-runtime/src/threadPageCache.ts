@@ -11,8 +11,8 @@ import { scopedThreadKey } from "./environment/scoped.ts";
 import { threadPageRetryDelayMs } from "./state/threadSnapshotHttp.ts";
 
 export const MAX_THREAD_PAGE_CACHE_BYTES = 25 * 1024 * 1024;
-export const MAX_THREAD_PAGE_CACHE_TOTAL_BYTES = 200 * 1024 * 1024;
-export const MAX_THREAD_PAGE_CACHE_ENTRIES = 500;
+const MAX_THREAD_PAGE_CACHE_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_THREAD_PAGE_CACHE_ENTRIES = 500;
 
 const DEFAULT_CONCURRENCY = 2;
 const DEFAULT_WORKING_INTERVAL_MS = 15_000;
@@ -74,7 +74,7 @@ export function threadPageSyncStamp(
   ].join(":");
 }
 
-export function isThreadPageSyncWorking(
+function isThreadPageSyncWorking(
   thread: Pick<ThreadPageSyncThread, "status" | "pendingBackgroundTasks" | "runningSubagentCount">,
 ): boolean {
   return (

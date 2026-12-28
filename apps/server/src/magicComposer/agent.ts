@@ -17,7 +17,6 @@ import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { publicChoice, type DraftTask, type ExecOption } from "./routing.ts";
 
 const TITLE_CHARS = 96;
-const CHOICE_CHARS = 160;
 const RELATIONS = ["independent", "sequence", "result", "condition", "uncertain"] as const;
 
 export class MagicComposerAgentError extends Schema.TaggedError<MagicComposerAgentError>()(
@@ -111,44 +110,6 @@ const modelKeyIndex = (key: string): number | undefined => {
   const index = Number(match[1]);
   return Number.isInteger(index) ? index : undefined;
 };
-
-const clipChoice = (value: string): string => {
-  const compact = value.replace(/\s+/gu, " ").trim();
-  return compact.length <= CHOICE_CHARS ? compact : compact.slice(0, CHOICE_CHARS).trimEnd();
-};
-
-const leaksPrivate = (value: string, secrets: ReadonlyArray<string>): boolean => {
-  const haystack = value.toLowerCase();
-  return secrets.some((secret) => {
-    const needle = secret.replace(/\s+/gu, " ").trim().toLowerCase();
-    return needle.length >= 8 && haystack.includes(needle);
-  });
-};
-
-export function sanitizePublicChoices(
-  choices: ReadonlyArray<{
-    readonly question: string;
-    readonly options: ReadonlyArray<string>;
-    readonly selected: string;
-  }>,
-  secrets: ReadonlyArray<string>,
-): ReadonlyArray<MagicComposerNamedChoice> {
-  const sanitized: MagicComposerNamedChoice[] = [];
-  for (const choice of choices) {
-    const question = clipChoice(choice.question);
-    if (question.length === 0 || leaksPrivate(question, secrets)) continue;
-    const options: string[] = [];
-    for (const option of choice.options) {
-      const text = clipChoice(option);
-      if (text.length === 0 || options.includes(text) || leaksPrivate(text, secrets)) continue;
-      options.push(text);
-    }
-    const selected = clipChoice(choice.selected);
-    if (!options.includes(selected) || leaksPrivate(selected, secrets)) continue;
-    sanitized.push({ question, options, selected });
-  }
-  return sanitized;
-}
 
 const workspaceStrategyFor = (
   mode: "local" | "worktree" | undefined,

@@ -36,7 +36,7 @@ export interface PlanPatch {
   readonly position?: number;
 }
 
-export function planPath(source: string): string {
+function planPath(source: string): string {
   return `${source}.t3plan.json`;
 }
 

@@ -195,7 +195,7 @@ export function magicComposerSystemProjectState(
   return selected === 0 ? "none" : selected === members.length ? "all" : "some";
 }
 
-export const withoutMagicComposerSystemProjects = (
+const withoutMagicComposerSystemProjects = (
   systemProjectIds: ReadonlyArray<string>,
   projects: ReadonlyArray<RuleProject>,
 ) =>

@@ -1,4 +1,4 @@
-export const ASSISTANT_CONCEPT_PROTOCOL = "t3-concept://";
+const ASSISTANT_CONCEPT_PROTOCOL = "t3-concept://";
 
 const BUILTIN_CONCEPTS: ReadonlyArray<string> = [
   "React Native",
@@ -19,8 +19,6 @@ const BUILTIN_CONCEPTS: ReadonlyArray<string> = [
   "Fold",
   "PR",
 ];
-
-const CONCEPT_LOOKUP = new Map(BUILTIN_CONCEPTS.map((term) => [term.toLowerCase(), term]));
 
 const CONCEPT_PATTERN = new RegExp(
   `(?<![\\p{L}\\p{N}_/.-])(${BUILTIN_CONCEPTS.map((term) =>
@@ -43,10 +41,6 @@ export function parseConceptHref(href: string): string | null {
   } catch {
     return null;
   }
-}
-
-export function normalizeAssistantConcept(term: string): string | null {
-  return CONCEPT_LOOKUP.get(term.trim().toLowerCase()) ?? null;
 }
 
 /**

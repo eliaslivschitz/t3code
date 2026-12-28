@@ -17,7 +17,7 @@ export function normalizeKeep(keep: ReadonlyArray<TimeRange>): Array<TimeRange> 
 }
 
 /** One source instant, mapped through the kept ranges onto the output timeline. */
-export function mapRawToOutput(time: number, segments: ReadonlyArray<TimeRange>): number {
+function mapRawToOutput(time: number, segments: ReadonlyArray<TimeRange>): number {
   let cursor = 0;
   for (const segment of segments) {
     if (time >= segment.end) cursor += segment.end - segment.start;

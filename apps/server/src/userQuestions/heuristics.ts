@@ -82,7 +82,7 @@ const TOPIC_RULES: ReadonlyArray<readonly [topic: string, pattern: RegExp]> = [
   ],
 ];
 
-export const countWords = (text: string): number => {
+const countWords = (text: string): number => {
   const trimmed = text.trim();
   if (trimmed === "") return 0;
   return trimmed.split(/\s+/u).length;

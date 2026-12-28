@@ -118,7 +118,7 @@ function sanitizeStyle(style: string): string {
 }
 
 /** The value to keep for an attribute, or undefined to drop it. */
-export function sanitizeAttribute(
+function sanitizeAttribute(
   tag: string | undefined,
   rawName: string,
   rawValue: string,

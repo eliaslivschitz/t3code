@@ -280,7 +280,7 @@ const CLASSIC_CAPTION_STYLE: TextStyle = {
 };
 
 /** Caption looks a take can name in its edit note (`captionStyle`); classic is the default. */
-export const CAPTION_STYLE_PRESETS = {
+const CAPTION_STYLE_PRESETS = {
   classic: CLASSIC_CAPTION_STYLE,
   tiktok: {
     ...CLASSIC_CAPTION_STYLE,

@@ -2393,7 +2393,7 @@ export interface ThreadStateOptions {
 
 export type RecentSnapshots = Map<ThreadIdType, OrchestrationV2ThreadDetailSnapshot>;
 
-export function keepRecentSnapshot(
+function keepRecentSnapshot(
   recent: RecentSnapshots,
   snapshot: OrchestrationV2ThreadDetailSnapshot,
 ) {
@@ -2410,7 +2410,7 @@ export function keepRecentSnapshot(
   recent.delete(oldest.projection.thread.id);
 }
 
-export function resumeFromSnapshot(
+function resumeFromSnapshot(
   snapshot: OrchestrationV2ThreadDetailSnapshot,
   persisted: boolean,
 ): ThreadResumeSnapshot {

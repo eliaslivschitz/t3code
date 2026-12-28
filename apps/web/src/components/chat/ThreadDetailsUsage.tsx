@@ -611,7 +611,7 @@ function LimitRow({
 }
 
 /** The hairline usage bar, with an optional even-pace marker. */
-export function UsageBar({
+function UsageBar({
   fill,
   tone,
   tick = null,

@@ -93,7 +93,7 @@ const between = (minimum: number, maximum: number) =>
   Schema.Finite.check(Schema.isBetween({ minimum, maximum }));
 
 /** Rides in every settings sync and with every take of `cameraTakes.list`, so it stays bounded. */
-export const CAMERA_AGENT_PROMPT_MAX_LENGTH = 4_000;
+const CAMERA_AGENT_PROMPT_MAX_LENGTH = 4_000;
 
 export const CameraTranscribeStep = Schema.Struct({
   language: Schema.Literals(["auto", "he", "en"]),

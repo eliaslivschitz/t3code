@@ -14,9 +14,9 @@ import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connectio
 import { arrayElementsEqual, parseThreadKey, threadKey, threadRefsEqual } from "./entities.ts";
 import type { EnvironmentThreadState } from "./threadState.ts";
 
-export const HOT_THREAD_RECENT_LIMIT = 3;
-export const HOT_THREAD_FOREGROUND_CAP = 6;
-export const HOT_THREAD_BACKGROUND_HELD_CAP = 3;
+const HOT_THREAD_RECENT_LIMIT = 3;
+const HOT_THREAD_FOREGROUND_CAP = 6;
+const HOT_THREAD_BACKGROUND_HELD_CAP = 3;
 export const HOT_THREAD_SETTLE_GRACE_MS = 30_000;
 
 const MAX_RECENT_HISTORY = 32;
@@ -81,7 +81,7 @@ function pushBackUnique(list: ReadonlyArray<string>, key: string): ReadonlyArray
   return [...list.filter((item) => item !== key), key];
 }
 
-export function recordHotThreadViewed(
+function recordHotThreadViewed(
   tracker: HotThreadKeepAliveTracker,
   ref: ScopedThreadRef,
 ): HotThreadKeepAliveTracker {
@@ -95,7 +95,7 @@ export function recordHotThreadViewed(
   };
 }
 
-export function recordHotThreadLeft(
+function recordHotThreadLeft(
   tracker: HotThreadKeepAliveTracker,
   ref: ScopedThreadRef,
 ): HotThreadKeepAliveTracker {
@@ -107,7 +107,7 @@ export function recordHotThreadLeft(
   };
 }
 
-export function recordHotThreadSent(
+function recordHotThreadSent(
   tracker: HotThreadKeepAliveTracker,
   ref: ScopedThreadRef,
 ): HotThreadKeepAliveTracker {
@@ -119,7 +119,7 @@ export function recordHotThreadSent(
   };
 }
 
-export function forgetHotThread(
+function forgetHotThread(
   tracker: HotThreadKeepAliveTracker,
   ref: ScopedThreadRef,
 ): HotThreadKeepAliveTracker {
@@ -142,7 +142,7 @@ export function forgetHotThread(
   };
 }
 
-export function evictHotThreadsForMemoryPressure(
+function evictHotThreadsForMemoryPressure(
   tracker: HotThreadKeepAliveTracker,
 ): HotThreadKeepAliveTracker {
   return {

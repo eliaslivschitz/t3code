@@ -121,7 +121,7 @@ const describeInteraction = (
   ].join("\n");
 };
 
-export function buildConciergePrompt(turn: ThreadPageInteractions.ConciergeTurn): string {
+function buildConciergePrompt(turn: ThreadPageInteractions.ConciergeTurn): string {
   const labels = new Map(turn.declared.map((item) => [item.id, item.label]));
   // Stated on the interaction itself: it is all that is known about the work behind the item.
   const workOn = (itemId: string) => {
@@ -184,7 +184,7 @@ const needsHtml = (op: ThreadPagePatchOp) =>
  * Turns what the model said into what the page will store. A turn that leaves the reader nothing to
  * see, or that tried a change the page refused, is a failure.
  */
-export function conciergeOutcome(
+function conciergeOutcome(
   envelope: ConciergeEnvelope,
   events: ReadonlyArray<StoredEvent>,
   declared: ReadonlySet<string>,

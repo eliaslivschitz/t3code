@@ -39,7 +39,7 @@ const MAGIC_COMPOSER_MAX_THREADS = 40;
 /** Maximum `setTimeout` delay. `0` shows no timer. */
 const MAGIC_COMPOSER_MAX_UNDO_MS = 2_147_483_647;
 export const MAGIC_COMPOSER_RULES_REVISION_MAX_CHARS = 128;
-export const MAGIC_COMPOSER_STAGE_MAX_CHARS = 64;
+const MAGIC_COMPOSER_STAGE_MAX_CHARS = 64;
 
 /** High-cost autonomous run modes are opt-in and start off in `DEFAULT_MAGIC_COMPOSER_EFFORTS`. */
 export const MAGIC_COMPOSER_EFFORT_LEVELS = [

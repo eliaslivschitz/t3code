@@ -185,11 +185,3 @@ export function formatAssistantChoiceReply(
   if (!block.prompt) return answers;
   return `${block.prompt}\n${answers}`;
 }
-
-export function assistantChoiceSubmissionKey(
-  threadKey: string,
-  messageId: string,
-  choiceId: string,
-): string {
-  return `${threadKey}\u0000${messageId}\u0000${choiceId}`;
-}

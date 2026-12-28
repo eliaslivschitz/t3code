@@ -16,16 +16,16 @@ import type { ThreadPageItemDeclaration } from "@t3tools/shared/threadPage";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const AUTO_SEND_IDLE_MS = 3 * 60_000;
+const AUTO_SEND_IDLE_MS = 3 * 60_000;
 /** A concierge call that has not answered by now is shown as failed, not as still thinking. */
-export const CONCIERGE_STALE_MS = 90_000;
+const CONCIERGE_STALE_MS = 90_000;
 const MAX_EVENTS = 500;
 const MAX_PATCHES = 200;
 const MAX_REMEMBERED = 50;
 const MAX_TURNS = 12;
 const MAX_ITEM_COMMENTS = 20;
 const MAX_FORWARDS = 20;
-export const MAX_CONCIERGE_EVENTS = 12;
+const MAX_CONCIERGE_EVENTS = 12;
 /** How long a sent item keeps a viewer asking for the agent's answer. */
 const AWAIT_AGENT_MS = 30 * 60_000;
 /** Sends of one batch before it is rebuilt under a new id, in case its id is what the thread refuses. */
@@ -34,7 +34,7 @@ const TURN_SPEECH_CHARS = 240;
 const TURN_TEXT_CHARS = 80;
 
 // Names a batch, and a drawn state, by what is in it.
-export const fingerprint = (text: string) => {
+const fingerprint = (text: string) => {
   let low = 0x811c9dc5;
   let high = 0x01000193;
   for (let index = 0; index < text.length; index += 1) {
@@ -403,7 +403,7 @@ const describeEvent = (event: StoredEvent): string | undefined => {
   return parts.length === 0 ? undefined : parts.join("; ");
 };
 
-export function batchIdFor(eventIds: ReadonlyArray<string>, salt: number | undefined) {
+function batchIdFor(eventIds: ReadonlyArray<string>, salt: number | undefined) {
   return `tpb_${fingerprint(`${salt ?? 0}:${eventIds.join(",")}`).slice(0, 16)}`;
 }
 
@@ -433,7 +433,7 @@ const readableLine = (label: string | undefined, events: ReadonlyArray<StoredEve
  * since the thread shows it as theirs. The record behind it, in page order, names every item, so
  * a wrong summary from the concierge loses nothing. Undefined when there is nothing to tell.
  */
-export function buildDigest(
+function buildDigest(
   page: StoredPage,
   declared: ReadonlyArray<ThreadPageItemDeclaration>,
   batchId: string,
