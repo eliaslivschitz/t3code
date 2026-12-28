@@ -8,6 +8,10 @@ import { useStudioOpener } from "../studio/StudioWorkspace";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 
+// Keep import expressions outside hooks until React Compiler supports them.
+const loadDictationWays = () =>
+  Promise.all([import("@t3tools/sound-studio/ways"), import("../studio/studioHost")]);
+
 interface StudioPlaceProps {
   readonly feature: string;
   /** Left out where no computer is known yet; the studio then picks one. */
@@ -52,7 +56,7 @@ export function DictationPipelineRow({ environmentId }: { readonly environmentId
   useEffect(() => {
     let open = true;
     let ways: DictationWays | undefined;
-    void Promise.all([import("@t3tools/sound-studio/ways"), import("../studio/studioHost")]).then(
+    void loadDictationWays().then(
       ([{ openDictationWays }, { createStudioHost }]) => {
         if (open) ways = openDictationWays(createStudioHost(router), setView);
       },
