@@ -1596,12 +1596,13 @@ it.each([
   }
 });
 
-it("shows a sent voice recording's local caption next to Play and keeps the original selected", async () => {
+it("keeps the voice recording caption and controls after playback fails and retries with a fresh URL", async () => {
   const { webTranscripts } = await import("../../speech/recordingTranscripts");
   const { encodeSpeechWav } = await import("@t3tools/shared/speech");
   const url = URL.createObjectURL(
     new Blob([encodeSpeechWav(new Float32Array(16000))], { type: "audio/wav" }),
   );
+  const broken = URL.createObjectURL(new Blob([new Uint8Array(32044)], { type: "audio/wav" }));
   const recording = {
     name: "recording-1798443403108.wav",
     sizeBytes: 32044,
@@ -1609,21 +1610,26 @@ it("shows a sent voice recording's local caption next to Play and keeps the orig
   };
   const environmentId = EnvironmentId.make("player-test");
   assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt: Date.now() + 3600000 });
-  refresh.mockResolvedValue(url);
+  refresh.mockReset().mockResolvedValue(broken);
   try {
     await using screen = await render(
       <AttachmentFilePreview {...recording} asset={{ environmentId, attachmentId: "voice" }} />,
     );
-    await vi.waitFor(() => expect(screen.container.querySelector("audio")?.src).toBe(url));
+    await expect.element(screen.getByText("Unable to load audio.")).toBeVisible();
     await act(async () => {
       await webTranscripts.capture(environmentId, recording, async () => "בדיקת תמלול מקומי");
     });
     expect(screen.container.textContent).toContain("בדיקת תמלול מקומי");
     expect(screen.container.textContent).toContain("Original sent to the model");
     expect(screen.container.textContent).toContain("Run current pipeline locally");
+    refresh.mockResolvedValue(url);
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await vi.waitFor(() => expect(screen.container.querySelector("audio")?.src).toBe(url));
+    expect(screen.container.textContent).toContain("בדיקת תמלול מקומי");
     expect(screen.container.querySelectorAll("audio")).toHaveLength(1);
   } finally {
     webTranscripts.edited(environmentId, [recording]);
+    URL.revokeObjectURL(broken);
     URL.revokeObjectURL(url);
   }
 });

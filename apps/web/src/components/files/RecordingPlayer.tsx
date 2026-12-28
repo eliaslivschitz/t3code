@@ -6,10 +6,11 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { voiceMessageDuration, encodeSpeechPcm16, encodeSpeechWav } from "@t3tools/shared/speech";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { webTranscripts } from "../../speech/recordingTranscripts";
 import { AudioPreview } from "./AudioPreview";
+import { FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
 import { Button } from "../ui/button";
 
 async function previewRecording(src: string, environmentId: EnvironmentId, signal: AbortSignal) {
@@ -40,6 +41,33 @@ async function previewRecording(src: string, environmentId: EnvironmentId, signa
   );
   signal.addEventListener("abort", () => URL.revokeObjectURL(url), { once: true });
   return { url, text: result.text };
+}
+
+// desktop-only: the native player already keeps playback errors beside the transcript.
+function RecordingAudio(props: {
+  src: string;
+  name: string;
+  refreshUrl: (() => Promise<string | null>) | undefined;
+}) {
+  const gt = useGT();
+  const [src, setSrc] = useState<string | null | undefined>(props.src);
+  if (src === undefined) return <FileSurfaceLoading />;
+  if (src === null) {
+    return (
+      <FileSurfaceFailure
+        message={gt`Unable to load audio.`}
+        onRetry={() => {
+          if (!props.refreshUrl) {
+            setSrc(props.src);
+            return;
+          }
+          setSrc(undefined);
+          void props.refreshUrl().then(setSrc, () => setSrc(null));
+        }}
+      />
+    );
+  }
+  return <AudioPreview src={src} name={props.name} onError={() => setSrc(null)} />;
 }
 
 export function RecordingPlayer(props: {
@@ -114,11 +142,11 @@ export function RecordingPlayer(props: {
       {mode === "failed" ? <p role="status">{m(labels.unavailable)}</p> : null}
       {mode === "busy" ? null : (
         <div className="flex min-h-28">
-          <AudioPreview
+          <RecordingAudio
             key={current?.url ?? props.src}
             src={current?.url ?? props.src}
             name={recording.name}
-            onError={current ? () => setMode("failed") : props.onError}
+            refreshUrl={current ? undefined : props.refreshUrl}
           />
         </div>
       )}
