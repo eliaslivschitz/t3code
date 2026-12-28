@@ -57,10 +57,9 @@ export function AssistantChoicesCard({
       }
     } catch {
       setError(gt`Could not send choice. Try again.`);
-    } finally {
-      inFlightRef.current = false;
-      setSendingOptionId(null);
     }
+    inFlightRef.current = false;
+    setSendingOptionId(null);
   };
 
   const handleOptionClick = (option: AssistantChoiceOption) => {

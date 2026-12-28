@@ -105,16 +105,6 @@ export function GeminiLiveButton({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the window's call pill that this composer shows the call
   useEffect(() => (shown ? presentVoiceOwner(LIVE_CALL_PRESENTER) : undefined), [shown]);
 
-  const request = useSyncExternalStore(assistantRequest.subscribe, assistantRequest.get);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request when its composer has mounted
-  useEffect(() => {
-    if (!request || disabled || !presented || running || document.hidden) return;
-    const session = takeAssistantRequest(request, owner.environmentId, options());
-    if (!session) return;
-    toastManager.close(PROBLEM_TOAST);
-    startLiveCall(owner, session, report);
-  });
-
   function openAssistantPipeline() {
     setPanel(false);
     if (!openInChat({ feature: "assistant", at: "select" }))
@@ -123,6 +113,20 @@ export function GeminiLiveButton({
         params: { feature: "assistant" },
         search: { at: "select" },
       });
+  }
+  function problemText(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
+    switch (problem) {
+      case "microphone-blocked":
+        return m(MICROPHONE_PERMISSION_ERROR);
+      case "microphone-missing":
+        return gt`No microphone found.`;
+      case "microphone-failed":
+        return gt`Could not start the microphone.`;
+      case "microphone-lost":
+        return gt`The microphone disconnected.`;
+      default:
+        return liveCallFailureText(problem, { provider: failed, machine }, m);
+    }
   }
   function report(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
     toastManager.add({
@@ -153,20 +157,17 @@ export function GeminiLiveButton({
       }),
     });
   }
-  function problemText(problem: LiveCallProblem, failed: LiveProvider, machine: string) {
-    switch (problem) {
-      case "microphone-blocked":
-        return m(MICROPHONE_PERMISSION_ERROR);
-      case "microphone-missing":
-        return gt`No microphone found.`;
-      case "microphone-failed":
-        return gt`Could not start the microphone.`;
-      case "microphone-lost":
-        return gt`The microphone disconnected.`;
-      default:
-        return liveCallFailureText(problem, { provider: failed, machine }, m);
-    }
-  }
+
+  const request = useSyncExternalStore(assistantRequest.subscribe, assistantRequest.get);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the explicit microphone request when its composer has mounted
+  useEffect(() => {
+    if (!request || disabled || !presented || running || document.hidden) return;
+    const session = takeAssistantRequest(request, owner.environmentId, options());
+    if (!session) return;
+    toastManager.close(PROBLEM_TOAST);
+    startLiveCall(owner, session, report);
+  });
+
   async function toggleShare(source: "screen" | "camera") {
     setPanel(false);
     if (call?.sharing === source) return stopLiveSharing();
