@@ -59,8 +59,8 @@ import {
   splitProjectDirectoryRows,
   visibleDirectoryRows,
 } from "@t3tools/client-runtime/state/project-directory";
-import { useRef, useState, type ReactNode } from "react";
-import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
+import { useState, type ReactNode } from "react";
+import { ActionSheetIOS, Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
@@ -75,7 +75,6 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SemanticZoomPinchContainer } from "../../components/ui/SemanticZoomPinchContainer";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -108,7 +107,6 @@ import {
 } from "./projectHeader";
 import { ProjectDirectoryFilterBar } from "./ProjectDirectoryFilterBar";
 import { useProjectDirectoryThreadFilter } from "./projectDirectoryFilter";
-import { ProjectsFleetStrip } from "./ProjectsFleetStrip";
 import { useProjectDirectoryRows } from "./useProjectDirectoryRows";
 import { projectTasksSummary } from "./project-pulse-data";
 import { ProjectTasksSection } from "./ProjectTasksSection";
@@ -116,8 +114,6 @@ import { useProjectWork } from "./useProjectWork";
 import { useT3ProjectFile } from "./useT3ProjectFile";
 
 import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
-import { useProjectDirectoryDensityPreference } from "./useProjectDirectoryDensity";
-import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 const LANE_BAR: Record<ProjectThreadLane, string> = {
   needsYou: "bg-warning",
@@ -517,66 +513,6 @@ export function ProjectDirectoryList({
         ) : null}
       </Content>
     </SemanticZoomPinchContainer>
-  );
-}
-
-export function ProjectDirectoryScreen() {
-  const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const projects = useProjects().filter((project) => project.archivedAt == null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
-  const [density, setDensity] = useProjectDirectoryDensityPreference();
-  const labels = projectDashboardLabels(m);
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels, {
-    density,
-    onDensityChange: setDensity,
-  });
-  return (
-    <SettingsScreen
-      title={gt`Projects`}
-      menus={projects.length ? menus : undefined}
-      actions={
-        projects.length
-          ? [
-              {
-                icon: searchOpen ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searchOpen ? gt`Close search` : labels.projectSearch,
-                onPress: () => {
-                  if (searchOpen) search.onChangeText("");
-                  setSearchOpen(!searchOpen);
-                },
-              },
-            ]
-          : undefined
-      }
-    >
-      {searchOpen && (
-        <View className="px-4 pt-2">
-          <SearchField
-            {...search}
-            inputRef={inputRef}
-            accessibilityLabel={labels.projectSearch}
-            clearAccessibilityLabel={gt`Clear search`}
-          />
-        </View>
-      )}
-      <ProjectDirectoryList
-        header={query.trim() ? undefined : <ProjectsFleetStrip />}
-        projects={projects}
-        query={query}
-        sort={sort}
-        density={density}
-        onDensityChange={setDensity}
-        onSelect={(project) =>
-          navigation.navigate("ProjectDashboard", {
-            environmentId: project.environmentId,
-            projectId: project.id,
-          })
-        }
-      />
-    </SettingsScreen>
   );
 }
 

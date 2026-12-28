@@ -90,10 +90,8 @@ import { StudioScreen } from "./features/studio/StudioScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
-import {
-  ProjectDashboardScreen,
-  ProjectDirectoryScreen,
-} from "./features/projects/ProjectDashboardScreen";
+import { ProjectDashboardScreen } from "./features/projects/ProjectDashboardScreen";
+import { ProjectDirectoryScreen } from "./features/projects/ProjectDirectoryScreen";
 import { MachineDetailScreen } from "./features/projects/MachineDetailScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import {

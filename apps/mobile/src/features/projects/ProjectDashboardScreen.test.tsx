@@ -4,11 +4,8 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { THREAD_TOPIC_MAX_LENGTH } from "@t3tools/shared/projectDashboardCopy";
 import { expect, it, vi } from "vite-plus/test";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
-import {
-  ProjectDirectoryScreen,
-  ProjectDashboardScreen,
-  ProjectPickerDirectory,
-} from "./ProjectDashboardScreen";
+import { ProjectDashboardScreen, ProjectPickerDirectory } from "./ProjectDashboardScreen";
+import { ProjectDirectoryScreen } from "./ProjectDirectoryScreen";
 
 // The real project atoms import the native connection runtime, which this jsdom file does not load.
 vi.mock("../../state/projects", async () => {

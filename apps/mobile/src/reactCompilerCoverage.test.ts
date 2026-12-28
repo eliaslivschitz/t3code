@@ -205,11 +205,13 @@ describe("React Compiler coverage", () => {
   it("caches the project dashboard derivations", () => {
     const android = "src/features/projects/ProjectDashboardScreen.android.tsx";
     const ios = "src/features/projects/ProjectDashboardScreen.tsx";
+    const iosDirectory = "src/features/projects/ProjectDirectoryScreen.tsx";
     expect(compilerCachedCalls(android, "presentedProjectDashboard")).toEqual([true]);
     expect(compilerCachedCalls(android, "projectDashboardLabels")).toEqual([true, true, true]);
     expect(compilerCachedCalls(ios, "presentedProjectDashboard")).toEqual([true]);
     expect(compilerCachedCalls(ios, "presentTopicBrowser")).toEqual([true]);
-    expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true, true]);
+    expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true]);
+    expect(compilerCachedCalls(iosDirectory, "projectDashboardLabels")).toEqual([true]);
     expect(compilerCachedCalls(ios, "threadsSinceVisit")).toEqual([true]);
     expect(compilerCachedCalls(ios, "indexThreadTopics")).toEqual([true]);
   });
