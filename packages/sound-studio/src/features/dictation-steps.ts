@@ -182,7 +182,11 @@ export function stepProblems(graph: Graph, values: Values, base: Values, see: Se
     problems: Note[] = [];
   const unavailable = unavailableRoute(see);
   if (unavailable) problems.push({ node: "mic", text: unavailable });
-  if (graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true)) {
+  if (
+    graph.nodes.some(
+      (n) => n.type === "voiceprint" && (n.params.verify === true || n.params.continuous === true),
+    )
+  ) {
     const voices = voicesOf(see, "person");
     const checks = graph.nodes.filter((n) => needsVoice(n.type) && voiceKind(n.type) === "person");
     const who = checks[0]?.params.who;

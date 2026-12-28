@@ -687,3 +687,43 @@ it("keeps experimental pipelines and their renamed copies out of the microphone 
     menu.close();
   }
 });
+
+it("offers continuous matching as an opt-in wind preset, without changing strict verification", async () => {
+  const menu = open({ speechSteps: between("zipformer") });
+  const title = "רוח · זיהוי קול ברצף";
+  try {
+    await menu.first();
+    expect(menu.ways().map((w) => w.title)).toContain(title);
+    expect(await menu.choose("made:" + title)).toBe(false);
+    const voice = async () => ({ id: "mine", name: "אני", x: new Float32Array(32000) });
+    expect(await menu.choose("made:" + title, voice), menu.trouble()).toBe(true);
+    await menu.next();
+    const steps = menu.settings().speechSteps!;
+    expect(shapeForDevice(steps).problems).toEqual([]);
+    expect(steps.nodes.find((n) => n.type === "voiceprint")?.params).toMatchObject({
+      continuous: true,
+      verify: false,
+      learn: false,
+      who: "mine",
+      span: 3.5,
+      threshold: 0.35,
+    });
+    expect(steps.wires.map((w) => [w.from, w.to])).toEqual(
+      expect.arrayContaining([
+        ["mic", "highpass"],
+        ["highpass", "gate-audio"],
+        ["mic", "voiceprint"],
+        ["voiceprint", "gate-audio"],
+        ["gate-audio", "zipformer"],
+      ]),
+    );
+    expect(menu.now().map((w) => w.title)).toEqual([title]);
+    expect(await menu.choose("made:רק אני · בלי ניקוי", voice)).toBe(true);
+    await menu.next();
+    expect(
+      menu.settings().speechSteps!.nodes.find((n) => n.type === "voiceprint")?.params,
+    ).toMatchObject({ verify: true, continuous: false, threshold: 0.45 });
+  } finally {
+    menu.close();
+  }
+});

@@ -225,6 +225,28 @@ const USUAL = ["mic > engine > draft"],
       cards: { highpass: { low: 150, high: 7800 }, gtcrn: { strength: 1, adaptive: false } },
       way: ["mic > highpass > gtcrn > zipformer > draft"],
     },
+    {
+      title: "רוח · זיהוי קול ברצף",
+      quickPick: true,
+      local: true,
+      note: "זיהוי הקול השמור לאורך כמה שניות וחיתוך רעשי רוח לפני התמלול. מוסיף חצי שנייה ועלול להעביר חלק מדיבור סמוך.",
+      cards: {
+        voiceprint: {
+          model: "spk-base",
+          threshold: 0.35,
+          span: 3.5,
+          verify: false,
+          continuous: true,
+          learn: false,
+        },
+        highpass: { low: 150, high: 7800 },
+        "gate-audio": { before: 0, invert: false },
+      },
+      way: [
+        "mic > highpass > gate-audio > zipformer > draft",
+        "mic > voiceprint > gate/gate-audio",
+      ],
+    },
     (() => {
       const preset = npuDefaultWay();
       return {
@@ -345,7 +367,7 @@ const USUAL = ["mic > engine > draft"],
   ];
 /** A ready-made canvas. What a person wrote and chose on the cards they have stays. */
 function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see }: PipeEdit) {
-  const verified = cards.voiceprint?.verify === true,
+  const verified = cards.voiceprint?.verify === true || cards.voiceprint?.continuous === true,
     who = personalVoice(voicesOf(see, "person")),
     wires = wiresOf(way),
     stay = graph.nodes.filter(
@@ -368,6 +390,8 @@ function made({ cards = {}, way }: Made, { board: { graph, kit }, base = {}, see
             ...(like?.params ?? known({ type }, base, see)),
             // It says itself how the words enter, by the cards that it has.
             ...(type === "draft" ? { enter: "live" } : {}),
+            // A preset must not inherit the continuous detector from an earlier choice.
+            ...(type === "voiceprint" ? { continuous: false } : {}),
             ...cards[id],
             ...(needsVoice(type) && (verified || (!like?.params.who && who))
               ? { who: who ?? "" }

@@ -413,6 +413,30 @@ const voiceprint: CreateProcessor = async (c) => {
     loud = 0,
     quiet = 0,
     recent: Float32Array[] = [];
+  // Keep inference on the same fixed 500 ms input. For the optional continuous
+  // mode, wait for one neighbour before deciding on a weak syllable. The longer
+  // match alone must not carry a different speaker through a change of turn.
+  const continuous = c.params.continuous === true && c.params.verify !== true;
+  let pending: { t: number; vector: Float32Array } | undefined;
+  const decide = (next?: Float32Array) => {
+    if (!pending) return;
+    const { t: at, vector } = pending;
+    pending = undefined;
+    const pair = next ? [vector, next] : [vector];
+    const context = next ? [...recent, next].slice(-Math.max(2, span)) : recent;
+    const similarity = dot(vector, me);
+    const supported =
+      similarity >= threshold ||
+      (similarity >= threshold * 0.2 && dot(meanUnit(pair), me) >= threshold * 0.6);
+    const v = supported ? Math.max(0, dot(meanUnit(context), reference)) : 0;
+    c.emit("out", "gate", {
+      t: at,
+      n: BLOCK,
+      v,
+      on: v >= threshold,
+      ...(!supported && { veto: similarity }),
+    });
+  };
   const processor: Processor = {
     async push(_, item) {
       if (t < 0) t = audio(item).t;
@@ -424,7 +448,14 @@ const voiceprint: CreateProcessor = async (c) => {
           veto: "quiet" | number | undefined;
         if (level > 0.002 && level >= loud * 0.12) {
           const current = await embedding(c, model, x);
+          if (continuous) decide(current);
           recent = [...recent, current].slice(-span);
+          if (continuous) {
+            pending = { t, vector: current };
+            t += BLOCK;
+            quiet = 0;
+            continue;
+          }
           const similarity = dot(current, me);
           v = Math.max(0, dot(meanUnit(recent), reference));
           if (c.params.verify === true && similarity < threshold * 0.8) {
@@ -440,6 +471,7 @@ const voiceprint: CreateProcessor = async (c) => {
           );
           quiet = 0;
         } else {
+          decide();
           veto = "quiet";
           if (++quiet > 1) recent = [];
         }
@@ -455,8 +487,9 @@ const voiceprint: CreateProcessor = async (c) => {
     },
     async flush() {
       const tail = total % BLOCK;
-      if (c.params.verify === true && tail >= BLOCK / 2)
+      if ((c.params.verify === true || continuous) && tail >= BLOCK / 2)
         await processor.push("in", { t, x: new Float32Array(BLOCK - tail) });
+      decide();
     },
   };
   return processor;

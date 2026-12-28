@@ -409,3 +409,56 @@ it("previews only the processed samples reaching the draft recognizer, even with
     await trial.close();
   }
 });
+
+it("holds one speaker frame, recovers a weak syllable and closes on another voice without extra inference", async () => {
+  const block = new Float32Array(8000).fill(0.1);
+  const graph = {
+    nodes: [
+      {
+        ...node("check", "voiceprint", { continuous: true, span: 3.5, threshold: 0.35 }),
+        voice: new Float32Array(16000).fill(0.2),
+      },
+      node("gate", "gate-audio", { before: 0 }),
+    ],
+    wires: [
+      wire("mic", "check"),
+      wire("check", "gate.gate"),
+      wire("mic", "gate"),
+      wire("gate", "engine"),
+      wire("engine", "draft"),
+    ],
+  };
+  // Two enrollment vectors, then weak speech, a strong match, a new speaker and a short final word.
+  const similarities = [1, 1, 0.12, 1, 0, 1];
+  const trial = new StepsDictation(graph, "continuous", {
+    run: async (_key, _model, feeds) => {
+      expect(feeds.x?.dims).toEqual([1, 50, 80]);
+      const score = similarities.shift()!;
+      return {
+        output: {
+          type: "float32",
+          data: Float32Array.of(score, Math.sqrt(1 - score ** 2)),
+          dims: [1, 2],
+        },
+      };
+    },
+    bytes: nobody,
+    drop: () => {},
+    rewrite: nobody,
+  });
+  try {
+    expect((await trial.sound(block, false)).heard).toHaveLength(0);
+    const word = await trial.sound(block, false);
+    expect(word.problems).toEqual([]);
+    expect(word.heard).toHaveLength(8000);
+    expect(word.heard[7000]).toBeGreaterThan(0);
+    expect((await trial.sound(block, false)).heard[7000]).toBeGreaterThan(0);
+    const end = await trial.sound(block.slice(0, 5000), true);
+    expect(end.heard).toHaveLength(13000);
+    expect(end.heard.slice(0, 8000).some(Boolean)).toBe(false);
+    expect(end.heard.at(-1)).toBeGreaterThan(0);
+    expect(similarities).toHaveLength(0);
+  } finally {
+    await trial.close();
+  }
+});

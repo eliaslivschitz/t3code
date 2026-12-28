@@ -118,6 +118,14 @@ const middleOn = (see: See): readonly NodeDef[] =>
       ...(def.type === "voiceprint"
         ? [
             {
+              id: "continuous",
+              type: "toggle" as const,
+              value: false,
+              label: "זיהוי ברצף",
+              hint: "ממתינים עוד חצי שנייה כדי לזהות הברות חלשות לפי ההקשר. במעבר בין דוברים עלול להיכנס גם קול אחר.",
+              when: (p: Params) => p.verify !== true,
+            },
+            {
               id: "learn",
               type: "toggle" as const,
               value: false,
