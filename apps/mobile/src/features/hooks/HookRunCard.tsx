@@ -1,4 +1,9 @@
-import type { EnvironmentId, LifecycleHookRun, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type LifecycleHookRun,
+  lifecycleHookRunAction,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -6,7 +11,11 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { hookRunIsActive, hookStatusTone } from "@t3tools/client-runtime/lifecycle-hooks";
+import {
+  hookDecisionSummary,
+  hookRunIsActive,
+  hookStatusTone,
+} from "@t3tools/client-runtime/lifecycle-hooks";
 import { HOOK_STATUS_TEXT_CLASS, useHookLabels } from "./useHookLabels";
 
 const OUTPUT_PREVIEW_LINES = 6;
@@ -55,6 +64,7 @@ export function HookRunCard(props: {
   const tone = hookStatusTone(run.status);
   const result = run.result;
   const output = result?.output?.trim() ?? "";
+  const decision = hookDecisionSummary(run, messages);
 
   return (
     <View className="gap-2 px-4 py-3">
@@ -67,8 +77,9 @@ export function HookRunCard(props: {
         </Text>
       </View>
       <Text className="text-xs text-foreground-muted">
-        {gt`${{ action: labels.action(run.action) }} · after ${{ outcome: labels.outcome(run.outcome).toLowerCase() }} · ${{ time: formatRelativeTimeLabel(run.updatedAt, messages) }}`}
+        {gt`${{ action: labels.action(lifecycleHookRunAction(run)) }} · after ${{ outcome: labels.outcome(run.outcome).toLowerCase() }} · ${{ time: formatRelativeTimeLabel(run.updatedAt, messages) }}`}
       </Text>
+      {decision === null ? null : <Text className="text-sm text-foreground">{decision}</Text>}
       {run.reason ? <Text className="text-sm text-foreground-muted">{run.reason}</Text> : null}
       <LinkRow label={gt`Source thread`} onPress={() => props.onOpenThread(run.threadId)} />
 

@@ -16,6 +16,7 @@ export const HOOK_ACTION_LABELS: Record<LifecycleHookActionType, string | Msg> =
   script: msg({ context: "lifecycle hook action, runs a project script" })`Script`,
   agents: msg({ context: "lifecycle hook action, starts reviewer agents" })`Agents`,
   workflow: msg({ context: "lifecycle hook action, starts a workflow" })`Workflow`,
+  decision: msg({ context: "lifecycle hook action, the engine picks what happens next" })`Decision Engine`,
 };
 
 export const HOOK_OUTCOME_LABELS: Record<LifecycleHookRunOutcome, string | Msg> = {

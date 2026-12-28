@@ -1,11 +1,11 @@
 import {
+  LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   LIFECYCLE_HOOK_SCRIPT_TIMEOUT_SECONDS,
   ProjectId,
   ThreadId,
   type EnvironmentId,
-  type LifecycleHookActionType,
   type LifecycleHookRule,
   type LifecycleHookReviewer,
   type ModelSelection,
@@ -23,6 +23,7 @@ import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { NumberField } from "../../components/ui/NumberField";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -33,14 +34,20 @@ import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { CommitTextField } from "../hooks/CommitTextField";
 import {
-  HOOK_ACTIONS,
-  HOOK_OUTCOMES,
+  HOOK_DECISION_CONFIDENCE_PERCENT,
+  HOOK_DECISION_DESCRIPTION,
   addHookReviewer,
+  hookActionsFor,
+  hookDecisionPercent,
+  hookOutcomesFor,
   hookRuleProblem,
   removeHookReviewer,
   setHookReviewer,
   toggleHookOutcome,
   hookRuleProject,
+  withHookAction,
+  withHookDecisionGuidance,
+  withHookDecisionPercent,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { useHookLabels } from "../hooks/useHookLabels";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
@@ -347,12 +354,12 @@ export function HookRuleCard(props: {
 
           <Field label={gt`After a run that`}>
             <View className="flex-row flex-wrap gap-2">
-              {HOOK_OUTCOMES.map((outcome) => (
+              {hookOutcomesFor(rule.action).map((outcome) => (
                 <Chip
                   key={outcome}
                   label={labels.outcome(outcome)}
                   selected={rule.outcomes.includes(outcome)}
-                  disabled={disabled}
+                  disabled={disabled || rule.action === "decision"}
                   onPress={() =>
                     update((current) => ({
                       ...current,
@@ -374,19 +381,60 @@ export function HookRuleCard(props: {
           </View>
 
           <Field label={gt`Action`}>
-            <SegmentedControl
-              variant="card"
-              size="compact"
-              selected={rule.action}
-              options={HOOK_ACTIONS.map((action) => ({
-                value: action,
-                label: labels.action(action),
-              }))}
-              onSelect={(action: LifecycleHookActionType) => {
-                if (!disabled) set({ action });
-              }}
-            />
+            <View className="flex-row flex-wrap gap-2">
+              {hookActionsFor(config?.environment).map((action) => (
+                <Chip
+                  key={action}
+                  label={labels.action(action)}
+                  selected={rule.action === action}
+                  disabled={action === "decision" ? actionsDisabled : disabled}
+                  onPress={() => update((current) => withHookAction(current, action))}
+                />
+              ))}
+            </View>
+            {rule.action === "decision" ? (
+              <Text className="text-xs text-foreground-muted">
+                {messages(HOOK_DECISION_DESCRIPTION)}
+              </Text>
+            ) : null}
           </Field>
+
+          {rule.action === "decision" ? (
+            <>
+              <Field label={gt`What to weigh (optional)`}>
+                <CommitTextField
+                  multiline
+                  value={rule.decision?.guidance ?? ""}
+                  editable={!actionsDisabled}
+                  maxLength={LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH}
+                  placeholder={gt`For example, which work may be integrated`}
+                  accessibilityLabel={gt`What the Decision Engine should weigh`}
+                  onCommit={(text) => {
+                    update((current) => withHookDecisionGuidance(current, text));
+                    return true;
+                  }}
+                />
+              </Field>
+              <View className="flex-row items-center gap-4 border-t border-border-subtle px-4 py-3 android:min-h-14">
+                <View className="flex-1 gap-1">
+                  <Text className="text-base text-foreground">{gt`Confidence needed (%)`}</Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {gt`When the engine is less sure than this, it alerts you and starts nothing.`}
+                  </Text>
+                </View>
+                <NumberField
+                  label={gt`Confidence needed in percent`}
+                  min={HOOK_DECISION_CONFIDENCE_PERCENT.minimum}
+                  max={HOOK_DECISION_CONFIDENCE_PERCENT.maximum}
+                  value={hookDecisionPercent(rule)}
+                  disabled={actionsDisabled}
+                  onValueChange={(percent) =>
+                    update((current) => withHookDecisionPercent(current, percent))
+                  }
+                />
+              </View>
+            </>
+          ) : null}
 
           {rule.action === "script" ? (
             <>
@@ -610,25 +658,27 @@ export function HookRuleCard(props: {
             </View>
           ) : null}
 
-          <Field label={gt`Delivery`}>
-            <SegmentedControl
-              variant="card"
-              size="compact"
-              selected={rule.delivery ?? "notice"}
-              options={[
-                { value: "notice", label: gt`Notice` },
-                { value: "wake", label: gt`Wake thread` },
-              ]}
-              onSelect={(delivery) => {
-                if (!disabled) set({ delivery });
-              }}
-            />
-            <Text className="text-xs text-foreground-muted">
-              {(rule.delivery ?? "notice") === "wake"
-                ? gt`The result is sent to the thread as a new message, so the agent continues.`
-                : gt`The result appears in the thread as a note.`}
-            </Text>
-          </Field>
+          {rule.action === "decision" ? null : (
+            <Field label={gt`Delivery`}>
+              <SegmentedControl
+                variant="card"
+                size="compact"
+                selected={rule.delivery ?? "notice"}
+                options={[
+                  { value: "notice", label: gt`Notice` },
+                  { value: "wake", label: gt`Wake thread` },
+                ]}
+                onSelect={(delivery) => {
+                  if (!disabled) set({ delivery });
+                }}
+              />
+              <Text className="text-xs text-foreground-muted">
+                {(rule.delivery ?? "notice") === "wake"
+                  ? gt`The result is sent to the thread as a new message, so the agent continues.`
+                  : gt`The result appears in the thread as a note.`}
+              </Text>
+            </Field>
+          )}
 
           <View className="items-start border-t border-border-subtle px-4 py-3">
             <Button

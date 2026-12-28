@@ -8,10 +8,15 @@ import {
   LIFECYCLE_HOOK_MAX_RULES,
   LIFECYCLE_HOOK_SCRIPT_TIMEOUT_SECONDS,
   type EnvironmentId,
+  LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH,
+  type LifecycleHookActionType,
   type LifecycleHookAgentsAction,
   type LifecycleHookDelivery,
   type LifecycleHookReviewer,
   lifecycleHookRuleStartsWork,
+  lifecycleHookRules,
+  lifecycleHookRulesPatch,
+  lifecycleHookRunAction,
   type LifecycleHookRule,
   type LifecycleHookRun,
   type LifecycleHookRunReviewer,
@@ -24,13 +29,18 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  HOOK_ACTIONS,
-  HOOK_OUTCOMES,
+  HOOK_DECISION_CONFIDENCE_PERCENT,
+  HOOK_DECISION_DESCRIPTION,
   HOOK_RUNS_PAGE_SIZE,
   addHookReviewer,
   countActiveHookRuns,
   countHookRulesOn,
+  hookActionsFor,
+  hookDecisionPercent,
+  hookDecisionSummary,
+  hookOutcomesFor,
   hookRunIsActive,
+  hookTakesDelivery,
   newHookRule,
   removeHookReviewer,
   removeHookRule,
@@ -38,6 +48,9 @@ import {
   setHookReviewer,
   toggleHookOutcome,
   hookRuleProject,
+  withHookAction,
+  withHookDecisionGuidance,
+  withHookDecisionPercent,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -95,6 +108,7 @@ const selectHookSettings = (settings: {
   readonly lifecycleHooks: {
     readonly rules: ReadonlyArray<LifecycleHookRule>;
     readonly flows: ReadonlyArray<unknown>;
+    readonly decisions: ReadonlyArray<LifecycleHookRule>;
     readonly maxActiveRunsPerThread: number;
   };
 }) => settings.lifecycleHooks;
@@ -130,7 +144,10 @@ function LifecycleHooksSettingsBody(props: {
     serverEnvironment.lifecycleHookRuns({ environmentId, input: { limit: HOOK_RUNS_PAGE_SIZE } }),
   );
   const [saving, setSaving] = useState(false);
-  const rules = hooks.rules;
+  const rules = lifecycleHookRules(hooks);
+  const actions = hookActionsFor(
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment,
+  );
   // The patch carries every rule, and the server asks for the operate scope when any rule has an action block.
   const carriesBlock = rules.some(lifecycleHookRuleStartsWork);
   const permitted = canWrite && (!carriesBlock || canOperate);
@@ -142,6 +159,7 @@ function LifecycleHooksSettingsBody(props: {
 
   const save = (patch: {
     readonly rules?: ReadonlyArray<LifecycleHookRule>;
+    readonly decisions?: ReadonlyArray<LifecycleHookRule>;
     readonly maxActiveRunsPerThread?: number;
   }) => {
     setSaving(true);
@@ -150,27 +168,32 @@ function LifecycleHooksSettingsBody(props: {
     );
   };
   // Rules replace as a whole array, so each write starts from the rules as they are now.
-  const currentRules = () =>
-    appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.lifecycleHooks.rules ??
-    rules;
+  const currentRules = () => {
+    const current = appAtomRegistry.get(
+      serverEnvironment.settingsValueAtom(environmentId),
+    )?.lifecycleHooks;
+    return current === undefined ? rules : lifecycleHookRules(current);
+  };
   const updateRule =
     (ruleId: string): UpdateRule =>
     (change) => {
       const current = currentRules();
       const rule = current.find((candidate) => candidate.id === ruleId);
-      if (rule !== undefined) save({ rules: replaceHookRule(current, change(rule)) });
+      if (rule !== undefined) save(lifecycleHookRulesPatch(replaceHookRule(current, change(rule))));
     };
   const addRule = () =>
-    save({
-      rules: replaceHookRule(currentRules(), newHookRule(randomUUID(), gt`New hook`)),
-    });
+    save(
+      lifecycleHookRulesPatch(
+        replaceHookRule(currentRules(), newHookRule(randomUUID(), gt`New hook`)),
+      ),
+    );
   const deleteRule = async (rule: LifecycleHookRule) => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt`Delete the hook rule ${{ name: rule.name }}? Its past runs stay in the list.`,
       { variant: "destructive" },
     );
     if (!confirmed) return;
-    save({ rules: removeHookRule(currentRules(), rule.id) });
+    save(lifecycleHookRulesPatch(removeHookRule(currentRules(), rule.id)));
   };
 
   const activeRuns = countActiveHookRuns(runs.data?.runs ?? []);
@@ -276,6 +299,7 @@ function LifecycleHooksSettingsBody(props: {
           key={rule.id}
           environmentId={environmentId}
           rule={rule}
+          actions={actions}
           locked={locked}
           editorLocked={editorLocked}
           onChange={updateRule(rule.id)}
@@ -338,6 +362,8 @@ function CommitTextarea(props: {
   readonly ariaLabel: string;
   readonly placeholder?: string;
   readonly disabled: boolean;
+  readonly maxLength: number;
+  readonly allowEmpty?: boolean;
   readonly onCommit: (value: string) => void;
 }) {
   const { value } = props;
@@ -352,14 +378,14 @@ function CommitTextarea(props: {
       aria-label={props.ariaLabel}
       placeholder={props.placeholder}
       rows={4}
-      maxLength={LIFECYCLE_HOOK_MAX_PROMPT_LENGTH}
+      maxLength={props.maxLength}
       className="max-h-64 overflow-y-auto"
       value={draft}
       disabled={props.disabled}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={() => {
         const next = draft.trim();
-        if (next === "") setDraft(value);
+        if (next === "" && props.allowEmpty !== true) setDraft(value);
         else if (next !== value) props.onCommit(next);
       }}
     />
@@ -369,13 +395,15 @@ function CommitTextarea(props: {
 function RuleEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly rule: LifecycleHookRule;
+  readonly actions: ReadonlyArray<LifecycleHookActionType>;
   readonly locked: boolean;
   readonly editorLocked: boolean;
   readonly onChange: UpdateRule;
   readonly onDelete: () => void;
 }) {
-  const { environmentId, rule, locked, editorLocked, onChange, onDelete } = props;
+  const { environmentId, rule, actions, locked, editorLocked, onChange, onDelete } = props;
   const gt = useGT();
+  const m = useMessages();
   const actionLabel = useHookActionLabel();
   const outcomeLabel = (outcome: LifecycleHookRunOutcome) => {
     switch (outcome) {
@@ -446,11 +474,11 @@ function RuleEditor(props: {
         description={gt`An agent finishes its answer, with one of these outcomes.`}
         control={
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            {HOOK_OUTCOMES.map((outcome) => (
+            {hookOutcomesFor(rule.action).map((outcome) => (
               <label key={outcome} className="flex items-center gap-1.5 text-sm">
                 <Checkbox
                   checked={rule.outcomes.includes(outcome)}
-                  disabled={locked}
+                  disabled={locked || rule.action === "decision"}
                   onCheckedChange={() =>
                     onChange((current) => ({
                       ...current,
@@ -479,21 +507,25 @@ function RuleEditor(props: {
       />
       <SettingsRow
         title={gt`Action`}
-        description={gt`Switching keeps the settings of the other actions.`}
+        description={
+          rule.action === "decision"
+            ? m(HOOK_DECISION_DESCRIPTION)
+            : gt`Switching keeps the settings of the other actions.`
+        }
         control={
           <ToggleGroup
             aria-label={gt`Action of ${{ name: rule.name }}`}
             value={[rule.action]}
             disabled={locked}
             onValueChange={(next) => {
-              const action = HOOK_ACTIONS.find((candidate) => candidate === next[0]);
+              const action = actions.find((candidate) => candidate === next[0]);
               if (action !== undefined && action !== rule.action) {
-                onChange((current) => ({ ...current, action }));
+                onChange((current) => withHookAction(current, action));
               }
             }}
           >
-            {HOOK_ACTIONS.map((action) => (
-              <Toggle key={action} value={action}>
+            {actions.map((action) => (
+              <Toggle key={action} value={action} disabled={action === "decision" && editorLocked}>
                 {actionLabel(action)}
               </Toggle>
             ))}
@@ -526,7 +558,10 @@ function RuleEditor(props: {
           onChange={onChange}
         />
       ) : null}
-      {rule.action !== "off" ? (
+      {rule.action === "decision" ? (
+        <DecisionEditor rule={rule} locked={editorLocked} onChange={onChange} />
+      ) : null}
+      {hookTakesDelivery(rule.action) ? (
         <SettingsRow
           title={gt`Result`}
           control={
@@ -560,6 +595,62 @@ function RuleEditor(props: {
         />
       ) : null}
     </SettingsSection>
+  );
+}
+
+function DecisionEditor(props: {
+  readonly rule: LifecycleHookRule;
+  readonly locked: boolean;
+  readonly onChange: UpdateRule;
+}) {
+  const { rule, locked, onChange } = props;
+  const gt = useGT();
+  const percent = hookDecisionPercent(rule);
+  return (
+    <>
+      <SettingsRow
+        title={gt`What to weigh`}
+        description={gt`Optional. For example, which work may be integrated.`}
+      >
+        <div className="pb-2">
+          <CommitTextarea
+            value={rule.decision?.guidance ?? ""}
+            ariaLabel={gt`What the Decision Engine should weigh`}
+            maxLength={LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH}
+            allowEmpty
+            disabled={locked}
+            onCommit={(text) => onChange((current) => withHookDecisionGuidance(current, text))}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        title={gt`Confidence needed (%)`}
+        description={gt`When the engine is less sure than this, it alerts you and starts nothing.`}
+        control={
+          <NumberField
+            min={HOOK_DECISION_CONFIDENCE_PERCENT.minimum}
+            max={HOOK_DECISION_CONFIDENCE_PERCENT.maximum}
+            step={5}
+            format={NO_GROUPING}
+            value={percent}
+            disabled={locked}
+            onValueCommitted={(next) => {
+              if (typeof next !== "number" || !Number.isFinite(next)) return;
+              if (Math.round(next) !== percent) {
+                onChange((current) => withHookDecisionPercent(current, next));
+              }
+            }}
+          >
+            <NumberFieldGroup className="w-24">
+              <NumberFieldInput
+                aria-label={gt`Confidence needed in percent`}
+                onKeyDown={commitNumberFieldOnEnter}
+              />
+            </NumberFieldGroup>
+          </NumberField>
+        }
+      />
+    </>
   );
 }
 
@@ -810,6 +901,7 @@ function AgentsEditor(props: {
             value={rule.agents?.prompt ?? ""}
             ariaLabel={gt`Reviewer prompt`}
             placeholder={gt`What should each reviewer check?`}
+            maxLength={LIFECYCLE_HOOK_MAX_PROMPT_LENGTH}
             disabled={locked}
             onCommit={(prompt) => apply((current) => ({ ...current, prompt }))}
           />
@@ -1131,6 +1223,7 @@ function HookRunRow(props: {
   const statusLabel = useHookStatusLabel();
   const actionLabel = useHookActionLabel();
   const result = run.result;
+  const decision = hookDecisionSummary(run, m);
   const threadParams = buildThreadRouteParams(scopeThreadRef(environmentId, run.threadId));
   const reviewerLabel = (reviewer: LifecycleHookRunReviewer) =>
     [
@@ -1153,7 +1246,7 @@ function HookRunRow(props: {
       description={
         <span className="grid gap-1">
           <span className="flex flex-wrap items-center gap-x-2">
-            <span>{actionLabel(run.action)}</span>
+            <span>{actionLabel(lifecycleHookRunAction(run))}</span>
             <HookThreadLink
               environmentId={threadParams.environmentId}
               threadId={threadParams.threadId}
@@ -1167,6 +1260,7 @@ function HookRunRow(props: {
               />
             )}
           </span>
+          {decision === null ? null : <span className="wrap-anywhere">{decision}</span>}
           {run.reason ? <span className="wrap-anywhere">{run.reason}</span> : null}
           {result?.reviewers?.map((reviewer) => (
             <span key={reviewer.threadId} className="grid gap-0.5">

@@ -19,7 +19,9 @@ import type { Chosen, See } from "../see.ts";
 
 export const RULES = "lifecycleHooks.rules",
   /** Rules with anything that an older version cannot read, so that it never runs half of one. */
-  FLOWS = "lifecycleHooks.flows";
+  FLOWS = "lifecycleHooks.flows",
+  /** Rules that the decision engine answers, apart for the same reason. */
+  DECISIONS = "lifecycleHooks.decisions";
 export const DONE = "done";
 /** The moments that a rule can hang on, and the card of each. */
 export const MOMENTS = [
@@ -36,7 +38,7 @@ export const RULE = "rule",
   ACT = "act",
   ANSWER = "answer";
 
-const ACTIONS = ["agents", "script", "workflow"] as const;
+const ACTIONS = ["agents", "script", "workflow", "decision"] as const;
 type Action = (typeof ACTIONS)[number];
 type Block = { readonly [key: string]: Json };
 interface Blocks {
@@ -49,6 +51,7 @@ interface Blocks {
   };
   readonly script?: { readonly scriptId: string; readonly timeoutSeconds?: number };
   readonly workflow?: { readonly workflow: string };
+  readonly decision?: { readonly confidence: number; readonly guidance?: string };
 }
 type Ending = "any" | "completed" | "failed";
 interface Step extends Blocks {
@@ -75,14 +78,15 @@ export interface Rule extends Blocks {
 }
 const listIn = (values: Values, path: string) => (values[path] ?? []) as unknown as readonly Rule[];
 export const rulesIn = (values: Values): readonly Rule[] => {
-  const plain = listIn(values, RULES);
-  return [...plain, ...listIn(values, FLOWS).filter((f) => plain.every((r) => r.id !== f.id))];
+  const all = [...listIn(values, RULES), ...listIn(values, DECISIONS), ...listIn(values, FLOWS)];
+  return all.filter((rule, i) => all.findIndex((r) => r.id === rule.id) === i);
 };
 const MORE = ["when", "judge", "next", "wakeMessage", "wakeOn"] as const,
   isPlain = (rule: Json) => {
     const { on, ...rest } = rule as Block;
     return on === "run_settled" && MORE.every((key) => !(key in rest));
-  };
+  },
+  isDecision = (rule: Json) => (rule as Block).action === "decision";
 const isAction = (type: string): type is Action => ACTIONS.includes(type as Action);
 
 export const ENDS: Options = [
@@ -229,6 +233,22 @@ const KINDS: Readonly<Record<Action, ActionKind>> = {
     read: (p, block) => ({ ...block, workflow: String(p.name) }),
     wrong: ({ workflow }) => (workflow ? undefined : "צריך לבחור תהליך"),
   },
+  decision: {
+    blank: { confidence: 0.8 },
+    face: ({ confidence, guidance }) => ({
+      sure: percent(Number(confidence)),
+      guidance: (guidance ?? "") as string,
+    }),
+    read(p, block) {
+      const next = { ...block },
+        changed = touched(p, this.face(block));
+      if (changed(["sure"])) next.confidence = Number(p.sure) / 100;
+      if (changed(["guidance"])) put(next, "guidance", String(p.guidance).trim() || null);
+      return next;
+    },
+    wrong: ({ guidance }) =>
+      String(guidance ?? "").length > 1000 ? "ההסבר למנוע ארוך מדי. עד 1,000 תווים" : undefined,
+  },
 };
 const blockOf = (rule: Blocks | undefined, action: Action) =>
     (rule?.[action] ?? KINDS[action].blank) as Block,
@@ -251,7 +271,7 @@ export function linksOf(graph: Graph, card: BoardNode) {
   for (let at: BoardNode | undefined = card; (at = after(graph, at, onOut(at.type)));) way.push(at);
   const actions = way.filter((n) => isAction(n.type)),
     judges = way.filter((n) => n.type === JUDGE),
-    answers = actions.findLast((n) => n.type !== "workflow"),
+    answers = actions.findLast((n) => n.type === "agents" || n.type === "script"),
     wake = answers && after(graph, answers, "out");
   return { card, way, judges, actions, action: actions[0], answers, wake };
 }
@@ -336,9 +356,11 @@ export function readRules(graph: Graph, base: Values) {
     all = ruleCards(graph)
       .toSorted((a, b) => order(a) - order(b))
       .map((card) => readRule(graph, card, saved, problems)),
-    rules = all.filter(isPlain),
+    plain = all.filter(isPlain),
+    rules = plain.filter((rule) => !isDecision(rule)),
+    decisions = plain.filter(isDecision),
     flows = all.filter((rule) => !isPlain(rule));
-  if (Math.max(rules.length, flows.length) > 50)
+  if (Math.max(rules.length, flows.length, decisions.length) > 50)
     problems.push({
       text: "יש יותר מדי כללים. אפשר עד 50 כללים פשוטים ועוד 50 עם תנאים",
       node: DONE,
@@ -358,7 +380,7 @@ export function readRules(graph: Graph, base: Values) {
               : "הפעולה הזאת לא מחוברת לכלל. מחברים אותה או מוחקים אותה",
     });
   }
-  return { rules, flows, problems };
+  return { rules, flows, decisions, problems };
 }
 function readRule(graph: Graph, card: BoardNode, saved: readonly Rule[], problems: Note[]): Json {
   const p = card.params,
@@ -463,6 +485,15 @@ function readRule(graph: Graph, card: BoardNode, saved: readonly Rule[], problem
   if (second) bad("לכל כלל יש שאלה אחת. אפשר לאחד את שתי השאלות", second.id);
   else if (judge && way[0] !== judge)
     bad("השאלה באה לפני הפעולה הראשונה, כי היא קובעת אם להתחיל", judge.id);
+  const decides = actions.find((n) => n.type === "decision");
+  if (decides) {
+    if (actions.length > 1) bad("מנוע ההחלטות עובד לבד, בלי פעולה לפניו או אחריו", decides.id);
+    if (judge || !equalJson(when, {}))
+      bad("כלל של מנוע ההחלטות עובד בלי שאלה ובלי תנאים נוספים", decides.id);
+    const { on, outcomes } = next as unknown as Rule;
+    if (on !== "run_settled" || !equalJson(outcomes as unknown as Json, ["completed"]))
+      bad("מנוע ההחלטות עובד רק כשהסוכן סיים כרגיל", decides.id);
+  }
   if (more.length > 5) bad("אפשר עד שש פעולות בכלל אחד", more[5]!.id);
   return next;
 }
@@ -790,6 +821,35 @@ export const ruleNodes = (see: See): readonly NodeDef[] => [
     ],
   },
   {
+    type: "decision",
+    group: "do",
+    title: "מנוע ההחלטות",
+    hint: "קורא מה היה בשיחה ובוחר דבר אחד: להמשיך את העבודה, לבקש מהסוכן לבדוק ולשלב אותה, להתריע לך בטלפון וב־T3 Code, או לא לעשות כלום. כשהוא לא בטוח הוא רק מתריע.",
+    icon: "ear",
+    step: ACT,
+    inputs: [port("in", ACT, "הכלל")],
+    outputs: [],
+    fields: [
+      {
+        id: "sure",
+        type: "range",
+        label: "כמה בטוח הוא צריך להיות",
+        min: 50,
+        max: 95,
+        step: 1,
+        unit: "%",
+        value: 80,
+      },
+      {
+        id: "guidance",
+        type: "area",
+        label: "במה להתחשב",
+        value: "",
+        placeholder: "למשל: לשלב רק תיקונים קטנים, ולהתריע לי על כל שינוי בעיצוב",
+      },
+    ],
+  },
+  {
     type: "wake",
     group: "do",
     title: "בחזרה לסוכן",
@@ -931,7 +991,10 @@ export function ruleWarnings(graph: Graph, values: Values, see: See): readonly N
     actions.forEach((action, i) => {
       const step = i ? rule && stepsOf(rule)[i - 1] : rule;
       // A saved rule can name an action and hold no settings for it. The server skips such a rule.
-      if (step?.[action.type as Action] === undefined)
+      if (action.type === "decision") {
+        if (see.get("magic.engine")?.ready === false)
+          warn("אין מפתח למנוע ההחלטות, אז הכלל תמיד רק יתריע לך", action.id);
+      } else if (step?.[action.type as Action] === undefined)
         warn("לפעולה הזאת אין הגדרות שמורות, אז היא מדולגת", action.id);
       else if (action.type === "agents") {
         if (ready && modelsOf(action.params).some((m) => m && !ready.has(m.instanceId)))
@@ -1020,6 +1083,8 @@ export function ruleSays(node: BoardNode, see: See, desk: PipeEdit): string | un
     }
     case "workflow":
       return p.name ? `${first}${p.name}. לא מחכים שיסתיים` : "לא נבחר תהליך";
+    case "decision":
+      return `ממשיך, מבקש לשלב, או מתריע לך בטלפון וב־T3 Code. פחות מ־${String(p.sure)}% בטוח: רק מתריע`;
     case "wake":
       return `${p.on === "completed" ? "כשהפעולה הצליחה " : p.on === "failed" ? "כשהפעולה נכשלה " : ""}הסוכן מקבל ${p.message ? "את ההודעה שלך ואת התשובה" : "את התשובה"} וממשיך`;
     default:
@@ -1127,6 +1192,17 @@ export const READY: readonly Ready[] = [
       script: { scriptId: "" },
       next: [{ action: "agents", agents: one(BROKE), after: "failed" }],
       delivery: "wake",
+    }),
+  },
+  {
+    title: "מנוע ההחלטות אחרי כל תשובה",
+    note: "כשסוכן מסיים, המנוע בוחר אם להמשיך, לבקש לשלב או להתריע לך בטלפון וב־T3 Code",
+    rule: (see) => ({
+      name: "מנוע ההחלטות",
+      scope: inOne(see),
+      outcomes: ENDED,
+      action: "decision",
+      decision: { confidence: 0.8 },
     }),
   },
   {

@@ -44,6 +44,7 @@ import * as Stream from "effect/Stream";
 
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -199,6 +200,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
+  const lifecycleHooks = yield* LifecycleHooks.LifecycleHooks;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const historyRepository = yield* StallWatchdogHistory.StallWatchdogHistoryRepository;
   const serverStartedAt = yield* DateTime.now;
@@ -667,6 +669,14 @@ const make = Effect.gen(function* () {
   ) {
     yield* Effect.annotateCurrentSpan({ threadId: shell.id, trigger });
     const { tunables } = config;
+    // A decision hook chooses what follows this run, and a nudge would undo a "done". One that
+    // comes to nothing leaves the thread to a later pass.
+    if (shell.status === "completed" && shell.latestRunId !== null) {
+      const decision = yield* lifecycleHooks
+        .decisionFor(shell.id, shell.latestRunId)
+        .pipe(Effect.orElseSucceed(() => "none" as const));
+      if (decision !== "none") return decision === "made" ? "cleared" : "retry";
+    }
     // A turn that is still running is never interrupted or steered; the owner decides.
     if (trigger === "silent_run" || trigger === "wait_cycle") {
       yield* giveToOwner(

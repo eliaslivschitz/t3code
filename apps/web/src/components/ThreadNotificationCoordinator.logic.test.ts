@@ -13,6 +13,7 @@ const working: ThreadNotificationObservation = {
   settled: false,
   completedAt: null,
   backgroundWake: false,
+  noticeId: null,
 };
 const completed = (at: number): ThreadNotificationObservation => ({
   attention: null,
@@ -20,6 +21,7 @@ const completed = (at: number): ThreadNotificationObservation => ({
   settled: true,
   completedAt: at,
   backgroundWake: false,
+  noticeId: null,
 });
 const waking: ThreadNotificationObservation = { ...working, backgroundWake: true };
 const woke = (at: number): ThreadNotificationObservation => ({
@@ -65,6 +67,16 @@ describe("createThreadNotificationGate", () => {
     observe(working);
     observe(completed(1));
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("notifies each new notice once, also while snoozed, but not one from before", () => {
+    const { notify, observe } = harness();
+    observe({ ...completed(1), noticeId: "old" });
+    observe({ ...completed(1), noticeId: "old" });
+    expect(notify).not.toHaveBeenCalled();
+    observe({ ...completed(1), noticeId: "new" }, snoozed);
+    observe({ ...completed(1), noticeId: "new" });
+    expect(notify.mock.calls).toEqual([["thread", "notice"]]);
   });
 
   it("notifies each newer completion immediately", () => {

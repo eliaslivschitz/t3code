@@ -29,6 +29,7 @@ import {
   ACT,
   ANSWER,
   arrangeRules,
+  DECISIONS,
   DONE,
   drawRules,
   emptyOn,
@@ -538,6 +539,7 @@ const PATHS = [
   RESUME,
   RULES,
   FLOWS,
+  DECISIONS,
   // Read only here: a rule that starts a workflow fails while they are off.
   "workflowsEnabled",
   // Read only here: a stalled chat is written down in Beads.
@@ -762,7 +764,7 @@ export const threads: Pipe = {
   },
   fromGraph(graph, base, see) {
     const values = readFrom(BINDS, graph, base),
-      { rules, flows, problems } = readRules(graph, base),
+      { rules, flows, decisions, problems } = readRules(graph, base),
       wrong: Note[] = [...problems],
       close = graph.nodes.find((n) => n.id === "closed")?.params,
       way = graph.nodes.find((n) => n.id === "limit")?.params.way ?? limitOf(base),
@@ -782,6 +784,7 @@ export const threads: Pipe = {
     }
     if (!equalJson(rules, base[RULES] ?? [])) values[RULES] = rules;
     if (!equalJson(flows, base[FLOWS] ?? [])) values[FLOWS] = flows;
+    if (!equalJson(decisions, base[DECISIONS] ?? [])) values[DECISIONS] = decisions;
     if (values[TITLE_MODEL] === null && (base[TITLE_MODEL] ?? null) !== null)
       wrong.push({ node: "sent", text: "צריך לבחור מודל שנותן שמות לשיחות" });
     return {
@@ -849,8 +852,11 @@ export const threads: Pipe = {
   },
   // Only saving rules that hold an action asks for more than the permission to change settings.
   starts: (values, changes) =>
-    changes.some((c) => c.path === RULES || c.path === FLOWS) &&
-    rulesIn(values).some((rule) =>
-      [rule, ...(rule.next ?? [])].some((step) => step.agents ?? step.script ?? step.workflow),
+    changes.some((c) => [RULES, FLOWS, DECISIONS].includes(c.path)) &&
+    rulesIn(values).some(
+      (rule) =>
+        rule.action === "decision" ||
+        rule.decision !== undefined ||
+        [rule, ...(rule.next ?? [])].some((step) => step.agents ?? step.script ?? step.workflow),
     ),
 };

@@ -3,7 +3,7 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 
-export type ThreadNotificationKind = "input" | "completion";
+export type ThreadNotificationKind = "input" | "completion" | "notice";
 
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */
@@ -16,6 +16,8 @@ export interface ThreadNotificationObservation {
   readonly completedAt: number | null;
   /** The latest run answers a background-work progress wake, like a Monitor line. */
   readonly backgroundWake: boolean;
+  /** The id of the last notice the server left the owner in the thread. */
+  readonly noticeId: string | null;
 }
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
@@ -79,6 +81,8 @@ export function createThreadNotificationGate<Key>(
     else attended.set(key, new Set([next.attention]));
     return true;
   };
+  // The last notice announced, or already there at the first sighting.
+  const noticed = new Map<Key, string>();
   return {
     observe(
       key: Key,
@@ -86,6 +90,11 @@ export function createThreadNotificationGate<Key>(
       next: ThreadNotificationObservation,
       options: { readonly archived: boolean; readonly quiet: boolean; readonly snoozed: boolean },
     ): void {
+      if (next.noticeId !== null && next.noticeId !== noticed.get(key)) {
+        noticed.set(key, next.noticeId);
+        // Like a question, a notice is for the owner even while the thread is snoozed.
+        if (prior && !options.archived) notify(key, "notice");
+      }
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
@@ -123,10 +132,12 @@ export function createThreadNotificationGate<Key>(
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
+      for (const key of noticed.keys()) if (!keys.has(key)) noticed.delete(key);
     },
     clear(): void {
       for (const key of releases.keys()) cancel(key);
       handled.clear();
+      noticed.clear();
       attended.clear();
     },
   };

@@ -619,6 +619,13 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const OrchestrationV2OwnerNotice = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  at: Schema.DateTimeUtc,
+  title: TrimmedNonEmptyString,
+});
+export type OrchestrationV2OwnerNotice = typeof OrchestrationV2OwnerNotice.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -702,6 +709,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  /** The last thing the server told the owner here. Its text is a `system_notice` in the thread. */
+  ownerNotice: Schema.optional(OrchestrationV2OwnerNotice),
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
   rollbackRequestId: Schema.optional(CommandId),
@@ -2858,6 +2867,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  /** Absent from older servers and on threads without one. */
+  ownerNotice: Schema.optional(OrchestrationV2OwnerNotice),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
@@ -2945,6 +2956,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
+  ownerNotice: OrchestrationV2ThreadShell.fields.ownerNotice,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
@@ -3183,6 +3195,12 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
       })),
     ),
   ),
+  ownerNotice: Schema.optional(
+    OrchestrationV2OwnerNotice.mapFields((fields) => ({
+      ...fields,
+      at: Schema.DateTimeUtcFromString,
+    })),
+  ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.Type;
@@ -3410,6 +3428,12 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
         completedAt: Schema.DateTimeUtcFromString,
       })),
     ),
+  ),
+  ownerNotice: Schema.optional(
+    OrchestrationV2OwnerNotice.mapFields((fields) => ({
+      ...fields,
+      at: Schema.DateTimeUtcFromString,
+    })),
   ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 }));
@@ -3979,6 +4003,8 @@ export const OrchestrationV2Command = Schema.Union([
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+    /** Drops the message unless this is still the latest run and the thread waits for nobody. */
+    onlyAfterLatestRunId: Schema.optional(RunId),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
@@ -4475,6 +4501,18 @@ const OrchestrationV2InternalCommand = Schema.Union([
     preview: AgentFeedbackPreview,
     conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
     feedbackStatus: AgentFeedbackRequestStatus,
+  }),
+  /**
+   * Leaves the owner a notice in the thread and marks the thread unread, without starting a turn.
+   * Internal so no client can speak to the owner in the server's name.
+   */
+  Schema.Struct({
+    type: Schema.Literal("owner_notice.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    noticeId: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
   }),
   /** A question of the server itself. Its answer arrives as a message, however late. */
   Schema.Struct({

@@ -20,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -52,6 +53,8 @@ interface HarnessOptions {
   readonly answer?: DecisionEngineDecideResult;
   readonly enabled?: boolean;
   readonly watchdog?: Partial<StallWatchdogSettings>;
+  /** What a decision hook made of the latest run. */
+  readonly decision?: "none" | "pending" | "made";
   /** From this shell read on, the thread looks like this: it changed while the watchdog worked. */
   readonly changesAtRead?: {
     readonly read: number;
@@ -129,6 +132,9 @@ const harness = (options: HarnessOptions) => {
             }),
           getTurnItemTail: () => Effect.succeed([]),
         } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+        Layer.succeed(LifecycleHooks.LifecycleHooks, {
+          decisionFor: () => Effect.succeed(options.decision ?? "none"),
+        } as unknown as LifecycleHooks.LifecycleHooks["Service"]),
         Layer.succeed(BeadsService.BeadsService, {
           request: (_project: ProjectId, request: BeadsService.BeadsHttpRequest) => {
             beadRequests.push(request);
@@ -213,6 +219,25 @@ it.effect("nudges a thread that promised a next step once the judge agrees it is
     expect(h.dispatched).toHaveLength(1);
   }).pipe(Effect.provide(h.layer));
 });
+
+it.effect("leaves a run to the decision hook that answers it", () =>
+  Effect.gen(function* () {
+    for (const decision of ["pending", "made"] as const) {
+      const h = harness({
+        shell: { status: "completed" },
+        lastAssistantText: "I'll check and then queue both.",
+        answer: verdict(0.9, "nudge"),
+        decision,
+      });
+      yield* Effect.gen(function* () {
+        yield* h.twoPasses(11);
+        yield* (yield* StallWatchdog.StallWatchdog).onTurnSettled(threadId);
+      }).pipe(Effect.provide(h.layer));
+      expect(h.decides).toEqual([]);
+      expect(h.dispatched).toEqual([]);
+    }
+  }),
+);
 
 it.effect("leaves a thread that waits for the owner, and does not ask the judge again", () => {
   const h = harness({

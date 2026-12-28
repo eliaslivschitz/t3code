@@ -74,6 +74,8 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
+import * as OwnerNotifications from "../lifecycleHooks/OwnerNotifications.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -336,6 +338,15 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
+const layerOwnerNotificationsProvided = OwnerNotifications.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerCommandReceiptStoreProvided,
+      AndroidUpdateMailboxRepository.layer,
+    ),
+  ),
+);
 // The effect executor finds this optionally, so tests that build the core graph need no process
 // runner or workflows. Production feeds it in below.
 const layerLifecycleHooksProvided = LifecycleHooks.layer.pipe(
@@ -352,6 +363,7 @@ const layerLifecycleHooksProvided = LifecycleHooks.layer.pipe(
     ),
   ),
   Layer.provide(ProjectionStore.layer),
+  Layer.provideMerge(layerOwnerNotificationsProvided),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),

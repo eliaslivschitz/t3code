@@ -9,7 +9,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   isManagedSettingPath,
-  LifecycleHookFlows,
+  LifecycleHookAnyRules,
   lifecycleHookFlows,
   lifecycleHookFlowsPatch,
   LifecycleHookSettingsPatch,
@@ -71,7 +71,10 @@ const FIELDS = {
   ...under("beads", Struct.omit(BeadsSettingsPatch.fields, ["binaryPath"])),
   ...under("cameraTakes", CameraTakesSettingsPatch.fields),
   ...under("continuityMemory", ContinuityMemorySettingsPatch.fields),
-  ...under("lifecycleHooks", Struct.omit(LifecycleHookSettingsPatch.fields, ["rules", "flows"])),
+  ...under(
+    "lifecycleHooks",
+    Struct.omit(LifecycleHookSettingsPatch.fields, ["rules", "flows", "decisions"]),
+  ),
   ...under("stallWatchdog", Struct.omit(StallWatchdogSettingsPatch.fields, ["triggers"])),
   ...under("stallWatchdog.triggers", StallWatchdogTriggerSettings.fields),
 };
@@ -213,15 +216,15 @@ const LIST_SETTINGS: ReadonlyMap<string, ListSetting> = new Map([
   [
     USER_HOOK_RULE_KEY,
     listSetting(
-      Schema.decodeUnknownOption(LifecycleHookFlows),
+      Schema.decodeUnknownOption(LifecycleHookAnyRules),
       ({ id }) => id,
       ({ lifecycleHooks }) => lifecycleHookFlows(lifecycleHooks),
-      // A rule moves to the other list when it gets a condition.
+      // A rule moves to another list when it gets a condition or another action.
       (settings, rules) => ({
         ...settings,
         lifecycleHooks: { ...settings.lifecycleHooks, ...lifecycleHookFlowsPatch(rules) },
       }),
-      ["lifecycleHooks.rules", "lifecycleHooks.flows"],
+      ["lifecycleHooks.rules", "lifecycleHooks.flows", "lifecycleHooks.decisions"],
     ),
   ],
 ]);

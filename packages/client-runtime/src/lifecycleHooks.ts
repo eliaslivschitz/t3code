@@ -1,29 +1,150 @@
 import {
+  type ExecutionEnvironmentDescriptor,
+  LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   type LifecycleHookActionType,
+  type LifecycleHookDecisionRoute,
   type LifecycleHookReviewer,
   type LifecycleHookRule,
   type LifecycleHookRun,
   type LifecycleHookRunOutcome,
 } from "@t3tools/contracts";
 import { magicComposerProjectKey, namesMagicComposerProject } from "@t3tools/shared/magicComposer";
+import { msg, type M } from "gt-i18n";
 
 /** Recent hook runs are polled and listed, so every client asks for the same small page. */
 export const HOOK_RUNS_PAGE_SIZE = 20;
 
-export const HOOK_OUTCOMES: ReadonlyArray<LifecycleHookRunOutcome> = [
+const HOOK_OUTCOMES: ReadonlyArray<LifecycleHookRunOutcome> = [
   "completed",
   "interrupted",
   "failed",
   "cancelled",
 ];
 
-export const HOOK_ACTIONS: ReadonlyArray<LifecycleHookActionType> = [
+const HOOK_ACTIONS: ReadonlyArray<LifecycleHookActionType> = [
   "off",
   "script",
   "agents",
   "workflow",
+  "decision",
 ];
+
+/** The actions to offer for a computer. An older one drops a decision rule without a word. */
+export const hookActionsFor = (
+  environment: Pick<ExecutionEnvironmentDescriptor, "capabilities"> | null | undefined,
+): ReadonlyArray<LifecycleHookActionType> =>
+  environment?.capabilities.studioSettings?.includes("decisions") === true
+    ? HOOK_ACTIONS
+    : HOOK_ACTIONS.filter((action) => action !== "decision");
+
+/**
+ * The rule with another action. A decision answers completed runs and delivers by itself, so it
+ * takes no other outcome or delivery.
+ */
+export function withHookAction(
+  rule: LifecycleHookRule,
+  action: LifecycleHookActionType,
+): LifecycleHookRule {
+  if (action !== "decision") return { ...rule, action };
+  const { delivery: _delivery, ...rest } = rule;
+  return {
+    ...rest,
+    action,
+    outcomes: ["completed"],
+    decision: rule.decision ?? { confidence: LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE },
+  };
+}
+
+/** How sure the engine has to be, in the whole percents that the settings show. */
+export const HOOK_DECISION_CONFIDENCE_PERCENT = { minimum: 50, maximum: 95 } as const;
+
+/** The outcomes to show: a decision answers completed runs alone. */
+export const hookOutcomesFor = (
+  action: LifecycleHookActionType,
+): ReadonlyArray<LifecycleHookRunOutcome> =>
+  action === "decision" ? ["completed"] : HOOK_OUTCOMES;
+
+/** Whether a rule with this action has a result to deliver. */
+export const hookTakesDelivery = (action: LifecycleHookActionType): boolean =>
+  action !== "off" && action !== "decision";
+
+export const hookDecisionPercent = (rule: LifecycleHookRule): number =>
+  Math.round((rule.decision?.confidence ?? LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE) * 100);
+
+export const withHookDecisionPercent = (
+  rule: LifecycleHookRule,
+  percent: number,
+): LifecycleHookRule => ({
+  ...rule,
+  decision: {
+    ...rule.decision,
+    confidence:
+      Math.min(
+        HOOK_DECISION_CONFIDENCE_PERCENT.maximum,
+        Math.max(HOOK_DECISION_CONFIDENCE_PERCENT.minimum, Math.round(percent)),
+      ) / 100,
+  },
+});
+
+/** Empty text takes the owner's guidance away. */
+export const withHookDecisionGuidance = (
+  rule: LifecycleHookRule,
+  text: string,
+): LifecycleHookRule => {
+  const guidance = text.trim();
+  return {
+    ...rule,
+    decision: {
+      confidence: rule.decision?.confidence ?? LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE,
+      ...(guidance === "" ? {} : { guidance }),
+    },
+  };
+};
+
+export const HOOK_DECISION_DESCRIPTION = msg(
+  "Continue, request verified integration, or alert me on my phone and in T3 Code.",
+);
+
+const DECISION_ROUTE_LABELS: Readonly<Record<LifecycleHookDecisionRoute, string>> = {
+  continue: msg("Asked the agent to continue"),
+  integrate: msg("Asked the agent to verify and integrate"),
+  notify: msg("Alerted you"),
+  done: msg("Nothing left to do"),
+};
+/** For a route that was dropped before it was carried out, or that failed. */
+const DECISION_CHOICE_LABELS: Readonly<Record<LifecycleHookDecisionRoute, string>> = {
+  continue: msg("Chose to continue"),
+  integrate: msg("Chose verified integration"),
+  notify: msg("Chose to alert you"),
+  done: msg("Chose to do nothing"),
+};
+const PHONE_DELIVERY_LABELS = {
+  posted: msg("Phone: alerted"),
+  unavailable: msg("Phone: not connected"),
+  failed: msg("Phone: failed"),
+} as const;
+const IN_APP_DELIVERY_LABELS = {
+  recorded: msg("T3 Code: shown"),
+  failed: msg("T3 Code: failed"),
+} as const;
+
+/** What a decision run chose and where its alert arrived; null for any other run. */
+export function hookDecisionSummary(
+  run: Pick<LifecycleHookRun, "result" | "status">,
+  m: M,
+): string | null {
+  const { decisionRoute, decisionConfidence, phoneDelivery, inAppDelivery } = run.result ?? {};
+  if (decisionRoute === undefined) return null;
+  return [
+    m((run.status === "completed" ? DECISION_ROUTE_LABELS : DECISION_CHOICE_LABELS)[decisionRoute]),
+    ...(decisionConfidence === undefined
+      ? []
+      : [m(msg`${{ percent: Math.round(decisionConfidence * 100) }}% sure`)]),
+    ...(phoneDelivery === undefined ? [] : [m(PHONE_DELIVERY_LABELS[phoneDelivery])]),
+    ...(inAppDelivery === undefined ? [] : [m(IN_APP_DELIVERY_LABELS[inAppDelivery])]),
+  ].join(" · ");
+}
 
 export function newHookRule(id: string, name: string): LifecycleHookRule {
   return {
@@ -43,6 +164,7 @@ export type HookRuleProblem = "script" | "agents" | "workflow" | null;
 export function hookRuleProblem(rule: LifecycleHookRule): HookRuleProblem {
   switch (rule.action) {
     case "off":
+    case "decision":
       return null;
     case "script":
       return rule.script === undefined ? "script" : null;

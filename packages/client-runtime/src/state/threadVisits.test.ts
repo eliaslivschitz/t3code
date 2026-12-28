@@ -5,6 +5,7 @@ import {
   OrchestrationV2ShellStreamItem,
   ThreadId,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -45,6 +46,7 @@ interface Shell {
   readonly opens?: { readonly openedAt: number } | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
   readonly wokeAt?: string | null;
+  readonly source?: Pick<OrchestrationV2ThreadShell, "ownerNotice">;
 }
 
 function at(seconds: number) {
@@ -143,6 +145,21 @@ it("sends an unseen completion without waiting for the throttle", () => {
   });
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("sends an unseen owner notice without waiting for the throttle", () => {
+  using t = setup("thread-notice", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: { completedAt: at(0) },
+  });
+  t.mount();
+  t.update({
+    updatedAt: at(20),
+    lastVisitedAt: at(10),
+    source: { ownerNotice: { id: "notice", at: DateTime.makeUnsafe(at(20)), title: "Look" } },
+  });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 

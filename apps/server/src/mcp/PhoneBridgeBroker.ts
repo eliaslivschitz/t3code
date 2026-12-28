@@ -53,6 +53,8 @@ export interface PhoneBridgeFileOffer {
 
 export interface PhoneBridgeInvokeInput {
   readonly clientId?: string | undefined;
+  /** Refuses a phone that did not connect with one of these device keys. */
+  readonly proofKeyThumbprints?: ReadonlyArray<string> | undefined;
   readonly method: string;
   readonly params?: Record<string, unknown> | undefined;
   readonly timeoutMs?: number | undefined;
@@ -715,6 +717,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
 
       type TargetResolution =
         | { readonly kind: "unsupported" }
+        | { readonly kind: "untrusted" }
         | { readonly kind: "missing" }
         | { readonly kind: "none" }
         | { readonly kind: "ready"; readonly client: ConnectedPhone };
@@ -741,6 +744,13 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
           ) {
             return [{ kind: "unsupported" }, current];
           }
+          if (
+            input.proofKeyThumbprints !== undefined &&
+            (chosen.proofKeyThumbprint === undefined ||
+              !input.proofKeyThumbprints.includes(chosen.proofKeyThumbprint))
+          ) {
+            return [{ kind: "untrusted" }, current];
+          }
           const pending = new Map(current.pending);
           pending.set(requestId, { queue: chosen.queue, sessionId: chosen.sessionId, deferred });
           return [
@@ -751,6 +761,12 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
       );
 
       if (target.kind === "unsupported") return yield* upgradeApkError();
+      if (target.kind === "untrusted") {
+        return yield* new PhoneBridgeError({
+          code: "bridge_error",
+          message: `Android device "${input.clientId}" is not connected with the key that enrolled it.`,
+        });
+      }
       if (target.kind === "missing") {
         return yield* new PhoneBridgeError({
           code: "device_not_found",

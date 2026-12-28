@@ -917,6 +917,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "feedback_request.record":
     case "handoff_request.record":
     case "user_input_request.record":
+    case "owner_notice.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -8795,7 +8796,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    const lastRun = projection.runs.at(-1);
+    const movedOn =
+      command.onlyAfterLatestRunId !== undefined &&
+      (lastRun?.id !== command.onlyAfterLatestRunId ||
+        lastRun.status !== "completed" ||
+        projection.runtimeRequests.some((request) => request.status === "pending"));
+    if (
+      movedOn ||
+      (yield* isStaleQuestionWake(projection, command.messageId, command.notification))
+    ) {
       yield* emit(
         events,
         command,
@@ -13393,6 +13403,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {}
             : { conversationTrace: command.conversationTrace }),
           feedbackStatus: command.feedbackStatus,
+        },
+      });
+    },
+  );
+
+  const dispatchOwnerNoticeRecord = Effect.fn("orchestrationV2.dispatch.ownerNoticeRecord")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "owner_notice.record" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        latestRunLimit: 1,
+      });
+      const run = runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      if (thread.deletedAt !== null || run === undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is deleted or has no run to put the notice in.`,
+        });
+      }
+      const now = yield* DateTime.now;
+      const emitEvent = emit(events, command);
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:owner-notice:${command.noticeId}`),
+          threadId: command.threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          // EventSink allocates the real position.
+          ordinal: 0,
+          status: "completed",
+          title: command.title,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          message: command.text,
+        },
+      });
+      // Released clients decode this event, and a visit clears unread up to `updatedAt`.
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          ownerNotice: { id: command.noticeId, at: now, title: command.title },
+          updatedAt: now,
         },
       });
     },
@@ -19643,6 +19713,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "user_input_request.record":
         yield* dispatchUserInputRequestRecord(command, events);
+        break;
+      case "owner_notice.record":
+        yield* dispatchOwnerNoticeRecord(command, events);
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);

@@ -5,6 +5,7 @@ import {
   LifecycleHookActionType,
   LifecycleHookFlow,
   LifecycleHookContinueOn,
+  LifecycleHookDecisionAction,
   LifecycleHookDelivery,
   LifecycleHookRunOutcome,
   LifecycleHookScriptAction,
@@ -22,6 +23,7 @@ import * as Struct from "effect/Struct";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";
+import * as OwnerNotifications from "../../../lifecycleHooks/OwnerNotifications.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -49,6 +51,7 @@ const HookActionInput = {
   workflow: Schema.optionalKey(LifecycleHookWorkflowAction),
 };
 const HookRuleInput = Schema.Struct({
+  decision: Schema.optionalKey(LifecycleHookDecisionAction),
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
@@ -69,9 +72,16 @@ export type HookRuleInput = typeof HookRuleInput.Type;
 
 const HooksTool = Tool.make("t3_hooks", {
   description:
-    "Lifecycle hooks: rules that run an action at a moment in a thread's life, by default when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
+    "Lifecycle hooks: rules that run an action at a moment in a thread's life, by default when an agent finishes an answer. list: rules, optionally for a `threadId` or `projectId`. runs: recent hook runs, optionally for a `threadId`, up to `limit`. upsert: create or replace one `rule` on `rule.threadId`. toggle: set `enabled` on `ruleId`. delete: remove `ruleId`. cancel: stop the hook run `hookRunId`. notify: tell the owner `title` and `text` now, on their phone and in T3 Code on this thread or `threadId`, without starting a turn; repeat the same `idempotencyKey` when retrying. Use it only when the owner asked to be told or has to act. The `decision` rule action lets the Decision Engine choose, after a completed answer, to continue, ask for a verified integration, notify the owner or do nothing; its rule takes only `decision`, with no `next`, `when`, `judge` or delivery. Only thread-scope rules can be changed, and a rule on this thread can only be tightened. The owner changes anything else in Settings → Hooks.",
   parameters: Schema.Struct({
-    action: Schema.Literals([...HOOK_READ_ACTIONS, "upsert", "toggle", "delete", "cancel"]),
+    action: Schema.Literals([
+      ...HOOK_READ_ACTIONS,
+      "upsert",
+      "toggle",
+      "delete",
+      "cancel",
+      "notify",
+    ]),
     threadId: Schema.optionalKey(ThreadId),
     projectId: Schema.optionalKey(ProjectId),
     limit: Schema.optionalKey(
@@ -81,6 +91,17 @@ const HooksTool = Tool.make("t3_hooks", {
     ruleId: Schema.optionalKey(TrimmedNonEmptyString),
     enabled: Schema.optionalKey(Schema.Boolean),
     hookRunId: Schema.optionalKey(TrimmedNonEmptyString),
+    title: Schema.optionalKey(
+      TrimmedNonEmptyString.check(
+        Schema.isMaxLength(OwnerNotifications.OWNER_NOTIFICATION_MAX_TITLE_LENGTH),
+      ),
+    ),
+    text: Schema.optionalKey(
+      TrimmedNonEmptyString.check(
+        Schema.isMaxLength(OwnerNotifications.OWNER_NOTIFICATION_MAX_TEXT_LENGTH),
+      ),
+    ),
+    idempotencyKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   }),
   success: Schema.Unknown,
   failure: OrchestratorMcpFailure,
@@ -89,6 +110,7 @@ const HooksTool = Tool.make("t3_hooks", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     LifecycleHooks.LifecycleHooks,
+    OwnerNotifications.OwnerNotifications,
     ServerSettings.ServerSettingsService,
     ProjectStore.ProjectStoreV2,
   ],

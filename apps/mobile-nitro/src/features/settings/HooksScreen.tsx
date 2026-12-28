@@ -8,6 +8,7 @@ import {
   AuthSettingsWriteScope,
   DEFAULT_LIFECYCLE_HOOK_SETTINGS,
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD,
+  LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH,
   LIFECYCLE_HOOK_MAX_PROMPT_LENGTH,
   LIFECYCLE_HOOK_MAX_REVIEWERS,
   LIFECYCLE_HOOK_MAX_RULES,
@@ -15,6 +16,9 @@ import {
   managedRuntimeModeDenial,
   type EnvironmentId,
   lifecycleHookRuleStartsWork,
+  lifecycleHookRules,
+  lifecycleHookRulesPatch,
+  lifecycleHookRunAction,
   type LifecycleHookActionType,
   type LifecycleHookDelivery,
   type LifecycleHookReviewer,
@@ -30,13 +34,18 @@ import {
 } from "@t3tools/contracts";
 import {
   addHookReviewer,
-  HOOK_ACTIONS,
-  HOOK_OUTCOMES,
+  HOOK_DECISION_CONFIDENCE_PERCENT,
+  HOOK_DECISION_DESCRIPTION,
   HOOK_RUNS_PAGE_SIZE,
   countActiveHookRuns,
   countHookRulesOn,
+  hookActionsFor,
+  hookDecisionPercent,
+  hookDecisionSummary,
+  hookOutcomesFor,
   hookRuleProblem,
   hookRunIsActive,
+  hookTakesDelivery,
   newHookRule,
   removeHookReviewer,
   removeHookRule,
@@ -44,6 +53,9 @@ import {
   setHookReviewer,
   toggleHookOutcome,
   hookRuleProject,
+  withHookAction,
+  withHookDecisionGuidance,
+  withHookDecisionPercent,
 } from "@t3tools/client-runtime/lifecycle-hooks";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -137,8 +149,10 @@ function useLifecycleHookSettings(environmentId: EnvironmentId): HookSettingsSta
   const [error, setError] = useState<string | null>(null);
 
   const currentRules = (): ReadonlyArray<LifecycleHookRule> =>
-    appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.lifecycleHooks
-      .rules ?? DEFAULT_LIFECYCLE_HOOK_SETTINGS.rules;
+    lifecycleHookRules(
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.lifecycleHooks ??
+        DEFAULT_LIFECYCLE_HOOK_SETTINGS,
+    );
 
   const write = async (change: LifecycleHookSettingsPatch) => {
     setBusy(true);
@@ -168,10 +182,10 @@ function useLifecycleHookSettings(environmentId: EnvironmentId): HookSettingsSta
       const rule = rules.find((entry) => entry.id === ruleId);
       if (rule === undefined) return;
       const next = edit(rule);
-      if (next !== rule) void write({ rules: replaceHookRule(rules, next) });
+      if (next !== rule) void write(lifecycleHookRulesPatch(replaceHookRule(rules, next)));
     },
-    addRule: (rule) => void write({ rules: replaceHookRule(currentRules(), rule) }),
-    deleteRule: (ruleId) => void write({ rules: removeHookRule(currentRules(), ruleId) }),
+    addRule: (rule) => void write(lifecycleHookRulesPatch(replaceHookRule(currentRules(), rule))),
+    deleteRule: (ruleId) => void write(lifecycleHookRulesPatch(removeHookRule(currentRules(), ruleId))),
   };
 }
 
@@ -198,13 +212,14 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
   const environmentId = props.target.environmentId;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const server = settings?.lifecycleHooks ?? DEFAULT_LIFECYCLE_HOOK_SETTINGS;
+  const rules = lifecycleHookRules(server);
   const { setMaxActiveRuns, updateRule, addRule, deleteRule, busy, error } =
     useLifecycleHookSettings(environmentId);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   // A patch carries every rule, so a saved script, agents or workflow block needs the operate scope
   // to save any edit.
-  const holdsBlocks = server.rules.some(lifecycleHookRuleStartsWork);
+  const holdsBlocks = rules.some(lifecycleHookRuleStartsWork);
   const editable = settings !== null && canWrite && (canOperate || !holdsBlocks) && !busy;
   // The limit patch carries no rules, so it needs the settings scope alone.
   const limitEditable = settings !== null && canWrite && !busy;
@@ -222,7 +237,7 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
     return () => clearInterval(timer);
   }, []);
 
-  const enabledCount = countHookRulesOn(server.rules);
+  const enabledCount = countHookRulesOn(rules);
   const activeRuns = runs === null ? 0 : countActiveHookRuns(runs);
   const maxActive = server.maxActiveRunsPerThread;
 
@@ -254,7 +269,7 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
         <StatusRow
           key="rules"
           label={m(msg("Hooks on"))}
-          value={m(msg`${{ enabled: enabledCount }} of ${{ total: server.rules.length }}`)}
+          value={m(msg`${{ enabled: enabledCount }} of ${{ total: rules.length }}`)}
         />
         {server.flows.length > 0 ? (
           <StatusRow
@@ -288,7 +303,7 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
         </View>
       </GroupedSection>
 
-      {server.rules.map((rule) => (
+      {rules.map((rule) => (
         <RuleCard
           key={rule.id}
           environmentId={environmentId}
@@ -304,11 +319,11 @@ function EnvironmentHooks(props: { readonly target: SettingsTarget; readonly sho
         />
       ))}
       <GroupedSection
-        {...(server.rules.length === 0 ? { footer: m(msg("No hooks yet.")) } : {})}
+        {...(rules.length === 0 ? { footer: m(msg("No hooks yet.")) } : {})}
       >
         <Pressable
           onPress={() => {
-            if (editable && server.rules.length < LIFECYCLE_HOOK_MAX_RULES) addNewRule();
+            if (editable && rules.length < LIFECYCLE_HOOK_MAX_RULES) addNewRule();
           }}
           layout={{
             flexDirection: "row",
@@ -382,17 +397,19 @@ function Stepper(props: {
   readonly value: number;
   readonly min: number;
   readonly max: number;
+  readonly step?: number;
   readonly disabled: boolean;
   readonly onChange: (value: number) => void;
 }) {
   const theme = useTheme();
+  const step = props.step ?? 1;
   const canDecrease = !props.disabled && props.value > props.min;
   const canIncrease = !props.disabled && props.value < props.max;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Pressable
         onPress={() => {
-          if (canDecrease) props.onChange(props.value - 1);
+          if (canDecrease) props.onChange(Math.max(props.min, props.value - step));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canDecrease ? 1 : 0.4 }}
@@ -404,7 +421,7 @@ function Stepper(props: {
       </Text>
       <Pressable
         onPress={() => {
-          if (canIncrease) props.onChange(props.value + 1);
+          if (canIncrease) props.onChange(Math.min(props.max, props.value + step));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canIncrease ? 1 : 0.4 }}
@@ -504,6 +521,9 @@ function RuleCard(props: {
   const projects = environmentRows
     .filter((project) => project.archivedAt == null || project === scopeProject)
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  const actions = hookActionsFor(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId))?.environment,
+  );
   const edit = (change: (rule: LifecycleHookRule) => LifecycleHookRule) =>
     props.updateRule(rule.id, change);
   const [threadDraft, setThreadDraft] = useState(false);
@@ -641,13 +661,13 @@ project === scopeProject && !threadDraft,
             {m(msg("Run when a thread run ends as"))}
           </Text>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {HOOK_OUTCOMES.map((outcome) => {
+            {hookOutcomesFor(rule.action).map((outcome) => {
               const on = rule.outcomes.includes(outcome);
               return (
                 <Pressable
                   key={outcome}
                   onPress={() => {
-                    if (!editable) return;
+                    if (!editable || rule.action === "decision") return;
                     edit((current) => ({
                       ...current,
                       outcomes: toggleHookOutcome(current.outcomes, outcome),
@@ -687,11 +707,55 @@ project === scopeProject && !threadDraft,
             {m(msg("Action"))}
           </Text>
           <SegmentedControl<LifecycleHookActionType>
-            options={HOOK_ACTIONS.map((value) => ({ value, label: m(HOOK_ACTION_LABELS[value]) }))}
+            options={actions.map((value) => ({ value, label: m(HOOK_ACTION_LABELS[value]) }))}
             selected={rule.action}
             onSelect={(action) => {
-              if (editable) edit((current) => ({ ...current, action }));
+              if (action === "decision" ? blockEditable : editable) {
+                edit((current) => withHookAction(current, action));
+              }
             }}
+          />
+          {rule.action === "decision" ? (
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {m(HOOK_DECISION_DESCRIPTION)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {props.expanded && rule.action === "decision" ? (
+        <CommitField
+          key="decision-guidance"
+          label={m(msg("What to weigh (optional)"))}
+          placeholder={m(msg("For example, which work may be integrated"))}
+          multiline
+          saved={rule.decision?.guidance ?? ""}
+          disabled={!blockEditable}
+          validate={(text) => text.length <= LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH}
+          onCommit={(text) => edit((current) => withHookDecisionGuidance(current, text))}
+        />
+      ) : null}
+      {props.expanded && rule.action === "decision" ? (
+        <View
+          key="decision-confidence"
+          layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 18 }}
+        >
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+              {m(msg("Confidence needed (%)"))}
+            </Text>
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {m(
+                msg("When the engine is less sure than this, it alerts you and starts nothing."),
+              )}
+            </Text>
+          </View>
+          <Stepper
+            value={hookDecisionPercent(rule)}
+            min={HOOK_DECISION_CONFIDENCE_PERCENT.minimum}
+            max={HOOK_DECISION_CONFIDENCE_PERCENT.maximum}
+            step={5}
+            disabled={!blockEditable}
+            onChange={(percent) => edit((current) => withHookDecisionPercent(current, percent))}
           />
         </View>
       ) : null}
@@ -736,7 +800,7 @@ project === scopeProject && !threadDraft,
           }
         />
       ) : null}
-      {props.expanded && rule.action !== "off" ? (
+      {props.expanded && hookTakesDelivery(rule.action) ? (
         <View key="delivery" layout={{ gap: 10, padding: 18 }}>
           <Text fontSize={14} color={theme.secondary}>
             {m(msg("When it finishes"))}
@@ -1143,6 +1207,7 @@ function HookRunCard(props: {
   const output = result?.output?.trim() ?? "";
   const reviewers = result?.reviewers ?? [];
   const active = hookRunIsActive(run.status);
+  const decision = hookDecisionSummary(run, m);
   const facts = [
     result?.exitCode === undefined || result.exitCode === null
       ? null
@@ -1166,8 +1231,13 @@ function HookRunCard(props: {
         </Text>
       </View>
       <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-        {m(HOOK_ACTION_LABELS[run.action])}
+        {m(HOOK_ACTION_LABELS[lifecycleHookRunAction(run)])}
       </Text>
+      {decision === null ? null : (
+        <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+          {decision}
+        </Text>
+      )}
       {run.reason === undefined || run.reason === "" ? null : (
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {run.reason}

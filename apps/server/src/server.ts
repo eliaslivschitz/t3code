@@ -167,6 +167,7 @@ import * as AndroidReleaseDelivery from "./mcp/AndroidReleaseDelivery.ts";
 import * as AndroidUpdateMailbox from "./mcp/AndroidUpdateMailbox.ts";
 import * as AndroidUpdateMailboxHttp from "./mcp/AndroidUpdateMailboxHttp.ts";
 import * as AndroidUpdateMailboxRepository from "./persistence/AndroidUpdateMailboxRepository.ts";
+import * as OwnerNotifications from "./lifecycleHooks/OwnerNotifications.ts";
 import * as McpServerOAuth from "./mcp/McpServerOAuth.ts";
 import * as OnDemandMcpServers from "./mcp/OnDemandMcpServers.ts";
 import * as PhoneBridgeFileHttp from "./mcp/PhoneBridgeFileHttp.ts";
@@ -1658,6 +1659,7 @@ const layerMakeServer = Layer.unwrap(
       layerBackgroundCompactionWorker,
       layerRoutes,
       Layer.effectDiscard(AndroidReleaseDelivery.AndroidReleaseDelivery),
+      OwnerNotifications.layerPhones,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),

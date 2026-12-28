@@ -39,7 +39,9 @@ export type ThreadListStatusInput = Pick<
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
-  readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
+  readonly source?:
+    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "ownerNotice">
+    | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
@@ -84,7 +86,18 @@ export type ThreadDoneBadgeInput = ThreadListRowStatusInput &
   ThreadSnoozeShell &
   Pick<EnvironmentThreadShell, "archivedAt" | "settledOverride">;
 
+/** Whether the server told the owner something here since the last visit. */
+export function hasUnseenOwnerNotice(
+  thread: Pick<ThreadUnseenCompletionInput, "lastVisitedAt" | "source">,
+): boolean {
+  const notice = thread.source?.ownerNotice;
+  if (notice === undefined) return false;
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
+  return Number.isNaN(lastVisitedAtMs) || DateTime.toEpochMillis(notice.at) > lastVisitedAtMs;
+}
+
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+  if (hasUnseenOwnerNotice(thread)) return true;
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {

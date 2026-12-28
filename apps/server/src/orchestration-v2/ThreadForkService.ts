@@ -120,6 +120,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         // The source's page and Magic Composer override are not the fork's.
         opensOnPage: _opensOnPage,
         magicComposerOverride: _magicComposerOverride,
+        // The owner was told about the source.
+        ownerNotice: _ownerNotice,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);

@@ -46,6 +46,8 @@ export function useHookActionLabel() {
         return gt({ context: "lifecycle hook action" })`Agents`;
       case "workflow":
         return gt({ context: "lifecycle hook action" })`Workflow`;
+      case "decision":
+        return gt({ context: "lifecycle hook action" })`Decision Engine`;
       default:
         return action;
     }

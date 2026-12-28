@@ -33,6 +33,8 @@ const Reason = Schema.String.check(Schema.isMaxLength(LIFECYCLE_HOOK_MAX_REASON_
 
 export const LIFECYCLE_HOOK_MAX_NEXT_STEPS = 5;
 const LIFECYCLE_HOOK_MAX_QUESTION_LENGTH = 1_000;
+export const LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH = 1_000;
+export const LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE = 0.8;
 const LIFECYCLE_HOOK_MAX_WAKE_MESSAGE_LENGTH = 2_000;
 const LIFECYCLE_HOOK_RUN_MINUTES = { minimum: 1, maximum: 720 } as const;
 
@@ -66,8 +68,23 @@ export const LifecycleHookScope = Schema.Union([
 ]);
 export type LifecycleHookScope = typeof LifecycleHookScope.Type;
 
-export const LifecycleHookActionType = Schema.Literals(["off", "script", "agents", "workflow"]);
+export const LifecycleHookActionType = Schema.Literals([
+  "off",
+  "script",
+  "agents",
+  "workflow",
+  "decision",
+]);
 export type LifecycleHookActionType = typeof LifecycleHookActionType.Type;
+
+/** The only things a `decision` can lead to. None of them runs git, answers a request or changes a mode. */
+export const LifecycleHookDecisionRoute = Schema.Literals([
+  "continue",
+  "integrate",
+  "notify",
+  "done",
+]);
+export type LifecycleHookDecisionRoute = typeof LifecycleHookDecisionRoute.Type;
 
 /** Names a declared project script; never a command string. */
 export const LifecycleHookScriptAction = Schema.Struct({
@@ -103,6 +120,20 @@ export const LifecycleHookWorkflowAction = Schema.Struct({
 });
 export type LifecycleHookWorkflowAction = typeof LifecycleHookWorkflowAction.Type;
 
+const DecisionConfidence = Schema.Number.check(Schema.isBetween({ minimum: 0.5, maximum: 0.95 }));
+
+/** The Decision Engine picks a route for a finished run. Anything but a sure answer notifies the owner. */
+export const LifecycleHookDecisionAction = Schema.Struct({
+  confidence: DecisionConfidence.pipe(
+    Schema.withDecodingDefault(Effect.succeed(LIFECYCLE_HOOK_DEFAULT_DECISION_CONFIDENCE)),
+  ),
+  /** What the owner wants weighed, such as which work may be integrated. */
+  guidance: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(LIFECYCLE_HOOK_MAX_GUIDANCE_LENGTH)),
+  ),
+});
+export type LifecycleHookDecisionAction = typeof LifecycleHookDecisionAction.Type;
+
 export const LifecycleHookDelivery = Schema.Literals(["notice", "wake"]);
 export type LifecycleHookDelivery = typeof LifecycleHookDelivery.Type;
 
@@ -121,6 +152,7 @@ export const LifecycleHookRule = Schema.Struct({
   script: Schema.optionalKey(LifecycleHookScriptAction),
   agents: Schema.optionalKey(LifecycleHookAgentsAction),
   workflow: Schema.optionalKey(LifecycleHookWorkflowAction),
+  decision: Schema.optionalKey(LifecycleHookDecisionAction),
   delivery: Schema.optionalKey(LifecycleHookDelivery),
 });
 export type LifecycleHookRule = typeof LifecycleHookRule.Type;
@@ -148,7 +180,7 @@ export type LifecycleHookConditions = typeof LifecycleHookConditions.Type;
 /** A yes or no question the Decision Engine answers about the run. Anything but a yes stops it. */
 export const LifecycleHookJudge = Schema.Struct({
   question: TrimmedNonEmptyString.check(Schema.isMaxLength(LIFECYCLE_HOOK_MAX_QUESTION_LENGTH)),
-  confidence: Schema.Number.check(Schema.isBetween({ minimum: 0.5, maximum: 0.95 })),
+  confidence: DecisionConfidence,
 });
 export type LifecycleHookJudge = typeof LifecycleHookJudge.Type;
 
@@ -174,7 +206,34 @@ export const LifecycleHookFlow = Schema.Struct({
 export type LifecycleHookFlow = typeof LifecycleHookFlow.Type;
 
 const hasAction = (step: LifecycleHookRule | LifecycleHookFlow | LifecycleHookStep) =>
-  step.script !== undefined || step.agents !== undefined || step.workflow !== undefined;
+  step.action === "decision" ||
+  step.script !== undefined ||
+  step.agents !== undefined ||
+  step.workflow !== undefined ||
+  ("decision" in step && step.decision !== undefined);
+
+export type LifecycleHookDecisionProblem = "moment" | "conditions" | "steps" | "delivery";
+
+/** What keeps a `decision` rule from being one: it answers a completed run, alone, with fixed texts. */
+export const lifecycleHookDecisionProblem = (
+  rule: LifecycleHookRule | LifecycleHookFlow,
+): LifecycleHookDecisionProblem | undefined => {
+  const flow: LifecycleHookFlow = rule;
+  if ((flow.next ?? []).some(({ action }) => action === "decision")) return "steps";
+  if (flow.action !== "decision") return undefined;
+  if (
+    flow.on !== "run_settled" ||
+    flow.outcomes.length === 0 ||
+    flow.outcomes.some((outcome) => outcome !== "completed")
+  ) {
+    return "moment";
+  }
+  if (flow.when !== undefined || flow.judge !== undefined) return "conditions";
+  if (flow.next !== undefined) return "steps";
+  return flow.delivery === "wake" || flow.wakeMessage !== undefined || flow.wakeOn !== undefined
+    ? "delivery"
+    : undefined;
+};
 
 /**
  * A rule carrying an action block starts work on the host after a run settles, so saving one
@@ -189,13 +248,45 @@ const uniqueIds = Schema.makeFilter(
     new Set(rules.map((rule) => rule.id)).size === rules.length,
   { expected: "hook rules with unique ids" },
 );
+// Released apps fail to read their settings over an action they do not know.
+const noDecisions = Schema.makeFilter(
+  (rules: ReadonlyArray<LifecycleHookRule | LifecycleHookFlow>) =>
+    rules.every(
+      (rule) => rule.action !== "decision" && lifecycleHookDecisionProblem(rule) === undefined,
+    ),
+  { expected: "decision rules only in lifecycleHooks.decisions, without next steps" },
+);
+const onlyDecisions = Schema.makeFilter(
+  (rules: ReadonlyArray<LifecycleHookRule>) =>
+    rules.every(
+      (rule) => rule.action === "decision" && lifecycleHookDecisionProblem(rule) === undefined,
+    ),
+  { expected: "decision rules for completed runs, without a delivery" },
+);
 const LifecycleHookRules = Schema.Array(LifecycleHookRule).check(
   Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
   uniqueIds,
+  noDecisions,
 );
 export const LifecycleHookFlows = Schema.Array(LifecycleHookFlow).check(
   Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
   uniqueIds,
+  noDecisions,
+);
+export const LifecycleHookDecisions = Schema.Array(LifecycleHookRule).check(
+  Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
+  uniqueIds,
+  onlyDecisions,
+);
+/** Rules of every list together. Each still has to fit the list that `lifecycleHookFlowsPatch` puts it in. */
+export const LifecycleHookAnyRules = Schema.Array(LifecycleHookFlow).check(
+  Schema.isMaxLength(LIFECYCLE_HOOK_MAX_RULES),
+  uniqueIds,
+  Schema.makeFilter(
+    (rules: ReadonlyArray<LifecycleHookFlow>) =>
+      rules.every((rule) => lifecycleHookDecisionProblem(rule) === undefined),
+    { expected: "decision rules for completed runs, on their own" },
+  ),
 );
 const LifecycleHookMaxActiveRunsPerThread = intBetween(
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD.minimum,
@@ -209,6 +300,8 @@ export const LifecycleHookSettings = Schema.Struct({
    * that predates them neither fails on one nor runs it without its conditions.
    */
   flows: LifecycleHookFlows.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Rules whose action is `decision`. Apart for the same reason as `flows`. */
+  decisions: LifecycleHookDecisions.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   maxActiveRunsPerThread: LifecycleHookMaxActiveRunsPerThread.pipe(
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
@@ -218,6 +311,7 @@ export type LifecycleHookSettings = typeof LifecycleHookSettings.Type;
 export const DEFAULT_LIFECYCLE_HOOK_SETTINGS: LifecycleHookSettings = {
   rules: [],
   flows: [],
+  decisions: [],
   maxActiveRunsPerThread: 3,
 };
 
@@ -225,10 +319,31 @@ export const DEFAULT_LIFECYCLE_HOOK_SETTINGS: LifecycleHookSettings = {
 export const lifecycleHookFlows = ({
   rules,
   flows,
-}: Pick<LifecycleHookSettings, "rules" | "flows">): ReadonlyArray<LifecycleHookFlow> => [
+  decisions,
+}: Pick<
+  LifecycleHookSettings,
+  "rules" | "flows" | "decisions"
+>): ReadonlyArray<LifecycleHookFlow> => {
+  const plain = lifecycleHookRules({ rules, decisions });
+  return [...plain, ...flows.filter((flow) => !plain.some((rule) => rule.id === flow.id))];
+};
+
+/** The rules with no field beyond a plain rule's, which is what the settings pages edit. */
+export const lifecycleHookRules = ({
+  rules,
+  decisions,
+}: Pick<LifecycleHookSettings, "rules" | "decisions">): ReadonlyArray<LifecycleHookRule> => [
   ...rules,
-  ...flows.filter((flow) => !rules.some((rule) => rule.id === flow.id)),
+  ...decisions.filter((decision) => !rules.some((rule) => rule.id === decision.id)),
 ];
+
+/** The reverse of `lifecycleHookRules`. */
+export const lifecycleHookRulesPatch = (
+  rules: ReadonlyArray<LifecycleHookRule>,
+): Pick<LifecycleHookSettings, "rules" | "decisions"> => ({
+  rules: rules.filter(({ action }) => action !== "decision"),
+  decisions: rules.filter(({ action }) => action === "decision"),
+});
 
 const isPlainRule = (flow: LifecycleHookFlow): flow is LifecycleHookRule =>
   flow.on === "run_settled" &&
@@ -241,15 +356,16 @@ const isPlainRule = (flow: LifecycleHookFlow): flow is LifecycleHookRule =>
 /** The reverse of `lifecycleHookFlows`: each rule in the list that can hold it. */
 export const lifecycleHookFlowsPatch = (
   flows: ReadonlyArray<LifecycleHookFlow>,
-): Pick<LifecycleHookSettings, "rules" | "flows"> => ({
-  rules: flows.filter(isPlainRule),
+): Pick<LifecycleHookSettings, "rules" | "flows" | "decisions"> => ({
+  ...lifecycleHookRulesPatch(flows.filter(isPlainRule)),
   flows: flows.filter((flow) => !isPlainRule(flow)),
 });
 
-/** `rules` and `flows` each replace their whole array. */
+/** `rules`, `flows` and `decisions` each replace their whole array. */
 export const LifecycleHookSettingsPatch = Schema.Struct({
   rules: Schema.optionalKey(LifecycleHookRules),
   flows: Schema.optionalKey(LifecycleHookFlows),
+  decisions: Schema.optionalKey(LifecycleHookDecisions),
   maxActiveRunsPerThread: Schema.optionalKey(LifecycleHookMaxActiveRunsPerThread),
 });
 export type LifecycleHookSettingsPatch = typeof LifecycleHookSettingsPatch.Type;
@@ -277,6 +393,12 @@ export const LifecycleHookRunReviewer = Schema.Struct({
 });
 export type LifecycleHookRunReviewer = typeof LifecycleHookRunReviewer.Type;
 
+/** `unavailable`: no trusted phone was connected. */
+export const LifecycleHookPhoneDelivery = Schema.Literals(["posted", "unavailable", "failed"]);
+export type LifecycleHookPhoneDelivery = typeof LifecycleHookPhoneDelivery.Type;
+export const LifecycleHookInAppDelivery = Schema.Literals(["recorded", "failed"]);
+export type LifecycleHookInAppDelivery = typeof LifecycleHookInAppDelivery.Type;
+
 export const LifecycleHookRunResult = Schema.Struct({
   reviewers: Schema.optionalKey(Schema.Array(LifecycleHookRunReviewer)),
   workflowRunId: Schema.optionalKey(TrimmedNonEmptyString),
@@ -287,6 +409,12 @@ export const LifecycleHookRunResult = Schema.Struct({
     Schema.String.check(Schema.isMaxLength(LIFECYCLE_HOOK_MAX_OUTPUT_LENGTH)),
   ),
   pendingChildren: Schema.optionalKey(NonNegativeInt),
+  /** Set once the route is chosen and before it is taken, so a restart never decides again. */
+  decisionRoute: Schema.optionalKey(LifecycleHookDecisionRoute),
+  /** How sure the engine was of its own answer; absent when it gave none. */
+  decisionConfidence: Schema.optionalKey(Schema.Number),
+  phoneDelivery: Schema.optionalKey(LifecycleHookPhoneDelivery),
+  inAppDelivery: Schema.optionalKey(LifecycleHookInAppDelivery),
 });
 export type LifecycleHookRunResult = typeof LifecycleHookRunResult.Type;
 
@@ -295,7 +423,9 @@ export const LifecycleHookRun = Schema.Struct({
   ruleId: TrimmedNonEmptyString,
   ruleName: TrimmedNonEmptyString,
   ruleVersion: TrimmedNonEmptyString,
-  action: LifecycleHookActionType,
+  /** Released apps read this strictly, so a decision says "off" here and sets `decision`. */
+  action: Schema.Literals(["off", "script", "agents", "workflow"]),
+  decision: Schema.optionalKey(Schema.Literal(true)),
   event: LifecycleHookEvent,
   /** What `event` would say if released apps could read it; absent when it is `run_settled`. */
   moment: Schema.optionalKey(LifecycleHookMoment),
@@ -312,6 +442,10 @@ export const LifecycleHookRun = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type LifecycleHookRun = typeof LifecycleHookRun.Type;
+
+export const lifecycleHookRunAction = (
+  run: Pick<LifecycleHookRun, "action" | "decision">,
+): LifecycleHookActionType => (run.decision === true ? "decision" : run.action);
 
 /** On a thread a hook started. `depth` records how many hooks deep it is; the loop guard follows lineage, not depth. */
 export const LifecycleHookOrigin = Schema.Struct({

@@ -39,6 +39,8 @@ export function useHookLabels() {
           return gt`Agents`;
         case "workflow":
           return gt`Workflow`;
+        case "decision":
+          return gt`Decision Engine`;
         default:
           return action;
       }

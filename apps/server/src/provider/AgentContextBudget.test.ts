@@ -39,6 +39,7 @@ import * as CameraPosts from "../cameraTakes/CameraPosts.ts";
 import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as LifecycleHooks from "../lifecycleHooks/LifecycleHooks.ts";
+import * as OwnerNotifications from "../lifecycleHooks/OwnerNotifications.ts";
 import * as MagicComposer from "../magicComposer/MagicComposer.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -205,6 +206,7 @@ const layerRoot = Layer.mergeAll(
   Layer.mock(CameraPosts.CameraPosts)({}),
   Layer.mock(MagicComposer.MagicComposer)({}),
   Layer.mock(LifecycleHooks.LifecycleHooks)({}),
+  Layer.mock(OwnerNotifications.OwnerNotifications)({}),
   Layer.mock(SkillLibrary.SkillLibrary)({}),
   Layer.mock(StallWatchdog.StallWatchdog)({}),
   Layer.mock(StudioCanvases.StudioCanvases)({}),

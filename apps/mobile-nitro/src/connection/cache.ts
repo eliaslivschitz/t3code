@@ -132,6 +132,11 @@ function reviveThreadRow(row: unknown): boolean {
     if (dt === null) return false;
     row.lastTitleRegeneration.completedAt = dt;
   }
+  if (isRecord(row.ownerNotice)) {
+    const dt = reviveUtc(row.ownerNotice.at);
+    if (dt === null) return false;
+    row.ownerNotice.at = dt;
+  }
   if (row.pendingBackgroundTasks === undefined) row.pendingBackgroundTasks = [];
   if (row.providerInstanceHistory === undefined) row.providerInstanceHistory = [];
   return true;

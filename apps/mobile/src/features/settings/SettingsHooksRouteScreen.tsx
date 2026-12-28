@@ -7,6 +7,8 @@ import {
   LIFECYCLE_HOOK_ACTIVE_RUNS_PER_THREAD,
   LIFECYCLE_HOOK_MAX_RULES,
   lifecycleHookRuleStartsWork,
+  lifecycleHookRules,
+  lifecycleHookRulesPatch,
   type EnvironmentId,
   type LifecycleHookRule,
 } from "@t3tools/contracts";
@@ -71,7 +73,7 @@ function EnvironmentHooksSection(props: {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  const rules = settings.rules;
+  const rules = lifecycleHookRules(settings);
   // A patch carrying any action block needs the operate scope, whichever rule it edits.
   const carriesAction = rules.some(lifecycleHookRuleStartsWork);
   const canEdit = canWrite && (canOperate || !carriesAction) && !busy;
@@ -89,13 +91,13 @@ function EnvironmentHooksSection(props: {
   const writeRules = (
     change: (current: readonly LifecycleHookRule[]) => readonly LifecycleHookRule[],
   ) => {
-    const current =
-      registry.get(serverEnvironment.configValueAtom(environmentId))?.settings.lifecycleHooks
-        .rules ?? rules;
+    const latest = registry.get(serverEnvironment.configValueAtom(environmentId))?.settings
+      .lifecycleHooks;
+    const current = latest === undefined ? rules : lifecycleHookRules(latest);
     setBusy(true);
     return update({
       environmentId,
-      input: { patch: { lifecycleHooks: { rules: change(current) } } },
+      input: { patch: { lifecycleHooks: lifecycleHookRulesPatch(change(current)) } },
     }).finally(() => setBusy(false));
   };
 

@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";
+import * as OwnerNotifications from "../../../lifecycleHooks/OwnerNotifications.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -65,7 +66,13 @@ const project: ProjectStore.ProjectRow = {
   deletedAt: null,
 };
 
-const environment = (options: { subagent?: boolean; hookOrigin?: boolean } = {}) =>
+const environment = (
+  options: {
+    subagent?: boolean;
+    hookOrigin?: boolean;
+    told?: Array<OwnerNotifications.OwnerNotification>;
+  } = {},
+) =>
   McpToolAccess.HandlersLayer.layer(HooksHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -80,6 +87,12 @@ const environment = (options: { subagent?: boolean; hookOrigin?: boolean } = {})
               guarded: options.hookOrigin === true,
               scheduled: false,
             }),
+        }),
+        Layer.mock(OwnerNotifications.OwnerNotifications)({
+          notify: (input) => {
+            options.told?.push(input);
+            return Effect.succeed({ phone: "posted", inApp: "recorded", threadId: input.threadId });
+          },
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedSome(project) }),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -160,12 +173,54 @@ it.effect("a script the thread's project does not declare is refused, a declared
   }).pipe(Effect.provide(environment())),
 );
 
+it.effect("notify tells the owner on the caller's thread, and names no device", () => {
+  const told: Array<OwnerNotifications.OwnerNotification> = [];
+  return Effect.gen(function* () {
+    const notice = { action: "notify", title: "Ready", text: "Look at it.", idempotencyKey: "one" };
+    expect(yield* call(notice)).toMatchObject({ phone: "posted", inApp: "recorded" });
+    expect(yield* call({ ...notice, threadId: other })).toMatchObject({ threadId: other });
+    const { idempotencyKey: _key, ...withoutKey } = notice;
+    expect(yield* call(withoutKey)).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(told).toEqual([
+      { id: `mcp:${own}:one`, threadId: own, title: "Ready", text: "Look at it." },
+      { id: `mcp:${other}:one`, threadId: other, title: "Ready", text: "Look at it." },
+    ]);
+  }).pipe(Effect.provide(environment({ told })));
+});
+
+it.effect("a decision rule is saved alone, and refused with anything else to do", () =>
+  Effect.gen(function* () {
+    const { agents: _agents, ...base } = ruleInput("decide", other);
+    const decision = { ...base, action: "decision" as const };
+    const refusals = [
+      { ...decision, outcomes: ["failed"] },
+      { ...decision, next: [] },
+      { ...decision, delivery: "wake" },
+      { ...decision, when: { changedFiles: true } },
+      { ...decision, next: [{ after: "any", action: "off" }] },
+    ];
+    for (const rule of refusals) {
+      expect(yield* call({ action: "upsert", rule })).toMatchObject({ code: "invalid_request" });
+    }
+    expect(yield* call({ action: "upsert", rule: decision })).toMatchObject({
+      rule: { id: "decide", action: "decision" },
+    });
+    const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    expect(settings.lifecycleHooks.decisions.map(({ id }) => id)).toEqual(["decide"]);
+    // Apps from before decisions read `rules` strictly.
+    expect(settings.lifecycleHooks.rules.map(({ id }) => id)).toEqual(["on-own", "on-other"]);
+  }).pipe(Effect.provide(environment())),
+);
+
 it.effect("a subagent or a thread a hook started gets no hooks tool access, reads included", () =>
   Effect.gen(function* () {
     for (const options of [{ subagent: true }, { hookOrigin: true }]) {
       const results = yield* Effect.all([
         call({ action: "list" }),
         call({ action: "delete", ruleId: "on-other" }),
+        call({ action: "notify", title: "Hi", text: "Hi", idempotencyKey: "one" }),
       ]).pipe(Effect.provide(environment(options)));
       for (const result of results) {
         expect(result).toMatchObject({ code: "capability_denied" });

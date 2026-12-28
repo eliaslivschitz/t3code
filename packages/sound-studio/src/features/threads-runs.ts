@@ -18,11 +18,31 @@ const STATUS: Readonly<Record<HookRun["status"], Said>> = {
   cancelled: ["בוטל", "off"],
   unknown: ["לא ידוע איך נגמר", "slow"],
 };
-const ACTIONS: Readonly<Record<HookRun["action"], string>> = {
+const actionOf = (run: HookRun) => (run.decision === true ? "decision" : run.action);
+const ACTIONS: Readonly<Record<ReturnType<typeof actionOf>, string>> = {
   agents: "סוכנים בודקים",
   script: "סקריפט",
   workflow: "תהליך",
+  decision: "מנוע ההחלטות",
   off: "בלי פעולה",
+};
+const ROUTES = {
+  continue: "ביקש מהסוכן להמשיך",
+  integrate: "ביקש מהסוכן לבדוק ולשלב",
+  notify: "התריע לך",
+  done: "לא נשאר מה לעשות",
+};
+/** The same routes when nothing came of them. */
+const CHOICES = {
+  continue: "בחר להמשיך",
+  integrate: "בחר בדיקה ושילוב",
+  notify: "בחר להתריע לך",
+  done: "בחר לא לעשות דבר",
+};
+const PHONE = {
+  posted: "הגיע לטלפון",
+  unavailable: "הטלפון לא היה מחובר",
+  failed: "לא הגיע לטלפון",
 };
 const REVIEWER = { running: "עובד", completed: "ענה", failed: "נכשל", stopped: "נעצר" };
 /** The server says why in English. These are the reasons it has, and the rest stay as they come. */
@@ -53,6 +73,23 @@ const REASONS: Readonly<Record<string, string>> = {
   "No model is configured for this reviewer or its project.": "לא נבחר מודל, לא לבודק ולא לפרויקט",
   "The reviewer could not be started.": "הבודק לא הצליח להתחיל",
   "The run changed no files": "לא השתנו קבצים",
+  "The work looked unfinished, so the agent was asked to go on.":
+    "העבודה נראתה לא גמורה, אז הסוכן התבקש להמשיך",
+  "The work looked finished, so the agent was asked to verify and integrate it.":
+    "העבודה נראתה גמורה, אז הסוכן התבקש לבדוק ולשלב אותה",
+  "It looks like you need to see this.": "נראה שכדאי לך לראות את זה",
+  "Nothing was left to do.": "לא נשאר מה לעשות",
+  "The Decision Engine could not answer, so nothing was started.":
+    "מנוע ההחלטות לא הצליח לענות, אז שום דבר לא התחיל",
+  "The Decision Engine gave no usable answer, so nothing was started.":
+    "מנוע ההחלטות לא נתן תשובה ברורה, אז שום דבר לא התחיל",
+  "The owner could not be notified": "לא היה אפשר להתריע לך",
+  "The rule changed before it acted": "הכלל השתנה לפני שהוא פעל",
+  "The thread was archived or deleted": "השיחה נמחקה או עברה לארכיון",
+  "The thread moved on": "השיחה כבר המשיכה",
+  "The thread already waits for the owner": "השיחה כבר מחכה לך",
+  "Child threads are still working": "סוכני משנה עוד עובדים",
+  "A hook started this run": "כלל אחר התחיל את הריצה הזאת",
 };
 const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
   [
@@ -72,6 +109,10 @@ const SHAPES: readonly (readonly [RegExp, (...found: string[]) => string])[] = [
   [
     /^The judge said no \((\d+)% yes, (\d+)% needed\)$/,
     (yes, needed) => `מנוע ההחלטות ענה לא: ${yes}% שכן, וצריך ${needed}%`,
+  ],
+  [
+    /^The Decision Engine was not sure enough \((\d+)%, (\d+)% needed\), so nothing was started\.$/,
+    (sure, needed) => `מנוע ההחלטות היה בטוח רק ב־${sure}%, וצריך ${needed}%, אז שום דבר לא התחיל`,
   ],
   [/^The judge could not answer: /, () => "מנוע ההחלטות לא הצליח לענות"],
   [/^Workflows are off on this server/, () => "התהליכים כבויים שם"],
@@ -108,6 +149,16 @@ const WAY = {
 
 /** What the action of a run did, in a few words. */
 function did(run: HookRun) {
+  const { decisionRoute, phoneDelivery, inAppDelivery } = run.result ?? {};
+  if (decisionRoute)
+    return [
+      (run.status === "completed" ? ROUTES : CHOICES)[decisionRoute],
+      phoneDelivery && PHONE[phoneDelivery],
+      inAppDelivery && (inAppDelivery === "recorded" ? "מופיע ב־T3 Code" : "לא נרשם ב־T3 Code"),
+      ...(run.status === "completed" ? [] : [said(run.reason) || STATUS[run.status][0]]),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const all = run.result?.reviewers ?? [],
     still = all.filter((r) => r.status === "running").length,
     answered = all.filter((r) => r.status === "completed").length;
@@ -128,7 +179,7 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
     links = card && linksOf(graph, card),
     step = run.step ?? 0,
     drawn = links?.actions[step],
-    action = drawn?.type === run.action ? drawn : undefined,
+    action = drawn?.type === actionOf(run) ? drawn : undefined,
     asks = links?.judges[0],
     // The moment itself or the question kept it from starting.
     judged = asks && run.reason?.startsWith("The judge") ? asks : undefined,
@@ -183,7 +234,7 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
         ["any", run.status].includes(String(links.wake.params.on))
       )
         path.add(links.wake.id);
-    } else says.set(card.id, [`${ACTIONS[run.action]}: ${did(run)}`, look]);
+    } else says.set(card.id, [`${ACTIONS[actionOf(run)]}: ${did(run)}`, look]);
   }
   return {
     at: spot,
@@ -204,7 +255,7 @@ function paint(desk: PipeDesk, run: HookRun, stop?: () => void): Run & { readonl
                 "small",
                 { dir: "auto" },
                 [
-                  step ? `${ACTIONS[run.action]}, פעולה ${step + 1}` : ACTIONS[run.action],
+                  step ? `${ACTIONS[actionOf(run)]}, פעולה ${step + 1}` : ACTIONS[actionOf(run)],
                   see.threads.get(run.threadId)?.title,
                   at(run),
                   when(run),

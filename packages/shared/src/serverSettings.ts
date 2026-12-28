@@ -653,6 +653,9 @@ export function applyServerSettingsPatch(
             ...(lifecycleHooksPatch.flows === undefined
               ? {}
               : { flows: lifecycleHooksPatch.flows }),
+            ...(lifecycleHooksPatch.decisions === undefined
+              ? {}
+              : { decisions: lifecycleHooksPatch.decisions }),
             ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
               ? {}
               : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),

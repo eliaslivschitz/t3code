@@ -2756,8 +2756,8 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 }
 
 function carriesHookActions(patch: ServerSettingsPatch): boolean {
-  const { rules = [], flows = [] } = patch.lifecycleHooks ?? {};
-  return [...rules, ...flows].some(lifecycleHookRuleStartsWork);
+  const { rules = [], flows = [], decisions = [] } = patch.lifecycleHooks ?? {};
+  return [...rules, ...flows, ...decisions].some(lifecycleHookRuleStartsWork);
 }
 
 /** The host starts an agent for every video that arrives. */

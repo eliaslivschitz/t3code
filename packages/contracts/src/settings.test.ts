@@ -573,6 +573,7 @@ describe("Magic Composer server settings", () => {
     expect(scopes("defaultProjectScripts.test", action)).toEqual(runsCommands);
     expect(scopes("project.app.projectScripts.test", action)).toEqual(runsCommands);
     expect(scopes("project.app.projectScripts", ["test"])).toEqual(runsCommands);
+    expect(scopes("lifecycleHooks.rules.test", { action: "decision" })).toEqual(runsCommands);
     expect(scopes("mcpServers.github", "off")).toEqual([AuthProvidersManageScope]);
     expect(scopes("workflowsEnabled", true)).toEqual([AuthSettingsWriteScope]);
   });

@@ -44,7 +44,9 @@ export const UserSettingEntries = Schema.Array(UserSettingEntry).check(Schema.is
 
 const startsWork = (rule: unknown): boolean =>
   Predicate.isObject(rule) &&
-  (rule.script !== undefined ||
+  (rule.action === "decision" ||
+    rule.decision !== undefined ||
+    rule.script !== undefined ||
     rule.agents !== undefined ||
     rule.workflow !== undefined ||
     (Array.isArray(rule.next) && rule.next.some(startsWork)));

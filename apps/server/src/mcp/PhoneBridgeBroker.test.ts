@@ -506,6 +506,15 @@ describe("PhoneBridgeBroker", () => {
         "phone",
       );
       expect(yield* location).toEqual({ answeredBy: "phone" });
+      const withKey = (key: string) =>
+        broker.invoke({
+          clientId: phoneInput.clientId,
+          proofKeyThumbprints: [key],
+          method: "location",
+        });
+      expect(yield* withKey(phoneKey)).toEqual({ answeredBy: "phone" });
+      const wrongKey = yield* withKey("thumbprint:other").pipe(Effect.asVoid, Effect.flip);
+      expect(wrongKey.message).toMatch(/not connected with the key that enrolled it/);
       yield* Fiber.await(squatter);
       yield* Fiber.interrupt(phone);
 

@@ -113,6 +113,7 @@ const NEWER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
     "beads.onThreadSettled",
     "beads.ownerLabel",
   ],
+  decisions: ["lifecycleHooks.decisions"],
   hooks: ["lifecycleHooks.flows"],
   instructions: ["agentInstructions.linkPullRequests", "agentInstructions.own"],
   memory: ["continuityMemory"],

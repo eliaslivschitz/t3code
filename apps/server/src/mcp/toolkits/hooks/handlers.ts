@@ -1,9 +1,12 @@
 import {
   LIFECYCLE_HOOK_MAX_RULES,
+  type LifecycleHookDecisionProblem,
+  lifecycleHookDecisionProblem,
   LifecycleHookFlow,
   lifecycleHookFlows,
   lifecycleHookFlowsPatch,
   type LifecycleHookRun,
+  lifecycleHookRunAction,
   LifecycleHookSettingsPatch,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
@@ -15,8 +18,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Struct from "effect/Struct";
 
 import * as LifecycleHooks from "../../../lifecycleHooks/LifecycleHooks.ts";
+import * as OwnerNotifications from "../../../lifecycleHooks/OwnerNotifications.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import { assertSameLink } from "../../linkOrigin.ts";
@@ -62,7 +67,7 @@ const compactRun = (run: LifecycleHookRun) => ({
   id: run.id,
   ruleId: run.ruleId,
   ruleName: run.ruleName,
-  action: run.action,
+  action: lifecycleHookRunAction(run),
   outcome: run.outcome,
   status: run.status,
   threadId: run.threadId,
@@ -71,6 +76,12 @@ const compactRun = (run: LifecycleHookRun) => ({
     ? {}
     : { reviewerThreadIds: run.result.reviewers.map((reviewer) => reviewer.threadId) }),
   ...(run.result?.workflowRunId === undefined ? {} : { workflowRunId: run.result.workflowRunId }),
+  ...Struct.pick(run.result ?? {}, [
+    "decisionRoute",
+    "decisionConfidence",
+    "phoneDelivery",
+    "inAppDelivery",
+  ]),
   createdAt: run.createdAt,
 });
 
@@ -169,14 +180,32 @@ const readHooks = Effect.fn("HooksToolkit.read")(function* (input: {
   return { rules: inProject, maxActiveRunsPerThread };
 });
 
+const DECISION_PROBLEMS: Readonly<Record<LifecycleHookDecisionProblem, string>> = {
+  moment: "`on` run_settled with only the completed outcome",
+  conditions: "no `when` or `judge`",
+  steps: "no `next` steps, and it cannot be a step itself",
+  delivery: "no wake delivery, `wakeMessage` or `wakeOn`",
+};
+
 /** A rule must carry the block its action runs, and a script must be declared in the thread's project. */
 const assertRuleRunnable = Effect.fn("HooksToolkit.assertRuleRunnable")(function* (
   rule: LifecycleHookFlow,
   thread: OrchestrationV2ThreadShell,
 ) {
+  const problem = lifecycleHookDecisionProblem(rule);
+  if (problem !== undefined) {
+    return yield* invalid(
+      `A "decision" rule stands alone: it takes ${DECISION_PROBLEMS[problem]}.`,
+    );
+  }
   const steps = [rule, ...(rule.next ?? [])];
   for (const { action, script, agents, workflow } of steps) {
-    if (action !== "off" && { script, agents, workflow }[action] === undefined) {
+    // A decision works without settings of its own.
+    if (
+      action !== "off" &&
+      action !== "decision" &&
+      { script, agents, workflow }[action] === undefined
+    ) {
       return yield* invalid(`Action "${action}" needs its \`${action}\` settings.`);
     }
   }
@@ -299,6 +328,32 @@ const cancelRun = Effect.fn("HooksToolkit.cancel")(function* (hookRunId: string)
   return { run: compactRun(yield* hooks.cancelRun(hookRunId).pipe(Effect.mapError(hooksFailure))) };
 });
 
+const notifyOwner = Effect.fn("HooksToolkit.notify")(function* (input: {
+  readonly threadId?: ThreadId | undefined;
+  readonly title: string;
+  readonly text: string;
+  readonly idempotencyKey: string;
+}) {
+  const { caller, hookCaller } = yield* callerOf();
+  yield* refuse(hookCaller, { kind: "notify" });
+  const threadId = yield* required(input.threadId ?? caller.scope.thread?.threadId, "threadId");
+  const thread = yield* liveThread(caller, threadId);
+  if (thread === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: "The thread was not found.",
+    });
+  }
+  yield* assertMayChangeThread(caller, threadId);
+  const notifications = yield* OwnerNotifications.OwnerNotifications;
+  return yield* notifications.notify({
+    id: `mcp:${threadId}:${input.idempotencyKey}`,
+    threadId,
+    title: input.title,
+    text: input.text,
+  });
+});
+
 export const layer = McpToolAccess.toLayer(HooksToolkit, {
   t3_hooks: McpToolAccess.either(
     (input) => isRead(input.action),
@@ -324,6 +379,13 @@ export const layer = McpToolAccess.toLayer(HooksToolkit, {
             return yield* deleteRule(yield* required(input.ruleId, "ruleId"));
           case "cancel":
             return yield* cancelRun(yield* required(input.hookRunId, "hookRunId"));
+          case "notify":
+            return yield* notifyOwner({
+              threadId: input.threadId,
+              title: yield* required(input.title, "title"),
+              text: yield* required(input.text, "text"),
+              idempotencyKey: yield* required(input.idempotencyKey, "idempotencyKey"),
+            });
           default:
             return yield* invalid("This action does not change hooks.");
         }

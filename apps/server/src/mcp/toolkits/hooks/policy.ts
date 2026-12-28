@@ -16,6 +16,7 @@ export interface HookCaller {
 
 export type HookRequest =
   | { readonly kind: "read" }
+  | { readonly kind: "notify" }
   | {
       readonly kind: "upsert";
       readonly rule: LifecycleHookFlow;
@@ -51,6 +52,7 @@ export const hookRefusal = (caller: HookCaller, request: HookRequest): string | 
   }
   switch (request.kind) {
     case "read":
+    case "notify":
       return undefined;
     case "upsert": {
       const { rule, existing } = request;
