@@ -33,6 +33,8 @@ vi.mock("react-native", () => {
     ScrollView: Slot,
     ActivityIndicator: () => null,
     Platform: { OS: "ios" },
+    // Compiled for Android, AttachmentDocumentBody asks for the voice timeline view at import.
+    UIManager: { hasViewManagerConfig: () => false },
     Keyboard: { dismiss: vi.fn() },
     Pressable: (props: {
       readonly children?: ReactNode;

@@ -242,7 +242,11 @@ const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {})
   </MarkdownImageAvailableWidthContext>
 );
 
-it("does not open the preview when a touch on the inline image pinches or pans it", async () => {
+// Inline pinch zoom exists only in the iOS build; compiled for Android the image is a plain Pressable.
+const android = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+
+it("does not open the preview when a touch on the inline image pinches or pans it", async (context) => {
+  context.skip(android);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const onPressPreview = vi.fn();
@@ -279,7 +283,8 @@ it("does not open the preview when a touch on the inline image pinches or pans i
   }
 });
 
-it("zooms the inline image around the pinch and keeps it until the source or frame changes", async () => {
+it("zooms the inline image around the pinch and keeps it until the source or frame changes", async (context) => {
+  context.skip(android);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const touchPan = () => {

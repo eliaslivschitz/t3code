@@ -15,9 +15,10 @@ on:
 permissions:
   contents: read
 
-# A running run finishes; only the newest waiting one is kept.
+# A running run finishes; only the newest waiting one is kept. One group per branch,
+# so a hand-started run on another branch never cancels a waiting run of main.
 concurrency:
-  group: fork-tests
+  group: fork-tests-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -141,6 +142,27 @@ jobs:
           }
           export -f run_package
           xargs -P 2 -I{} bash -o pipefail -c 'run_package "$1"' _ {} < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
+
+      - *report
+
+  # The other jobs compile the phone app's screens as the iOS release build does. This one
+  # compiles them as the Android build does, so the Android branches of a screen run too.
+  test_mobile_android:
+    name: Test Mobile Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      T3_MOBILE_TEST_PLATFORM: android
+    steps:
+      - *checkout
+      - *setup
+
+      - name: Test
+        id: test
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: apps/mobile
+        run: vp test run --project react 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g" | tee "$RUNNER_TEMP/test.log"
 
       - *report
 
