@@ -757,11 +757,13 @@ function McpServerDetailView({
                         one: part`${{ count: row.config.transport.headers.length }} header`,
                         other: part`${{ count: row.config.transport.headers.length }} headers`,
                       },
-                    )}: ${row.config.transport.headers
-                      .map((header) =>
-                        header.sensitive ? `${header.name} (${gt`secret`})` : header.name,
-                      )
-                      .join(", ")}`
+                    )}: ${{
+                      headers: row.config.transport.headers
+                        .map((header) =>
+                          header.sensitive ? `${header.name} (${gt`secret`})` : header.name,
+                        )
+                        .join(", "),
+                    }}`
               }
             />
             {row.config.transport.oauth !== undefined ? (
@@ -785,11 +787,13 @@ function McpServerDetailView({
                       one: part`${{ count: row.config.transport.env.length }} env var`,
                       other: part`${{ count: row.config.transport.env.length }} env vars`,
                     },
-                  )}: ${row.config.transport.env
-                    .map((variable) =>
-                      variable.sensitive ? `${variable.name} (${gt`secret`})` : variable.name,
-                    )
-                    .join(", ")}`
+                  )}: ${{
+                    variables: row.config.transport.env
+                      .map((variable) =>
+                        variable.sensitive ? `${variable.name} (${gt`secret`})` : variable.name,
+                      )
+                      .join(", "),
+                  }}`
             }
           />
         )}
@@ -799,7 +803,7 @@ function McpServerDetailView({
             row.config.settingsUrl ? (
               <span className="font-mono text-xs break-all">{row.config.settingsUrl}</span>
             ) : settingsLink !== null ? (
-              gt`Detected automatically (${settingsLink.url})`
+              gt`Detected automatically (${{ url: settingsLink.url }})`
             ) : (
               gt`Not set`
             )

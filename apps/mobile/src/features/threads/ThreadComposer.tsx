@@ -2153,7 +2153,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         <Text className="mb-2 text-xs text-foreground-muted">
                           {receipt.status === "handed-off"
                             ? gt`Handed off; the provider may still be working`
-                            : gt`Send status: ${receipt.status}`}
+                            : gt`Send status: ${{ status: receipt.status }}`}
                         </Text>
                       );
                     })()
@@ -2163,7 +2163,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     key={`${alternative.modelSelection.instanceId}:${alternative.modelSelection.model}`}
                     className="mb-1 text-xs text-foreground-muted"
                   >
-                    {gt`Alternative ${{ number: index + 1 }}: ${alternative.modelSelection.model} (${{ percent: Math.round(alternative.probability * 100) }}%)`}
+                    {gt`Alternative ${{ number: index + 1 }}: ${{ model: alternative.modelSelection.model }} (${{ percent: Math.round(alternative.probability * 100) }}%)`}
                   </Text>
                 ))}
                 {magicSnapshot.events.map((event) => (
@@ -2182,7 +2182,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     key={`receipt:${receipt.taskId}`}
                     className="mb-1 text-xs text-foreground-muted"
                   >
-                    {gt`Task ${{ id: receipt.taskId }}: ${receipt.status}`}
+                    {gt`Task ${{ id: receipt.taskId }}: ${{ status: receipt.status }}`}
                     {receipt.reason ? ` · ${gt`The server returned a reason`}` : ""}
                   </Text>
                 ))}
@@ -2191,7 +2191,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     key={`detached:${receipt.taskId}`}
                     className="mb-1 text-xs text-foreground-muted"
                   >
-                    {gt`Previous task ${{ id: receipt.taskId }}: ${receipt.status}`}
+                    {gt`Previous task ${{ id: receipt.taskId }}: ${{ status: receipt.status }}`}
                   </Text>
                 ))}
                 {sameDraftDetachedDelivery?.unsentText.length ? (

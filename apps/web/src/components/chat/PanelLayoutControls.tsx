@@ -132,7 +132,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             className="relative shrink-0 [-webkit-app-region:no-drag]"
             pressed={beads.open}
             onPressedChange={beads.onToggle}
-            aria-label={beads.openCount > 0 ? gt`Beads, ${beads.openCount} open` : gt`Beads`}
+            aria-label={
+              beads.openCount > 0 ? gt`Beads, ${{ count: beads.openCount }} open` : gt`Beads`
+            }
             data-beads-toggle
             variant="ghost"
             size="sm"

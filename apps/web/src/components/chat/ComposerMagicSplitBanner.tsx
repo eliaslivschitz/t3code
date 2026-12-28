@@ -150,19 +150,17 @@ function RouteOptionSummary({
   }
   const destinationLabel = (kind: string) =>
     resolve(
-      msg(
-        kind === "here"
-          ? "current thread"
-          : kind === "thread"
-            ? "existing threads"
-            : kind === "new"
-              ? "new threads"
-              : kind === "fork"
-                ? "forks"
-                : kind === "sideChat"
-                  ? "side chats"
-                  : "other destinations",
-      ),
+      kind === "here"
+        ? msg("current thread")
+        : kind === "thread"
+          ? msg("existing threads")
+          : kind === "new"
+            ? msg("new threads")
+            : kind === "fork"
+              ? msg("forks")
+              : kind === "sideChat"
+                ? msg("side chats")
+                : msg("other destinations"),
     );
   return (
     <div className="space-y-0.5 text-muted-foreground">
@@ -376,19 +374,17 @@ export function magicComposerRouteBannerItem(
             onClick={input.onRoute}
           >
             {resolve(
-              msg(
-                input.tasks.length === 1 && input.tasks[0]?.destination._tag === "here"
-                  ? "Confirm send"
-                  : input.mixed
-                    ? "Send whole plan"
-                    : "Send tasks",
-              ),
+              input.tasks.length === 1 && input.tasks[0]?.destination._tag === "here"
+                ? msg("Confirm send")
+                : input.mixed
+                  ? msg("Send whole plan")
+                  : msg("Send tasks"),
             )}
           </Button>
         ) : null}
         {input.onDetails ? (
           <Button size="xs" variant="ghost" onPointerDown={preventBlur} onClick={input.onDetails}>
-            {resolve(msg(input.detailsOpen ? "Hide details" : "Details"))}
+            {resolve(input.detailsOpen ? msg("Hide details") : msg("Details"))}
           </Button>
         ) : null}
         {!input.auto && input.prepared && input.mixed ? (
@@ -538,13 +534,11 @@ export function magicComposerStatusBannerItem(
                     : resolve(msg("Magic Composer · Preview ready"))
               : resolve(msg("Magic Composer · Preview ready"))
         : resolve(
-            msg(
-              enabled
-                ? newDraft
-                  ? "Magic Composer is on · checks on pause and send"
-                  : "Magic Composer is on · checks before send"
-                : "Magic Composer is off · tap the wand for this draft",
-            ),
+            enabled
+              ? newDraft
+                ? msg("Magic Composer is on · checks on pause and send")
+                : msg("Magic Composer is on · checks before send")
+              : msg("Magic Composer is off · tap the wand for this draft"),
           )
       : resolve(display.label);
   const events = snapshot.events.map((event) => (
@@ -553,13 +547,11 @@ export function magicComposerStatusBannerItem(
     >
       {new Date(event.receivedAt).toLocaleTimeString()} ·{" "}
       {resolve(
-        msg(
-          event.stage === "assessment"
-            ? "Assessment"
-            : event.stage === "delivery"
-              ? "Delivery"
-              : "Send here",
-        ),
+        event.stage === "assessment"
+          ? msg("Assessment")
+          : event.stage === "delivery"
+            ? msg("Delivery")
+            : msg("Send here"),
       )}
       {event.elapsedMs !== undefined ? (
         <>
@@ -744,11 +736,9 @@ export function magicComposerStatusBannerItem(
             <ul className="space-y-0.5">
               <li>
                 {resolve(
-                  msg(
-                    enabled
-                      ? "Start typing to preview how Magic Composer would route this draft."
-                      : "Magic Composer is off for this draft. Tap the wand to use it once.",
-                  ),
+                  enabled
+                    ? msg("Start typing to preview how Magic Composer would route this draft.")
+                    : msg("Magic Composer is off for this draft. Tap the wand to use it once."),
                 )}
               </li>
               {hasAttachments ? (
@@ -821,7 +811,7 @@ export function magicComposerStatusBannerItem(
         ) : null}
         {showDetailsButton ? (
           <Button size="xs" variant="ghost" onClick={onToggleDetails} aria-expanded={detailsOpen}>
-            {resolve(msg(detailsOpen ? "Hide details" : "Details"))}
+            {resolve(detailsOpen ? msg("Hide details") : msg("Details"))}
           </Button>
         ) : null}
       </div>
