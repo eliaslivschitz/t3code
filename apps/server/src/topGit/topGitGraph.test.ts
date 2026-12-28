@@ -1,4 +1,4 @@
-﻿// oxlint-disable effecttsgo/node-builtin-import -- test exercises local Top Git thread graph store.
+// oxlint-disable effecttsgo/node-builtin-import -- test exercises local Top Git thread graph store.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -91,8 +91,7 @@ describe("topGitGraph", () => {
 
     createTopGitTask({
       root,
-      title:
-        "×× ×™ ×¨×•×¦×” ×œ×”×•×¡×™×£ ×ž×ª×’ ×©×™×ž×•×¨ × ×™×¡×•×— ×”×“×¨×™×©×•×ª ×”×ž×§×•×¨×™ ×‘×¢×‘×¨×™×ª ×•×‘×× ×’×œ×™×ª",
+      title: "אני רוצה להוסיף מתג שימור ניסוח הדרישות המקורי בעברית ובאנגלית",
       conciseTitle: "Original vs concise wording toggle",
       requestText: "Preserve user wording in original language with toggle to concise intent.",
       projectLabel: "t3code",
@@ -134,7 +133,7 @@ describe("topGitGraph", () => {
         id: "thread-a",
         projectId: "proj-1",
         projectTitle: "t3code",
-        title: "×©×™×ž×•×¨ × ×™×¡×•×— ×”×“×¨×™×©×•×ª ×”×ž×§×•×¨×™",
+        title: "שימור ניסוח הדרישות המקורי",
         summary: "Preserve user wording by default",
         status: "idle",
         model: "gemini-4-neon",
@@ -183,7 +182,7 @@ describe("topGitGraph", () => {
     const snapshot = buildTopGitThreadGraph({ root, threads, now });
     expect(snapshot.nodes).toHaveLength(3);
     expect(snapshot.tasks).toHaveLength(2);
-    expect(snapshot.tasks[0]?.title).toContain("×× ×™ ×¨×•×¦×” ×œ×”×•×¡×™×£ ×ž×ª×’");
+    expect(snapshot.tasks[0]?.title).toContain("אני רוצה להוסיף מתג");
     expect(snapshot.tasks[0]?.conciseTitle).toBe("Original vs concise wording toggle");
 
     expect(snapshot.edges.some((e) => e.layer === "semantic" && e.kind === "feeds_spec")).toBe(
@@ -216,7 +215,7 @@ describe("topGitGraph", () => {
   it("derives concise titles from verbose Hebrew and English prompts while preserving originals", () => {
     expect(
       deriveConciseTopGitTitle(
-        "×× ×™ ×¨×•×¦×” ×©× ×•×¡×™×£ ×ž×ª×’ ×œ×”×—×œ×¤×” ×‘×™×Ÿ ×”× ×™×¡×•×— ×”×ž×§×•×¨×™ ×œ× ×™×¡×•×— ×ª×ž×¦×™×ª×™ ×™×•×ª×¨ ×‘×ž×¡×š",
+        "אני רוצה שנוסיף מתג להחלפה בין הניסוח המקורי לניסוח תמציתי יותר במסך",
       ),
     ).toBeDefined();
     expect(deriveConciseTopGitTitle("Please fix the mobile pull request header")).toBe(
