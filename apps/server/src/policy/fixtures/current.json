@@ -5,6 +5,7 @@
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
+    "agentInstructions": { "value": { "own": "", "linkPullRequests": true }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
@@ -38,6 +39,19 @@
     },
     "codexMcpToolApprovals": { "value": [], "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
+    "continuityMemory": {
+      "value": {
+        "fromMessages": true,
+        "kinds": ["preference", "decision", "note"],
+        "never": "",
+        "agentsMayWrite": true,
+        "recall": "every",
+        "waitForSavingSeconds": 2,
+        "waitForServicesSeconds": 4.5,
+        "maxItems": null
+      },
+      "locked": true
+    },
     "continuityMemoryExtractionModelSelection": { "value": null, "locked": true },
     "decisionEngine": {
       "value": { "engine": "gemini", "jevKey": "", "geminiKey": "" },
@@ -109,6 +123,7 @@
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "nudgeStalledThreads": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
+    "otherApiKeys": { "value": {}, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
@@ -158,6 +173,7 @@
     "speechModelUnloadTimeout": { "value": "min_15", "locked": true },
     "speechPostProcessingModelSelection": { "value": null, "locked": true },
     "speechProjectCustomWords": { "value": [], "locked": true },
+    "speechSteps": { "value": null, "locked": true },
     "stallWatchdog": {
       "value": {
         "tickMinutes": 5,
