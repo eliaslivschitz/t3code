@@ -31,10 +31,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import { environmentCatalog } from "../connection/catalog";
-import {
-  isAndroidBatterySaverOn,
-  subscribeAndroidBatterySaver,
-} from "../lib/native/android-control";
+import { subscribeAndroidThreadSync } from "../lib/native/android-control";
 import { runtime } from "../lib/runtime";
 import {
   clearAllThreadPageFiles,
@@ -514,8 +511,7 @@ export function installThreadPageSync(
 
   const updatePaused = () => {
     const backgrounded = AppState.currentState === "background";
-    const keepRunning =
-      !backgrounded || (!isAndroidBatterySaverOn() && enabled.some(runsInBackground));
+    const keepRunning = !backgrounded || enabled.some(runsInBackground);
     scheduler.setPaused(!keepRunning);
   };
 
@@ -556,13 +552,13 @@ export function installThreadPageSync(
     reconcileEnvironments,
   );
   const appStateSub = AppState.addEventListener("change", updatePaused);
-  const unsubscribePower = subscribeAndroidBatterySaver(updatePaused);
+  const unsubscribeSync = subscribeAndroidThreadSync(updatePaused);
   reconcileEnvironments();
 
   return () => {
     unsubscribeCatalog();
     appStateSub.remove();
-    unsubscribePower();
+    unsubscribeSync();
     for (const unsubscribe of shellSubscriptions.values()) unsubscribe();
     shellSubscriptions.clear();
   };

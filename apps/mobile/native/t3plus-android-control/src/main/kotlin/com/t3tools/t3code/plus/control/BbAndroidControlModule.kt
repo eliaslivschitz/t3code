@@ -59,8 +59,14 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         // Android can reject a background service start. Retry on resume without changing the preference.
         runCatching { ThreadSyncService.reconcile(reactContext) }
         val saving = reactContext.batterySaverOn()
-        if (saving != lastPowerSave && reactContext.hasActiveReactInstance()) {
-            lastPowerSave = saving
+        if (saving == lastPowerSave) return
+        lastPowerSave = saving
+        if (!saving) {
+            moduleScope.launch(Dispatchers.IO) {
+                runCatching { UpdateMailboxScheduler.enqueueImmediateDrain(reactContext.applicationContext) }
+            }
+        }
+        if (reactContext.hasActiveReactInstance()) {
             reactContext.emitDeviceEvent("t3PowerModeChanged", saving)
         }
     }

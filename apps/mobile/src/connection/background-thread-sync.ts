@@ -3,14 +3,15 @@ import {
   type EnvironmentCatalogState,
 } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { AppRegistry, Platform } from "react-native";
+import { AppRegistry, AppState, Platform } from "react-native";
 
 import {
   isAndroidBatterySaverOn,
   isThreadSyncControlAvailable,
   isThreadSyncEnabled,
+  isThreadSyncHolding,
   setThreadSyncEnabled,
-  subscribeAndroidBatterySaver,
+  subscribeAndroidThreadSync,
 } from "../lib/native/android-control";
 import { appAtomRegistry } from "../state/atom-registry";
 import { refreshHotThreadKeepAliveMode } from "../state/hot-thread-keep-alive";
@@ -36,7 +37,13 @@ function releaseShells(): void {
 }
 
 function reconcile(): void {
-  if (!installed || !catalog?.isReady || !isThreadSyncEnabled() || isAndroidBatterySaverOn()) {
+  if (
+    !installed ||
+    !catalog?.isReady ||
+    !isThreadSyncEnabled() ||
+    isAndroidBatterySaverOn() ||
+    (AppState.currentState === "background" && !isThreadSyncHolding())
+  ) {
     releaseShells();
     refreshHotThreadKeepAliveMode();
     return;
@@ -82,7 +89,8 @@ export function restartBackgroundThreadSync(): void {
 export function installBackgroundThreadSync(): () => void {
   if (!isThreadSyncControlAvailable()) return () => {};
   installed = true;
-  const unsubscribePower = subscribeAndroidBatterySaver(reconcile);
+  const unsubscribeSync = subscribeAndroidThreadSync(reconcile);
+  const appState = AppState.addEventListener("change", reconcile);
   const unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (next) => {
     catalog = next;
     reconcile();
@@ -91,7 +99,8 @@ export function installBackgroundThreadSync(): () => void {
   reconcile();
   return () => {
     installed = false;
-    unsubscribePower();
+    appState.remove();
+    unsubscribeSync();
     unsubscribe();
     catalog = null;
     releaseShells();

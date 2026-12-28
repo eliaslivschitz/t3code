@@ -35,7 +35,12 @@ class ThreadSyncHoldTest {
         controller.destroy()
         assertFalse(lock.isHeld)
         val restart = Robolectric.buildService(ThreadSyncService::class.java).create()
+        ThreadSyncService.reconcile(app)
+        assertEquals(null, shadowOf(app).nextStoppedService)
         assertEquals(Service.START_NOT_STICKY, restart.get().onStartCommand(null, 0, 2))
+        assertTrue(shadowOf(restart.get()).isLastForegroundNotificationAttached)
+        assertTrue(shadowOf(restart.get()).isStoppedBySelf)
+        assertFalse(lock.isHeld)
         restart.destroy()
         assertTrue(ThreadSyncStore.isEnabled(app))
 

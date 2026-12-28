@@ -271,6 +271,16 @@ export function subscribeAndroidBatterySaver(onChange: () => void): () => void {
   return () => subscription.remove();
 }
 
+export function subscribeAndroidThreadSync(onChange: () => void): () => void {
+  if (!isThreadSyncControlAvailable()) return () => {};
+  const unsubscribePower = subscribeAndroidBatterySaver(onChange);
+  const hold = DeviceEventEmitter.addListener("t3ThreadSyncHoldChanged", onChange);
+  return () => {
+    hold.remove();
+    unsubscribePower();
+  };
+}
+
 export function isThreadSyncEnabled(): boolean {
   const read = getNativeModule()?.isThreadSyncEnabled;
   if (typeof read !== "function") return false;

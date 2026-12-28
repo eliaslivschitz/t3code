@@ -31,9 +31,19 @@ class ThreadSyncService : Service() {
     private var taskContext: ReactContext? = null
     private var reactListener: ReactInstanceEventListener? = null
 
+    private var reportedHolding = false
+
+    private fun reportHold(context: ReactContext?) {
+        val holding = isHolding()
+        if (holding == reportedHolding || context?.hasActiveReactInstance() != true) return
+        reportedHolding = holding
+        context.emitDeviceEvent("t3ThreadSyncHoldChanged", holding)
+    }
+
     private val pulse = object : Runnable {
         override fun run() {
             if (batterySaverOn()) {
+                running = false
                 stopSelf()
                 return
             }
@@ -51,21 +61,16 @@ class ThreadSyncService : Service() {
             } else if (taskId == null && context != null) {
                 startHeadless(context)
             }
+            reportHold(context)
             handler.postDelayed(this, ThreadSyncHold.PULSE_MS)
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        running = true
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!ThreadSyncStore.shouldRun(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (!promoteToForeground()) {
+        // Even a start overtaken by Battery Saver must satisfy startForegroundService before stopping.
+        running = promoteToForeground()
+        if (!running || !ThreadSyncStore.shouldRun(this)) {
+            running = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -89,6 +94,7 @@ class ThreadSyncService : Service() {
     override fun onDestroy() {
         running = false
         lastPulseAtMs = 0L
+        reportHold(currentReactContext())
         handler.removeCallbacks(pulse)
         val host = (application as? ReactApplication)?.reactHost
         reactListener?.let { listener -> host?.removeReactInstanceEventListener(listener) }
@@ -193,7 +199,7 @@ class ThreadSyncService : Service() {
         if (taskId != null) return
         val config = HeadlessJsTaskConfig(TASK_KEY, Arguments.createMap(), 0L, true)
         UiThreadUtil.runOnUiThread {
-            if (taskId != null) return@runOnUiThread
+            if (!running || taskId != null) return@runOnUiThread
             try {
                 taskId = HeadlessJsTaskContext.getInstance(context).startTask(config)
                 taskContext = context
@@ -235,6 +241,7 @@ class ThreadSyncService : Service() {
 
         fun reconcile(context: Context) {
             if (!ThreadSyncStore.shouldRun(context)) {
+                if (!running) return
                 running = false
                 context.stopService(Intent(context, ThreadSyncService::class.java))
                 return
