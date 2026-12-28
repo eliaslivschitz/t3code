@@ -1,7 +1,10 @@
 package expo.modules.t3nativecontrols
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -17,7 +20,36 @@ class T3LitePairModule : Module() {
     AsyncFunction("reportRunningUpdate") { id: String, promise: Promise ->
       callPlus("runningUpdate", id, promise)
     }
+
+    AsyncFunction("openPromptLink") { url: String, promise: Promise ->
+      openPromptLink(url, promise)
+    }
   }
+
+  /** Names the package, so no other app that claims the scheme can receive the prompt. */
+  private fun openPromptLink(url: String, promise: Promise) {
+    val activity = appContext.currentActivity ?: return promise.reject("failed", "failed", null)
+    val uri = Uri.parse(url)
+    if (uri.scheme != "t3code" || (uri.host != "new" && uri.host != "threads")) {
+      return promise.reject("failed", "failed", null)
+    }
+    val pm = activity.packageManager
+    if (!isPlusInstalled(pm)) return promise.reject("plus_missing", "plus_missing", null)
+    if (!pm.hasSigningCertificate(PLUS_PACKAGE, PLUS_DIGEST, PackageManager.CERT_INPUT_SHA256)) {
+      return promise.reject("denied", "denied", null)
+    }
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(PLUS_PACKAGE))
+      promise.resolve(null)
+    } catch (_: ActivityNotFoundException) {
+      promise.reject("failed", "failed", null)
+    }
+  }
+
+  private fun isPlusInstalled(pm: PackageManager): Boolean = try {
+    pm.getApplicationInfo(PLUS_PACKAGE, 0)
+    true
+  } catch (_: PackageManager.NameNotFoundException) { false }
 
   private fun callPlus(method: String, request: String, promise: Promise) {
     val context = appContext.reactContext ?: return promise.reject("failed", "failed", null)
@@ -28,11 +60,7 @@ class T3LitePairModule : Module() {
     try {
       val client = context.contentResolver.acquireUnstableContentProviderClient(AUTHORITY)
       if (client == null) {
-        val installed = try {
-          pm.getApplicationInfo(PLUS_PACKAGE, 0)
-          true
-        } catch (_: PackageManager.NameNotFoundException) { false }
-        val reason = if (installed) "failed" else "plus_missing"
+        val reason = if (isPlusInstalled(pm)) "failed" else "plus_missing"
         promise.reject(reason, reason, null)
         return
       }

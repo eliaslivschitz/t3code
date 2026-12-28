@@ -9,7 +9,7 @@ import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
-import { useLocale } from "gt-react-native";
+import { getMessages, msg, useLocale } from "gt-react-native";
 import { Activity, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -104,6 +104,8 @@ import {
   resolvePendingNewTaskPromptLink,
   takeNewTaskPromptLink,
 } from "./features/prompt-links/newTaskPromptLink";
+import { promptLinkMobilePath } from "./features/prompt-links/prompt-link-model";
+import { PromptLinkOpenerContext } from "./features/prompt-links/PromptLinkOpenerContext";
 import {
   resolvePendingThreadPromptLink,
   takeThreadPromptLink,
@@ -263,6 +265,26 @@ function appLinkAction(href: string): NavigationAction {
 
 function linkToAppPath(href: string): void {
   linkToRootPath(href, appLinkAction);
+}
+
+async function openPromptLink(appPath: string): Promise<boolean> {
+  try {
+    linkToAppPath(promptLinkMobilePath(appPath));
+    return true;
+  } catch (error) {
+    // A page can hold a link whose path does not decode.
+    console.error("[app-linking] failed to open a prompt link", error);
+    const m = await getMessages();
+    Dialog.alert(m(msg("Could not open link")));
+    return false;
+  }
+}
+
+/** The cover only has the assistant's chat, so the link waits for the workspace to show. */
+async function openPromptLinkFromCover(appPath: string): Promise<void> {
+  if (!(await openPromptLink(appPath))) return;
+  const m = await getMessages();
+  Dialog.alert(m(msg("Unfold your phone to open this link")));
 }
 
 const Navigation = createStaticNavigation(RootStack);
@@ -509,16 +531,22 @@ function AppContent() {
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                <Activity mode={cover ? "hidden" : "visible"}>
-                  <Navigation
-                    ref={attachRootNavigation}
-                    linking={appLinking}
-                    onReady={() => handleNavigationReady(cover)}
-                    theme={navigationTheme}
-                    onStateChange={(state) => handleNavigationStateChange(state, cover)}
-                  />
-                </Activity>
-                {cover && <CoverNavigation theme={navigationTheme} />}
+                <PromptLinkOpenerContext value={openPromptLink}>
+                  <Activity mode={cover ? "hidden" : "visible"}>
+                    <Navigation
+                      ref={attachRootNavigation}
+                      linking={appLinking}
+                      onReady={() => handleNavigationReady(cover)}
+                      theme={navigationTheme}
+                      onStateChange={(state) => handleNavigationStateChange(state, cover)}
+                    />
+                  </Activity>
+                </PromptLinkOpenerContext>
+                {cover && (
+                  <PromptLinkOpenerContext value={openPromptLinkFromCover}>
+                    <CoverNavigation theme={navigationTheme} />
+                  </PromptLinkOpenerContext>
+                )}
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <AccountSheetHost />

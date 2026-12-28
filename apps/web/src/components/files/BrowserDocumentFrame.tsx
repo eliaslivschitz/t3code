@@ -22,6 +22,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderPromptLinkRequest,
   readHtmlRenderThreadLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -39,7 +40,7 @@ import {
   type ThreadPageRequest,
   type ThreadPageShown,
 } from "@t3tools/shared/threadPage";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   lazy,
   type ReactNode,
@@ -63,6 +64,7 @@ import {
 } from "~/components/chat/useWebVoiceTimeline";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { configuredHostedAppUrl } from "~/hostedPairing";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
@@ -493,6 +495,7 @@ export function HtmlRenderDocument(props: {
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
   const navigate = useNavigate();
+  const router = useRouter();
   const openThreadLink = useEffectEvent((frame: HTMLIFrameElement, href: string) => {
     const { threadRef } = props;
     const link = parseThreadLinkHref(href);
@@ -628,6 +631,15 @@ export function HtmlRenderDocument(props: {
     if (threadLinkRequest !== undefined) {
       openThreadLink(frame, threadLinkRequest.url);
       frame.contentWindow?.postMessage(htmlRenderResult(threadLinkRequest.id), "*");
+      return;
+    }
+    const promptLinkRequest =
+      readHtmlRenderPromptLinkRequest(event.data) ??
+      readHtmlRenderPromptLinkRequest(event.data, configuredHostedAppUrl());
+    if (promptLinkRequest !== undefined) {
+      // router.navigate would reserialize the prompt query before history keeps it.
+      router.history.push(promptLinkRequest.appPath, { internalPromptLink: true });
+      frame.contentWindow?.postMessage(htmlRenderResult(promptLinkRequest.id), "*");
       return;
     }
     const linkRequest = readHtmlRenderLinkRequest(event.data);

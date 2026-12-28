@@ -6,6 +6,7 @@ import {
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -23,6 +24,13 @@ import { useRawLocationHref } from "./useRawLocationSearch";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** The link was clicked inside this app, so there is no other app to offer. */
+    internalPromptLink?: boolean;
+  }
+}
 
 const OPENER_STORAGE_KEY = "t3code:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
@@ -103,11 +111,12 @@ function summarize(
 
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const href = useRawLocationHref();
+  const internal = useLocation({ select: ({ state }) => state.internalPromptLink === true });
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
   const [continued, setContinued] = useState(false);
   const appPath =
-    enabled && isHostedStaticApp()
+    enabled && !internal && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
       : null;
   // Continue here holds until the link leaves the URL: the /threads/ redirect re-encodes it.

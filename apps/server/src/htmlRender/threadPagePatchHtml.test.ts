@@ -30,6 +30,21 @@ describe("thread page patch sanitizer", () => {
     );
   });
 
+  it("keeps prompt links whole and still refuses other app links", () => {
+    const href = (value: string) => sanitizePatchHtml(`<a href="${value}">x</a>`)?.html;
+    expect(href("t3code://new?prompt=fix the build&amp;repo=o/n")).toBe(
+      '<a href="t3code://new?prompt=fix%20the%20build&amp;repo=o/n">x</a>',
+    );
+    expect(href("t3code://pair?host=evil.com")).toBe("<a>x</a>");
+    expect(href("vscode://file/etc/passwd")).toBe("<a>x</a>");
+
+    const setHref = (value: string) =>
+      sanitizePatch("p", { itemId: "Q1", op: "setAttr", name: "href", value });
+    const long = `https://app.t3.codes/new?prompt=${"a".repeat(5000)}`;
+    expect(setHref(long)?.value).toBe(long);
+    expect(setHref(`${long}${"a".repeat(5000)}`)).toBeUndefined();
+  });
+
   it("accepts only patches it can apply safely", () => {
     const patch = (op: Parameters<typeof sanitizePatch>[1]["op"], rest: object) =>
       sanitizePatch("p", { itemId: "Q1", op, ...rest });

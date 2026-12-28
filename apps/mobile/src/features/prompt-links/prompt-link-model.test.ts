@@ -3,9 +3,30 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   linkedThreadDraftAction,
+  promptLinkMobilePath,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
 } from "./prompt-link-model";
+import { openPromptLinkInPlus } from "./plusPromptLink";
+
+it("names a thread as this app's links do and leaves the query as written", () => {
+  const query = "?prompt=%D7%A9%20a%2Bb+c%26d&model=5";
+  expect(promptLinkMobilePath(`/new${query}`)).toBe(`/new${query}`);
+  expect(promptLinkMobilePath(`/env/thread${query}`)).toBe(`/threads/env/thread${query}`);
+  expect(promptLinkMobilePath(`/new/thread${query}`)).toBe(`/threads/new/thread${query}`);
+});
+
+it("hands Lite's links to T3Code+ as written, and says why it could not", async () => {
+  const opened: string[] = [];
+  const open = (openPromptLink: (url: string) => Promise<void>) =>
+    openPromptLinkInPlus({ openPromptLink }, "/env/thread?prompt=a%2Bb+c%26d");
+  expect(await open(async (url) => void opened.push(url))).toBe("opened");
+  expect(opened).toEqual(["t3code://threads/env/thread?prompt=a%2Bb+c%26d"]);
+  const missing = Object.assign(new Error("missing"), { code: "plus_missing" });
+  expect(await open(() => Promise.reject(missing))).toBe("plus-missing");
+  expect(await open(() => Promise.reject(new Error("denied")))).toBe("failed");
+  expect(await openPromptLinkInPlus({}, "/new?prompt=x")).toBe("lite-outdated");
+});
 
 describe("promptLinkSearchFromParams", () => {
   it("round-trips decoded route params into the shared parser", () => {

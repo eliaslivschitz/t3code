@@ -1,4 +1,5 @@
 import type { ThreadPagePatch, ThreadPagePatchOp } from "@t3tools/contracts";
+import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 
 const MAX_PATCH_HTML_CHARS = 8_000;
 const MAX_STYLE_CHARS = 400;
@@ -135,6 +136,8 @@ function sanitizeAttribute(
     return style === "" ? undefined : style;
   }
   if (name === "href") {
+    // Written back by the URL parser, which encodes the spaces in a prompt; the check below drops them.
+    if (promptLinkAppPath(rawValue) !== null) return new URL(rawValue).href;
     // Compared after removing what a browser ignores inside a scheme, so `java\tscript:` fails too.
     const compact = rawValue.replace(/[\u0000- ]/g, "");
     return /^(?:https?:|mailto:|t3-thread:|#)/i.test(compact) ? compact : undefined;
@@ -256,10 +259,14 @@ export function sanitizePatch(
     case "setAttr": {
       if (patch.name === undefined) return undefined;
       const name = patch.name.toLowerCase();
+      const raw = patch.value ?? "";
+      // Cut short, a prompt link would still open, with part of its prompt missing.
+      const isPromptLink = name === "href" && promptLinkAppPath(raw) !== null;
+      if (isPromptLink && raw.length > MAX_PATCH_HTML_CHARS) return undefined;
       const value = sanitizeAttribute(
         undefined,
         name,
-        (patch.value ?? "").slice(0, MAX_ATTRIBUTE_VALUE_CHARS),
+        isPromptLink ? raw : raw.slice(0, MAX_ATTRIBUTE_VALUE_CHARS),
       );
       return value === undefined ? undefined : { ...base, name, value };
     }

@@ -1,4 +1,5 @@
 import { listenForImages } from "./openImage.js";
+import { listenForPromptLinks } from "./promptLinks.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
@@ -142,6 +143,7 @@ if (sheet) {
   if (window.parent !== window) {
     if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
     reportHeight();
+    listenForPromptLinks((message) => window.parent.postMessage(message, "*"));
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
   }

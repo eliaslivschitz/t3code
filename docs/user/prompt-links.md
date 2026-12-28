@@ -26,6 +26,8 @@ https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 
 ## How links open
 
+A prompt link inside a thread page or another HTML page an agent made opens in the app you are using.
+
 Opening a link on `app.t3.codes` asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time).
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.

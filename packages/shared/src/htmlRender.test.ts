@@ -5,6 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderPromptLinkRequest,
   readHtmlRenderThreadLinkRequest,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
@@ -190,5 +191,60 @@ describe("readHtmlRenderThreadLinkRequest", () => {
     expect(
       readHtmlRenderThreadLinkRequest(link(`t3-thread://v2/e/${"a".repeat(3000)}`)),
     ).toBeUndefined();
+  });
+});
+
+describe("readHtmlRenderPromptLinkRequest", () => {
+  const link = (url: unknown, rest: object = {}) => ({
+    jsonrpc: "2.0",
+    id: "1",
+    method: "ui/open-link",
+    params: { url },
+    ...rest,
+  });
+
+  it("keeps the query of a link as written", () => {
+    const query =
+      "?prompt=%D7%A9%D7%9C%D7%95%D7%9D%20a%2Bb+c%26d%20%22q%22&repo=owner/name&model=5";
+    for (const url of [`https://app.t3.codes/new${query}`, `t3code://new${query}`]) {
+      expect(readHtmlRenderPromptLinkRequest(link(url))).toEqual({
+        id: "1",
+        appPath: `/new${query}`,
+      });
+    }
+    const long = "a".repeat(8000);
+    expect(readHtmlRenderPromptLinkRequest(link(`t3code://threads/env/t?prompt=${long}`))).toEqual({
+      id: "1",
+      appPath: `/env/t?prompt=${long}`,
+    });
+  });
+
+  it("refuses other origins, other app links and malformed requests", () => {
+    for (const url of [
+      "https://app.t3.codes.evil.com/new?prompt=x",
+      "https://app.t3.codes@evil.com/new?prompt=x",
+      "http://app.t3.codes/new?prompt=x",
+      "https://evil.com/new?prompt=x",
+      "t3code://pair?host=evil.com#token=x",
+      "javascript:location='t3code://new?prompt=x'",
+      "https://app.t3.codes/settings",
+      7,
+    ]) {
+      expect(readHtmlRenderPromptLinkRequest(link(url))).toBeUndefined();
+    }
+    const url = "t3code://new?prompt=x";
+    expect(readHtmlRenderPromptLinkRequest(link(url, { jsonrpc: "1.0" }))).toBeUndefined();
+    expect(readHtmlRenderPromptLinkRequest(link(url, { id: null }))).toBeUndefined();
+    expect(readHtmlRenderPromptLinkRequest(link(url, { method: "ui/message" }))).toBeUndefined();
+    expect(readHtmlRenderPromptLinkRequest(link(url, { params: null }))).toBeUndefined();
+    expect(readHtmlRenderPromptLinkRequest(url)).toBeUndefined();
+  });
+
+  it("reads a self-hosted app's links only when the host names it", () => {
+    const own = link("https://t3.example.com/new?prompt=x");
+    expect(readHtmlRenderPromptLinkRequest(own)).toBeUndefined();
+    expect(readHtmlRenderPromptLinkRequest(own, "https://t3.example.com")?.appPath).toBe(
+      "/new?prompt=x",
+    );
   });
 });

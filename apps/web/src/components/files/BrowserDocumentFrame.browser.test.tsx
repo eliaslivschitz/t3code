@@ -1,6 +1,7 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -17,6 +18,7 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { useHostedPromptLinkLanding } from "../promptLinks/HostedPromptLinkLanding";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -47,6 +49,20 @@ const sizeChanged = (height: number) => ({
   method: "ui/notifications/size-changed",
   params: { height },
 });
+
+const nextMessage = (data: string) =>
+  new Promise<void>((resolve) => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data !== data) return;
+      window.removeEventListener("message", onMessage);
+      resolve();
+    };
+    window.addEventListener("message", onMessage);
+  });
+
+function HostedApp({ children }: { readonly children: ReactNode }) {
+  return useHostedPromptLinkLanding(true) ?? children;
+}
 
 describe("HtmlRenderDocument", () => {
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
@@ -152,6 +168,97 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/thread-2"));
     expect(links.openLink).not.toHaveBeenCalled();
     expect(links.openIssueLink).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      page: "a new page",
+      wrap: injectHtmlRenderBootstrap,
+      href: "https://app.t3.codes/new",
+      path: "/new",
+    },
+    {
+      page: "a new page that also gets the thread page script",
+      wrap: (html: string) => injectHtmlRenderBootstrap(html) + THREAD_PAGE_REACTIONS_SCRIPT,
+      href: "t3code://threads/local/thread-2",
+      path: "/local/thread-2",
+    },
+    {
+      page: "a page published before app links were handed over",
+      wrap: (html: string) => html + THREAD_PAGE_REACTIONS_SCRIPT,
+      href: "t3code://new",
+      path: "/new",
+    },
+    {
+      page: "an old page with the phone app's own script",
+      wrap: (html: string) =>
+        `${html}<script>window.ReactNativeWebView = { postMessage: (data) => parent.postMessage(JSON.parse(data), "*") };${HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT}</script>`,
+      href: "t3code-plus://new",
+      path: "/new",
+    },
+  ])("opens a prompt link once in the app from $page", async ({ wrap, href, path }) => {
+    links.openLink.mockClear();
+    const query = "?prompt=%D7%A9%D7%9C%D7%95%D7%9D%20a%2Bb+c%26d%20%22q%22&model=5";
+    const html = wrap(
+      `<!doctype html><html><body><a target="_blank" href="${href}${query.replaceAll("&", "&amp;")}"><b>Fix <i>it</i></b></a><script>
+        document.addEventListener("click", () => parent.postMessage("click over", "*"));
+      </script></body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(<HtmlRenderDocument src={src} title="Prompts" />);
+    const history = screen.router!.history;
+    using push = vi.spyOn(history, "push");
+    const over = nextMessage("click over");
+
+    await page.frameLocator(screen.getByTitle("Prompts")).getByText("it", { exact: true }).click();
+
+    // The page sends this after every message of the click itself.
+    await over;
+    expect(push).toHaveBeenCalledOnce();
+    expect(history.location.href).toBe(`${path}${query}`);
+    expect(history.location.state.internalPromptLink).toBe(true);
+    expect(links.openLink).not.toHaveBeenCalled();
+  });
+
+  it("offers the desktop app only for a prompt link from outside the hosted app", async () => {
+    vi.stubEnv("VITE_HTTP_URL", "");
+    vi.stubEnv("VITE_WS_URL", "");
+    vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "latest");
+    using _env = { [Symbol.dispose]: () => vi.unstubAllEnvs() };
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><a href="t3code://new?prompt=Fix%20it">Fix</a></body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <HostedApp>
+        <HtmlRenderDocument src={src} title="Prompts" />
+      </HostedApp>,
+    );
+    const { history } = screen.router!;
+
+    await page.frameLocator(screen.getByTitle("Prompts")).getByRole("link").click();
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/new"));
+    await expect.element(screen.getByTitle("Prompts")).toBeVisible();
+
+    history.push("/new?prompt=Fix%20it");
+    await expect.element(screen.getByText("Open in desktop app")).toBeVisible();
+  });
+
+  it("ignores a prompt link the reader did not click", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <a id="link" href="t3code://new?prompt=x">Run</a><script>
+      document.getElementById("link").click();
+      parent.postMessage({ jsonrpc: "2.0", id: "1", method: "ui/open-link", params: { url: "t3code://new?prompt=x" } }, "*");
+      parent.postMessage("sent", "*");
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const sent = nextMessage("sent");
+    await using screen = await render(<HtmlRenderDocument src={src} title="Prompts" />);
+    await sent;
+    expect(screen.router!.history.location.href).toBe("/");
   });
 
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {

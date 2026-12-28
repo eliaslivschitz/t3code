@@ -26,6 +26,8 @@ import { LiteThreadEntry, warmLiteSession } from "./features/connection/LiteThre
 import { installTailscaleSignIn } from "./features/connection/tailscaleSignIn";
 import { installPrivateUpdates } from "./features/updates/private-updates";
 import { UpdateNotice } from "./features/updates/UpdateNotice";
+import { offerPromptLinkInPlus } from "./features/prompt-links/offerPromptLinkInPlus";
+import { PromptLinkOpenerContext } from "./features/prompt-links/PromptLinkOpenerContext";
 import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
@@ -143,7 +145,9 @@ function LiteContent() {
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
                 <LiteAssistantContext value={true}>
-                  <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                  <PromptLinkOpenerContext value={offerPromptLinkInPlus}>
+                    <Navigation ref={attachRootNavigation} theme={navigationTheme} />
+                  </PromptLinkOpenerContext>
                 </LiteAssistantContext>
                 <UpdateNotice />
                 <Dialog.Host />

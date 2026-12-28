@@ -25,6 +25,7 @@ import {
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
+import { promptLinkAppPath } from "./promptLinks.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -368,6 +369,21 @@ export function readHtmlRenderThreadLinkRequest(
     : undefined;
 }
 
+/** A page's click on a prompt or thread link that this app opens itself, as its in-app path. */
+export function readHtmlRenderPromptLinkRequest(
+  data: unknown,
+  hostedAppUrl?: string,
+): { readonly id: string | number; readonly appPath: string } | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { url } = params as Record<string, unknown>;
+  const appPath = typeof url === "string" ? promptLinkAppPath(url, hostedAppUrl) : null;
+  return appPath === null ? undefined : { id, appPath };
+}
+
 interface HtmlRenderImage {
   readonly src: string;
   readonly name: string;
@@ -517,7 +533,8 @@ export function injectHtmlRenderTheme(html: string, theme: HtmlRenderTheme): str
 
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
- * Inject this there and read its messages with `readHtmlRenderImageRequest`.
+ * Inject this there and read its messages with `readHtmlRenderImageRequest` and
+ * `readHtmlRenderPromptLinkRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 

@@ -19,6 +19,11 @@ export function promptLinkSearchFromParams(
   return search.size > 0 ? search.toString() : null;
 }
 
+/** `promptLinkAppPath` names threads as the web app does; this app's links put them under /threads. */
+export function promptLinkMobilePath(appPath: string): string {
+  return /^\/new(?:\?|$)/.test(appPath) ? appPath : `/threads${appPath}`;
+}
+
 export function withoutPromptLinkParams(params: object | undefined): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(params ?? {}).filter(

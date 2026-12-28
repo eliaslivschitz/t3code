@@ -24,12 +24,14 @@ import {
   htmlRenderThemeMessage,
   injectHtmlRenderTheme,
   readHtmlRenderImageRequest,
+  readHtmlRenderPromptLinkRequest,
   readHtmlRenderThreadLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -38,11 +40,14 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { checkRecentAndroidUserInteraction } from "../../lib/native/android-control";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { flushThreadPageViews, openThreadPageView } from "../../state/threadPageViewState";
+import { PromptLinkOpenerContext } from "../prompt-links/PromptLinkOpenerContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { htmlRenderNavigation, takeHtmlRenderTouch } from "./htmlRenderLinks";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -122,8 +127,6 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
   return selected ? { ...selected, gallery } : null;
 }
 
-const withoutFragment = (url: string) => url.split("#", 1)[0];
-
 const LOCAL_THREAD_PAGE_BASE_URL = "https://thread-page.t3.invalid/";
 
 export function HtmlRenderWebView(props: {
@@ -160,6 +163,7 @@ export function HtmlRenderWebView(props: {
   const openLink = useOpenPullRequest();
   const environmentId = props.environmentId ?? null;
   const openThreadLink = useOpenThreadLink(environmentId);
+  const openPromptLink = use(PromptLinkOpenerContext);
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -189,6 +193,17 @@ export function HtmlRenderWebView(props: {
   const touched = () => {
     touchedAt.current = Date.now();
   };
+  // Giving a view back presses the page's own buttons again, which is not the reader's touch.
+  const viewRestoredAt = useRef(Number.NEGATIVE_INFINITY);
+  const openTouchedPromptLink = (appPath: string) => {
+    const touch = takeHtmlRenderTouch({
+      touchedAt,
+      openedAt: Math.max(openedAt, viewRestoredAt.current),
+      now: Date.now(),
+      takeNativeTouch: (windowMs) => checkRecentAndroidUserInteraction(windowMs, true),
+    });
+    if (touch) openPromptLink(appPath);
+  };
   const pageState = props.threadPage?.state ?? null;
   const pageListening = props.threadPage?.listening === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the reactions' state into the already loaded WebView
@@ -201,8 +216,6 @@ export function HtmlRenderWebView(props: {
       ? null
       : openThreadPageView(props.threadPage.page.threadRef, props.threadPage.page.fileRevision),
   );
-  // Giving a view back presses the page's own buttons again, which is not the reader's touch.
-  const viewRestoredAt = useRef(Number.NEGATIVE_INFINITY);
   const pageActive = props.threadPage?.page.active === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the page's view as the reader leaves the screen or the app, after which its scripts and timers may not run
   useEffect(() => {
@@ -258,16 +271,22 @@ export function HtmlRenderWebView(props: {
         setBuiltInZoomControls={false}
         allowFileAccess={!isLocalHtml}
         allowFileAccessFromFileURLs={false}
-        onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          (isLocalHtml
-            ? request.url === "about:blank" ||
-              withoutFragment(request.url) === withoutFragment(LOCAL_THREAD_PAGE_BASE_URL)
-            : withoutFragment(request.url) === withoutFragment(props.uri ?? ""))
-        }
+        // The default list hands every other scheme to Android before the check below sees it.
+        originWhitelist={["*"]}
+        onShouldStartLoadWithRequest={(request) => {
+          const next = htmlRenderNavigation(request, {
+            url: isLocalHtml ? LOCAL_THREAD_PAGE_BASE_URL : (props.uri ?? ""),
+            local: isLocalHtml,
+          });
+          if (next.kind === "prompt-link") openTouchedPromptLink(next.appPath);
+          else if (next.kind === "web-link") void tryOpenWebLink(next.url);
+          return next.kind === "load";
+        }}
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
-          if (/^https?:/i.test(url)) void openLink(url);
+          const appPath = promptLinkAppPath(url);
+          if (appPath !== null) openTouchedPromptLink(appPath);
+          else if (/^https?:/i.test(url)) void openLink(url);
         }}
         onLoadStart={() => props.timeline?.close()}
         onLoadEnd={() => {
@@ -331,6 +350,11 @@ export function HtmlRenderWebView(props: {
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
+            return;
+          }
+          const promptLink = readHtmlRenderPromptLinkRequest(message);
+          if (promptLink !== undefined) {
+            openTouchedPromptLink(promptLink.appPath);
             return;
           }
           const threadLink = readHtmlRenderThreadLinkRequest(message);

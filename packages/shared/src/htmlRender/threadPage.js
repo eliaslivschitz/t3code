@@ -9,6 +9,7 @@ import {
   restoreAnswer,
   squash,
 } from "./threadPageControls.js";
+import { listenForPromptLinks } from "./promptLinks.js";
 import { copy } from "./threadPageCopy.js";
 import { installThreadPageView } from "./threadPageView.js";
 import {
@@ -1041,6 +1042,10 @@ function start(view) {
   };
   hello();
 }
+
+// Pages published before the bootstrap did this get it as they are served. In the phone app only the
+// app's own script listens, because an app that cannot answer would leave the link dead.
+if (framed) listenForPromptLinks((message) => window.parent.postMessage(message, "*"));
 
 if (native || framed) {
   // On its own mark: the copy an older server put in the page keeps no view, so the app's does.
