@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -240,7 +241,7 @@ function setup(input: {
       ? {
           scratchWorkspaceRoot: SCRATCH_ROOT,
           environment: { capabilities: { pullRequests: true } },
-          settings: {},
+          settings: DEFAULT_SERVER_SETTINGS,
         }
       : undefined,
   );
@@ -412,6 +413,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
+    gitActions: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
