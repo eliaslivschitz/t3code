@@ -17,6 +17,7 @@ const { Children, mocks } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({ View: Children }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ ...mocks.status, refresh: vi.fn() }),

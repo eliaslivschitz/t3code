@@ -148,6 +148,7 @@ vi.mock("react-native", () => ({
     return createElement("div", null, props.children);
   },
 }));
+vi.mock("react-native-reanimated", () => ({}));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");
   const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
@@ -199,6 +200,7 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
+vi.mock("../../voice-input/AssistantButton", () => ({ AssistantButton: () => null }));
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>

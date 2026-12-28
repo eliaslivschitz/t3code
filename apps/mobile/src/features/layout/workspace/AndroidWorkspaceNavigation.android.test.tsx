@@ -104,6 +104,8 @@ vi.mock("react-native-svg", () => ({
   Path: () => <path />,
 }));
 
+vi.mock("react-native-reanimated", () => ({}));
+
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 24, right: 0, bottom: 20, left: 0 }),
 }));

@@ -21,6 +21,10 @@ vi.mock("../../state/assets", () => ({
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
 
+vi.mock("../../state/threadPageCache", () => ({
+  useCachedThreadPage: () => ({ entry: null, loaded: false }),
+}));
+
 vi.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
   return {
@@ -136,6 +140,7 @@ vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({}));
+vi.mock("../../lib/native/android-control", () => ({}));
 vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
@@ -143,6 +148,13 @@ vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
+vi.mock("./ThreadPageVoice", () => ({ ThreadPageVoice: () => null }));
+vi.mock("./useThreadPageInteractions", () => ({}));
+vi.mock("../threads/ThreadOverview", () => ({ ThreadOverview: () => null }));
+vi.mock("../threads/ThreadGitControls", () => ({ threadTerminalMenu: () => null }));
+vi.mock("../threads/useOpenOnThreadPage", () => ({ useOpensOnPageMenuItem: () => null }));
+vi.mock("../threads/useThreadStatistics", () => ({ useThreadStatistics: () => ({ view: null }) }));
+vi.mock("../threads/useThreadTerminalControls", () => ({ useThreadTerminalControls: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({

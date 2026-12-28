@@ -12,6 +12,7 @@ vi.mock("gt-react-native", () => ({
   useLocale: () => "en",
   useMessages: () => (message: string) => message,
 }));
+vi.mock("react-native-reanimated", () => ({}));
 vi.mock("@react-navigation/native", () => ({
   NavigationContext: createContext(undefined),
   NavigationRouteContext: createContext(undefined),
