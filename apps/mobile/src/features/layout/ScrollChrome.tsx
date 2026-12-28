@@ -55,21 +55,33 @@ function scrollPosition(event: NativeScrollEvent) {
   return { offset: Math.max(0, Math.min(end, event.contentOffset.y + top)), end };
 }
 
-export function useScrollChrome(handlers: ScrollHandlers = {}) {
+export function useScrollChrome(
+  handlers: ScrollHandlers = {},
+  options?: { readonly deferUntilDragEnd: boolean },
+) {
   const setHidden = useSetChromeHidden();
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
-  const drag = useRef<ReturnType<typeof scrollPosition> | null>(null);
-  const move = (event: NativeScrollEvent) => {
-    const last = drag.current;
-    if (!last) return;
+  const drag = useRef<{
+    position: ReturnType<typeof scrollPosition>;
+    pending: boolean | null;
+  } | null>(null);
+  const move = (event: NativeScrollEvent, ending = false) => {
+    const active = drag.current;
+    if (!active) return;
+    const last = active.position;
     const next = scrollPosition(event);
-    drag.current = next;
+    active.position = next;
     // Count travel inside both viewports' scroll ranges. A moving end can clamp
     // the offset during a real reversal, or before the next scroll event.
     const delta = Math.min(next.offset, last.end) - Math.min(last.offset, next.end);
-    const hide = next.offset <= 1 ? false : tracker.move(delta);
+    const direction = next.offset <= 1 ? false : tracker.move(delta);
+    if (options?.deferUntilDragEnd && !ending) {
+      if (direction !== null) active.pending = direction;
+      return;
+    }
+    const hide = direction ?? active.pending;
     if (hide === null) return;
     // Leave room to reverse the drag even when removing both bars makes the viewport taller.
     if (
@@ -83,7 +95,7 @@ export function useScrollChrome(handlers: ScrollHandlers = {}) {
     onScrollBeginDrag(event) {
       if (!sheet && !bottomSheet) {
         tracker.reset();
-        drag.current = scrollPosition(event.nativeEvent);
+        drag.current = { position: scrollPosition(event.nativeEvent), pending: null };
       }
       handlers.onScrollBeginDrag?.(event);
     },
@@ -92,7 +104,7 @@ export function useScrollChrome(handlers: ScrollHandlers = {}) {
       handlers.onScroll?.(event);
     },
     onScrollEndDrag(event) {
-      move(event.nativeEvent);
+      move(event.nativeEvent, true);
       drag.current = null;
       handlers.onScrollEndDrag?.(event);
     },

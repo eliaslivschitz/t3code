@@ -420,7 +420,10 @@ export function HomeScreen(props: HomeScreenProps) {
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
-  const chromeHandlers = useScrollChrome(scrollGateHandlers);
+  // Moving Android's in-flow bar under a held finger sends the list a reverse scroll.
+  const chromeHandlers = useScrollChrome(scrollGateHandlers, {
+    deferUntilDragEnd: Platform.OS === "android",
+  });
 
   const { projects, selectedEnvironmentId, projectGroupingMode } = props;
   const projectScopes = useMemo(

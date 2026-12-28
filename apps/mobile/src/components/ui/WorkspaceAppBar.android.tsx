@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Pressable, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
@@ -20,7 +21,7 @@ import { NativeAppBar } from "./NativeAppBar.android";
 import { usePaneRole } from "./Pane";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
-import { useChromeHidden } from "../../features/layout/ScrollChrome";
+import { useChromeCollapseProgress, useChromeHidden } from "../../features/layout/ScrollChrome";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FOLDER_ICON = require("../../../assets/icons/folder.xml");
@@ -147,9 +148,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
-  if (useChromeHidden() && !searching) {
-    return <View className="bg-header" style={{ height: paddingTop }} />;
-  }
+  const reduceMotion = useReducedMotion();
+  const hidden = useChromeHidden() && !searching && !reduceMotion;
+  const collapse = useChromeCollapseProgress(hidden);
+  const barMotion = useAnimatedStyle(() => ({
+    height: (height + paddingBottom) * (1 - collapse.get()),
+    opacity: 1 - collapse.get(),
+  }));
   const projectsButton = projects ? (
     searching ? (
       <AndroidHeaderIconButton
@@ -198,12 +203,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   ) : null;
   const trailingCount = (projects ? 1 : 0) + (filter ? 1 : 0);
   return (
-    <View className="bg-header" style={{ paddingTop, paddingBottom }}>
+    <View className="bg-header" style={{ paddingTop }}>
       {searching ? (
         <View
           className="flex-row items-center gap-1"
           style={{
             height,
+            marginBottom: paddingBottom,
             paddingStart: ACTION_END_INSET,
             paddingEnd: trailingCount > 0 ? ACTION_END_INSET : 16,
           }}
@@ -218,7 +224,12 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           {filterMenu}
         </View>
       ) : (
-        <View>
+        <Animated.View
+          className="overflow-hidden"
+          style={barMotion}
+          pointerEvents={hidden ? "none" : "auto"}
+          importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+        >
           <NativeAppBar
             title={
               <RNHostView matchContents={{ vertical: true }}>
@@ -283,7 +294,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               {filterMenu}
             </View>
           ) : null}
-        </View>
+        </Animated.View>
       )}
     </View>
   );
