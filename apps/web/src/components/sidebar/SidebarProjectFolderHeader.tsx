@@ -7,6 +7,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { useHoldToDictate } from "~/hooks/useHoldToDictate";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -56,6 +57,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  onDictateNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -65,6 +67,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
+  const newThreadHold = useHoldToDictate(() => props.onDictateNewThread(group));
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
@@ -206,7 +209,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               size="icon-xs"
               variant="ghost-muted"
               aria-label={gt`New thread in ${{ project: group.displayName }}`}
+              aria-description={gt`Hold to dictate`}
               onClick={() => props.onNewThread(group)}
+              {...newThreadHold}
             />
           }
           label={

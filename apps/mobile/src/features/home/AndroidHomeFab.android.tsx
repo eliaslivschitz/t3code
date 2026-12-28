@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AssistantButton } from "../voice-input/AssistantButton";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useChromeHidden } from "../layout/ScrollChrome";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
@@ -50,6 +51,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     ? floatingTabsMetrics(WORKSPACE_DOCK_TABS.length, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabControls();
+  const { dictateNewThread } = useAdaptiveWorkspaceLayout();
   const keyboardVisible = useSoftKeyboardShowing();
   const scrollState = useRef({ anchor: 0, expanded: true });
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -143,6 +145,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           size={size}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
+          onLongPress={dictateNewThread}
           className="absolute"
           style={
             floatingTabsEnabled

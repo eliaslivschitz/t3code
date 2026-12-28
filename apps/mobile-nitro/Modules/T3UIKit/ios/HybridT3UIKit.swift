@@ -47,14 +47,14 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func installComposeTab(
-    title: String, systemImage: String, selectedSystemImages: [String],
-    onPress: any Callback<(), Void>
+    title: String, systemImage: String, selectedSystemImages: [String], longPressHint: String,
+    onPress: any Callback<(), Void>, onLongPress: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
         ComposeTab.install(
           title: title, systemImage: systemImage, selectedSystemImages: selectedSystemImages,
-          onPress: onPress, attempts: 30)
+          longPressHint: longPressHint, onPress: onPress, onLongPress: onLongPress, attempts: 30)
         HitchMonitor.shared.startIfEnabled()
       }
     }
@@ -564,6 +564,32 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       MainActor.assumeIsolated { VoicePillView.hide() }
     }
   }
+
+  func showQuickPill(
+    title: String, status: String, kind: String, actions: [QuickPillAction],
+    onAction: any Callback<(String), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        let host = UIApplication.shared.connectedScenes
+          .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+          .first
+        guard let host else { return }
+        QuickPillView.show(
+          in: host, title: title, status: status, kind: kind, actions: actions, onAction: onAction)
+      }
+    }
+  }
+
+  func updateQuickPill(time: String, level: Double) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { QuickPillView.update(time: time, level: level) }
+    }
+  }
+
+  func hideQuickPill() throws {
+    DispatchQueue.main.async { MainActor.assumeIsolated { QuickPillView.hide() } }
+  }
 }
 
 /// Tints search field carets with the theme, live ones included; UIKit's default is the system tint.
@@ -916,6 +942,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   private var selectedSystemImages: [String]
   private let tabBar = WorkspaceTabBar()
   private let composeButton = UIButton(type: .system)
+  private let composeHold = HoldAction()
   private var tabItems: [UITabBarItem] = []
   private var observation: NSKeyValueObservation?
   /// Tab icons that load asynchronously (bundled images) arrive after the items are built.
@@ -1368,9 +1395,15 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  private func setHold(hint: String, _ onHold: any Callback<(), Void>) {
+    composeButton.accessibilityHint = hint
+    composeHold.onHold = onHold
+    composeHold.attach(to: composeButton)
+  }
+
   static func install(
-    title: String, systemImage: String, selectedSystemImages: [String],
-    onPress: any Callback<(), Void>, attempts: Int
+    title: String, systemImage: String, selectedSystemImages: [String], longPressHint: String,
+    onPress: any Callback<(), Void>, onLongPress: any Callback<(), Void>, attempts: Int
   ) {
     guard let controller = findTabBarController(),
       let children = controller.viewControllers, !children.isEmpty
@@ -1380,7 +1413,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
           install(
             title: title, systemImage: systemImage, selectedSystemImages: selectedSystemImages,
-            onPress: onPress, attempts: attempts - 1)
+            longPressHint: longPressHint, onPress: onPress, onLongPress: onLongPress,
+            attempts: attempts - 1)
         }
       }
       return
@@ -1392,6 +1426,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     }
     if let existing = current, existing.controller === controller, existing.title == title {
       existing.selectedSystemImages = selectedSystemImages
+      existing.setHold(hint: longPressHint, onLongPress)
       existing.rebuildItems()
       existing.applyPlacement()
       return
@@ -1400,6 +1435,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let bar = ComposeTab(
       controller: controller, title: title, systemImage: systemImage,
       selectedSystemImages: selectedSystemImages, onPress: onPress)
+    bar.setHold(hint: longPressHint, onLongPress)
     current = bar
     // A sidebar column reports a compact width to the bar inside it, whatever the window's is.
     if #available(iOS 17.0, *) {

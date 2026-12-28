@@ -33,6 +33,7 @@ import {
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { openStudio } from "../../studio/openStudio";
+import { useStartQuickDictation } from "../../voice-input/useQuickDictation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -78,7 +79,10 @@ interface NativeNavigationProps extends ViewProps {
   ) => void;
   readonly onAssistant: () => void;
   readonly assistantTitle: string;
+  readonly onAssistantLongPress: () => void;
   readonly onNewThread: () => void;
+  readonly onNewThreadLongPress: () => void;
+  readonly holdTitle: string;
   readonly onOverlayChange: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
 }
 
@@ -116,7 +120,8 @@ export function AndroidWorkspaceNavigation(props: {
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const hidden = useChromeHidden() || keyboardVisible;
-  const { layout } = useAdaptiveWorkspaceLayout();
+  const { layout, dictateNewThread } = useAdaptiveWorkspaceLayout();
+  const dictate = useStartQuickDictation();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
@@ -245,7 +250,13 @@ export function AndroidWorkspaceNavigation(props: {
             if (appsMenu.anchor !== null) appsMenu.close();
             props.onAssistant?.();
           }}
+          onAssistantLongPress={() => {
+            Keyboard.dismiss();
+            if (appsMenu.anchor !== null) appsMenu.close();
+            dictate({ kind: "assistant" });
+          }}
           newThreadTitle={gt`New thread`}
+          holdTitle={gt`Dictate`}
           selectedTab={selectedTab}
           dark={themeAppearance === "dark"}
           textScale={scale}
@@ -272,6 +283,11 @@ export function AndroidWorkspaceNavigation(props: {
             Keyboard.dismiss();
             if (appsMenu.anchor !== null) appsMenu.close();
             props.onNewThread();
+          }}
+          onNewThreadLongPress={() => {
+            Keyboard.dismiss();
+            if (appsMenu.anchor !== null) appsMenu.close();
+            dictateNewThread();
           }}
           onOverlayChange={(event) => props.onOverlayChange?.(event.nativeEvent.overlay)}
           style={

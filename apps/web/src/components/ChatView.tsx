@@ -284,6 +284,7 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
+import { takeDraftSendRequest, useDraftSendRequested } from "../speech/quickDictation";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
@@ -4318,6 +4319,19 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     return onSend(...args);
+  });
+  const draftSendRequested = useDraftSendRequested(draftId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submits the draft whose Send was pressed in the quick dictation pill, once its composer is on screen
+  useEffect(() => {
+    if (
+      !draftSendRequested ||
+      draftId === null ||
+      isSendBusy ||
+      needsLoadBalancing ||
+      composerRef.current?.getAttachmentTargetKey() !== composerTargetKey(draftId)
+    )
+      return;
+    if (takeDraftSendRequest(draftId)) void onComposerSendStable();
   });
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,

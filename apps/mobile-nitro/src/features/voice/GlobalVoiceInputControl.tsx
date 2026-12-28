@@ -12,6 +12,7 @@ import { useEffect, useRef } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
+import { useQuickDictation } from "./QuickDictationPill.tsx";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
@@ -22,11 +23,14 @@ import { useGlobalVoiceInput } from "./voiceSession.ts";
  */
 export function GlobalVoiceInputControl() {
   const voice = useGlobalVoiceInput();
+  const quick = useQuickDictation().delivery;
   const m = useMessages();
   const shownRef = useRef(false);
   const presentation = resolveVoiceComposerPresentation(voice.state, m);
   const visible =
     !isFloatingDictation(voice.ownerKey) &&
+    // A recording from a held button has a pill of its own.
+    (voice.ownerKey === null || voice.ownerKey !== quick?.ownerKey) &&
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
 

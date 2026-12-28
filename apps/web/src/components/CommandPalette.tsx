@@ -84,6 +84,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  MicIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -175,6 +176,7 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { useStartQuickDictation } from "../speech/useQuickDictation";
 import {
   appendBrowsePathSegment,
   findProjectByPath,
@@ -590,6 +592,7 @@ function OpenCommandPaletteDialog(props: {
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const startQuickDictation = useStartQuickDictation();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
@@ -786,7 +789,6 @@ function OpenCommandPaletteDialog(props: {
     activeDraftThread,
     activeThread: activeThread ?? undefined,
     defaultProjectRef,
-    handleNewThread,
   });
   const providersByEnvironment = useEnvironmentProviders();
   const connectedEnvironmentIds = new Set(
@@ -1643,6 +1645,32 @@ function OpenCommandPaletteDialog(props: {
         },
       });
     }
+
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:dictate-new-thread",
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        title: gt`Dictate to a new thread`,
+        icon: <MicIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const projectRef = resolveThreadActionProjectRef({
+            activeDraftThread,
+            activeThread: activeThread ?? undefined,
+            defaultProjectRef,
+          });
+          startQuickDictation({ kind: "new-thread", projectRef: projectRef ?? undefined });
+        },
+      },
+      {
+        kind: "action",
+        value: "action:dictate-assistant",
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        title: gt`Dictate to Assistant`,
+        icon: <MicIcon className={ITEM_ICON_CLASS} />,
+        run: async () => startQuickDictation({ kind: "assistant" }),
+      },
+    );
 
     actionItems.push({
       kind: "submenu",

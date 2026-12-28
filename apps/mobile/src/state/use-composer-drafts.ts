@@ -165,6 +165,11 @@ export function useComposerDraftResetGeneration(draftKey: string | null): () => 
   return () => Math.max(selected.generation, appAtomRegistry.get(atom));
 }
 
+/** The reset stamp of a draft that no editor shows. */
+export function readComposerDraftReset(draftKey: string): number {
+  return appAtomRegistry.get(composerDraftResetAtom(draftKey));
+}
+
 export function rememberComposerDraftSelection(
   draftKey: string,
   text: string,

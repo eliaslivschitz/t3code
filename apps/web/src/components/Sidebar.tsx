@@ -292,6 +292,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
+import { useStartQuickDictation } from "../speech/useQuickDictation";
 import { requestAssistant, resolveAssistantThread } from "@t3tools/client-runtime/voice-input";
 import { useLiveCall } from "../speech/liveCall";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1509,8 +1510,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     setDraggedProjectKey(null);
   });
-  const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
-    if (isMobile) setOpenMobile(false);
+  const startQuickDictation = useStartQuickDictation();
+  const projectFolderTarget = (group: SidebarProjectSnapshot) => {
     const [entry] = buildSidebarProjectPickerEntries({
       groups: [group],
       preferredProjectRef: resolveThreadActionProjectRef({
@@ -1519,7 +1520,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }),
     });
     const target = entry?.targetProject ?? group;
-    void handleNewThread(readNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)));
+    return scopeProjectRef(target.environmentId, target.id);
+  };
+  const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    void handleNewThread(readNewThreadProjectRef(projectFolderTarget(group)));
+  });
+  const dictateInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    startQuickDictation({ kind: "new-thread", projectRef: projectFolderTarget(group) });
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -3822,9 +3831,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopeGroups.length,
     projectGroups.length,
   );
-  const handleNewThreadClick = (event?: ReactMouseEvent) => {
-    const scopedProjectRef = resolveScopedNewThreadProjectRef({
-      shiftKey: event?.shiftKey ?? false,
+  const scopedNewThreadProjectRef = (shiftKey: boolean) =>
+    resolveScopedNewThreadProjectRef({
+      shiftKey,
       scopedProjectGroups:
         hasEnvironmentFilter && scopeGroups.length === 1
           ? scopeGroups
@@ -3833,6 +3842,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : scopedProjectGroups,
       viewed,
     });
+  // A held button records at once, so it never asks for a project; the pill names the one it took.
+  const dictateNewThread = () => {
+    if (isMobile) setOpenMobile(false);
+    startQuickDictation({
+      kind: "new-thread",
+      projectRef:
+        scopedNewThreadProjectRef(false) ??
+        resolveThreadActionProjectRef({
+          activeDraftThread: newThreadContext.activeDraftThread,
+          activeThread: newThreadContext.activeThread ?? undefined,
+          defaultProjectRef: newThreadContext.defaultProjectRef,
+        }) ??
+        undefined,
+    });
+  };
+  const handleNewThreadClick = (event?: ReactMouseEvent) => {
+    const scopedProjectRef = scopedNewThreadProjectRef(event?.shiftKey ?? false);
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
       void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
@@ -3936,6 +3962,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onHoldNewThread={dictateNewThread}
+              onHoldAssistant={() => {
+                if (isMobile) setOpenMobile(false);
+                startQuickDictation({ kind: "assistant" });
+              }}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
@@ -4484,6 +4515,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onDictateNewThread={dictateInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

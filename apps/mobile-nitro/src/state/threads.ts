@@ -360,6 +360,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** Kept by a sender that may repeat the same send. */
+    readonly ids?: { readonly messageId: MessageId; readonly commandId: CommandId };
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
   },
@@ -408,9 +410,10 @@ export function sendMessage(
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
+        ...(input.ids ? { commandId: input.ids.commandId } : {}),
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: input.ids?.messageId ?? MessageId.make(randomUUID()),
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,

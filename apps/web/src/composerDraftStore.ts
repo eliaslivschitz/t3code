@@ -755,6 +755,8 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
+      /** Leaves the project's own draft alone: New thread keeps opening that one. */
+      unmapped?: boolean;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -1790,6 +1792,7 @@ export function resolveComposerDraftKey(
 }
 
 const QUEUED_RUN_EDIT_DRAFT_PREFIX = "queued-edit:";
+const DICTATED_MESSAGE_DRAFT_PREFIX = "dictated:";
 
 // Thread and run ids both contain colons, so the run id is encoded to keep the thread key parseable.
 export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string): DraftId {
@@ -1798,9 +1801,22 @@ export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string):
   );
 }
 
+/** A message dictated for a thread, kept apart from the text its own composer holds. */
+export function dictatedMessageDraftId(threadRef: ScopedThreadRef, id: string): DraftId {
+  return DraftId.make(`${DICTATED_MESSAGE_DRAFT_PREFIX}${scopedThreadKey(threadRef)}:${id}`);
+}
+
+export function dictatedMessageThreadRef(draftId: string): ScopedThreadRef | null {
+  return draftThreadRef(draftId, DICTATED_MESSAGE_DRAFT_PREFIX);
+}
+
 function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
-  if (!draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) return null;
-  const rest = draftId.slice(QUEUED_RUN_EDIT_DRAFT_PREFIX.length);
+  return draftThreadRef(draftId, QUEUED_RUN_EDIT_DRAFT_PREFIX);
+}
+
+function draftThreadRef(draftId: string, prefix: string): ScopedThreadRef | null {
+  if (!draftId.startsWith(prefix)) return null;
+  const rest = draftId.slice(prefix.length);
   return parseScopedThreadKey(rest.slice(0, rest.lastIndexOf(":")));
 }
 
@@ -1810,8 +1826,12 @@ export function questionAttachmentDraftEnvironmentPrefix(environmentId: Environm
 
 function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {
   return (
-    (queuedRunEditThreadRef(draftKey) ?? parseScopedThreadKey(draftKey))?.environmentId ===
-      environmentId || draftKey.startsWith(questionAttachmentDraftEnvironmentPrefix(environmentId))
+    (
+      queuedRunEditThreadRef(draftKey) ??
+      dictatedMessageThreadRef(draftKey) ??
+      parseScopedThreadKey(draftKey)
+    )?.environmentId === environmentId ||
+    draftKey.startsWith(questionAttachmentDraftEnvironmentPrefix(environmentId))
   );
 }
 
@@ -1829,6 +1849,7 @@ function resolveComposerThreadId(
   return (
     state.draftThreadsByThreadKey[normalizedTarget]?.threadId ??
     queuedRunEditThreadRef(normalizedTarget)?.threadId ??
+    dictatedMessageThreadRef(normalizedTarget)?.threadId ??
     null
   );
 }
@@ -3210,6 +3231,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
+            if (options?.unmapped) {
+              return {
+                draftThreadsByThreadKey: {
+                  ...state.draftThreadsByThreadKey,
+                  [draftId]: nextDraftThread,
+                },
+              };
+            }
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
               nextDraftThread.group?.id,

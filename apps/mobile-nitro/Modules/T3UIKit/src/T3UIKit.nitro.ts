@@ -9,6 +9,15 @@ export interface ChoiceOption {
   readonly selected: boolean;
 }
 
+/** A button in {@linkcode T3UIKit.showQuickPill}: `text` replaces the symbol when it has any. */
+export interface QuickPillAction {
+  readonly id: string;
+  readonly title: string;
+  readonly systemImage: string;
+  readonly text: string;
+  readonly primary: boolean;
+}
+
 /** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
 export interface AlertButton {
   readonly title: string;
@@ -124,13 +133,16 @@ export declare class T3UIKit extends HybridObject {
   /**
    * Replaces the app's UITabBar with apps/mobile's phone tab bar: a glass capsule of icon tabs
    * (each labelled with its tab title for VoiceOver) and a glass compose circle beside it that
-   * calls `onPress`. `selectedSystemImages` holds each tab's selected-state symbol, or "" for none.
+   * calls `onPress`, or `onLongPress` with `longPressHint` for VoiceOver when it is held.
+   * `selectedSystemImages` holds each tab's selected-state symbol, or "" for none.
    */
   installComposeTab(
     title: string,
     systemImage: string,
     selectedSystemImages: string[],
+    longPressHint: string,
     onPress: () => void,
+    onLongPress: () => void,
   ): void;
 
   /** The app's language for the native alerts' own Cancel and OK buttons. */
@@ -355,6 +367,24 @@ export declare class T3UIKit extends HybridObject {
 
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
+
+  /**
+   * Shows or updates the recording a held button started, above the tab bar of every screen.
+   * `kind` is `recording`, `busy`, `error` or `plain`. A new `status` is read out; the time and
+   * level from `updateQuickPill` are not.
+   */
+  showQuickPill(
+    title: string,
+    status: string,
+    kind: string,
+    actions: QuickPillAction[],
+    onAction: (id: string) => void,
+  ): void;
+
+  /** The recording's time and its microphone level from 0 to 1. */
+  updateQuickPill(time: string, level: number): void;
+
+  hideQuickPill(): void;
 
   /**
    * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors

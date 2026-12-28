@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
+import { useQuickDictation } from "../../speech/quickDictation";
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
@@ -13,6 +14,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { resolveSpeechPresentation, StopGlyph, useQuietNoSpeech } from "./ComposerSpeechButton";
+import { QuickDictationPill } from "./QuickDictationPill";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE } from "./VoiceInputPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -26,13 +28,21 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const m = useMessages();
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target } = useVoiceInputSessionSnapshot(session);
+  const quick = useQuickDictation();
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
   const heardNothing = useQuietNoSpeech(
-    hidden || presented || !session ? IDLE_VOICE_STATE : state,
+    hidden || presented || !session || quick.delivery ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
-  if (hidden || !session || !target || state.phase === "idle" || presented) return null;
+  if (hidden) return null;
+  if (quick.delivery || quick.sent)
+    return (
+      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
+        <QuickDictationPill />
+      </div>
+    );
+  if (!session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
   const threadLabel = target.label ?? gt`Untitled thread`;
   const status =

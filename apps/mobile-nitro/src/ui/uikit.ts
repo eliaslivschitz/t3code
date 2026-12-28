@@ -1,4 +1,4 @@
-import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, type QuickPillAction, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -49,10 +49,19 @@ export function installComposeTab(
   title: string,
   systemImage: string,
   selectedSystemImages: ReadonlyArray<string>,
+  longPressHint: string,
   onPress: () => void,
+  onLongPress: () => void,
 ): void {
   native ??= new T3UIKit();
-  native.installComposeTab(title, systemImage, [...selectedSystemImages], onPress);
+  native.installComposeTab(
+    title,
+    systemImage,
+    [...selectedSystemImages],
+    longPressHint,
+    onPress,
+    onLongPress,
+  );
 }
 
 /** See T3UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
@@ -435,3 +444,25 @@ export function hideVoicePill(): void {
   native ??= new T3UIKit();
   native.hideVoicePill();
 }
+
+/** See T3UIKit.showQuickPill. */
+export const quickPill = {
+  show(input: {
+    readonly title: string;
+    readonly status: string;
+    readonly kind: "recording" | "busy" | "error" | "plain";
+    readonly actions: QuickPillAction[];
+    readonly onAction: (id: string) => void;
+  }): void {
+    native ??= new T3UIKit();
+    native.showQuickPill(input.title, input.status, input.kind, input.actions, input.onAction);
+  },
+  update(time: string, level: number): void {
+    native ??= new T3UIKit();
+    native.updateQuickPill(time, level);
+  },
+  hide(): void {
+    native ??= new T3UIKit();
+    native.hideQuickPill();
+  },
+};

@@ -75,6 +75,7 @@ vi.mock("./threadOutbox.ts", () => ({
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
+vi.mock("./vcs.ts", () => ({ vcsEnvironment: {} }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>

@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import { T, useGT } from "gt-react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Platform, Pressable, View } from "react-native";
@@ -8,6 +9,7 @@ import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadHomeProjects } from "./ThreadHomeProjects";
+import { useAdaptiveWorkspaceLayout } from "./adaptive-workspace-context";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
 
 export function WorkspaceEmptyDetail(props: {
@@ -16,6 +18,7 @@ export function WorkspaceEmptyDetail(props: {
   readonly onAddConnection?: () => void;
 }) {
   const gt = useGT();
+  const { dictateNewThread } = useAdaptiveWorkspaceLayout();
   const pullRequests = props.tab === "pullRequests";
   const issues = props.tab === "issues";
   const settings = props.tab === "settings";
@@ -65,10 +68,18 @@ export function WorkspaceEmptyDetail(props: {
               </Text>
               {props.onStartNewTask ? (
                 Platform.OS === "android" ? (
-                  <NewThreadButton extended className="mt-2" onPress={props.onStartNewTask} />
+                  <NewThreadButton
+                    extended
+                    className="mt-2"
+                    onPress={props.onStartNewTask}
+                    onLongPress={dictateNewThread}
+                  />
                 ) : (
                   <Pressable
+                    accessibilityHint={gt`Hold to dictate`}
                     accessibilityRole="button"
+                    delayLongPress={QUICK_DICTATION_HOLD_MS}
+                    onLongPress={dictateNewThread}
                     className="mt-2 flex-row items-center gap-2 rounded-full bg-primary px-5 py-3 active:opacity-70"
                     onPress={props.onStartNewTask}
                   >

@@ -69,6 +69,13 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
+const DICTATED_MARKER = "~dictated~";
+
+/** Words dictated to a thread from elsewhere wait in a draft of their own until they are sent. */
+export function dictatedDraftKey(threadKey: string, messageId: string): string {
+  return `${threadKey}${DICTATED_MARKER}${messageId}`;
+}
+
 /** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
   return draft === undefined || draft.text.trim() === "";
@@ -145,10 +152,22 @@ function load() {
         );
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
+      // Words dictated to a thread and never sent follow what its composer already holds.
+      for (const [key, { text }] of Object.entries(saved)) {
+        const marker = key.indexOf(DICTATED_MARKER);
+        if (marker === -1 || key in current) continue;
+        delete drafts[key];
+        const threadKey = key.slice(0, marker);
+        const draft = drafts[threadKey] ?? EMPTY_DRAFT;
+        drafts[threadKey] = { ...draft, text: joinDraftTexts(draft.text, text) };
+      }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
   return loading;
 }
+
+export const joinDraftTexts = (first: string, second: string): string =>
+  [first, second].filter((text) => text.trim() !== "").join("\n\n");
 
 function save() {
   // After the read, so a save never drops drafts the file holds.

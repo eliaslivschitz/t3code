@@ -86,6 +86,7 @@ import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { openStudio } from "../studio/openStudio";
+import { useStartQuickDictation } from "../voice-input/useQuickDictation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -104,6 +105,8 @@ const ROW_MIN_HEIGHT = 50;
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
+  dictateNewThread: "mic",
+  dictateAssistant: "mic",
   projects: "folder",
   addProject: "folder.badge.plus",
   settings: "gearshape",
@@ -256,6 +259,7 @@ export function CommandPalette(props: {
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
+  const dictate = useStartQuickDictation();
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = usePaletteThreadShells();
@@ -345,6 +349,20 @@ export function CommandPalette(props: {
         title: gt`New thread in…`,
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
+      },
+      {
+        key: "dictateNewThread",
+        kind: "action",
+        title: gt`Dictate to a new thread`,
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        run: () => runCommand("dictateNewThread"),
+      },
+      {
+        key: "dictateAssistant",
+        kind: "action",
+        title: gt`Dictate to Assistant`,
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        run: () => dictate({ kind: "assistant" }),
       },
       ...(projectsBesideList
         ? []
@@ -649,6 +667,7 @@ export function CommandPalette(props: {
     projects,
     sidebarOrderedProjects,
     runCommand,
+    dictate,
     savedConnectionsById,
     selectDetail,
     startTriage,

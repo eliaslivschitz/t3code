@@ -18,6 +18,21 @@ export {
 } from "./assistantCall.ts";
 export { createFloatingDictation, isFloatingDictation } from "./floatingDictation.ts";
 export {
+  createQuickDictation,
+  QUICK_DICTATION_HOLD_MS,
+  quickDictationDestinationText,
+  quickDictationFailure,
+  quickDictationRefusalText,
+  quickDictationStatusText,
+  quickDictationTime,
+  type QuickDictation,
+  type QuickDictationDelivery,
+  type QuickDictationDestination,
+  type QuickDictationIntent,
+  type QuickDictationRefusal,
+  type QuickDictationSnapshot,
+} from "./quickDictation.ts";
+export {
   VoiceInputController,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,

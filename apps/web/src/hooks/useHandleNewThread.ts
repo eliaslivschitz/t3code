@@ -125,6 +125,8 @@ export function createNewThreadHandler(router: AnyRouter) {
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
        */
       group?: ThreadGroup;
+      /** Allocates exactly this draft and opens nothing. No existing draft is reused or replaced. */
+      fresh?: { readonly draftId: DraftId; readonly threadId: ThreadId };
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -305,7 +307,8 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (emptyStoredDraftThread) {
+    const fresh = options?.fresh;
+    if (emptyStoredDraftThread && !fresh) {
       return (async () => {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
@@ -385,6 +388,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !fresh &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -415,8 +419,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
     }
 
-    const draftId = newDraftId();
-    const threadId = newThreadId();
+    const { draftId, threadId } = fresh ?? { draftId: newDraftId(), threadId: newThreadId() };
     const createdAt = new Date().toISOString();
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
@@ -434,6 +437,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
+        ...(fresh ? { unmapped: true } : {}),
       });
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
@@ -442,6 +446,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      if (fresh) return fresh;
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

@@ -9,12 +9,11 @@ import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { startNewChat } from "../../state/newChat.ts";
+import { newChatInProject, readNewChatCheckout, startNewChat } from "../../state/newChat.ts";
 import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { appAtomRegistry, waitForValue } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -87,24 +86,6 @@ interface Reply {
   readonly message?: string;
 }
 
-/** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
-function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise<A | null> {
-  const current = appAtomRegistry.get(atom);
-  if (current !== null) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      unsubscribe();
-      resolve(null);
-    }, timeoutMs);
-    const unsubscribe = appAtomRegistry.subscribe(atom, (value) => {
-      if (value === null) return;
-      clearTimeout(timeout);
-      unsubscribe();
-      resolve(value);
-    });
-  });
-}
-
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
@@ -153,19 +134,9 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           message: m(msg("That project didn't load. Check that its environment is connected.")),
         };
       }
-      // The composer reads the project's refs first; without them a non-Git project could get
-      // its default worktree mode.
-      const refs = await waitForValue(
-        Atom.map(
-          vcsEnvironment.listRefs({
-            environmentId: request.environmentId,
-            input: { cwd: project.workspaceRoot, limit: 100 },
-          }),
-          (result) => (AsyncResult.isSuccess(result) ? result.value : null),
-        ),
-      );
       // Like the composer, don't guess the workspace mode without the branches.
-      if (refs === null) {
+      const checkout = await readNewChatCheckout(project);
+      if (checkout === null) {
         return {
           ok: false,
           message: m(msg("T3 Code couldn't read the project's branches. Try again.")),
@@ -174,23 +145,10 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       if (expired()) return expiredReply();
       const threadId = ThreadId.make(randomUUID());
       const started = await startNewChat({
-        draft: {
-          threadId,
-          environmentId: request.environmentId,
-          projectId: request.projectId,
-          projectExplicit: true,
-          workspaceMode: null,
-          workspaceModeExplicit: false,
-          baseBranch: null,
-          startFromOrigin: null,
-          repositories: null,
-        },
+        draft: newChatInProject({ ...request, threadId }),
         text: request.text,
         attachments: [],
-        currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
-        isGitRepo: refs.isRepo,
-        // As in the composer before it lists the folders: the server plans the worktree.
-        tracksGitRepositories: (project.trackedFolders?.length ?? 0) > 0,
+        ...checkout,
       });
       if (started.failure !== null) return { ok: false, message: started.failure };
       if (!started.queued)

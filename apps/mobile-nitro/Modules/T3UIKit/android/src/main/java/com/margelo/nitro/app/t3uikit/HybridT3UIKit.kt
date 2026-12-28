@@ -429,9 +429,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     title: String,
     systemImage: String,
     selectedSystemImages: Array<String>,
+    longPressHint: String,
     onPress: Callback<() -> Unit>,
+    onLongPress: Callback<() -> Unit>,
   ) {
     composeTabCallback = onPress
+    composeLongPress = longPressHint to onLongPress
+    AndroidNavigationChrome.addListener(attachComposeLongPress)
     AndroidNavigationChrome.setComposeAction(title) { onPress.callAndForget() }
   }
 
@@ -1549,6 +1553,29 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun showQuickPill(
+    title: String,
+    status: String,
+    kind: String,
+    actions: Array<QuickPillAction>,
+    onAction: Callback<(id: String) -> Unit>,
+  ) {
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      val density = activity.resources.displayMetrics.density
+      val bottom = voicePillBottom(activity.window.decorView) { (it * density).toInt() }
+      QuickPill.show(activity, bottom, title, status, kind, actions, onAction)
+    }
+  }
+
+  override fun updateQuickPill(time: String, level: Double) {
+    mainHandler.post { QuickPill.update(time, level) }
+  }
+
+  override fun hideQuickPill() {
+    mainHandler.post { QuickPill.hide() }
+  }
+
   override fun setAndroidNavigationStyle(style: String) {
     mainHandler.post {
       applyTextInputColors(style)
@@ -1622,6 +1649,22 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var hardwareCommandCallback: Callback<(command: String) -> Unit>? = null
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
+    private var composeLongPress: Pair<String, Callback<() -> Unit>>? = null
+
+    // The navigator makes a new compose button whenever the tabs change.
+    private val attachComposeLongPress: () -> Unit = {
+      val button = AndroidNavigationChrome.composeFab?.get()
+      val longPress = composeLongPress
+      if (button != null && longPress != null) {
+        button.labelLongPress(longPress.first)
+        // JavaScript gives the one haptic tick when it accepts the hold.
+        button.isHapticFeedbackEnabled = false
+        button.setOnLongClickListener {
+          longPress.second.callAndForget()
+          true
+        }
+      }
+    }
 
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false

@@ -39,7 +39,9 @@ vi.mock("../platform/native.ts", () => ({
             context: { version: 1, records: [threadContextRecord(ref, "Build")] },
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
+          "env:spoken~dictated~message-1": { text: "Dictated and never sent" },
           "env:typing": { text: "Unsent draft" },
+          "env:typing~dictated~message-2": { text: "Also dictated" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
@@ -93,14 +95,17 @@ it("keeps the follow-up typed while a failed send was pending", () => {
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
 
-it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
+it("returns what was left unsent at quit to its thread's composer", async () => {
   await waitForComposerDraftsLoaded();
 
   // The queued message keeps its attachment, so its chip stays behind.
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
-  expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  // An edit gives way to what the composer holds; dictated words exist nowhere else.
+  expect(readComposerDraft("env:typing").text).toBe("Unsent draft\n\nAlso dictated");
+  expect(readComposerDraft("env:spoken").text).toBe("Dictated and never sent");
+  expect(readComposerDraft("env:spoken~dictated~message-1").text).toBe("");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });
 

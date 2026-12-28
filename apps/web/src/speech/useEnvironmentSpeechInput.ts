@@ -104,7 +104,7 @@ const INITIAL_SETUP = {
 
 // Every mounted editor shares one status probe per destination; starting a recording refreshes it.
 const statusProbes = new WeakMap<PreparedConnection, Promise<EnvironmentSpeechStatus>>();
-function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
+export function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
   const cached = refresh ? undefined : statusProbes.get(prepared);
   if (cached) return cached;
   const probe = runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared));

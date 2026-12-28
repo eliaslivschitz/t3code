@@ -25,6 +25,7 @@ function toneColors(theme: Theme, tone: ButtonTone) {
 export function Button(props: {
   readonly label: string;
   readonly onPress: () => void;
+  readonly onLongPress?: () => void;
   readonly tone?: ButtonTone;
   readonly icon?: string;
   readonly disabled?: boolean;
@@ -39,6 +40,7 @@ export function Button(props: {
   return (
     <Pressable
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
       disabled={disabled}
       layout={{
         flexDirection: "row",

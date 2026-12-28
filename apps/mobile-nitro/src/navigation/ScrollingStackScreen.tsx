@@ -12,6 +12,7 @@ import {
   viewPropsSetters,
 } from "nitro-ui-renderer";
 
+import { startQuickDictation } from "../features/voice/quickDictation.ts";
 import { useMessages } from "../i18n/messages.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
@@ -60,6 +61,10 @@ function AssistantButton() {
           return;
         }
         openAppLink({ kind: "thread", environmentId: thread.environmentId, threadId: thread.id });
+      }}
+      longPress={{
+        hint: m(msg("Hold to dictate a message")),
+        run: () => startQuickDictation({ kind: "assistant" }),
       }}
       layout={{ position: "absolute", right: right + 18, bottom }}
     />

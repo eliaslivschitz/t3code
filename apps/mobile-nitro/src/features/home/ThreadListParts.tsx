@@ -377,6 +377,7 @@ export function ProjectFolderHeader(props: {
   readonly dot: ProjectFolderDot | null;
   readonly onToggle: () => void;
   readonly onNewThread?: (() => void) | undefined;
+  readonly onDictateNewThread?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
@@ -439,6 +440,7 @@ export function ProjectFolderHeader(props: {
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
+          onLongPress={props.onDictateNewThread}
           layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="plus" size={14} color={mutedColor} />

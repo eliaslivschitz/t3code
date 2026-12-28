@@ -7,6 +7,7 @@ import {
   onSizeChanged,
   size,
 } from "@expo/ui/jetpack-compose/modifiers";
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { I18nManager, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
@@ -18,6 +19,7 @@ import { resolveScaledTextRole } from "../lib/appearancePreferences";
 export function ScrollComposeButton(props: {
   readonly expanded: boolean;
   readonly onPress: () => void;
+  readonly onLongPress?: (() => void) | undefined;
   readonly size?: number;
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
@@ -91,6 +93,9 @@ export function ScrollComposeButton(props: {
       {/* The visual host is wider than the button; only this target intercepts list touches. */}
       <Pressable
         onPress={props.onPress}
+        delayLongPress={QUICK_DICTATION_HOLD_MS}
+        onLongPress={props.onLongPress}
+        accessibilityHint={props.onLongPress ? gt`Hold to dictate` : undefined}
         accessibilityRole="button"
         accessibilityLabel={gt`New thread`}
         android_ripple={{ foreground: true }}

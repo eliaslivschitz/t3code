@@ -61,6 +61,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
+vi.mock("./quickDictation", () => ({ useQuickDictation: () => ({ delivery: null, sent: null }) }));
+vi.mock("../components/chat/QuickDictationPill", () => ({ QuickDictationPill: () => null }));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {

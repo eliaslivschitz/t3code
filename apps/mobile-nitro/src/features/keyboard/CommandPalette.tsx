@@ -1,3 +1,4 @@
+import { startQuickDictation } from "../voice/quickDictation.ts";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -409,6 +410,31 @@ function OpenCommandPaletteContent() {
         title: m(msg("New thread in…")),
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
+      },
+      {
+        key: "dictateNewThread",
+        kind: "action",
+        title: m(msg("Dictate to a new thread")),
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        run: () =>
+          startQuickDictation({
+            kind: "new-thread",
+            ...(activeThread
+              ? {
+                  projectRef: {
+                    environmentId: activeThread.environmentId,
+                    projectId: activeThread.projectId,
+                  },
+                }
+              : {}),
+          }),
+      },
+      {
+        key: "dictateAssistant",
+        kind: "action",
+        title: m(msg("Dictate to Assistant")),
+        searchTerms: ["voice", "record", "speak", "microphone"],
+        run: () => startQuickDictation({ kind: "assistant" }),
       },
       {
         key: "addProject",

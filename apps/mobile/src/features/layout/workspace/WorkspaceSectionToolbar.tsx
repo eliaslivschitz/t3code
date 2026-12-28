@@ -10,6 +10,7 @@ import { NAVIGATION_TAB_ICONS, WORKSPACE_TAB_LABELS } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
+import { HoldToolbarButton } from "./HoldToolbarButton";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import {
   buildWorkspaceAppEntries,
@@ -109,13 +110,9 @@ export function WorkspaceSectionToolbar({
     <>
       {showCompose && compose !== null ? (
         <Toolbar placement="right">
-          <Toolbar.Button
-            identifier="workspace-compose"
-            accessibilityLabel={compose.label}
-            icon="square.and.pencil"
-            onPress={compose.onPress}
-            separateBackground
-          />
+          <Toolbar.Custom>
+            <HoldToolbarButton icon="square.and.pencil" {...compose} />
+          </Toolbar.Custom>
         </Toolbar>
       ) : null}
       {sidebarTabs === "toolbar" ? (

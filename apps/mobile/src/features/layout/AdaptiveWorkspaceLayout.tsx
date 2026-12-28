@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 import { useOpenAssistant } from "../voice-input/AssistantButton";
+import { useStartQuickDictation } from "../voice-input/useQuickDictation";
 import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
 import {
   WorkspaceColumnsRendererContext,
@@ -16,7 +17,12 @@ import {
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
-import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type SidebarProjectGroupingMode,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -148,6 +154,7 @@ function useStableActions(actions: Required<AdaptiveWorkspaceActions>): Adaptive
   });
   const [stable] = useState((): AdaptiveWorkspaceActions => ({
     startNewTask: () => latest.current.startNewTask(),
+    dictateNewThread: () => latest.current.dictateNewThread(),
     selectDetail: (detail, sheet) => latest.current.selectDetail(detail, sheet),
     registerWorkspaceInspector: (content, routeKey, revealKey) =>
       latest.current.registerWorkspaceInspector(content, routeKey, revealKey),
@@ -607,7 +614,8 @@ function AdaptiveWorkspaceLayoutContent(
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const openAssistant = useOpenAssistant(handleSelectDetail);
-  const handleStartNewTask = () => {
+  const dictate = useStartQuickDictation();
+  const resolveNewTaskDestination = (askForProject: boolean) => {
     const state = rootStackState(navigation);
     const currentRoute = workspaceRoutesOf(
       state?.routes.slice(0, state.index + 1) ?? [],
@@ -654,10 +662,10 @@ function AdaptiveWorkspaceLayoutContent(
         .filter((environment) => environment.connectionState === "connected")
         .map((environment) => environment.environmentId),
     );
-    const destination = newTaskDestination({
+    return newTaskDestination({
       projects,
       requestId: uuidv4(),
-      useLastProject: saved?.useLastProjectForNewThreads,
+      useLastProject: !askForProject || saved?.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : openProject,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
@@ -670,6 +678,9 @@ function AdaptiveWorkspaceLayoutContent(
       lastProject: saved?.lastThreadProject,
       onReadyMachine: readNewThreadProject,
     });
+  };
+  const handleStartNewTask = () => {
+    const destination = resolveNewTaskDestination(true);
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
       navigation.dispatch(CommonActions.navigate("NewTaskProject"));
@@ -677,6 +688,26 @@ function AdaptiveWorkspaceLayoutContent(
     }
     handleSelectThreadRoute(destination);
   };
+  const handleDictateNewThread = () => {
+    // A held button records at once, so it never stops to ask for a project.
+    const { environmentId, projectId } = resolveNewTaskDestination(false).draft;
+    dictate({
+      kind: "new-thread",
+      ...(environmentId && projectId
+        ? {
+            projectRef: {
+              environmentId: EnvironmentId.make(environmentId),
+              projectId: ProjectId.make(projectId),
+            },
+          }
+        : {}),
+    });
+  };
+
+  useHardwareKeyboardCommand("dictateNewThread", () => {
+    handleDictateNewThread();
+    return true;
+  });
 
   useHardwareKeyboardCommand("newTask", () => {
     handleStartNewTask();
@@ -969,6 +1000,7 @@ function AdaptiveWorkspaceLayoutContent(
 
   const actions = useStableActions({
     startNewTask: handleStartNewTask,
+    dictateNewThread: handleDictateNewThread,
     selectDetail: handleSelectDetail,
     registerWorkspaceInspector,
     setPrimarySidebarSearchQuery,

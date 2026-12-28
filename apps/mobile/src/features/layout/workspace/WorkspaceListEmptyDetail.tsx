@@ -7,10 +7,11 @@ import { useHardwareBack } from "../../../lib/backHandler";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { useEmbeddedProjectHeader } from "../../projects/projectHeader";
 import { useProjectDirectoryLayout } from "../../projects/useProjectDirectoryLayout";
-import { useWorkspacePaneState } from "../adaptive-workspace-context";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { ProjectPaneBreadcrumb } from "../ProjectDirectoryRoute";
 import { useProjectPane } from "../useProjectPane";
 import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
+import { HoldToolbarButton } from "./HoldToolbarButton";
 
 /**
  * The thread list's route in split view, where the list is the sidebar beside it: the projects
@@ -23,6 +24,7 @@ export function WorkspaceListEmptyDetail(props: {
 }) {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
+  const { dictateNewThread } = useAdaptiveWorkspaceLayout();
   const { drilled, exit } = useProjectPane();
   const { hideBarTitle, projectHeader } = useProjectDirectoryLayout();
   const header = useEmbeddedProjectHeader();
@@ -46,11 +48,15 @@ export function WorkspaceListEmptyDetail(props: {
         }}
       />
       <Toolbar placement="left">
-        <Toolbar.Button
-          accessibilityLabel={gt`New task`}
-          icon="square.and.pencil"
-          onPress={props.onStartNewTask}
-        />
+        <Toolbar.Custom>
+          <HoldToolbarButton
+            icon="square.and.pencil"
+            label={gt`New task`}
+            hint={gt`Hold to dictate`}
+            onPress={props.onStartNewTask}
+            onLongPress={dictateNewThread}
+          />
+        </Toolbar.Custom>
       </Toolbar>
       <AppBar
         embedded

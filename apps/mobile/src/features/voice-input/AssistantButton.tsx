@@ -3,11 +3,12 @@ import * as Option from "effect/Option";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { mobileLiveNotebook } from "./geminiLiveNotebook";
 import { mobileAssistantPipelines, openMobileAssistantInput } from "./assistantPipeline";
-import { hasStudio, openStudioAt } from "../studio/openStudio";
+import { openStudioAt } from "../studio/openStudio";
 import { useLiveThreadTools } from "./useLiveThreadTools";
 import {
   assistantRequest,
   assistantCallOptions,
+  QUICK_DICTATION_HOLD_MS,
   liveCallFailureText,
   takeAssistantRequest,
   liveProviderNames,
@@ -26,6 +27,7 @@ import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContex
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { voiceInputAtom } from "./VoiceInputProvider";
 import { liveCallSession } from "./geminiLiveMobileSession";
+import { useStartQuickDictation } from "./useQuickDictation";
 
 export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDetail>) {
   const gt = useGT();
@@ -149,6 +151,7 @@ export function useOpenAssistant(select?: ReturnType<typeof useSelectWorkspaceDe
 export function AssistantButton(props: { size: number; style: ViewStyle }) {
   const gt = useGT();
   const open = useOpenAssistant();
+  const dictate = useStartQuickDictation();
   const session = liveCallSession();
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   if (snapshot.call) return null;
@@ -156,10 +159,11 @@ export function AssistantButton(props: { size: number; style: ViewStyle }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`T3 Assistant`}
-      accessibilityHint={hasStudio() ? gt`Hold to choose an assistant pipeline` : undefined}
-      onLongPress={
-        hasStudio() ? () => openStudioAt({ feature: "assistant", at: "select" }) : undefined
-      }
+      accessibilityHint={gt`Hold to dictate a message`}
+      accessibilityActions={[{ name: "longpress", label: gt`Dictate to Assistant` }]}
+      onAccessibilityAction={() => dictate({ kind: "assistant" })}
+      delayLongPress={QUICK_DICTATION_HOLD_MS}
+      onLongPress={() => dictate({ kind: "assistant" })}
       onPress={open}
       className="absolute items-center justify-center rounded-full border border-border bg-card shadow-md active:opacity-70"
       style={{ width: props.size, height: props.size, ...props.style }}

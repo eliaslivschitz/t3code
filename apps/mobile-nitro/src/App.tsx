@@ -32,6 +32,8 @@ import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayou
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { installDoneThreadAppBadge } from "./features/notifications/appBadgeSync.ts";
+import { startQuickDictation } from "./features/voice/quickDictation.ts";
+import { QuickDictationPill } from "./features/voice/QuickDictationPill.tsx";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageBreakdownScreen } from "./features/usage/UsageBreakdownScreen.tsx";
@@ -229,6 +231,7 @@ export function App() {
       </NavigationContainer>
       <WelcomeCoordinator />
       <GlobalVoiceInputControl />
+      <QuickDictationPill />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
   );
@@ -277,6 +280,7 @@ function TabsScreen() {
     tabsEdited || !homeTab ? "SettingsTab" : ROUTE_FOR_TAB[homeTab];
 
   const composeTitle = m(msg("New chat"));
+  const holdHint = m(msg("Hold to dictate"));
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
 
@@ -290,11 +294,18 @@ function TabsScreen() {
     ) as ReadonlyArray<NavigationTab>;
     // Selected-state symbols per tab, in active tab order: Chats fills its bubble like apps/mobile.
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));
-    installComposeTab(composeTitle, "square.and.pencil", selectedSymbols, () => {
-      beginNewChat();
-      openNewChatWithDraft();
-    });
-  }, [composeTitle, visibleTabsKey]);
+    installComposeTab(
+      composeTitle,
+      "square.and.pencil",
+      selectedSymbols,
+      holdHint,
+      () => {
+        beginNewChat();
+        openNewChatWithDraft();
+      },
+      () => startQuickDictation({ kind: "new-thread" }),
+    );
+  }, [composeTitle, holdHint, visibleTabsKey]);
 
   useEffect(() => setAlertButtonTitles(cancelTitle, okTitle), [cancelTitle, okTitle]);
 

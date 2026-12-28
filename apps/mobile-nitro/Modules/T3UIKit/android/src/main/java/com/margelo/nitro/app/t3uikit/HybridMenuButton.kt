@@ -24,6 +24,7 @@ private constructor(
 
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
+  private var onLongPressListener: Callback<() -> Unit>? = null
 
   override fun setOnSelect(listener: Callback<(id: String) -> Unit>?) {
     onSelectListener = listener
@@ -31,6 +32,15 @@ private constructor(
 
   override fun setOnPress(listener: Callback<() -> Unit>?) {
     onPressListener = listener
+  }
+
+  override fun setOnLongPress(hint: String, listener: Callback<() -> Unit>?) {
+    onLongPressListener = listener
+    nativeState.view.apply {
+      // JavaScript gives the one haptic tick when it accepts the hold.
+      isHapticFeedbackEnabled = listener == null
+      labelLongPress(hint)
+    }
   }
 
   private fun showPopup() {
@@ -58,7 +68,11 @@ private constructor(
       }
     }
     view.setOnLongClickListener {
-      if (opensOnLongPress && items.isNotEmpty()) {
+      val onLongPress = onLongPressListener
+      if (onLongPress != null) {
+        onLongPress.callAndForget()
+        true
+      } else if (opensOnLongPress && items.isNotEmpty()) {
         showPopup()
         true
       } else {

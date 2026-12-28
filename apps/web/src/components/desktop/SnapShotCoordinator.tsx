@@ -328,7 +328,6 @@ function Active({
       activeDraftThread,
       activeThread: activeThread ?? undefined,
       defaultProjectRef,
-      handleNewThread,
     });
     if (!projectRef) return null;
     const created = await handleNewThread(readNewThreadProjectRef(projectRef));

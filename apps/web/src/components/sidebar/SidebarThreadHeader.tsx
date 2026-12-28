@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 
+import { useHoldToDictate } from "~/hooks/useHoldToDictate";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
@@ -19,6 +20,8 @@ export interface SidebarThreadHeaderProps {
   projectScope: ReactNode;
   onAssistant: () => void;
   onNewThread: (event: ReactMouseEvent) => void;
+  onHoldAssistant: () => void;
+  onHoldNewThread: () => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
   newThreadInProjectShortcutLabel: string | null | undefined;
@@ -39,6 +42,8 @@ export function SidebarThreadHeader({
   projectScope,
   onAssistant,
   onNewThread,
+  onHoldAssistant,
+  onHoldNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
   newThreadInProjectShortcutLabel,
@@ -54,6 +59,9 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const assistantHold = useHoldToDictate(onHoldAssistant);
+  const newThreadHold = useHoldToDictate(onHoldNewThread);
+  const holdHint = gt`Hold to dictate`;
   const resultsVisible = searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists =
@@ -107,27 +115,39 @@ export function SidebarThreadHeader({
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
         <div className="flex flex-col items-center gap-1">
-          <SidebarHeaderIconButton label={gt`T3 Assistant`} onClick={onAssistant}>
+          <SidebarHeaderIconButton
+            label={gt`T3 Assistant`}
+            tooltip={
+              <span className="flex flex-col gap-0.5">
+                <span>{gt`T3 Assistant`}</span>
+                <span className="text-muted-foreground">{holdHint}</span>
+              </span>
+            }
+            aria-description={holdHint}
+            onClick={onAssistant}
+            {...assistantHold}
+          >
             <AudioLinesIcon />
           </SidebarHeaderIconButton>
           <SidebarHeaderIconButton
             label={gt`New thread`}
             tooltip={
-              showNewThreadInProjectHint ? (
-                <span className="flex flex-col gap-0.5">
-                  <span>{newThreadLabel}</span>
+              <span className="flex flex-col gap-0.5">
+                <span>{newThreadLabel}</span>
+                <span className="text-muted-foreground">{holdHint}</span>
+                {showNewThreadInProjectHint ? (
                   <span className="text-muted-foreground">
                     {newThreadInProjectShortcutLabel
                       ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
                       : gt`New thread in current project: Shift+click`}
                   </span>
-                </span>
-              ) : (
-                newThreadLabel
-              )
+                ) : null}
+              </span>
             }
+            aria-description={holdHint}
             disabled={newThreadDisabled}
             onClick={onNewThread}
+            {...newThreadHold}
           >
             <SquarePenIcon />
           </SidebarHeaderIconButton>

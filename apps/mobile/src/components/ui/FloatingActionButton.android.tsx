@@ -8,7 +8,8 @@ import {
   Text,
 } from "@expo/ui/jetpack-compose";
 import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/modifiers";
-import { View } from "react-native";
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -35,8 +36,13 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       accessible
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={props.onPress}
+      accessibilityActions={[
+        { name: "activate" },
+        ...(props.onLongPress ? [{ name: "longpress" }] : []),
+      ]}
+      onAccessibilityAction={(event) =>
+        event.nativeEvent.actionName === "longpress" ? props.onLongPress?.() : props.onPress()
+      }
       className={props.className}
       style={props.style}
     >
@@ -79,6 +85,19 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
           tintColorClassName={primary ? "accent-primary-foreground" : "accent-secondary-foreground"}
         />
       </View>
+      {/* Compose's button reports no long press, so a button that has one is pressed here. */}
+      {props.onLongPress ? (
+        <Pressable
+          accessible={false}
+          importantForAccessibility="no"
+          onPress={props.onPress}
+          delayLongPress={QUICK_DICTATION_HOLD_MS}
+          onLongPress={props.onLongPress}
+          android_ripple={{ foreground: true }}
+          className="overflow-hidden rounded-2xl"
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
     </View>
   );
 }

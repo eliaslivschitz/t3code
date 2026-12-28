@@ -1,4 +1,5 @@
 import { useOpenAssistant } from "../../voice-input/AssistantButton";
+import { useStartQuickDictation } from "../../voice-input/useQuickDictation";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -22,6 +23,7 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { isWorkspacePageTab, shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
+import { HoldToolbarButton } from "./HoldToolbarButton";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
@@ -39,6 +41,7 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const openAssistant = useOpenAssistant();
+  const dictate = useStartQuickDictation();
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
@@ -149,7 +152,13 @@ export function WorkspaceToolbar(props: {
   }, [restoreSearch, tabActive, bottomSearch]);
   const bottomCompose =
     deviceType === "duo-unfolded" && bottomSearch && searchVisible && compose !== null;
-  const composeButton = (
+  const heldCompose = compose ? (
+    <Toolbar.Custom>
+      <HoldToolbarButton icon="square.and.pencil" {...compose} />
+    </Toolbar.Custom>
+  ) : null;
+  // The bottom bar takes only native items, which report no hold.
+  const bottomComposeButton = (
     <Toolbar.Button
       identifier="workspace-compose"
       accessibilityLabel={compose?.label}
@@ -163,20 +172,20 @@ export function WorkspaceToolbar(props: {
     !isDuoDevice(deviceType) &&
     !(deviceType === "pad" && layout.usesSplitView) &&
     sidebarTabs !== "picker" &&
-    !floatingTabs ? (
-      <Toolbar.Button
-        accessibilityLabel={compose.label}
-        icon="square.and.pencil"
-        onPress={compose.onPress}
-      />
-    ) : null;
+    !floatingTabs
+      ? heldCompose
+      : null;
   const assistantButton =
     nativeToolbarCompose || headerComposeButton ? (
-      <Toolbar.Button
-        accessibilityLabel={gt`T3 Assistant`}
-        icon="waveform"
-        onPress={openAssistant}
-      />
+      <Toolbar.Custom>
+        <HoldToolbarButton
+          icon="waveform"
+          label={gt`T3 Assistant`}
+          hint={gt`Hold to dictate a message`}
+          onPress={openAssistant}
+          onLongPress={() => dictate({ kind: "assistant" })}
+        />
+      </Toolbar.Custom>
     ) : null;
   const searchButton = foldedSearch ? (
     <Toolbar.Button
@@ -248,7 +257,7 @@ export function WorkspaceToolbar(props: {
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {createNativeHeaderMenu(settingsMenu)}
           {assistantButton}
-          {nativeToolbarCompose ? composeButton : null}
+          {nativeToolbarCompose ? heldCompose : null}
           {headerComposeButton}
         </Toolbar>
       ) : (
@@ -256,7 +265,7 @@ export function WorkspaceToolbar(props: {
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {assistantButton}
-          {nativeToolbarCompose ? composeButton : null}
+          {nativeToolbarCompose ? heldCompose : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
             <Toolbar.Button
@@ -271,7 +280,7 @@ export function WorkspaceToolbar(props: {
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
         {bottomCompose ? <Toolbar.Spacer width={0} /> : null}
-        {bottomCompose ? composeButton : null}
+        {bottomCompose ? bottomComposeButton : null}
       </Toolbar>
     </>
   );

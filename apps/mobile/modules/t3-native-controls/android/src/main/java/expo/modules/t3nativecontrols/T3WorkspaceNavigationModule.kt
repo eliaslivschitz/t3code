@@ -5,7 +5,9 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +53,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -124,7 +129,15 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("actionContentColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.actionContentColor = value
       }
-      Events("onTabSelected", "onAssistant", "onNewThread", "onOverlayChange")
+      Prop("holdTitle") { view: T3WorkspaceNavigationView, value: String -> view.holdTitle = value }
+      Events(
+        "onTabSelected",
+        "onAssistant",
+        "onAssistantLongPress",
+        "onNewThread",
+        "onNewThreadLongPress",
+        "onOverlayChange",
+      )
     }
   }
 }
@@ -139,13 +152,16 @@ class T3WorkspaceNavigationView(
 
   private val onTabSelected by EventDispatcher()
   private val onAssistant by EventDispatcher()
+  private val onAssistantLongPress by EventDispatcher()
   private val onNewThread by EventDispatcher()
+  private val onNewThreadLongPress by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
   var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var assistantTitle by mutableStateOf("")
   var newThreadTitle by mutableStateOf("New thread")
+  var holdTitle by mutableStateOf("")
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -350,12 +366,28 @@ class T3WorkspaceNavigationView(
           }
         }
         if (assistantTitle.isNotEmpty()) {
-          railButton(fraction, assistantTitle, R.drawable.t3_assistant) {
+          railButton(
+            fraction,
+            assistantTitle,
+            R.drawable.t3_assistant,
+            onLongClick = {
+              expanded = false
+              onAssistantLongPress(emptyMap<String, Any>())
+            },
+          ) {
             expanded = false
             onAssistant(emptyMap<String, Any>())
           }
         }
-        railButton(fraction, newThreadTitle, R.drawable.t3_new_thread) {
+        railButton(
+          fraction,
+          newThreadTitle,
+          R.drawable.t3_new_thread,
+          onLongClick = {
+            expanded = false
+            onNewThreadLongPress(emptyMap<String, Any>())
+          },
+        ) {
           expanded = false
           onNewThread(emptyMap<String, Any>())
         }
@@ -372,11 +404,22 @@ class T3WorkspaceNavigationView(
   }
 
   /** The collapsed FAB widens with the rail and reveals its label as it goes. */
+  @OptIn(ExperimentalFoundationApi::class)
   @Composable
-  private fun railButton(fraction: Float, title: String, icon: Int, onClick: () -> Unit) {
+  private fun railButton(
+    fraction: Float,
+    title: String,
+    icon: Int,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit,
+  ) {
+    val system = LocalViewConfiguration.current
+    val holds = remember(system) {
+      object : ViewConfiguration by system {
+        override val longPressTimeoutMillis = HOLD_MILLIS
+      }
+    }
     Surface(
-      onClick = onClick,
-      enabled = newEnabled,
       shape = MaterialTheme.shapes.large,
       color = Color(actionColor),
       contentColor = Color(actionContentColor),
@@ -385,22 +428,36 @@ class T3WorkspaceNavigationView(
         .padding(start = RAIL_INSET, top = 12.dp)
         .height(FAB_SIZE)
         .width(lerp(FAB_SIZE, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
-        .alpha(if (newEnabled) 1f else DISABLED_ALPHA)
-        .semantics { contentDescription = title },
+        .alpha(if (newEnabled) 1f else DISABLED_ALPHA),
     ) {
-      Row(
-        Modifier.padding(start = (FAB_SIZE - ICON_SIZE) / 2).clipToBounds(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(painterResource(icon), contentDescription = null)
-        Text(
-          title,
-          Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
-          style = MaterialTheme.typography.labelLarge,
-          fontSize = (14 * textScale).sp,
-          maxLines = 1,
-          softWrap = false,
-        )
+      CompositionLocalProvider(LocalViewConfiguration provides holds) {
+        Row(
+          Modifier
+            .fillMaxSize()
+            // JavaScript gives the one haptic tick when it accepts the hold.
+            .combinedClickable(
+              enabled = newEnabled,
+              role = Role.Button,
+              onLongClickLabel = holdTitle.ifEmpty { null },
+              onLongClick = onLongClick,
+              hapticFeedbackEnabled = false,
+              onClick = onClick,
+            )
+            .semantics { contentDescription = title }
+            .padding(start = (FAB_SIZE - ICON_SIZE) / 2)
+            .clipToBounds(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(painterResource(icon), contentDescription = null)
+          Text(
+            title,
+            Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
+            style = MaterialTheme.typography.labelLarge,
+            fontSize = (14 * textScale).sp,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
       }
     }
   }
@@ -482,6 +539,8 @@ class T3WorkspaceNavigationView(
     val ICON_SIZE = 24.dp
     val RAIL_SHADOW = 6.dp
     const val DISABLED_ALPHA = 0.4f
+    // Matches QUICK_DICTATION_HOLD_MS, whatever hold length Android is set to.
+    const val HOLD_MILLIS = 500L
 
     // Labels fade in over the second half of the widening, once there is room for them, and
     // fade out over the first half of the narrowing, before the surface clips them.

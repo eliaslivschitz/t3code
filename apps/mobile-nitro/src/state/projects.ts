@@ -7,7 +7,7 @@ import { Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { preferencesAtom } from "./preferences.ts";
-import { appAtomRegistry } from "./registry.ts";
+import { waitForValue } from "./registry.ts";
 import { environmentProjects } from "./threads.ts";
 
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
@@ -36,19 +36,5 @@ export function waitForProject(
   ref: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   timeoutMs = 15_000,
 ): Promise<EnvironmentProject | null> {
-  const atom = environmentProjects.projectAtom(ref);
-  const current = appAtomRegistry.get(atom);
-  if (current !== null) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      unsubscribe();
-      resolve(null);
-    }, timeoutMs);
-    const unsubscribe = appAtomRegistry.subscribe(atom, (project) => {
-      if (project === null) return;
-      clearTimeout(timeout);
-      unsubscribe();
-      resolve(project);
-    });
-  });
+  return waitForValue(environmentProjects.projectAtom(ref), timeoutMs);
 }

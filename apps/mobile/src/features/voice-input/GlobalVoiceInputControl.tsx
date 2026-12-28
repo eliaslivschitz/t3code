@@ -24,6 +24,7 @@ import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictatio
 import { LIVE_CALL_PRESENTER, liveCallSession } from "./geminiLiveMobileSession";
 import { LiveCallPill } from "./LiveCallPill";
 import { PhoneStepsPage } from "./PhoneStepsPage";
+import { QuickDictationFlow, QuickDictationPill, useQuickDictation } from "./QuickDictationPill";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -81,7 +82,13 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const resolveMessage = useMessages();
   const session = liveCallSession();
   const { call, phase } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const quick = useQuickDictation();
+  // Once Review or the draft's own composer shows the recording, that composer controls it.
+  const quickShown =
+    (quick.delivery !== null && !voice.focusedOwners.has(quick.delivery.ownerKey)) ||
+    quick.sent !== null;
   const dictation =
+    voice.ownerKey !== quick.delivery?.ownerKey &&
     !isFloatingDictation(voice.ownerKey) &&
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
     !voice.ownerFocused;
@@ -90,6 +97,8 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const pill =
     liveCall && (phase !== "idle" || !dictation) ? (
       <LiveCallPill />
+    ) : quickShown && (quick.phase !== "idle" || !dictation) ? (
+      <QuickDictationPill />
     ) : dictation ? (
       <EdgeDictationPill />
     ) : null;
@@ -99,6 +108,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
         {props.children}
       </Animated.View>
       <PhoneStepsPage />
+      <QuickDictationFlow />
       <AssistantNotice />
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
     </>

@@ -22,12 +22,16 @@ const mocks = vi.hoisted(() => ({
   androidControlAvailable: false,
   openAndroidControlScreen: vi.fn(),
   onSelect: vi.fn(),
+  onNewThread: vi.fn(),
+  dictate: vi.fn(),
   backHandler: null as null | (() => boolean),
   lastNativeNavProps: null as null | {
     readonly tabs: readonly string[];
     readonly selectedTab: string;
     readonly style?: { readonly width?: number; readonly height?: number };
     readonly onTabSelected: (event: { readonly nativeEvent: { readonly tab: string } }) => void;
+    readonly onAssistantLongPress?: () => void;
+    readonly onNewThreadLongPress?: () => void;
   },
 }));
 
@@ -190,12 +194,18 @@ vi.mock("../../settings/settings-navigation", async (importOriginal) => {
     openSettings: mocks.openSettings,
   };
 });
+vi.mock("../../voice-input/useQuickDictation", () => ({
+  useStartQuickDictation: () => mocks.dictate,
+}));
 vi.mock("../../studio/openStudio", () => ({ openStudio: vi.fn() }));
 vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
   useSoftKeyboardShowing: () => false,
 }));
 vi.mock("../adaptive-workspace-context", () => ({
-  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+  useAdaptiveWorkspaceLayout: () => ({
+    layout: { usesSplitView: false },
+    dictateNewThread: () => mocks.dictate({ kind: "new-thread" }),
+  }),
   useProjectsPaneBesideList: () => false,
 }));
 vi.mock("./AndroidWorkspaceTabsProvider", () => ({
@@ -231,6 +241,8 @@ beforeEach(() => {
   mocks.androidControlAvailable = false;
   mocks.openAndroidControlScreen.mockReset();
   mocks.onSelect.mockReset();
+  mocks.onNewThread.mockReset();
+  mocks.dictate.mockReset();
   mocks.lastNativeNavProps = null;
 });
 
@@ -250,7 +262,7 @@ function mountFloatingDock(paneWidth?: number) {
       <AndroidWorkspaceNavigation
         floating
         paneWidth={paneWidth}
-        onNewThread={() => {}}
+        onNewThread={mocks.onNewThread}
         onSelect={mocks.onSelect}
       />,
     );
@@ -279,6 +291,17 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
     // 56dp height + 2 * 8dp shadow inset = 72dp, matching compact portrait without shrinking.
     expect(mocks.lastNativeNavProps?.style?.height).toBe(72);
+  });
+
+  it("dictates to a new thread or the assistant when their button is held", () => {
+    mountFloatingDock();
+    act(() => mocks.lastNativeNavProps!.onNewThreadLongPress!());
+    act(() => mocks.lastNativeNavProps!.onAssistantLongPress!());
+    expect(mocks.dictate.mock.calls.map(([intent]) => intent.kind)).toEqual([
+      "new-thread",
+      "assistant",
+    ]);
+    expect(mocks.onNewThread).not.toHaveBeenCalled();
   });
 
   it("opens an anchored floating popover with pointer directly above the Apps button", () => {

@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import { T, useGT } from "gt-react-native";
 import { Pressable, type StyleProp, type ViewStyle } from "react-native";
 
@@ -7,6 +8,7 @@ import { SymbolView } from "./ui/AppSymbol";
 
 export function NewThreadButton(props: {
   readonly onPress: () => void;
+  readonly onLongPress?: (() => void) | undefined;
   readonly extended?: boolean;
   readonly expanded?: boolean;
   readonly className?: string;
@@ -17,7 +19,10 @@ export function NewThreadButton(props: {
     <Pressable
       accessibilityLabel={gt`New thread`}
       accessibilityRole="button"
+      accessibilityHint={props.onLongPress ? gt`Hold to dictate` : undefined}
       onPress={props.onPress}
+      delayLongPress={QUICK_DICTATION_HOLD_MS}
+      onLongPress={props.onLongPress}
       className={cn(
         "items-center justify-center bg-primary shadow-lg active:opacity-70",
         props.extended

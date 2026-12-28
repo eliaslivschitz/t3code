@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
@@ -39,16 +39,18 @@ import {
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
-import { appAtomRegistry } from "./registry.ts";
+import { appAtomRegistry, waitForValue } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
 import {
   enqueueNewChat,
+  type QueuedNewChat,
   pendingTasksAtom as queuedTasksAtom,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import { vcsEnvironment } from "./vcs.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -83,6 +85,17 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   baseBranch: null,
   startFromOrigin: null,
   repositories: null,
+});
+
+/** A draft whose project was already named, on that project's own workspace defaults. */
+export const newChatInProject = (
+  target: ScopedThreadRef & { readonly projectId: ProjectId },
+): NewChatDraft => ({
+  ...freshDraft(),
+  threadId: target.threadId,
+  environmentId: target.environmentId,
+  projectId: target.projectId,
+  projectExplicit: true,
 });
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
@@ -342,6 +355,30 @@ export function defaultWorkspaceMode(
 }
 
 /**
+ * What `startNewChat` needs to know of the project's checkout, for a sender with no composer; null
+ * when its refs cannot be read. Without them a non-Git project could get a worktree.
+ */
+export async function readNewChatCheckout(project: EnvironmentProject) {
+  const refs = await waitForValue(
+    Atom.map(
+      vcsEnvironment.listRefs({
+        environmentId: project.environmentId,
+        input: { cwd: project.workspaceRoot, limit: 100 },
+      }),
+      (result) => (AsyncResult.isSuccess(result) ? result.value : null),
+    ),
+  );
+  return (
+    refs && {
+      currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
+      isGitRepo: refs.isRepo,
+      // As in the composer before it lists the folders: the server plans the worktree.
+      tracksGitRepositories: (project.trackedFolders?.length ?? 0) > 0,
+    }
+  );
+}
+
+/**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
  * delivers a new task. Resolves once it is saved: why it could not be, else whether it waits for
  * its environment (`queued`) rather than starting now.
@@ -357,6 +394,8 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
+  /** Kept by a sender that may repeat the same send. */
+  readonly ids?: Pick<QueuedNewChat, "messageId" | "commandId" | "createdAt">;
 }): Promise<
   | { readonly failure: string; readonly discardDraft?: boolean }
   | { readonly failure: null; readonly queued: boolean }
@@ -404,8 +443,8 @@ export async function startNewChat(input: {
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
-    messageId: MessageId.make(randomUUID()),
-    commandId: CommandId.make(randomUUID()),
+    messageId: input.ids?.messageId ?? MessageId.make(randomUUID()),
+    commandId: input.ids?.commandId ?? CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
     ...(workspaceMode === "worktree" && draft.pullRequestReference
@@ -425,7 +464,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
-    createdAt: new Date().toISOString(),
+    createdAt: input.ids?.createdAt ?? new Date().toISOString(),
   }).catch((error: unknown) => {
     chips.restore();
     throw error;

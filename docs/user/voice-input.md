@@ -2,6 +2,14 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
 
+## Dictate without opening a thread
+
+Hold **New thread** or **T3 Assistant** for half a second, then let go and speak. A bar shows where your words go. Press **Send** to stop and send, or **Stop** to read the transcript first. **Review** opens it in the composer.
+
+- Every hold on **New thread** starts a separate thread, with the project and model a new thread would use.
+- Holding **T3 Assistant** adds a message to your Assistant thread. What you had already typed there stays as it was.
+- Nothing is sent until you press **Send**. A transcript you leave waiting stays as an unsent draft.
+
 ## Send a recording
 
 Set **Settings → Dictation → Output** to **Audio recording** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your typed text and recording go together in one message. Once sent, the recording stays in the thread for playback.

@@ -342,6 +342,36 @@ describe("useNewThreadHandler", () => {
   });
 });
 
+describe("useNewThreadHandler with a fresh draft", () => {
+  it("gives every dictated thread its own draft and leaves the open one alone", async () => {
+    testState.reset({
+      draftId: "draft-existing",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-existing",
+    });
+    testState.openEmptyDraft("draft-open");
+    const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const first = { draftId: "draft-1", threadId: "thread-1" } as never;
+    const second = { draftId: "draft-2", threadId: "thread-2" } as never;
+
+    expect(await useNewThreadHandler()(projectRef, { fresh: first })).toBe(first);
+    expect(await useNewThreadHandler()(projectRef, { fresh: second })).toBe(second);
+
+    expect(
+      testState.draftStore.setLogicalProjectDraftThreadId.mock.calls.map((call) => [
+        call[2],
+        call[3].threadId,
+        call[3].unmapped,
+      ]),
+    ).toEqual([
+      ["draft-1", "thread-1", true],
+      ["draft-2", "thread-2", true],
+    ]);
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe("useNewThreadHandler with a thread group", () => {
   const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
   const group = { id: "group-1", name: "Launch" };

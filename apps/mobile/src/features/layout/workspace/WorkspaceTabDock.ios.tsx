@@ -44,9 +44,11 @@ const NativeSidebarTabBar = requireNativeView<
     appearance: string;
     showsCompose: boolean;
     composeLabel: string;
+    composeHint: string;
     compact?: boolean;
     onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
     onCompose: () => void;
+    onComposeLongPress: () => void;
   }
 >("T3NativeControls", "SidebarTabBar");
 
@@ -157,10 +159,15 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           appearance={colorScheme}
           showsCompose={onCompose !== undefined}
           composeLabel={compose?.label ?? ""}
+          composeHint={compose?.hint ?? ""}
           compact={compact}
           onCompose={() => {
             if (appsMenu.anchor !== null) appsMenu.close();
             onCompose?.();
+          }}
+          onComposeLongPress={() => {
+            if (appsMenu.anchor !== null) appsMenu.close();
+            compose?.onLongPress();
           }}
           onSelectionChange={({ nativeEvent }) => {
             const tab = tabs.find((candidate) => candidate === nativeEvent.tab);

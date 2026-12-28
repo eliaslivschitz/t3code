@@ -1,6 +1,7 @@
 import {
   getEnvironmentSpeechStreamUrl,
   openHexLiveStream,
+  voiceInputBlocksSubmission,
   type HexLiveUpdate,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -813,6 +814,13 @@ function retainHexLiveSession(key: SessionKey): () => void {
     session.dispose();
     for (const listener of hexRegistryListeners) listener();
   };
+}
+
+/** True while any editor's live dictation holds the microphone. */
+export function hexLiveActive(): boolean {
+  for (const session of hexSessions.keys())
+    if (voiceInputBlocksSubmission(session.state)) return true;
+  return false;
 }
 
 function subscribeHexRegistry(listener: () => void): () => void {

@@ -432,6 +432,7 @@ export class VoiceInputSession {
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
     for (const listener of this.listeners) listener();
+    for (const listener of anySessionListeners) listener();
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
@@ -448,6 +449,30 @@ export class VoiceInputSession {
 
 const sessions = new Map<VoiceInputSession, number>();
 const registryListeners = new Set<() => void>();
+const anySessionListeners = new Set<() => void>();
+
+/** The session that records into `ownerKey`, for a caller outside its editor. */
+export function readVoiceInputSession(ownerKey: string): VoiceInputSession | null {
+  for (const session of sessions.keys()) if (session.ownerKey === ownerKey) return session;
+  return null;
+}
+
+/** Hears every state change of every session, and sessions that come and go. */
+export function subscribeVoiceInputSessions(listener: () => void): () => void {
+  anySessionListeners.add(listener);
+  registryListeners.add(listener);
+  return () => {
+    anySessionListeners.delete(listener);
+    registryListeners.delete(listener);
+  };
+}
+
+/** The recording that holds the microphone. */
+export function activeVoiceInputTarget(): VoiceInputTarget | null {
+  for (const session of sessions.keys())
+    if (voiceInputBlocksSubmission(session.state)) return session.getSnapshot().target;
+  return null;
+}
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
   for (const session of sessions.keys()) {

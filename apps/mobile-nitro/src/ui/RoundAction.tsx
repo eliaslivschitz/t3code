@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { View, type ViewProps } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
@@ -9,6 +10,7 @@ export function RoundAction(props: {
   readonly icon: string;
   readonly layout: ViewProps["layout"];
   readonly onPress: () => void;
+  readonly longPress?: ComponentProps<typeof MenuOverlay>["longPress"];
 }) {
   const theme = useTheme();
   return (
@@ -29,6 +31,7 @@ export function RoundAction(props: {
         items={[]}
         onSelect={props.onPress}
         onPress={props.onPress}
+        longPress={props.longPress}
       />
     </View>
   );

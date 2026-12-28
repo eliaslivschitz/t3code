@@ -21,6 +21,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { StudioWorkspace } from "../components/studio/StudioWorkspace";
 import { WhatsAppWorkspace } from "../components/whatsapp/WhatsAppWorkspace";
+import { QuickDictationHost } from "../speech/QuickDictationHost";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -237,6 +238,7 @@ function RootRouteBranch() {
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <OptimisticUserMessagesCleanup />
+      <QuickDictationHost />
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />

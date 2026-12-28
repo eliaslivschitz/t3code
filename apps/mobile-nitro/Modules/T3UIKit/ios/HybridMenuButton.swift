@@ -29,12 +29,38 @@ final class HybridMenuButton: HybridMenuButtonSpec {
   func setOnPress(listener: (any Callback<(), Void>)?) throws {
     view.onPress = listener
   }
+
+  func setOnLongPress(hint: String, listener: (any Callback<(), Void>)?) throws {
+    view.accessibilityHint = listener == nil ? nil : hint
+    view.holdAction.onHold = listener
+    if listener != nil {
+      view.menu = nil
+      view.holdAction.attach(to: view)
+    }
+  }
+}
+
+/// A half-second hold on a button. Recognizing it cancels the touch, so the hold is never a tap too.
+@MainActor
+final class HoldAction: NSObject {
+  var onHold: (any Callback<(), Void>)?
+  private lazy var recognizer = UILongPressGestureRecognizer(
+    target: self, action: #selector(held(_:)))
+
+  func attach(to view: UIView) {
+    if recognizer.view !== view { view.addGestureRecognizer(recognizer) }
+  }
+
+  @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
+    if recognizer.state == .began { onHold?.callAndForget(()) }
+  }
 }
 
 final class MenuButtonView: UIButton {
   var items: [NavigationFilter] = []
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
+  let holdAction = HoldAction()
 
   override init(frame: CGRect) {
     super.init(frame: frame)

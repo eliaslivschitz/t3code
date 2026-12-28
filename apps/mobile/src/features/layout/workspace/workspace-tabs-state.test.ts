@@ -161,6 +161,7 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: { usesSplitView: mocks.split },
     startNewTask: () => undefined,
+    dictateNewThread: () => undefined,
   }),
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));

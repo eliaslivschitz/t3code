@@ -723,6 +723,10 @@ export class HexLiveMobileSession {
     return true;
   }
 
+  isSubmissionQueued(ownerKey: string): boolean {
+    return this.run?.target.ownerKey === ownerKey && this.run.pendingSubmit !== null;
+  }
+
   get notification() {
     return this.snapshot.state.phase === "recording" ? this.run?.target?.notification : undefined;
   }

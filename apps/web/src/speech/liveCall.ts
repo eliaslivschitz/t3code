@@ -64,6 +64,8 @@ function publish(next: LiveCall | null) {
   for (const listener of listeners) listener();
 }
 
+export const readLiveCall = () => call;
+
 export function useLiveCall() {
   return useSyncExternalStore(
     (listener) => {

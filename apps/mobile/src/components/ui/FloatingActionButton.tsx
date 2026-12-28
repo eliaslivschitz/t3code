@@ -1,3 +1,4 @@
+import { QUICK_DICTATION_HOLD_MS } from "@t3tools/client-runtime/voice-input";
 import { Pressable } from "react-native";
 import type { FloatingActionButtonProps } from "./FloatingActionButton.types";
 import { AppText } from "./AppText";
@@ -10,6 +11,8 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
+      delayLongPress={QUICK_DICTATION_HOLD_MS}
+      onLongPress={props.onLongPress}
       className={cn(
         "min-h-14 min-w-14 flex-row items-center justify-center gap-2 rounded-2xl px-4",
         props.tone === "primary" ? "bg-primary" : "bg-secondary",

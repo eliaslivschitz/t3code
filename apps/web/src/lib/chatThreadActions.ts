@@ -87,7 +87,7 @@ export function draftModelSelectionApplies(
 }
 
 export function resolveThreadActionProjectRef(
-  context: ChatThreadActionContext,
+  context: Omit<ChatThreadActionContext, "handleNewThread">,
 ): ScopedProjectRef | null {
   if (context.activeThread) {
     return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);

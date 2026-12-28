@@ -39,21 +39,27 @@ export function MenuOverlay(props: {
   readonly items: ReadonlyArray<MenuItem>;
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
+  /** Replaces the held menu; `hint` tells a screen reader what holding does. */
+  readonly longPress?: { readonly hint: string; readonly run: () => void };
   readonly accessibilityTitle?: string;
 }) {
-  const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
+  const handlers = useRef(props);
   useLayoutEffect(() => {
-    handlers.current = { onSelect: props.onSelect, onPress: props.onPress };
+    handlers.current = props;
   });
+  const longPressHint = props.longPress?.hint;
   const ref = useCallback((view: MenuButton | null) => {
     if (view === null) return;
     view.setOnSelect((id) => handlers.current.onSelect(id));
     view.setOnPress(() => handlers.current.onPress?.());
+    if (longPressHint !== undefined)
+      view.setOnLongPress(longPressHint, () => handlers.current.longPress?.run());
     return () => {
+      view.setOnLongPress("", undefined);
       view.setOnSelect(undefined);
       view.setOnPress(undefined);
     };
-  }, []);
+  }, [longPressHint]);
   return (
     <NativeMenuButton
       items={props.items}

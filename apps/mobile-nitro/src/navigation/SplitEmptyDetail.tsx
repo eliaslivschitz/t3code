@@ -4,6 +4,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { forgeListAtom } from "../features/forge/forgeList.tsx";
+import { startQuickDictation } from "../features/voice/quickDictation.ts";
 import { useMessages } from "../i18n/messages.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { workspaceConnections } from "../state/threadList.ts";
@@ -54,6 +55,7 @@ function ChatsEmptyDetail() {
             }
           : undefined
       }
+      onHoldAction={() => startQuickDictation({ kind: "new-thread" })}
     />
   );
 }
@@ -113,6 +115,7 @@ function EmptyDetailFrame(props: {
   readonly detail: string;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
+  readonly onHoldAction?: () => void;
 }) {
   const theme = useTheme();
   const split = useOptionalSplitView();
@@ -150,7 +153,12 @@ function EmptyDetailFrame(props: {
         </Text>
         {props.actionLabel !== undefined && props.onAction !== undefined ? (
           <View layout={{ marginTop: 8 }}>
-            <Button label={props.actionLabel} tone="primary" onPress={props.onAction} />
+            <Button
+              label={props.actionLabel}
+              tone="primary"
+              onPress={props.onAction}
+              onLongPress={props.onHoldAction}
+            />
           </View>
         ) : null}
       </View>

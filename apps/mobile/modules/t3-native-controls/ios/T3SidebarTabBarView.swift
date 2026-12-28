@@ -36,6 +36,7 @@ private final class WorkspaceTabBar: UITabBar {
 final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   let onSelectionChange = EventDispatcher()
   let onCompose = EventDispatcher()
+  let onComposeLongPress = EventDispatcher()
   private let tabBar = WorkspaceTabBar()
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
@@ -67,6 +68,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   var composeLabel = "" {
     didSet { composeButton.accessibilityLabel = composeLabel }
   }
+  var composeHint = "" {
+    didSet { composeButton.accessibilityHint = composeHint }
+  }
   var appearance = "light" {
     didSet { overrideUserInterfaceStyle = appearance == "dark" ? .dark : .light }
   }
@@ -91,11 +95,19 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     // instead of estimating their position from a second set of safe-area updates.
     tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
+    let hold = UILongPressGestureRecognizer(target: self, action: #selector(composeHeld))
+    // Matches QUICK_DICTATION_HOLD_MS. Recognizing cancels the touch, so no tap follows.
+    hold.minimumPressDuration = 0.5
+    composeButton.addGestureRecognizer(hold)
     composeButton.isHidden = true
     addSubview(composeButton)
     configureCompose()
     prepareItems()
     updateItems()
+  }
+
+  @objc private func composeHeld(_ hold: UILongPressGestureRecognizer) {
+    if hold.state == .began { onComposeLongPress() }
   }
 
   private func configureCompose() {

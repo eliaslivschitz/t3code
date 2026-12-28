@@ -1,3 +1,4 @@
+import { startQuickDictation } from "../voice/quickDictation.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useAtomValue } from "@effect/atom-react";
@@ -239,6 +240,7 @@ type Rows = {
     readonly sidebarPane: boolean;
     readonly onToggle: () => void;
     readonly onNewThread?: () => void;
+    readonly onDictateNewThread?: () => void;
   };
   projectFolderMore: {
     readonly hiddenCount: number;
@@ -1522,6 +1524,14 @@ function ChatsContent() {
               ? {
                   newThreadProjectKey: `${targetProject.environmentId}:${targetProject.id}`,
                   onNewThread: () => startNewThreadInProject(targetProject),
+                  onDictateNewThread: () =>
+                    startQuickDictation({
+                      kind: "new-thread",
+                      projectRef: {
+                        environmentId: targetProject.environmentId,
+                        projectId: targetProject.id,
+                      },
+                    }),
                 }
               : {}),
           },

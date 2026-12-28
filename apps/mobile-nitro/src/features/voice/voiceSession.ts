@@ -83,7 +83,7 @@ function capturesAudio(phase: VoiceInputPhase): boolean {
   return phase === "preparing" || phase === "recording";
 }
 
-const rawAudioEnabledAtom = Atom.make((get) => {
+export const rawAudioEnabledAtom = Atom.make((get) => {
   const preferences = get(preferencesAtom);
   return preferences.dictationEnabled && preferences.rawAudioEnabled === true;
 });
