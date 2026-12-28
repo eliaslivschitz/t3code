@@ -7,6 +7,7 @@ import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetConte
 
 const Hidden = createContext(false);
 const SetHidden = createContext<(hidden: boolean) => void>(() => {});
+export const DeferChromeUntilDragEndContext = createContext(false);
 
 export function ScrollChromeProvider(props: { route: string; children: ReactNode }) {
   const [route, setRoute] = useState(props.route);
@@ -55,11 +56,9 @@ function scrollPosition(event: NativeScrollEvent) {
   return { offset: Math.max(0, Math.min(end, event.contentOffset.y + top)), end };
 }
 
-export function useScrollChrome(
-  handlers: ScrollHandlers = {},
-  options?: { readonly deferUntilDragEnd: boolean },
-) {
+export function useScrollChrome(handlers: ScrollHandlers = {}) {
   const setHidden = useSetChromeHidden();
+  const deferUntilDragEnd = use(DeferChromeUntilDragEndContext);
   const sheet = use(RoutedFormSheetContext);
   const bottomSheet = use(BottomSheetContext);
   const [tracker] = useState(createScrollChromeTracker);
@@ -77,7 +76,7 @@ export function useScrollChrome(
     // the offset during a real reversal, or before the next scroll event.
     const delta = Math.min(next.offset, last.end) - Math.min(last.offset, next.end);
     const direction = next.offset <= 1 ? false : tracker.move(delta);
-    if (options?.deferUntilDragEnd && !ending) {
+    if (deferUntilDragEnd && !ending) {
       if (direction !== null) active.pending = direction;
       return;
     }

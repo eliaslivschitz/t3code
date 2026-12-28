@@ -21,7 +21,11 @@ import { NativeAppBar } from "./NativeAppBar.android";
 import { usePaneRole } from "./Pane";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
-import { useChromeCollapseProgress, useChromeHidden } from "../../features/layout/ScrollChrome";
+import {
+  DeferChromeUntilDragEndContext,
+  useChromeCollapseProgress,
+  useChromeHidden,
+} from "../../features/layout/ScrollChrome";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FOLDER_ICON = require("../../../assets/icons/folder.xml");
@@ -102,7 +106,10 @@ export function WorkspaceAppBarScope(props: {
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
       {enabled ? <WorkspaceAppBarHost /> : null}
-      {props.children}
+      {/* Moving the bar under a held finger sends the list a reverse scroll. */}
+      <DeferChromeUntilDragEndContext value={enabled}>
+        {props.children}
+      </DeferChromeUntilDragEndContext>
     </WorkspaceAppBarStoreContext>
   );
 }
