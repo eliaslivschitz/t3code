@@ -383,6 +383,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       )}
       {!showOverview && (
         <AttachmentDocumentBody
+          sizeBytes={sizeBytes}
+          draft={!!draftKey}
           document={document}
           name={params.name}
           environmentId={environmentId}

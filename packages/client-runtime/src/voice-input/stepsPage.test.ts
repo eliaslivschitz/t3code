@@ -93,3 +93,39 @@ it("never delivers a late rewrite to the next page, which can reuse the request 
   await pending.promise;
   expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ op: "rewritten" }));
 });
+
+it.each(["preview", "bypassed", "ordinary"])(
+  "returns only complete requested recognition audio (%s)",
+  async (mode) => {
+    const post = vi.fn();
+    const { stream, receive } = openStepsPageStream({
+      key: "recording",
+      steps: { nodes: [], wires: [] },
+      previewAudio: mode !== "ordinary",
+      signal: new AbortController().signal,
+      post,
+      encodeBase64: () => "",
+      rewrite: async () => "",
+      onUpdate: vi.fn(),
+      onQuietLimit: vi.fn(),
+      onLoading: vi.fn(),
+      onProblem: vi.fn(),
+      onError: vi.fn(),
+    });
+    const result = stream.finish();
+    receive({ op: "audio", key: "unrelated", pcm: "AAE=" });
+    receive({ op: "audio", key: "recording", pcm: "AQI=" });
+    if (mode === "bypassed")
+      receive({
+        op: "problem",
+        key: "recording",
+        problem: { id: "noise", type: "clear", message: "failed" },
+      });
+    receive({ op: "audio", key: "recording", pcm: "AwQ=" });
+    receive({ op: "finished", key: "recording", add: "hello" });
+    expect((await result).previewPcm).toEqual(
+      mode === "preview" ? Uint8Array.of(1, 2, 3, 4) : undefined,
+    );
+    expect((await result).text).toBe("hello");
+  },
+);

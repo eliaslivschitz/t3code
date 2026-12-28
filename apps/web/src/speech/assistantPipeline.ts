@@ -3,6 +3,7 @@ import {
   createAssistantPipelines,
   encodePcm16Base64,
   openStepsPageStream,
+  type StepsPageStreamInput,
   type FromStepsPage,
   type ToStepsPage,
 } from "@t3tools/client-runtime/voice-input";
@@ -13,7 +14,14 @@ export const webAssistantPipelines = createAssistantPipelines({
   removeItemSync: (key) => window.localStorage.removeItem(key),
 });
 
-export const openWebAssistantInput = assistantInput((input) => {
+export const openWebAssistantInput = assistantInput(openLocalSpeechPage);
+
+export function openLocalSpeechPage(
+  input: Pick<
+    StepsPageStreamInput,
+    "steps" | "signal" | "previewAudio" | "assistant" | "onUpdate" | "onError"
+  >,
+) {
   const { signal } = input;
   const page = document.createElement("iframe");
   page.hidden = true;
@@ -28,7 +36,8 @@ export const openWebAssistantInput = assistantInput((input) => {
     key: "assistant",
     post,
     encodeBase64: encodePcm16Base64,
-    rewrite: async () => {
+    rewrite: async ({ text }) => {
+      if (input.previewAudio) return text;
       throw new Error("Unavailable assistant step");
     },
     onQuietLimit: () => {},
@@ -73,4 +82,4 @@ export const openWebAssistantInput = assistantInput((input) => {
     (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
   );
   return stream;
-});
+}

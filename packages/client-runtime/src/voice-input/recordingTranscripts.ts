@@ -1,7 +1,51 @@
+import type { SpeechSteps } from "@t3tools/contracts";
+import { deviceDictationSteps } from "./drawnSteps.ts";
+import type { StepsPageStreamInput, StepsPageStream } from "./stepsPage.ts";
 import { msg } from "gt-i18n";
 import type { VoiceTranscriber } from "./transcription.ts";
 
 export const RECORDING_TRANSCRIPT_LABEL = msg("Local transcript · Only audio sent to the agent");
+
+export const RECORDING_PLAYER = {
+  original: msg("Original recording"),
+  sent: msg("Original sent to the model"),
+  filtered: msg("After the pipeline · Local only"),
+  replay: msg("Run current pipeline locally"),
+  missing: msg("No transcript yet."),
+  processing: msg("Transcribing"),
+  unavailable: msg("Pipeline audio unavailable"),
+};
+
+// Reprocessing is explicit. It must never update a voice profile, send a rewrite request,
+// or overwrite the caption made when the recording was sent.
+export async function replayRecording(
+  pcm: Uint8Array,
+  steps: SpeechSteps | null | undefined,
+  signal: AbortSignal,
+  open: (
+    input: Pick<StepsPageStreamInput, "steps" | "signal" | "previewAudio" | "onUpdate" | "onError">,
+  ) => StepsPageStream,
+) {
+  signal.throwIfAborted();
+  const local = deviceDictationSteps(steps);
+  const stream = open({
+    signal,
+    previewAudio: true,
+    steps: {
+      ...local,
+      nodes: local.nodes.map((node) =>
+        node.type === "voiceprint" ? { ...node, params: { ...node.params, learn: false } } : node,
+      ),
+    },
+    onUpdate: () => {},
+    onError: () => {},
+  });
+  stream.feedPcm16le(pcm);
+  const result = await stream.finish();
+  signal.throwIfAborted();
+  if (!result.previewPcm) throw new Error("Missing recognition audio");
+  return { pcm: result.previewPcm, text: result.text };
+}
 
 type Recording = { readonly name: string; readonly sizeBytes: number };
 type Storage = {

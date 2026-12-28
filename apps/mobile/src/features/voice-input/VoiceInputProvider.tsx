@@ -196,9 +196,11 @@ export const voiceInputAtom = Atom.make((get) => {
                 ...options,
                 steps: registry.get(drawnStepsAtom) ?? deviceDictationSteps(null),
                 localOnly: true,
+                previewAudio: true,
               }),
             (text) => session.showCaption(text),
             () => session.captionUnavailable(),
+            (pcm) => session.keepPreview(pcm),
           );
         if (message) return message;
         session.captionUnavailable();

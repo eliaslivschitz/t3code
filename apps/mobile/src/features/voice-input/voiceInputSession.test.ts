@@ -535,14 +535,18 @@ describe("global voice input", () => {
 
   it("attaches the final words returned while the recorder is stopping", async () => {
     const { session, recorder } = createSession();
-    recorder.stop.mockImplementationOnce(async () => session.showCaption("מילים אחרונות"));
+    const preview = Uint8Array.of(12, 15);
+    recorder.stop.mockImplementationOnce(async () => {
+      session.showCaption("מילים אחרונות");
+      session.keepPreview(preview);
+    });
     const attach = vi.fn(async () => {});
     await session.start({
       ...createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
       recordingHandler: attach,
     });
     await session.controller.stop();
-    expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "מילים אחרונות");
+    expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "מילים אחרונות", preview);
   });
 
   it("holds the screen awake and meters only while recording", async () => {

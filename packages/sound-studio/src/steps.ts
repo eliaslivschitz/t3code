@@ -237,6 +237,8 @@ export const hasTextSteps = (graph: ChainGraph) =>
   graph.wires.some((w) => w.from === "engine" && w.to !== "draft");
 
 export type StepsHost = {
+  /** PCM reaching the draft's recognizer. Side branches can carry other people's voices. */
+  readonly recognitionAudio?: (samples: Float32Array) => void;
   readonly assistant?: boolean;
   readonly profile?: VoiceProfile | undefined;
   readonly localDevice?: NonNullable<SpeechStepCard["localRun"]>["device"];
@@ -703,6 +705,22 @@ export class StepsDictation {
         before && before === keeper ? before : { finals: [], script: new Script() };
       this.rewrites.set(id, { finals, script, open: new Map(), shown: "" });
     }
+    let recognizer: string | undefined;
+    if (this.host.recognitionAudio) {
+      let at = "draft";
+      const visited = new Set<string>();
+      while (!visited.has(at)) {
+        visited.add(at);
+        const input = this.graph.wires.find((wire) => wire.to === at && wire.in === "in");
+        if (!input) break;
+        at = input.from;
+        const type = this.graph.nodes.find((node) => node.id === at)?.type;
+        if (type === "zipformer" || type === "whisper") {
+          recognizer = at;
+          break;
+        }
+      }
+    }
     return new Chain(this.graph, ALL_ENDS, {
       profile: this.host.profile,
       run: (node, model, feeds, options) => {
@@ -717,13 +735,20 @@ export class StepsDictation {
       take: (node, _port, kind, item) => {
         if (turn === this.turn) this.received(node, kind, item);
       },
+      ...(this.trace || recognizer
+        ? {
+            passed: (wire, kind, item) => {
+              if (turn !== this.turn) return;
+              if (wire.to === recognizer && wire.in === "in" && kind === "audio")
+                this.host.recognitionAudio?.((item as AudioItem).x);
+              if (!this.trace) return;
+              this.trace.passed(wire, kind, item);
+              this.host.moved?.();
+            },
+          }
+        : {}),
       ...(this.trace && {
         gave: (node, kind, item) => this.trace?.add(node, kind, item),
-        passed: (wire, kind, item) => {
-          if (turn !== this.turn) return;
-          this.trace?.passed(wire, kind, item);
-          this.host.moved?.();
-        },
         working: (node, on) => {
           if (turn !== this.turn) return;
           if (on) this.trace?.working.add(node);

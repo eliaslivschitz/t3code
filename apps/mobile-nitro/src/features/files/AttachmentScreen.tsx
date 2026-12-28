@@ -14,9 +14,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import {RECORDING_PLAYER,RECORDING_TRANSCRIPT_LABEL} from "@t3tools/client-runtime/voice-input";
+import {nitroTranscripts} from "../../state/recordingTranscripts.ts";
+import {useEffect,useState,useSyncExternalStore} from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
@@ -192,6 +194,8 @@ function AttachmentContent(props: {
   // dropped connection is not that, and must not close a viewer that is already open.
   const unavailable = refused && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
+  const voice = voiceMessageDuration(attachment)!==null;
+  const caption=useSyncExternalStore(nitroTranscripts.subscribe,()=>voice?nitroTranscripts.read(props.environmentId,attachment):undefined);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
     attachment.sizeBytes > 0
@@ -252,7 +256,14 @@ function AttachmentContent(props: {
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : viewer === "audio" ? (
+            <>
             <AudioFilePreview url={props.localAudioUrl ?? url} />
+            {voice ? <ScrollView><ScrollViewContent layout={{padding:16,gap:10}}>
+             <Text color={theme.foreground} fontSize={14}>{m("id" in attachment?RECORDING_PLAYER.sent:RECORDING_PLAYER.original)}</Text>
+             <Text color={theme.foreground} fontSize={13}>{m(RECORDING_TRANSCRIPT_LABEL)}</Text>
+             <Text color={theme.foreground} fontSize={16}>{caption||m(RECORDING_PLAYER.missing)}</Text>
+            </ScrollViewContent></ScrollView>:null}
+            </>
           ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
           ) : viewer === "html" ? (

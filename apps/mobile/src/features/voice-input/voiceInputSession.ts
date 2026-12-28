@@ -29,7 +29,7 @@ export type VoiceInputTarget = {
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?:
     | ((
-        ...args: [...Parameters<VoiceRecordingHandler>, caption?: string]
+        ...args: [...Parameters<VoiceRecordingHandler>, caption?: string, previewPcm?: Uint8Array]
       ) => ReturnType<VoiceRecordingHandler>)
     | null;
 };
@@ -139,7 +139,12 @@ export class VoiceInputSession {
         const handler = this.target?.recordingHandler;
         // An empty caption is deliberate. Only a missing one can be recovered from the file.
         return handler
-          ? (uri, options) => handler(uri, options, this.captionEdited ? "" : this.snapshot.caption)
+          ? (uri, options) => {
+              const caption = this.captionEdited ? "" : this.snapshot.caption;
+              const pcm = this.previewPcm;
+              this.previewPcm = undefined;
+              return pcm ? handler(uri, options, caption, pcm) : handler(uri, options, caption);
+            }
           : null;
       },
       onStateChange: (state) => this.handleStateChange(state),
@@ -213,6 +218,11 @@ export class VoiceInputSession {
   }
 
   private captionEdited = false;
+  private previewPcm: Uint8Array | undefined;
+
+  keepPreview(pcm: Uint8Array) {
+    if (this.snapshot.rawAudio) this.previewPcm = pcm;
+  }
 
   editCaption(owner: string) {
     if (this.ownerKey !== owner || !this.snapshot.rawAudio) return;
@@ -312,6 +322,7 @@ export class VoiceInputSession {
     this.transcript = null;
     this.target = target;
     this.captionEdited = false;
+    this.previewPcm = undefined;
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({
@@ -360,6 +371,7 @@ export class VoiceInputSession {
       (this.target?.recordingHandler || isFloatingDictation(this.target?.ownerKey))
     ) {
       this.target = null;
+      this.previewPcm = undefined;
       this.transcript = null;
     }
     this.publish({

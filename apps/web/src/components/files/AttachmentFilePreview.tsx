@@ -53,7 +53,8 @@ import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
-import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
+import { RecordingPlayer } from "./RecordingPlayer";
+import { browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
@@ -488,7 +489,14 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+    <RecordingPlayer
+      key={url}
+      src={url}
+      environmentId={props.asset?.environmentId ?? props.threadRef?.environmentId}
+      sent={!!props.asset && "attachmentId" in props.asset}
+      recording={props}
+      onError={() => setError(gt`Unable to load audio.`)}
+    />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video

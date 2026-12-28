@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { localCaptionTranscriberAtom } from "./phoneSteps";
+import { cacheRecordingPreview } from "./recordingPreview";
 import { mobileTranscripts } from "./recordingTranscripts";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import {
@@ -30,6 +31,7 @@ import { appendComposerDraftAttachments } from "../../state/use-composer-drafts"
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
+  readonly previewPcm?: Uint8Array | undefined;
   readonly caption: string | undefined;
   readonly environmentId: string;
   readonly draftKey: string;
@@ -80,6 +82,9 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    // The only attachment is the original above. A private preview cannot block or alter delivery.
+    if (input.previewPcm)
+      void cacheRecordingPreview(input.environmentId, attachment, input.previewPcm).catch(() => {});
     if (Platform.OS === "android") {
       const caption = input.caption;
       if (caption === undefined) {

@@ -1596,3 +1596,35 @@ it.each([
     }
   }
 });
+
+it("shows a sent voice recording's local caption next to Play and keeps the original selected", async () => {
+  const { webTranscripts } = await import("../../speech/recordingTranscripts");
+  const { encodeSpeechWav } = await import("@t3tools/shared/speech");
+  const url = URL.createObjectURL(
+    new Blob([encodeSpeechWav(new Float32Array(16000))], { type: "audio/wav" }),
+  );
+  const recording = {
+    name: "recording-1798443403108.wav",
+    sizeBytes: 32044,
+    mimeType: "audio/wav",
+  };
+  const environmentId = EnvironmentId.make("player-test");
+  assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt: Date.now() + 3600000 });
+  refresh.mockResolvedValue(url);
+  try {
+    await using screen = await render(
+      <AttachmentFilePreview {...recording} asset={{ environmentId, attachmentId: "voice" }} />,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("audio")?.src).toBe(url));
+    await act(async () => {
+      await webTranscripts.capture(environmentId, recording, async () => "בדיקת תמלול מקומי");
+    });
+    expect(screen.container.textContent).toContain("בדיקת תמלול מקומי");
+    expect(screen.container.textContent).toContain("Original sent to the model");
+    expect(screen.container.textContent).toContain("Run current pipeline locally");
+    expect(screen.container.querySelectorAll("audio")).toHaveLength(1);
+  } finally {
+    webTranscripts.edited(environmentId, [recording]);
+    URL.revokeObjectURL(url);
+  }
+});

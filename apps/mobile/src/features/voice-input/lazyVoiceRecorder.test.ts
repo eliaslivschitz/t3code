@@ -53,8 +53,10 @@ describe("createLazyVoiceRecorder", () => {
       stop: vi.fn(async () => frame.resolve(null)),
     };
     const show = vi.fn();
+    const preview = vi.fn();
     let late = () => {};
     const finish = vi.fn(async () => ({
+      previewPcm: Uint8Array.of(12, 15),
       sessionId: "audio",
       seq: 4,
       add: "טוב לכולם",
@@ -72,6 +74,8 @@ describe("createLazyVoiceRecorder", () => {
         return { feedPcm16le: vi.fn(), finish, cancel: vi.fn() };
       },
       show,
+      undefined,
+      preview,
     )!;
     await message.prepareToRecordAsync();
     message.record();
@@ -83,6 +87,7 @@ describe("createLazyVoiceRecorder", () => {
     expect(show).toHaveBeenLastCalledWith("בוקר טוב לכולם");
     expect(finish).toHaveBeenCalledOnce();
     expect(message.uri).toBe("file:///message.m4a");
+    expect(preview).toHaveBeenCalledWith(Uint8Array.of(12, 15));
     expect(pcm.stop).toHaveBeenCalledOnce();
   });
 

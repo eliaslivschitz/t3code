@@ -372,3 +372,40 @@ it("keeps other-voices sink wired without mixing secondary speech into the draft
   expect(shaped.graph.wires.some((w) => w.to === "other-voices")).toBe(true);
   expect(shaped.graph.wires.some((w) => w.from === "others" && w.to === "draft")).toBe(false);
 });
+
+it("previews only the processed samples reaching the draft recognizer, even with a second voice channel", async () => {
+  const { graph, problems } = shape({
+    nodes: [
+      node("volume", "gain", { auto: false, db: -12 }),
+      node("mine", "zipformer"),
+      node("others", "zipformer"),
+      node("other-voices"),
+    ],
+    wires: [
+      wire("mic", "volume"),
+      wire("volume", "mine"),
+      wire("mine", "draft"),
+      wire("mic", "others"),
+      wire("others", "other-voices"),
+    ],
+  });
+  expect(problems).toEqual([]);
+  const captured: Float32Array[] = [];
+  const trial = new StepsDictation(graph, "caption", {
+    recognitionAudio: (pcm) => captured.push(pcm),
+    run: nobody,
+    bytes: async () => new TextEncoder().encode("<blk> 0\na 1\n"),
+    drop: () => {},
+    rewrite: nobody,
+  });
+  try {
+    const input = new Float32Array(512).fill(0.5);
+    await trial.sound(input, false);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.length).toBe(input.length);
+    expect(captured[0]?.at(-1)).toBeCloseTo(0.126, 2);
+    expect(input[511]).toBe(0.5);
+  } finally {
+    await trial.close();
+  }
+});

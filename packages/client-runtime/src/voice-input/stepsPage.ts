@@ -1,4 +1,5 @@
 import type { SpeechStepCard, SpeechSteps, SpeechStepActivity } from "@t3tools/contracts";
+import { decodeBase64Bytes } from "./livePcm.ts";
 import { msg } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
@@ -14,6 +15,7 @@ export type ToStepsPage =
       readonly op: "open";
       readonly key: string;
       readonly steps: SpeechSteps;
+      readonly previewAudio?: true;
       readonly assistant?: "audio" | "text";
       readonly stopOnQuiet?: boolean;
       /** The way is only tried: `finished` tells what each card did. */
@@ -44,7 +46,7 @@ export type StepsPageRewrite = {
 };
 export type FromStepsPage =
   | { readonly op: "here" }
-  /** Only the audio the assistant's filters let through, PCM16LE at 16 kHz. */
+  /** Filtered assistant input or an explicitly requested local recognition preview, PCM16LE at 16 kHz. */
   | { readonly op: "audio"; readonly key: string; readonly pcm: string }
   /** The page itself does not work, so no dictation in it does. */
   | { readonly op: "broken"; readonly message: string }
@@ -79,6 +81,7 @@ const MOST_BYTES = 5 * 2 * 16_000;
 /** What a live dictation changes in the draft. */
 export type LiveDraftUpdate = Pick<HexLiveUpdate, "sessionId" | "seq" | "add" | "tentative">;
 type StepsPageResult = HexLiveFinishResult & {
+  readonly previewPcm?: Uint8Array;
   readonly verifiedQuiet?: boolean;
   /** Of a way that was only tried. */
   readonly cards?: ReadonlyArray<SpeechStepCard>;
@@ -91,6 +94,7 @@ export type StepsPageStream = {
   readonly cancel: () => void;
 };
 export type StepsPageStreamInput = {
+  readonly previewAudio?: boolean;
   readonly key: string;
   readonly steps: SpeechSteps;
   readonly assistant?: {
@@ -115,6 +119,20 @@ export type StepsPageStreamInput = {
 /** One dictation in the page, with the face of a live dictation on a computer. */
 export function openStepsPageStream(input: StepsPageStreamInput) {
   const { key, post } = input;
+  // Best effort only. Never return a partial stream after a bypass, an error or the memory cap.
+  let chunks: Uint8Array[] | undefined = input.previewAudio && !input.assistant ? [] : undefined;
+  let bytes = 0;
+  const preview = () => {
+    if (!chunks || !bytes) return {};
+    const pcm = new Uint8Array(bytes);
+    let offset = 0;
+    for (const part of chunks) {
+      pcm.set(part, offset);
+      offset += part.length;
+    }
+    chunks = undefined;
+    return { previewPcm: pcm };
+  };
   let resolveFinal!: (result: StepsPageResult) => void;
   let rejectFinal!: (error: Error) => void;
   const final = new Promise<StepsPageResult>((resolve, reject) => {
@@ -173,6 +191,16 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
     switch (message.op) {
       case "audio":
         if (input.assistant?.mode === "audio") input.assistant.onAudio(message.pcm);
+        else if (chunks) {
+          try {
+            const part = decodeBase64Bytes(message.pcm);
+            bytes += part.length;
+            if (part.length % 2 || bytes > 16_000 * 2 * 600) chunks = undefined;
+            else chunks.push(part);
+          } catch {
+            chunks = undefined;
+          }
+        }
         break;
       case "loading":
         input.onLoading(message.got < message.total ? message.got / message.total : null);
@@ -192,6 +220,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
         input.onQuietLimit();
         break;
       case "problem":
+        chunks = undefined;
         if (input.assistant) return fail(new Error(message.problem.message));
         input.onProblem(message.problem);
         break;
@@ -219,6 +248,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           seq: ++seq,
           add: message.add,
           text: said,
+          ...preview(),
           ...(message.verifiedQuiet ? { verifiedQuiet: true } : {}),
           ...(message.cards && { cards: message.cards }),
         });
@@ -235,6 +265,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
     op: "open",
     key,
     steps: input.steps,
+    ...(chunks && { previewAudio: true }),
     ...(input.assistant && { assistant: input.assistant.mode }),
     ...(input.tried && { tried: true }),
     ...(input.stopOnQuiet ? { stopOnQuiet: true } : {}),

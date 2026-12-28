@@ -94,7 +94,14 @@ async function follow(key: string, files: readonly Pinned[]) {
   tell();
 }
 
-function open({ key, steps, stopOnQuiet, tried, assistant }: Extract<ToStepsPage, { op: "open" }>) {
+function open({
+  key,
+  steps,
+  stopOnQuiet,
+  tried,
+  assistant,
+  previewAudio,
+}: Extract<ToStepsPage, { op: "open" }>) {
   const { graph, problems } = assistant
     ? shapeForAssistant(steps, assistant)
     : shapeForDevice(steps);
@@ -133,6 +140,12 @@ function open({ key, steps, stopOnQuiet, tried, assistant }: Extract<ToStepsPage
   let soon: ReturnType<typeof setTimeout> | undefined;
   const host: StepsHost = {
     assistant: !!assistant,
+    ...(previewAudio &&
+      !assistant && {
+        recognitionAudio: (samples: Float32Array) => {
+          if (samples.length) post({ op: "audio", key, pcm: base64(pcm16(samples)) });
+        },
+      }),
     profile: learning,
     localDevice: DEVICE,
     // A model that loads for the first time can hold the answer for a minute, and nothing would show.

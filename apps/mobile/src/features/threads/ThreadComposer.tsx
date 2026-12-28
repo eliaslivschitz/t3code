@@ -1020,8 +1020,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (uri, { signal, durationMillis }, caption) =>
+        ? (uri, { signal, durationMillis }, caption, previewPcm) =>
             attachVoiceRecording({
+              previewPcm,
               caption,
               environmentId: props.environmentId,
               driver: selectedProviderStatus?.driver,

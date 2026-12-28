@@ -15,6 +15,7 @@ export function voiceMessageRecorder(
   open: OpenCaptions,
   show: (text: string) => void,
   unavailable?: () => void,
+  preview?: (pcm: Uint8Array) => void,
 ): NativeVoiceRecorder<RecordingStatus, RecorderState> | null {
   if (!recorder.prepareVoiceMessageAsync) {
     recorder.release();
@@ -77,7 +78,10 @@ export function voiceMessageRecorder(
     if (stream && !signal.aborted && active === controller) {
       try {
         const result = await stream.finish();
-        if (!signal.aborted && active === controller) show(result.text);
+        if (!signal.aborted && active === controller) {
+          show(result.text);
+          if (result.previewPcm) preview?.(result.previewPcm);
+        }
       } catch {
         // The audio file is independent of the local caption.
       }

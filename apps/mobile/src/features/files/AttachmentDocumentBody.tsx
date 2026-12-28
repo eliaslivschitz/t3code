@@ -19,6 +19,8 @@ import { useContentTopInset, useUnadjustedBottomInset } from "../../components/u
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { dispatchAndroidVoiceTimelineAction } from "../../lib/native/android-control";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { RecordingPlayer } from "./RecordingPlayer";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -95,6 +97,8 @@ function AttachmentError(props: ComponentProps<typeof EmptyState>) {
 }
 
 export function AttachmentDocumentBody(props: {
+  readonly sizeBytes?: number;
+  readonly draft?: boolean;
   readonly document: ShownDocument;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
@@ -203,6 +207,25 @@ export function AttachmentDocumentBody(props: {
   if (!uri) return null;
   if (document.kind === "epub") return <EpubFilePreview key={uri} uri={uri} name={props.name} />;
   if (document.kind === "audio") {
+    const recording = { name: props.name, sizeBytes: props.sizeBytes ?? 0 };
+    const duration = voiceMessageDuration(recording);
+    if (props.environmentId && duration !== null)
+      return (
+        <RecordingPlayer
+          key={JSON.stringify([
+            props.environmentId,
+            props.name,
+            props.sizeBytes,
+            document.revision,
+          ])}
+          uri={uri}
+          recording={recording}
+          duration={duration}
+          draft={!!props.draft}
+          environmentId={props.environmentId}
+          onRetry={document.retry}
+        />
+      );
     return <AudioFilePreview key={document.revision} uri={uri} onRetry={document.retry} />;
   }
   if (document.kind === "html") {

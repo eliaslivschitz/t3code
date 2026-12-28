@@ -194,6 +194,7 @@ class PhoneSteps {
   open(input: {
     readonly steps: SpeechSteps;
     readonly assistant?: StepsPageStreamInput["assistant"];
+    readonly previewAudio?: boolean;
     readonly tried?: boolean;
     readonly localOnly?: boolean;
     readonly signal: AbortSignal;
@@ -232,6 +233,7 @@ class PhoneSteps {
     const opened = openStepsPageStream({
       key,
       steps,
+      ...(input.previewAudio && { previewAudio: true }),
       ...(input.assistant && { assistant: input.assistant }),
       tried,
       signal: input.signal,

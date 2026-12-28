@@ -3,6 +3,8 @@ export {
   recordingEditorText,
   transcribeLocalRecording,
   RECORDING_TRANSCRIPT_LABEL,
+  RECORDING_PLAYER,
+  replayRecording,
 } from "./recordingTranscripts.ts";
 export {
   assistantActionLabel,
