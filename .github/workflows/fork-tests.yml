@@ -119,13 +119,28 @@ jobs:
         timeout-minutes: 30
         run: |
           vp run --dry-run --json --parallel --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test > "$RUNNER_TEMP/plan.json"
-          jq -r '[.plan[] | select(.name == "test") | .package] | sort | .[]' "$RUNNER_TEMP/plan.json" |
+          jq -r '.plan[] | select(.name == "test") | .package' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/planned"
+          test -s "$RUNNER_TEMP/planned"
+          # These have tests and no test task, so vp does not plan them. A test script there starts
+          # a phone build with nothing new in it; add it with the package's next real change.
+          printf '%s\n' packages/project-dashboard-dom packages/sound-studio |
+            LC_ALL=C sort -u - "$RUNNER_TEMP/planned" |
             awk 'NR % ${{ strategy.job-total }} == ${{ matrix.shard }} % ${{ strategy.job-total }}' > "$RUNNER_TEMP/packages"
           cat "$RUNNER_TEMP/packages"
           test -s "$RUNNER_TEMP/packages"
-          # The runner's trace writer can crash on surrogate pairs in test output.
-          xargs -P 2 -I{} bash -o pipefail -c 'cd "$1" || exit 1; s=$SECONDS; vp run test 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g; s|^|[$1] |"; r=$?; echo "[$1] took $((SECONDS - s))s exit $r"; exit $r' _ {} \
-            < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
+          run_package() {
+            cd "$1" || return 1
+            local s=$SECONDS args=(run test)
+            # The plan decides, not package.json: apps/mobile keeps its test task in vite.config.ts.
+            grep -Fxq "$1" "$RUNNER_TEMP/planned" || args=(test run --config ../../vite.config.ts --dir .)
+            # The runner's trace writer can crash on surrogate pairs in test output.
+            vp "${args[@]}" 2>&1 | LC_ALL=C sed -u "s/[^\x00-\x7f]/?/g; s|^|[$1] |"
+            local r=$?
+            echo "[$1] took $((SECONDS - s))s exit $r"
+            return $r
+          }
+          export -f run_package
+          xargs -P 2 -I{} bash -o pipefail -c 'run_package "$1"' _ {} < "$RUNNER_TEMP/packages" | tee "$RUNNER_TEMP/test.log"
 
       - *report
 
