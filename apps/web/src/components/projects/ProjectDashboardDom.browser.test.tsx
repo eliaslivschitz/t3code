@@ -155,26 +155,31 @@ it("shows the project's own total, which its rows do not add up to, and flags a 
   const threads = [
     {
       ...dashboardThread("one", "One", "App"),
-      usage: { ...quietUsage, totalTokens: 500, estimatedCostUsd: 0.1 },
+      usage: { ...quietUsage, totalTokens: 500, costUsd: 0.1, estimatedCostUsd: 0.1 },
     },
   ];
   const usage = {
     ...quietUsage,
     totalTokens: 1600,
+    totalTurns: 3,
     measuredTurns: 3,
     pricedTurns: 3,
+    costUsd: 0.5,
     estimatedCostUsd: 0.5,
   };
   const totals = (change: Partial<ProjectDashboard["usage"]>) =>
     dashboard(threads, { data: { usage: { ...usage, ...change }, hours: quietHours, threads } });
-  // A free model reports a cost of zero, which leaves nothing out of the estimate.
+  // A free model reports a cost of zero, and the rest of the total is still an estimate.
   await using screen = await render(totals({ reportedCostUsd: 0 }));
   const line = () => document.querySelector(".pd-totals")?.textContent;
-  expect(line()).toBe("1.6K tokens · $0.50 estimated");
-  for (const missing of [{ pricedTurns: 2 }, { reportedCostUsd: 0.25 }]) {
-    await screen.rerender(totals(missing));
-    expect(line()).toBe("1.6K tokens · $0.50 estimated (partial)");
-  }
+  expect(line()).toBe("1.6K tokens · ~$0.50");
+  // What the provider reported counts in the total, and a total with no estimate has no mark.
+  await screen.rerender(totals({ costUsd: 0.75, reportedCostUsd: 0.25 }));
+  expect(line()).toBe("1.6K tokens · ~$0.75");
+  await screen.rerender(totals({ reportedCostUsd: 0.5, estimatedCostUsd: null }));
+  expect(line()).toBe("1.6K tokens · $0.50");
+  await screen.rerender(totals({ pricedTurns: 2 }));
+  expect(line()).toBe("1.6K tokens · ~$0.50 (partial)");
   await screen.rerender(dashboard(threads));
   expect(line()).toBeUndefined();
 });
