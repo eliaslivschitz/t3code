@@ -55,10 +55,10 @@ export function AssistantChoicesCard(props: {
       }
     } catch {
       setError(gt`Could not send choice. Try again.`);
-    } finally {
-      inFlightRef.current = false;
-      setSendingOptionId(null);
     }
+    // No `finally`: React Compiler cannot lower it.
+    inFlightRef.current = false;
+    setSendingOptionId(null);
   };
 
   const handleOptionPress = (option: AssistantChoiceOption) => {

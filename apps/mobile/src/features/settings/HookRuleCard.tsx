@@ -220,10 +220,7 @@ export function HookRuleCard(props: {
       { text: gt`Delete`, style: "destructive", onPress: props.onDelete },
     ]);
 
-  const modelOptions = useMemo(
-    () => buildModelOptions(config, null, undefined, scopeProjectId),
-    [config, scopeProjectId],
-  );
+  const modelOptions = buildModelOptions(config, null, undefined, scopeProjectId);
   const modelLabel = (reviewer: LifecycleHookReviewer): string => {
     const selection = reviewer.modelSelection;
     if (!selection) return gt`Project default`;

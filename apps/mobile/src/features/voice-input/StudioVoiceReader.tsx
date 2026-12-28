@@ -80,7 +80,10 @@ export function StudioVoiceReader({ request }: { readonly request: VoiceRequest 
               return request.reject(new Error("יש כמה הקלטות בשם ״אני״. בחר אחת באולפן הקול."));
             }
             const bytes = Uint8Array.from(atob(value.samples), (c) => c.charCodeAt(0));
-            if (!bytes.length || !value.id || value.name.trim() !== "אני") return fail();
+            // Not one `||` condition: React Compiler cannot lower it inside a `try`.
+            if (!bytes.length) return fail();
+            if (!value.id) return fail();
+            if (value.name.trim() !== "אני") return fail();
             request.resolve({ id: value.id, name: value.name, x: new Float32Array(bytes.buffer) });
           } catch {
             fail();

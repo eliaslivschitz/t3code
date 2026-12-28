@@ -208,6 +208,8 @@ function VoiceActionButton(props: {
   /** What holding the button does while there is nothing to cancel. */
   readonly onChoose?: (() => void) | undefined;
 }) {
+  // Destructured: `ref={props.buttonRef}` makes React Compiler take all of `props` for a ref.
+  const { buttonRef } = props;
   const { scale } = useAndroidControlSizing();
   const gt = useGT();
   const loading = props.loading === true;
@@ -218,7 +220,7 @@ function VoiceActionButton(props: {
 
   return (
     <Pressable
-      ref={props.buttonRef}
+      ref={buttonRef}
       collapsable={false}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
