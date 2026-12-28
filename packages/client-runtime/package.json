@@ -89,6 +89,10 @@
       "types": "./src/threadPageRelay.ts",
       "default": "./src/threadPageRelay.ts"
     },
+    "./thread-page-view-state": {
+      "types": "./src/threadPageViewState.ts",
+      "default": "./src/threadPageViewState.ts"
+    },
     "./response-times": {
       "types": "./src/responseTimes.ts",
       "default": "./src/responseTimes.ts"

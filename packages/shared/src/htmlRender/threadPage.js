@@ -10,6 +10,7 @@ import {
   squash,
 } from "./threadPageControls.js";
 import { copy } from "./threadPageCopy.js";
+import { installThreadPageView } from "./threadPageView.js";
 import {
   THREAD_PAGE_APP_STATE_METHOD,
   THREAD_PAGE_COMMENT_CHARS,
@@ -130,7 +131,7 @@ const ours = (node) => node?.closest === undefined || node.closest("t3-reactions
 const HOLDS_NO_BLOCK =
   /^(?:TABLE|THEAD|TBODY|TFOOT|UL|OL|DL|SELECT|INPUT|TEXTAREA|IMG|HR|BR|SUMMARY|LABEL)$/;
 
-function start() {
+function start(view) {
   const text = copy[/^(?:he|iw)/i.test(page.lang || navigator.language) ? "he" : "en"];
   /** What is drawn on each item, by item id. */
   const views = new Map();
@@ -811,7 +812,8 @@ function start() {
     document.dispatchEvent(new Event("t3-page-answers-restored"));
     hear(hears);
     for (const box of boxes.values()) box.settle();
-    if (first && !moved && state.place > 0) {
+    // Only for a host that does not keep the whole view: two of them would pull the page apart.
+    if (first && !moved && !view.restores() && state.place > 0) {
       window.scrollTo({ top: state.place, behavior: "instant" });
     }
   };
@@ -1040,8 +1042,12 @@ function start() {
   hello();
 }
 
-// The copy an older server put in the page marks itself 1; it never hears the app's state.
-if ((native || framed) && window.__t3rx !== 2) {
-  window.__t3rx = 2;
-  start();
+if (native || framed) {
+  // On its own mark: the copy an older server put in the page keeps no view, so the app's does.
+  const view = (window.__t3view ??= installThreadPageView());
+  // That copy marks itself 1; it never hears the app's state.
+  if (window.__t3rx !== 2) {
+    window.__t3rx = 2;
+    start(view);
+  }
 }

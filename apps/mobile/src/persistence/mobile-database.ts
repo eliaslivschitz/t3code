@@ -1,3 +1,4 @@
+import { MAX_THREAD_PAGE_VIEWS } from "@t3tools/client-runtime/thread-page-view-state";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -14,6 +15,7 @@ export const ClientCacheKind = Schema.Literals([
   "shell",
   "thread",
   "thread-page",
+  "thread-page-view",
   "server-config",
   "vcs-refs",
   "project-favicon",
@@ -266,6 +268,17 @@ const makeLazy = Effect.gen(function* () {
                 payload,
                 Date.now(),
               );
+              if (kind === "thread-page-view") {
+                await transaction.runAsync(
+                  `DELETE FROM client_cache WHERE kind = 'thread-page-view'
+                 AND (environment_id, cache_key) NOT IN (
+                   SELECT environment_id, cache_key FROM client_cache
+                   WHERE kind = 'thread-page-view'
+                   ORDER BY updated_at DESC, cache_key LIMIT ?
+                 )`,
+                  MAX_THREAD_PAGE_VIEWS,
+                );
+              }
               if (kind === "pull-request") {
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'

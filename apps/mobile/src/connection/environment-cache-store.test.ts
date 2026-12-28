@@ -566,6 +566,9 @@ describe("mobile SQLite environment cache store", () => {
 
       const removed = yield* overtake((store) => store.removeThread(ENVIRONMENT_ID, THREAD_ID));
       expect(removed.memory.values.has(id)).toBe(false);
+      expect(removed.memory.removed).toContain(
+        cacheId(ENVIRONMENT_ID, "thread-page-view", THREAD_ID),
+      );
       const cleared = yield* overtake((store) => store.clear(ENVIRONMENT_ID));
       expect(cleared.memory.values.has(id)).toBe(false);
       const replaced = yield* overtake((store) =>

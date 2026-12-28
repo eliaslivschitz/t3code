@@ -7,6 +7,7 @@ import * as MobileDatabase from "../persistence/mobile-database";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import * as Runtime from "../lib/runtime";
 import { clearThreadPageCacheMemory } from "./threadPageCache";
+import { forgetThreadPageViews } from "./threadPageViewState";
 
 export interface EnvironmentClientCacheSummary {
   readonly environmentId: EnvironmentId;
@@ -74,11 +75,13 @@ export const clientCacheSummaryAtom = clientCacheRuntime
 
 export const clearClientCacheAtom = clientCacheRuntime
   .fn((scope: ClientCacheClearScope, get) =>
-    Effect.promise(() =>
-      scope.type === "all"
+    Effect.promise(() => {
+      // Before the rows go, so nothing that still waits is written after them.
+      forgetThreadPageViews(scope.type === "environment" ? scope.environmentId : undefined);
+      return scope.type === "all"
         ? projectFaviconDatabaseCache.clearAll()
-        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
-    ).pipe(
+        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId);
+    }).pipe(
       Effect.andThen(MobileDatabase.MobileDatabase),
       Effect.flatMap((database) =>
         scope.type === "all"

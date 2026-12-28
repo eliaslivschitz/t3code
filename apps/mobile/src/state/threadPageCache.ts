@@ -47,6 +47,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { serverEnvironment } from "./server";
 import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
+import { forgetThreadPageView } from "./threadPageViewState";
 
 const CACHE_KIND = "thread-page" as const;
 const CACHE_SCHEMA_VERSION = 1;
@@ -270,6 +271,7 @@ async function fetchThreadPageState(ref: ScopedThreadRef): Promise<ThreadPageSta
 const scheduler = createThreadPageSyncScheduler({
   onDeleted: (ref) => {
     void removeEntry(ref);
+    void forgetThreadPageView(ref);
   },
   syncOne: async (ref, stamp, { force }): Promise<ThreadPageSyncOutcome> => {
     const startVersion = syncVersion;

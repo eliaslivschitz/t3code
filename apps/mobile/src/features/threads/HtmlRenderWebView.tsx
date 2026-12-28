@@ -1,7 +1,7 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
   THREAD_PAGE_APP_STATE_METHOD,
@@ -9,8 +9,10 @@ import {
   THREAD_PAGE_REACTIONS_CODE,
   isThreadPageAnswer,
   readThreadPageRequest,
+  readThreadPageViewMessage,
   threadPageGestureAllows,
   threadPageStateMessage,
+  threadPageViewCaptureMessage,
   type ThreadPageRequest,
   type ThreadPageShown,
 } from "@t3tools/shared/threadPage";
@@ -38,6 +40,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { checkRecentAndroidUserInteraction } from "../../lib/native/android-control";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { flushThreadPageViews, openThreadPageView } from "../../state/threadPageViewState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useOpenThreadLink } from "./useOpenThreadLink";
@@ -62,10 +65,12 @@ export function useHtmlRenderTheme() {
   });
 }
 
+function postToPage(view: WebView<object> | null, message: unknown) {
+  view?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
+}
+
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
-  view?.injectJavaScript(
-    `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, "*"); true;`,
-  );
+  postToPage(view, htmlRenderThemeMessage(theme));
 }
 
 function postThreadPageState(
@@ -73,8 +78,7 @@ function postThreadPageState(
   state: ThreadPageShown,
   listening: boolean,
 ) {
-  const message = threadPageStateMessage(state, listening, THREAD_PAGE_APP_STATE_METHOD);
-  view?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
+  postToPage(view, threadPageStateMessage(state, listening, THREAD_PAGE_APP_STATE_METHOD));
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
@@ -142,6 +146,13 @@ export function HtmlRenderWebView(props: {
         readonly state: ThreadPageShown | null;
         readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
+        /** The file on screen, so the reader comes back to where they left it on this device. */
+        readonly page: {
+          readonly threadRef: ScopedThreadRef;
+          readonly fileRevision: string | undefined;
+          /** The reader is looking at it: this screen has the focus and the app is in front. */
+          readonly active: boolean;
+        };
       }
     | undefined;
 }) {
@@ -184,6 +195,23 @@ export function HtmlRenderWebView(props: {
   useEffect(() => {
     if (pageState !== null) postThreadPageState(webView.current, pageState, pageListening);
   }, [pageState, pageListening, webView]);
+  // A page that loads again after its renderer died takes the view up from here.
+  const [pageView] = useState(() =>
+    props.threadPage === undefined
+      ? null
+      : openThreadPageView(props.threadPage.page.threadRef, props.threadPage.page.fileRevision),
+  );
+  // Giving a view back presses the page's own buttons again, which is not the reader's touch.
+  const viewRestoredAt = useRef(Number.NEGATIVE_INFINITY);
+  const pageActive = props.threadPage?.page.active === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the page's view as the reader leaves the screen or the app, after which its scripts and timers may not run
+  useEffect(() => {
+    if (!pageActive) return;
+    return () => {
+      postToPage(webView.current, threadPageViewCaptureMessage);
+      flushThreadPageViews();
+    };
+  }, [pageActive, webView]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -272,9 +300,12 @@ export function HtmlRenderWebView(props: {
             } else {
               // Stopping playback right before starting a recording shares one tap.
               const consume = action !== "stop-play" && action !== "cancel-chain";
+              // Only a touch in the page as it is now: not the one that opened it.
+              const since = Date.now() - Math.max(openedAt, viewRestoredAt.current);
+              const window = Math.min(2500, since);
               // The OS-level touch covers Android Fabric, where this view can miss the gesture.
-              const localTouch = Date.now() - touchedAt.current < 2500;
-              const nativeTouch = checkRecentAndroidUserInteraction(2500, consume);
+              const localTouch = Date.now() - touchedAt.current < window;
+              const nativeTouch = checkRecentAndroidUserInteraction(window, consume);
               if (localTouch || nativeTouch) {
                 if (consume) touchedAt.current = Number.NEGATIVE_INFINITY;
                 if (action === "close") props.timeline.close();
@@ -289,6 +320,14 @@ export function HtmlRenderWebView(props: {
             return;
           }
           const message = parseMessage(event.nativeEvent.data);
+          const viewMessage = pageView === null ? undefined : readThreadPageViewMessage(message);
+          if (viewMessage !== undefined) {
+            pageView?.receive(viewMessage, (reply) => {
+              if (reply.params.snapshot !== null) viewRestoredAt.current = Date.now();
+              postToPage(webView.current, reply);
+            });
+            return;
+          }
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);

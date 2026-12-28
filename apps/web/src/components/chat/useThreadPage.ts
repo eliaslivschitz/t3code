@@ -18,7 +18,13 @@ export type ThreadPageState =
   | { readonly _tag: "Loading" }
   | { readonly _tag: "Missing" }
   | { readonly _tag: "Unavailable" }
-  | { readonly _tag: "Ready"; readonly src: string; readonly revision: string };
+  | {
+      readonly _tag: "Ready";
+      readonly src: string;
+      /** Changes with the file. An older server names no revision, and its signed address stands in. */
+      readonly revision: string;
+      readonly fileRevision: string | undefined;
+    };
 
 const MAX_SEEN_THREADS = 200;
 
@@ -101,7 +107,12 @@ export function useThreadPage(
     const src = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
     return src === null
       ? { _tag: "Unavailable" }
-      : { _tag: "Ready", src, revision: result.value.fileRevision ?? result.value.relativeUrl };
+      : {
+          _tag: "Ready",
+          src,
+          revision: result.value.fileRevision ?? result.value.relativeUrl,
+          fileRevision: result.value.fileRevision,
+        };
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server whether the page file changed whenever it may have been rewritten
   useEffect(() => {

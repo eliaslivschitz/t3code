@@ -223,6 +223,7 @@ export function ThreadPagePanel(props: {
               state: interactions.state,
               listening,
               onRequest: interactions.onRequest,
+              page: { threadRef, fileRevision: page.fileRevision },
             }}
           />
         </div>

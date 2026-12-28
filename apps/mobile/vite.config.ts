@@ -41,6 +41,8 @@ const reactTests = [
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/files/WorkspaceFileWebPreview.test.tsx",
+  "src/features/files/AttachmentDocumentBody.test.tsx",
+  "src/features/threads/HtmlRenderWebView.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "src/features/settings/SettingsBeadsRouteScreen.test.tsx",

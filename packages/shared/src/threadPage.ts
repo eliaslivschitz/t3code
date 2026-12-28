@@ -19,6 +19,17 @@ import {
   THREAD_PAGE_PLACE_METHOD,
   THREAD_PAGE_READY_METHOD,
   THREAD_PAGE_STATE_METHOD,
+  THREAD_PAGE_VIEW_CAPTURE_METHOD,
+  THREAD_PAGE_VIEW_MAX_BYTES,
+  THREAD_PAGE_VIEW_MAX_CONTAINERS,
+  THREAD_PAGE_VIEW_MAX_CONTROLS,
+  THREAD_PAGE_VIEW_MAX_DETAILS,
+  THREAD_PAGE_VIEW_MAX_KEY_CHARS,
+  THREAD_PAGE_VIEW_MAX_SELECTED,
+  THREAD_PAGE_VIEW_MAX_VALUE_CHARS,
+  THREAD_PAGE_VIEW_READY_METHOD,
+  THREAD_PAGE_VIEW_RESTORE_METHOD,
+  THREAD_PAGE_VIEW_SAVE_METHOD,
 } from "./htmlRender/protocol.ts";
 
 export { THREAD_PAGE_APP_STATE_METHOD };
@@ -309,6 +320,129 @@ export function threadPageStateMessage(
 ) {
   return { jsonrpc: "2.0", method, params: { state, listening } } as const;
 }
+
+const viewText = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+
+/** How an element is found again: `p:` its `data-t3-persist`, `i:` its id, `s:` its position. */
+const viewElement = {
+  key: viewText(THREAD_PAGE_VIEW_MAX_KEY_CHARS).check(Schema.isPattern(/^[pis]:/)),
+  is: viewText(64),
+};
+
+const ThreadPageViewSnapshot = Schema.Struct({
+  scroll: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
+  containers: Schema.Array(
+    Schema.Struct({ ...viewElement, x: Schema.Finite, y: Schema.Finite }),
+  ).check(Schema.isMaxLength(THREAD_PAGE_VIEW_MAX_CONTAINERS)),
+  details: Schema.Array(Schema.Struct({ ...viewElement, open: Schema.Boolean })).check(
+    Schema.isMaxLength(THREAD_PAGE_VIEW_MAX_DETAILS),
+  ),
+  controls: Schema.Array(
+    Schema.Union([
+      Schema.Struct({
+        ...viewElement,
+        kind: Schema.Literal("value"),
+        value: viewText(THREAD_PAGE_VIEW_MAX_VALUE_CHARS),
+      }),
+      Schema.Struct({
+        ...viewElement,
+        kind: Schema.Literal("selected"),
+        values: Schema.Array(viewText(THREAD_PAGE_VIEW_MAX_VALUE_CHARS)).check(
+          Schema.isMaxLength(THREAD_PAGE_VIEW_MAX_SELECTED),
+        ),
+      }),
+      Schema.Struct({
+        ...viewElement,
+        kind: Schema.Literals(["checked", "pressed", "tab", "active"]),
+        on: Schema.Boolean,
+      }),
+    ]),
+  ).check(Schema.isMaxLength(THREAD_PAGE_VIEW_MAX_CONTROLS)),
+  /** What the page's own `window.t3PageState` captured. */
+  page: Schema.optionalKey(
+    Schema.Struct({ version: Schema.optionalKey(viewText(128)), state: Schema.Json }),
+  ),
+});
+/** Where the reader left a thread page. It never holds an answer: those go to the server. */
+export type ThreadPageViewSnapshot = typeof ThreadPageViewSnapshot.Type;
+
+const ThreadPageStoredView = Schema.Struct({
+  version: Schema.Literal(1),
+  /** The page file the view was taken from; absent where the server names none. */
+  fileRevision: Schema.optionalKey(Schema.String),
+  savedAt: Schema.Finite,
+  snapshot: ThreadPageViewSnapshot,
+});
+export type ThreadPageStoredView = typeof ThreadPageStoredView.Type;
+
+const decodeViewSnapshot = Schema.decodeUnknownOption(ThreadPageViewSnapshot);
+const decodeStoredView = Schema.decodeUnknownOption(ThreadPageStoredView);
+
+const fitsViewLimit = (snapshot: ThreadPageViewSnapshot) =>
+  new TextEncoder().encode(JSON.stringify(snapshot)).length <= THREAD_PAGE_VIEW_MAX_BYTES;
+
+/** A view this device saved, or `null` when it is damaged or of a version this app does not know. */
+export function readThreadPageStoredView(payload: string): ThreadPageStoredView | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const decoded = decodeStoredView(data);
+  return decoded._tag === "Some" && fitsViewLimit(decoded.value.snapshot) ? decoded.value : null;
+}
+
+/** `load` names one opening of the page, so nothing meant for an earlier one is taken for it. */
+export type ThreadPageViewMessage =
+  | { readonly type: "ready"; readonly load: string }
+  | {
+      readonly type: "save";
+      readonly load: string;
+      readonly seq: number;
+      /** The page may stop running, so this is not to wait for a next one. */
+      readonly final: boolean;
+      readonly snapshot: ThreadPageViewSnapshot;
+    };
+
+/**
+ * What a thread page tells of its own view. Hosts read it before anything else a page asks for: it
+ * needs no gesture, uses none up, and never reaches the thread.
+ */
+export function readThreadPageViewMessage(data: unknown): ThreadPageViewMessage | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || typeof params !== "object" || params === null) return undefined;
+  if (method !== THREAD_PAGE_VIEW_READY_METHOD && method !== THREAD_PAGE_VIEW_SAVE_METHOD) {
+    return undefined;
+  }
+  const { load, seq, final, snapshot } = params as Record<string, unknown>;
+  if (typeof load !== "string" || load.length === 0 || load.length > 64) return undefined;
+  if (method === THREAD_PAGE_VIEW_READY_METHOD) return { type: "ready", load };
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq)) return undefined;
+  const decoded = decodeViewSnapshot(snapshot);
+  return decoded._tag === "Some" && fitsViewLimit(decoded.value)
+    ? { type: "save", load, seq, final: final === true, snapshot: decoded.value }
+    : undefined;
+}
+
+/** Answers `ready`, also when there is nothing to give back: the page saves nothing before it. */
+export function threadPageViewRestoreMessage(
+  load: string,
+  snapshot: ThreadPageViewSnapshot | null,
+) {
+  return {
+    jsonrpc: "2.0",
+    method: THREAD_PAGE_VIEW_RESTORE_METHOD,
+    params: { load, snapshot },
+  } as const;
+}
+
+/** Asks for what the page has not saved yet, as the reader leaves it. */
+export const threadPageViewCaptureMessage = {
+  jsonrpc: "2.0",
+  method: THREAD_PAGE_VIEW_CAPTURE_METHOD,
+} as const;
 
 /**
  * What makes a thread page's marked items answerable: it reports each choice, reaction and comment

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   parseThreadPageScripts,
+  readThreadPageStoredView,
+  readThreadPageViewMessage,
   threadPageAttachmentId,
   isThreadPageAttachmentId,
   toSafeThreadAttachmentSegment,
@@ -58,5 +60,57 @@ describe("threadPageAttachmentId", () => {
         toSafeThreadAttachmentSegment(id) + "-00000000-0000-4000-8000-746872656164-html",
       );
     }
+  });
+});
+
+describe("readThreadPageViewMessage", () => {
+  const element = { key: "i:filter", is: "input:search" };
+  const snapshot = {
+    scroll: { x: -40, y: 1200 },
+    containers: [{ key: "p:list", is: "div", x: 0, y: 30 }],
+    details: [{ key: "s:details:1[]", is: "details", open: true }],
+    controls: [
+      { ...element, kind: "value", value: "open" },
+      { key: "i:done", is: "button", kind: "pressed", on: true },
+    ],
+    page: { version: "2", state: { step: 3 } },
+  };
+  const save = (change: object, params: object = {}) => ({
+    jsonrpc: "2.0",
+    method: "t3/thread-page/view-save",
+    params: { load: "a", seq: 1, final: false, snapshot: { ...snapshot, ...change }, ...params },
+  });
+
+  it("reads a view and refuses one a page could use to harm the host", () => {
+    expect(readThreadPageViewMessage(save({}))).toEqual({
+      type: "save",
+      load: "a",
+      seq: 1,
+      final: false,
+      snapshot,
+    });
+    const control = { ...element, kind: "value", value: "x" };
+    const refused = [
+      save({ scroll: { x: 0, y: Number.POSITIVE_INFINITY } }),
+      save({ controls: [{ ...element, kind: "script", value: "x" }] }),
+      save({ controls: [{ ...control, key: "body *" }] }),
+      save({ controls: [{ ...control, value: "x".repeat(4_001) }] }),
+      save({ controls: Array.from({ length: 129 }, () => control) }),
+      // Each part is within its own limit, and all of them together are not.
+      save({
+        controls: Array.from({ length: 9 }, () => ({ ...control, value: "é".repeat(2_000) })),
+      }),
+      save({ page: { state: "x".repeat(33 * 1024) } }),
+      save({}, { load: "" }),
+      save({}, { seq: "1" }),
+    ];
+    expect(refused.map(readThreadPageViewMessage)).toEqual(refused.map(() => undefined));
+  });
+
+  it("treats a damaged or newer stored view as none", () => {
+    const stored = { version: 1, fileRevision: "r1", savedAt: 5, snapshot };
+    expect(readThreadPageStoredView(JSON.stringify(stored))).toEqual(stored);
+    expect(readThreadPageStoredView(JSON.stringify({ ...stored, version: 2 }))).toBeNull();
+    expect(readThreadPageStoredView('{"version":1')).toBeNull();
   });
 });

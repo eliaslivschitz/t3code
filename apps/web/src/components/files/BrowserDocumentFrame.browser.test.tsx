@@ -5,7 +5,9 @@ import {
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { THREAD_PAGE_REACTIONS_SCRIPT, threadPageStateMessage } from "@t3tools/shared/threadPage";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -439,6 +441,236 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
   },
 );
+
+// What the page is like now, asked of its own script: the sandbox keeps everyone else out.
+const VIEW_PROBE = `<script>
+  addEventListener("message", ({ data }) => {
+    if (data?.type === "scroll") {
+      scrollTo(data.x, data.y);
+      document.getElementById('list')?.scrollTo(0, data.list);
+    }
+    if (data?.type === "grow") growing.style.height = data.height + "px";
+    if (data?.type) parent.postMessage({ probed: data.type, view: {
+      x: scrollX, y: scrollY, list: document.getElementById('list')?.scrollTop ?? 0,
+      open: [...document.querySelectorAll("details")].map(({ open }) => open),
+      fields: [...document.querySelectorAll("input")].map((field) =>
+        field.type === "radio" || field.type === "checkbox" ? field.checked : field.value),
+      rows: [...document.querySelectorAll("#list li:not([hidden])")].map((row) => row.id),
+      panel: document.querySelector("section:not([hidden])")?.id,
+      step: window.step,
+    } }, "*");
+  });
+</script>`;
+
+const viewPage = `<!doctype html><html dir="rtl"><head><style>
+  #wide { width: 3000px; height: 3000px; }
+  #list { height: 100px; width: 200px; overflow: auto; }
+  #list li { height: 60px; width: 900px; }
+</style></head><body>
+  <input id="search" type="search" aria-label="Search">
+  <input type="password" aria-label="Key"><input autocomplete="one-time-code" aria-label="Code">
+  <button role="tab" aria-selected="true" data-tab="one">One</button>
+  <button role="tab" aria-selected="false" data-tab="two">Two</button>
+  <section id="one">First</section><section id="two" hidden>Second</section>
+  <button id="next" onclick="step += 1">Next step</button>
+  <details><summary>More</summary><ul id="list">
+    ${Array.from({ length: 20 }, (_, row) => `<li id="row-${row}">Row</li>`).join("")}
+  </ul></details>
+  <div data-t3-item="q1"><label><input type="radio" name="q1">Yes</label>
+    <label><input aria-label="Reason"></label></div>
+  <div id="wide"></div>
+<script>
+  var step = 1;
+  t3PageState = { capture: () => ({ step }), restore: (state) => { step = state.step; } };
+  search.oninput = () => {
+    for (const row of document.querySelectorAll("li"))
+      row.hidden = search.value !== "" && !row.id.endsWith(search.value);
+  };
+  for (const tab of document.querySelectorAll("[role=tab]")) tab.onclick = () => {
+    for (const other of document.querySelectorAll("[role=tab]")) {
+      other.setAttribute("aria-selected", String(other === tab));
+      document.getElementById(other.dataset.tab).hidden = other !== tab;
+    }
+  };
+</script>${VIEW_PROBE}${THREAD_PAGE_REACTIONS_SCRIPT}</body></html>`;
+
+const growingPage = `<!doctype html><html><body><p>Top</p><div id="growing"></div>
+  ${VIEW_PROBE}${THREAD_PAGE_REACTIONS_SCRIPT}</body></html>`;
+
+describe("a thread page's view", () => {
+  /** Shows a page the way the thread panel does: each opening mints another address. */
+  function setup(threadId: string, html: string, view: Window = window) {
+    const stack = new DisposableStack();
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(threadId));
+    const onRequest = vi.fn();
+    const messages: Array<any> = [];
+    const onMessage = (event: MessageEvent) => messages.push(event.data);
+    view.addEventListener("message", onMessage);
+    stack.defer(() => view.removeEventListener("message", onMessage));
+    const open = (fileRevision: string) => {
+      const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      stack.defer(() => URL.revokeObjectURL(src));
+      return (
+        <HtmlRenderDocument
+          key={src}
+          src={src}
+          title="Page"
+          className="h-75 w-100"
+          threadRef={threadRef}
+          threadPage={{
+            state: null,
+            listening: false,
+            onRequest,
+            page: { threadRef, fileRevision },
+          }}
+        />
+      );
+    };
+    const frame = () => view.document.querySelector<HTMLIFrameElement>('iframe[title="Page"]')!;
+    const ask = async (message: { type: string; [key: string]: unknown }) => {
+      messages.length = 0;
+      return vi.waitFor(() => {
+        // Again each time, since a page that is still loading does not hear it.
+        frame().contentWindow?.postMessage(message, "*");
+        const probe = messages.find((data) => data?.probed === message.type);
+        if (probe === undefined) throw new Error("the page has not answered yet");
+        return probe.view;
+      });
+    };
+    /** Resolves with the last view the page saved. */
+    const saved = (matches: (snapshot: any) => boolean) =>
+      vi.waitFor(() => {
+        const last = messages.findLast((data) => data?.method === "t3/thread-page/view-save");
+        expect(matches(last?.params.snapshot ?? {})).toBe(true);
+        return last.params.snapshot;
+      });
+    return {
+      open,
+      frame,
+      ask,
+      saved,
+      onRequest,
+      [Symbol.dispose]: () => stack.dispose(),
+    };
+  }
+  const answered = {
+    items: [
+      {
+        itemId: "q1",
+        answer: "Yes",
+        emoji: [],
+        comments: [],
+        thinking: false,
+        failed: false,
+        pending: false,
+      },
+    ],
+    patches: [],
+    pending: 0,
+    sendFailed: false,
+    awaiting: false,
+    revision: "1",
+  } satisfies Parameters<typeof threadPageStateMessage>[0];
+
+  it("comes back as the reader left it, and leaves the answers alone", async () => {
+    using view = setup("view-all", viewPage);
+    await using screen = await render(view.open("r1"));
+    const inPage = page.frameLocator(screen.getByTitle("Page"));
+    await inPage.getByText("More").click();
+    await inPage.getByRole("tab", { name: "Two" }).click();
+    await inPage.getByRole("button", { name: "Next step" }).click();
+    await inPage.getByLabelText("Key").fill("hunter2");
+    await inPage.getByLabelText("Code").fill("123456");
+    await inPage.getByLabelText("Reason").fill("a private answer");
+    await inPage.getByLabelText("Search").fill("1");
+    await view.ask({ type: "scroll", x: -700, y: 900, list: 15 });
+    const snapshot = await view.saved(
+      ({ scroll, containers }) => scroll?.y === 900 && containers.length === 1,
+    );
+    expect(JSON.stringify(snapshot)).not.toMatch(/hunter2|123456|private answer|q1/);
+    view.onRequest.mockClear();
+
+    // Another thread, then this one again.
+    await screen.rerender(<p>Elsewhere</p>);
+    await screen.rerender(view.open("r1"));
+    await view.ask({ type: "look" });
+    view.frame().contentWindow?.postMessage(threadPageStateMessage(answered, false), "*");
+    const expected = {
+      x: -700,
+      y: 900,
+      list: 15,
+      open: [true],
+      fields: ["1", "", "", true, ""],
+      rows: ["row-1", "row-11"],
+      panel: "two",
+      step: 2,
+    };
+    await vi.waitFor(async () => expect(await view.ask({ type: "look" })).toEqual(expected));
+    // The overview hides the page without closing it.
+    screen.container.hidden = true;
+    await view.ask({ type: "look" });
+    screen.container.hidden = false;
+    await vi.waitFor(async () => expect(await view.ask({ type: "look" })).toEqual(expected));
+
+    // The agent rewrote the page: a position in it may be something else by now.
+    await screen.rerender(view.open("r2"));
+    await vi.waitFor(async () =>
+      expect(await view.ask({ type: "look" })).toMatchObject({
+        x: -700,
+        y: 900,
+        open: [false],
+        fields: ["", "", "", false, ""],
+        panel: "one",
+        step: 1,
+      }),
+    );
+    // None of it may look like a reader who presses or answers something.
+    const types = view.onRequest.mock.calls.map(([{ type }]) => type);
+    expect(types.filter((type) => type !== "ready" && type !== "place")).toEqual([]);
+  });
+
+  it("waits for a page that grows late, until the reader moves on by themselves", async () => {
+    using view = setup("view-late", growingPage);
+    await using screen = await render(view.open("r1"));
+    await view.ask({ type: "grow", height: 5000 });
+    // Saved at the first step, so leaving at once loses nothing.
+    view.frame().contentWindow?.postMessage({ type: "scroll", x: 0, y: 2400 }, "*");
+    await view.saved(({ scroll }) => scroll?.y === 2400);
+
+    await screen.rerender(view.open("r1"));
+    expect((await view.ask({ type: "look" })).y).toBe(0);
+    await view.ask({ type: "grow", height: 5000 });
+    await vi.waitFor(async () => expect((await view.ask({ type: "look" })).y).toBe(2400));
+
+    await screen.rerender(view.open("r1"));
+    await page.frameLocator(screen.getByTitle("Page")).getByText("Top").click();
+    await view.ask({ type: "grow", height: 5000 });
+    await view.ask({ type: "grow", height: 6000 });
+    expect((await view.ask({ type: "look" })).y).toBe(0);
+  });
+
+  it("comes back in a thread pop-out", async () => {
+    const host = document.createElement("iframe");
+    host.style.cssText = "width: 400px; height: 300px; border: 0;";
+    document.body.append(host);
+    using _host = { [Symbol.dispose]: () => host.remove() };
+    const popout = host.contentWindow;
+    if (popout === null) throw new Error("expected pop-out iframe window");
+    using view = setup("view-popout", growingPage, popout);
+    const inPopout = (document: ReactNode) =>
+      createPortal(
+        <OwnerWindowContext value={popout}>{document}</OwnerWindowContext>,
+        popout.document.body,
+      );
+    await using screen = await render(inPopout(view.open("r1")));
+    await view.ask({ type: "grow", height: 5000 });
+    view.frame().contentWindow?.postMessage({ type: "scroll", x: 0, y: 1300 }, "*");
+    await view.saved(({ scroll }) => scroll?.y === 1300);
+    await screen.rerender(inPopout(view.open("r1")));
+    await view.ask({ type: "grow", height: 5000 });
+    await vi.waitFor(async () => expect((await view.ask({ type: "look" })).y).toBe(1300));
+  });
+});
 
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {

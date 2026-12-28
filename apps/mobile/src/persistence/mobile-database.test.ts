@@ -147,6 +147,33 @@ describe("offline pull request cache", () => {
       }),
   );
 
+  it.effect("keeps the 200 thread page views used last, of all environments together", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      const insert = sqlite.prepare(
+        `INSERT INTO client_cache (environment_id, kind, cache_key, schema_version, payload, updated_at)
+         VALUES (?, ?, ?, 1, 'x', ?)`,
+      );
+      // The same thread id in two environments: only the older of the two goes.
+      insert.run(environmentId, "thread-page-view", "shared", 1);
+      insert.run(environmentId, "thread-page", "page", 1);
+      for (let index = 0; index < 199; index += 1) {
+        const name = index === 0 ? "shared" : `thread-${index}`;
+        insert.run(otherEnvironment, "thread-page-view", name, 2 + index);
+      }
+      yield* database.saveCache(environmentId, "thread-page-view", "newest", 1, "x");
+      const has = (environment: typeof environmentId, kind: MobileDatabase.ClientCacheKind) =>
+        Effect.fnUntraced(function* (key: string) {
+          return Option.isSome(yield* database.loadCache(environment, kind, key));
+        });
+      expect(yield* has(environmentId, "thread-page-view")("shared")).toBe(false);
+      expect(yield* has(otherEnvironment, "thread-page-view")("shared")).toBe(true);
+      expect(yield* has(environmentId, "thread-page-view")("newest")).toBe(true);
+      expect(yield* has(environmentId, "thread-page")("page")).toBe(true);
+    }),
+  );
+
   it.effect("skips schema migration on reopen once user_version is current", () =>
     Effect.gen(function* () {
       const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));

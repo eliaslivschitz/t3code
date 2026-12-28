@@ -28,6 +28,11 @@ import {
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
 import { clearEnvironmentThreadPageFiles, deleteThreadPageFile } from "../lib/threadPageFiles";
+import {
+  attachThreadPageViewDatabase,
+  forgetThreadPageView,
+  forgetThreadPageViews,
+} from "../state/threadPageViewState";
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -141,6 +146,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
+  attachThreadPageViewDatabase(database);
   // With the screen off Android drives JS timers only on service pulses.
   // Waiting for one per encoding slice can delay a single save by minutes.
   const idle = Effect.suspend(() => (backgrounded() ? Effect.void : waitUntilScrollIdle));
@@ -295,7 +301,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      return Effect.promise(() => deleteThreadPageFile({ environmentId, threadId })).pipe(
+      return Effect.promise(() =>
+        Promise.all([
+          deleteThreadPageFile({ environmentId, threadId }),
+          forgetThreadPageView({ environmentId, threadId }),
+        ]),
+      ).pipe(
         Effect.andThen(database.removeCache(environmentId, "thread", threadId)),
         Effect.andThen(database.removeCache(environmentId, "thread-page", threadId)),
         Effect.mapError(mapDatabaseError("remove-thread")),
@@ -374,6 +385,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      forgetThreadPageViews(environmentId);
       return Effect.promise(() =>
         Promise.all([
           clearEnvironmentThreadPageFiles(environmentId),

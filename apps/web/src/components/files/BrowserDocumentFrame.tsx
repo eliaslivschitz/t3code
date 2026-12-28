@@ -33,6 +33,7 @@ import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threa
 import {
   isThreadPageAnswer,
   readThreadPageRequest,
+  readThreadPageViewMessage,
   threadPageGestureAllows,
   threadPageStateMessage,
   type ThreadPageRequest,
@@ -73,6 +74,7 @@ import { readThreadShell } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
+import { openThreadPageView } from "~/state/threadPageViewState";
 
 /**
  * The page reports the keys, and a page script can report any key it likes,
@@ -245,9 +247,9 @@ const savedScrolls = createPositionMemory<FilePreviewScroll>();
 const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
 
 /**
- * Preview pages take scroll restores and HTML render shortcuts only from their parent (see
- * FILE_PREVIEW_SCROLL_SCRIPT, which older servers also inject, and the HTML render bootstrap), and a
- * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
+ * Preview pages take scroll restores, thread page views and HTML render shortcuts only from their
+ * parent (see FILE_PREVIEW_SCROLL_SCRIPT, which older servers also inject, and the HTML render
+ * bootstrap), and a message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
  * one-line script that posts for this page.
  */
 function postMessageFrom(view: Window, target: Window, message: unknown) {
@@ -385,6 +387,11 @@ export function HtmlRenderDocument(props: {
         readonly state: ThreadPageShown | null;
         readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
+        /** The file on screen, so the reader comes back to where they left it on this device. */
+        readonly page: {
+          readonly threadRef: ScopedThreadRef;
+          readonly fileRevision: string | undefined;
+        };
       }
     | undefined;
 }) {
@@ -409,6 +416,12 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  // Like the address, this stays with the document that mounted.
+  const [pageView] = useState(() =>
+    props.threadPage === undefined
+      ? null
+      : openThreadPageView(props.threadPage.page.threadRef, props.threadPage.page.fileRevision),
+  );
   const pageGestureAt = useRef(Number.NEGATIVE_INFINITY);
   const pageState = props.threadPage?.state ?? null;
   const pageListening = props.threadPage?.listening === true;
@@ -544,6 +557,16 @@ export function HtmlRenderDocument(props: {
         (vouched && (action === "close" || WEB_VOICE_TIMELINE_ACTION_REGEX.test(action)))
       )
         webVoiceTimeline.handleAction(action);
+      return;
+    }
+    const viewMessage = pageView === null ? undefined : readThreadPageViewMessage(event.data);
+    if (viewMessage !== undefined) {
+      pageView?.receive(viewMessage, (reply) => {
+        const target = frame.contentWindow;
+        if (target !== null) {
+          postMessageFrom(frame.ownerDocument.defaultView ?? window, target, reply);
+        }
+      });
       return;
     }
     const height = readHtmlRenderContentHeight(event.data);

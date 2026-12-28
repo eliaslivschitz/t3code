@@ -33,6 +33,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
+import { forgetThreadPageView } from "../state/threadPageViewState";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
@@ -329,6 +330,7 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
   removeThreadDetailsExpanded(ref);
+  forgetThreadPageView(ref);
 }
 
 /** A No project thread that already has its own folder, on a server that can promote it. */

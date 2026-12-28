@@ -138,6 +138,7 @@ export function AttachmentDocumentBody(props: {
     return (
       <InteractiveThreadPage
         load={load}
+        fileRevision={localPage.fileRevision}
         html={localPage.html}
         title={props.name}
         top={headerInset + 8}
@@ -234,6 +235,7 @@ export function AttachmentDocumentBody(props: {
     return props.htmlRender && props.threadPageOf ? (
       <InteractiveThreadPage
         load={load}
+        fileRevision={(page ?? document).fileRevision}
         uri={uri}
         title={props.name}
         top={headerInset + 8}
@@ -448,6 +450,7 @@ const readAppActive = () => AppState.currentState === "active";
 
 function InteractiveThreadPage(props: {
   readonly load: string;
+  readonly fileRevision: string | undefined;
   readonly uri?: string;
   readonly html?: string;
   readonly title: string;
@@ -482,12 +485,17 @@ function InteractiveThreadPage(props: {
     <View className="flex-1">
       <TimelineThreadPage
         // The page is loaded again after each change; what the reader did on it is kept out here.
-        key={document.load}
+        key={`${environmentId}:${threadId}:${document.load}`}
         {...(document.html !== undefined ? { html: document.html } : { uri: document.uri ?? "" })}
         title={props.title}
         environmentId={environmentId}
         onLoadError={document.onLoadError}
-        threadPage={{ state, listening, onRequest }}
+        threadPage={{
+          state,
+          listening,
+          onRequest,
+          page: { threadRef: props.threadRef, fileRevision: document.fileRevision, active },
+        }}
       />
       {canOperate && THREAD_PAGE_VOICE ? (
         <ThreadPageVoice

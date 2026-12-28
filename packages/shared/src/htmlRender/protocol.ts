@@ -33,6 +33,19 @@ export const THREAD_PAGE_STATE_METHOD = "t3/thread-page/state";
 // The phone app brings its own copy of the page script and answers under this name, which the copy
 // an older server put in the page does not know. That one then stays asleep, so only one draws.
 export const THREAD_PAGE_APP_STATE_METHOD = "t3/thread-page/app-state";
+// Where the reader left the page: scroll, open sections, filters and tabs. It stays on the device,
+// and never carries an answer.
+export const THREAD_PAGE_VIEW_READY_METHOD = "t3/thread-page/view-ready";
+export const THREAD_PAGE_VIEW_SAVE_METHOD = "t3/thread-page/view-save";
+export const THREAD_PAGE_VIEW_RESTORE_METHOD = "t3/thread-page/view-restore";
+export const THREAD_PAGE_VIEW_CAPTURE_METHOD = "t3/thread-page/view-capture";
+export const THREAD_PAGE_VIEW_MAX_BYTES = 32 * 1024;
+export const THREAD_PAGE_VIEW_MAX_CONTROLS = 128;
+export const THREAD_PAGE_VIEW_MAX_CONTAINERS = 64;
+export const THREAD_PAGE_VIEW_MAX_DETAILS = 128;
+export const THREAD_PAGE_VIEW_MAX_KEY_CHARS = 512;
+export const THREAD_PAGE_VIEW_MAX_VALUE_CHARS = 4_000;
+export const THREAD_PAGE_VIEW_MAX_SELECTED = 64;
 // The script cannot carry the contracts package with it, so these say its values again.
 export const THREAD_PAGE_WHOLE_PAGE_ITEM: typeof THREAD_PAGE_WHOLE_PAGE_ITEM_ID = "page";
 export const THREAD_PAGE_COMMENT_CHARS: typeof THREAD_PAGE_COMMENT_MAX_CHARS = 2000;
