@@ -14,7 +14,6 @@ import {
 import {
   authScopeResponse,
   AuthAccessStreamError,
-  AuthAccessWriteScope,
   AuthFilesystemReadScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
@@ -4861,32 +4860,7 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsSetFilesViewed]: (input) =>
             withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
           [WS_METHODS.pullRequestsRunAction]: (input) =>
-            withPullRequestViewer(
-              input,
-              serverAuth.listClientSessions(currentSessionId).pipe(
-                Effect.map((sessions) =>
-                  EnvironmentAuth.clientSessionLabel(
-                    sessions.find((session) => session.current)?.client,
-                  ),
-                ),
-                Effect.orElseSucceed(
-                  () => currentSession.subject || EnvironmentAuth.clientSessionLabel(undefined),
-                ),
-                Effect.flatMap((approver) => {
-                  const isOwner =
-                    currentSession.scopes.includes(AuthAccessWriteScope) &&
-                    currentSession.scopes.includes(AuthSettingsWriteScope);
-                  return pullRequests.runAction({
-                    ...input,
-                    topGitActor: {
-                      callerThreadId: null,
-                      approver,
-                      isOwner,
-                    },
-                  });
-                }),
-              ),
-            ).pipe(
+            withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
               Effect.tap(() =>
                 resolvePullRequestSyncKey(input).pipe(
                   Effect.flatMap((key) =>
@@ -4902,32 +4876,7 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsUpdateComment]: (input) =>
             withPullRequestViewer(input, pullRequests.updateComment(input)),
           [WS_METHODS.pullRequestsSubmitReview]: (input) =>
-            withPullRequestViewer(
-              input,
-              serverAuth.listClientSessions(currentSessionId).pipe(
-                Effect.map((sessions) =>
-                  EnvironmentAuth.clientSessionLabel(
-                    sessions.find((session) => session.current)?.client,
-                  ),
-                ),
-                Effect.orElseSucceed(
-                  () => currentSession.subject || EnvironmentAuth.clientSessionLabel(undefined),
-                ),
-                Effect.flatMap((approver) => {
-                  const isOwner =
-                    currentSession.scopes.includes(AuthAccessWriteScope) &&
-                    currentSession.scopes.includes(AuthSettingsWriteScope);
-                  return pullRequests.submitReview({
-                    ...input,
-                    topGitActor: {
-                      callerThreadId: null,
-                      approver,
-                      isOwner,
-                    },
-                  });
-                }),
-              ),
-            ),
+            withPullRequestViewer(input, pullRequests.submitReview(input)),
           [WS_METHODS.pullRequestsReplyToThread]: (input) =>
             withPullRequestViewer(input, pullRequests.replyToThread(input)),
           [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>

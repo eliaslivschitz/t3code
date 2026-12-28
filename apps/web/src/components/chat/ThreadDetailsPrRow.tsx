@@ -234,7 +234,7 @@ export function ThreadDetailsPrRow({
     handOff("conflicts", {
       prompt: buildResolveConflictsPrompt({
         number: detail.number,
-        url: detail.url ?? "",
+        url: detail.url,
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         inThisThread: composerTarget !== undefined,
@@ -249,7 +249,7 @@ export function ThreadDetailsPrRow({
       buildFixFindingsHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url ?? "",
+        url: detail.url,
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,

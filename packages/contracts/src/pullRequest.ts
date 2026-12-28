@@ -330,11 +330,6 @@ export const PullRequestCapabilities = Schema.Struct({
   checksAlwaysReport: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
-  /**
-   * When true, Merge stays offered and is disabled until every required check has passed.
-   * Absent keeps the previous behavior, where checks do not disable Merge.
-   */
-  mergeRequiresPassingChecks: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCapabilities = typeof PullRequestCapabilities.Type;
 
@@ -376,13 +371,6 @@ export type PullRequestStackMembership = typeof PullRequestStackMembership.Type;
 export const PullRequestVisibility = Schema.Literals(["public", "private"]);
 export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
-export const TopGitLocalRef = Schema.Struct({
-  kind: Schema.Literal("top-git"),
-  repoId: TrimmedNonEmptyString,
-  updateId: TrimmedNonEmptyString,
-});
-export type TopGitLocalRef = typeof TopGitLocalRef.Type;
-
 export const PullRequestListEntry = Schema.Struct({
   stack: Schema.optional(PullRequestStackMembership),
   /**
@@ -398,9 +386,7 @@ export const PullRequestListEntry = Schema.Struct({
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,
-  conciseTitle: Schema.optional(TrimmedNonEmptyString),
-  url: Schema.optional(TrimmedNonEmptyString),
-  local: Schema.optional(TopGitLocalRef),
+  url: TrimmedNonEmptyString,
   author: Schema.NullOr(PullRequestActor),
   headBranch: GitRefName,
   baseBranch: GitRefName,
@@ -490,7 +476,6 @@ export const PullRequestRef = Schema.Struct({
   allowStale: Schema.optional(Schema.Boolean),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
-  local: Schema.optional(TopGitLocalRef),
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
@@ -572,9 +557,7 @@ export const PullRequestPreview = Schema.Struct({
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,
-  conciseTitle: Schema.optional(TrimmedNonEmptyString),
-  url: Schema.optional(TrimmedNonEmptyString),
-  local: Schema.optional(TopGitLocalRef),
+  url: TrimmedNonEmptyString,
   author: Schema.NullOr(PullRequestActor),
   state: PullRequestState,
   isDraft: Schema.Boolean,
@@ -596,9 +579,7 @@ export const PullRequestSummary = Schema.Struct({
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,
-  conciseTitle: Schema.optional(TrimmedNonEmptyString),
-  url: Schema.optional(TrimmedNonEmptyString),
-  local: Schema.optional(TopGitLocalRef),
+  url: TrimmedNonEmptyString,
   state: PullRequestState,
   isDraft: Schema.optional(Schema.Boolean),
   headBranch: GitRefName,
@@ -735,10 +716,8 @@ export const PullRequestDetail = Schema.Struct({
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,
-  conciseTitle: Schema.optional(TrimmedNonEmptyString),
   body: Schema.String,
-  url: Schema.optional(TrimmedNonEmptyString),
-  local: Schema.optional(TopGitLocalRef),
+  url: TrimmedNonEmptyString,
   author: Schema.NullOr(PullRequestActor),
   state: PullRequestState,
   isDraft: Schema.Boolean,

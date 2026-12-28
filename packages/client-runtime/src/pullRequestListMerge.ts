@@ -13,22 +13,6 @@ import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
-/** A local Top Git change request has no web address, so its identity is its repository and update. */
-export function pullRequestRecordKey(entry: {
-  readonly url?: string | undefined;
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly local?:
-    | { readonly kind: string; readonly repoId: string; readonly updateId: string }
-    | undefined;
-}): string {
-  if (entry.local?.kind === "top-git") {
-    return `top-git:${entry.local.repoId}:${entry.local.updateId}`;
-  }
-  return entry.url ?? `${entry.host}:${entry.repository}#${entry.number}`;
-}
-
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
   readonly environmentId: EnvironmentId;
 }
@@ -118,13 +102,12 @@ export function mergePullRequestLists(
       );
     }
     for (const entry of answer.entries) {
-      const key = pullRequestRecordKey(entry);
-      const held = entries.get(key);
+      const held = entries.get(entry.url);
       if (
         held === undefined ||
         (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
       ) {
-        entries.set(key, { ...entry, environmentId });
+        entries.set(entry.url, { ...entry, environmentId });
       }
     }
     errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));

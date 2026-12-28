@@ -1,9 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  canPerformPullRequestAction,
-  type PullRequestActionSubject,
-} from "@t3tools/client-runtime/pull-request-actions";
+import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
 import { mergeUnavailableReason, resolveMergeMethod } from "./pullRequestActions";
 
 const GITHUB = sourceControlClients.get("github").changeRequest;
@@ -62,32 +59,5 @@ describe("mobile pull request actions", () => {
         "rebase",
       ),
     ).toBe("merge");
-  });
-
-  it("disables Merge with the same waiting reason when required checks must pass", () => {
-    const waiting = detail({
-      capabilities: {
-        actions: ["merge"],
-        mergeMethods: ["merge"],
-        mergeRequiresPassingChecks: true,
-      },
-      checks: [
-        {
-          name: "Request: REQ-2",
-          status: "failure",
-          description: null,
-          url: null,
-          required: true,
-        },
-      ],
-    });
-    expect(canPerformPullRequestAction(waiting, "merge")).toBe(false);
-    expect(mergeUnavailableReason(waiting, true, GITHUB)).toBe("Waiting on 1 required checks");
-  });
-
-  it("matches today's behavior when the capability is absent", () => {
-    const open = detail();
-    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
-    expect(mergeUnavailableReason(open, true, GITHUB)).toBeNull();
   });
 });

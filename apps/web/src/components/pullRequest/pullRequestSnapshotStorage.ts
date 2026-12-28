@@ -42,16 +42,7 @@ export function resolveDisplayedPullRequestDetail(input: {
     return null;
   }
   if (input.reference.host === undefined) return input.cached;
-  if (
-    input.reference.host.toLowerCase() === "top-git.local" &&
-    input.cached.local?.kind === "top-git"
-  ) {
-    return input.cached;
-  }
-  const link =
-    input.cached.url === undefined
-      ? undefined
-      : sourceControlClients.parseChangeRequestUrl(input.cached.url)?.link;
+  const link = sourceControlClients.parseChangeRequestUrl(input.cached.url)?.link;
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;

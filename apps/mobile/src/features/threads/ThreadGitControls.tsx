@@ -23,7 +23,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { useEnvironmentServerConfig } from "../../state/entities";
 import { useThreadShell } from "../../state/entities";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
@@ -77,8 +76,6 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     resolvedEnvironmentId,
     AuthSourceControlWriteScope,
   );
-  const personalView =
-    useEnvironmentServerConfig(resolvedEnvironmentId)?.settings.topGit.personalView === true;
   const threadId = props.threadId;
   const threadRef =
     props.hasThread !== false && resolvedEnvironmentId !== null && String(threadId).length > 0
@@ -113,14 +110,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         hint: gt`This workspace is not a git repository.`,
       };
     }
-    const action = resolveQuickAction(
-      gitStatus,
-      busy,
-      isDefaultRef,
-      hasPrimaryRemote,
-      messages,
-      personalView,
-    );
+    const action = resolveQuickAction(gitStatus, busy, isDefaultRef, hasPrimaryRemote, messages);
     return !canWriteSourceControl && (action.kind === "run_pull" || action.kind === "run_action")
       ? {
           ...action,

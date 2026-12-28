@@ -1,8 +1,4 @@
-import type {
-  PullRequestAction,
-  PullRequestCheck,
-  PullRequestDetail,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 
 export type PullRequestActionSubject = Pick<
   PullRequestDetail,
@@ -16,28 +12,14 @@ export type PullRequestActionSubject = Pick<
 > & {
   readonly capabilities: Pick<
     PullRequestDetail["capabilities"],
-    "actions" | "mergeMethods" | "updateMethods" | "deleteBranch" | "mergeRequiresPassingChecks"
+    "actions" | "mergeMethods" | "updateMethods" | "deleteBranch"
   >;
   readonly viewerPermissions: Pick<
     PullRequestDetail["viewerPermissions"],
     "actions" | "updateMethods"
   >;
   readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
-  readonly checks?: PullRequestDetail["checks"] | undefined;
 };
-
-/** Required checks that have not passed, for hosts that refuse a merge until they do. */
-export function waitingRequiredCheckCount(
-  checks: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">>,
-): number {
-  return checks.filter(
-    (check) =>
-      check.required === true &&
-      check.status !== "success" &&
-      check.status !== "skipped" &&
-      check.status !== "neutral",
-  ).length;
-}
 
 export function allowedPullRequestMergeMethods(pr: {
   readonly capabilities: Pick<PullRequestDetail["capabilities"], "mergeMethods">;
@@ -85,9 +67,7 @@ export function canPerformPullRequestAction(
       return (
         !pr.isDraft &&
         pr.mergeability !== "conflicting" &&
-        allowedPullRequestMergeMethods(pr).length > 0 &&
-        (pr.capabilities.mergeRequiresPassingChecks !== true ||
-          waitingRequiredCheckCount(pr.checks ?? []) === 0)
+        allowedPullRequestMergeMethods(pr).length > 0
       );
     case "enable-auto-merge":
       return (

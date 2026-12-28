@@ -1,7 +1,6 @@
 import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
@@ -15,7 +14,6 @@ import { memo, type ReactNode, type RefCallback } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { useTopGitTitleMode } from "~/state/topGit";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -211,8 +209,6 @@ function PullRequestRowImpl({
 }) {
   const m = useMessages();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
-  const { mode: topGitTitleMode } = useTopGitTitleMode();
-  const displayTitle = resolveTopGitTitle(entry, topGitTitleMode);
   const resolve = useMessages();
   return (
     <div
@@ -252,7 +248,6 @@ function PullRequestRowImpl({
             <span
               className={PULL_REQUEST_ROW_NUMBER_CLASS}
               onContextMenu={(event) => {
-                if (!entry.url) return;
                 event.preventDefault();
                 event.stopPropagation();
                 void showPullRequestLinkContextMenu({
@@ -266,7 +261,7 @@ function PullRequestRowImpl({
               #{entry.number}
             </span>
           }
-          title={displayTitle}
+          title={entry.title}
           signals={
             entry.visibility === "private" ? (
               <PullRequestPrivateMark className="size-3 text-muted-foreground" />

@@ -1,7 +1,6 @@
 import {
   allowedPullRequestMergeMethods,
   type PullRequestActionSubject,
-  waitingRequiredCheckCount,
 } from "@t3tools/client-runtime/pull-request-actions";
 import {
   sourceControlClients,
@@ -185,11 +184,6 @@ export function mergeUnavailableReason(
   if (pr.unresolvedThreadsBlockMerge) return resolve(msg("Resolve all threads before merging."));
   if (!allowedPullRequestMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
-  const waiting =
-    pr.capabilities.mergeRequiresPassingChecks === true
-      ? waitingRequiredCheckCount(pr.checks ?? [])
-      : 0;
-  if (waiting > 0) return resolve(msg`Waiting on ${{ count: waiting }} required checks`);
   return null;
 }
 

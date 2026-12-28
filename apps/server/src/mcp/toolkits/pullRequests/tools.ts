@@ -611,9 +611,7 @@ export const ThreadPullRequestInput = Schema.Struct({
 
   repository: Schema.optional(TrimmedNonEmptyString),
   host: Schema.optional(
-    TrimmedNonEmptyString.annotate({
-      description: "Default: this project's host. Pass `top-git.local` for Top Git PRs.",
-    }),
+    TrimmedNonEmptyString.annotate({ description: "Default: this project's host." }),
   ),
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;

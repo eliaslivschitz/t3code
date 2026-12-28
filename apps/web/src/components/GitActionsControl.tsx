@@ -1063,10 +1063,6 @@ function CheckoutGitActionsControl({
     configAtom,
     (config) => config?.settings.offeredSourceControlProviders,
   );
-  const personalView = useAtomValue(
-    configAtom,
-    (config) => config?.settings.topGit.personalView === true,
-  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
     availableEditors ?? [],
@@ -1220,7 +1216,6 @@ function CheckoutGitActionsControl({
     isGitActionRunning,
     hasPrimaryRemote,
     messages,
-    personalView,
   );
   const quickAction = resolveQuickAction(
     gitStatusForActions,
@@ -1228,7 +1223,6 @@ function CheckoutGitActionsControl({
     isDefaultRef,
     hasPrimaryRemote,
     messages,
-    personalView,
   );
   const quickActionDisabledReason = !canWriteSourceControl
     ? gt`This connection cannot change source control.`

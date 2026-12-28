@@ -87,22 +87,6 @@ import {
 } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { TOP_GIT_HOST, TOP_GIT_KIND } from "../topGit/records.ts";
-import {
-  activityTopGit,
-  checksTopGit,
-  detailTopGit,
-  diffFileContentsTopGit,
-  diffTopGit,
-  isTopGitRef,
-  listTopGitPullRequests,
-  previewTopGit,
-  runTopGitAction,
-  submitTopGitReview,
-  summaryTopGit,
-  topGitServiceError,
-  type TopGitSettings,
-} from "../topGit/topGitSurface.ts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -348,13 +332,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChangeBreakdown, PullRequestError>;
     readonly runAction: (
-      input: PullRequestActionInput & {
-        readonly topGitActor?: {
-          readonly callerThreadId: string | null;
-          readonly approver: string;
-          readonly isOwner: boolean;
-        };
-      },
+      input: PullRequestActionInput,
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
     /** Tails of the failing checks' logs, or only the named check's. */
     readonly checkLogs: (
@@ -370,13 +348,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
-      input: PullRequestSubmitReviewInput & {
-        readonly topGitActor?: {
-          readonly callerThreadId: string | null;
-          readonly approver: string;
-          readonly isOwner: boolean;
-        };
-      },
+      input: PullRequestSubmitReviewInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly replyToThread: (
       input: PullRequestThreadReplyInput,
@@ -972,7 +944,7 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
   return { value: yield* read, observedAt };
 });
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
@@ -2334,12 +2306,6 @@ export const make = Effect.gen(function* () {
     "PullRequestService.routingIdentity",
   )(function* (input) {
     const host = input.host.toLowerCase();
-    if (host === TOP_GIT_HOST) {
-      return yield* new PullRequestUnavailableError({
-        reason: "provider-unsupported",
-        provider: SourceControlProviderKind.make(TOP_GIT_KIND),
-      });
-    }
     const { supported } = yield* listWorkspaceProjects({ host });
     const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
     const api = project === undefined ? null : yield* registry.get(project.api.kind);
@@ -3384,27 +3350,9 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readTopGitSettings = (operation: string) =>
-    serverSettings.getSettings.pipe(
-      Effect.map((settings) => settings.topGit),
-      Effect.mapError((error) => topGitServiceError(operation, error)),
-    );
-  const runTopGit = <A>(operation: string, read: (settings: TopGitSettings) => A) =>
-    readTopGitSettings(operation).pipe(
-      Effect.flatMap((topGit) =>
-        Effect.try({
-          try: () => read(topGit),
-          catch: (error) => topGitServiceError(operation, error),
-        }),
-      ),
-    );
-
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    if (input.host?.toLowerCase() === TOP_GIT_HOST) {
-      return { labels: [], authors: [], references: [], truncated: false };
-    }
     const { supported } = yield* listWorkspaceProjects(input);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
@@ -4090,8 +4038,8 @@ export const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const listCacheKey = (input: Parameters<PullRequestService["Service"]["list"]>[0]): string =>
-    JSON.stringify([
+  const list: PullRequestService["Service"]["list"] = (input) => {
+    const key = JSON.stringify([
       listingsEpoch,
       input.state,
       input.involvement ?? null,
@@ -4117,31 +4065,14 @@ export const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
-  const list: PullRequestService["Service"]["list"] = Effect.fn("PullRequestService.list")(
-    function* (input) {
-      if (input.host?.toLowerCase() === TOP_GIT_HOST) {
-        const topGit = yield* readTopGitSettings("list");
-        if (!topGit.personalView || topGit.path.trim().length === 0) {
-          return yield* new PullRequestUnavailableError({
-            reason: "provider-unsupported",
-            provider: SourceControlProviderKind.make(TOP_GIT_KIND),
-          });
-        }
-        return yield* Effect.try({
-          try: () => listTopGitPullRequests(topGit, input.state),
-          catch: (error) => topGitServiceError("list", error),
-        });
-      }
-      const key = listCacheKey(input);
-      // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-      return yield* Cache.get(listCache, key).pipe(
-        Effect.catchCauseIf(
-          (cause) => Cause.hasInterruptsOnly(cause),
-          (_cause) => Cache.get(listCache, key),
-        ),
-      );
-    },
-  );
+    // A replacement reader can join a lookup still finishing its previous reader's cancellation.
+    return Cache.get(listCache, key).pipe(
+      Effect.catchCauseIf(
+        (cause) => Cause.hasInterruptsOnly(cause),
+        (_cause) => Cache.get(listCache, key),
+      ),
+    );
+  };
 
   /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
   type HeldChecks = PullRequestChecks & {
@@ -5230,31 +5161,6 @@ export const make = Effect.gen(function* () {
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",
   )(function* (input) {
-    if (isTopGitRef(input)) {
-      const topGitAction = input.action;
-      if (topGitAction !== "merge" && topGitAction !== "close" && topGitAction !== "reopen") {
-        return yield* new PullRequestOperationError({
-          operation: "runAction",
-          detail: "Top Git does not offer that action.",
-        });
-      }
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const summary = yield* runTopGit("runAction", (topGit) =>
-        runTopGitAction({
-          settings: topGit,
-          ref: input,
-          action: topGitAction,
-          expectedHeadSha: input.expectedHeadSha,
-          approver: input.topGitActor?.approver ?? "unknown",
-          callerThreadId: input.topGitActor?.callerThreadId ?? null,
-          isOwner: input.topGitActor?.isOwner ?? false,
-          now,
-        }),
-      );
-      listingsEpoch = ++epochCounter;
-      yield* emitRefresh();
-      return input.replyWithSummary === true ? summary : undefined;
-    }
     const { project, ref } = yield* resolveCanonicalRef(input);
     yield* invalidateRefCache(ref);
     // A refusal (e.g. a merge conflict) means readers hold stale state, so refresh them too.
@@ -5452,25 +5358,15 @@ export const make = Effect.gen(function* () {
     filterOptions,
     // The local operation owns the span; this wrapper only canonicalizes refs.
     listStats: Effect.fnUntraced(function* (input) {
-      const hostedRefs = input.refs.filter((ref) => !isTopGitRef(ref));
-      if (hostedRefs.length === 0) return { stats: [] };
-      const refs = yield* Effect.forEach(hostedRefs, (ref) =>
+      const refs = yield* Effect.forEach(input.refs, (ref) =>
         canonicalRef(ref).pipe(Effect.option),
       );
       return yield* listStats({ ...input, refs: refs.flatMap(Option.toArray) });
     }),
-    summary: Effect.fn("PullRequestService.summary")(function* (input, options) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("summary", (topGit) => summaryTopGit(topGit, input));
-      }
-      return yield* credentialCached(summary)(input, options);
-    }),
+    summary: credentialCached(summary),
     batchesReads,
-    stack: Effect.fn("PullRequestService.stack")(function* (input, options) {
-      if (isTopGitRef(input)) return null;
-      return yield* credentialCached(stack)(input, options);
-    }),
     mergeLandsStack,
+    stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
@@ -5486,20 +5382,8 @@ export const make = Effect.gen(function* () {
     ),
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
-    detail: Effect.fn("PullRequestService.detail")(function* (input) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("detail", (topGit) => detailTopGit(topGit, input));
-      }
-      return yield* credentialCached(detail)(input);
-    }),
-    checks: Effect.fn("PullRequestService.checks")(function* (input) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("checks", (topGit) => checksTopGit(topGit, input));
-      }
-      return yield* credentialCached((ref: PullRequestRef) =>
-        Cache.get(checksCache, refCacheKey(ref)),
-      )(input);
-    }),
+    detail: credentialCached(detail),
+    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()
@@ -5509,97 +5393,32 @@ export const make = Effect.gen(function* () {
             api.changeRequestEvents === undefined &&
             api.getChangeRequestChecks !== undefined,
         ),
-    watchFingerprint: Effect.fn("PullRequestService.watchFingerprint")(function* (input) {
-      if (isTopGitRef(input)) return null;
-      return yield* credentialCached((ref: PullRequestRef) =>
-        Cache.get(watchFingerprintCache, refCacheKey(ref)),
-      )(input);
-    }),
-    activity: Effect.fn("PullRequestService.activity")(function* (input, mode) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("activity", (topGit) => activityTopGit(topGit, input));
-      }
-      return yield* credentialCached(activity)(input, mode);
-    }),
+    watchFingerprint: credentialCached((input) =>
+      Cache.get(watchFingerprintCache, refCacheKey(input)),
+    ),
+    activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>
       Cache.get(artifactsCache, [refCacheKey(input), input.page, input.headSha] as const),
     ),
-    changes: Effect.fn("PullRequestService.changes")(function* (input) {
-      return yield* isTopGitRef(input) ? Effect.succeed(Stream.empty) : changes(input);
-    }),
+    changes,
     servesProject,
     addressedProject,
-    preview: Effect.fn("PullRequestService.preview")(function* (input) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("preview", (topGit) => previewTopGit(topGit, input));
-      }
-      return yield* credentialCached(preview)(input);
-    }),
-    threadComments: Effect.fn("PullRequestService.threadComments")(function* (input, mode) {
-      if (isTopGitRef(input)) {
-        return { comments: [], nextCursor: null };
-      }
-      return yield* threadComments(input, mode);
-    }),
-    diff: Effect.fn("PullRequestService.diff")(function* (input) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("diff", (topGit) => diffTopGit(topGit, input));
-      }
-      return yield* credentialCached(diff)(input);
-    }),
-    diffFileContents: Effect.fn("PullRequestService.diffFileContents")(function* (input) {
-      if (isTopGitRef(input)) {
-        return yield* runTopGit("diffFileContents", (topGit) =>
-          diffFileContentsTopGit(topGit, input),
-        );
-      }
-      return yield* diffFileContents(input);
-    }),
-    filesViewed: Effect.fn("PullRequestService.filesViewed")(function* (input) {
-      if (isTopGitRef(input)) {
-        return { files: [], truncated: false };
-      }
-      return yield* credentialCached(filesViewed)(input);
-    }),
-    setFilesViewed: Effect.fn("PullRequestService.setFilesViewed")(function* (input) {
-      if (isTopGitRef(input)) return;
-      return yield* setFilesViewed(input);
-    }),
-    changeBreakdown: Effect.fn("PullRequestService.changeBreakdown")(function* (input) {
-      if (isTopGitRef(input)) return null;
-      return yield* credentialCached((ref: PullRequestRef) =>
-        Cache.get(changeBreakdownCache, refCacheKey(ref)),
-      )(input);
-    }),
+    preview: credentialCached(preview),
+    threadComments,
+    diff: credentialCached(diff),
+    diffFileContents,
+    filesViewed: credentialCached(filesViewed),
+    setFilesViewed,
+    changeBreakdown: credentialCached((input) =>
+      Cache.get(changeBreakdownCache, refCacheKey(input)),
+    ),
     runAction: runActionAndInvalidate,
     checkLogs,
     rerunChecks,
     update: invalidatedByMutation(update),
     comment: invalidatedByMutation(comment),
     updateComment: invalidatedByMutation(updateComment),
-    submitReview: Effect.fn("PullRequestService.submitReview")(function* (input) {
-      if (isTopGitRef(input)) {
-        const now = DateTime.formatIso(yield* DateTime.now);
-        yield* runTopGit("submitReview", (topGit) =>
-          submitTopGitReview({
-            settings: topGit,
-            ref: input,
-            verdict: input.verdict,
-            body: input.body,
-            hasInlineComments: input.comments.length > 0,
-            expectedHeadSha: input.expectedHeadSha,
-            callerThreadId: input.topGitActor?.callerThreadId ?? null,
-            authorName: input.topGitActor?.approver ?? "unknown",
-            isOwner: input.topGitActor?.isOwner ?? false,
-            now,
-          }),
-        );
-        listingsEpoch = ++epochCounter;
-        yield* emitRefresh();
-        return;
-      }
-      return yield* invalidatedByMutation(submitReview)(input);
-    }),
+    submitReview: invalidatedByMutation(submitReview),
     replyToThread: Function.flow(writeToThread, Effect.asVoid),
     setThreadResolution: Function.flow(writeToThread, Effect.asVoid),
     respondToThread: writeToThread,

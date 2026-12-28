@@ -60,7 +60,7 @@ function renderPreview() {
   return render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
-      originalUrl={known.url ?? ""}
+      originalUrl={known.url}
       target={{
         environmentId: EnvironmentId.make("environment"),
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },

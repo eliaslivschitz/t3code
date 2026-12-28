@@ -1957,18 +1957,10 @@ export const ServerSettings = Schema.Struct({
   userSettingsChangedAt: Schema.optionalKey(UserSettingsChangedAt),
   /** What this machine does with a video from the phone's camera; a take keeps the steps it arrived with. */
   cameraTakes: CameraTakesSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Server-owned Top Git checkout. Clients can change `personalView`, and cannot send `path`. */
+  /** Server-owned folder that keeps the thread graph's links. Clients cannot send it. */
   topGit: Schema.Struct({
     path: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-    personalView: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  }).pipe(
-    Schema.withDecodingDefault(
-      Effect.succeed({
-        path: "",
-        personalView: false,
-      }),
-    ),
-  ),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ path: "" }))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2730,12 +2722,7 @@ export const ServerSettingsPatch = Schema.Struct({
   /** User settings as another of the user's machines has them. Takes only what changed later there. */
   syncUserSettings: Schema.optionalKey(UserSettingEntries),
   cameraTakes: Schema.optionalKey(CameraTakesSettingsPatch),
-  topGit: Schema.optionalKey(
-    Schema.Struct({
-      path: Schema.optionalKey(Schema.String),
-      personalView: Schema.optionalKey(Schema.Boolean),
-    }),
-  ),
+  topGit: Schema.optionalKey(Schema.Struct({ path: Schema.optionalKey(Schema.String) })),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2756,11 +2743,6 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields((fields) 
     "defaultSidebarRowLayoutSetAt",
     "topGit",
   ]),
-  topGit: Schema.optionalKey(
-    Schema.Struct({
-      personalView: Schema.optionalKey(Schema.Boolean),
-    }),
-  ),
 }));
 
 /** The host runs saved project scripts, some without anyone asking: on worktree creation and on settle. */

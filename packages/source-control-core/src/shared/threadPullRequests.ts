@@ -10,8 +10,8 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { SourceControlDefinitionRegistry } from "./definition.ts";
 
 type ThreadPullRequestKeySource = ThreadPullRequestKey & {
-  readonly authority?: string | undefined;
-  readonly url?: string | undefined;
+  readonly authority?: string;
+  readonly url?: string;
 };
 
 function isOpen(link: ThreadPullRequestLink): boolean {
@@ -117,13 +117,11 @@ export function makeThreadPullRequests(
   }
 
   function legacyThreadPullRequestKey(
-    linked: Pick<ThreadLinkedPullRequest, "repository" | "number"> & {
-      readonly url?: string | undefined;
-    },
+    linked: Pick<ThreadLinkedPullRequest, "repository" | "number" | "url">,
     fallbackHost?: string,
   ): ThreadPullRequestKey {
-    const parsed = linked.url === undefined ? null : parse(linked.url);
-    if (linked.url !== undefined && parsed !== null && parsed.number === linked.number) {
+    const parsed = parse(linked.url);
+    if (parsed !== null && parsed.number === linked.number) {
       // A host whose pages live on another hostname, like Cursor Origin, names the repository's.
       if (
         parsed.authority !== undefined ||
@@ -134,7 +132,7 @@ export function makeThreadPullRequests(
       }
     }
     let host = fallbackHost;
-    if (host === undefined && linked.url !== undefined) {
+    if (host === undefined) {
       try {
         host = new URL(linked.url).hostname;
       } catch {
@@ -142,7 +140,7 @@ export function makeThreadPullRequests(
       }
     }
     return {
-      host: (host ?? "unknown").trim().toLowerCase() || "unknown",
+      host: host.trim().toLowerCase() || "unknown",
       repository: linked.repository.trim().toLowerCase(),
       number: linked.number,
     };

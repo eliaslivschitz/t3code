@@ -35,15 +35,14 @@ export function usePullRequestDescription(
   if (kept !== draft) setDraft(kept);
   const body = kept?.body ?? pr?.body ?? "";
   const save = async (detail: PullRequestDetail, next: string) => {
-    const detailUrl = detail.url ?? "";
     setDraft((current) =>
-      startDescriptionSave(current, { url: detailUrl, observedAt: reading }, next),
+      startDescriptionSave(current, { url: detail.url, observedAt: reading }, next),
     );
     savesRunning.current += 1;
     const response = await update({ ...target, input: { ...target.input, body: next } });
     savesRunning.current -= 1;
     const saved = !AsyncResult.isFailure(response);
-    setDraft((current) => settleDescriptionSave(current, detailUrl, saved));
+    setDraft((current) => settleDescriptionSave(current, detail.url, saved));
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(

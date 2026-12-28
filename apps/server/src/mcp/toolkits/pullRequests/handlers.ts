@@ -71,7 +71,6 @@ import {
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
-import { TOP_GIT_HOST } from "../../../topGit/records.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -860,7 +859,7 @@ const make = Effect.gen(function* () {
     const named =
       input.url !== undefined
         ? { url: input.url }
-        : known !== undefined && input.host === undefined && known.url
+        : known !== undefined && input.host === undefined
           ? { url: known.url, repository: known.repository, number: known.number }
           : {
               number: input.number,
@@ -914,7 +913,6 @@ const make = Effect.gen(function* () {
   ) {
     if (
       !detail.capabilities.artifacts ||
-      detail.url === undefined ||
       !sourceControlDefinitions.get(detail.provider).changeRequestArtifactsUrl?.(detail.url)
     )
       return;
@@ -1509,11 +1507,7 @@ const make = Effect.gen(function* () {
             repository: entry.repository,
             number: entry.number,
             title: entry.title,
-            url:
-              entry.url ??
-              (entry.host?.toLowerCase() === TOP_GIT_HOST
-                ? `https://${TOP_GIT_HOST}/${encodeURIComponent(entry.repository)}/pull/${entry.number}`
-                : ""),
+            url: entry.url,
             author: entry.author?.login ?? null,
             headBranch: entry.headBranch,
             baseBranch: entry.baseBranch,
@@ -1789,8 +1783,6 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-        const callerThreadId = scope.thread?.threadId ?? null;
         const { target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
@@ -1802,11 +1794,6 @@ const make = Effect.gen(function* () {
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
-            topGitActor: {
-              callerThreadId,
-              approver: callerThreadId !== null ? `agent:${callerThreadId}` : "agent",
-              isOwner: false,
-            },
           })
           .pipe(Effect.mapError(forgeFailure));
         return identityOf(target);
@@ -1814,8 +1801,6 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-        const callerThreadId = scope.thread?.threadId ?? null;
         const { target, ref } = yield* locate(input);
         // A host whose plain merge lands the layers below takes no stack scope.
         const stack =
@@ -1830,11 +1815,6 @@ const make = Effect.gen(function* () {
             expectedHeadSha: input.expectedHeadSha,
             ...(input.method === undefined ? {} : { mergeMethod: input.method }),
             ...stack,
-            topGitActor: {
-              callerThreadId,
-              approver: callerThreadId !== null ? `agent:${callerThreadId}` : "neutral-agent",
-              isOwner: false,
-            },
           })
           .pipe(Effect.mapError(forgeFailure));
         const mergeResult = (state: PullRequestState) => ({

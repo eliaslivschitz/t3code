@@ -274,8 +274,7 @@ export function pullRequestListCoveredRepositories(
 function pullRequestListEntryRepositoryKey(
   entry: Pick<PullRequestListEntry, "host" | "repository" | "url">,
 ): string {
-  const parsed =
-    entry.url === undefined ? null : sourceControlClients.parseChangeRequestUrl(entry.url);
+  const parsed = sourceControlClients.parseChangeRequestUrl(entry.url);
   if (parsed !== null) {
     const parsedHost = (parsed.link.authority ?? parsed.link.host).toLowerCase();
     const canonicalParsed = sourceControlClients.canonicalRepositoryKey(
@@ -425,7 +424,6 @@ export function pullRequestListRowsAreEqual(
       previous.repository === next.repository &&
       previous.number === next.number &&
       previous.title === next.title &&
-      previous.conciseTitle === next.conciseTitle &&
       previous.url === next.url &&
       previous.state === next.state &&
       previous.visibility === next.visibility &&

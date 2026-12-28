@@ -2,7 +2,6 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
-import { useTopGitTitleMode } from "../../state/topGit";
 import { ThreadGraphWebView } from "../top-git/ThreadGraphWebView";
 import {
   applyPullRequestFilterChange,
@@ -152,7 +151,6 @@ export function PullRequestsScreen(
       repository: item.repository,
       number: item.number,
       host: item.host,
-      ...(item.local ? { local: item.local } : {}),
       initialSummary: item,
     };
     selectDetail({ name: "PullRequest", params });
@@ -176,11 +174,7 @@ export function PullRequestsScreen(
         .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          input: pullRequestListInput(
-            controls,
-            query,
-            configs.get(environment.environmentId)?.settings.topGit.personalView === true,
-          ),
+          input: pullRequestListInput(controls, query),
         })),
     [environments, environmentId, configs, controls, query],
   );
@@ -301,7 +295,6 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
-  const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
   const [graphViewOpen, setGraphViewOpen] = useState(false);
   const graphEnvironmentId =
     environmentId !== null
@@ -311,9 +304,6 @@ export function PullRequestsScreen(
       : (environments.find((item) => hasFeatureFlag(configs.get(item.environmentId), "threadGraph"))
           ?.environmentId ?? null);
   const threadGraphEnabled = graphEnvironmentId !== null;
-  const hasTopGitWordingToggle = entries.some(
-    (entry) => entry.conciseTitle !== undefined || entry.local?.kind === "top-git",
-  );
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
@@ -330,7 +320,7 @@ export function PullRequestsScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}:${busyKey}:${topGitTitleMode}`}
+        extraData={`${selectedKey}:${busyKey}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
         estimatedItemSize={88}
@@ -413,31 +403,14 @@ export function PullRequestsScreen(
               }
               filters={filters}
             />
-            {hasTopGitWordingToggle || threadGraphEnabled ? (
+            {threadGraphEnabled ? (
               <View className="flex-row flex-wrap items-center gap-2 px-4 pb-2">
-                {hasTopGitWordingToggle ? (
-                  <Chip
-                    size="small"
-                    selected={topGitTitleMode === "concise"}
-                    label={
-                      topGitTitleMode === "original" ? gt`Original wording` : gt`Concise intent`
-                    }
-                    accessibilityLabel={
-                      topGitTitleMode === "original"
-                        ? gt`Switch to concise intent`
-                        : gt`Switch to original request wording`
-                    }
-                    onPress={toggleTopGitTitleMode}
-                  />
-                ) : null}
-                {threadGraphEnabled ? (
-                  <Chip
-                    size="small"
-                    label={gt`Thread Graph`}
-                    accessibilityLabel={gt`Open thread graph`}
-                    onPress={() => setGraphViewOpen(true)}
-                  />
-                ) : null}
+                <Chip
+                  size="small"
+                  label={gt`Thread Graph`}
+                  accessibilityLabel={gt`Open thread graph`}
+                  onPress={() => setGraphViewOpen(true)}
+                />
               </View>
             ) : null}
             {result.data?.errors.length ? (

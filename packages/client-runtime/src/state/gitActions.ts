@@ -56,7 +56,6 @@ export function buildMenuItems(
   isBusy: boolean,
   hasOriginRemote = true,
   resolve: M = mSource,
-  personalView = false,
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
   const terminology = changeRequestTerminologyFor(gitStatus);
@@ -77,7 +76,7 @@ export function buildMenuItems(
     hasOriginRemote;
   const canOpenPr = !isBusy && hasOpenPr;
 
-  const items: GitActionMenuItem[] = [
+  return [
     {
       id: "commit",
       label: resolve(msg({ context: "verb, git action" })`Commit`),
@@ -111,16 +110,9 @@ export function buildMenuItems(
           dialogAction: "create_pr",
         },
   ];
-  return items.filter(
-    (item) =>
-      !personalView ||
-      (item.dialogAction !== "push" &&
-        item.dialogAction !== "create_pr" &&
-        item.kind !== "open_pr"),
-  );
 }
 
-function resolveQuickActionBody(
+export function resolveQuickAction(
   gitStatus: VcsStatusResult | null,
   isBusy: boolean,
   isDefaultBranch = false,
@@ -319,39 +311,6 @@ function resolveQuickActionBody(
     disabled: true,
     kind: "show_hint",
     hint: resolve(msg("Branch is up to date. No action needed.")),
-  };
-}
-
-export function resolveQuickAction(
-  gitStatus: VcsStatusResult | null,
-  isBusy: boolean,
-  isDefaultBranch = false,
-  hasOriginRemote = true,
-  resolve: M = mSource,
-  personalView = false,
-): GitQuickAction {
-  const action = resolveQuickActionBody(
-    gitStatus,
-    isBusy,
-    isDefaultBranch,
-    hasOriginRemote,
-    resolve,
-  );
-  if (
-    !personalView ||
-    action.kind !== "run_action" ||
-    (action.action !== "push" &&
-      action.action !== "commit_push" &&
-      action.action !== "commit_push_pr" &&
-      action.action !== "create_pr")
-  ) {
-    return action;
-  }
-  return {
-    label: resolve(msg({ context: "verb, git action" })`Commit`),
-    disabled: action.action === "push" || action.action === "create_pr",
-    kind: "run_action",
-    action: "commit",
   };
 }
 

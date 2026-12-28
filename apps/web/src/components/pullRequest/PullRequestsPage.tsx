@@ -150,10 +150,9 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { useTopGitTitleMode } from "~/state/topGit";
 import { cn } from "~/lib/utils";
 import { readPagePanelRef } from "~/state/pagePanel";
-import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "~/state/server";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -238,12 +237,6 @@ export function PullRequestsPage() {
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const personalView = useAtomValue(primaryServerSettingsAtom).topGit.personalView;
-  const listHost = personalView
-    ? { host: "top-git.local" as const }
-    : search.host
-      ? { host: search.host }
-      : {};
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
@@ -438,7 +431,7 @@ export function PullRequestsPage() {
             limit: pageSize,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             ...(projectIds ? { projectIds } : {}),
-            ...listHost,
+            ...(search.host ? { host: search.host } : {}),
             ...(hasFilters ? { filters } : {}),
             ...(sentParsed.text ? { query: sentParsed.text } : {}),
             ...(cursors === undefined ? {} : { cursors }),
@@ -468,7 +461,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...listHost,
+        ...(search.host ? { host: search.host } : {}),
         ...(menuFiltered ? { filters: menuFilters } : {}),
       } satisfies PullRequestListInput,
     }));
@@ -490,7 +483,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...listHost,
+        ...(search.host ? { host: search.host } : {}),
       } satisfies PullRequestListInput,
     }));
   })();
@@ -500,7 +493,7 @@ export function PullRequestsPage() {
     input: {
       ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
       ...(projectIds ? { projectIds } : {}),
-      ...listHost,
+      ...(search.host ? { host: search.host } : {}),
     },
   }));
   const partitionsWanted = search.involvement === "all" && typedQuery.length === 0;
@@ -524,7 +517,7 @@ export function PullRequestsPage() {
           limit: PAGE_SIZE,
           ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
           ...(projectIds ? { projectIds } : {}),
-          ...listHost,
+          ...(search.host ? { host: search.host } : {}),
           ...(menuFiltered ? { filters: menuFilters } : {}),
         } satisfies PullRequestListInput,
       }));
@@ -1567,12 +1560,6 @@ export function PullRequestsPage() {
       }
     />
   );
-  const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
-  const hasTopGitWordingToggle = displayGroups.some((group) =>
-    group.entries.some(
-      (entry) => entry.conciseTitle !== undefined || entry.local?.kind === "top-git",
-    ),
-  );
   const graphEnvironment =
     scopedEnvironmentId !== null
       ? (capableEnvironments.find(
@@ -1585,37 +1572,17 @@ export function PullRequestsPage() {
         ) ?? null);
   const threadGraphEnabled = graphEnvironment !== null;
   const graphEnvironmentId = graphEnvironment?.environmentId ?? null;
-  const topGitControls =
-    hasTopGitWordingToggle || threadGraphEnabled ? (
-      <>
-        {hasTopGitWordingToggle ? (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-pressed={topGitTitleMode === "concise"}
-            aria-label={
-              topGitTitleMode === "original"
-                ? gt`Showing original request wording. Click to switch to concise intent.`
-                : gt`Showing concise intent. Click to restore original request wording.`
-            }
-            onClick={toggleTopGitTitleMode}
-          >
-            {topGitTitleMode === "original" ? <T>Original wording</T> : <T>Concise intent</T>}
-          </Button>
-        ) : null}
-        {threadGraphEnabled ? (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label={gt`Open interactive WebGL thread graph`}
-            onClick={() => updateSearch({ view: "graph" })}
-          >
-            <NetworkIcon className="size-3.5" />
-            <T>Thread Graph</T>
-          </Button>
-        ) : null}
-      </>
-    ) : null;
+  const threadGraphControl = threadGraphEnabled ? (
+    <Button
+      size="sm"
+      variant="outline"
+      aria-label={gt`Open interactive WebGL thread graph`}
+      onClick={() => updateSearch({ view: "graph" })}
+    >
+      <NetworkIcon className="size-3.5" />
+      <T>Thread Graph</T>
+    </Button>
+  ) : null;
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
@@ -1637,7 +1604,7 @@ export function PullRequestsPage() {
         onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
       />
     ),
-    topGitControls,
+    threadGraphControl,
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden
@@ -1848,7 +1815,6 @@ export function PullRequestsPage() {
                   repository: reference.repository,
                   number: reference.number,
                   ...(reference.host ? { host: reference.host } : {}),
-                  ...(reference.local ? { local: reference.local } : {}),
                   environmentId: panelEnvironmentId,
                 });
                 updateSearch({

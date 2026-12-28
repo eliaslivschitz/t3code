@@ -207,18 +207,16 @@ export function PullRequestChecksRow(props: RowProps) {
               <T>No checks reported.</T>
             </Text>
           ) : null}
-          {props.pr.url ? (
-            <PullRequestCardRow
-              title={gt`Open checks on provider`}
-              icon="arrow.up.right"
-              onPress={() =>
-                void tryOpenExternalUrl(
-                  definition.changeRequestChecksUrl?.(props.pr.url ?? "") ?? props.pr.url ?? "",
-                  "pull-request",
-                )
-              }
-            />
-          ) : null}
+          <PullRequestCardRow
+            title={gt`Open checks on provider`}
+            icon="arrow.up.right"
+            onPress={() =>
+              void tryOpenExternalUrl(
+                definition.changeRequestChecksUrl?.(props.pr.url) ?? props.pr.url,
+                "pull-request",
+              )
+            }
+          />
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -402,13 +400,13 @@ export function PullRequestReviewersRow(props: RowProps) {
               icon="person.badge.plus"
               onPress={() => navigation.navigate("PullRequestReviewers", props.params)}
             />
-          ) : props.pr.url ? (
+          ) : (
             <PullRequestCardRow
               title={gt`View reviewers on provider`}
               icon="arrow.up.right"
-              onPress={() => void tryOpenExternalUrl(props.pr.url ?? "", "pull-request")}
+              onPress={() => void tryOpenExternalUrl(props.pr.url, "pull-request")}
             />
-          ) : null}
+          )}
         </Animated.View>
       ) : null}
     </Animated.View>

@@ -249,7 +249,6 @@ export function patchPullRequestListEntry(
 export function pullRequestListInput(
   controls: PullRequestListControls,
   query: string,
-  personalView = false,
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
   return {
@@ -259,7 +258,6 @@ export function pullRequestListInput(
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
-    ...(personalView ? { host: "top-git.local" } : {}),
   };
 }
 

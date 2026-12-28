@@ -19,7 +19,6 @@ import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
   type PullRequestActionSubject,
-  waitingRequiredCheckCount,
 } from "@t3tools/client-runtime/pull-request-actions";
 
 import {
@@ -308,19 +307,6 @@ export function isStackedPullRequestBase(
     ? defaultRef.name.slice(remotePrefix.length)
     : defaultRef.name;
   return defaultBranch !== baseBranch;
-}
-
-export function requiredChecksMergeReason(
-  detail: {
-    readonly capabilities: { readonly mergeRequiresPassingChecks?: boolean | undefined };
-    readonly checks?: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">> | undefined;
-  },
-  resolve: MessageResolver = mSource,
-): string | null {
-  if (detail.capabilities.mergeRequiresPassingChecks !== true) return null;
-  const count = waitingRequiredCheckCount(detail.checks ?? []);
-  if (count === 0) return null;
-  return resolve(msg`Waiting on ${{ count }} required checks`);
 }
 
 export function isPullRequestConflicting(

@@ -62,8 +62,7 @@ export function usePullRequestThreads(
   const target = pullRequestTarget(params);
   const config = useEnvironmentServerConfig(target.environmentId);
   const supported = threadPullRequestLinkMode(config?.environment.capabilities) === "multiple";
-  const parsed =
-    pr?.url !== undefined ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
+  const parsed = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
   const reference = {
     ...target,
     input: { ...target.input, ...(parsed ? normalizeThreadPullRequestKey(parsed) : {}) },
@@ -144,7 +143,7 @@ export function usePullRequestThreads(
         {
           number: pr.number,
           title: pr.title,
-          url: pr.url ?? "",
+          url: pr.url,
           headBranch: pr.headBranch,
           baseBranch: pr.baseBranch,
           state: pr.state,

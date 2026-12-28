@@ -25,7 +25,9 @@ import {
   linkTopGitGraphThreads,
   unlinkTopGitGraphThreads,
 } from "./topGitGraphService.ts";
-import { createTopGitTask, deriveConciseTopGitTitle } from "./topGitTasks.ts";
+import type { TopGitTaskRecord } from "./records.ts";
+import { commitTopGitFiles } from "./topGitRepository.ts";
+import { deriveConciseTopGitTitle } from "./topGitTasks.ts";
 
 const tempDirs: string[] = [];
 
@@ -41,6 +43,35 @@ afterEach(() => {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** Writes a task branch the way Top Git stored it. */
+function storeTask(
+  root: string,
+  task: Pick<TopGitTaskRecord, "number" | "title" | "kind"> & Partial<TopGitTaskRecord>,
+  now: string,
+) {
+  const id = `T-${task.number}`;
+  const record: TopGitTaskRecord = {
+    id,
+    projectLabel: "t3code",
+    state: "open",
+    branch: `task/${id}`,
+    baseBranch: "master",
+    sourceThreadId: null,
+    executingThreadIds: [],
+    touchedPaths: [],
+    updatedAt: now,
+    ...task,
+  };
+  commitTopGitFiles({
+    root,
+    ref: `refs/heads/task/${id}`,
+    expectedOldSha: null,
+    files: [{ path: `tasks/${id}/task.json`, content: JSON.stringify(record) }],
+    message: task.title,
+    date: now,
+  });
+}
 
 describe("topGitGraph", () => {
   it("persists, reads, and unlinks typed edges atomically (including the real test case threads)", () => {
@@ -89,35 +120,32 @@ describe("topGitGraph", () => {
     const root = makeTempDir("t3-topgit-graph-build-");
     const now = "2026-12-07T10:05:00.000Z";
 
-    createTopGitTask({
+    storeTask(
       root,
-      title: "אני רוצה להוסיף מתג שימור ניסוח הדרישות המקורי בעברית ובאנגלית",
-      conciseTitle: "Original vs concise wording toggle",
-      requestText: "Preserve user wording in original language with toggle to concise intent.",
-      projectLabel: "t3code",
-      kind: "product-decision",
-      owner: "elias",
-      sourceMessageLink: "t3-thread://thread-a#msg-1",
-      sourceThreadId: "thread-a",
-      decisionId: "dec-1",
-      executingThreadIds: ["thread-a"],
-      touchedPaths: ["apps/web/src/components/pullRequest/PullRequestsPage.tsx"],
+      {
+        number: 1,
+        title: "אני רוצה להוסיף מתג שימור ניסוח הדרישות המקורי בעברית ובאנגלית",
+        conciseTitle: "Original vs concise wording toggle",
+        kind: "product-decision",
+        sourceThreadId: "thread-a",
+        decisionId: "dec-1",
+        executingThreadIds: ["thread-a"],
+        touchedPaths: ["apps/web/src/components/pullRequest/PullRequestsPage.tsx"],
+      },
       now,
-    });
-
-    createTopGitTask({
+    );
+    storeTask(
       root,
-      title: "Update pull request row wording renderer",
-      requestText: "Wire concise title toggle in PR row.",
-      projectLabel: "t3code",
-      kind: "technical",
-      owner: "elias",
-      sourceMessageLink: "t3-thread://thread-b#msg-1",
-      sourceThreadId: "thread-b",
-      executingThreadIds: ["thread-b"],
-      touchedPaths: ["apps/web/src/components/pullRequest/PullRequestsPage.tsx"],
+      {
+        number: 2,
+        title: "Update pull request row wording renderer",
+        kind: "technical",
+        sourceThreadId: "thread-b",
+        executingThreadIds: ["thread-b"],
+        touchedPaths: ["apps/web/src/components/pullRequest/PullRequestsPage.tsx"],
+      },
       now,
-    });
+    );
 
     linkTopGitThreads({
       root,

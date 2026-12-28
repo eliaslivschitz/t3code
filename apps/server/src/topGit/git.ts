@@ -63,9 +63,3 @@ export function gitOptional(
     return null;
   }
 }
-
-/** `git show <sha>:<path>` against Bottom Git. A missing path is not a match. */
-export function showBottomGitFile(root: string, sha: string, filePath: string): string | null {
-  if (!/^[0-9a-f]{7,64}$/i.test(sha)) return null;
-  return gitOptional(root, ["show", `${sha}:${filePath}`]);
-}

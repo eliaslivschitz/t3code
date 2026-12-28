@@ -24,9 +24,7 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
       ...pullRequestTarget(params).input,
       host:
         params.host ??
-        (pr?.url !== undefined
-          ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host
-          : undefined),
+        (pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host : undefined),
     }),
     [params, pr],
   );

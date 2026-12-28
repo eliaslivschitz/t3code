@@ -59,7 +59,6 @@ export function usePullRequestListActions(
     host: entry.host,
     repository: entry.repository,
     number: entry.number,
-    ...(entry.local ? { local: entry.local } : {}),
     initialSummary: entry,
   });
   const perform = async (
@@ -163,15 +162,15 @@ export function usePullRequestListActions(
       return;
     }
     if (action === "copy") {
-      if (entry.url) copyPullRequestLink({ ...entry, url: entry.url });
+      copyPullRequestLink(entry);
       return;
     }
     if (action === "provider") {
-      if (entry.url) void tryOpenExternalUrl(entry.url, "pull-request");
+      void tryOpenExternalUrl(entry.url, "pull-request");
       return;
     }
     if (action === "share") {
-      if (entry.url) sharePullRequestLink({ ...entry, url: entry.url });
+      sharePullRequestLink(entry);
       return;
     }
     const supported = (["close", "reopen", "ready", "draft"] as const).find(
@@ -235,21 +234,17 @@ export function usePullRequestListActions(
               },
             ]
           : []),
-      ...(entry.url
-        ? [
-            {
-              id: "share",
-              title: gt`Share…`,
-              image: "square.and.arrow.up" as const,
-            },
-            { id: "copy", title: gt`Copy link`, image: "link" as const },
-            {
-              id: "provider",
-              title: openOnProviderLabel(entry.provider, m),
-              image: "safari" as const,
-            },
-          ]
-        : []),
+      {
+        id: "share",
+        title: gt`Share…`,
+        image: "square.and.arrow.up",
+      },
+      { id: "copy", title: gt`Copy link`, image: "link" },
+      {
+        id: "provider",
+        title: openOnProviderLabel(entry.provider, m),
+        image: "safari",
+      },
     ];
   };
   return { actions, select, busyKey };

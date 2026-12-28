@@ -358,7 +358,6 @@
   "apps/server/src/textGeneration/CodexTextGeneration.test.ts",
   "apps/server/src/textGeneration/TextGenerators.test.ts",
   "apps/server/src/textGeneration/ThreadTitleLinks.test.ts",
-  "apps/server/src/topGit/topGitPullRequests.test.ts",
   "apps/server/src/usage/UsageLimitSources.test.ts",
   "apps/server/src/usage/UsageService.test.ts",
   "apps/server/src/vcs/VcsDriverRegistry.test.ts",

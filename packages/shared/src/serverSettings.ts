@@ -682,16 +682,7 @@ export function applyServerSettingsPatch(
       editMagicComposerRules(syncedMagicComposer ?? current, magicComposerPatch, now)),
     cameraTakes: { ...current.cameraTakes, ...cameraTakesPatch },
     speechSteps: speechStepsPatch === undefined ? current.speechSteps : speechStepsPatch,
-    topGit:
-      topGitPatch === undefined
-        ? current.topGit
-        : {
-            path: topGitPatch.path !== undefined ? topGitPatch.path : current.topGit.path,
-            personalView:
-              topGitPatch.personalView !== undefined
-                ? topGitPatch.personalView
-                : current.topGit.personalView,
-          },
+    topGit: { path: topGitPatch?.path ?? current.topGit.path },
     // A set layout replaces the old one whole, so `{}` restores the stock layout.
     ...(patch.defaultSidebarRowLayout !== undefined
       ? { defaultSidebarRowLayout: patch.defaultSidebarRowLayout }

@@ -93,7 +93,7 @@ export function PullRequestsColumn({
   sortMenu,
   filtersMenu,
   savedViewsMenu,
-  topGitControls,
+  threadGraphControl,
   rightPanelControl,
   titlebarControls,
   rightPanelOpen,
@@ -115,7 +115,7 @@ export function PullRequestsColumn({
   sortMenu: ReactNode;
   filtersMenu: ReactNode;
   savedViewsMenu: ReactNode;
-  topGitControls?: ReactNode;
+  threadGraphControl?: ReactNode;
   rightPanelControl: ReactNode;
   titlebarControls: ReactNode;
   rightPanelOpen: boolean;
@@ -263,7 +263,7 @@ export function PullRequestsColumn({
                 {sortMenu}
                 {filtersMenu}
                 {savedViewsMenu}
-                {topGitControls}
+                {threadGraphControl}
                 <PullRequestCompactFilterMenu
                   label={gt`Filter by provider`}
                   outlined

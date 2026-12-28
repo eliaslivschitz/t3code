@@ -5,7 +5,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -92,7 +91,6 @@ export type RightPanelSurface =
       repository: string;
       number: number;
       url?: string;
-      local?: PullRequestRef["local"];
       /** A clicked link waiting for the panel to show where it points; cleared once shown. */
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
@@ -265,7 +263,6 @@ interface RightPanelStoreState {
       repository: string;
       number: number;
       url?: string;
-      local?: PullRequestRef["local"];
       /** A clicked link to reveal; reopening a surface passes only its `url`. */
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
@@ -444,13 +441,9 @@ export function pullRequestSurfaceId(target: {
   host?: string;
   repository: string;
   number: number;
-  local?: PullRequestRef["local"];
 }): PullRequestSurface["id"] {
   const scope =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
-  if (target.local?.kind === "top-git") {
-    return `pull-request:${scope}top-git:${encodeURIComponent(target.local.repoId)}:${encodeURIComponent(target.local.updateId)}`;
-  }
   const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
   return `pull-request:${scope}${encodeURIComponent(target.projectId)}:${host}${encodeURIComponent(target.repository)}:${target.number}`;
 }
@@ -509,7 +502,6 @@ export function pullRequestSurface(target: {
   repository: string;
   number: number;
   url?: string;
-  local?: PullRequestRef["local"];
   detailTab?: PullRequestDetailTab;
 }): PullRequestSurface {
   return {
@@ -521,7 +513,6 @@ export function pullRequestSurface(target: {
     repository: target.repository,
     number: target.number,
     ...(typeof target.url === "string" ? { url: target.url } : {}),
-    ...(target.local === undefined ? {} : { local: target.local }),
     ...(target.detailTab === undefined ? {} : { detailTab: target.detailTab }),
   };
 }

@@ -417,7 +417,6 @@ export function pullRequestArtifactPage(
   selection: PullRequestArtifactSelection | null,
 ) {
   if (!pr?.capabilities.artifacts) return null;
-  if (pr.url === undefined) return null;
   const url = sourceControlClients.get(pr.provider).changeRequestArtifactsUrl?.(pr.url);
   if (!url) return null;
   const revision = `${url}:${pr.headSha}`;
@@ -1509,7 +1508,7 @@ export function pullRequestDetailToVcsStatus(
   return {
     number: detail.number,
     title: detail.title,
-    url: detail.url ?? "",
+    url: detail.url,
     baseRef: detail.baseBranch,
     headRef: detail.headBranch,
     state: detail.state,

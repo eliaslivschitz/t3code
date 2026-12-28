@@ -287,7 +287,7 @@ export function buildTopGitThreadGraph(input: {
   const loadedTasks = hasRoot ? loadAllTopGitTasks(input.root) : [];
   const explicitRecords = hasRoot ? readTopGitThreadEdges(input.root) : [];
 
-  const taskNodes: TopGitGraphTaskNode[] = loadedTasks.map(({ task }) => {
+  const taskNodes: TopGitGraphTaskNode[] = loadedTasks.map((task) => {
     const conciseTitle = deriveConciseTopGitTitle(task.title, task.conciseTitle);
     return {
       id: task.id,

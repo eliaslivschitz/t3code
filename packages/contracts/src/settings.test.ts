@@ -450,10 +450,7 @@ describe("Hex dictation server settings", () => {
 describe("Magic Composer server settings", () => {
   it("defaults Magic Composer settings and lets clients patch magicComposer without topGit.path", () => {
     const defaults = decodeServerSettings({});
-    expect(defaults.topGit).toEqual({
-      path: "",
-      personalView: false,
-    });
+    expect(defaults.topGit).toEqual({ path: "" });
     expect(defaults.magicComposer).toEqual(DEFAULT_MAGIC_COMPOSER_SETTINGS);
 
     // Legacy stored `splitMode: "off"` decodes as disabled so the split check never silently re-enables.
@@ -486,9 +483,6 @@ describe("Magic Composer server settings", () => {
         },
       }),
     ).toEqual({
-      topGit: {
-        personalView: true,
-      },
       magicComposer: {
         autoConfidence: 0.9,
         detailLevel: "expanded",

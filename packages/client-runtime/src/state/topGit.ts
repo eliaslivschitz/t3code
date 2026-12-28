@@ -6,16 +6,6 @@ import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from
 
 export type TopGitTitleMode = "original" | "concise";
 
-export function resolveTopGitTitle(
-  item: { readonly title: string; readonly conciseTitle?: string | undefined },
-  mode: TopGitTitleMode,
-): string {
-  if (mode === "concise" && item.conciseTitle && item.conciseTitle.trim().length > 0) {
-    return item.conciseTitle;
-  }
-  return item.title;
-}
-
 export function createTopGitEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {

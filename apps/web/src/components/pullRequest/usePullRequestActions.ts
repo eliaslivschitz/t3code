@@ -473,7 +473,7 @@ export function usePullRequestHandoffs({
   const [handoff, setHandoff] = useState<string | null>(null);
   // Prompt links hand over a URL alone, so the URL is what names the host.
   const terminology = (
-    (detail?.url !== undefined && sourceControlClients.findByChangeRequestUrl(detail.url)) ||
+    (detail && sourceControlClients.findByChangeRequestUrl(detail.url)) ||
     sourceControlClients.get(undefined)
   ).changeRequest;
 
@@ -523,7 +523,7 @@ export function usePullRequestHandoffs({
       return "failed";
     }
     const checkout = prepareThread.run({
-      reference: detail.url ?? "",
+      reference: detail.url,
       mode,
       threadId: opened.threadId,
     });

@@ -55,10 +55,7 @@ export const ChangeRequestContext = createContext<{
 
 export function PullRequestMarkdownRepository(props: {
   /** The change request the markdown belongs to, whose host decides what its text links. */
-  readonly changeRequest:
-    | { readonly provider: string; readonly url?: string | undefined }
-    | null
-    | undefined;
+  readonly changeRequest: { readonly provider: string; readonly url: string } | null | undefined;
   readonly params: PullRequestParams;
   readonly children: ReactNode;
 }) {

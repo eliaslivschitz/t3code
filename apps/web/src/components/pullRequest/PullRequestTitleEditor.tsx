@@ -1,4 +1,3 @@
-import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetail, PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -9,7 +8,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { useTopGitTitleMode } from "~/state/topGit";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -38,8 +36,6 @@ export function PullRequestTitleEditor({
 }) {
   const m = useMessages();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-  const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
-  const displayTitle = resolveTopGitTitle(detail, topGitTitleMode);
   const [titleScope, setTitleScope] = useState<{
     readonly pullRequestKey: string;
     readonly text: string;
@@ -85,23 +81,13 @@ export function PullRequestTitleEditor({
           render={
             <h1
               className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
-              dir={textDirection(displayTitle)}
+              dir={textDirection(detail.title)}
             >
-              {displayTitle}
+              {detail.title}
             </h1>
           }
-          label={displayTitle}
+          label={detail.title}
         />
-        {detail.conciseTitle ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-pressed={topGitTitleMode === "concise"}
-            onClick={toggleTopGitTitleMode}
-          >
-            {topGitTitleMode === "original" ? <T>Concise</T> : <T>Original</T>}
-          </Button>
-        ) : null}
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton
             ref={editButtonRef}

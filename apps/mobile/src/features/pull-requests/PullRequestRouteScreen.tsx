@@ -16,9 +16,7 @@ import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact
 import { WebView } from "react-native-webview";
 import { T, useGT, useMessages, useLocale, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { Chip } from "../../components/ui/Chip";
-import { useTopGitTitleMode } from "../../state/topGit";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
@@ -238,31 +236,6 @@ function usePullRequestActivityRows(
   };
 }
 
-function PullRequestOverviewTitle(props: {
-  readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
-}) {
-  const gt = useGT();
-  const { mode, toggle } = useTopGitTitleMode();
-  const displayTitle = resolveTopGitTitle(props.pr, mode);
-  return (
-    <View className="gap-1.5">
-      <Text selectable className="text-xl font-t3-bold leading-7">
-        {displayTitle}
-      </Text>
-      {props.pr.conciseTitle ? (
-        <View className="flex-row items-center">
-          <Chip
-            size="small"
-            selected={mode === "concise"}
-            label={mode === "original" ? gt`Original wording` : gt`Concise intent`}
-            onPress={toggle}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 function PullRequestIdentity(props: {
   readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
   readonly params: PullRequestParams;
@@ -307,7 +280,9 @@ function PullRequestIdentity(props: {
           <View className="h-3 w-12 rounded bg-subtle-strong" />
         )}
       </View>
-      <PullRequestOverviewTitle pr={pr} />
+      <Text selectable className="text-xl font-t3-bold leading-7">
+        {pr.title}
+      </Text>
       <View className="flex-row items-center gap-2">
         <PullRequestAvatar actor={pr.author ?? null} size={20} />
         <Text className="min-w-0 flex-1 text-xs font-t3-medium" numberOfLines={1}>
@@ -443,7 +418,7 @@ function PullRequestOverview(props: {
             number: props.params.number,
             host: props.params.host,
           },
-          pr.url ?? "",
+          pr.url,
         )}
       />
     </View>
@@ -785,18 +760,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const descriptionY = useRef(0);
   const pendingDescriptionJump = useRef(false);
   const pendingFilesJump = useRef(false);
-  // A local Top Git change request has no hosted page to open, copy, or share.
-  const link = identity
-    ? identity.url === undefined
-      ? null
-      : { ...identity, url: identity.url }
-    : routeLink.provider && routeLink.url
+  const link =
+    identity ??
+    (routeLink.provider && routeLink.url
       ? {
           provider: routeLink.provider,
           url: routeLink.url,
           title: `${params.repository}#${params.number}`,
         }
-      : null;
+      : null);
   const definition = sourceControlClients.get(identity?.provider);
   const terminology = definition.changeRequest;
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
