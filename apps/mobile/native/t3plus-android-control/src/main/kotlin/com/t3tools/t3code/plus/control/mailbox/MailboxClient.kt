@@ -1,7 +1,9 @@
 package com.t3tools.t3code.plus.control.mailbox
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -21,7 +23,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 data class RemoteMailboxJob(
@@ -241,75 +242,71 @@ class MailboxClient(
         }
 
         val url = "${enrollment.baseUrl}/api/android-updates/mailbox/jobs/${job.jobId}/artifact"
-        val response = try {
-            executeRawWithClockRetry(enrollment, "GET", url, null) { builder ->
-                if (existingBytes > 0L) {
-                    builder.header("Range", "bytes=$existingBytes-")
+        try {
+            withResponse(enrollment, "GET", url, null, customize = { builder ->
+                if (existingBytes > 0L) builder.header("Range", "bytes=$existingBytes-")
+            }) { res ->
+                val code = res.code
+                if (code == 401 || code == 403) {
+                    val reason = parseErrorReason(res.body?.string())
+                    return if (isPermanentRevocationReason(reason)) {
+                        DownloadOutcome.AuthRevoked(code, reason)
+                    } else {
+                        DownloadOutcome.TransientError("Transient auth rejection (HTTP $code: $reason)")
+                    }
+                }
+                if (code == 404 || code == 410) {
+                    return DownloadOutcome.Gone(code)
+                }
+                if (code == 416) {
+                    partFile.delete()
+                    return DownloadOutcome.TransientError("Range not satisfiable; reset partial download")
+                }
+                if (code != 200 && code != 206) {
+                    return DownloadOutcome.TransientError("Artifact download failed (HTTP $code)")
+                }
+
+                val append = if (code == 206 && existingBytes > 0L) {
+                    val contentRange = res.header("Content-Range").orEmpty()
+                    val match = CONTENT_RANGE_PATTERN.matchEntire(contentRange.trim())
+                    val rangeStart = match?.groupValues?.get(1)?.toLongOrNull()
+                    val rangeTotal = match?.groupValues?.get(3)?.toLongOrNull()
+                    if (rangeStart != existingBytes || rangeTotal != job.sizeBytes) {
+                        partFile.delete()
+                        return DownloadOutcome.TransientError("Unexpected Content-Range header: $contentRange")
+                    }
+                    true
+                } else {
+                    existingBytes = 0L
+                    false
+                }
+
+                val body = res.body ?: return DownloadOutcome.TransientError("Empty response body")
+                try {
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile, append).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = existingBytes
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                if (total > job.sizeBytes) {
+                                    partFile.delete()
+                                    return DownloadOutcome.HashMismatch(job.sha256, "size-exceeded")
+                                }
+                                output.write(buffer, 0, n)
+                            }
+                            output.flush()
+                        }
+                    }
+                } catch (e: IOException) {
+                    return DownloadOutcome.TransientError(e.message ?: "Download interrupted")
                 }
             }
         } catch (e: IOException) {
             return DownloadOutcome.TransientError(e.message ?: "Network error while downloading update")
-        }
-
-        response.use { res ->
-            val code = res.code
-            if (code == 401 || code == 403) {
-                val reason = parseErrorReason(res.body?.string())
-                return if (isPermanentRevocationReason(reason)) {
-                    DownloadOutcome.AuthRevoked(code, reason)
-                } else {
-                    DownloadOutcome.TransientError("Transient auth rejection (HTTP $code: $reason)")
-                }
-            }
-            if (code == 404 || code == 410) {
-                return DownloadOutcome.Gone(code)
-            }
-            if (code == 416) {
-                partFile.delete()
-                return DownloadOutcome.TransientError("Range not satisfiable; reset partial download")
-            }
-            if (code != 200 && code != 206) {
-                return DownloadOutcome.TransientError("Artifact download failed (HTTP $code)")
-            }
-
-            val append = if (code == 206 && existingBytes > 0L) {
-                val contentRange = res.header("Content-Range").orEmpty()
-                val match = CONTENT_RANGE_PATTERN.matchEntire(contentRange.trim())
-                val rangeStart = match?.groupValues?.get(1)?.toLongOrNull()
-                val rangeTotal = match?.groupValues?.get(3)?.toLongOrNull()
-                if (rangeStart != existingBytes || rangeTotal != job.sizeBytes) {
-                    partFile.delete()
-                    return DownloadOutcome.TransientError("Unexpected Content-Range header: $contentRange")
-                }
-                true
-            } else {
-                existingBytes = 0L
-                false
-            }
-
-            val body = res.body ?: return DownloadOutcome.TransientError("Empty response body")
-            try {
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile, append).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = existingBytes
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            if (total > job.sizeBytes) {
-                                partFile.delete()
-                                return DownloadOutcome.HashMismatch(job.sha256, "size-exceeded")
-                            }
-                            output.write(buffer, 0, n)
-                        }
-                        output.flush()
-                    }
-                }
-            } catch (e: IOException) {
-                return DownloadOutcome.TransientError(e.message ?: "Download interrupted")
-            }
         }
 
         val downloadedSize = partFile.length()
@@ -331,61 +328,77 @@ class MailboxClient(
         body: RequestBody?,
         parseOk: (JSONObject, Int) -> MailboxHttpResult<T>,
     ): MailboxHttpResult<T> {
-        val response = try {
-            executeRawWithClockRetry(enrollment, method, url, body)
-        } catch (e: IOException) {
-            return MailboxHttpResult.TransientFailure(null, e.message ?: "Network error")
-        }
-        return response.use { res ->
-            val code = res.code
-            val text = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
-            when {
-                code in 200..299 -> {
-                    runCatching { parseOk(JSONObject(text), code) }
-                        .getOrElse { MailboxHttpResult.TransientFailure(code, "Malformed JSON response") }
-                }
-                code == 401 || code == 403 -> {
-                    val reason = parseErrorReason(text)
-                    if (isPermanentRevocationReason(reason)) {
-                        MailboxHttpResult.AuthRevoked(code, reason)
-                    } else {
-                        MailboxHttpResult.TransientFailure(code, "HTTP $code: $reason")
+        return try {
+            withResponse(enrollment, method, url, body) { res ->
+                val code = res.code
+                val text = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
+                when {
+                    code in 200..299 -> {
+                        runCatching { parseOk(JSONObject(text), code) }
+                            .getOrElse { MailboxHttpResult.TransientFailure(code, "Malformed JSON response") }
                     }
+                    code == 401 || code == 403 -> {
+                        val reason = parseErrorReason(text)
+                        if (isPermanentRevocationReason(reason)) {
+                            MailboxHttpResult.AuthRevoked(code, reason)
+                        } else {
+                            MailboxHttpResult.TransientFailure(code, "HTTP $code: $reason")
+                        }
+                    }
+                    code == 404 || code == 410 -> MailboxHttpResult.NotFound(code)
+                    else -> MailboxHttpResult.TransientFailure(code, "HTTP $code: ${parseErrorReason(text)}")
                 }
-                code == 404 || code == 410 -> MailboxHttpResult.NotFound(code)
-                else -> MailboxHttpResult.TransientFailure(code, "HTTP $code: ${parseErrorReason(text)}")
             }
+        } catch (e: IOException) {
+            MailboxHttpResult.TransientFailure(null, e.message ?: "Network error")
         }
     }
 
-    private suspend fun executeRawWithClockRetry(
+    private suspend inline fun <T> withResponse(
         enrollment: MailboxEnrollment,
         method: String,
         url: String,
         body: RequestBody?,
-        customize: (Request.Builder) -> Unit = {},
-    ): Response {
-        val first = executeSignedOnce(enrollment, method, url, body, customize)
-        if (first.code != 401) return first
-        val peek = runCatching { first.peekBody(4096).string() }.getOrDefault("")
-        val isTimeWindow = runCatching {
-            JSONObject(peek).optString("dpopFailureReason") == "time_window"
-        }.getOrDefault(false)
-        val serverDateHeader = first.header("Date")
-        if (!isTimeWindow || serverDateHeader.isNullOrBlank()) return first
-        val serverEpoch = parseHttpDateEpochSeconds(serverDateHeader) ?: return first
-        first.close()
-        clockOffsetSeconds = serverEpoch - (System.currentTimeMillis() / 1000L)
-        return executeSignedOnce(enrollment, method, url, body, customize)
+        noinline customize: (Request.Builder) -> Unit = {},
+        consume: (Response) -> T,
+    ): T {
+        var retried = false
+        while (true) {
+            coroutineContext.ensureActive()
+            val call = signedCall(enrollment, method, url, body, customize)
+            // A child without a running body completes on cancellation even while this thread is blocked in read().
+            val reading = Job(coroutineContext.job)
+            reading.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+            try {
+                awaitCall(call).use { response ->
+                    val epoch = if (retried) null else clockCorrection(response)
+                    if (epoch == null) return consume(response)
+                    clockOffsetSeconds = epoch - (System.currentTimeMillis() / 1000L)
+                    retried = true
+                }
+            } finally {
+                reading.complete()
+                coroutineContext.ensureActive()
+            }
+        }
     }
 
-    private suspend fun executeSignedOnce(
+    private fun clockCorrection(response: Response): Long? {
+        if (response.code != 401) return null
+        val date = response.header("Date") ?: return null
+        val isTimeWindow = runCatching {
+            JSONObject(response.peekBody(4096).string()).optString("dpopFailureReason") == "time_window"
+        }.getOrDefault(false)
+        return if (isTimeWindow) parseHttpDateEpochSeconds(date) else null
+    }
+
+    private fun signedCall(
         enrollment: MailboxEnrollment,
         method: String,
         url: String,
         body: RequestBody?,
         customize: (Request.Builder) -> Unit,
-    ): Response {
+    ): Call {
         val nowSeconds = (System.currentTimeMillis() / 1000L) + clockOffsetSeconds
         val proof = MailboxKeyStore.createDpopProof(
             environmentId = enrollment.environmentId,
@@ -401,24 +414,18 @@ class MailboxClient(
             .header("DPoP", proof)
             .header("Accept", "application/json")
         customize(builder)
-        val call = http.newCall(builder.build())
-        return awaitCall(call)
+        return http.newCall(builder.build())
     }
 
     private suspend fun awaitCall(call: Call): Response =
         suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (cont.isActive) cont.resumeWithException(e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (cont.isActive) {
-                        cont.resume(response)
-                    } else {
-                        response.close()
-                    }
+                    cont.resume(response) { _, unused, _ -> unused.close() }
                 }
             })
         }

@@ -1,6 +1,7 @@
 package com.t3tools.t3code.plus.control.mailbox
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationManager
 import android.content.pm.PackageManager
@@ -10,16 +11,25 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.facebook.react.bridge.BridgeReactContext
+import com.t3tools.t3code.plus.control.BbAndroidControlModule
 import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.doors.AlreadyInstalledUpdateException
 import com.t3tools.t3code.plus.control.doors.FilesDoor
 import com.t3tools.t3code.plus.control.doors.UpdateInstallBusyException
 import com.t3tools.t3code.plus.control.doors.verifyPlusApk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +54,7 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -164,8 +175,13 @@ class UpdateMailboxTest {
             MailboxEnrollmentStore.setEnabled(app, false)
             assertEquals(0, opened())
             MailboxEnrollmentStore.setEnabled(app, true)
+            power.setIsPowerSaveMode(false)
+            assertEquals(0, opened())
             assertEquals(0, server.requestCount)
-            assertEquals(1, opened())
+            power.setIsPowerSaveMode(true)
+            val resume = async { opened() }
+            val reconnect = async { opened() }
+            assertEquals(1, resume.await() + reconnect.await())
             assertEquals(0, opened())
             assertEquals(1, server.requestCount)
             MailboxEnrollmentStore.updateTelemetry(app) { it.copy(lastAttemptAtMs = System.currentTimeMillis() - 61_000) }
@@ -173,6 +189,45 @@ class UpdateMailboxTest {
             assertEquals(2, server.requestCount)
         } finally {
             BbBridgeCoordinator.foreground = false
+            power.setIsPowerSaveMode(false)
+        }
+    }
+
+    @Test
+    fun pausingDuringStalledResponseReleasesMailboxForManualCheck() = runBlocking {
+        enroll()
+        val reading = CompletableDeferred<Unit>()
+        val http = MailboxClient.defaultOkHttpClient().newBuilder()
+            .readTimeout(10, TimeUnit.SECONDS)
+            .eventListener(object : EventListener() {
+                override fun responseBodyStart(call: Call) {
+                    if (call.request().url.encodedPath.endsWith("/artifact")) reading.complete(Unit)
+                }
+            }).build()
+        UpdateMailboxExecutor.clientFactory = { MailboxClient(http) }
+        server.enqueue(MockResponse().setBody("""
+            {"jobs":[{"jobId":"stalled","enrollmentId":"enr-1","clientId":"t3plus-fold",
+            "artifactKind":"apk","updateTarget":"plus","fileName":"update.apk","sizeBytes":100,
+            "sha256":"${hex(ByteArray(100))}","state":"queued","expiresAt":"2027-01-01T00:00:00.000Z"}]}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("x").setHeader("Content-Length", "100"))
+        server.enqueue(MockResponse().setBody("""{"jobs":[]}"""))
+        val power = shadowOf(app.getSystemService(PowerManager::class.java))
+        power.setIsPowerSaveMode(true)
+        val react = BridgeReactContext(app)
+        val activity = Activity()
+        react.onHostResume(activity)
+        val module = BbAndroidControlModule(react)
+        try {
+            module.onHostResume()
+            withTimeout(5_000) { reading.await() }
+            module.onHostPause()
+            withTimeout(3_000) {
+                assertEquals(DrainOutcome.SUCCESS, UpdateMailboxExecutor.drainAll(app).outcome)
+            }
+            assertEquals(3, server.requestCount)
+        } finally {
+            module.onHostDestroy()
             power.setIsPowerSaveMode(false)
         }
     }
@@ -473,7 +528,13 @@ class UpdateMailboxTest {
     }
 
     @Test
-    fun lostTerminalReceiptPersistsToOutboxAndFlushesWithoutRedownload() = runBlocking {
+    fun lostTerminalReceiptPersistsToOutboxAndFlushesWithoutRedownload() = verifyReceiptReplay(cancel = false)
+
+    @Test
+    fun cancellingTerminalPostReplaysSameReceiptWithoutRedownload() = verifyReceiptReplay(cancel = true)
+
+    private fun verifyReceiptReplay(cancel: Boolean) = runBlocking {
+        val firstReceipt = CompletableDeferred<String>()
         enroll()
         val artifact = ByteArray(16 * 1024) { (it % 199).toByte() }
         val sha = hex(artifact)
@@ -513,7 +574,9 @@ class UpdateMailboxTest {
                 "/api/android-updates/mailbox/jobs/$jobId/receipt" -> {
                     val body = JSONObject(request.body.readUtf8())
                     if (body.getString("status") == "staged_notified" && receiptAttempts.getAndIncrement() == 0) {
-                        MockResponse().setResponseCode(503).setBody("""{"ok":false,"error":"temporary_unavailable"}""")
+                        firstReceipt.complete(body.getString("receiptId"))
+                        if (cancel) MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                        else MockResponse().setResponseCode(503).setBody("""{"ok":false,"error":"temporary_unavailable"}""")
                     } else {
                         acceptedReceipts.add(body)
                         MockResponse().setResponseCode(200).setBody("""{"ok":true,"state":"${body.getString("status")}"}""")
@@ -537,9 +600,9 @@ class UpdateMailboxTest {
             override fun installedStagedVersion(context: android.content.Context, packageName: String, versionCode: Long): Long? = null
         }
 
-        // First run downloads once, stages, and fails final receipt -> returns RETRY and saves outbox.
-        val run1 = UpdateMailboxExecutor.drainAll(app)
-        assertEquals(DrainOutcome.RETRY, run1.outcome)
+        val run1 = async { UpdateMailboxExecutor.drainAll(app) }
+        val receiptId = withTimeout(5_000) { firstReceipt.await() }
+        if (cancel) run1.cancelAndJoin() else assertEquals(DrainOutcome.RETRY, run1.await().outcome)
         assertEquals(1, artifactDownloads.get())
         assertTrue(MailboxEnrollmentStore.hasPendingReceipt(app, jobId))
 
@@ -548,7 +611,8 @@ class UpdateMailboxTest {
         assertEquals(DrainOutcome.SUCCESS, run2.outcome)
         assertEquals(1, artifactDownloads.get())
         assertFalse(MailboxEnrollmentStore.hasPendingReceipt(app, jobId))
-        assertTrue(acceptedReceipts.any { it.getString("status") == "staged_notified" })
+        val replay = acceptedReceipts.single { it.getString("status") == "staged_notified" }
+        assertEquals(receiptId, replay.getString("receiptId"))
     }
 
     @Test

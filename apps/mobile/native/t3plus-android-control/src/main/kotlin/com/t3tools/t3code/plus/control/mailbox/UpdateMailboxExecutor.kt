@@ -12,11 +12,13 @@ import com.t3tools.t3code.plus.control.doors.UpdateInstallBusyException
 import com.t3tools.updates.UpdateArchiveImporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import kotlin.coroutines.coroutineContext
 
 enum class DrainOutcome {
     SUCCESS,
@@ -463,6 +465,7 @@ object UpdateMailboxExecutor {
             }
         }
 
+        coroutineContext.ensureActive()
         return try {
             if (job.artifactKind == "apk") {
                 val lite = job.updateTarget == "lite"
@@ -601,13 +604,9 @@ object UpdateMailboxExecutor {
             executeWithTokenReload(context, enrollment) { e ->
                 client.sendReceipt(e, jobId, receiptId, status, retryable, detail)
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
-    /**
-     * Posts a terminal/significant receipt and persists it in the local pending-receipt outbox
-     * if delivery fails so the next drain flushes it instead of re-downloading the artifact.
-     */
     private suspend fun sendTerminalReceipt(
         context: Context,
         client: MailboxClient,
@@ -619,6 +618,18 @@ object UpdateMailboxExecutor {
         detail: JSONObject? = null,
     ): JobProcessResult {
         val receiptId = MailboxEnrollmentStore.getOrCreateReceiptId(context, jobId, stage)
+        // The activity can pause as soon as the update notice appears, even during this POST.
+        MailboxEnrollmentStore.savePendingReceipt(
+            context,
+            PendingMailboxReceipt(
+                environmentId = enrollment.environmentId,
+                jobId = jobId,
+                receiptId = receiptId,
+                status = status,
+                retryable = retryable,
+                detailJson = detail?.toString(),
+            ),
+        )
         val (usedEnrollment, result) = executeWithTokenReload(context, enrollment) { e ->
             client.sendReceipt(e, jobId, receiptId, status, retryable, detail)
         }
@@ -628,34 +639,10 @@ object UpdateMailboxExecutor {
                 JobProcessResult.DONE
             }
             is MailboxHttpResult.AuthRevoked -> {
-                MailboxEnrollmentStore.savePendingReceipt(
-                    context,
-                    PendingMailboxReceipt(
-                        environmentId = usedEnrollment.environmentId,
-                        jobId = jobId,
-                        receiptId = receiptId,
-                        status = status,
-                        retryable = retryable,
-                        detailJson = detail?.toString(),
-                    ),
-                )
                 MailboxEnrollmentStore.markAuthRevoked(context, usedEnrollment.environmentId, usedEnrollment.mailboxToken)
                 JobProcessResult.AUTH_REVOKED
             }
-            is MailboxHttpResult.TransientFailure -> {
-                MailboxEnrollmentStore.savePendingReceipt(
-                    context,
-                    PendingMailboxReceipt(
-                        environmentId = usedEnrollment.environmentId,
-                        jobId = jobId,
-                        receiptId = receiptId,
-                        status = status,
-                        retryable = retryable,
-                        detailJson = detail?.toString(),
-                    ),
-                )
-                JobProcessResult.RETRY
-            }
+            is MailboxHttpResult.TransientFailure -> JobProcessResult.RETRY
         }
     }
 
