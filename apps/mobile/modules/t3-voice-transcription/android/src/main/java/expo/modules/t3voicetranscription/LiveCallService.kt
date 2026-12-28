@@ -30,6 +30,16 @@ class LiveCallService : Service() {
     var started: ((Boolean) -> Unit)?,
   ) {
     var service: LiveCallService? = null
+    var savingLabel: String? = null
+    val deadline = Runnable { if (active === this) finish(this) }
+    var stopping = false
+
+    fun beginStop(): Boolean {
+      if (stopping) return false
+      stopping = true
+      main.postDelayed(deadline, SAVE_TIMEOUT_MS)
+      return true
+    }
 
     fun finishStart(success: Boolean) {
       val callback = started
@@ -51,8 +61,7 @@ class LiveCallService : Service() {
     }
     if (intent?.getIntExtra(CALL_ID, 0) != call.id) return START_NOT_STICKY
     if (intent.action == HANG_UP) {
-      finish(call)
-      call.hangUp()
+      requestStop(call)
       return START_NOT_STICKY
     }
     if (call.service === this) return START_NOT_STICKY
@@ -76,17 +85,24 @@ class LiveCallService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    active?.let {
-      finish(it)
-      it.hangUp()
+    active?.let { requestStop(it) }
+  }
+
+  private fun requestStop(call: Call) {
+    if (call.dictation) {
+      if (!call.beginStop()) return
+    } else {
+      finish(call)
     }
+    call.hangUp()
   }
 
   override fun onDestroy() {
     active?.takeIf { it.service === this }?.let {
       active = null
+      main.removeCallbacks(it.deadline)
       it.finishStart(false)
-      if (it.dictation) it.hangUp()
+      if (it.dictation && !it.stopping) it.hangUp()
     }
     release()
     super.onDestroy()
@@ -105,14 +121,20 @@ class LiveCallService : Service() {
     )
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     val stop = Intent(this, LiveCallService::class.java).setAction(HANG_UP).putExtra(CALL_ID, call.id)
+    val action = PendingIntent.getService(this, call.id, stop, flags)
     // CallStyle replaces the supplied hang-up label with the system's own text.
     return NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
       .setContentTitle(call.title)
-      .setContentText(call.text)
+      .setContentText(call.savingLabel ?: call.text)
       .setContentIntent(PendingIntent.getActivity(this, NOTIFICATION, call.back, flags))
-      .addAction(0, call.label, PendingIntent.getService(this, call.id, stop, flags))
-      .setUsesChronometer(true)
+      .apply {
+        if (call.savingLabel == null) {
+          addAction(0, call.label, action)
+          if (call.dictation) setDeleteIntent(action)
+          setUsesChronometer(true)
+        }
+      }
       .setOngoing(true)
       .setSilent(true)
       .setCategory(if (call.dictation) Notification.CATEGORY_SERVICE else Notification.CATEGORY_CALL)
@@ -122,6 +144,8 @@ class LiveCallService : Service() {
 
   internal companion object {
     private const val CHANNEL = "t3_live_calls"
+    // The final speech request alone can take 50s. Never hold a wake lock forever on a stalled save.
+    private const val SAVE_TIMEOUT_MS = 90_000L
     private const val NOTIFICATION = 48123
     private const val HANG_UP = "expo.modules.t3voicetranscription.HANG_UP"
     private const val CALL_ID = "callId"
@@ -153,7 +177,7 @@ class LiveCallService : Service() {
       }
       active?.let {
         finish(it)
-        if (it.dictation) it.hangUp()
+        if (it.dictation && !it.stopping) it.hangUp()
       }
       val back = Intent.makeMainActivity(activity.componentName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -168,6 +192,20 @@ class LiveCallService : Service() {
       }
     }
 
+    fun saving(hangUp: () -> Unit, label: String) {
+      val call = active?.takeIf { it.dictation && it.hangUp === hangUp } ?: return
+      if (call.savingLabel != null) return
+      call.beginStop()
+      call.savingLabel = label
+      val service = call.service ?: return
+      try {
+        service.getSystemService(NotificationManager::class.java)
+          .notify(NOTIFICATION, service.notification(call))
+      } catch (_: RuntimeException) {
+        // The notification channel can be disabled during capture. Still let the draft finish.
+      }
+    }
+
     fun stop(hangUp: () -> Unit) {
       if (Looper.myLooper() != Looper.getMainLooper()) {
         main.post { stop(hangUp) }
@@ -177,6 +215,7 @@ class LiveCallService : Service() {
     }
 
     private fun finish(call: Call) {
+      main.removeCallbacks(call.deadline)
       active = null
       call.service?.let {
         it.release()

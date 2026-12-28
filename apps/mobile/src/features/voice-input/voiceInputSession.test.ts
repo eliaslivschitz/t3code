@@ -457,7 +457,7 @@ describe("global voice input", () => {
     },
   );
 
-  it.each(["attached", "cancelled", "failed", "left"] as const)(
+  it.each(["attached", "cancelled", "failed", "left", "background"] as const)(
     "sends only the draft that received the recording (%s)",
     async (outcome) => {
       const { session, recorder } = createSession();
@@ -478,6 +478,11 @@ describe("global voice input", () => {
       await saving.promise;
       expect(send).not.toHaveBeenCalled();
       if (outcome === "left") session.setOwnerFocused("first", false);
+      if (outcome === "background") {
+        expect(session.getSnapshot().pendingSendOwnerKey).toBe("first");
+        await session.appMovedToBackground(true);
+        expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      }
       const settled = new Promise<void>((resolve) =>
         session.subscribe(() => {
           if (session.getSnapshot().state.phase !== "transcribing") resolve();
@@ -492,7 +497,7 @@ describe("global voice input", () => {
   );
 
   it.each([true, false])(
-    "saves a voice message without submitting after Home (service ready: %s)",
+    "preserves the voice message and caption after Home (service ready: %s)",
     async (ready) => {
       const { session, recorder, prepare } = createSession();
       const commit = vi.fn();

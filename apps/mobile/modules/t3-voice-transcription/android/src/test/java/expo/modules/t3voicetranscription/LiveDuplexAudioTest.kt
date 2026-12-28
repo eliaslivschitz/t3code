@@ -1,19 +1,25 @@
 package expo.modules.t3voicetranscription
 
+import android.Manifest
+import android.app.Activity
+import android.os.Looper
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.util.Base64
 import java.nio.ByteBuffer
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -21,10 +27,59 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioRecord
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowPowerManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31])
 class LiveDuplexAudioTest {
+  @Test @Config(sdk = [35])
+  fun dismissingDictationRequestsOneStopAndKeepsTheServiceUntilSaved() {
+    val app = RuntimeEnvironment.getApplication()
+    shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    val controller = Robolectric.buildService(LiveCallService::class.java).create()
+    val service = controller.get()
+    val state = shadowOf(service)
+    var stops = 0
+    val stop: () -> Unit = { stops++ }
+    fun start() {
+      LiveCallService.start(activity.get(), "Dictation", "", "Stop", stop, dictation = true) {
+        assertTrue(it)
+      }
+      service.onStartCommand(shadowOf(app).nextStartedService, 0, 1)
+    }
+    try {
+      start()
+      val recording = state.lastForegroundNotification
+      val lock = ShadowPowerManager.getLatestWakeLock()
+      val dismiss = shadowOf(recording.deleteIntent).savedIntent
+      val button = shadowOf(recording.actions.single().actionIntent).savedIntent
+      service.onStartCommand(dismiss, 0, 2)
+      service.onStartCommand(button, 0, 3)
+      assertEquals(1, stops)
+      assertFalse(state.isStoppedBySelf)
+      LiveCallService.saving(stop, "Saving")
+      assertFalse(state.isStoppedBySelf)
+      assertTrue(lock.isHeld)
+      LiveCallService.stop(stop)
+      assertFalse(lock.isHeld)
+      assertTrue(state.isStoppedBySelf)
+      start()
+      service.onStartCommand(dismiss, 0, 4)
+      assertEquals(1, stops)
+      service.onStartCommand(shadowOf(state.lastForegroundNotification.actions.single().actionIntent).savedIntent, 0, 5)
+      assertEquals(2, stops)
+      val nextLock = ShadowPowerManager.getLatestWakeLock()
+      assertTrue(nextLock.isHeld)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(91))
+      assertFalse(nextLock.isHeld)
+    } finally {
+      LiveCallService.stop(stop)
+      controller.destroy()
+      activity.pause().stop().destroy()
+    }
+  }
+
   @Test fun assemblesPartialMicrophoneReadsAndRestoresTheCommunicationSession() = runTest {
     val context = RuntimeEnvironment.getApplication()
     val manager = context.getSystemService(AudioManager::class.java)

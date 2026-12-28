@@ -71,7 +71,6 @@ class T3VoiceTranscriptionModule : Module() {
         promise.resolve(false)
       } else {
         val stop: () -> Unit = {
-          dictationStop = null
           sendEvent("onStopThreadRecording", mapOf("id" to id))
         }
         dictationStop = stop
@@ -80,6 +79,10 @@ class T3VoiceTranscriptionModule : Module() {
           promise.resolve(started)
         }
       }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("saveThreadRecording") { label: String ->
+      dictationStop?.let { LiveCallService.saving(it, label) }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("stopThreadRecordingService") {

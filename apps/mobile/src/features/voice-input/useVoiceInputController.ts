@@ -123,6 +123,7 @@ export function useVoiceInputController(input: {
           ? {
               title: captured.recordingHandler && !sendAfterQuiet ? gt`Raw audio` : gt`Dictation`,
               stop: gt`Stop recording`,
+              saving: gt`Saving…`,
             }
           : undefined;
       const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;

@@ -9,10 +9,12 @@ export type LiveCallNotification = {
 export type ThreadRecordingNotification = {
   readonly title: string;
   readonly stop: string;
+  readonly saving: string;
 };
 
 type LiveDuplexModule = {
   startThreadRecordingService?(id: string, title: string, stop: string): Promise<boolean>;
+  saveThreadRecording?(label: string): Promise<void>;
   stopThreadRecordingService?(): Promise<void>;
   addListener(
     event: "onStopThreadRecording",
@@ -50,6 +52,7 @@ export function keepThreadRecording(notification: ThreadRecordingNotification, s
   const id = String(++recordingId);
   let ready = false;
   let released = false;
+  let saving = false;
   const subscription = native.addListener("onStopThreadRecording", (event) => {
     if (!released && event.id === id) stop();
   });
@@ -60,7 +63,12 @@ export function keepThreadRecording(notification: ThreadRecordingNotification, s
     () => {},
   );
   return {
-    ready: () => ready && !released,
+    ready: () => ready && !released && !saving,
+    save: () => {
+      if (saving || released) return;
+      saving = true;
+      void native.saveThreadRecording?.(notification.saving).catch(() => {});
+    },
     release: () => {
       released = true;
       subscription.remove();

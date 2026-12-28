@@ -24,7 +24,7 @@ import {
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
-import { keepThreadRecording, type ThreadRecordingNotification } from "./liveDuplexAudio";
+import { keepThreadRecording } from "./liveDuplexAudio";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { voiceMessageRecorder } from "./voiceMessageRecorder";
 import { HexLiveMobileSession } from "./hexLiveMobileSession";
@@ -125,13 +125,11 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let releaseLegacyRecording: (() => Promise<void>) | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
-  let notification: ThreadRecordingNotification | undefined;
+  let recording: VoiceInputSession | HexLiveMobileSession | undefined;
   let service: ReturnType<typeof keepThreadRecording> = null;
   const permission = createVoiceRecordingPermission(() => {
-    void session.appMovedToBackground(!!service?.ready() && session.notification === notification);
-    hexLiveSession.appMovedToBackground(
-      !!service?.ready() && hexLiveSession.notification === notification,
-    );
+    void session.appMovedToBackground(!!service?.ready() && recording === session);
+    hexLiveSession.appMovedToBackground(!!service?.ready() && recording === hexLiveSession);
   });
   // True only during acquire. The displaced token cancels synchronously, and that cancel
   // must not abort the recording that is taking the session from Hex.
@@ -275,10 +273,22 @@ export const voiceInputAtom = Atom.make((get) => {
     }
   };
   const updateNotification = () => {
-    const next = hexLiveSession.notification ?? session.notification;
-    if (next === notification) return;
+    const owner = hexLiveSession.notification
+      ? hexLiveSession
+      : session.notification
+        ? session
+        : undefined;
+    if (!owner && recording) {
+      const phase = recording.getSnapshot().state.phase;
+      if (phase === "transcribing" || phase === "post-processing") {
+        service?.save();
+        return;
+      }
+    }
+    if (owner === recording) return;
     service?.release();
-    notification = next;
+    recording = owner;
+    const next = owner?.notification;
     service = next
       ? keepThreadRecording(next, () => {
           if (hexLiveSession.notification === next) hexLiveSession.appMovedToBackground();
