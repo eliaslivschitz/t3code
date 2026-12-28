@@ -518,10 +518,7 @@ import {
   PhoneBridgeListResult,
   PhoneBridgeMailboxEnrollInput,
   PhoneBridgeMailboxEnrollResult,
-  PhoneBridgeMailboxListResult,
   PhoneBridgeMailboxRevokeInput,
-  PhoneBridgeMailboxRevokeJobInput,
-  PhoneBridgeMailboxRevokeJobResult,
   PhoneBridgeMailboxRevokeResult,
   PhoneBridgeResponseInput,
   PhoneBridgeStreamEvent,
@@ -1045,8 +1042,6 @@ export const WS_METHODS = {
   phoneBridgeList: "phoneBridge.list",
   phoneBridgeMailboxEnroll: "phoneBridge.mailboxEnroll",
   phoneBridgeMailboxRevoke: "phoneBridge.mailboxRevoke",
-  phoneBridgeMailboxList: "phoneBridge.mailboxList",
-  phoneBridgeMailboxRevokeJob: "phoneBridge.mailboxRevokeJob",
 
   decisionEngineDecide: "decisionEngine.decide",
 
@@ -2918,18 +2913,6 @@ const WsPhoneBridgeMailboxRevokeRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxRevo
   error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
 });
 
-const WsPhoneBridgeMailboxListRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxList, {
-  payload: Schema.Struct({}),
-  success: PhoneBridgeMailboxListResult,
-  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
-});
-
-const WsPhoneBridgeMailboxRevokeJobRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxRevokeJob, {
-  payload: PhoneBridgeMailboxRevokeJobInput,
-  success: PhoneBridgeMailboxRevokeJobResult,
-  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
-});
-
 const WsDecisionEngineDecideRpc = Rpc.make(WS_METHODS.decisionEngineDecide, {
   payload: DecisionEngineDecideInput,
   success: DecisionEngineDecideResult,
@@ -3937,8 +3920,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneBridgeListRpc,
   WsPhoneBridgeMailboxEnrollRpc,
   WsPhoneBridgeMailboxRevokeRpc,
-  WsPhoneBridgeMailboxListRpc,
-  WsPhoneBridgeMailboxRevokeJobRpc,
   WsDecisionEngineDecideRpc,
   WsBeadsStatusRpc,
   WsBeadsProjectStatusRpc,

@@ -274,8 +274,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.phoneBridgeList]: AuthOrchestrationReadScope,
   [WS_METHODS.phoneBridgeMailboxEnroll]: AuthOrchestrationOperateScope,
   [WS_METHODS.phoneBridgeMailboxRevoke]: AuthOrchestrationOperateScope,
-  [WS_METHODS.phoneBridgeMailboxList]: AuthAccessReadScope,
-  [WS_METHODS.phoneBridgeMailboxRevokeJob]: AuthOrchestrationOperateScope,
   [WS_METHODS.vcsRefreshStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.gitResolvePullRequest]: AuthOrchestrationReadScope,
   [WS_METHODS.vcsListRefs]: AuthOrchestrationReadScope,

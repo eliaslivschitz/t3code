@@ -47,13 +47,6 @@ export function preferredMode(lens: CameraLens, previous?: CameraMode): CameraMo
   );
 }
 
-/** Zoom presets the lens can actually reach, so ultrawide shows only where it exists. */
-export function zoomPresets(lens: CameraLens): ReadonlyArray<number> {
-  return [0.6, 1, 2, 3, 5].filter(
-    (zoom) => zoom >= lens.zoomMin - 0.05 && zoom <= lens.zoomMax + 0.05,
-  );
-}
-
 /**
  * What a mic is called on screen. Android reports the phone's own mic as "builtin", or "unknown"
  * before the first route callback, and names it after the phone model; people call it the phone mic.

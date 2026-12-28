@@ -127,7 +127,6 @@ interface NativeT3PlusAndroidControl {
   drainUpdateMailboxNow?(): Promise<boolean>;
   getMailboxStatus?(): Promise<string>;
   runMailboxSelfTest?(environmentId: string | null): Promise<string>;
-  openStagedUpdateInstaller?(target: "plus" | "lite"): Promise<boolean>;
   requestRole(role: string): Promise<{ role: string; held: boolean }>;
   openNativeScreen(screen: AndroidControlScreen): void;
   attachStudioPage?(viewTag: number): Promise<string | null>;
@@ -529,12 +528,6 @@ export async function runAndroidMailboxSelfTest(
   if (!mod?.runMailboxSelfTest) return null;
   const raw = await mod.runMailboxSelfTest(environmentId);
   return JSON.parse(raw) as AndroidMailboxStatusSummary;
-}
-
-export async function openStagedAndroidUpdateInstaller(target: "plus" | "lite"): Promise<boolean> {
-  const mod = getNativeModule();
-  if (!mod?.openStagedUpdateInstaller) return false;
-  return mod.openStagedUpdateInstaller(target);
 }
 
 let bridgeSeq = 0;

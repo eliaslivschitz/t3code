@@ -102,22 +102,6 @@ export const AndroidUpdateEnrollmentSummary = Schema.Struct({
 });
 export type AndroidUpdateEnrollmentSummary = typeof AndroidUpdateEnrollmentSummary.Type;
 
-export const PhoneBridgeMailboxListResult = Schema.Struct({
-  enrollments: Schema.Array(AndroidUpdateEnrollmentSummary),
-  jobs: Schema.Array(AndroidUpdateJobSummary),
-});
-export type PhoneBridgeMailboxListResult = typeof PhoneBridgeMailboxListResult.Type;
-
-export const PhoneBridgeMailboxRevokeJobInput = Schema.Struct({
-  jobId: TrimmedNonEmptyString,
-});
-export type PhoneBridgeMailboxRevokeJobInput = typeof PhoneBridgeMailboxRevokeJobInput.Type;
-
-export const PhoneBridgeMailboxRevokeJobResult = Schema.Struct({
-  revoked: Schema.Boolean,
-});
-export type PhoneBridgeMailboxRevokeJobResult = typeof PhoneBridgeMailboxRevokeJobResult.Type;
-
 export const PhoneBridgeConnectInput = Schema.Struct({
   clientId: TrimmedNonEmptyString,
   deviceName: Schema.String,

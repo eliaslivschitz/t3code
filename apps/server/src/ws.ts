@@ -5520,13 +5520,6 @@ const layerWsRpc = (
               Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input, currentSession)),
               Effect.map((revokedCount) => ({ revokedCount })),
             ),
-          [WS_METHODS.phoneBridgeMailboxList]: (_input) =>
-            requireAndroidUpdateMailbox.pipe(Effect.flatMap((mailbox) => mailbox.listOverview)),
-          [WS_METHODS.phoneBridgeMailboxRevokeJob]: (input) =>
-            requireAndroidUpdateMailbox.pipe(
-              Effect.flatMap((mailbox) => mailbox.revokeJob(input.jobId)),
-              Effect.map((revoked) => ({ revoked })),
-            ),
           [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
           [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
             Stream.callback<DiscoveredLocalServerList>((queue) =>

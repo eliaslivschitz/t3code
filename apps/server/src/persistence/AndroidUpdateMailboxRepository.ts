@@ -182,10 +182,6 @@ export class AndroidUpdateMailboxRepository extends Context.Service<
       clientId: string,
       nowIso: string,
     ) => Effect.Effect<ReadonlyArray<MailboxEnrollmentRow>, PersistenceSqlError>;
-    readonly listAllEnrollments: () => Effect.Effect<
-      ReadonlyArray<MailboxEnrollmentRow>,
-      PersistenceSqlError
-    >;
     readonly listActiveEnrollments: (
       nowIso: string,
     ) => Effect.Effect<ReadonlyArray<MailboxEnrollmentRow>, PersistenceSqlError>;
@@ -234,9 +230,6 @@ export class AndroidUpdateMailboxRepository extends Context.Service<
       ReadonlyArray<MailboxJobRow>,
       PersistenceSqlError
     >;
-    readonly listRecentJobs: (
-      limit: number,
-    ) => Effect.Effect<ReadonlyArray<MailboxJobRow>, PersistenceSqlError>;
     readonly findMatchingPendingJob: (input: {
       readonly enrollmentId: string;
       readonly artifactKind: AndroidUpdateArtifactKind;
@@ -415,17 +408,6 @@ const make = Effect.gen(function* () {
         Effect.map((rows) => rows.map(mapEnrollment)),
         Effect.mapError(sqlError("AndroidUpdateMailboxRepository.listActiveEnrollmentsByClientId")),
       );
-
-  const listAllEnrollments: AndroidUpdateMailboxRepository["Service"]["listAllEnrollments"] = () =>
-    sql<RawEnrollmentRow>`
-      SELECT *
-      FROM android_update_mailbox_enrollments
-      ORDER BY created_at DESC
-      LIMIT 64
-    `.pipe(
-      Effect.map((rows) => rows.map(mapEnrollment)),
-      Effect.mapError(sqlError("AndroidUpdateMailboxRepository.listAllEnrollments")),
-    );
 
   const listActiveEnrollments: AndroidUpdateMailboxRepository["Service"]["listActiveEnrollments"] =
     (nowIso) =>
@@ -636,17 +618,6 @@ const make = Effect.gen(function* () {
         Effect.map((rows) => rows.map(mapJob)),
         Effect.mapError(sqlError("AndroidUpdateMailboxRepository.listAllNonTerminalJobs")),
       );
-
-  const listRecentJobs: AndroidUpdateMailboxRepository["Service"]["listRecentJobs"] = (limit) =>
-    sql<RawJobRow>`
-      SELECT *
-      FROM android_update_mailbox_jobs
-      ORDER BY created_at DESC
-      LIMIT ${limit}
-    `.pipe(
-      Effect.map((rows) => rows.map(mapJob)),
-      Effect.mapError(sqlError("AndroidUpdateMailboxRepository.listRecentJobs")),
-    );
 
   const findMatchingPendingJob: AndroidUpdateMailboxRepository["Service"]["findMatchingPendingJob"] =
     (input) =>
@@ -875,7 +846,6 @@ const make = Effect.gen(function* () {
     findEnrollmentByTokenHash,
     findEnrollmentById,
     listActiveEnrollmentsByClientId,
-    listAllEnrollments,
     listActiveEnrollments,
     touchEnrollmentLastSeen,
     revokeEnrollmentById,
@@ -889,7 +859,6 @@ const make = Effect.gen(function* () {
     findJobById,
     listPendingJobsForEnrollment,
     listAllNonTerminalJobs,
-    listRecentJobs,
     findMatchingPendingJob,
     revokePendingJobsForTargetExcept,
     revokePendingJobsForInactiveEnrollments,

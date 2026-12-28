@@ -183,13 +183,6 @@ export class AndroidUpdateMailbox extends Context.Service<
       PhoneBridgeError
     >;
     readonly revokeJob: (jobId: string) => Effect.Effect<boolean, PhoneBridgeError>;
-    readonly listOverview: Effect.Effect<
-      {
-        readonly enrollments: ReadonlyArray<AndroidUpdateEnrollmentSummary>;
-        readonly jobs: ReadonlyArray<AndroidUpdateJobSummary>;
-      },
-      PhoneBridgeError
-    >;
     readonly listActiveEnrollmentsWithPendingCounts: Effect.Effect<
       ReadonlyArray<AndroidUpdateEnrollmentSummary>,
       PhoneBridgeError
@@ -1277,25 +1270,6 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     );
   });
 
-  const listOverview: AndroidUpdateMailbox["Service"]["listOverview"] = Effect.gen(function* () {
-    yield* sweepExpiredAndOrphans;
-    const [enrollments, jobs, activeJobs] = yield* Effect.all([
-      repo.listAllEnrollments().pipe(Effect.mapError(mapRepoError)),
-      repo.listRecentJobs(64).pipe(Effect.mapError(mapRepoError)),
-      repo.listAllNonTerminalJobs().pipe(Effect.mapError(mapRepoError)),
-    ]);
-    const counts = new Map<string, number>();
-    for (const job of activeJobs) {
-      counts.set(job.enrollmentId, (counts.get(job.enrollmentId) ?? 0) + 1);
-    }
-    return {
-      enrollments: enrollments.map((row) =>
-        toEnrollmentSummary(row, counts.get(row.enrollmentId) ?? 0),
-      ),
-      jobs: jobs.map(toJobSummary),
-    };
-  }).pipe(Effect.withSpan("AndroidUpdateMailbox.listOverview"));
-
   const listActiveEnrollmentsWithPendingCounts: AndroidUpdateMailbox["Service"]["listActiveEnrollmentsWithPendingCounts"] =
     Effect.gen(function* () {
       const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -1339,7 +1313,6 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     recordReceiptForPrincipal,
     mintLiteTransferUrlForPrincipal,
     revokeJob,
-    listOverview,
     listActiveEnrollmentsWithPendingCounts,
     sweepExpiredAndOrphans,
   });
