@@ -22,6 +22,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -1434,12 +1435,15 @@ it.each(["untouched", "edited", "cleared"])(
     await router.load();
     await using _app = await render(<AppRoot router={router} />, { router: false });
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-    const file = new File([new Uint8Array(32044)], "recording-1700000000001.wav", {
-      type: "audio/wav",
-    });
+    // Real audio: when the browser cannot read it, the preview replaces the player with an error.
+    const file = new File(
+      [encodeSpeechWav(new Float32Array(16_000))],
+      "recording-1700000000001.wav",
+      { type: "audio/wav" },
+    );
     const recording = {
       type: "file" as const,
-      id: "voice-test",
+      id: `voice-test-${action}`,
       name: file.name,
       mimeType: file.type,
       sizeBytes: file.size,
