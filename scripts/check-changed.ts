@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format of the
-// changed files, knip, generated GraphQL operations, i18n catalogs, lint and type check of the
+// changed files, knip, generated GraphQL operations, GT messages, lint and type check of the
 // affected packages and their dependents, the test files beside the changed files, and
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
@@ -767,17 +767,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "packages/issue-tracker-linear",
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
-  // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
-  // packages they depend on.
-  const i18nApps = (
-    [
-      ["@t3tools/web", "apps/web"],
-      ["@t3tools/mobile", "apps/mobile"],
-      ["@t3tools/desktop", "apps/desktop"],
-    ] as const
-  )
-    .filter(([pkg]) => affected.includes(pkg))
-    .map(([, dir]) => dir);
+  // GT validates the messages in the changed files of these apps and of the packages they scan.
+  // CI's Lint job validates every message, which takes minutes. No names also means every
+  // message, for a change whose names could overrun the 32K characters Windows allows a command.
+  const checksMessages = ["@t3tools/web", "@t3tools/mobile", "@t3tools/desktop"].some((pkg) =>
+    affected.includes(pkg),
+  );
+  const messageFiles = code.join(" ").length > 8_000 ? [] : code;
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -832,15 +828,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(i18nApps.length > 0
-      ? [
-          command(
-            "i18n",
-            i18nApps.length === 3
-              ? ["run", "i18n:check"]
-              : ["exec", "node", "scripts/i18n-check.ts", "--apps", i18nApps.join(",")],
-          ),
-        ]
+    ...(checksMessages && code.length > 0
+      ? [command("i18n", ["exec", "node", "scripts/i18n-check.ts", ...messageFiles])]
       : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]

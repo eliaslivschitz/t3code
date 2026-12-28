@@ -910,9 +910,8 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
-      { locale: "de" },
     );
-    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
+    await expect.element(screen.getByText("This file contains binary data.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
   },
 );

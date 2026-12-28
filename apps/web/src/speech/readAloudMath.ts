@@ -3,16 +3,11 @@ import { speakTex, type SpeakMath } from "@t3tools/shared/read-aloud";
 import { getClientSettings } from "../hooks/useSettings";
 import { getLocale } from "gt-react";
 
-// Speech Rule Engine's rules for the app's languages it covers; the rest hear English. Bundled as
-// lazy chunks so the engine never fetches them from its CDN.
+// Speech Rule Engine's rules for the app's one UI language. Bundled as lazy chunks so the engine
+// never fetches them from its CDN.
 const RULES: Record<string, () => Promise<{ default: string }>> = {
   base: () => import("speech-rule-engine/lib/mathmaps/base.json?raw"),
-  de: () => import("speech-rule-engine/lib/mathmaps/de.json?raw"),
   en: () => import("speech-rule-engine/lib/mathmaps/en.json?raw"),
-  es: () => import("speech-rule-engine/lib/mathmaps/es.json?raw"),
-  fr: () => import("speech-rule-engine/lib/mathmaps/fr.json?raw"),
-  ko: () => import("speech-rule-engine/lib/mathmaps/ko.json?raw"),
-  sv: () => import("speech-rule-engine/lib/mathmaps/sv.json?raw"),
 };
 
 let engine: Promise<typeof import("speech-rule-engine/mjs/common/system.js")> | null = null;

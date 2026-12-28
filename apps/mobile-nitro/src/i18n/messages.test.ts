@@ -2,7 +2,7 @@ import { msg, part, plural, select } from "gt-i18n";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import "../platform/intlPolyfills.ts";
-import { applyLanguage, currentFormattingLocale, m } from "./messages.ts";
+import { applyLanguage, m } from "./messages.ts";
 
 describe("mobile-nitro i18n (GT v12)", () => {
   afterEach(async () => {
@@ -27,18 +27,6 @@ describe("mobile-nitro i18n (GT v12)", () => {
         msg`Open ${select({ term: "mr" as "mr" | "cr" | "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       ),
     ).toBe("Open merge request");
-  });
-
-  it("switches to a non-English catalog and resolves both plain and templated messages", async () => {
-    await applyLanguage("system", ["de-AT"]);
-    expect(currentFormattingLocale()).toBe("de-AT");
-    expect(m(msg("Cancel"))).toBe("Abbrechen");
-    await applyLanguage("system", ["de-CH"]);
-    expect(currentFormattingLocale()).toBe("de-CH");
-    expect(m(msg("Cancel"))).toBe("Abbrechen");
-    expect(m(msg`#${{ number: 42 }} changes`)).not.toBe("#42 changes");
-    await applyLanguage("en", []);
-    expect(m(msg("Cancel"))).toBe("Cancel");
   });
 
   it("keeps cached plural answers apart for rules that differ", () => {
