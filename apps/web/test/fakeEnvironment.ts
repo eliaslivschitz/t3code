@@ -2,6 +2,7 @@
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
+  AssetAttachmentNotFoundError,
   AuthStandardClientScopes,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
@@ -17,6 +18,7 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
+  type AssetCreateUrlInput,
   type VcsStatusStreamEvent,
   type ModelSelection,
   type OrchestrationProjectShell,
@@ -539,6 +541,12 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  // Opening a thread looks up its page. The client has few asset requests in flight at once, so
+  // lookups left pending would add up across tests and hold back a send's attachment check.
+  [WS_METHODS.assetsCreateUrl]: ({ resource }: AssetCreateUrlInput) =>
+    resource._tag === "attachment"
+      ? Effect.fail(new AssetAttachmentNotFoundError({ resource }))
+      : Effect.never,
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
