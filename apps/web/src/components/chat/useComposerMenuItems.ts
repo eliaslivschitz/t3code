@@ -58,7 +58,7 @@ import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
-import { threadOpens } from "~/state/threadOpens";
+import { appThreadOpens as threadOpens } from "@t3tools/client-runtime/state/thread-search";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;

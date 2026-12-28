@@ -1,8 +1,5 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
 import { initializeGT, setLocale } from "gt-i18n";
-
-import * as ElectronApp from "../electron/ElectronApp.ts";
 
 /**
  * `m` resolves a `msg()` message in the active UI language at call time. Pass numbers as strings
@@ -14,20 +11,8 @@ export { m, onLocaleChange } from "gt-i18n";
 
 const DEFAULT_LOCALE = "en";
 
-// English is the source text and the only UI language, so there is no catalog to load.
-const SUPPORTED_LOCALES = [DEFAULT_LOCALE];
+void initializeGT({ defaultLocale: DEFAULT_LOCALE, locales: [DEFAULT_LOCALE] });
 
-void initializeGT({ defaultLocale: DEFAULT_LOCALE, locales: SUPPORTED_LOCALES });
-
-/** Activates the saved `language` client setting; "system" follows the OS language order. */
-export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {
-  const electronApp = yield* ElectronApp.ElectronApp;
-  const locale = resolveLocale(
-    language,
-    yield* electronApp.preferredSystemLanguages,
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
-  );
-  // GT keeps the latest of two overlapping switches and only notifies listeners of a change.
-  yield* Effect.promise(() => setLocale(locale));
+export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (_language: string) {
+  yield* Effect.promise(() => setLocale(DEFAULT_LOCALE));
 });

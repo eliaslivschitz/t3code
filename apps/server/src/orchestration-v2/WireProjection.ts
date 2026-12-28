@@ -166,10 +166,6 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
   };
 }
 
-function compactSubagentRecordForWire(subagent: OrchestrationV2Subagent): OrchestrationV2Subagent {
-  return compactSettledSubagentBodies(subagent);
-}
-
 function omitCheckpointRecordFiles(
   checkpoint: OrchestrationV2Checkpoint,
 ): OrchestrationV2Checkpoint {
@@ -261,7 +257,7 @@ export function compactProjectionItemBodiesForWire(
 ): OrchestrationV2ThreadProjection {
   let subagentsChanged = false;
   const subagents = projection.subagents.map((subagent) => {
-    const next = compactSubagentRecordForWire(subagent);
+    const next = compactSettledSubagentBodies(subagent);
     if (next !== subagent) subagentsChanged = true;
     return next;
   });
@@ -306,7 +302,7 @@ export function compactHistoryPageForWire<
   });
   let subagentsChanged = false;
   const subagents = page.subagents?.map((subagent) => {
-    const next = compactSubagentRecordForWire(subagent);
+    const next = compactSettledSubagentBodies(subagent);
     if (next !== subagent) subagentsChanged = true;
     return next;
   });
@@ -329,7 +325,7 @@ export function compactThreadStreamItemForWire(
       return payload === event.payload ? item : { ...item, event: { ...event, payload } };
     }
     case "subagent.updated": {
-      const payload = compactSubagentRecordForWire(event.payload);
+      const payload = compactSettledSubagentBodies(event.payload);
       return payload === event.payload ? item : { ...item, event: { ...event, payload } };
     }
     default:
@@ -725,7 +721,7 @@ export function projectThreadProjectionForWire(
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
-      ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
+      ? { subagents: projection.subagents.map(compactSettledSubagentBodies) }
       : {}),
     turnItems: projection.turnItems.map(project),
     visibleTurnItems: projection.visibleTurnItems.map((row) => ({

@@ -37,6 +37,7 @@ import {
   resolveThreadListSection,
   searchThreadList,
   type ThreadListSection,
+  type ThreadListSectionSorters,
 } from "./threadList.ts";
 import {
   applyPendingThreadOrder,
@@ -90,7 +91,7 @@ export type ThreadListMenuGroup<A> =
 
 export const threadListInboxReturns = createInboxReturnTracker();
 
-function resolveThreadListProviderStack(
+export function resolveThreadListProviderStack(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
   providers: ReadonlyArray<ThreadListProvider> | undefined,
 ): ReadonlyArray<ThreadListProvider> {
@@ -400,7 +401,7 @@ export function threadListLayoutTime(input: {
 
 export { hasUnseenCompletion as threadHasUnseenCompletion };
 
-function resolveThreadListWokeAt(
+export function resolveThreadListWokeAt(
   thread: EnvironmentThreadShell,
   options: { readonly now: string },
 ): string | null {
@@ -423,9 +424,11 @@ export function threadListMinute(now: string) {
 }
 
 // Shared by getThreadListOrderedSection and the layout so a shell update sorts each section once.
-let sortSectionsReusingLast:
-  | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>
-  | undefined;
+let sortSectionsReusingLast: ThreadListSectionSorters<EnvironmentThreadShell> | undefined;
+
+export function getThreadListSectionSorters() {
+  return (sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>());
+}
 
 export function getThreadListOrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -449,11 +452,9 @@ export function getThreadListOrderedSection(input: {
       input.section
     );
   });
-  sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
+  const sorters = getThreadListSectionSorters();
   const ordered =
-    input.section === "pinned"
-      ? sortSectionsReusingLast.pinned(threads)
-      : sortSectionsReusingLast.active(threads, visible);
+    input.section === "pinned" ? sorters.pinned(threads) : sorters.active(threads, visible);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
@@ -1289,7 +1290,6 @@ export function buildThreadListItems(input: {
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
-  sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const partition = partitionThreadList({
     threads: input.threads,
     now,
@@ -1302,7 +1302,7 @@ export function buildThreadListItems(input: {
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
-    sortSections: sortSectionsReusingLast,
+    sortSections: getThreadListSectionSorters(),
   });
 
   if (foldSearchQuery(input.searchQuery).length > 0) {

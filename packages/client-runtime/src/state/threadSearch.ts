@@ -254,10 +254,6 @@ export function makeThreadSearchKey(
   return JSON.stringify(Object.keys(scope).length === 0 ? [sorted, query] : [sorted, query, scope]);
 }
 
-function parseThreadSearchKey(key: string) {
-  return decodeThreadSearchKey(key);
-}
-
 export function threadSearchMatchKey(
   match: Pick<EnvironmentThreadSearchMatch, "environmentId" | "threadId">,
 ): string {
@@ -279,7 +275,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
 }) {
   const results = Atom.family((key: string) =>
     Atom.make((get): ThreadSearchResultsState => {
-      const parsedKey = parseThreadSearchKey(key);
+      const parsedKey = decodeThreadSearchKey(key);
       if (Option.isNone(parsedKey)) {
         return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
       }

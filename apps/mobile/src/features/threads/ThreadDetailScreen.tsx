@@ -275,7 +275,7 @@ import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
-import { threadOpens } from "../../state/threadOpens";
+import { appThreadOpens as threadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 import type {

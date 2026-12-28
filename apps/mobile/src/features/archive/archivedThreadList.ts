@@ -17,7 +17,7 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import { threadOpens } from "../../state/threadOpens";
+import { appThreadOpens as threadOpens } from "@t3tools/client-runtime/state/thread-search";
 
 export type ArchivedThreadSortOrder = "newest" | "oldest";
 

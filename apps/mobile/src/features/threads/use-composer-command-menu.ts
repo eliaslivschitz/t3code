@@ -82,7 +82,7 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
-import { threadOpens } from "../../state/threadOpens";
+import { appThreadOpens as threadOpens } from "@t3tools/client-runtime/state/thread-search";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
