@@ -288,6 +288,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { expanded, toggleExpanded, action } = useOverview();
   const { pr } = props;
+  const pageUrl = pr.url;
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
   const definition = sourceControlClients.get(pr.provider);
@@ -350,12 +351,14 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
               {m(msg("No checks reported."))}
             </Text>
           ) : null}
-          <CardRow
-            indent
-            title={m(msg("Open checks on provider"))}
-            icon="arrow.up.right"
-            onPress={() => openUrl(definition.changeRequestChecksUrl?.(pr.url) ?? pr.url)}
-          />
+          {pageUrl ? (
+            <CardRow
+              indent
+              title={m(msg("Open checks on provider"))}
+              icon="arrow.up.right"
+              onPress={() => openUrl(definition.changeRequestChecksUrl?.(pageUrl) ?? pageUrl)}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -370,6 +373,7 @@ function ReviewersRow(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
   const { expanded, toggleExpanded, permissions, params } = useOverview();
+  const pageUrl = props.pr.url;
   const open = expanded.has("reviewers");
   const summary = pullRequestReviewSummary(props.pr, props.activity, m);
   return (
@@ -473,14 +477,14 @@ function ReviewersRow(props: {
               icon="person.badge.plus"
               onPress={() => navigation.push("PullRequestReviewers", params)}
             />
-          ) : (
+          ) : pageUrl ? (
             <CardRow
               indent
               title={m(msg("View reviewers on provider"))}
               icon="arrow.up.right"
-              onPress={() => openUrl(props.pr.url)}
+              onPress={() => openUrl(pageUrl)}
             />
-          )}
+          ) : null}
         </View>
       ) : null}
     </View>

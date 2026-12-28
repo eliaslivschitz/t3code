@@ -32,7 +32,10 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
   );
   const supported = linkMode === "multiple" && pr?.capabilities.stacks === true;
   const host =
-    params.host ?? (pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host : undefined);
+    params.host ??
+    (pr?.url !== undefined
+      ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host
+      : undefined);
   const reference = useMemo(
     () => ({ ...pullRequestTarget(params).input, ...(host ? { host } : {}) }),
     [params, host],

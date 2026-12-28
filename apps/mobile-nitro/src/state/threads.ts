@@ -25,6 +25,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
+  type CommandId,
   type EnvironmentId,
   MessageId,
   type ModelSelection,

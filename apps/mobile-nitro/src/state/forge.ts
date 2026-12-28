@@ -201,6 +201,7 @@ export function findCachedPullRequestSummary(
     const host = c.host.trim().toLowerCase();
     const want = repoKey(targetHost ?? host, target.repository);
     if (repoKey(host, c.repository) === want) return true;
+    if (c.url === undefined) return false;
     const parsed = sourceControlClients.parseChangeRequestUrl(c.url)?.link;
     if (!parsed || parsed.number !== c.number) return false;
     const parsedHost = (parsed.authority ?? parsed.host).toLowerCase();

@@ -17,15 +17,8 @@ import {
 } from "./hotThreadTracker.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { threadOutboxAtom } from "./threadOutbox.ts";
-import {
-  acknowledgedThreadMessagesAtom,
-  environmentThreadShells,
-  inFlightDirectSendThreadsAtom,
-  pruneCaughtUpAcknowledgedMessages,
-  threadStateAtom,
-  undeliveredThreadKeysAtom,
-} from "./threads.ts";
+import { deliveredChatsAtom, threadOutboxAtom } from "./threadOutbox.ts";
+import { environmentThreadShells, threadStateAtom, undeliveredThreadKeysAtom } from "./threads.ts";
 
 export {
   forgetNitroHotThread,
@@ -47,6 +40,9 @@ const keepAliveModeAtom = Atom.make<HotThreadKeepAliveMode>(
   resolveKeepAliveMode(currentAppState(), "foreground"),
 ).pipe(Atom.keepAlive, Atom.withLabel("nitro:hot-thread-keep-alive:mode"));
 
+// Covers new threads only: a message sent to an existing thread never enters the outbox.
+// Before anything calls installHotThreadKeepAlive(), track those sends too and drop each one
+// when its thread catches up, as apps/mobile does with its acknowledged messages.
 const inFlightSendThreadsAtom = Atom.make((get): ReadonlyArray<ScopedThreadRef> => {
   const seen = new Set<string>();
   const refs: Array<ScopedThreadRef> = [];
@@ -61,11 +57,8 @@ const inFlightSendThreadsAtom = Atom.make((get): ReadonlyArray<ScopedThreadRef> 
       push({ environmentId: chat.environmentId, threadId: chat.threadId });
     }
   }
-  for (const ref of get(inFlightDirectSendThreadsAtom)) {
-    push(ref);
-  }
-  for (const message of get(acknowledgedThreadMessagesAtom)) {
-    push({ environmentId: message.environmentId, threadId: message.threadId });
+  for (const chat of get(deliveredChatsAtom)) {
+    push({ environmentId: chat.environmentId, threadId: chat.threadId });
   }
   return refs;
 }).pipe(Atom.withLabel("nitro:hot-thread-keep-alive:in-flight"));
@@ -89,7 +82,6 @@ const hotThreadKeepAlive = createHotThreadKeepAlive({
   stateAtom: threadStateAtom,
   modeAtom: keepAliveModeAtom,
   trackerAtom: nitroHotThreadTracker.trackerAtom,
-  onInFlightThreadState: pruneCaughtUpAcknowledgedMessages,
   labelPrefix: "nitro:hot-thread-keep-alive",
 });
 

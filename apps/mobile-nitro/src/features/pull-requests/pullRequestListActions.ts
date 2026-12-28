@@ -130,13 +130,19 @@ export function pullRequestRowMenu(
             },
           ]
         : []),
-    { id: "share", title: resolve(msg("Share…")), systemImage: "square.and.arrow.up" },
-    { id: "copy", title: resolve(msg("Copy link")), systemImage: "link" },
-    {
-      id: "provider",
-      title: resolve(msg`Open on ${{ provider: sourceControlClients.get(entry.provider).label }}`),
-      systemImage: "safari",
-    },
+    ...(entry.url
+      ? [
+          { id: "share", title: resolve(msg("Share…")), systemImage: "square.and.arrow.up" },
+          { id: "copy", title: resolve(msg("Copy link")), systemImage: "link" },
+          {
+            id: "provider",
+            title: resolve(
+              msg`Open on ${{ provider: sourceControlClients.get(entry.provider).label }}`,
+            ),
+            systemImage: "safari",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -224,13 +230,13 @@ export function selectPullRequestRowAction(
       void act(navigation, entry, id, splitRole);
       return;
     case "copy":
-      copyText(entry.url);
+      if (entry.url) copyText(entry.url);
       return;
     case "share":
-      shareUrl(entry.url);
+      if (entry.url) shareUrl(entry.url);
       return;
     case "provider":
-      openUrl(entry.url);
+      if (entry.url) openUrl(entry.url);
       return;
     case "close":
     case "reopen":

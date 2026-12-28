@@ -256,7 +256,8 @@ export function beginNewChat(): void {
 export function beginNewChatFromPullRequest(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly pullRequestReference: string;
+  /** Undefined for a local change request, which has no URL to check out. */
+  readonly pullRequestReference: string | undefined;
 }): NewChatDraft {
   const draft: NewChatDraft = {
     ...freshDraft(),
@@ -265,7 +266,9 @@ export function beginNewChatFromPullRequest(input: {
     projectExplicit: true,
     workspaceMode: "worktree",
     workspaceModeExplicit: true,
-    pullRequestReference: input.pullRequestReference,
+    ...(input.pullRequestReference === undefined
+      ? {}
+      : { pullRequestReference: input.pullRequestReference }),
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
   return draft;

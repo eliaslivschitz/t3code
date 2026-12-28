@@ -271,7 +271,7 @@ type DeliveredChat = Pick<
 > & {
   readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
 };
-const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
+export const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
 );

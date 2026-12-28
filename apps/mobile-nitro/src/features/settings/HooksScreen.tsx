@@ -57,6 +57,7 @@ import {
   withHookDecisionGuidance,
   withHookDecisionPercent,
 } from "@t3tools/client-runtime/lifecycle-hooks";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { AsyncResult } from "effect/reactivity";
@@ -79,7 +80,6 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
 import {
   HOOK_ACTION_LABELS,
   HOOK_DELIVERIES,
@@ -1227,7 +1227,7 @@ function HookRunCard(props: {
           {run.ruleName}
         </Text>
         <Text fontSize={13} color={theme.muted}>
-          {relativeTime(run.createdAt, props.now, m)}
+          {formatCompactRelativeTime(run.createdAt, m, props.now)}
         </Text>
       </View>
       <Text fontSize={14} color={theme.secondary} numberOfLines={1}>

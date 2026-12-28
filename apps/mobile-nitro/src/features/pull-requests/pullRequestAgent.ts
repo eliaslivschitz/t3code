@@ -23,7 +23,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
-import { beginNewChatFromPullRequest } from "../../state/newChat.ts";
+import { beginNewChatFromPullRequest, updateNewChat } from "../../state/newChat.ts";
 import { addPullRequestContext } from "../../state/reviewComments.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
@@ -94,7 +94,8 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
   const capabilities = config?.environment.capabilities;
   const supported = threadPullRequestLinkMode(capabilities) === "multiple";
-  const parsed = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
+  const parsed =
+    pr?.url !== undefined ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
   const relations = useAtomValue(
     pr && supported
       ? pullRequests.linkedThreads({
@@ -160,11 +161,14 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             }).threadId,
           }
         : { environmentId: params.environmentId, threadId: thread.id };
+    // Without a URL to check out, the worktree starts from the change request's own branch.
+    if (thread === undefined && pr.url === undefined)
+      updateNewChat({ baseBranch: pr.headBranch, startFromOrigin: false });
     const context = pullRequestComposerContext(
       {
         number: pr.number,
         title: pr.title,
-        url: pr.url,
+        url: pr.url ?? "",
         headBranch: pr.headBranch,
         baseBranch: pr.baseBranch,
         state: pr.state,

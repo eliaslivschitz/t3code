@@ -83,7 +83,7 @@ const ForgeChangeRequestContext = createContext<{
 
 /** Names the change request or issue the markdown inside belongs to, whose forge its root-relative URLs mean. */
 export function ForgeChangeRequest(props: {
-  readonly changeRequest: { readonly provider: string; readonly url: string } | null;
+  readonly changeRequest: { readonly provider: string; readonly url?: string | undefined } | null;
   readonly children: ReactNode;
 }) {
   const provider = props.changeRequest?.provider;

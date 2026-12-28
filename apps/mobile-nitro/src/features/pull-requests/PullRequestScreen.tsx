@@ -539,7 +539,7 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = overview;
   return (
     <WorkflowRunsAbout
-      item={workflowRunsAboutPullRequest(params, props.pr.url)}
+      item={workflowRunsAboutPullRequest(params, props.pr.url ?? "")}
       headingSize={17}
       paddingHorizontal={16}
       paddingBottom={20}
@@ -764,7 +764,7 @@ function useMaintainerEdits(
     pending.current = true;
     const previous = choice;
     setSaving(true);
-    setChoice({ key: pr.url, observedAt: pr.observedAt, value: next });
+    setChoice({ key: pr.url ?? "", observedAt: pr.observedAt, value: next });
     const target = pullRequestTarget(params);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -847,11 +847,9 @@ export function PullRequestScreen() {
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
   // A PR opened from a link may have no summary, so a failed load would leave nothing to link to.
   const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
-  const link =
-    identity ??
-    (routeLink.provider && routeLink.url
-      ? { provider: routeLink.provider, url: routeLink.url }
-      : null);
+  // A local Top Git change request has no hosted page to open, copy, or share.
+  const page = identity ?? routeLink;
+  const link = page.provider && page.url ? { provider: page.provider, url: page.url } : null;
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const connected = permissions.connected;
