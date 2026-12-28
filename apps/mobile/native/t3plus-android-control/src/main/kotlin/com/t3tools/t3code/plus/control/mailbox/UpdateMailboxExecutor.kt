@@ -1,8 +1,10 @@
 package com.t3tools.t3code.plus.control.mailbox
 
 import android.content.Context
+import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.BbLog
 import com.t3tools.t3code.plus.control.PlusUpdateArchive
+import com.t3tools.t3code.plus.control.batterySaverOn
 import com.t3tools.t3code.plus.control.doors.AlreadyInstalledUpdateException
 import com.t3tools.t3code.plus.control.doors.FilesDoor
 import com.t3tools.t3code.plus.control.doors.InstallDoor
@@ -67,6 +69,7 @@ object UpdateMailboxExecutor {
     private const val TAG = "UpdateMailboxExecutor"
     private const val RUN_BUDGET_MS = 7 * 60 * 1000L
     private const val MAX_JOBS_PER_RUN = 16
+    private const val OPEN_CHECK_INTERVAL_MS = 60_000L
 
     private val drainMutex = Mutex()
 
@@ -114,18 +117,23 @@ object UpdateMailboxExecutor {
     suspend fun drainAll(
         context: Context,
         budgetMs: Long = RUN_BUDGET_MS,
+        onOpen: Boolean = false,
     ): DrainSummary = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        if (!MailboxEnrollmentStore.isEnabled(appCtx)) {
-            return@withContext DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0)
-        }
         drainMutex.withLock {
-            reconcileStagedApks(appCtx)
+            val skipped = DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0)
+            if (!MailboxEnrollmentStore.isEnabled(appCtx)) return@withLock skipped
             val startedAt = System.currentTimeMillis()
+            if (onOpen) {
+                if (!BbBridgeCoordinator.foreground || !appCtx.batterySaverOn()) return@withLock skipped
+                val last = MailboxEnrollmentStore.getTelemetry(appCtx).lastAttemptAtMs
+                if (last != null && startedAt - last in 0 until OPEN_CHECK_INTERVAL_MS) return@withLock skipped
+            }
+            reconcileStagedApks(appCtx)
             val deadline = startedAt + budgetMs
             val initialEnrollments = MailboxEnrollmentStore.listEnrollments(appCtx).filterNot { it.authRevoked }
             if (initialEnrollments.isEmpty()) {
-                return@withLock DrainSummary(DrainOutcome.SUCCESS, 0, 0, 0, 0)
+                return@withLock skipped
             }
 
             val client = clientFactory()

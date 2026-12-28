@@ -21,6 +21,7 @@ import com.t3tools.t3code.plus.control.doors.InstallDoor
 import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollment
 import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
 import com.t3tools.t3code.plus.control.mailbox.MailboxKeyStore
+import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxExecutor
 import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxScheduler
 import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxSelfTest
 import com.t3tools.t3code.plus.control.mailbox.UpdateNews
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +47,18 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (UpdateNews.changed(key) && reactContext.hasActiveReactInstance()) {
             reactContext.emitDeviceEvent("t3UpdateNewsChanged", null)
+        }
+    }
+
+    private val foregroundChecks = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // A foreground check must not turn into queued work after the user leaves the app.
+    private fun checkUpdatesOnOpen() {
+        foregroundChecks.launch {
+            if (!BbBridgeCoordinator.foreground || reactContext.currentActivity == null ||
+                !reactContext.batterySaverOn()
+            ) return@launch
+            runCatching { UpdateMailboxExecutor.drainAll(reactContext, onOpen = true) }
         }
     }
 
@@ -102,6 +116,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
         BbBridgeCoordinator.setReactContext(null)
         LitePairBridge.setHost(null)
+        foregroundChecks.cancel()
         moduleScope.cancel()
         UiThreadUtil.runOnUiThread {
             studioPage.close()
@@ -113,14 +128,17 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun onHostResume() {
         BbBridgeCoordinator.foreground = true
         reconcilePowerMode()
+        checkUpdatesOnOpen()
     }
 
     override fun onHostPause() {
         BbBridgeCoordinator.foreground = false
+        foregroundChecks.coroutineContext.cancelChildren()
     }
 
     override fun onHostDestroy() {
         BbBridgeCoordinator.foreground = false
+        foregroundChecks.coroutineContext.cancelChildren()
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
     }
 
@@ -329,7 +347,11 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
                     expiresAt = obj.getString("expiresAt"),
                 )
                 UpdateMailboxScheduler.ensurePeriodicScheduled(appCtx)
-                UpdateMailboxScheduler.enqueueImmediateDrain(appCtx)
+                if (appCtx.batterySaverOn()) {
+                    checkUpdatesOnOpen()
+                } else {
+                    UpdateMailboxScheduler.enqueueImmediateDrain(appCtx)
+                }
             }.onSuccess { promise.resolve(true) }
                 .onFailure { promise.reject("MAILBOX_ENROLL", it) }
         }
@@ -363,6 +385,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
 
     @ReactMethod
     fun setBackgroundUpdatesEnabled(enabled: Boolean, promise: Promise) {
+        if (!enabled) foregroundChecks.coroutineContext.cancelChildren()
         moduleScope.launch(Dispatchers.IO) {
             runCatching {
                 val appCtx = reactContext.applicationContext

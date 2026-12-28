@@ -10,6 +10,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.doors.AlreadyInstalledUpdateException
 import com.t3tools.t3code.plus.control.doors.FilesDoor
 import com.t3tools.t3code.plus.control.doors.UpdateInstallBusyException
@@ -143,6 +144,37 @@ class UpdateMailboxTest {
         val iat1 = JSONObject(String(Base64.getUrlDecoder().decode(seenProofs[0].split(".")[1]))).getLong("iat")
         val iat2 = JSONObject(String(Base64.getUrlDecoder().decode(seenProofs[1].split(".")[1]))).getLong("iat")
         assertTrue("Second proof should shift iat by server Date skew", iat2 - iat1 >= 500)
+    }
+
+    @Test
+    fun batterySaverChecksOnOpenOnlyInForegroundAndCoalescesReconnects() = runBlocking {
+        val power = shadowOf(app.getSystemService(PowerManager::class.java))
+        power.setIsPowerSaveMode(true)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody("""{"jobs":[]}""")
+        }
+        suspend fun opened() = UpdateMailboxExecutor.drainAll(app, onOpen = true).checkedEnvironments
+        try {
+            BbBridgeCoordinator.foreground = true
+            assertEquals(0, opened())
+            enroll()
+            BbBridgeCoordinator.foreground = false
+            assertEquals(0, opened())
+            BbBridgeCoordinator.foreground = true
+            MailboxEnrollmentStore.setEnabled(app, false)
+            assertEquals(0, opened())
+            MailboxEnrollmentStore.setEnabled(app, true)
+            assertEquals(0, server.requestCount)
+            assertEquals(1, opened())
+            assertEquals(0, opened())
+            assertEquals(1, server.requestCount)
+            MailboxEnrollmentStore.updateTelemetry(app) { it.copy(lastAttemptAtMs = System.currentTimeMillis() - 61_000) }
+            assertEquals(1, opened())
+            assertEquals(2, server.requestCount)
+        } finally {
+            BbBridgeCoordinator.foreground = false
+            power.setIsPowerSaveMode(false)
+        }
     }
 
     @Test
