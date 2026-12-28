@@ -12,9 +12,16 @@ export {
   assistantActivity,
   assistantHighlightsThread,
   assistantRequest,
+  devAssistantThreadTitle,
+  formatProjectAssistantMessage,
+  projectDevAssistantCandidates,
   requestAssistant,
   resolveAssistantThread,
+  resolveProjectDevAssistant,
   takeAssistantRequest,
+  type AssistantSourceThread,
+  type ProjectAssistantContext,
+  type ProjectDevAssistantResolution,
 } from "./assistantCall.ts";
 export { createFloatingDictation, isFloatingDictation } from "./floatingDictation.ts";
 export {

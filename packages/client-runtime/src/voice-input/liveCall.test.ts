@@ -1,7 +1,14 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, LiveCallError, ProjectId, ThreadId } from "@t3tools/contracts";
 import { assistantInbox } from "@t3tools/shared/assistantInbox";
-import { resolveAssistantThread } from "./assistantCall.ts";
+import {
+  assistantRequest,
+  formatProjectAssistantMessage,
+  requestAssistant,
+  resolveAssistantThread,
+  resolveProjectDevAssistant,
+  takeAssistantRequest,
+} from "./assistantCall.ts";
 import * as DateTime from "effect/DateTime";
 import {
   buildGeminiLiveSetupMessage,
@@ -965,4 +972,118 @@ it("keeps the call's last action through the reply and clears it when the caller
   expect(liveCaptionStatus(captions.get())).toEqual({ kind: "checked" });
   captions.apply({ type: "caption", speaker: "user", text: "thanks" });
   expect(liveCaptionStatus(captions.get())).toBeNull();
+});
+
+it("resolves project development assistant threads, falls back for scratch/global, and attaches source context", async () => {
+  const env = EnvironmentId.make("env-1");
+  const devProjectId = ProjectId.make("proj-dev");
+  const scratchProjectId = ProjectId.make("proj-scratch");
+  const devThreadId = ThreadId.make("thread-dev-assistant");
+  const openThreadId = ThreadId.make("thread-open");
+
+  const globalProject = {
+    environmentId: EnvironmentId.make(assistantInbox.environmentId),
+    id: ProjectId.make(assistantInbox.projectId),
+    title: "assistant",
+    archivedAt: null,
+    devAssistantThreadId: null,
+  };
+  const globalInbox = {
+    environmentId: globalProject.environmentId,
+    id: ThreadId.make(assistantInbox.threadId),
+    projectId: globalProject.id,
+    title: "T3 Assistant",
+    archivedAt: null,
+  };
+  const devProject = {
+    environmentId: env,
+    id: devProjectId,
+    title: "Web App",
+    workspaceRoot: "/repo/webapp",
+    archivedAt: null,
+    devAssistantThreadId: null as ThreadId | null,
+  };
+  const scratchProject = {
+    environmentId: env,
+    id: scratchProjectId,
+    title: "No project",
+    workspaceRoot: "/scratch",
+    archivedAt: null,
+    devAssistantThreadId: null,
+  };
+  const devThread = {
+    environmentId: env,
+    id: devThreadId,
+    projectId: devProjectId,
+    title: "Development Assistant · Web App",
+    archivedAt: null,
+  };
+
+  expect(
+    resolveProjectDevAssistant([globalInbox], [globalProject, devProject], {
+      environmentId: env,
+      projectId: devProjectId,
+    }),
+  ).toEqual({ kind: "create-project", project: devProject });
+
+  const boundProject = { ...devProject, devAssistantThreadId: devThreadId };
+  expect(
+    resolveProjectDevAssistant([globalInbox, devThread], [globalProject, boundProject], {
+      environmentId: env,
+      projectId: devProjectId,
+    }),
+  ).toEqual({ kind: "project", project: boundProject, thread: devThread });
+
+  expect(
+    resolveProjectDevAssistant(
+      [globalInbox],
+      [globalProject, scratchProject],
+      { environmentId: env, projectId: scratchProjectId },
+      "/scratch",
+    ),
+  ).toEqual({ kind: "global", thread: globalInbox });
+
+  const source = {
+    environmentId: env,
+    projectId: devProjectId,
+    projectTitle: "Web App",
+    threadId: openThreadId,
+    threadTitle: "Fix login [v2]",
+  };
+  const formatted = formatProjectAssistantMessage("Add retry button", source, devThreadId);
+  expect(formatted).toBe(
+    `[From thread: Fix login [v2\\]](t3-thread://v2/${env}/${openThreadId})\n\nAdd retry button`,
+  );
+  expect(formatProjectAssistantMessage(formatted, source, devThreadId)).toBe(formatted);
+  expect(formatProjectAssistantMessage("Direct", source, openThreadId)).toBe("Direct");
+
+  const sent: string[] = [];
+  requestAssistant(
+    { environmentId: env, id: devThreadId },
+    () => ({ screen: "thread", projects: [boundProject], threads: [] }),
+    { projectTitle: "Web App", sourceThread: source },
+  );
+  const req = assistantRequest.get();
+  expect(req).not.toBeNull();
+  const taken = takeAssistantRequest(req!, env, {
+    threadId: devThreadId,
+    thread: devThread.title,
+    onSendMessage: async (text) => {
+      sent.push(text);
+    },
+    uiActions: { list: () => [], run: async () => "ok" },
+  });
+  expect(taken?.assistantProject).toEqual({ projectTitle: "Web App", sourceThread: source });
+  await taken?.onSendMessage?.("Check the tests");
+  expect(sent).toEqual([
+    `[From thread: Fix login [v2\\]](t3-thread://v2/${env}/${openThreadId})\n\nCheck the tests`,
+  ]);
+  const setup = buildGeminiLiveSetupMessage({
+    ...taken,
+    visibleThread: ["assistant: Ready"],
+  }).setup;
+  const instructionText = setup.systemInstruction?.parts.map((part) => part.text).join("\n") ?? "";
+  expect(instructionText).toContain('Development Assistant for project "Web App"');
+  expect(instructionText).toContain("explicitly asks to send a message to the open thread");
+  expect(instructionText).toContain(openThreadId);
 });

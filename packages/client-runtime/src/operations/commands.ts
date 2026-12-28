@@ -91,6 +91,7 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly untrackFolders?: ReadonlyArray<string>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
+  readonly devAssistantThreadId?: ThreadId | null;
 }
 
 export interface DeleteProjectInput extends CommandMetadata {
@@ -556,6 +557,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly trackFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly untrackFolders?: ReadonlyArray<string>;
+        readonly devAssistantThreadId?: ThreadId | null;
       }
     | {
         readonly type: "project.delete";
@@ -613,6 +615,9 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     ...(input.untrackFolders === undefined ? {} : { untrackFolders: input.untrackFolders }),
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
     ...(input.archived === undefined ? {} : { archived: input.archived }),
+    ...(input.devAssistantThreadId === undefined
+      ? {}
+      : { devAssistantThreadId: input.devAssistantThreadId }),
   });
 });
 

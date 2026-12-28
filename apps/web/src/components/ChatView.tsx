@@ -19,6 +19,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { ThreadAssistantButton } from "./chat/ThreadAssistantButton";
 import { SquarePenIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { useScrollChrome } from "../hooks/useScrollChrome";
@@ -5094,6 +5095,23 @@ export default function ChatView(props: ChatViewProps) {
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}
+
+              {!isDraftHeroState &&
+                !isThreadFindActive &&
+                !studioOpen &&
+                serverThread !== null &&
+                activeProject !== null && (
+                  <ThreadAssistantButton
+                    bottom={scrollToEndClearance + 12}
+                    sourceThread={{
+                      environmentId: serverThread.environmentId,
+                      projectId: activeProject.id,
+                      projectTitle: activeProject.title,
+                      threadId: serverThread.id,
+                      threadTitle: serverThread.title,
+                    }}
+                  />
+                )}
             </div>
 
             <div

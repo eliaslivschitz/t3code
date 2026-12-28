@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectDevAssistantCandidates } from "@t3tools/client-runtime/voice-input";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -7,7 +9,7 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { type EnvironmentId, type SidebarProjectGroupingMode, ThreadId } from "@t3tools/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -33,6 +35,7 @@ import {
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -355,6 +358,8 @@ function ProjectDetail({
   };
 
   const hasMultipleCheckouts = group.memberProjects.length > 1;
+  const allThreadShells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const assistantCheckouts = group.memberProjects.filter((member) => !member.isScratch);
   const canResetScratchTitle =
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
@@ -668,6 +673,73 @@ function ProjectDetail({
               </div>
             }
           />
+          {assistantCheckouts.map((member) => {
+            const candidates = projectDevAssistantCandidates(allThreadShells, {
+              environmentId: member.environmentId,
+              projectId: member.id,
+            });
+            const canEditMember = editableIds.has(member.environmentId);
+            const rowTitle =
+              assistantCheckouts.length > 1 && member.environmentLabel
+                ? gt`Development assistant (${{ environment: member.environmentLabel }})`
+                : gt`Development assistant`;
+            return (
+              <SettingsRow
+                key={`dev-assistant:${member.physicalProjectKey}`}
+                title={rowTitle}
+                description={gt`Thread that receives messages from the floating assistant button inside this project's threads.`}
+                resetAction={
+                  member.devAssistantThreadId ? (
+                    <SettingResetButton
+                      ariaLabel={gt`Reset development assistant to automatic`}
+                      disabled={!canEditMember}
+                      onClick={() =>
+                        void updateProjectGroup(
+                          [member],
+                          { devAssistantThreadId: null },
+                          gt`Failed to update development assistant`,
+                        )
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <Select
+                    value={member.devAssistantThreadId ?? "__auto__"}
+                    disabled={!canEditMember}
+                    onValueChange={(value) => {
+                      const nextId =
+                        !value || value === "__auto__" ? null : ThreadId.make(String(value));
+                      void updateProjectGroup(
+                        [member],
+                        { devAssistantThreadId: nextId },
+                        gt`Failed to update development assistant`,
+                      );
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-full sm:w-64" aria-label={rowTitle}>
+                      <SelectValue>
+                        {member.devAssistantThreadId
+                          ? (candidates.find((thread) => thread.id === member.devAssistantThreadId)
+                              ?.title ?? gt`Unavailable thread`)
+                          : gt`Automatic (create on first use)`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end">
+                      <SelectItem value="__auto__">
+                        {gt`Automatic (create on first use)`}
+                      </SelectItem>
+                      {candidates.map((thread) => (
+                        <SelectItem key={thread.id} value={thread.id}>
+                          {thread.title}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+            );
+          })}
           {canOrganize ? (
             <>
               <SettingsRow

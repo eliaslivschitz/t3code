@@ -8,6 +8,7 @@ Hold **New thread** or **T3 Assistant** for half a second, then let go and speak
 
 - Every hold on **New thread** starts a separate thread, with the project and model a new thread would use.
 - Holding **T3 Assistant** adds a message to your Assistant thread. What you had already typed there stays as it was.
+- Inside an open thread, the floating **Development Assistant** button works the same way (tap for a live assistant call or open, hold to dictate), routing to that project's continuous Development Assistant thread with a link to the open thread—creating one on first use or using the thread chosen in Project settings.
 - Nothing is sent until you press **Send**. A transcript you leave waiting stays as an unsent draft.
 
 ## Send a recording

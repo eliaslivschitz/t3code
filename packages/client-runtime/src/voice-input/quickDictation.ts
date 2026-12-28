@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadId } from "@t3to
 import { msg, type M } from "gt-i18n";
 
 import { errorDisplayMessage, translatableMessage, type Marked } from "../errors/translatable.ts";
+import type { AssistantSourceThread } from "./assistantCall.ts";
 import { resolveVoiceInputState, type VoiceInputState } from "./controller.ts";
 
 /** How long a New thread or Assistant button is held before it starts to dictate. */
@@ -10,7 +11,7 @@ export const QUICK_DICTATION_HOLD_MS = 500;
 
 export type QuickDictationIntent =
   | { readonly kind: "new-thread"; readonly projectRef?: ScopedProjectRef | undefined }
-  | { readonly kind: "assistant" };
+  | { readonly kind: "assistant"; readonly sourceThread?: AssistantSourceThread | undefined };
 
 export type QuickDictationPhase =
   | "idle"
@@ -29,6 +30,12 @@ export type QuickDictationDestination = {
   /** The assistant's thread, or the id the new thread gets when it is sent. */
   readonly threadId: ThreadId;
   readonly projectTitle: string;
+  /** True when targeting a project's development assistant instead of the global inbox. */
+  readonly projectAssistant?: boolean | undefined;
+  /** True when sending must create and link the project's development assistant thread first. */
+  readonly createsAssistantThread?: boolean | undefined;
+  /** The open thread from which the user triggered this project assistant message. */
+  readonly sourceThread?: AssistantSourceThread | undefined;
 };
 
 /** Kept for every retry, so a send whose answer was lost cannot start a second thread. */
@@ -367,12 +374,15 @@ export function quickDictationFailure(
 }
 
 export function quickDictationDestinationText(
-  destination: Pick<QuickDictationDestination, "kind" | "projectTitle">,
+  destination: Pick<QuickDictationDestination, "kind" | "projectTitle" | "projectAssistant">,
   m: M,
 ): string {
-  return destination.kind === "assistant"
-    ? m(msg("Assistant"))
-    : m(msg`New thread · ${{ project: destination.projectTitle }}`);
+  if (destination.kind === "assistant") {
+    return destination.projectAssistant
+      ? m(msg`Dev Assistant · ${{ project: destination.projectTitle }}`)
+      : m(msg("Assistant"));
+  }
+  return m(msg`New thread · ${{ project: destination.projectTitle }}`);
 }
 
 export function quickDictationRefusalText(refusal: QuickDictationRefusal, m: M): string {
@@ -394,7 +404,11 @@ export function quickDictationRefusalText(refusal: QuickDictationRefusal, m: M):
 export function quickDictationStatusText(snapshot: QuickDictationSnapshot, m: M): string | null {
   switch (snapshot.phase) {
     case "idle":
-      return snapshot.sent ? m(msg("Sent to Assistant")) : null;
+      return snapshot.sent
+        ? snapshot.sent.projectAssistant
+          ? m(msg`Sent to ${{ project: snapshot.sent.projectTitle }}`)
+          : m(msg("Sent to Assistant"))
+        : null;
     case "preparing":
       return m(msg("Starting…"));
     case "recording":

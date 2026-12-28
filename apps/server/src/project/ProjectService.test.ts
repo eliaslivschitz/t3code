@@ -13,6 +13,7 @@ import {
   type ProjectTrackedFolder,
   ProviderInstanceId,
   ServerSettingsError,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
@@ -372,6 +373,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(hydratedCreated?.repositoryIdentity?.canonicalKey, "github.com/t3tools/project");
       assert.equal(hydratedCreated?.faviconPath, "/work/project/favicon.svg");
 
+      const devAssistantId = ThreadId.make("thread:dev-assistant");
       const updated = yield* service.update({
         commandId: CommandId.make("command:project:update"),
         projectId,
@@ -380,6 +382,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectIcon: { kind: "emoji", emoji: "🦊" },
         faviconPath: "/work/project/custom.svg",
         defaultThreadEnvMode: "worktree",
+        devAssistantThreadId: devAssistantId,
       });
       assert.equal(updated.title, "Renamed");
       assert.equal(updated.createdAt, created.createdAt);
@@ -387,6 +390,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual(updated.projectIcon, { kind: "emoji", emoji: "🦊" });
       assert.equal(updated.faviconPath, "/work/project/custom.svg");
       assert.equal(updated.defaultThreadEnvMode, "worktree");
+      assert.equal(updated.devAssistantThreadId, devAssistantId);
 
       const byId = yield* service.getById(projectId);
       const byWorkspace = yield* service.getByWorkspaceRoot("/work/project/");
@@ -397,6 +401,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual(Option.getOrThrow(byId).projectIcon, updated.projectIcon);
       assert.equal(Option.getOrThrow(byId).faviconPath, updated.faviconPath);
       assert.equal(Option.getOrThrow(byId).defaultThreadEnvMode, "worktree");
+      assert.equal(Option.getOrThrow(byId).devAssistantThreadId, devAssistantId);
       const reset = yield* service.update({
         commandId: CommandId.make("command:project:reset-appearance"),
         projectId,
@@ -404,9 +409,11 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectIcon: null,
         faviconPath: null,
         defaultThreadEnvMode: null,
+        devAssistantThreadId: null,
       });
       assert.isFalse(reset.autoPull);
       assert.isNull(reset.projectIcon);
+      assert.isNull(reset.devAssistantThreadId);
       assert.equal(
         (yield* waitForProject(
           service,

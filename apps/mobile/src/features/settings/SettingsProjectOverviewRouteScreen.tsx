@@ -1,12 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { projectDevAssistantCandidates } from "@t3tools/client-runtime/voice-input";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { AuthOrchestrationOperateScope, ThreadId } from "@t3tools/contracts";
+import { isScratchProject, planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -43,6 +45,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { Menu } from "../../components/ui/Menu";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -216,6 +219,23 @@ function ProjectOverviewContent(props: {
     }
     setIsOrganizing(false);
   };
+  const allThreadShells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const assistantMembers = props.members.filter((member) => {
+    const target = props.connectedTargets.find(
+      (entry) => entry.environmentId === member.environmentId,
+    );
+    return !isScratchProject(member, target?.serverConfig.scratchWorkspaceRoot ?? null);
+  });
+  const setDevAssistant = (member: EnvironmentProject, devAssistantThreadId: ThreadId | null) => {
+    if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
+      Dialog.alert(gt`Failed to update project`, gt`This connection can no longer change it.`);
+      return;
+    }
+    void updateProject({
+      environmentId: member.environmentId,
+      input: { projectId: member.id, devAssistantThreadId },
+    });
+  };
   const nextName = (draftName ?? displayName).trim();
   const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
 
@@ -385,6 +405,70 @@ function ProjectOverviewContent(props: {
           </View>
         </View>
       </SettingsSection>
+
+      {assistantMembers.length > 0 ? (
+        <SettingsSection title={gt`Development assistant`}>
+          {assistantMembers.map((member, index) => {
+            const environment = props.environments.find(
+              (entry) => entry.environmentId === member.environmentId,
+            );
+            const candidates = projectDevAssistantCandidates(allThreadShells, {
+              environmentId: member.environmentId,
+              projectId: member.id,
+            });
+            const canEditMember = removableEnvironments.has(member.environmentId);
+            const currentLabel = member.devAssistantThreadId
+              ? (candidates.find((thread) => thread.id === member.devAssistantThreadId)?.title ??
+                gt`Unavailable thread`)
+              : gt`Automatic (create on first use)`;
+            return (
+              <View
+                key={`dev-assistant:${member.environmentId}:${member.id}`}
+                className={index > 0 ? "border-t border-border-subtle" : undefined}
+              >
+                <Menu
+                  title={
+                    assistantMembers.length > 1 && environment?.label
+                      ? gt`Development assistant · ${{ environment: environment.label }}`
+                      : gt`Development assistant`
+                  }
+                  actions={[
+                    {
+                      id: "__auto__",
+                      title: gt`Automatic (create on first use)`,
+                      state: member.devAssistantThreadId ? "off" : "on",
+                    },
+                    ...candidates.slice(0, 30).map((thread) => ({
+                      id: thread.id,
+                      title: thread.title,
+                      state:
+                        member.devAssistantThreadId === thread.id
+                          ? ("on" as const)
+                          : ("off" as const),
+                    })),
+                  ]}
+                  onPressAction={({ nativeEvent }) => {
+                    const id = nativeEvent.event;
+                    setDevAssistant(member, id === "__auto__" ? null : ThreadId.make(id));
+                  }}
+                >
+                  <SettingsActionRow
+                    icon="robot"
+                    label={
+                      assistantMembers.length > 1 && environment?.label
+                        ? gt`Development assistant · ${{ environment: environment.label }}`
+                        : gt`Development assistant thread`
+                    }
+                    description={currentLabel}
+                    disabled={!canEditMember}
+                    onPress={() => {}}
+                  />
+                </Menu>
+              </View>
+            );
+          })}
+        </SettingsSection>
+      ) : null}
 
       {canOrganize ? (
         <SettingsSection title={gt`Organize`}>

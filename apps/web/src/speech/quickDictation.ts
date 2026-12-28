@@ -4,8 +4,10 @@ import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/pro
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   createQuickDictation,
+  formatProjectAssistantMessage,
   quickDictationFailure,
   resolveAssistantThread,
+  resolveProjectDevAssistant,
   type QuickDictation,
   type QuickDictationDelivery,
 } from "@t3tools/client-runtime/voice-input";
@@ -59,6 +61,11 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { hexLiveActive } from "./hexLiveSession";
 import { readLiveCall } from "./liveCall";
+import {
+  ensureProjectDevAssistantThread,
+  projectScratchRoot,
+  resolveProjectDevAssistantModelSelection,
+} from "./projectAssistant";
 import { readAudioChoice, readRawAudioChoice } from "./voiceConsent";
 import {
   activeVoiceInputTarget,
@@ -111,8 +118,17 @@ export function publishQuickRecorder(next: Recorder): () => void {
 }
 
 function readModelSelection(delivery: QuickDictationDelivery): ModelSelection | null {
-  if (delivery.kind === "assistant")
-    return readThreadShell(threadRef(delivery))?.modelSelection ?? null;
+  if (delivery.kind === "assistant") {
+    const existing = readThreadShell(threadRef(delivery))?.modelSelection;
+    if (existing) return existing;
+    return delivery.projectAssistant
+      ? resolveProjectDevAssistantModelSelection({
+          environmentId: delivery.environmentId,
+          projectId: delivery.projectId,
+          sourceThread: delivery.sourceThread,
+        })
+      : null;
+  }
   const draft = readDraft(delivery.ownerKey);
   return draft?.activeProvider
     ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
@@ -152,12 +168,21 @@ export function attachQuickRecording(ownerKey: string, wav: Uint8Array<ArrayBuff
 }
 
 /** Hands an unsent assistant message to that thread's own composer, after what it already holds. */
-function moveToAssistantComposer(draftId: DraftId) {
-  const thread = dictatedMessageThreadRef(draftId);
+function moveToAssistantComposer(
+  draftId: DraftId,
+  overrideTarget?: Pick<QuickDictationDelivery, "environmentId" | "threadId">,
+  sourceThread?: QuickDictationDelivery["sourceThread"],
+) {
+  const thread = overrideTarget
+    ? scopeThreadRef(overrideTarget.environmentId, overrideTarget.threadId)
+    : dictatedMessageThreadRef(draftId);
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(draftId);
   if (thread && draft) {
-    const text = draft.prompt.trim();
+    const rawText = draft.prompt.trim();
+    const text = sourceThread
+      ? formatProjectAssistantMessage(rawText, sourceThread, thread.threadId)
+      : rawText;
     const held = store.getComposerDraft(thread)?.prompt ?? "";
     if (text) store.setPrompt(thread, held.trim() ? `${held}\n\n${text}` : text);
     store.addFiles(thread, draft.files);
@@ -195,13 +220,37 @@ const openDraft = (draftId: DraftId) =>
   router?.navigate({ to: "/draft/$draftId", params: { draftId } });
 
 async function deliverToAssistant(delivery: QuickDictationDelivery) {
-  const { environmentId, threadId } = delivery;
+  const { environmentId } = delivery;
   const m = await getMessages();
-  const thread = readThreadShell(threadRef(delivery));
-  if (!thread || thread.archivedAt !== null || readAssistantThread()?.id !== threadId)
-    throw quickDictationFailure(
-      msg("The assistant thread is unavailable. Check your connection and try again."),
-    );
+  let targetThreadId = delivery.threadId;
+  let modelSelection: ModelSelection;
+  let runtimeMode: NonNullable<ReturnType<typeof readThreadShell>>["runtimeMode"];
+  let interactionMode: NonNullable<ReturnType<typeof readThreadShell>>["interactionMode"];
+  let isActive: boolean;
+
+  if (delivery.projectAssistant) {
+    const ensured = await ensureProjectDevAssistantThread({
+      environmentId,
+      projectId: delivery.projectId,
+      ...(delivery.createsAssistantThread ? { preferredThreadId: delivery.threadId } : {}),
+      sourceThread: delivery.sourceThread,
+    });
+    targetThreadId = ensured.threadId;
+    modelSelection = ensured.modelSelection;
+    runtimeMode = ensured.runtimeMode;
+    interactionMode = ensured.interactionMode;
+    isActive = ensured.isActive;
+  } else {
+    const thread = readThreadShell(threadRef(delivery));
+    if (!thread || thread.archivedAt !== null || readAssistantThread()?.id !== delivery.threadId)
+      throw quickDictationFailure(
+        msg("The assistant thread is unavailable. Check your connection and try again."),
+      );
+    modelSelection = thread.modelSelection;
+    runtimeMode = thread.runtimeMode;
+    interactionMode = thread.interactionMode;
+    isActive = threadRuntimeIsActive(thread.runtime);
+  }
   if (
     !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
     !readPreparedConnection(environmentId)
@@ -246,6 +295,10 @@ async function deliverToAssistant(delivery: QuickDictationDelivery) {
       attachmentId: attachments[index]?.id ?? attachment.id,
     })),
   });
+  const rawText = draft.prompt.trim();
+  const formattedText = delivery.projectAssistant
+    ? formatProjectAssistantMessage(rawText, delivery.sourceThread, targetThreadId)
+    : rawText;
   const result = await runAtomCommand(
     appAtomRegistry,
     startComposerTurn,
@@ -253,18 +306,18 @@ async function deliverToAssistant(delivery: QuickDictationDelivery) {
       environmentId,
       input: {
         commandId: CommandId.make(delivery.commandId),
-        threadId,
+        threadId: targetThreadId,
         message: {
           messageId: MessageId.make(delivery.messageId),
           role: "user",
-          text: draft.prompt.trim() || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          text: formattedText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
           attachments,
           ...(context ? { context } : {}),
         },
-        modelSelection: thread.modelSelection,
-        runtimeMode: thread.runtimeMode,
-        interactionMode: thread.interactionMode,
-        dispatchMode: threadRuntimeIsActive(thread.runtime) ? "queue" : "auto",
+        modelSelection,
+        runtimeMode,
+        interactionMode,
+        dispatchMode: isActive ? "queue" : "auto",
         createdAt: delivery.createdAt,
         waitForSession: true,
       },
@@ -281,6 +334,58 @@ export const quickDictation: QuickDictation = createQuickDictation({
     if (readAudioChoice() === "off" && readRawAudioChoice() !== true)
       return "dictation-unavailable";
     if (intent.kind === "assistant") {
+      if (intent.sourceThread) {
+        const resolution = resolveProjectDevAssistant(
+          readThreadShells(),
+          readProjects(),
+          intent.sourceThread,
+          projectScratchRoot(intent.sourceThread.environmentId),
+        );
+        if (resolution.kind === "project") {
+          const { project, thread } = resolution;
+          if (
+            !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ||
+            !readPreparedConnection(thread.environmentId)
+          )
+            return "assistant-disconnected";
+          return {
+            kind: "assistant",
+            environmentId: thread.environmentId,
+            projectId: project.id,
+            threadId: thread.id,
+            projectTitle: project.title,
+            projectAssistant: true,
+            sourceThread: intent.sourceThread,
+          };
+        }
+        if (resolution.kind === "create-project") {
+          const { project } = resolution;
+          if (
+            !readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope) ||
+            !readPreparedConnection(project.environmentId)
+          )
+            return "assistant-disconnected";
+          return {
+            kind: "assistant",
+            environmentId: project.environmentId,
+            projectId: project.id,
+            threadId: newThreadId(),
+            projectTitle: project.title,
+            projectAssistant: true,
+            createsAssistantThread: true,
+            sourceThread: intent.sourceThread,
+          };
+        }
+        const thread = resolution.thread;
+        if (!thread) return "assistant-unavailable";
+        if (
+          !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ||
+          !readPreparedConnection(thread.environmentId)
+        )
+          return "assistant-disconnected";
+        const { environmentId, projectId, id: threadId, title: projectTitle } = thread;
+        return { kind: "assistant", environmentId, projectId, threadId, projectTitle };
+      }
       const thread = readAssistantThread();
       if (!thread) return "assistant-unavailable";
       if (
@@ -329,8 +434,21 @@ export const quickDictation: QuickDictation = createQuickDictation({
   },
   hasContent: (delivery) => composerDraftHasUserContent(readDraft(delivery.ownerKey)),
   discardDraft: discard,
-  keepDraft: ({ kind, ownerKey }) => {
-    if (kind === "assistant") moveToAssistantComposer(DraftId.make(ownerKey));
+  keepDraft: (delivery) => {
+    if (delivery.kind !== "assistant") return;
+    const draftId = DraftId.make(delivery.ownerKey);
+    if (delivery.createsAssistantThread) {
+      void ensureProjectDevAssistantThread({
+        environmentId: delivery.environmentId,
+        projectId: delivery.projectId,
+        preferredThreadId: delivery.threadId,
+        sourceThread: delivery.sourceThread,
+      })
+        .then((target) => moveToAssistantComposer(draftId, target, delivery.sourceThread))
+        .catch(() => discard(delivery));
+      return;
+    }
+    moveToAssistantComposer(draftId, delivery, delivery.sourceThread);
   },
   review: (delivery) => {
     const draftId = DraftId.make(delivery.ownerKey);
@@ -338,7 +456,21 @@ export const quickDictation: QuickDictation = createQuickDictation({
       void openDraft(draftId);
       return;
     }
-    moveToAssistantComposer(draftId);
+    if (delivery.createsAssistantThread) {
+      void ensureProjectDevAssistantThread({
+        environmentId: delivery.environmentId,
+        projectId: delivery.projectId,
+        preferredThreadId: delivery.threadId,
+        sourceThread: delivery.sourceThread,
+      })
+        .then((target) => {
+          moveToAssistantComposer(draftId, target, delivery.sourceThread);
+          openQuickDictationThread({ ...delivery, threadId: target.threadId });
+        })
+        .catch(() => discard(delivery));
+      return;
+    }
+    moveToAssistantComposer(draftId, delivery, delivery.sourceThread);
     openQuickDictationThread(delivery);
   },
   async deliver(delivery) {

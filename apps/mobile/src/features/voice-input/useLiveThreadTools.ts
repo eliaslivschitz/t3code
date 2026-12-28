@@ -65,7 +65,10 @@ export function useLiveThreadTools(select?: ReturnType<typeof useSelectWorkspace
   );
 
   return (
-    selectedThread: EnvironmentThreadShell,
+    selectedThread: Pick<
+      EnvironmentThreadShell,
+      "environmentId" | "id" | "projectId" | "runtimeMode"
+    >,
     draft: boolean,
     missingWorkspace: boolean,
   ): LiveCallOptions => {

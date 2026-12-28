@@ -1,16 +1,148 @@
+import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import type { EnvironmentProject, EnvironmentThreadShell } from "../state/models.ts";
+import { isScratchProject } from "../state/projects.ts";
 import { createLiveTimers } from "./liveTimers.ts";
-import type { M } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 import { liveCaptionStatusText } from "./liveCaptions.ts";
 import type { LiveCallOptions } from "./geminiLive.ts";
 
 type Target = Pick<EnvironmentThreadShell, "environmentId" | "id">;
-type Project = Pick<EnvironmentProject, "environmentId" | "id" | "title" | "archivedAt">;
+type Project = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "title" | "archivedAt" | "devAssistantThreadId"
+> & {
+  readonly workspaceRoot?: string;
+  readonly isScratch?: true;
+};
 type Thread = Pick<
   EnvironmentThreadShell,
   "environmentId" | "id" | "projectId" | "title" | "archivedAt"
 >;
+
+export type AssistantSourceThread = {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectTitle: string;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+};
+
+export type ProjectAssistantContext = {
+  readonly projectTitle: string;
+  readonly sourceThread?: AssistantSourceThread | undefined;
+};
+
+export type ProjectDevAssistantResolution<TThread extends Thread, TProject extends Project> =
+  | { readonly kind: "global"; readonly thread: TThread | null }
+  | { readonly kind: "project"; readonly project: TProject; readonly thread: TThread }
+  | { readonly kind: "create-project"; readonly project: TProject };
+
+function isGlobalAssistantProject(
+  project: Project,
+  projects: readonly Project[],
+  scratchWorkspaceRoot?: string | null,
+): boolean {
+  if (
+    project.workspaceRoot !== undefined &&
+    isScratchProject(
+      {
+        workspaceRoot: project.workspaceRoot,
+        ...(project.isScratch ? { isScratch: true as const } : {}),
+      },
+      scratchWorkspaceRoot,
+    )
+  ) {
+    return true;
+  }
+  if (project.isScratch) return true;
+  if (
+    project.environmentId === assistantInbox.environmentId &&
+    project.id === assistantInbox.projectId
+  ) {
+    return true;
+  }
+  if (
+    !projects.some((candidate) => candidate.environmentId === assistantInbox.environmentId) &&
+    project.title.trim().toLowerCase() === "assistant"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function devAssistantThreadTitle(projectTitle: string, resolve: M): string {
+  const trimmed = projectTitle.trim();
+  return trimmed
+    ? resolve(msg`Development Assistant · ${{ project: trimmed }}`)
+    : resolve(msg("Development Assistant"));
+}
+
+export function resolveProjectDevAssistant<TThread extends Thread, TProject extends Project>(
+  threads: readonly TThread[],
+  projects: readonly TProject[],
+  projectRef: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  scratchWorkspaceRoot?: string | null,
+): ProjectDevAssistantResolution<TThread, TProject> {
+  const project = projects.find(
+    (candidate) =>
+      candidate.environmentId === projectRef.environmentId &&
+      candidate.id === projectRef.projectId &&
+      !candidate.archivedAt,
+  );
+  if (!project || isGlobalAssistantProject(project, projects, scratchWorkspaceRoot)) {
+    return { kind: "global", thread: resolveAssistantThread(threads, projects) };
+  }
+  const boundId = project.devAssistantThreadId ?? null;
+  if (boundId !== null) {
+    const thread = threads.find(
+      (candidate) =>
+        candidate.environmentId === project.environmentId &&
+        candidate.projectId === project.id &&
+        candidate.id === boundId &&
+        !candidate.archivedAt,
+    );
+    if (thread) {
+      return { kind: "project", project, thread };
+    }
+  }
+  return { kind: "create-project", project };
+}
+
+export function projectDevAssistantCandidates<
+  TThread extends Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "projectId" | "title" | "archivedAt" | "updatedAt" | "lineage"
+  >,
+>(
+  threads: readonly TThread[],
+  projectRef: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+): readonly TThread[] {
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === projectRef.environmentId &&
+        thread.projectId === projectRef.projectId &&
+        !thread.archivedAt &&
+        thread.lineage.relationshipToParent !== "subagent",
+    )
+    .slice()
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+export function formatProjectAssistantMessage(
+  text: string,
+  source: AssistantSourceThread | null | undefined,
+  targetThreadId: ThreadId,
+): string {
+  if (!source || source.threadId === targetThreadId) return text;
+  const href = `t3-thread://v2/${source.environmentId}/${source.threadId}`;
+  if (text.includes(href)) return text;
+  const title = source.threadTitle.trim().replaceAll("]", "\\]") || "Thread";
+  const header = `[From thread: ${title}](${href})`;
+  const body = text.trim();
+  return body ? `${header}\n\n${body}` : header;
+}
 
 export function resolveAssistantThread<T extends Thread>(
   threads: readonly T[],
@@ -65,7 +197,12 @@ type Workspace = {
 
 const now = () => performance.now();
 const timers = createLiveTimers(now);
-type Request = Target & { expires: number; screen: string; read: () => Workspace };
+type Request = Target & {
+  expires: number;
+  screen: string;
+  read: () => Workspace;
+  projectAssistant?: ProjectAssistantContext | undefined;
+};
 export const assistantRequest = signal<Request>();
 export const assistantActivity = signal<{
   action: string;
@@ -118,13 +255,18 @@ export function assistantActionLabel(action: string, resolve: M) {
 }
 
 // Navigation mounts the destination composer asynchronously. Never persist a microphone request.
-export function requestAssistant(target: Target, read: () => Workspace) {
-  const request = {
+export function requestAssistant(
+  target: Target,
+  read: () => Workspace,
+  projectAssistant?: ProjectAssistantContext,
+) {
+  const request: Request = {
     environmentId: target.environmentId,
     id: target.id,
     expires: now() + 8000,
     screen: read().screen,
     read,
+    ...(projectAssistant ? { projectAssistant } : {}),
   };
   assistantRequest.set(request);
   timers.after(8000, () => {
@@ -148,9 +290,16 @@ export function takeAssistantRequest(
   assistantRequest.set(null);
   if (now() >= request.expires) return null;
   const ui = options.uiActions;
+  const send = options.onSendMessage;
+  const projectAssistant = request.projectAssistant;
   return {
     ...options,
     assistantScreen: request.screen,
+    ...(projectAssistant ? { assistantProject: projectAssistant } : {}),
+    onSendMessage: projectAssistant?.sourceThread
+      ? (text: string) =>
+          send(formatProjectAssistantMessage(text, projectAssistant.sourceThread, request.id))
+      : send,
     uiActions: {
       list: () => [
         ...ui.list(),

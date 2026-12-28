@@ -1,6 +1,7 @@
 import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
 import { previousLiteThreadId } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
+import { AssistantButton } from "../voice-input/AssistantButton";
 import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { requestThreadPageSync, warmCachedThreadPage } from "../../state/threadPageCache";
@@ -1825,6 +1826,22 @@ function ThreadRouteContent(
           !missingWorkspace &&
           selectedThreadCreation === null ? (
             <LiteAssistantCall thread={selectedThread} options={live} />
+          ) : !lite &&
+            !props.inspectorPresentation &&
+            selectedThreadProject !== null &&
+            selectedThreadCreation === null ? (
+            <AssistantButton
+              size={48}
+              hideWhenKeyboardVisible
+              sourceThread={{
+                environmentId: selectedThread.environmentId,
+                projectId: selectedThreadProject.id,
+                projectTitle: selectedThreadProject.title,
+                threadId: selectedThread.id,
+                threadTitle: selectedThread.title,
+              }}
+              style={{ top: 6, right: 8 }}
+            />
           ) : null
         }
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
