@@ -23,7 +23,7 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
-import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
+import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2WorkspaceStrategy.ts";
 
 export const MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
 export const MAGIC_COMPOSER_NOTE_MAX_CHARS = 600;
