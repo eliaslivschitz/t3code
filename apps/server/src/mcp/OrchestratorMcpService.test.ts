@@ -3349,9 +3349,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
           if (parentEnabled) {
             const emojiAtLimit = yield* service.createThreads(scope, {
-              threads: [
-                { ...request.threads[0]!, prompt: `${"a".repeat(76)}Ã°Å¸Ëœâ‚¬ and more work.` },
-              ],
+              threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",
             });
             const titled = yield* orchestrator.getThreadProjection(
