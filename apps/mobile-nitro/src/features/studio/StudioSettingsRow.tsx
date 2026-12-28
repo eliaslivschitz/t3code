@@ -8,16 +8,22 @@ import { GroupedRow } from "../../ui/Grouped.tsx";
 /** Leads from the settings of a feature to its canvas. */
 export function StudioSettingsRow(props: {
   readonly feature: string;
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId | undefined;
+  readonly title?: string;
 }) {
   const m = useMessages();
   return (
     <GroupedRow
       icon="waveform"
-      title={m(msg("Open studio"))}
+      title={props.title ?? m(msg("Open studio"))}
       subtitle={m(msg("See every step on one canvas, change it there, and follow what ran."))}
       chevron
-      onPress={() => openStudio({ feature: props.feature, env: props.environmentId })}
+      onPress={() => 
+        openStudio({
+          feature: props.feature,
+          ...(props.environmentId ? { env: props.environmentId } : {}),
+        })
+      }
     />
   );
 }

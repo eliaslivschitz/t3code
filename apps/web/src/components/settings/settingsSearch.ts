@@ -174,9 +174,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/chat",
       "/settings/diffs",
       "/settings/keybindings",
-      "/settings/voice",
       "/settings/snap-shot",
     ],
+  },
+  {
+    heading: msg("Voice"),
+    paths: ["/settings/voice", "/settings/gemini-live"],
   },
   {
     heading: msg("Agents"),
@@ -201,7 +204,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/hooks",
       "/settings/mcp",
       "/settings/skills",
-      "/settings/gemini-live",
       "/settings/openwa",
     ],
   },
@@ -747,7 +749,28 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("ChatGPT Live"),
       msg("Gemini Live"),
       msg("Proactive vision"),
+      msg("voice provider assistant call language interrupt captions wait before answering"),
+    ],
+  },
+  {
+    id: "assistant-pipeline",
+    title: msg("Assistant pipeline"),
+    to: "/settings/gemini-live",
+    searchTerms: [msg("live voice call studio canvas default provider")],
+  },
+  {
+    id: "live-voice-instructions",
+    title: msg("Live voice instructions"),
+    to: "/settings/gemini-live",
+    searchTerms: [msg("Custom instructions"), msg("Call startup context")],
+  },
+  {
+    id: "live-call-history",
+    title: msg("Call history"),
+    to: "/settings/gemini-live",
+    searchTerms: [
       msg("Call history on this device"),
+      msg("live voice estimated cost tokens transcript"),
     ],
   },
   {
@@ -962,9 +985,10 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-transcription-destination",
-    title: msg("Transcribe with"),
+    title: msg("Transcribe on"),
     to: "/settings/voice",
     searchTerms: [
+      msg("Transcribe with"),
       msg(
         "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
       ),
@@ -996,6 +1020,12 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Dictation shortcut"),
     to: "/settings/voice",
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
+  },
+  {
+    id: "quick-dictation",
+    title: msg("Quick dictation"),
+    to: "/settings/voice",
+    searchTerms: [msg("hold long press new thread assistant dictate message voice")],
   },
   {
     id: "speech-language",
@@ -1036,7 +1066,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "speech-engine",
-    title: msg("Pipeline"),
+    title: msg("Dictation pipeline"),
     to: "/settings/voice",
     searchTerms: [msg("speech voice hex builtin local dictation live ivrit whisper")],
   },
@@ -1054,9 +1084,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-raw-audio",
-    title: msg("Raw audio"),
+    title: msg("Audio recording"),
     to: "/settings/voice",
     searchTerms: [
+      msg("Raw audio"),
+      msg("dictation output text voice message"),
       msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },

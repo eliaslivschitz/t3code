@@ -95,11 +95,9 @@ it("limits microphone consent to the Studio computer and lets the user turn it o
   await withVoicePanel(
     () => null,
     async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      const destination = screen.getByRole("combobox", { name: "Transcribe on" });
       await expect.element(destination).toHaveTextContent("Laptop");
-      await expect
-        .element(screen.getByRole("button", { name: "Open studio" }).first())
-        .toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Open in Studio" })).toBeVisible();
       await destination.click();
       await expect.element(page.getByRole("option", { name: "Laptop", exact: true })).toBeVisible();
       expect(page.getByRole("option", { name: /via Laptop|Apple Speech/ }).elements()).toHaveLength(
@@ -136,6 +134,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
         });
       },
       async (screen) => {
+        await screen.getByRole("button", { name: "Advanced", exact: true }).click();
         const destination = screen.getByRole("combobox", { name: "Read-aloud provider" });
         await destination.click();
         await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
@@ -186,6 +185,7 @@ it("confirms a read-aloud provider in its key dialog, after the key lookup", asy
         return null;
       },
       async (screen) => {
+        await screen.getByRole("button", { name: "Advanced", exact: true }).click();
         const provider = screen.getByRole("combobox", { name: "Read-aloud provider" });
         const dialog = page.getByRole("dialog");
         await provider.click();
@@ -227,6 +227,7 @@ it("shows a catalog transport failure instead of empty model controls", async ()
           ? Promise.resolve(new Response(null, { status: 500 }))
           : null,
       async (screen) => {
+        await screen.getByRole("button", { name: "Advanced", exact: true }).click();
         await expect
           .element(
             screen.getByText(
@@ -269,6 +270,7 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
         return null;
       },
       async (screen) => {
+        await screen.getByRole("button", { name: "Advanced", exact: true }).click();
         const missingKey = screen.getByText(
           "Laptop has no xAI API key. Add one with the key button.",
         );

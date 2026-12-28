@@ -243,6 +243,21 @@ export function apiKeyMachineText(
   ].join(" · ");
 }
 
+/**
+ * What a page that needs the key shows first: `setup` offers to add one, and `ready` says that at
+ * least one machine works. A key nobody has answered about yet is `checking`.
+ */
+export function apiKeyReadiness(
+  machines: ReadonlyArray<ApiKeyMachine>,
+  target: ApiKeyTarget,
+): "ready" | "checking" | "setup" {
+  const statuses = machines.map((machine) => apiKeyStatus(machine, target));
+  if (statuses.some((status) => status === "ready" || status === "ready-no-search")) return "ready";
+  return statuses.some((status) => status === "checking" || status === "connecting")
+    ? "checking"
+    : "setup";
+}
+
 /** One text when every machine agrees, otherwise a line for each machine. */
 export function apiKeySummary(
   machines: ReadonlyArray<ApiKeyMachine>,

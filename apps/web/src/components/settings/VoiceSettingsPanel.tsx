@@ -111,7 +111,7 @@ import {
 } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
+import { AdvancedGroup, AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SettingsInertControl,
@@ -122,7 +122,7 @@ import {
   useSettingsControlLock,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { StudioSettingsRow } from "./StudioSettingsRow";
+import { DictationPipelineRow } from "./StudioSettingsRow";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -143,6 +143,15 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
     hint: msg("Tap to start, tap to stop"),
   },
 };
+const OUTPUTS = {
+  text: { label: msg("Text"), hint: msg("Transcribe speech into your message.") },
+  audio: {
+    label: msg("Audio recording"),
+    hint: msg(
+      "Send the recording to supported models. The transcript stays on this device unless you edit it.",
+    ),
+  },
+} as const;
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
   immediately: msg("Immediately"),
@@ -957,17 +966,6 @@ function SpeechModelSummaryRow({
 }
 
 /** A titled run of rows inside Advanced; `id` keeps an older section anchor working. */
-function AdvancedGroup(props: { title: string; id?: string; children: ReactNode }) {
-  return (
-    <SettingsSearchTarget id={props.id} role="group" aria-label={props.title}>
-      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
-        {props.title}
-      </h3>
-      <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
-    </SettingsSearchTarget>
-  );
-}
-
 function SpeechModelBrowser(props: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
@@ -1278,6 +1276,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const output = rawAudio === true ? "audio" : "text";
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1361,7 +1360,6 @@ export function VoiceSettingsPanel() {
     "voice-input",
     "voice-microphone",
     "microphone-test",
-    "dictation-shortcut-mode",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1369,7 +1367,10 @@ export function VoiceSettingsPanel() {
     "speech-models",
     "transcription-test",
     "voice-dictionary",
+    "speech-dictionary",
     "speech-project-dictionary",
+    "read-aloud",
+    "read-aloud-section",
   ];
 
   return (
@@ -1387,11 +1388,43 @@ export function VoiceSettingsPanel() {
             : undefined,
       }}
     >
+      <SettingsSection id="voice-dictation" title={gt`Dictation`}>
+        <SettingsRow
+          {...setting("voice-raw-audio")}
+          title={gt({ context: "settings section, what dictation produces" })`Output`}
+          devicePreference
+          description={messages(OUTPUTS[output].hint)}
+          control={
+            <Select
+              value={output}
+              onValueChange={(value) => {
+                if (value) setRawAudio(value === "audio");
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label={gt({
+                  context: "settings section, what dictation produces",
+                })`Output`}
+              >
+                <SelectValue>{messages(OUTPUTS[output].label)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(Object.keys(OUTPUTS) as (keyof typeof OUTPUTS)[]).map((choice) => (
+                  <SelectItem key={choice} value={choice}>
+                    {messages(OUTPUTS[choice].label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
-          title={gt`Transcribe with`}
+          title={gt`Transcribe on`}
           description={
             destination.environmentId && chosenUnsupported
               ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
@@ -1416,7 +1449,7 @@ export function VoiceSettingsPanel() {
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt`Transcribe with`}
+                  aria-label={gt`Transcribe on`}
                   className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
                 >
                   <SelectValue>
@@ -1471,19 +1504,6 @@ export function VoiceSettingsPanel() {
             </div>
           }
         />
-        {studioEnvironmentId ? (
-          <SettingsSearchTarget {...setting("speech-engine")}>
-            <StudioSettingsRow feature="dictation" environmentId={studioEnvironmentId} />
-          </SettingsSearchTarget>
-        ) : null}
-        {hexEngineSelected && prepared ? <HexVoiceSettings prepared={prepared} /> : null}
-        {!hexEngineSelected && prepared ? (
-          <SpeechModelSummaryRow
-            prepared={prepared}
-            language={settings.speechLanguage}
-            catalog={catalog}
-          />
-        ) : null}
         {!hexEngineSelected && catalog.loading ? (
           <SettingsRow
             title={gt`Language`}
@@ -1504,34 +1524,62 @@ export function VoiceSettingsPanel() {
             control={<SpeechLanguageSelect model={model} />}
           />
         )}
+        {hexEngineSelected && prepared ? <HexVoiceSettings prepared={prepared} /> : null}
+        {!hexEngineSelected && prepared ? (
+          <SpeechModelSummaryRow
+            prepared={prepared}
+            language={settings.speechLanguage}
+            catalog={catalog}
+          />
+        ) : null}
+      </SettingsSection>
+      {studioEnvironmentId ? (
+        <SettingsSection title={gt`Pipeline`}>
+          <SettingsSearchTarget {...setting("speech-engine")}>
+            <DictationPipelineRow environmentId={studioEnvironmentId} />
+          </SettingsSearchTarget>
+        </SettingsSection>
+      ) : null}
+      <SettingsSection title={gt`Shortcuts`}>
         <SettingsRow
-          {...setting("speech-dictionary")}
-          title={gt`Your dictionary`}
+          {...setting("dictation-shortcut-mode")}
+          title={gt`Dictation shortcut`}
           devicePreference
-          description={gt`Names and terms to spell your way, saved on this device.`}
-        >
-          <div className="mt-3 pb-2">
-            <DeviceEditorLock>
-              <DictionaryEditor
-                label={gt`dictionary`}
-                words={settings.speechCustomWords}
-                onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
-              />
-            </DeviceEditorLock>
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          {...setting("voice-raw-audio")}
-          devicePreference
-          description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+          description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
           control={
-            <Switch
-              aria-label={gt`Raw audio`}
-              checked={rawAudio === true}
-              onCheckedChange={setRawAudio}
-            />
+            <Select
+              value={settings.voiceShortcutMode}
+              onValueChange={(value) => {
+                if (value)
+                  void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
+                <SelectValue>
+                  {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(Object.keys(SHORTCUT_MODES) as VoiceShortcutMode[]).map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    <span className="flex flex-col">
+                      {messages(SHORTCUT_MODES[mode].label)}
+                      <span className="text-xs text-muted-foreground">
+                        {messages(SHORTCUT_MODES[mode].hint)}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
+        <SettingsRow
+          {...setting("quick-dictation")}
+          description={gt`Hold New thread or Assistant to dictate a message.`}
+        />
+      </SettingsSection>
+      <SettingsSection hideTitle title={gt`Advanced`}>
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
@@ -1569,39 +1617,6 @@ export function VoiceSettingsPanel() {
               key={selectedMicrophone}
               microphoneId={selectedMicrophone}
               onMicrophoneAccess={() => void refreshMicrophones()}
-            />
-            <SettingsRow
-              {...setting("dictation-shortcut-mode")}
-              title={gt`Dictation shortcut`}
-              devicePreference
-              description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
-              control={
-                <Select
-                  value={settings.voiceShortcutMode}
-                  onValueChange={(value) => {
-                    if (value)
-                      void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
-                    <SelectValue>
-                      {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    {(Object.keys(SHORTCUT_MODES) as VoiceShortcutMode[]).map((mode) => (
-                      <SelectItem key={mode} value={mode}>
-                        <span className="flex flex-col">
-                          {messages(SHORTCUT_MODES[mode].label)}
-                          <span className="text-xs text-muted-foreground">
-                            {messages(SHORTCUT_MODES[mode].hint)}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              }
             />
           </AdvancedGroup>
           <AdvancedGroup title={gt`Recognition`}>
@@ -1673,14 +1688,28 @@ export function VoiceSettingsPanel() {
               />
             </AdvancedGroup>
           ) : null}
-          {settingsScope !== null ? (
-            <AdvancedGroup id="voice-dictionary" title={gt`Dictionary`}>
-              <ProjectDictionaryRow />
-            </AdvancedGroup>
-          ) : null}
+          <AdvancedGroup id="voice-dictionary" title={gt`Dictionary`}>
+            <SettingsRow
+              {...setting("speech-dictionary")}
+              title={gt`Your dictionary`}
+              devicePreference
+              description={gt`Names and terms to spell your way, saved on this device.`}
+            >
+              <div className="mt-3 pb-2">
+                <DeviceEditorLock>
+                  <DictionaryEditor
+                    label={gt`dictionary`}
+                    words={settings.speechCustomWords}
+                    onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
+                  />
+                </DeviceEditorLock>
+              </div>
+            </SettingsRow>
+            {settingsScope !== null ? <ProjectDictionaryRow /> : null}
+          </AdvancedGroup>
+          <ReadAloudSettingsSection />
         </AdvancedSettings>
       </SettingsSection>
-      <ReadAloudSettingsSection />
     </SettingsPageContainer>
   );
 }

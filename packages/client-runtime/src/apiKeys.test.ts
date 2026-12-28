@@ -14,6 +14,7 @@ import {
   apiKeyForm,
   type ApiKeyMachine,
   apiKeyPatch,
+  apiKeyReadiness,
   apiKeyRecipients,
   apiKeySummary,
 } from "./apiKeys.ts";
@@ -55,6 +56,19 @@ describe("apiKeyPatch", () => {
       expect(removed.otherApiKeys).toEqual({});
     }
   });
+});
+
+it("offers setup only when no machine can start a call", () => {
+  const works = machine("works", {}, { check: { gemini: "ready" } });
+  const partly = machine("partly", {}, { check: { gemini: "ready-no-search" } });
+  const waiting = machine("waiting", withGemini("••••••"));
+  const empty = machine("empty", {}, { check: null });
+  const rejected = machine("rejected", withGemini("••••••"), { check: { gemini: "rejected-key" } });
+  expect(apiKeyReadiness([empty, works], GEMINI)).toBe("ready");
+  expect(apiKeyReadiness([partly], GEMINI)).toBe("ready");
+  expect(apiKeyReadiness([empty, waiting], GEMINI)).toBe("checking");
+  expect(apiKeyReadiness([empty, rejected], GEMINI)).toBe("setup");
+  expect(apiKeyReadiness([], GEMINI)).toBe("setup");
 });
 
 describe("apiKeyRecipients", () => {

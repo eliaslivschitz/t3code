@@ -1,4 +1,4 @@
-import { apiKeyStatus } from "@t3tools/client-runtime/api-keys";
+import { apiKeyReadiness, apiKeyStatus, apiKeySummary } from "@t3tools/client-runtime/api-keys";
 import {
   buildGeminiLiveContext,
   buildOpenAIRealtimeSetup,
@@ -18,15 +18,18 @@ import {
 import { useState, useEffect, useSyncExternalStore, useRef } from "react";
 
 import * as Option from "effect/Option";
-import type { GeminiLiveVoice } from "@t3tools/contracts";
+import type { EnvironmentId, GeminiLiveVoice } from "@t3tools/contracts";
 import { usePreparedConnection } from "../../state/session";
 import { runSpeech } from "../voice-input/voiceDestination";
+import { mobileAssistantPipelines } from "../voice-input/assistantPipeline";
 import { mobileLiveNotebook } from "../voice-input/geminiLiveNotebook";
+import { hasStudio } from "../studio/openStudio";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { View, type TextInputInstance } from "react-native";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -34,10 +37,12 @@ import { SearchField } from "../../components/ui/SearchField";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 
+import { SettingsDisclosure } from "./components/SettingsDisclosure";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { StudioSettingsRow } from "./components/StudioSettingsRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { LiveVoiceKeys, useLiveKeys } from "./LiveVoiceKeys";
+import { type EditedLiveKey, LiveKeySheet, LiveVoiceKeys, useLiveKeys } from "./LiveVoiceKeys";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 export function GeminiLiveSettings() {
@@ -54,15 +59,21 @@ function ProviderSettings({
   select: (provider: LiveProvider) => void;
 }) {
   const keys = useLiveKeys(provider);
+  const target = { service: provider };
+  const [editedKey, setEditedKey] = useState<EditedLiveKey | null>(null);
+  const readiness = apiKeyReadiness(keys.machines, target);
+  // Checking again keeps the key rows where they are.
+  const [settled, setSettled] = useState(readiness);
+  if (readiness !== "checking" && settled !== readiness) setSettled(readiness);
+  const working = keys.machines.find((machine) => apiKeyStatus(machine, target) === "ready");
+  const connected = keys.machines.find((machine) => machine.config !== null);
   const environmentMenu = useSettingsEnvironmentMenu();
+  const m = useMessages();
   const gt = useGT();
   const book = mobileLiveNotebook();
   const [prefs, setPrefs] = useState(() => book.preferences(provider));
   const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
-  const prepared = usePreparedConnection(
-    keys.machines.find((machine) => apiKeyStatus(machine, { service: provider }) === "ready")
-      ?.environmentId ?? null,
-  );
+  const prepared = usePreparedConnection(working?.environmentId ?? null);
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from a machine whose key works
   useEffect(() => {
@@ -122,7 +133,8 @@ function ProviderSettings({
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 px-5 pt-4 pb-12"
       >
-        <SettingsSection title={gt`Provider`}>
+        <SettingsSection title={gt`Live voice`}>
+          <ListRowLayout label={gt`Voice provider`} />
           {liveProviders.map((id) => (
             <ListChoiceRow
               key={id}
@@ -131,11 +143,15 @@ function ProviderSettings({
               onPress={() => select(id)}
             />
           ))}
-        </SettingsSection>
-        <LiveVoiceKeys provider={provider} {...keys} />
-        <SettingsSection title={liveProviderNames[provider]}>
+          {settled === "setup" ? (
+            <LiveVoiceKeys provider={provider} {...keys} onEdit={setEditedKey} />
+          ) : (
+            <ListRowLayout
+              label={gt`Connection`}
+              description={apiKeySummary(keys.machines, target, m)}
+            />
+          )}
           <ListRow
-            icon="mic"
             label={gt`Voice`}
             detail={catalog.find((v) => v.id === prefs.voice)?.name ?? prefs.voice}
             onPress={() => {
@@ -144,13 +160,32 @@ function ProviderSettings({
             }}
           />
           <ListRow
-            icon="globe"
             label={gt`Language`}
             detail={language ?? gt`Automatic`}
             onPress={() => setPanel("language")}
           />
         </SettingsSection>
+        {hasStudio() && (
+          <AssistantPipelineSection
+            environmentId={working?.environmentId ?? connected?.environmentId}
+          />
+        )}
         <SettingsSection title={gt`Conversation`} footer={gt`Changes apply to your next call.`}>
+          <ListRow
+            label={gt`Wait before answering`}
+            detail={patienceNames[prefs.patience]}
+            onPress={() => setPanel("patience")}
+          />
+          <ListToggleRow
+            label={gt`Interrupt when I speak`}
+            value={prefs.interruptible}
+            onValueChange={(interruptible) => change({ interruptible })}
+          />
+          <ListToggleRow
+            label={gt`Show captions`}
+            value={prefs.captions}
+            onValueChange={(captions) => change({ captions })}
+          />
           {provider === "gemini" && (
             <ListToggleRow
               label={gt`Proactive vision`}
@@ -158,51 +193,51 @@ function ProviderSettings({
               onValueChange={(proactiveVideo) => change({ proactiveVideo })}
             />
           )}
-          <ListRow
-            label={gt`Wait before answering`}
-            detail={patienceNames[prefs.patience]}
-            onPress={() => setPanel("patience")}
-          />
-          <ListToggleRow
-            label={gt`Show captions`}
-            value={prefs.captions}
-            onValueChange={(captions) => change({ captions })}
-          />
-          <ListToggleRow
-            label={gt`Interrupt when I speak`}
-            value={prefs.interruptible}
-            onValueChange={(interruptible) => change({ interruptible })}
-          />
-          <ListRow
-            label={gt`Custom instructions`}
-            {...(prefs.instructions && { detail: prefs.instructions })}
-            onPress={() => setPanel("instructions")}
-          />
-          <ListRow label={gt`Call startup context`} onPress={() => setPanel("context")} />
         </SettingsSection>
-        <SettingsSection title={gt`Call history on this device`}>
-          <ListRowLayout
-            label={gt`Estimated paid-tier cost`}
-            detail={formatLiveCost(total.usd)}
-            {...(total.unpriced
-              ? { description: gt`Calls without a price: ${{ count: total.unpriced }}` }
-              : {})}
-          />
-          {calls.length === 0 && (
-            <Text
-              className="px-4 pb-4 text-foreground-muted"
-              textRole="footnote"
-            >{gt`No calls recorded yet.`}</Text>
-          )}
-          {calls.map((call) => (
+        <SettingsSection>
+          <SettingsDisclosure icon="slider.horizontal.3" label={gt`Advanced`}>
             <ListRow
-              key={call.key}
-              description={liveProviderNames[call.provider ?? "gemini"]}
-              label={new Date(call.started).toLocaleString()}
-              detail={formatLiveCost(liveCallTotals(call).usd)}
-              onPress={() => setExpanded(call)}
+              label={gt`Custom instructions`}
+              {...(prefs.instructions && { detail: prefs.instructions })}
+              onPress={() => setPanel("instructions")}
             />
-          ))}
+            <ListRow label={gt`Call startup context`} onPress={() => setPanel("context")} />
+            {settled === "ready" && (
+              <LiveVoiceKeys provider={provider} {...keys} onEdit={setEditedKey} />
+            )}
+          </SettingsDisclosure>
+        </SettingsSection>
+        <SettingsSection>
+          {calls.length === 0 ? (
+            <ListRowLayout label={gt`Call history`} description={gt`No calls recorded yet.`} />
+          ) : (
+            <SettingsDisclosure
+              label={gt`Call history`}
+              description={[
+                gt`${plural(
+                  { count: calls.length },
+                  {
+                    one: part`${{ count: calls.length }} call on this device`,
+                    other: part`${{ count: calls.length }} calls on this device`,
+                  },
+                )}`,
+                `${gt`Estimated paid-tier cost`} ${formatLiveCost(total.usd)}`,
+                ...(total.unpriced
+                  ? [gt`Calls without a price: ${{ count: total.unpriced }}`]
+                  : []),
+              ].join(" · ")}
+            >
+              {calls.map((call) => (
+                <ListRow
+                  key={call.key}
+                  description={liveProviderNames[call.provider ?? "gemini"]}
+                  label={new Date(call.started).toLocaleString()}
+                  detail={formatLiveCost(liveCallTotals(call).usd)}
+                  onPress={() => setExpanded(call)}
+                />
+              ))}
+            </SettingsDisclosure>
+          )}
         </SettingsSection>
       </ScrollView>
       {panel === "voice" && (
@@ -327,8 +362,59 @@ function ProviderSettings({
           </ScrollView>
         </Sheet>
       )}
+      {editedKey !== null && (
+        <LiveKeySheet
+          provider={provider}
+          {...keys}
+          edited={editedKey}
+          onClose={() => setEditedKey(null)}
+        />
+      )}
       {expanded && <HistoryDetails call={expanded} onClose={() => setExpanded(null)} />}
     </SettingsScreen>
+  );
+}
+
+/** Which pipeline an Assistant call goes through. The studio keeps an applied copy on this device. */
+function AssistantPipelineSection({ environmentId }: { environmentId: EnvironmentId | undefined }) {
+  const gt = useGT();
+  const selection = useSyncExternalStore(
+    mobileAssistantPipelines.subscribe,
+    mobileAssistantPipelines.selection,
+  );
+  const broken = selection?.broken === true;
+  return (
+    <SettingsSection
+      title={gt`Pipeline`}
+      {...(selection?.broken === false && selection.provider
+        ? { footer: gt`Assistant calls use the provider selected in this pipeline.` }
+        : {})}
+    >
+      <StudioSettingsRow
+        feature="assistant"
+        at="select"
+        environmentId={environmentId}
+        label={gt`Assistant pipeline`}
+        description={
+          broken
+            ? gt`The saved pipeline can't be read, so Assistant calls can't start. Choose one again or use the default.`
+            : (selection?.name ?? gt`Default`)
+        }
+        {...(broken ? { tone: "danger" as const } : {})}
+      />
+      {selection !== null && (
+        <ListActionRow
+          icon="arrow.uturn.backward"
+          label={gt`Use default`}
+          onPress={() => mobileAssistantPipelines.select(null)}
+        />
+      )}
+      <StudioSettingsRow
+        feature="assistant"
+        environmentId={environmentId}
+        label={gt`Open in Studio`}
+      />
+    </SettingsSection>
   );
 }
 

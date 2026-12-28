@@ -363,12 +363,20 @@ function settingsSections(input: {
           ],
           open: openPage("Keyboard"),
         },
+      ],
+    },
+    {
+      title: m(msg("Voice")),
+      rows: [
         {
           id: "voice",
           icon: "mic",
-          title: m(msg("Voice")),
+          title: m(msg("Dictation")),
           terms: [
             msg("Raw audio"),
+            msg("Audio recording"),
+            msg("Dictation pipeline"),
+            msg("Quick dictation"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
@@ -377,6 +385,17 @@ function settingsSections(input: {
             msg("Open studio"),
           ],
           open: openPage("Voice"),
+        },
+        {
+          id: "assistant-studio",
+          icon: "waveform",
+          title: m(msg("Assistant Studio")),
+          terms: [
+            msg("Live voice"),
+            msg("Assistant pipeline"),
+            msg({ context: "settings search keyword" })`voice call`,
+          ],
+          open: () => openStudio({ feature: "assistant" }),
         },
       ],
     },

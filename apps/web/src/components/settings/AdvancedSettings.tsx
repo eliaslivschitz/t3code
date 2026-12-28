@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { createContext, type ReactNode, use, useState } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { useSettingsSearchTargetId } from "./settingsLayout";
+import { SettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLayout";
 
 const AdvancedSettingsOpenContext = createContext(true);
 
@@ -49,5 +49,17 @@ export function AdvancedSettings({
         </div>
       </CollapsiblePanel>
     </Collapsible>
+  );
+}
+
+/** One topic of a fold that holds several. */
+export function AdvancedGroup(props: { title: string; id?: string; children: ReactNode }) {
+  return (
+    <SettingsSearchTarget id={props.id} role="group" aria-label={props.title}>
+      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
+        {props.title}
+      </h3>
+      <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
+    </SettingsSearchTarget>
   );
 }

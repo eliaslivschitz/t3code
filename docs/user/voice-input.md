@@ -4,23 +4,23 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your typed text and recording go together in one message. Once sent, the recording stays in the thread for playback.
+Set **Settings → Dictation → Output** to **Audio recording** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your typed text and recording go together in one message. Once sent, the recording stays in the thread for playback.
 
 On Android, the phone shows a private live caption above the composer when the local speech model is ready. The last visible words stay with the recording on this phone. They are never added to your typed message or sent to the agent. The phone skips the caption if the model is unavailable and does not transcribe the file again after sending. Leaving the app while recording stops the microphone and saves the recording in its original draft for review.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 
-- With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.
+- With a ChatGPT sharing connection, Codex uses dictation even when **Output** is **Audio recording**. With a Codex CLI connection, you can send recordings to models that support audio.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
 - [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. If FFmpeg is available on the host, T3 Code can convert AAC recordings in M4A files to WAV within that limit. Other files remain available by path.
 
 ## Choose where audio goes
 
-These destinations apply to dictation. With **Raw audio**, the recording can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.
+These destinations apply to dictation. With **Audio recording**, the recording can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.
 
-Dictation runs through the pipeline in [Studio](./studio.md). Pick where it runs in **Settings → Voice** and choose the recognizer on the canvas.
+Dictation runs through the pipeline in [Studio](./studio.md). Pick where it runs in **Settings → Dictation** and choose the recognizer on the canvas.
 
-- On **web and desktop**, choose a connected computer under **Transcribe with**. When T3 Code runs on the computer you are using, the first microphone press can set up that computer automatically. A previous Apple Speech or direct cloud selection stays off until you choose a computer.
+- On **web and desktop**, choose a connected computer under **Transcribe on**. When T3 Code runs on the computer you are using, the first microphone press can set up that computer automatically. A previous Apple Speech or direct cloud selection stays off until you choose a computer.
 - On **iOS and Android**, **Transcribe on → This device** keeps microphone audio on the phone. The initial pipeline connects the microphone to Zipformer and then to your draft. The first use downloads the model. Open Studio to choose a different local pipeline. A text rewrite or draft correction can send words to a connected computer. Keep T3 Code open while dictating on Android.
 - To use a computer from your phone, choose it under **Transcribe on** and confirm that T3 Code may send it recordings. A previous direct cloud selection needs a new choice. If the chosen computer is unavailable, dictation stops.
 
@@ -28,16 +28,16 @@ A host that receives M4A recordings needs FFmpeg on its PATH to decode them.
 
 ## Where settings live
 
-To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
+To hide the microphone and disable the shortcut, open **Settings → Dictation**. On web and desktop, set **Transcribe on** to **Off** and **Output** to **Text**. If you leave **Output** on **Audio recording**, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
-Open the dictation pipeline from **Settings → Voice** to change the recognizer or connect processing steps. Microphones and local model downloads are under **Advanced**.
+Open the dictation pipeline from **Settings → Dictation** to change the recognizer or connect processing steps. Microphones and local model downloads are under **Advanced**.
 
 ## Set up a local transcription model
 
 The **Model** line downloads the selected model. To pick another, open **Advanced → Models**, filter by language, download a model, and select **Use model** (reuses matching files from Handy or the Hugging Face cache, or link an existing file via **Use existing**—Core ML/ONNX/MLX builds aren't supported).
 
 - **Advanced → Recognition**: Configure GPU/CPU (**Auto** falls back to CPU once on GPU error), idle unload timeout, and **Streaming transcription** (transcribes while you record so the text is ready sooner; turn it off if your machine falls behind).
-- **Unload now** in **Advanced → Recognition** (on mobile, **Settings → Voice → Advanced → Model memory**) frees the loaded model from memory while the engine is idle. The model stays downloaded and selected. Hovering over or focusing the microphone, or returning to a mobile composer, can load it again before you record. Choose **Immediately** to skip automatic preloading.
+- **Unload now** in **Advanced → Recognition** (on mobile, **Settings → Dictation → Advanced → Model memory**) frees the loaded model from memory while the engine is idle. The model stays downloaded and selected. Hovering over or focusing the microphone, or returning to a mobile composer, can load it again before you record. Choose **Immediately** to skip automatic preloading.
 
 ## Hex live dictation (local)
 
@@ -49,7 +49,7 @@ With live dictation enabled, words appear at the cursor as you speak. You can ed
 
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
-- Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
+- Configure tap vs. hold behavior in **Settings → Dictation → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - To dictate through another pipeline from the [studio](./studio.md), long-press the microphone (or right-click it on web and desktop), open **Dictation pipeline** and choose one. With a model that accepts audio, the same menu switches between **Text** and **Audio recording**. Your saved canvases come first. T3 Code saves an unsaved canvas under a new name before switching.
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
@@ -73,7 +73,7 @@ On supported Galaxy phones, open **Settings → Advanced features → Side butto
 
 ## Try speaker checks on a phone
 
-First [save your voice and test the event canvases in Sound studio](./sound-studio.md#try-hebrew-dictation-in-a-crowd). Select **This device** for transcription, turn off **Raw audio**, then choose the event canvas in the dictation studio and save it. This syncs up to eight seconds of the reference recording to your settings. Hold the microphone to switch pipelines or return to your previous choice.
+First [save your voice and test the event canvases in Sound studio](./sound-studio.md#try-hebrew-dictation-in-a-crowd). Select **This device** for transcription, set **Output** to **Text**, then choose the event canvas in the dictation studio and save it. This syncs up to eight seconds of the reference recording to your settings. Hold the microphone to switch pipelines or return to your previous choice.
 
 Before you rely on it, press Play in the dictation studio and speak. If the speaker check card then shows that it matched your voice only a small part of the time, most of what you say is blocked. Record your voice again under **קולות** in Sound studio, on the device you dictate with, and try once more.
 
@@ -84,14 +84,14 @@ Tap the microphone to review a draft. With the double check selected and an empt
 ## Improve recognition and cleanup
 
 - **Language & translation**: Pick a language or **Auto** (plus **Translate to English** where supported).
-- **Personal & project dictionaries**: Add custom terms and common misspelling aliases in **Settings → Voice** (device-level) or scoped to a project/environment under **Advanced → Dictionary** (up to 100 combined entries; project entries take priority).
+- **Personal & project dictionaries**: Add custom terms and common misspelling aliases under **Settings → Dictation → Advanced → Dictionary**, for this device or for a project or environment (up to 100 combined entries; project entries take priority).
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** is off by default. On web and desktop, open the dictation [studio](./studio.md), add **ניקוי תמלול** before the draft and save. Remove the card and save to turn it off on this device. For recordings transcribed at the end, the model receives the transcript and nearby draft text to fix punctuation, numbers and spoken corrections. Choose a model, instructions and an optional correction cue on the card. Press **Skip** to insert the original transcript.
 - **Live phrase correction** is off by default. Open the dictation [studio](./studio.md) from Settings and turn on the correction card for this device. The check card controls how likely a mistake must be before a phrase goes to the model. After a phrase settles, the model receives the unsent phrase and nearby draft text and can replace misheard words. It does nothing when the cleanup model is a coding agent, when you edited that phrase, or when the phrase is split around something you typed. A short highlight marks the change, and Undo removes it.
 
 ## Microphones and testing
 
-- **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices—T3 Code uses the first connected device in the list. On web and desktop the list is in **Settings → Voice → Advanced → Microphone**; on mobile it is in **Settings → Voice**.
+- **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices—T3 Code uses the first connected device in the list. On web and desktop the list is in **Settings → Dictation → Advanced → Microphone**; on mobile it is in **Settings → Dictation → Advanced**.
 - **Test**: Use **Test microphone** (local 10-second loopback, no transcription) to verify input, and **Test model** to preview raw transcription without cleanup.
 - Browser recording requires **HTTPS** or `localhost`—for plain-HTTP remote servers, use the desktop app.
 
@@ -111,6 +111,6 @@ A call stays about the thread it started in, wherever you go in T3 Code. Away fr
 
 During a call, hold the phone button for sharing options. On desktop, hold the left mouse button. With a keyboard, focus the button and press Down Arrow. Share an image or the T3 screen, or turn on your camera. Browsers offer their own tab, window, or display picker. Stop sharing from the same menu, or with the button that appears beside the phone while you share. Audio and selected visuals go to the voice provider you chose.
 
-**Settings → Live voice** also lets you choose a voice and language, set custom instructions, and control interruptions. Enable **Proactive vision** to let Gemini speak when something changes in the camera or screen you choose to share. Settings apply to the next call. Open the setup details to inspect the model, instructions, and available thread tools. When you start a call, it receives the thread title, what the agent is doing now, and the last exchange. A folded message contributes its preview until you expand it. During the call it checks the thread for status and can answer questions about earlier discussion. **Wait before answering** sets how long a pause it waits for before replying: Balanced and Patient let you stop to think mid-sentence. Agent MCP servers are not attached to Live calls.
+**Settings → Live voice** also lets you choose a voice and language, set custom instructions, and control interruptions. Enable **Proactive vision** to let Gemini speak when something changes in the camera or screen you choose to share. Settings apply to the next call. **Assistant pipeline** shows which [Studio](./studio.md) pipeline Assistant calls go through, and **Use default** goes back to a call without one. A pipeline can bring its own voice provider. Past calls and what they cost are under **Call history**. Open the setup details under **Advanced** to inspect the model, instructions, and available thread tools. When you start a call, it receives the thread title, what the agent is doing now, and the last exchange. A folded message contributes its preview until you expand it. During the call it checks the thread for status and can answer questions about earlier discussion. **Wait before answering** sets how long a pause it waits for before replying: Balanced and Patient let you stop to think mid-sentence. Agent MCP servers are not attached to Live calls.
 
 Open a call in history to read its transcript and see its duration, token counts and estimated cost for the selected provider. When Google omits the input or output breakdown, the estimate shows a range. Calls are stored on the device that placed them, together across connected environments.

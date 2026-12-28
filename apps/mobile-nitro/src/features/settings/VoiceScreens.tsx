@@ -649,6 +649,8 @@ function useGrantEnvironment() {
   return { presentations, grant, grantEnvironment };
 }
 
+const OUTPUT_LABEL = msg({ context: "settings section, what dictation produces" })`Output`;
+
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
@@ -657,6 +659,8 @@ export function VoiceScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const [permission, setPermission] = useState(readMicPermission);
+  const floatingDictation =
+    Platform.OS === "android" && getNativeVoice().supportsFloatingDictation();
   const studioEnvironment =
     grantEnvironment ?? presentations.find((entry) => entry.connection.phase === "connected");
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
@@ -669,7 +673,7 @@ export function VoiceScreen() {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(OUTPUT_LABEL),
         confirmTitle: m(msg("Retry")),
       });
       if (retry && readPreferences()[key] === value) void saveToggle(key, value);
@@ -678,30 +682,63 @@ export function VoiceScreen() {
 
   return (
     <SettingsPage>
-      <GroupedSection>
+      <GroupedSection title={m(msg("Dictation"))}>
         <ToggleRow
           title={m(msg("Enable dictation"))}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
-      </GroupedSection>
-      {Platform.OS === "android" && getNativeVoice().supportsFloatingDictation() ? (
-        <GroupedSection
-          footer={m(
+        {permission === "undetermined" || permission === "denied" ? (
+          <GroupedRow
+            icon="mic"
+            title={
+              permission === "undetermined"
+                ? m(msg("Allow microphone access"))
+                : m(msg("Open Settings"))
+            }
+            subtitle={
+              permission === "undetermined"
+                ? m(msg("Allow microphone access to record and to see your microphones."))
+                : m(
+                    msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
+                  )
+            }
+            onPress={() => {
+              if (permission === "undetermined") {
+                void getNativeVoice()
+                  .requestMicrophonePermission()
+                  .then(() => setPermission(readMicPermission()));
+              } else {
+                t3Platform().openAppSettings();
+              }
+            }}
+          />
+        ) : null}
+        <GroupedRow
+          title={m(OUTPUT_LABEL)}
+        />
+        <ChoiceRow
+          title={m(msg("Text"))}
+          description={m(msg("Transcribe speech into your message."))}
+          selected={rawAudioEnabled !== true}
+          disabled={!preferencesLoaded}
+          onPress={() => void saveToggle("rawAudioEnabled", false)}
+        />
+        <ChoiceRow
+          title={m(msg("Audio recording"))}
+          description={m(
             msg(
-              "Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.",
+              "Send the recording to supported models. The transcript stays on this device unless you edit it.",
             ),
           )}
-        >
-          <ActionRow
-            icon="mic"
-            title={m(msg("Dictate in other apps"))}
-            onPress={() => getNativeVoice().openDictationSettings()}
-          />
-        </GroupedSection>
-      ) : null}
-      <GroupedSection title={m(msg("Transcribe on"))}>
+          selected={rawAudioEnabled === true}
+          disabled={!preferencesLoaded}
+          onPress={() => void saveToggle("rawAudioEnabled", true)}
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("Transcription"))}>
+        <GroupedRow title={m(msg("Transcribe on"))} />
         <ChoiceRow
           title={m(msg("Off"))}
           selected={grant === null}
@@ -730,10 +767,7 @@ export function VoiceScreen() {
             onPress={() => {}}
           />
         ) : null}
-      </GroupedSection>
-
-      {grantEnvironmentId === null ? null : (
-        <GroupedSection>
+        {grantEnvironmentId === null ? null : (
           <EnvironmentVoiceStatus
             key={grantEnvironmentId}
             environmentId={grantEnvironmentId}
@@ -742,52 +776,40 @@ export function VoiceScreen() {
               navigation.push("VoiceModels", { environmentId: grantEnvironmentId })
             }
           />
-        </GroupedSection>
-      )}
-
-      {permission === "undetermined" || permission === "denied" ? (
-        <GroupedSection
-          title={m(msg("Microphone access"))}
-          footer={
-            permission === "undetermined"
-              ? m(msg("Allow microphone access to record and to see your microphones."))
-              : m(
-                  msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
-                )
-          }
-        >
-          <ActionRow
-            icon="mic"
-            title={
-              permission === "undetermined"
-                ? m(msg("Allow microphone access"))
-                : m(msg("Open Settings"))
-            }
-            onPress={() => {
-              if (permission === "undetermined") {
-                void getNativeVoice()
-                  .requestMicrophonePermission()
-                  .then(() => setPermission(readMicPermission()));
-              } else {
-                t3Platform().openAppSettings();
-              }
-            }}
-          />
-        </GroupedSection>
-      ) : null}
-
-      <GroupedSection>
-        <ToggleRow
-          title={m(msg("Raw audio"))}
-          description={m(
-            msg("Attach a recording instead of transcribing it when the model supports audio."),
-          )}
-          value={rawAudioEnabled === true}
-          disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+        )}
+      </GroupedSection>
+      <GroupedSection title={m(msg("Pipeline"))}>
+        <StudioSettingsRow
+          feature="dictation"
+          environmentId={studioEnvironment?.entry.target.environmentId}
+          title={m(msg("Dictation pipeline"))}
         />
       </GroupedSection>
-
+      <GroupedSection
+        title={m(msg("Shortcuts"))}
+        footer={
+          floatingDictation
+            ? m(
+                msg(
+                  "Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.",
+                ),
+              )
+            : undefined
+        }
+      >
+        {floatingDictation ? (
+          <ActionRow
+            icon="keyboard"
+            title={m(msg("Dictate in other apps"))}
+            onPress={() => getNativeVoice().openDictationSettings()}
+          />
+        ) : null}
+        <GroupedRow
+          icon="mic"
+          title={m(msg("Quick dictation"))}
+          subtitle={m(msg("Hold New thread or Assistant to dictate a message."))}
+        />
+      </GroupedSection>
       <GroupedSection>
         <GroupedRow
           icon="slider.horizontal.3"
@@ -796,12 +818,6 @@ export function VoiceScreen() {
           chevron
           onPress={() => navigation.push("VoiceAdvanced")}
         />
-        {studioEnvironment ? (
-          <StudioSettingsRow
-            feature="dictation"
-            environmentId={studioEnvironment.entry.target.environmentId}
-          />
-        ) : null}
       </GroupedSection>
     </SettingsPage>
   );

@@ -134,6 +134,11 @@ it("navigates from a section label in the compact search overlay and closes on b
   await page.getByRole("button", { name: "Search settings" }).click();
   await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
 
+  for (const name of ["Dictation", "Live voice"])
+    await expect
+      .element(page.getByRole("group", { name: "Voice" }).getByRole("button", { name }))
+      .toBeVisible();
+
   await page.getByText("Appearance").click();
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),

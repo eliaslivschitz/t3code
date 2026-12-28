@@ -48,6 +48,7 @@ describe("searchSettings", () => {
     const groups = settingsNavGroups(false, false);
     expect(groups.map(({ heading }) => heading)).toEqual([
       "Preferences",
+      "Voice",
       "Agents",
       "T3+",
       "Code",
@@ -60,10 +61,10 @@ describe("searchSettings", () => {
       "/settings/chat",
       "/settings/diffs",
       "/settings/keybindings",
-      "/settings/voice",
       "/settings/snap-shot",
     ]);
-    expect(groups[2]?.paths).toEqual([
+    expect(groups[1]?.paths).toEqual(["/settings/voice", "/settings/gemini-live"]);
+    expect(groups[3]?.paths).toEqual([
       "/settings/api-keys",
       "/settings/decision-engine",
       "/settings/magic-composer",
@@ -73,7 +74,6 @@ describe("searchSettings", () => {
       "/settings/hooks",
       "/settings/mcp",
       "/settings/skills",
-      "/settings/gemini-live",
       "/settings/openwa",
     ]);
   });
@@ -149,6 +149,19 @@ describe("searchSettings", () => {
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
+  });
+
+  it("finds voice settings by their earlier names and opens the same targets", () => {
+    for (const [query, id, to] of [
+      ["raw audio", "voice-raw-audio", "/settings/voice"],
+      ["audio recording", "voice-raw-audio", "/settings/voice"],
+      ["transcribe with", "voice-transcription-destination", "/settings/voice"],
+      ["dictation pipeline", "speech-engine", "/settings/voice"],
+      ["assistant pipeline", "assistant-pipeline", "/settings/gemini-live"],
+      ["call history", "live-call-history", "/settings/gemini-live"],
+      ["gemini live", "gemini-live", "/settings/gemini-live"],
+    ])
+      expect(searchSettings(query!)[0], query).toMatchObject({ id, to });
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {

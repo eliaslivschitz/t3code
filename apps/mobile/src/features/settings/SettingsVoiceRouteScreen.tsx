@@ -40,12 +40,13 @@ import {
 } from "./VoiceModelSection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
-import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { StudioSettingsRow } from "./components/StudioSettingsRow";
+import { hasStudio } from "../studio/openStudio";
+import { useDictationPipelines } from "../voice-input/DictationPipelinesList";
 import { drawnStepsAtom, runsDrawnSteps } from "../voice-input/phoneSteps";
 import { deviceMicrophoneOrder } from "../voice-input/VoiceInputProvider";
 
@@ -184,6 +185,9 @@ export function SettingsVoiceRouteScreen() {
   const runsPipeline = useAtomValue(drawnStepsAtom) !== null && runsDrawnSteps;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferencesReady = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const sendsAudio =
+    AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true;
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
   const studioEnvironment =
     grantEnvironment ??
@@ -222,44 +226,52 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection>
+        <SettingsSection title={gt`Dictation`}>
           <SettingsSwitchRow
             label={gt`Enable dictation`}
             value={
               !AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled !== false
             }
-            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            disabled={!preferencesReady}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
-        </SettingsSection>
-        {Platform.OS === "android" && Number(Platform.Version) >= 33 ? (
-          <SettingsSection
-            footer={gt`Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.`}
-          >
-            <SettingsActionRow
-              icon="mic"
-              label={gt`Dictate in other apps`}
-              onPress={() => void Linking.sendIntent("android.settings.INPUT_METHOD_SETTINGS")}
-            />
-          </SettingsSection>
-        ) : null}
-        {permission === "ask" || permission === "denied" ? (
-          <SettingsSection
-            title={gt`Microphone access`}
-            footer={
-              permission === "ask"
-                ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
-            }
-          >
-            <SettingsActionRow
+          {permission === "ask" || permission === "denied" ? (
+            <ListRow
               icon="mic"
               label={permission === "ask" ? gt`Allow microphone access` : gt`Open Settings`}
+              description={
+                permission === "ask"
+                  ? gt`Allow microphone access to record and to see your microphones.`
+                  : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+              }
               onPress={permission === "ask" ? requestPermission : () => void Linking.openSettings()}
             />
-          </SettingsSection>
-        ) : null}
-        <SettingsSection title={gt`Transcribe on`}>
+          ) : null}
+          {hasEnvironmentVoiceCapture ? (
+            <>
+              <ListRowLayout
+                label={gt({ context: "settings section, what dictation produces" })`Output`}
+              />
+              <ListChoiceRow
+                label={gt`Text`}
+                description={gt`Transcribe speech into your message.`}
+                selected={!sendsAudio}
+                disabled={!preferencesReady}
+                onPress={() => void savePreferences({ rawAudioEnabled: false })}
+              />
+              <ListChoiceRow
+                label={gt`Audio recording`}
+                description={gt`Send the recording to supported models. The transcript stays on this device unless you edit it.`}
+                separated
+                selected={sendsAudio}
+                disabled={!preferencesReady}
+                onPress={() => void savePreferences({ rawAudioEnabled: true })}
+              />
+            </>
+          ) : null}
+        </SettingsSection>
+        <SettingsSection title={gt`Transcription`}>
+          <ListRowLayout label={gt`Transcribe on`} />
           <ListChoiceRow
             label={gt`This device`}
             description={gt`Audio stays on this device and is transcribed here.`}
@@ -287,38 +299,59 @@ export function SettingsVoiceRouteScreen() {
               onPress={() => {}}
             />
           ) : null}
+          {status}
         </SettingsSection>
-        {status ? <SettingsSection>{status}</SettingsSection> : null}
-        {hasEnvironmentVoiceCapture ? (
-          <SettingsSection
-            title={gt({ context: "settings section, what dictation produces" })`Output`}
-          >
-            <SettingsSwitchRow
-              label={gt`Raw audio`}
-              subtitle={gt`Send audio to models that support it. The transcript stays here unless you edit it.`}
-              value={
-                AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
-              }
-              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
-              onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
-            />
-          </SettingsSection>
+        {hasStudio() ? (
+          <DictationPipelineSection environmentId={studioEnvironment?.environmentId} />
         ) : null}
+        <SettingsSection title={gt`Shortcuts`}>
+          {Platform.OS === "android" && Number(Platform.Version) >= 33 ? (
+            <ListRow
+              icon="keyboard"
+              label={gt`Dictate in other apps`}
+              description={gt`Enable T3 Dictation in the keyboard list. In a text field, switch keyboards to T3 Dictation and tap the floating microphone. Live pipelines show words as you speak.`}
+              onPress={() => void Linking.sendIntent("android.settings.INPUT_METHOD_SETTINGS")}
+            />
+          ) : null}
+          <ListRowLayout
+            icon="mic"
+            label={gt`Quick dictation`}
+            description={gt`Hold New thread or Assistant to dictate a message.`}
+          />
+        </SettingsSection>
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"
             label={gt`Advanced`}
+            description={gt`Microphones, models, and read aloud`}
             onPress={() => navigation.navigate("SettingsVoiceAdvanced")}
           />
-          {studioEnvironment ? (
-            <StudioSettingsRow
-              feature="dictation"
-              environmentId={studioEnvironment.environmentId}
-            />
-          ) : null}
         </SettingsSection>
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+/** The dictation canvas in use, by name, and the way to it. */
+function DictationPipelineSection({ environmentId }: { environmentId: EnvironmentId | undefined }) {
+  const gt = useGT();
+  const { ways, trouble } = useDictationPipelines().view;
+  return (
+    <SettingsSection title={gt`Pipeline`}>
+      <ListRowLayout
+        label={gt`Dictation pipeline`}
+        description={
+          ways?.find((way) => way.current)?.title ??
+          trouble ??
+          (ways ? gt`Custom pipeline` : gt`Checking…`)
+        }
+      />
+      <StudioSettingsRow
+        feature="dictation"
+        environmentId={environmentId}
+        label={gt`Open in Studio`}
+      />
+    </SettingsSection>
   );
 }
 

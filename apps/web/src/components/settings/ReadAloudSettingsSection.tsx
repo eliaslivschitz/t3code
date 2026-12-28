@@ -66,11 +66,11 @@ import {
   SettingsInertControl,
   SettingsRow,
   SettingsSearchTarget,
-  SettingsSection,
   useSettingsControlLock,
 } from "./settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
+import { AdvancedGroup } from "./AdvancedSettings";
 import { CatalogCombobox } from "./CatalogCombobox";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
@@ -686,7 +686,7 @@ export function ReadAloudSettingsSection() {
     (entry) => entry.environmentId === settings.environmentId,
   );
   return (
-    <SettingsSection id="read-aloud-section" title={gt`Read aloud`}>
+    <AdvancedGroup id="read-aloud-section" title={gt`Read aloud`}>
       <SettingsSearchTarget id="read-aloud">
         <SettingsRow
           title={gt`Speech provider`}
@@ -1025,6 +1025,6 @@ export function ReadAloudSettingsSection() {
           />
         </>
       )}
-    </SettingsSection>
+    </AdvancedGroup>
   );
 }

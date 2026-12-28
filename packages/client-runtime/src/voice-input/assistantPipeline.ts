@@ -18,6 +18,17 @@ export type AssistantPipeline = typeof AssistantPipeline.Type;
 const readPipeline = Schema.decodeUnknownSync(AssistantPipeline);
 const key = "t3.assistant.pipeline.v1";
 
+/** What settings say about the applied pipeline. Null is a direct call without one. */
+type AssistantSelection =
+  | {
+      readonly broken: false;
+      readonly name: string;
+      readonly provider: LiveProvider | undefined;
+    }
+  /** The saved copy can't be read. Calls stay blocked until it is replaced or removed. */
+  | { readonly broken: true }
+  | null;
+
 /** Keep an applied copy, including local voice samples. Edits or sync can't change an ongoing call. */
 export function createAssistantPipelines(storage: {
   getItemSync: (key: string) => string | null;
@@ -30,8 +41,23 @@ export function createAssistantPipelines(storage: {
     // Corrupt settings must block the call instead of silently bypassing a filter.
     return saved === null ? null : readPipeline(JSON.parse(saved));
   }
+  function describe(): AssistantSelection {
+    try {
+      const pipeline = current();
+      return pipeline && { broken: false, name: pipeline.name, provider: pipeline.provider };
+    } catch {
+      return { broken: true };
+    }
+  }
+  let described: { saved: string | null; selection: AssistantSelection } | undefined;
   return {
     current,
+    /** Never throws, and is the same object until the saved copy changes. */
+    selection(): AssistantSelection {
+      const saved = storage.getItemSync(key);
+      if (described?.saved !== saved) described = { saved, selection: describe() };
+      return described!.selection;
+    },
     select(pipeline: AssistantPipeline | null) {
       if (pipeline) storage.setItemSync(key, JSON.stringify(readPipeline(pipeline)));
       else storage.removeItemSync(key);

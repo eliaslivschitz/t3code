@@ -12,11 +12,12 @@ import {
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { page, userEvent } from "vite-plus/test/browser";
+import { act, render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
+import { readRawAudioChoice } from "../../speech/voiceConsent";
 import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
@@ -669,6 +670,7 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   await userEvent.type(
     screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
     "O'Reilly{Enter}",
@@ -742,12 +744,15 @@ it("keeps device-only voice preferences read-only while a project is selected", 
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   for (const locator of [
-    screen.getByRole("switch", { name: "Raw audio" }),
+    screen.getByRole("combobox", { name: "Output" }),
     screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
     screen.getByRole("combobox", { name: "Read-aloud provider" }),
-  ])
+  ]) {
+    await expect.element(locator).toBeInTheDocument();
     expect(locator.element().closest("[inert]")).not.toBeNull();
+  }
 });
 
 it("keeps Refresh microphones live while a project is selected", async () => {
@@ -764,4 +769,40 @@ it("keeps Refresh microphones live while a project is selected", async () => {
   const refresh = screen.getByRole("button", { name: "Refresh microphones" });
   await expect.element(refresh).toBeInTheDocument();
   expect(refresh.element().closest("[inert]")).toBeNull();
+});
+
+it("switches between text and an audio recording, and opens Advanced for a setting inside it", async () => {
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => localStorage.removeItem("t3code:voice-raw-audio:v1"));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+    { router: "/settings/voice#voice-raw-audio" },
+  );
+  const headings = () =>
+    screen
+      .getByRole("heading", { level: 2 })
+      .elements()
+      .map((heading) => heading.textContent);
+  expect(headings()).toEqual(["Dictation", "Transcription", "Shortcuts", "Advanced"]);
+
+  const output = screen.getByRole("combobox", { name: "Output" });
+  for (const [choice, hint] of [
+    ["Audio recording", /Send the recording to supported models/],
+    ["Text", /Transcribe speech into your message/],
+  ] as const) {
+    await userEvent.click(output);
+    await userEvent.click(page.getByRole("option", { name: choice }));
+    await expect.element(output).toHaveTextContent(choice);
+    await expect.element(screen.getByText(hint)).toBeVisible();
+    expect(readRawAudioChoice()).toBe(choice === "Audio recording");
+  }
+
+  const dictionary = screen.getByRole("textbox", {
+    name: "Add a word or phrase to the dictionary",
+  });
+  await expect.element(dictionary).not.toBeInTheDocument();
+  await act(() => screen.router?.navigate({ to: "/settings/voice", hash: "speech-dictionary" }));
+  await expect.element(dictionary).toBeVisible();
 });

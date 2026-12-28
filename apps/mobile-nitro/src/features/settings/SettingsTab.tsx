@@ -184,7 +184,7 @@ export function SettingsTab() {
         name="Voice"
         component={StandardVoiceScreen}
         getId={() => "Voice"}
-        options={{ title: m(msg("Voice")) }}
+        options={{ title: m(msg("Dictation")) }}
       />
       <SettingsStack.Screen
         name="VoiceAdvanced"

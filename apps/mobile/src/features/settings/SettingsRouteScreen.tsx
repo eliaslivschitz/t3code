@@ -344,7 +344,13 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
+      ],
+    },
+    {
+      title: gt`Voice`,
+      rows: [
         page("SettingsVoice", "mic", gt`Dictation`),
+        serverPage("SettingsGeminiLive", "phone", gt`Live voice`),
       ],
     },
     {
@@ -380,7 +386,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsHooks", "link", gt`Hooks`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
-        serverPage("SettingsGeminiLive", "phone", gt`Live voice`),
         serverPage("SettingsOpenWa", "bubble.left", "OpenWA"),
       ],
     },
