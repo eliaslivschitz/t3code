@@ -4,6 +4,9 @@
  */
 import type { SpeechSteps } from "@t3tools/contracts";
 
+/** Up to ten minutes of 16 kHz, mono, signed 16-bit recognition audio. */
+export const MAX_PREVIEW_BYTES = 16_000 * 2 * 600;
+
 const ENDS = new Set(["mic", "engine", "draft"]);
 /** A step in the person's own words is kept, but nothing carries it out yet. */
 const isStep = (type: string) => !ENDS.has(type) && !type.startsWith("own-");

@@ -5,6 +5,7 @@ export {
   RECORDING_TRANSCRIPT_LABEL,
   RECORDING_PLAYER,
   replayRecording,
+  recordingReplayUrl,
 } from "./recordingTranscripts.ts";
 export {
   assistantActionLabel,

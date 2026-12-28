@@ -417,6 +417,7 @@ const voiceprint: CreateProcessor = async (c) => {
   // mode, wait for one neighbour before deciding on a weak syllable. The longer
   // match alone must not carry a different speaker through a change of turn.
   const continuous = c.params.continuous === true && c.params.verify !== true;
+  let unsupported = 0;
   let pending: { t: number; vector: Float32Array } | undefined;
   const decide = (next?: Float32Array) => {
     if (!pending) return;
@@ -428,6 +429,10 @@ const voiceprint: CreateProcessor = async (c) => {
     const supported =
       similarity >= threshold ||
       (similarity >= threshold * 0.2 && dot(meanUnit(pair), me) >= threshold * 0.6);
+    // A sustained change of speaker must not mask the start of the next turn.
+    // Keep the context across isolated weak syllables in wind.
+    unsupported = supported ? 0 : unsupported + 1;
+    if (unsupported >= 3) recent = [];
     const v = supported ? Math.max(0, dot(meanUnit(context), reference)) : 0;
     c.emit("out", "gate", {
       t: at,
@@ -473,7 +478,10 @@ const voiceprint: CreateProcessor = async (c) => {
         } else {
           decide();
           veto = "quiet";
-          if (++quiet > 1) recent = [];
+          if (++quiet > 1) {
+            recent = [];
+            unsupported = 0;
+          }
         }
         c.emit("out", "gate", {
           t,

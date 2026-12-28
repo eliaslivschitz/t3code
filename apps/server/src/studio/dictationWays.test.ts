@@ -723,6 +723,28 @@ it("offers continuous matching as an opt-in wind preset, without changing strict
     expect(
       menu.settings().speechSteps!.nodes.find((n) => n.type === "voiceprint")?.params,
     ).toMatchObject({ verify: true, continuous: false, threshold: 0.45 });
+    // Routes saved before continuous matching had no switch in their parameters.
+    const strict = menu.settings().speechSteps!;
+    const legacy = open({
+      speechSteps: {
+        ...strict,
+        nodes: strict.nodes.map((node) => {
+          if (node.type !== "voiceprint") return node;
+          const params = { ...node.params };
+          delete params.continuous;
+          return { ...node, params };
+        }),
+      },
+    });
+    try {
+      await legacy.first();
+      expect(legacy.now().map((w) => w.title)).toEqual(["רק אני · בלי ניקוי"]);
+      expect(await legacy.choose("made:רוח · עברית חיה")).toBe(true);
+      await legacy.next();
+      expect(legacy.saved()).toEqual([]);
+    } finally {
+      legacy.close();
+    }
   } finally {
     menu.close();
   }

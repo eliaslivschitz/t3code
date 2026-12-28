@@ -61,9 +61,7 @@ const drawnWayAtom = Atom.make((get) => {
   );
 });
 // Wait for the saved route before choosing a default pipeline.
-export const floatingRouteReadyAtom = Atom.make((get) => {
-  if (!get(voiceGrantLoadedAtom)) return false;
-  if (get(voiceGrantAtom)) return true;
+const studioRouteReadyAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   if (!catalog.isReady) return false;
   const way = get(drawnWayAtom);
@@ -75,12 +73,24 @@ export const floatingRouteReadyAtom = Atom.make((get) => {
   return true;
 });
 
-export const drawnStepsAtom = Atom.make((get) => {
-  if (!runsDrawnSteps || get(voiceGrantAtom) || !get(voiceGrantLoadedAtom)) return null;
+export const floatingRouteReadyAtom = Atom.make((get) => {
+  if (!get(voiceGrantLoadedAtom)) return false;
+  return !!get(voiceGrantAtom) || get(studioRouteReadyAtom);
+});
+
+// Explicit local playback and private captions use the studio filters even
+// when live dictation is routed to a computer.
+export const localRecordingStepsAtom = Atom.make((get) => {
+  if (!runsDrawnSteps) return null;
   const local = get(liteStepsAtom);
   if (local !== undefined) return deviceDictationSteps(local);
-  if (!get(floatingRouteReadyAtom)) return null;
+  if (!get(studioRouteReadyAtom)) return null;
   return deviceDictationSteps(get(drawnWayAtom)?.steps);
+});
+
+export const drawnStepsAtom = Atom.make((get) => {
+  if (get(voiceGrantAtom) || !get(voiceGrantLoadedAtom)) return null;
+  return get(localRecordingStepsAtom);
 }).pipe(Atom.withLabel("mobile:voice-input:drawn-steps"));
 
 const helperAtom = Atom.make((get) => get(drawnWayAtom)?.prepared ?? null).pipe(
@@ -377,5 +387,5 @@ export const phoneStepsTranscriberAtom = Atom.make((get) =>
   recordingTranscriber(get(drawnStepsAtom), false),
 );
 export const localCaptionTranscriberAtom = Atom.make((get) =>
-  recordingTranscriber(get(drawnStepsAtom) ?? deviceDictationSteps(null), true),
+  recordingTranscriber(get(localRecordingStepsAtom), true),
 );

@@ -610,10 +610,12 @@ export function ComposerAttachmentFileList({
 }
 
 export function ComposerFilePreviewDialog({
+  environmentId,
   file,
   onRemove,
   onPreviewFileIdChange,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly file: ComposerFileAttachment;
   readonly onRemove: (fileId: string) => void;
   readonly onPreviewFileIdChange: (fileId: string | null) => void;
@@ -634,6 +636,7 @@ export function ComposerFilePreviewDialog({
       >
         <DialogTitle className="sr-only">{file.name}</DialogTitle>
         <AttachmentFilePreview
+          draftEnvironmentId={environmentId}
           key={file.id}
           name={file.name}
           mimeType={file.mimeType}

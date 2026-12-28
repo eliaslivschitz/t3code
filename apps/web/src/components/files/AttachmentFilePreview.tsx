@@ -127,6 +127,7 @@ function cancelDetachedVideo(video: HTMLVideoElement | null) {
 }
 
 export function AttachmentFilePreview(props: {
+  draftEnvironmentId?: EnvironmentId;
   name: string;
   mimeType: string;
   sizeBytes: number;
@@ -492,8 +493,11 @@ export function AttachmentFilePreview(props: {
     <RecordingPlayer
       key={url}
       src={url}
-      environmentId={props.asset?.environmentId ?? props.threadRef?.environmentId}
-      sent={!!props.asset && "attachmentId" in props.asset}
+      environmentId={
+        props.draftEnvironmentId ?? props.asset?.environmentId ?? props.threadRef?.environmentId
+      }
+      sent={!props.draftEnvironmentId && !!props.asset && "attachmentId" in props.asset}
+      refreshUrl={props.file ? undefined : refresh}
       recording={props}
       onError={() => setError(gt`Unable to load audio.`)}
     />

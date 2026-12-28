@@ -1,4 +1,5 @@
 import {
+  recordingReplayUrl,
   RECORDING_PLAYER as labels,
   RECORDING_TRANSCRIPT_LABEL,
   replayRecording,
@@ -43,6 +44,7 @@ async function previewRecording(src: string, environmentId: EnvironmentId, signa
 
 export function RecordingPlayer(props: {
   src: string;
+  refreshUrl?: (() => Promise<string | null>) | undefined;
   environmentId: EnvironmentId | undefined;
   sent: boolean;
   recording: { name: string; sizeBytes: number; mimeType: string };
@@ -70,7 +72,8 @@ export function RecordingPlayer(props: {
     const controller = new AbortController();
     task.current = controller;
     setMode("busy");
-    void previewRecording(props.src, environmentId, controller.signal)
+    void recordingReplayUrl(props.src, props.refreshUrl, controller.signal)
+      .then((url) => previewRecording(url, environmentId, controller.signal))
       .then((result) => {
         if (controller.signal.aborted) return;
         setPreview(result);

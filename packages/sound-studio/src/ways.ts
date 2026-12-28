@@ -77,7 +77,10 @@ function meaning(values: Values, see: See) {
     lines = [
       ...steps.nodes.map((n) => {
         // The phone app runs this too, and Hermes has no `toSorted`.
-        const params = Object.entries(n.params).sort(([a], [b]) => (a < b ? -1 : 1));
+        // Older voice checks predate the opt-in switch.
+        const params = Object.entries(
+          n.type === "voiceprint" ? { continuous: false, ...n.params } : n.params,
+        ).sort(([a], [b]) => (a < b ? -1 : 1));
         return JSON.stringify([name(n.id), params]);
       }),
       ...steps.wires.map((w) => JSON.stringify([name(w.from), w.out, name(w.to), w.in])),

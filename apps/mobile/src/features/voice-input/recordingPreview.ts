@@ -1,7 +1,7 @@
 import { replayRecording } from "@t3tools/client-runtime/voice-input";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { uuidv4 } from "../../lib/uuid";
-import { drawnStepsAtom, phoneSteps } from "./phoneSteps";
+import { localRecordingStepsAtom, phoneSteps } from "./phoneSteps";
 import { decodeRecording } from "./voiceDestination";
 import { Directory, File, Paths } from "expo-file-system";
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
@@ -50,11 +50,10 @@ export async function replayOnPhone(uri: string, signal: AbortSignal) {
     if (download) await File.downloadFileAsync(uri, download, { signal });
     signal.throwIfAborted();
     const pcm = await decodeRecording(download?.uri ?? uri);
-    const result = await replayRecording(
-      pcm,
-      appAtomRegistry.get(drawnStepsAtom),
-      signal,
-      (input) => phoneSteps.open({ ...input, localOnly: true }),
+    const steps = appAtomRegistry.get(localRecordingStepsAtom);
+    if (!steps) throw new Error("Studio pipeline unavailable");
+    const result = await replayRecording(pcm, steps, signal, (input) =>
+      phoneSteps.open({ ...input, localOnly: true }),
     );
     const file = new File(Paths.cache, uuidv4() + ".wav");
     const dispose = () => {

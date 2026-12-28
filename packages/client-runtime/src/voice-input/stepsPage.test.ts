@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
+import { recordingReplayUrl } from "./recordingTranscripts.ts";
 import { openStepsPageStream } from "./stepsPage.ts";
 
 it("stops assistant audio at the first failed step even if the page continues without it", () => {
@@ -129,3 +130,13 @@ it.each(["preview", "bypassed", "ordinary"])(
     expect((await result).text).toBe("hello");
   },
 );
+
+it("renews remote recording URLs for replay, but keeps local files and respects cancellation", async () => {
+  const task = new AbortController();
+  const refresh = vi.fn(async () => "fresh");
+  expect(await recordingReplayUrl("blob:one", undefined, task.signal)).toBe("blob:one");
+  expect(await recordingReplayUrl("expired", refresh, task.signal)).toBe("fresh");
+  const pending = recordingReplayUrl("expired", refresh, task.signal);
+  task.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+});

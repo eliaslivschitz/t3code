@@ -48,6 +48,7 @@ type ShownDocument = Pick<
   | "error"
   | "errorMissing"
   | "needsText"
+  | "refreshUrl"
   | "retry"
   | "revision"
 > & { readonly fileRevision?: string | undefined };
@@ -219,6 +220,7 @@ export function AttachmentDocumentBody(props: {
             document.revision,
           ])}
           uri={uri}
+          refreshUrl={document.refreshUrl}
           recording={recording}
           duration={duration}
           draft={!!props.draft}

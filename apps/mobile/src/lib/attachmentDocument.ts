@@ -210,6 +210,7 @@ export function useAttachmentDocument(input: {
     ...presentation,
     uri,
     fileRevision: remoteUrl?.fileRevision,
+    ...(!attachment && { refreshUrl: refresh }),
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
     content,

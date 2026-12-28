@@ -429,7 +429,7 @@ it("holds one speaker frame, recovers a weak syllable and closes on another voic
     ],
   };
   // Two enrollment vectors, then weak speech, a strong match, a new speaker and a short final word.
-  const similarities = [1, 1, 0.12, 1, 0, 1];
+  const similarities = [1, 1, 0.12, 1, 0, 0, 0, 0, 0, 0, 0, 1];
   const trial = new StepsDictation(graph, "continuous", {
     run: async (_key, _model, feeds) => {
       expect(feeds.x?.dims).toEqual([1, 50, 80]);
@@ -453,6 +453,12 @@ it("holds one speaker frame, recovers a weak syllable and closes on another voic
     expect(word.heard).toHaveLength(8000);
     expect(word.heard[7000]).toBeGreaterThan(0);
     expect((await trial.sound(block, false)).heard[7000]).toBeGreaterThan(0);
+    // Fill the window with another speaker, then return to the enrolled voice.
+    for (let i = 0; i < 6; i++) {
+      const rejected = await trial.sound(block, false);
+      expect(rejected.heard).toHaveLength(8000);
+      expect(rejected.heard.some(Boolean)).toBe(false);
+    }
     const end = await trial.sound(block.slice(0, 5000), true);
     expect(end.heard).toHaveLength(13000);
     expect(end.heard.slice(0, 8000).some(Boolean)).toBe(false);

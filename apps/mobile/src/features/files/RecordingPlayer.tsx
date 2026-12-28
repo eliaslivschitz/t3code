@@ -1,4 +1,5 @@
 import {
+  recordingReplayUrl,
   RECORDING_PLAYER as labels,
   RECORDING_TRANSCRIPT_LABEL,
 } from "@t3tools/client-runtime/voice-input";
@@ -15,6 +16,7 @@ import { AudioFilePreview } from "./AudioFilePreview";
 
 export function RecordingPlayer(props: {
   uri: string;
+  refreshUrl?: (() => Promise<string | null>) | undefined;
   environmentId: string;
   recording: { name: string; sizeBytes: number };
   duration: number;
@@ -59,7 +61,8 @@ export function RecordingPlayer(props: {
     const controller = new AbortController();
     task.current = controller;
     setMode("busy");
-    void replayOnPhone(props.uri, controller.signal)
+    void recordingReplayUrl(props.uri, props.refreshUrl, controller.signal)
+      .then((uri) => replayOnPhone(uri, controller.signal))
       .then((result) => {
         if (controller.signal.aborted) return;
         setReplay(result);

@@ -176,17 +176,18 @@ export function lacking(type: string, see: See) {
     : "עוד לא עובד בהכתבה. היא ממשיכה כאילו הכרטיס לא כאן";
 }
 
+const checksVoice = (graph: Graph) =>
+  graph.nodes.some(
+    (n) => n.type === "voiceprint" && (n.params.verify === true || n.params.continuous === true),
+  );
+
 /** What cannot be saved like this. */
 export function stepProblems(graph: Graph, values: Values, base: Values, see: See) {
   const way = onTheWay(graph),
     problems: Note[] = [];
   const unavailable = unavailableRoute(see);
   if (unavailable) problems.push({ node: "mic", text: unavailable });
-  if (
-    graph.nodes.some(
-      (n) => n.type === "voiceprint" && (n.params.verify === true || n.params.continuous === true),
-    )
-  ) {
+  if (checksVoice(graph)) {
     const voices = voicesOf(see, "person");
     const checks = graph.nodes.filter((n) => needsVoice(n.type) && voiceKind(n.type) === "person");
     const who = checks[0]?.params.who;
@@ -276,7 +277,7 @@ export function stepWarnings(graph: Graph, values: Values, base: Values, see: Se
       );
     else if (node.type === "rewrite" && !String(params.ask ?? "").trim())
       warn("לא כתוב מה לעשות, אז הטקסט עובר כמו שהוא");
-    else if (failed && graph.nodes.some((n) => n.type === "voiceprint" && n.params.verify === true))
+    else if (failed && checksVoice(graph))
       warn(
         failed.downloading
           ? "המודל יורד. מחכים לו לפני ההכתבה"

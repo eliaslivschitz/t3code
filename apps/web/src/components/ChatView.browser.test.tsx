@@ -1452,6 +1452,15 @@ it.each(["untouched", "edited", "cleared"])(
           ?.uploadedAttachmentId,
       ).toBe("upload-1"),
     );
+    if (action === "untouched") {
+      await userEvent.click(page.getByRole("button", { name: recording.name }));
+      const dialog = page.getByRole("dialog");
+      await expect
+        .element(dialog.getByRole("button", { name: "Run current pipeline locally" }))
+        .toBeVisible();
+      await expect.element(dialog).not.toHaveTextContent("Original sent to the model");
+      await userEvent.keyboard("{Escape}");
+    }
     await webTranscripts.capture(ENVIRONMENT_ID, recording, async () => "בוקר טוב");
     const editor = page.getByTestId("composer-editor");
     await expect.element(editor).toHaveTextContent("בוקר טוב");

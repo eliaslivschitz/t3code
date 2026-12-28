@@ -1,4 +1,5 @@
 import type { SpeechStepCard, SpeechSteps, SpeechStepActivity } from "@t3tools/contracts";
+import { MAX_PREVIEW_BYTES } from "./drawnSteps.ts";
 import { decodeBase64Bytes } from "./livePcm.ts";
 import { msg } from "gt-i18n";
 
@@ -195,7 +196,7 @@ export function openStepsPageStream(input: StepsPageStreamInput) {
           try {
             const part = decodeBase64Bytes(message.pcm);
             bytes += part.length;
-            if (part.length % 2 || bytes > 16_000 * 2 * 600) chunks = undefined;
+            if (part.length % 2 || bytes > MAX_PREVIEW_BYTES) chunks = undefined;
             else chunks.push(part);
           } catch {
             chunks = undefined;

@@ -128,6 +128,12 @@ export class TrialFlow {
       case "no": {
         const verdict = r.state === "yes" ? "כן" : "לא";
         if (r.veto === "quiet") return "חלש מדי · הקול לא נבדק";
+        if (
+          typeof r.veto === "number" &&
+          node?.params.continuous === true &&
+          node.params.verify !== true
+        )
+          return "לא · אין התאמה ברצף · חצי שנייה " + r.veto.toFixed(2);
         if (typeof r.veto === "number")
           return (
             "לא · חצי שנייה " + r.veto.toFixed(2) + " · סף " + (Number(threshold) * 0.8).toFixed(2)

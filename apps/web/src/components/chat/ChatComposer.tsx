@@ -5397,6 +5397,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 {previewFile && !speechInput.freezesEditor ? (
                   <ComposerFilePreviewDialog
+                    environmentId={environmentId}
                     file={previewFile}
                     onRemove={removeComposerFileFromDraft}
                     onPreviewFileIdChange={setPreviewFileId}

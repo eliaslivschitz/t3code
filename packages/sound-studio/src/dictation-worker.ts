@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 // Dictation through the drawn steps on the phone itself, with the runner that servers use.
 import type { FromStepsPage, ToStepsPage } from "@t3tools/client-runtime/voice-input";
+import { MAX_PREVIEW_BYTES } from "@t3tools/client-runtime/voice-input/drawn-steps";
 import { filesOf } from "@t3tools/sound-studio/chain";
 import {
   askOf,
@@ -138,12 +139,16 @@ function open({
         )
       : undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
+  let previewBytes = 0;
   const host: StepsHost = {
     assistant: !!assistant,
     ...(previewAudio &&
       !assistant && {
         recognitionAudio: (samples: Float32Array) => {
-          if (samples.length) post({ op: "audio", key, pcm: base64(pcm16(samples)) });
+          // Send the crossing chunk so older receivers discard the entire preview.
+          if (!samples.length || previewBytes > MAX_PREVIEW_BYTES) return;
+          previewBytes += samples.length * 2;
+          post({ op: "audio", key, pcm: base64(pcm16(samples)) });
         },
       }),
     profile: learning,

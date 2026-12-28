@@ -16,6 +16,19 @@ export const RECORDING_PLAYER = {
   unavailable: msg("Pipeline audio unavailable"),
 };
 
+/** Signed recording URLs can expire while the player is open. Local files keep their own URL. */
+export async function recordingReplayUrl(
+  uri: string,
+  refresh: (() => Promise<string | null>) | undefined,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const source = refresh ? await refresh() : uri;
+  signal.throwIfAborted();
+  if (!source) throw new Error("Recording unavailable");
+  return source;
+}
+
 // Reprocessing is explicit. It must never update a voice profile, send a rewrite request,
 // or overwrite the caption made when the recording was sent.
 export async function replayRecording(

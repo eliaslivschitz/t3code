@@ -202,7 +202,8 @@ const USUAL = ["mic > engine > draft"],
           ? "זיהוי מהשמע המקורי."
           : noise === "before"
             ? "מנקים רעש ואז מזהים את הקול שלך."
-            : "מזהים את הקול שלך ואז מנקים את מה שעבר.") + " עברית חיה. למידה מקומית אחרי שליחה.",
+            : "מזהים את הקול שלך ואז מנקים את מה שעבר.") +
+        " עברית חיה. למידה מקומית אחרי שליחה. בחירה במסלול משותף מסנכרנת את דגימת הקול לשרת בהגדרות.",
       cards: {
         voiceprint: { model: "spk-base", threshold: 0.45, span: 1.5, verify: true, learn: true },
         "gate-audio": { before: 0, invert: false },
@@ -229,7 +230,7 @@ const USUAL = ["mic > engine > draft"],
       title: "רוח · זיהוי קול ברצף",
       quickPick: true,
       local: true,
-      note: "זיהוי הקול השמור לאורך כמה שניות וחיתוך רעשי רוח לפני התמלול. מוסיף חצי שנייה ועלול להעביר חלק מדיבור סמוך.",
+      note: "זיהוי הקול השמור לאורך כמה שניות וחיתוך רעשי רוח לפני התמלול. מוסיף חצי שנייה ועלול להעביר חלק מדיבור סמוך. בחירה במסלול משותף מסנכרנת את דגימת הקול לשרת בהגדרות.",
       cards: {
         voiceprint: {
           model: "spk-base",
@@ -312,7 +313,7 @@ const USUAL = ["mic > engine > draft"],
       note: "אימות קול לפני מנוע ההכתבה הרגיל. נדרש קול שמור. אם אי אפשר לאמת, ההכתבה נעצרת.",
       // A previous canvas can leave an inverted gate or an unverified speaker check behind.
       cards: {
-        voiceprint: { verify: true, learn: false },
+        voiceprint: { verify: true, learn: false, threshold: 0.45, span: 1.5 },
         "gate-audio": { before: 0, invert: false },
       },
       way: ["mic > gate-audio > engine > draft", "mic > voiceprint > gate/gate-audio"],
