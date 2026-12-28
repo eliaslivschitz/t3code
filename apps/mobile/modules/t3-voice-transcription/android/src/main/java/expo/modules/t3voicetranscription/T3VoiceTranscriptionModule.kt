@@ -30,6 +30,7 @@ import kotlin.coroutines.suspendCoroutine
 class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val hexRecorders = ConcurrentHashMap<String, HexPcmRecorder>()
+  private var dictationStop: (() -> Unit)? = null
   private val hangUp: () -> Unit = {
     duplex.value.hangUp {
       sendEvent("onLiveCallHangUp", emptyMap<String, Any>())
@@ -49,7 +50,7 @@ class T3VoiceTranscriptionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
-    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded", "onLiveDuplexAudioPaused", "onLiveCallHangUp", "onFloatingDictation", "onStopThreadRecording")
 
     AsyncFunction("listenForDictation") { enabled: Boolean, ticket: String? ->
       if (Build.VERSION.SDK_INT >= 33) {
@@ -61,6 +62,29 @@ class T3VoiceTranscriptionModule : Module() {
 
     AsyncFunction("updateDictation") { id: String, phase: String, value: String ->
       if (Build.VERSION.SDK_INT >= 33) DictationService.update(id, phase, value)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("startThreadRecordingService") { id: String, title: String, label: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || dictationStop != null ||
+          (activity as? LifecycleOwner)?.lifecycle?.currentState != Lifecycle.State.RESUMED) {
+        promise.resolve(false)
+      } else {
+        val stop: () -> Unit = {
+          dictationStop = null
+          sendEvent("onStopThreadRecording", mapOf("id" to id))
+        }
+        dictationStop = stop
+        LiveCallService.start(activity, title, "", label, stop, dictation = true) { started ->
+          if (!started && dictationStop === stop) dictationStop = null
+          promise.resolve(started)
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stopThreadRecordingService") {
+      dictationStop?.let { LiveCallService.stop(it) }
+      dictationStop = null
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("startLiveCallService") { title: String, text: String, label: String, promise: Promise ->
@@ -120,6 +144,7 @@ class T3VoiceTranscriptionModule : Module() {
     OnDestroy {
       WebSocketModule.setCustomClientBuilder(null)
       LiveCallService.stop(hangUp)
+      dictationStop?.let { LiveCallService.stop(it) }
       if (duplex.isInitialized()) duplex.value.stop()
       hexRecorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()

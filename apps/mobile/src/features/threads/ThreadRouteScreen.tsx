@@ -1,3 +1,5 @@
+import { assistantInbox, isAssistantInbox } from "@t3tools/shared/assistantInbox";
+import { previousLiteThreadId } from "../connection/lite";
 import { LiteAssistantContext } from "../connection/LiteAssistantContext";
 import { LiteAssistantCall } from "../voice-input/LiteAssistantCall";
 import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
@@ -1704,6 +1706,11 @@ function ThreadRouteContent(
     );
   }
 
+  const personalLite =
+    lite &&
+    selectedThread.environmentId === assistantInbox.environmentId &&
+    selectedThread.projectId === assistantInbox.projectId;
+  const previousLite = personalLite && selectedThread.id === previousLiteThreadId;
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   const live = liveTools(selectedThread, selectedThreadCreation !== null, !!missingWorkspace);
   return (
@@ -1733,7 +1740,31 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : lite ? (
             <AppBar
-              title={selectedThread.lineage.sideChat ? selectedThread.title : gt`T3 Assistant`}
+              title={
+                selectedThread.lineage.sideChat || previousLite
+                  ? selectedThread.title
+                  : gt`T3 Assistant`
+              }
+              onBack={
+                previousLite && navigation.canGoBack() ? () => navigation.goBack() : undefined
+              }
+              actions={
+                personalLite && isAssistantInbox(selectedThread)
+                  ? [
+                      {
+                        icon: "clock",
+                        accessibilityLabel: gt`History`,
+                        onPress: () =>
+                          navigation.dispatch(
+                            StackActions.push("Thread", {
+                              environmentId: selectedThread.environmentId,
+                              threadId: previousLiteThreadId,
+                            }),
+                          ),
+                      },
+                    ]
+                  : undefined
+              }
               subtitle={delayedConnectionLabel}
               trailing={
                 selectedThread.lineage.sideChat ? (
@@ -1788,7 +1819,11 @@ function ThreadRouteContent(
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
         floatingCall={
-          lite && canOperateThread && !missingWorkspace && selectedThreadCreation === null ? (
+          lite &&
+          !(previousLite && navigation.canGoBack()) &&
+          canOperateThread &&
+          !missingWorkspace &&
+          selectedThreadCreation === null ? (
             <LiteAssistantCall thread={selectedThread} options={live} />
           ) : null
         }

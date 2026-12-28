@@ -2,6 +2,9 @@ import { act, useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
+vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: { appVariant: "plus" } } } }));
+vi.mock("gt-react-native", () => ({ useGT: () => (parts: TemplateStringsArray) => parts[0] }));
+
 vi.mock("expo", () => ({
   requireNativeModule: () => ({}),
   requireOptionalNativeModule: () => null,
@@ -11,7 +14,7 @@ import type { DraftCorrectionEdit } from "@t3tools/client-runtime/voice-input";
 
 const harness = vi.hoisted(() => ({
   session: null as import("./voiceInputSession").VoiceInputSession | null,
-  hexLiveSession: { isActive: false },
+  hexLiveSession: { isActive: false, ownerBlurred: vi.fn() },
   correctionOwnerKey: null as string | null,
   correctionResetGeneration: null as number | null,
   correctionState: null as string | null,
@@ -156,6 +159,7 @@ it("unfocuses a hidden composer so the global dictation controls can show", () =
 
   voice.render(true);
   expect(voice.isFocused()).toBe(false);
+  expect(harness.hexLiveSession.ownerBlurred).toHaveBeenCalledWith("thread-1");
 
   voice.render(false);
   expect(voice.isFocused()).toBe(true);

@@ -6,7 +6,18 @@ export type LiveCallNotification = {
   readonly hangUp: string;
 };
 
+export type ThreadRecordingNotification = {
+  readonly title: string;
+  readonly stop: string;
+};
+
 type LiveDuplexModule = {
+  startThreadRecordingService?(id: string, title: string, stop: string): Promise<boolean>;
+  stopThreadRecordingService?(): Promise<void>;
+  addListener(
+    event: "onStopThreadRecording",
+    listener: (event: { id: string }) => void,
+  ): { remove(): void };
   startLiveCallService?(title: string, text: string, hangUp: string): Promise<boolean>;
   isLiveDuplexAudioAvailable(): boolean;
   prepareLiveDuplexAudio(): Promise<boolean | undefined>;
@@ -31,6 +42,32 @@ type LiveDuplexModule = {
 };
 
 const native = requireOptionalNativeModule<LiveDuplexModule>("T3VoiceTranscription");
+
+let recordingId = 0;
+
+export function keepThreadRecording(notification: ThreadRecordingNotification, stop: () => void) {
+  if (!native?.startThreadRecordingService || !native.stopThreadRecordingService) return null;
+  const id = String(++recordingId);
+  let ready = false;
+  let released = false;
+  const subscription = native.addListener("onStopThreadRecording", (event) => {
+    if (!released && event.id === id) stop();
+  });
+  void native.startThreadRecordingService(id, notification.title, notification.stop).then(
+    (started) => {
+      ready = started;
+    },
+    () => {},
+  );
+  return {
+    ready: () => ready && !released,
+    release: () => {
+      released = true;
+      subscription.remove();
+      void native.stopThreadRecordingService?.().catch(() => {});
+    },
+  };
+}
 
 export function isLiveDuplexAudioAvailable(): boolean {
   return (

@@ -178,7 +178,7 @@ function EdgeDictationPill() {
               accessibilityLabel={presentation.statusLabel ?? label}
               accessibilityRole="button"
               className="min-w-0 flex-1 justify-center self-stretch active:opacity-70"
-              onPress={() => voice.session.openDraft()}
+              onPress={voice.openDraft}
             >
               <Text className="text-xs text-danger-foreground" numberOfLines={1}>
                 {presentation.statusLabel}
@@ -216,7 +216,7 @@ function EdgeDictationPill() {
               accessibilityRole="button"
               className="h-[30px] justify-center px-2 active:opacity-70"
               hitSlop={{ top: 6, bottom: 6, left: 6 }}
-              onPress={() => voice.session.openDraft()}
+              onPress={voice.openDraft}
             >
               <CompactVoiceWaveform audioLevels={voice.audioLevels} />
             </Pressable>

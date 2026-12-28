@@ -25,6 +25,7 @@ class LiveCallService : Service() {
     val title: String,
     val text: String,
     val label: String,
+    val dictation: Boolean,
     val hangUp: () -> Unit,
     var started: ((Boolean) -> Unit)?,
   ) {
@@ -85,6 +86,7 @@ class LiveCallService : Service() {
     active?.takeIf { it.service === this }?.let {
       active = null
       it.finishStart(false)
+      if (it.dictation) it.hangUp()
     }
     release()
     super.onDestroy()
@@ -113,7 +115,7 @@ class LiveCallService : Service() {
       .setUsesChronometer(true)
       .setOngoing(true)
       .setSilent(true)
-      .setCategory(Notification.CATEGORY_CALL)
+      .setCategory(if (call.dictation) Notification.CATEGORY_SERVICE else Notification.CATEGORY_CALL)
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .build()
   }
@@ -133,6 +135,7 @@ class LiveCallService : Service() {
       text: String,
       label: String,
       hangUp: () -> Unit,
+      dictation: Boolean = false,
       started: (Boolean) -> Unit,
     ) {
       if (activity.isFinishing || activity.isDestroyed ||
@@ -140,10 +143,21 @@ class LiveCallService : Service() {
         started(false)
         return
       }
-      active?.let { finish(it) }
+      if (dictation) {
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        if (active != null || !manager.areNotificationsEnabled() ||
+            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+          started(false)
+          return
+        }
+      }
+      active?.let {
+        finish(it)
+        if (it.dictation) it.hangUp()
+      }
       val back = Intent.makeMainActivity(activity.componentName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      val call = Call(++nextId, back, title, text, label, hangUp, started)
+      val call = Call(++nextId, back, title, text, label, dictation, hangUp, started)
       active = call
       try {
         // The activity is visible. A regular start lets us report a failed promotion without a foreground deadline.

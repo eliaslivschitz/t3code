@@ -24,6 +24,7 @@ import {
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
+import { keepThreadRecording, type ThreadRecordingNotification } from "./liveDuplexAudio";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { voiceMessageRecorder } from "./voiceMessageRecorder";
 import { HexLiveMobileSession } from "./hexLiveMobileSession";
@@ -124,9 +125,13 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let releaseLegacyRecording: (() => Promise<void>) | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+  let notification: ThreadRecordingNotification | undefined;
+  let service: ReturnType<typeof keepThreadRecording> = null;
   const permission = createVoiceRecordingPermission(() => {
-    void session.appMovedToBackground();
-    hexLiveSession.appMovedToBackground();
+    void session.appMovedToBackground(!!service?.ready() && session.notification === notification);
+    hexLiveSession.appMovedToBackground(
+      !!service?.ready() && hexLiveSession.notification === notification,
+    );
   });
   // True only during acquire. The displaced token cancels synchronously, and that cancel
   // must not abort the recording that is taking the session from Hex.
@@ -269,6 +274,23 @@ export const voiceInputAtom = Atom.make((get) => {
       endHandoff = undefined;
     }
   };
+  const updateNotification = () => {
+    const next = hexLiveSession.notification ?? session.notification;
+    if (next === notification) return;
+    service?.release();
+    notification = next;
+    service = next
+      ? keepThreadRecording(next, () => {
+          if (hexLiveSession.notification === next) hexLiveSession.appMovedToBackground();
+          if (session.notification === next) {
+            void session.appMovedToBackground(true);
+            void session.controller.stop();
+          }
+        })
+      : null;
+  };
+  session.subscribe(updateNotification);
+  hexLiveSession.subscribe(updateNotification);
   session.subscribe(holdRestart);
   hexLiveSession.subscribe(holdRestart);
   get.subscribe(voiceRouteAtom, () => {
@@ -295,6 +317,8 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   get.addFinalizer(() => {
     permission.dispose();
+    service?.release();
+    service = null;
     hexLiveSession.dispose();
     session.dispose();
     endHandoff?.();
@@ -325,7 +349,8 @@ export function useGlobalVoiceInput() {
     elapsedSeconds: activeElapsedSeconds,
     ownerFocused: activeOwnerKey !== null && batchSnapshot.focusedOwners.has(activeOwnerKey),
     isAvailable: isTranscriberAvailable || isHexLiveAvailable,
-    canRetry: !batchSnapshot.rawAudio && isTranscriberAvailable,
+    canRetry: !hexActive && !batchSnapshot.rawAudio && isTranscriberAvailable,
+    openDraft: () => (hexActive ? hexLiveSession : session).openDraft(),
     isHexLiveAvailable,
     isHexLiveActive: hexActive,
     heldPreview: hexActive ? hexSnapshot.preview : undefined,

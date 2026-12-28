@@ -1,4 +1,4 @@
-// The personal build uses a separate inbox from Lite. Titles and sidebar state can change.
+// The personal clients share this inbox even if its title or sidebar state changes.
 export const assistantInbox = {
   environmentId: "db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6",
   projectId: "d281fbc4-f90e-4a2b-b8eb-0a435951bdba",

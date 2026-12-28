@@ -1,4 +1,10 @@
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
+
+export const previousLiteThreadId = "mcp:eee9fb48-92b6-486c-8fae-221736d7301c";
 export const liteEnvironmentId =
-  process.env.EXPO_PUBLIC_T3_LITE_ENVIRONMENT ?? "db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6";
+  process.env.EXPO_PUBLIC_T3_LITE_ENVIRONMENT ?? assistantInbox.environmentId;
 export const liteThreadId =
-  process.env.EXPO_PUBLIC_T3_LITE_THREAD ?? "mcp:eee9fb48-92b6-486c-8fae-221736d7301c";
+  process.env.EXPO_PUBLIC_T3_LITE_THREAD ??
+  (liteEnvironmentId === assistantInbox.environmentId
+    ? assistantInbox.threadId
+    : previousLiteThreadId);

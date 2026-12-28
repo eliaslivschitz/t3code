@@ -635,9 +635,10 @@ it("keeps a failed correction editable and does not send it", async () => {
   }
 });
 
-it.each([true, false])(
-  "sends a quiet recording only after the final speaker check passes (%s)",
-  async (verifiedQuiet) => {
+it.each(["verified", "unverified", "left draft", "background", "left while sending"] as const)(
+  "only sends a verified dictation while still in the original draft (%s)",
+  async (scenario) => {
+    const verifiedQuiet = scenario !== "unverified";
     let quiet: (() => void) | undefined;
     const onDraft = vi.fn();
     const sendAfterQuiet = vi.fn();
@@ -667,12 +668,28 @@ it.each([true, false])(
     );
     try {
       setDraft("");
-      await session.start({ ...target, sendAfterQuiet });
-      expect(quiet).toBeDefined();
-      quiet?.();
+      const open = vi.fn();
+      const submit = vi.fn();
+      await session.start({ ...target, open, sendAfterQuiet });
+      session.ownerBlurred("unrelated");
+      if (scenario === "left draft") {
+        session.ownerBlurred(target.ownerKey);
+        session.openDraft();
+        expect(open).toHaveBeenCalledOnce();
+      }
+      if (scenario === "background") session.appMovedToBackground(true);
+      expect(session.getSnapshot().state.phase).toBe("recording");
+      if (scenario === "left while sending") {
+        expect(session.queueSubmission(target.ownerKey, submit)).toBe(true);
+        session.ownerBlurred(target.ownerKey);
+      } else {
+        expect(quiet).toBeDefined();
+        quiet?.();
+      }
       await session.stop();
       expect(onDraft).toHaveBeenCalledWith("here", target.ownerKey, "hello");
-      expect(sendAfterQuiet).toHaveBeenCalledTimes(verifiedQuiet ? 1 : 0);
+      expect(submit).not.toHaveBeenCalled();
+      expect(sendAfterQuiet).toHaveBeenCalledTimes(scenario === "verified" ? 1 : 0);
     } finally {
       session.dispose();
       vi.unstubAllGlobals();

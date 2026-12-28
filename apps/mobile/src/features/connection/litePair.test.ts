@@ -27,7 +27,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { CONNECTION_CATALOG_KEY } from "../../connection/catalog-store";
 import * as ConnectionStorage from "../../connection/storage";
 import { MobileSecureStorage } from "../../persistence/mobile-secure-storage";
-import { liteEnvironmentId } from "./lite";
+import { assistantInbox } from "@t3tools/shared/assistantInbox";
+import { liteEnvironmentId, liteThreadId, previousLiteThreadId } from "./lite";
 import { decodeLiteRequest } from "./litePair";
 import { ensureLiteSession, registerLitePairingLink } from "./litePairClient";
 import { issueLiteGrant } from "./litePairHost";
@@ -191,6 +192,12 @@ function launch(storage: Map<string, string>, fetch: typeof globalThis.fetch, li
 }
 
 describe("the Lite session handoff", () => {
+  it("opens the same personal inbox as Plus and keeps the old conversation distinct", () => {
+    expect(liteEnvironmentId).toBe(assistantInbox.environmentId);
+    expect(liteThreadId).toBe(assistantInbox.threadId);
+    expect(previousLiteThreadId).not.toBe(liteThreadId);
+  });
+
   it.effect("pairs without Plus, then renews the saved proof-bound session on restart", () =>
     Effect.gen(function* () {
       nativeRequest.mockReset().mockRejectedValue(new Error("plus_missing"));

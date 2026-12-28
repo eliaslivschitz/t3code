@@ -1,3 +1,4 @@
+import type { ThreadRecordingNotification } from "./liveDuplexAudio";
 import {
   getEnvironmentSpeechStreamUrl,
   openHexLiveStream,
@@ -71,6 +72,8 @@ async function openStream(route: HexLiveMobileRoute, input: LiveStreamInput) {
 }
 
 export type HexLiveMobileTarget = {
+  readonly notification?: ThreadRecordingNotification | undefined;
+  readonly open?: () => void;
   readonly sendAfterQuiet?: (text: string) => void;
   readonly ownerKey: string;
   readonly label?: string;
@@ -112,6 +115,7 @@ type ActiveRun = {
   pullPromise: Promise<void> | null;
   liveState: MobileLiveDictationState;
   quietStop: boolean;
+  leftDraft: boolean;
   ending: "finish" | "cancel" | null;
   finishPromise: Promise<boolean> | null;
   failurePromise: Promise<void> | null;
@@ -141,6 +145,7 @@ export class HexLiveMobileSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private openTarget?: () => void;
   private correctionToken = 0;
   private dismissedCorrectionToken: number | null = null;
 
@@ -169,6 +174,7 @@ export class HexLiveMobileSession {
   }
 
   private publish(next: HexLiveMobileSnapshot): void {
+    if (next.state.phase === "idle") this.openTarget = undefined;
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
@@ -320,6 +326,7 @@ export class HexLiveMobileSession {
       pullPromise: null,
       liveState: createMobileLiveDictationState(initialText, initialSelection),
       quietStop: false,
+      leftDraft: false,
       ending: null,
       finishPromise: null,
       failurePromise: null,
@@ -330,6 +337,7 @@ export class HexLiveMobileSession {
       sessionId: "",
       held: { add: "", tentative: "" },
     };
+    this.openTarget = target.open;
     this.run = run;
     this.correctionToken += 1;
     clearComposerCorrectionUndo({ ownerKey: target.ownerKey });
@@ -688,6 +696,7 @@ export class HexLiveMobileSession {
       });
       if (shouldSubmit && submit) submit();
       else if (
+        !run.leftDraft &&
         verifiedText.trim() &&
         run.sendState === "idle" &&
         writeConfirmed &&
@@ -714,9 +723,26 @@ export class HexLiveMobileSession {
     return true;
   }
 
-  /** Backgrounding stops capture cleanly and preserves all received text. */
-  appMovedToBackground(): void {
-    if (!this.run || this.run.ending !== null) return;
+  get notification() {
+    return this.snapshot.state.phase === "recording" ? this.run?.target?.notification : undefined;
+  }
+
+  openDraft(): void {
+    if (this.snapshot.ownerKey !== null) this.openTarget?.();
+  }
+
+  ownerBlurred(ownerKey: string): void {
+    const run = this.run;
+    if (!run || run.target.ownerKey !== ownerKey) return;
+    run.leftDraft = true;
+    run.pendingSubmit = null;
+    run.sendState = "idle";
+  }
+
+  appMovedToBackground(keepRecording = false): void {
+    if (!this.run) return;
+    this.ownerBlurred(this.run.target.ownerKey);
+    if (keepRecording || this.run.ending !== null) return;
     void this.stop();
   }
 

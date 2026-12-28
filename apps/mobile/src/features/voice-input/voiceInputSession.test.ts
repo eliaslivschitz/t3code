@@ -491,25 +491,33 @@ describe("global voice input", () => {
     },
   );
 
-  it("saves a voice message with its visible local caption on Home without writing into the draft", async () => {
-    const { session, recorder, prepare } = createSession();
-    const commit = vi.fn();
-    const attach = vi.fn(async () => {});
-    await session.start({
-      ...createVoiceInputTarget("draft", () => "typed", commit, { start: 5, end: 5 }),
-      recordingHandler: attach,
-    });
-    session.showCaption("בוקר טוב");
-    expect(session.getSnapshot().caption).toBe("בוקר טוב");
-    await session.appMovedToBackground();
-    expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "בוקר טוב");
-    expect(recorder.stop).toHaveBeenCalledOnce();
-    expect(prepare).not.toHaveBeenCalled();
-    expect(commit).not.toHaveBeenCalled();
-    session.showCaption("late");
-    expect(session.getSnapshot().state.phase).toBe("idle");
-    expect(session.getSnapshot().caption).toBeUndefined();
-  });
+  it.each([true, false])(
+    "saves a voice message without submitting after Home (service ready: %s)",
+    async (ready) => {
+      const { session, recorder, prepare } = createSession();
+      const commit = vi.fn();
+      const attach = vi.fn(async () => {});
+      await session.start({
+        ...createVoiceInputTarget("draft", () => "typed", commit, { start: 5, end: 5 }),
+        recordingHandler: attach,
+      });
+      session.showCaption("בוקר טוב");
+      expect(session.getSnapshot().caption).toBe("בוקר טוב");
+      await session.appMovedToBackground(ready);
+      if (ready) {
+        expect(recorder.stop).not.toHaveBeenCalled();
+        expect(session.getSnapshot().state.phase).toBe("recording");
+        await session.controller.stop();
+      }
+      expect(attach).toHaveBeenCalledWith(recorder.uri, expect.anything(), "בוקר טוב");
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(prepare).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+      session.showCaption("late");
+      expect(session.getSnapshot().state.phase).toBe("idle");
+      expect(session.getSnapshot().caption).toBeUndefined();
+    },
+  );
 
   it("keeps a manual voice edit when late captions arrive and resets on the next recording", async () => {
     const { session, recorder } = createSession();

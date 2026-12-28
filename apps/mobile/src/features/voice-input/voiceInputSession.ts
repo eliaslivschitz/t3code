@@ -1,3 +1,4 @@
+import type { ThreadRecordingNotification } from "./liveDuplexAudio";
 import {
   VoiceInputController,
   isFloatingDictation,
@@ -18,6 +19,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
+  readonly notification?: ThreadRecordingNotification | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
@@ -213,6 +215,10 @@ export class VoiceInputSession {
     return this.target?.label ?? null;
   }
 
+  get notification() {
+    return this.snapshot.state.phase === "recording" ? this.target?.notification : undefined;
+  }
+
   openDraft(): void {
     this.target?.open?.();
   }
@@ -246,9 +252,13 @@ export class VoiceInputSession {
     }
   }
 
-  appMovedToBackground() {
-    if (this.snapshot.rawAudio && this.snapshot.state.phase === "recording") {
+  appMovedToBackground(keepRecording = false) {
+    if (this.pendingSend) {
       this.pendingSend = null;
+      this.publish({ ...this.snapshot, pendingSendOwnerKey: null });
+    }
+    if (keepRecording && this.snapshot.state.phase === "recording") return;
+    if (this.snapshot.rawAudio && this.snapshot.state.phase === "recording") {
       return this.controller.stop();
     }
     return this.controller.appMovedToBackground();
