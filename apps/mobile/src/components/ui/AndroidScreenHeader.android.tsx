@@ -3,7 +3,7 @@ import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
@@ -64,8 +64,7 @@ export function AndroidScreenHeader(props: {
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
   const inFormSheet = use(RoutedFormSheetContext);
-  const reduceMotion = useReducedMotion();
-  const hidden = useChromeHidden() && !reduceMotion && !inFormSheet && !props.embedded;
+  const hidden = useChromeHidden() && !inFormSheet && !props.embedded;
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(

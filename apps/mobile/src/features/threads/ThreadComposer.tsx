@@ -94,7 +94,6 @@ import Animated, {
   type SharedValue,
   useAnimatedReaction,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
@@ -1593,11 +1592,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [hasHeight, setHasHeight] = useState(false);
   const measuredHeight = useSharedValue(0);
   const openHeight = useSharedValue(0);
-  const reduceMotion = useReducedMotion();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const collapsed =
     useChromeHidden() &&
-    !reduceMotion &&
     hasHeight &&
     !magicAnchor &&
     !isFocused &&

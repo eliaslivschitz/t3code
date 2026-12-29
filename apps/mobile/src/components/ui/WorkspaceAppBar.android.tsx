@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
@@ -159,8 +159,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
-  const reduceMotion = useReducedMotion();
-  const hidden = useChromeHidden() && !searching && !reduceMotion;
+  const hidden = useChromeHidden() && !searching;
   const collapse = useChromeCollapseProgress(hidden);
   const barMotion = useAnimatedStyle(() => ({
     height: (height + paddingBottom) * (1 - collapse.get()),
