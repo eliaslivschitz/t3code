@@ -82,8 +82,18 @@ function formBody(body: BodyInit | null | undefined) {
 }
 
 interface StoredCatalog {
-  profiles: Array<{ httpBaseUrl: string }>;
+  targets: Array<{ _tag: string; environmentId: string; label: string; connectionId: string }>;
+  profiles: Array<{
+    _tag?: string;
+    connectionId?: string;
+    environmentId?: string;
+    label?: string;
+    httpBaseUrl: string;
+    wsBaseUrl?: string;
+    learned?: boolean;
+  }>;
   credentials: Array<{
+    connectionId?: string;
     credential: {
       _tag: string;
       accessToken?: string;
@@ -91,6 +101,7 @@ interface StoredCatalog {
       token?: string;
     };
   }>;
+  lastConnectedRoutes?: Array<{ environmentId: string; routeId: string }>;
 }
 
 function readCatalog(storage: Map<string, string>): StoredCatalog {
@@ -533,5 +544,198 @@ describe("the Lite session handoff", () => {
       expect(yield* launch(new Map(), fetch).pipe(Effect.flip)).toMatchObject({ code: "failed" });
       expect(fetch).not.toHaveBeenCalled();
     }),
+  );
+
+  it.effect(
+    "renews an existing Lite session over a reachable alternate route without asking Plus",
+    () =>
+      Effect.gen(function* () {
+        const storage = new Map<string, string>();
+        expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+        const saved = readCatalog(storage);
+        const baseId = saved.targets[0]!.connectionId;
+        const lanUrl = "http://192.168.50.213:3773/";
+        const relayUrl = "https://relay.example/";
+        const learnedId = `learned:${liteEnvironmentId}:${relayUrl}@${baseId}`;
+        saved.profiles[0]!.httpBaseUrl = lanUrl;
+        saved.targets.push({
+          _tag: "BearerConnectionTarget",
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          connectionId: learnedId,
+        });
+        saved.profiles.push({
+          _tag: "BearerConnectionProfile",
+          connectionId: learnedId,
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          httpBaseUrl: relayUrl,
+          wsBaseUrl: "wss://relay.example/",
+          learned: true,
+        });
+        writeCatalog(storage, saved);
+
+        nativeRequest.mockReset().mockRejectedValue(new Error("should_not_handoff"));
+        const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+          const url = String(input);
+          if (url.startsWith(lanUrl)) throw new TypeError("lan unreachable");
+          if (url === relayUrl + ".well-known/t3/environment") return environmentResponse();
+          expect(url).toBe(relayUrl + "oauth/token");
+          expect(formBody(init?.body).get("subject_token")).toBe("lite-session");
+          return accessTokenResponse("renewed-over-relay");
+        });
+
+        expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+        expect(nativeRequest).not.toHaveBeenCalled();
+        const updated = readCatalog(storage);
+        expect(updated.credentials).toHaveLength(1);
+        expect(updated.credentials[0]?.credential.accessToken).toBe("renewed-over-relay");
+        expect(updated.lastConnectedRoutes).toEqual([
+          { environmentId: liteEnvironmentId, routeId: learnedId },
+        ]);
+      }),
+  );
+
+  it.effect("refuses to send an HTTPS-paired token over a learned plain-HTTP LAN route", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      const baseId = saved.targets[0]!.connectionId;
+      const lanUrl = "http://192.168.50.213:3773/";
+      const learnedId = `learned:${liteEnvironmentId}:${lanUrl}@${baseId}`;
+      saved.targets.push({
+        _tag: "BearerConnectionTarget",
+        environmentId: liteEnvironmentId,
+        label: "Desk",
+        connectionId: learnedId,
+      });
+      saved.profiles.push({
+        _tag: "BearerConnectionProfile",
+        connectionId: learnedId,
+        environmentId: liteEnvironmentId,
+        label: "Desk",
+        httpBaseUrl: lanUrl,
+        wsBaseUrl: "ws://192.168.50.213:3773/",
+        learned: true,
+      });
+      writeCatalog(storage, saved);
+
+      nativeRequest.mockReset().mockRejectedValueOnce({ code: "plus_missing" });
+      const dialed: string[] = [];
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input);
+        dialed.push(url);
+        if (url.startsWith(host)) throw new TypeError("https unreachable");
+        return environmentResponse();
+      });
+
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(dialed.some((url) => url.startsWith(lanUrl))).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "falls through a rejected older route credential to a valid newer route credential without asking Plus",
+    () =>
+      Effect.gen(function* () {
+        const storage = new Map<string, string>();
+        expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+        const saved = readCatalog(storage);
+        const newerId = "bearer:newer-lite";
+        const newerUrl = "https://relay.example/";
+        saved.targets.push({
+          _tag: "BearerConnectionTarget",
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          connectionId: newerId,
+        });
+        saved.profiles.push({
+          _tag: "BearerConnectionProfile",
+          connectionId: newerId,
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          httpBaseUrl: newerUrl,
+          wsBaseUrl: "wss://relay.example/",
+        });
+        saved.credentials.push({
+          connectionId: newerId,
+          credential: {
+            _tag: "DpopConnectionCredential",
+            accessToken: "newer-lite-session",
+            expiresAtEpochMs: 1_000,
+          },
+        });
+        saved.lastConnectedRoutes = [
+          { environmentId: liteEnvironmentId, routeId: saved.targets[0]!.connectionId },
+        ];
+        writeCatalog(storage, saved);
+
+        nativeRequest.mockReset().mockRejectedValue(new Error("should_not_handoff"));
+        const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/.well-known/t3/environment")) return environmentResponse();
+          const subjectToken = formBody(init?.body).get("subject_token");
+          if (subjectToken === "lite-session") return rejectedCredentialResponse();
+          expect(subjectToken).toBe("newer-lite-session");
+          return accessTokenResponse("renewed-newer-session");
+        });
+
+        expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+        expect(nativeRequest).not.toHaveBeenCalled();
+        const updated = readCatalog(storage);
+        expect(
+          updated.credentials.find((entry) => entry.connectionId === newerId)?.credential
+            .accessToken,
+        ).toBe("renewed-newer-session");
+        expect(updated.lastConnectedRoutes).toEqual([
+          { environmentId: liteEnvironmentId, routeId: newerId },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "tries another route sharing the same credential when a route-specific 401 rejects the first URL",
+    () =>
+      Effect.gen(function* () {
+        const storage = new Map<string, string>();
+        expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+        const saved = readCatalog(storage);
+        const baseId = saved.targets[0]!.connectionId;
+        const relayUrl = "https://relay.example/";
+        const learnedId = `learned:${liteEnvironmentId}:${relayUrl}@${baseId}`;
+        saved.targets.push({
+          _tag: "BearerConnectionTarget",
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          connectionId: learnedId,
+        });
+        saved.profiles.push({
+          _tag: "BearerConnectionProfile",
+          connectionId: learnedId,
+          environmentId: liteEnvironmentId,
+          label: "Desk",
+          httpBaseUrl: relayUrl,
+          wsBaseUrl: "wss://relay.example/",
+          learned: true,
+        });
+        saved.lastConnectedRoutes = [{ environmentId: liteEnvironmentId, routeId: baseId }];
+        writeCatalog(storage, saved);
+
+        nativeRequest.mockReset().mockRejectedValue(new Error("should_not_handoff"));
+        const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+          const url = String(input);
+          if (url.endsWith("/.well-known/t3/environment")) return environmentResponse();
+          if (url === host + "oauth/token") return rejectedCredentialResponse();
+          expect(url).toBe(relayUrl + "oauth/token");
+          return accessTokenResponse("renewed-via-second-url");
+        });
+
+        expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+        expect(nativeRequest).not.toHaveBeenCalled();
+        expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe(
+          "renewed-via-second-url",
+        );
+      }),
   );
 });

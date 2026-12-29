@@ -5,11 +5,14 @@ import {
 import {
   BearerConnectionProfile,
   ConnectionOnboarding,
+  type ConnectionRoute,
   CredentialStore,
   DpopConnectionCredential,
   EnvironmentRegistry,
   ProfileStore,
   credentialConnectionId,
+  isNearbyAddress,
+  sendsTokenInClear,
   type ConnectionCredential,
 } from "@t3tools/client-runtime/connection";
 import {
@@ -42,7 +45,8 @@ interface LiteConnectionModule {
 }
 
 interface SavedLiteSession {
-  readonly connectionId: string;
+  readonly routeId: string;
+  readonly credentialId: string;
   readonly httpBaseUrl: string;
   readonly credential: ConnectionCredential;
 }
@@ -51,31 +55,56 @@ interface SavedLiteSession {
 type SavedLiteDecision = "keep" | "replace" | "replace-or-keep";
 
 const SAVED_SESSION_PROBE_MS = 6_000;
+const SAVED_NEARBY_PROBE_MS = 1_500;
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 
-const findSavedLiteSession = Effect.fn("mobile.findSavedLiteSession")(function* (
+const findSavedLiteSessions = Effect.fn("mobile.findSavedLiteSessions")(function* (
   environmentId: EnvironmentId,
 ) {
   const targets = yield* Persistence.ConnectionTargetStore;
   const credentials = yield* CredentialStore.ConnectionCredentialStore;
   const profiles = yield* ProfileStore.ConnectionProfileStore;
+  const lastConnectedRoute = (yield* targets.listLastConnectedRoutes).get(environmentId);
+  const environmentRoutes: ConnectionRoute[] = [];
   for (const target of yield* targets.list) {
     if (target.environmentId !== environmentId || target._tag !== "BearerConnectionTarget")
       continue;
-    // A learned route borrows another route's credential, so it is not the saved session.
-    if (credentialConnectionId(target.connectionId) !== target.connectionId) continue;
-    const credential = yield* credentials.get(target.connectionId);
-    if (Option.isNone(credential)) continue;
     const profile = yield* profiles.get(target.connectionId);
-    const httpBaseUrl =
-      Option.isSome(profile) && isBearerProfile(profile.value) ? profile.value.httpBaseUrl : "";
-    return {
-      connectionId: target.connectionId,
+    environmentRoutes.push({ target, profile });
+  }
+  const candidates: SavedLiteSession[] = [];
+  const seenRouteKeys = new Set<string>();
+  for (const route of environmentRoutes) {
+    if (route.target._tag !== "BearerConnectionTarget") continue;
+    if (sendsTokenInClear(environmentRoutes, route)) continue;
+    const credentialId = credentialConnectionId(route.target.connectionId);
+    const credential = yield* credentials.get(credentialId);
+    if (Option.isNone(credential)) continue;
+    const profile = Option.getOrNull(route.profile);
+    const httpBaseUrl = profile && isBearerProfile(profile) ? profile.httpBaseUrl : "";
+    const dedupeKey = `${credentialId}\n${httpBaseUrl}`;
+    if (httpBaseUrl !== "" && seenRouteKeys.has(dedupeKey)) continue;
+    if (httpBaseUrl !== "") seenRouteKeys.add(dedupeKey);
+    candidates.push({
+      routeId: route.target.connectionId,
+      credentialId,
       httpBaseUrl,
       credential: credential.value,
-    } satisfies SavedLiteSession;
+    });
   }
-  return null;
+  return candidates.sort((left, right) => {
+    const leftLast = left.routeId === lastConnectedRoute ? 0 : 1;
+    const rightLast = right.routeId === lastConnectedRoute ? 0 : 1;
+    if (leftLast !== rightLast) return leftLast - rightLast;
+    const leftHttps = left.httpBaseUrl.startsWith("https:") ? 0 : 1;
+    const rightHttps = right.httpBaseUrl.startsWith("https:") ? 0 : 1;
+    if (leftHttps !== rightHttps) return leftHttps - rightHttps;
+    const leftExp =
+      left.credential._tag === "DpopConnectionCredential" ? left.credential.expiresAtEpochMs : 0;
+    const rightExp =
+      right.credential._tag === "DpopConnectionCredential" ? right.credential.expiresAtEpochMs : 0;
+    return rightExp - leftExp;
+  });
 });
 
 function credentialRejected(error: RemoteEnvironmentAuthError): boolean {
@@ -105,6 +134,7 @@ function savedHostVerdict(error: RemoteEnvironmentAuthError): "stale" | "unreach
 
 const renewSavedLiteSession = Effect.fn("mobile.renewSavedLiteSession")(function* (
   saved: SavedLiteSession & { readonly credential: DpopConnectionCredential },
+  timeoutMs: number,
 ) {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   if (Option.isNone(signer)) return "unreachable" as const;
@@ -120,14 +150,14 @@ const renewSavedLiteSession = Effect.fn("mobile.renewSavedLiteSession")(function
     credential: saved.credential.accessToken,
     credentialType: AuthAccessTokenType,
     dpopProof: proof.value,
-    timeoutMs: SAVED_SESSION_PROBE_MS,
+    timeoutMs,
   }).pipe(Effect.result);
   if (Result.isFailure(exchanged)) {
     return credentialRejected(exchanged.failure) ? ("stale" as const) : ("unreachable" as const);
   }
   const credentials = yield* CredentialStore.ConnectionCredentialStore;
   yield* credentials.put(
-    saved.connectionId,
+    saved.credentialId,
     new DpopConnectionCredential({
       accessToken: exchanged.success.access_token,
       expiresAtEpochMs: (yield* Clock.currentTimeMillis) + exchanged.success.expires_in * 1_000,
@@ -136,31 +166,50 @@ const renewSavedLiteSession = Effect.fn("mobile.renewSavedLiteSession")(function
   return "fresh" as const;
 });
 
-const classifySavedLiteSession = Effect.fn("mobile.classifySavedLiteSession")(function* (
-  saved: SavedLiteSession,
+const classifySavedLiteSessions = Effect.fn("mobile.classifySavedLiteSessions")(function* (
+  savedRoutes: ReadonlyArray<SavedLiteSession>,
   environmentId: EnvironmentId,
 ) {
-  if (
-    saved.credential._tag !== "DpopConnectionCredential" ||
-    saved.credential.accessToken === "" ||
-    saved.httpBaseUrl === ""
-  ) {
-    return "replace" as const;
+  if (savedRoutes.length === 0) return "replace" as const;
+  const registrations = yield* Effect.serviceOption(Persistence.ConnectionRegistrationStore);
+  let sawUnreachable = false;
+  for (const saved of savedRoutes) {
+    if (
+      saved.credential._tag !== "DpopConnectionCredential" ||
+      saved.credential.accessToken === "" ||
+      saved.httpBaseUrl === ""
+    ) {
+      continue;
+    }
+    const probeTimeoutMs = isNearbyAddress(saved.httpBaseUrl)
+      ? SAVED_NEARBY_PROBE_MS
+      : SAVED_SESSION_PROBE_MS;
+    const probed = yield* fetchRemoteEnvironmentDescriptor({
+      httpBaseUrl: saved.httpBaseUrl,
+      timeoutMs: probeTimeoutMs,
+    }).pipe(Effect.result);
+    if (Result.isFailure(probed)) {
+      if (savedHostVerdict(probed.failure) !== "stale") sawUnreachable = true;
+      continue;
+    }
+    if (probed.success.environmentId !== environmentId) continue;
+    // Local expiry cannot reveal a revoked session. Renewal also proves Lite still owns its key.
+    const renewed = yield* renewSavedLiteSession(
+      { ...saved, credential: saved.credential },
+      probeTimeoutMs,
+    );
+    if (renewed === "fresh") {
+      if (Option.isSome(registrations)) {
+        yield* registrations.value
+          .setLastConnectedRoute(environmentId, saved.routeId)
+          .pipe(Effect.ignore);
+      }
+      return "keep" as const;
+    }
+    if (renewed === "stale") continue;
+    sawUnreachable = true;
   }
-  const probed = yield* fetchRemoteEnvironmentDescriptor({
-    httpBaseUrl: saved.httpBaseUrl,
-    timeoutMs: SAVED_SESSION_PROBE_MS,
-  }).pipe(Effect.result);
-  if (Result.isFailure(probed)) {
-    return savedHostVerdict(probed.failure) === "stale"
-      ? ("replace" as const)
-      : ("replace-or-keep" as const);
-  }
-  if (probed.success.environmentId !== environmentId) return "replace" as const;
-  // Local expiry cannot reveal a revoked session. Renewal also proves Lite still owns its key.
-  const renewed = yield* renewSavedLiteSession({ ...saved, credential: saved.credential });
-  if (renewed === "fresh") return "keep" as const;
-  return renewed === "stale" ? ("replace" as const) : ("replace-or-keep" as const);
+  return sawUnreachable ? ("replace-or-keep" as const) : ("replace" as const);
 });
 
 const enableLiteEnvironment = Effect.fn("mobile.enableLiteEnvironment")(function* (
@@ -190,6 +239,7 @@ const requestLiteHandoff = Effect.fn("mobile.requestLiteHandoff")(function* (
     host: grant.httpBaseUrl,
     pairingCode: grant.credential,
     requireDpop: true,
+    replaceExistingRoutes: true,
   });
 });
 
@@ -207,6 +257,7 @@ export const registerLitePairingLink = Effect.fn("mobile.registerLitePairingLink
     host: target.httpBaseUrl,
     pairingCode: target.credential,
     requireDpop: true,
+    replaceExistingRoutes: true,
   });
   yield* enableLiteEnvironment(environmentId);
   return registered;
@@ -214,9 +265,8 @@ export const registerLitePairingLink = Effect.fn("mobile.registerLitePairingLink
 
 export const ensureLiteSession = Effect.fn("mobile.ensureLiteSession")(function* () {
   const environmentId = EnvironmentId.make(liteEnvironmentId);
-  const saved = yield* findSavedLiteSession(environmentId);
-  const decision: SavedLiteDecision =
-    saved === null ? "replace" : yield* classifySavedLiteSession(saved, environmentId);
+  const savedRoutes = yield* findSavedLiteSessions(environmentId);
+  const decision: SavedLiteDecision = yield* classifySavedLiteSessions(savedRoutes, environmentId);
   if (decision === "keep") {
     yield* enableLiteEnvironment(environmentId);
     return environmentId;

@@ -103,6 +103,19 @@ export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
 });
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
 
+export const RevokeOtherScopedAuthSessionsByProofKeyInput = Schema.Struct({
+  proofKeyThumbprint: Schema.String,
+  subject: Schema.String,
+  method: ServerAuthSessionMethod,
+  clientLabel: Schema.String,
+  keepSessionId: AuthSessionId,
+  keepIssuedAt: Schema.DateTimeUtcFromString,
+  unconfirmedCutoff: Schema.DateTimeUtcFromString,
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type RevokeOtherScopedAuthSessionsByProofKeyInput =
+  typeof RevokeOtherScopedAuthSessionsByProofKeyInput.Type;
+
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
   lastConnectedAt: Schema.DateTimeUtcFromString,
@@ -145,6 +158,9 @@ export class AuthSessionRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
+    ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
+    readonly revokeOtherScopedByProofKey: (
+      input: RevokeOtherScopedAuthSessionsByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
   }
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
@@ -408,6 +424,37 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const revokeOtherScopedByProofKeyRows = SqlSchema.findAll({
+    Request: RevokeOtherScopedAuthSessionsByProofKeyInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({
+      proofKeyThumbprint,
+      subject,
+      method,
+      clientLabel,
+      keepSessionId,
+      keepIssuedAt,
+      unconfirmedCutoff,
+      revokedAt,
+    }) =>
+      sql`
+        UPDATE auth_sessions
+        SET revoked_at = ${revokedAt}
+        WHERE proof_key_thumbprint = ${proofKeyThumbprint}
+          AND subject = ${subject}
+          AND method = ${method}
+          AND client_label = ${clientLabel}
+          AND session_id <> ${keepSessionId}
+          AND (
+            last_connected_at IS NOT NULL
+            OR issued_at < ${keepIssuedAt}
+            OR issued_at <= ${unconfirmedCutoff}
+          )
+          AND revoked_at IS NULL
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
   const revokeOtherSessionRows = SqlSchema.findAll({
     Request: RevokeOtherAuthSessionsInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
@@ -592,6 +639,19 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
+  const revokeOtherScopedByProofKey: AuthSessionRepository["Service"]["revokeOtherScopedByProofKey"] =
+    (input) =>
+      revokeOtherScopedByProofKeyRows(input).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "AuthSessionRepository.revokeOtherScopedByProofKey:query",
+            "AuthSessionRepository.revokeOtherScopedByProofKey:decodeRows",
+            { currentSessionId: input.keepSessionId },
+          ),
+        ),
+        Effect.map((rows) => rows.map((row) => row.sessionId)),
+      );
+
   return {
     create,
     createReplacingActive,
@@ -604,6 +664,7 @@ export const make = Effect.gen(function* () {
     setLastConnectedAt,
     getProofKeyThumbprint,
     revokeByProofKey,
+    revokeOtherScopedByProofKey,
   } satisfies AuthSessionRepository["Service"];
 });
 

@@ -99,6 +99,7 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
 
 interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
+  readonly replaceExistingRoutes?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
@@ -763,12 +764,18 @@ export const make = Effect.gen(function* () {
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
-          );
-          const next = withRoutes(previous, upsertRoute(routes, incoming));
+          const nextRoutes =
+            options?.replaceExistingRoutes === true
+              ? [incoming]
+              : upsertRoute(
+                  existing.filter(
+                    (existing) =>
+                      existing !== sameAddress ||
+                      connectionRouteId(existing.target) === connectionRouteId(incoming.target),
+                  ),
+                  incoming,
+                );
+          const next = withRoutes(previous, nextRoutes);
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
           }

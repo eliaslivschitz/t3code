@@ -1149,5 +1149,152 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
     );
+
+    it.effect(
+      "supersedes only older server-minted T3 Lite sessions once a newer Lite session is used",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const sharedKey = makeDpopKey();
+
+          const plusGrant = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: sharedKey.thumbprint,
+            requireApproval: false,
+          });
+          const plusSession = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            plusGrant.credential,
+            undefined,
+            { ...requestMetadata, label: "T3 Code Mobile", deviceType: "mobile", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+
+          const spoofedGrant = yield* serverAuth.issuePairingCredential({
+            scopes: ["orchestration:read"],
+          });
+          const spoofedSession = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            spoofedGrant.credential,
+            undefined,
+            { ...requestMetadata, label: "T3 Lite", deviceType: "mobile", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+
+          const firstLiteGrant = yield* serverAuth.issuePairingCredential({
+            label: "T3 Lite",
+            scopes: ["orchestration:read", "orchestration:operate"],
+          });
+          const firstLite = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            firstLiteGrant.credential,
+            undefined,
+            { ...requestMetadata, deviceType: "mobile", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+
+          yield* TestClock.adjust("5 seconds");
+          const secondLiteGrant = yield* serverAuth.issuePairingCredential({
+            label: "T3 Lite",
+            scopes: ["orchestration:read", "orchestration:operate"],
+          });
+          const secondLite = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            secondLiteGrant.credential,
+            undefined,
+            { ...requestMetadata, deviceType: "tablet", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+
+          // Before the phone uses `secondLite`, `firstLite` stays valid in case the response dropped.
+          expect((yield* sessions.verify(firstLite.access_token)).client.label).toBe("T3 Lite");
+
+          // Within the 2-minute handoff grace window, an older Lite renewal does not kill an
+          // unconfirmed in-flight handoff token (`lastConnectedAt === null`).
+          yield* serverAuth.renewAccessToken(
+            firstLite.access_token,
+            sharedKey.thumbprint,
+            Effect.void,
+          );
+          expect((yield* sessions.verify(secondLite.access_token)).client.label).toBe("T3 Lite");
+
+          // Once the grace window has passed, renewing even an older Lite session collapses any
+          // later-timestamped duplicate Lite session too, and concurrent renewals keep one winner.
+          yield* TestClock.adjust("5 seconds");
+          const thirdLiteGrant = yield* serverAuth.issuePairingCredential({
+            label: "T3 Lite",
+            scopes: ["orchestration:read", "orchestration:operate"],
+          });
+          const thirdLite = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            thirdLiteGrant.credential,
+            undefined,
+            { ...requestMetadata, deviceType: "tablet", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+          yield* TestClock.adjust("3 minutes");
+          // `firstLite` is strictly older than both `secondLite` (+5s) and `thirdLite` (+10s).
+          yield* serverAuth.renewAccessToken(
+            firstLite.access_token,
+            sharedKey.thumbprint,
+            Effect.void,
+          );
+          expect((yield* sessions.verify(secondLite.access_token).pipe(Effect.flip))._tag).toBe(
+            "SessionTokenRevokedError",
+          );
+          expect((yield* sessions.verify(thirdLite.access_token).pipe(Effect.flip))._tag).toBe(
+            "SessionTokenRevokedError",
+          );
+
+          // Concurrent renewals of two confirmed sessions also leave exactly one active Lite session.
+          const fourthLiteGrant = yield* serverAuth.issuePairingCredential({
+            label: "T3 Lite",
+            scopes: ["orchestration:read", "orchestration:operate"],
+          });
+          const fourthLite = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            fourthLiteGrant.credential,
+            undefined,
+            { ...requestMetadata, deviceType: "mobile", os: "Android" },
+            { proofKeyThumbprint: sharedKey.thumbprint },
+          );
+          yield* TestClock.adjust("3 minutes");
+          const concurrent = yield* Effect.all(
+            [
+              serverAuth
+                .renewAccessToken(firstLite.access_token, sharedKey.thumbprint, Effect.void)
+                .pipe(Effect.exit),
+              serverAuth
+                .renewAccessToken(fourthLite.access_token, sharedKey.thumbprint, Effect.void)
+                .pipe(Effect.exit),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(concurrent.filter((exit) => exit._tag === "Success")).toHaveLength(1);
+          const remainingLite = (yield* sessions.listActive()).filter(
+            (entry) =>
+              entry.proofKeyThumbprint === sharedKey.thumbprint && entry.client.label === "T3 Lite",
+          );
+          expect(remainingLite).toHaveLength(1);
+          expect((yield* sessions.verify(plusSession.access_token)).subject).toBe("cloud-connect");
+          expect(
+            (yield* sessions.verify(spoofedSession.access_token)).client.label,
+          ).toBeUndefined();
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("records lastConnectedAt on /mcp authentication", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+
+        const peer = yield* serverAuth.issueMcpClientSession({
+          label: "T3 Code · Contabo VPS",
+          access: "full-access",
+          peerLink: true,
+          client: { deviceType: "bot" },
+        });
+
+        yield* serverAuth.authenticateMcpClient(makeBearerRequest(peer.token));
+        const activePeer = (yield* sessions.listActive()).find(
+          (entry) => entry.sessionId === peer.sessionId,
+        );
+        expect(activePeer?.lastConnectedAt).not.toBeNull();
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
   },
 );

@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
@@ -489,12 +490,14 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    readonly touchConnectedAt: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("t3/auth/SessionStore") {}
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+const UNCONFIRMED_LITE_HANDOFF_GRACE = Duration.minutes(2);
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -570,6 +573,7 @@ const make = Effect.gen(function* () {
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
+  const liteSupersedeLock = yield* Semaphore.make(1);
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
@@ -653,6 +657,39 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const supersedeOtherLiteSessions = (row: AuthSessions.AuthSessionRecord, now: DateTime.Utc) =>
+    row.proofKeyThumbprint !== null &&
+    row.subject === "one-time-token" &&
+    row.method === "dpop-access-token" &&
+    row.client.label === "T3 Lite"
+      ? authSessions
+          .revokeOtherScopedByProofKey({
+            proofKeyThumbprint: row.proofKeyThumbprint,
+            subject: "one-time-token",
+            method: "dpop-access-token",
+            clientLabel: "T3 Lite",
+            keepSessionId: row.sessionId,
+            keepIssuedAt: row.issuedAt,
+            unconfirmedCutoff: DateTime.subtract(now, {
+              milliseconds: Duration.toMillis(UNCONFIRMED_LITE_HANDOFF_GRACE),
+            }),
+            revokedAt: now,
+          })
+          .pipe(
+            Effect.flatMap((supersededIds) =>
+              supersededIds.length === 0
+                ? Effect.void
+                : Ref.update(connectedSessionsRef, (current) => {
+                    const next = new Map(current);
+                    for (const supersededId of supersededIds) next.delete(supersededId);
+                    return next;
+                  }).pipe(
+                    Effect.andThen(Effect.forEach(supersededIds, emitRemoved, { discard: true })),
+                  ),
+            ),
+          )
+      : Effect.void;
+
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
     Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
@@ -662,12 +699,28 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((wasDisconnected) =>
         wasDisconnected
-          ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
-                  sessionId,
-                  lastConnectedAt,
-                }),
+          ? liteSupersedeLock.withPermits(1)(
+              DateTime.now.pipe(
+                Effect.flatMap((lastConnectedAt) =>
+                  authSessions
+                    .setLastConnectedAt({
+                      sessionId,
+                      lastConnectedAt,
+                    })
+                    .pipe(
+                      Effect.andThen(
+                        authSessions
+                          .getById({ sessionId })
+                          .pipe(
+                            Effect.flatMap((row) =>
+                              Option.isSome(row) && row.value.revokedAt === null
+                                ? supersedeOtherLiteSessions(row.value, lastConnectedAt)
+                                : Effect.void,
+                            ),
+                          ),
+                      ),
+                    ),
+                ),
               ),
             )
           : Effect.void,
@@ -711,6 +764,23 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.withSpan("SessionStore.markDisconnected"),
+    );
+
+  const touchConnectedAt: SessionStore["Service"]["touchConnectedAt"] = (sessionId) =>
+    DateTime.now.pipe(
+      Effect.flatMap((lastConnectedAt) =>
+        authSessions.setLastConnectedAt({ sessionId, lastConnectedAt }),
+      ),
+      Effect.flatMap(() => loadActiveSession(sessionId)),
+      Effect.flatMap((session) =>
+        Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logError("Failed to record session activity.").pipe(
+          Effect.annotateLogs({ sessionId, cause }),
+        ),
+      ),
+      Effect.withSpan("SessionStore.touchConnectedAt"),
     );
 
   const encodeClaims = Schema.encodeEffect(Schema.fromJsonString(SessionClaims));
@@ -1013,67 +1083,78 @@ const make = Effect.gen(function* () {
       if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
-      const row = yield* authSessions
-        .getById({ sessionId: claims.sid })
-        .pipe(
-          Effect.mapError(
-            (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
-          ),
-        );
-      if (Option.isNone(row)) {
-        return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
-      }
-      if (row.value.revokedAt !== null) {
-        return yield* new SessionTokenRevokedError({
-          sessionId: claims.sid,
-          revokedAt: row.value.revokedAt,
-        });
-      }
-      const now = yield* DateTime.now;
-      if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
-        return yield* new SessionTokenExpiredError({
-          sessionId: claims.sid,
-          expiresAt: row.value.expiresAt,
-          observedAt: now,
-        });
-      }
-      yield* input.consumeProof;
-      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
-      const extended = yield* authSessions
-        .extend({
-          sessionId: claims.sid,
-          expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
-          now,
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
-          ),
-        );
-      // A revoke can land between the read above and the update.
-      if (!extended) {
-        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
-      }
-      const renewedToken = yield* signClaims({
-        ...claims,
-        iat: now.epochMilliseconds,
-        exp: expiresAt.epochMilliseconds,
-      });
-      const session = yield* loadActiveSession(claims.sid).pipe(
-        Effect.mapError(
-          (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
-        ),
+      return yield* liteSupersedeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const row = yield* authSessions
+            .getById({ sessionId: claims.sid })
+            .pipe(
+              Effect.mapError(
+                (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
+              ),
+            );
+          if (Option.isNone(row)) {
+            return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
+          }
+          if (row.value.revokedAt !== null) {
+            return yield* new SessionTokenRevokedError({
+              sessionId: claims.sid,
+              revokedAt: row.value.revokedAt,
+            });
+          }
+          const now = yield* DateTime.now;
+          if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
+            return yield* new SessionTokenExpiredError({
+              sessionId: claims.sid,
+              expiresAt: row.value.expiresAt,
+              observedAt: now,
+            });
+          }
+          yield* input.consumeProof;
+          const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
+          const extended = yield* authSessions
+            .extend({
+              sessionId: claims.sid,
+              expiresAt: DateTime.add(now, {
+                milliseconds: Duration.toMillis(input.renewalWindow),
+              }),
+              now,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
+              ),
+            );
+          // A revoke can land between the read above and the update.
+          if (!extended) {
+            return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+          }
+          yield* supersedeOtherLiteSessions(row.value, now).pipe(
+            Effect.mapError(
+              (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
+            ),
+          );
+          const renewedToken = yield* signClaims({
+            ...claims,
+            iat: now.epochMilliseconds,
+            exp: expiresAt.epochMilliseconds,
+          });
+          const session = yield* loadActiveSession(claims.sid).pipe(
+            Effect.mapError(
+              (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
+            ),
+          );
+          if (Option.isSome(session)) yield* emitUpsert(session.value);
+          return {
+            sessionId: claims.sid,
+            token: renewedToken,
+            method: claims.method,
+            client: toClientMetadata(row.value.client),
+            expiresAt,
+            scopes: row.value.scopes,
+            proofKeyThumbprint: input.proofKeyThumbprint,
+          } satisfies IssuedSession;
+        }),
       );
-      if (Option.isSome(session)) yield* emitUpsert(session.value);
-      return {
-        sessionId: claims.sid,
-        token: renewedToken,
-        method: claims.method,
-        client: toClientMetadata(row.value.client),
-        expiresAt,
-        scopes: row.value.scopes,
-        proofKeyThumbprint: input.proofKeyThumbprint,
-      } satisfies IssuedSession;
     },
   );
 
@@ -1392,6 +1473,7 @@ const make = Effect.gen(function* () {
     revokeByProofKey,
     markConnected,
     markDisconnected,
+    touchConnectedAt,
   });
 });
 

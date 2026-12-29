@@ -94,6 +94,8 @@ export interface IssuedBearerSession {
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
+const MCP_LAST_SEEN_TOUCH_MS = 60_000;
+const SINGLE_SESSION_LITE_LABEL = "T3 Lite";
 // A peer link's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
 const PEER_LINK_RENEWAL_STEP = Duration.days(1);
@@ -1240,6 +1242,13 @@ export const make = Effect.gen(function* () {
               if (renewable && input?.consumeProof !== undefined) {
                 yield* input.consumeProof;
               }
+              const { label: rawRequestLabel, ...requestClient } = requestMetadata;
+              const resolvedLabel =
+                grant.label && !(grant.subject === CLOUD_CONNECT_SUBJECT && rawRequestLabel)
+                  ? grant.label
+                  : rawRequestLabel === SINGLE_SESSION_LITE_LABEL
+                    ? undefined
+                    : rawRequestLabel;
               const issue = sessions
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
@@ -1258,12 +1267,8 @@ export const make = Effect.gen(function* () {
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
-                    ...requestMetadata,
-                    // A pairing link's label may be a name someone chose. T3 Connect's is fixed.
-                    ...(grant.label &&
-                    !(grant.subject === CLOUD_CONNECT_SUBJECT && requestMetadata.label)
-                      ? { label: grant.label }
-                      : {}),
+                    ...requestClient,
+                    ...(resolvedLabel !== undefined ? { label: resolvedLabel } : {}),
                   },
                 })
                 .pipe(
@@ -1509,6 +1514,7 @@ export const make = Effect.gen(function* () {
 
   const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
     sessions.revoke(sessionId).pipe(
+      Effect.tap(() => Effect.sync(() => void lastMcpTouchBySessionId.delete(sessionId))),
       connectTrustLock.withPermits(1),
       Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeSession"),
@@ -1516,6 +1522,13 @@ export const make = Effect.gen(function* () {
 
   const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
     sessions.revokeAllExcept(sessionId).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          const kept = lastMcpTouchBySessionId.get(sessionId);
+          lastMcpTouchBySessionId.clear();
+          if (kept !== undefined) lastMcpTouchBySessionId.set(sessionId, kept);
+        }),
+      ),
       Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
     );
@@ -1764,6 +1777,8 @@ export const make = Effect.gen(function* () {
     return current.value;
   });
 
+  const lastMcpTouchBySessionId = new Map<AuthSessionId, number>();
+
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
@@ -1775,6 +1790,17 @@ export const make = Effect.gen(function* () {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: "Only MCP client sessions are accepted here.",
             });
+          }
+          const nowMs = (yield* DateTime.now).epochMilliseconds;
+          for (const [id, touchedAt] of lastMcpTouchBySessionId) {
+            if (nowMs - touchedAt < MCP_LAST_SEEN_TOUCH_MS) break;
+            lastMcpTouchBySessionId.delete(id);
+          }
+          const previousTouchMs = lastMcpTouchBySessionId.get(session.sessionId);
+          if (previousTouchMs === undefined || nowMs - previousTouchMs >= MCP_LAST_SEEN_TOUCH_MS) {
+            lastMcpTouchBySessionId.delete(session.sessionId);
+            lastMcpTouchBySessionId.set(session.sessionId, nowMs);
+            yield* sessions.touchConnectedAt(session.sessionId);
           }
           const client = {
             sessionId: session.sessionId,
