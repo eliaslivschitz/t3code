@@ -31,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import com.t3tools.dictation.DictationHost
 import com.t3tools.dictation.DictationService
+import expo.modules.t3voicetranscription.LiveCallService
 import expo.modules.t3voicetranscription.R as VoiceR
 import java.util.UUID
 
@@ -210,6 +211,7 @@ internal object FloatingDictationOverlay : DictationHost {
     private var targetNode: AccessibilityNodeInfo? = null
     private var draft: AccessibilityDictationDraft? = null
 
+    private var backgroundControl: LiveCallService.BackgroundControl? = null
     private val refreshRunnable = Runnable { refreshVisibility() }
     private val timeoutRunnable = Runnable { unavailable() }
 
@@ -221,13 +223,19 @@ internal object FloatingDictationOverlay : DictationHost {
         runOnMain {
             service = connected
             DictationService.registerHost(this)
-            refreshVisibility()
+            LiveCallService.observeBackgroundControl { control ->
+                if (backgroundControl !== control && ticket == null) hideBubble()
+                backgroundControl = control
+                refreshVisibility()
+            }
         }
     }
 
     fun onServiceDisconnected(disconnected: BbAccessibilityService) {
         runOnMain {
             if (service !== disconnected) return@runOnMain
+            LiveCallService.observeBackgroundControl(null)
+            backgroundControl = null
             endSession("")
             hideBubble()
             DictationService.registerHost(null)
@@ -348,7 +356,7 @@ internal object FloatingDictationOverlay : DictationHost {
     override fun startFromAssist(): Boolean {
         val current = service ?: return false
         if (ticket != null) return true
-        if (!FloatingDictationStore.isEnabled(current) || bubbleView == null) return false
+        if (backgroundControl != null || !FloatingDictationStore.isEnabled(current) || bubbleView == null) return false
         runOnMain { launch(current) }
         return true
     }
@@ -379,7 +387,7 @@ internal object FloatingDictationOverlay : DictationHost {
         if (!FloatingDictationStore.isEnabled(current)) return false
         val keyguard = current.getSystemService(KeyguardManager::class.java)
         if (keyguard?.isDeviceLocked == true || keyguard?.isKeyguardLocked == true) return false
-        return findFocusedEditableNode(current) != null
+        return backgroundControl != null || findFocusedEditableNode(current) != null
     }
 
     /** Only accepts the actively focused editable non-password field in the active app window. */
@@ -431,10 +439,17 @@ internal object FloatingDictationOverlay : DictationHost {
     private fun ensureBubble(current: BbAccessibilityService) {
         if (bubbleView != null) return
         val wm = current.getSystemService(WindowManager::class.java) ?: return
+        val control = backgroundControl?.takeIf { ticket == null }
         val view = BubbleView(current).apply {
-            ready()
+            if (control == null) ready() else {
+                recording(active = true, description = control.label)
+                secondary.visibility = View.GONE
+                primary.contentDescription = control.label
+            }
             primary.setOnClickListener {
-                if (ticket == null) {
+                if (control != null) {
+                    if (backgroundControl === control) control.stop()
+                } else if (ticket == null) {
                     launch(current)
                 } else if (primary.isEnabled) {
                     recording(active = false, description = current.getString(VoiceR.string.t3_dictation))
@@ -534,7 +549,7 @@ internal object FloatingDictationOverlay : DictationHost {
     }
 
     private fun launch(current: BbAccessibilityService) {
-        if (ticket != null) return
+        if (ticket != null || backgroundControl != null) return
         if (current.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             unavailable()
             return
@@ -695,7 +710,7 @@ internal object FloatingDictationOverlay : DictationHost {
         listener = null
         panel?.finish()
         panel = null
-        bubbleView?.ready()
+        if (backgroundControl != null) hideBubble() else bubbleView?.ready()
         main.removeCallbacks(refreshRunnable)
         main.postDelayed(refreshRunnable, 120L)
     }

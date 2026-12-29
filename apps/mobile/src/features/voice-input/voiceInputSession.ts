@@ -216,6 +216,10 @@ export class VoiceInputSession {
     return this.target?.label ?? null;
   }
 
+  get requestsBackgroundRecording() {
+    return this.target?.notification !== undefined;
+  }
+
   get notification() {
     return this.snapshot.state.phase === "recording" ? this.target?.notification : undefined;
   }

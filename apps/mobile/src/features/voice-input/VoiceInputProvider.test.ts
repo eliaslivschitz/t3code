@@ -57,6 +57,7 @@ vi.mock("./voiceDestination", async () => {
 });
 
 import { setAudioModeAsync } from "expo-audio";
+import { Platform } from "react-native";
 import { isAudioSessionHeld } from "../../lib/audioSession";
 import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
@@ -122,6 +123,55 @@ it("uses the loaded microphone order when recording starts", async () => {
     expect(setInput).toHaveBeenCalledWith("iphone");
   } finally {
     await session.controller.stop();
+    session.controller.cancel();
+    registry.dispose();
+  }
+});
+
+it("keeps Android file dictation on the native recorder and commits to the original draft", async () => {
+  const registry = AtomRegistry.make();
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ microphones: [] }>>,
+    AsyncResult.success({ microphones: [] }),
+  );
+  registry.set(phoneStepsTranscriberAtom as Atom.Writable<VoiceTranscriber | null>, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "after Home" }),
+  });
+  const frame = Promise.withResolvers<Uint8Array | null>();
+  const start = vi.fn();
+  const stop = vi.fn(async () => frame.resolve(null));
+  vi.mocked(createHexPcmRecorder).mockReturnValueOnce({
+    prepareToRecordAsync: async () => {},
+    prepareVoiceMessageAsync: async () => "file:///assistant.m4a",
+    start,
+    stop,
+    readFrame: () => frame.promise,
+    getStatus: () => ({ isRecording: true, durationMillis: 900, metering: 0, canRecord: true }),
+    cancel: async () => {},
+    getAvailableInputs: () => [],
+    setInput: async () => {},
+    cancelInputSelection() {},
+    release() {},
+  });
+  const commit = vi.fn();
+  const os = Platform.OS;
+  Object.assign(Platform, { OS: "android" });
+  const { session } = registry.get(voiceInputAtom);
+  try {
+    await session.start({
+      ...createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }),
+      notification: { title: "Dictation", stop: "Stop", saving: "Saving" },
+    });
+    expect(start).toHaveBeenCalledOnce();
+    await session.appMovedToBackground(true);
+    expect(stop).not.toHaveBeenCalled();
+    await session.controller.stop();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.calls[0]?.[0]).toBe("after Home");
+  } finally {
+    Object.assign(Platform, { OS: os });
+    frame.resolve(null);
     session.controller.cancel();
     registry.dispose();
   }

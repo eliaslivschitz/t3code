@@ -8,6 +8,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -16,9 +17,12 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 
 class LiveCallService : Service() {
+  class BackgroundControl internal constructor(val label: String, val stop: () -> Unit)
+
   private class Call(
     val id: Int,
     val back: Intent,
@@ -33,10 +37,15 @@ class LiveCallService : Service() {
     var savingLabel: String? = null
     val deadline = Runnable { if (active === this) finish(this) }
     var stopping = false
+    var background = false
+    val control = BackgroundControl(label) {
+      if (active === this && background && !stopping) service?.requestStop(this)
+    }
 
     fun beginStop(): Boolean {
       if (stopping) return false
       stopping = true
+      publishControl()
       main.postDelayed(deadline, SAVE_TIMEOUT_MS)
       return true
     }
@@ -81,6 +90,7 @@ class LiveCallService : Service() {
       return START_NOT_STICKY
     }
     call.finishStart(true)
+    publishControl()
     return START_NOT_STICKY
   }
 
@@ -100,9 +110,10 @@ class LiveCallService : Service() {
   override fun onDestroy() {
     active?.takeIf { it.service === this }?.let {
       active = null
+      publishControl()
       main.removeCallbacks(it.deadline)
       it.finishStart(false)
-      if (it.dictation && !it.stopping) it.hangUp()
+      if (!it.stopping) it.hangUp()
     }
     release()
     super.onDestroy()
@@ -131,7 +142,7 @@ class LiveCallService : Service() {
       .apply {
         if (call.savingLabel == null) {
           addAction(0, call.label, action)
-          if (call.dictation) setDeleteIntent(action)
+          setDeleteIntent(action)
           setUsesChronometer(true)
         }
       }
@@ -142,7 +153,7 @@ class LiveCallService : Service() {
       .build()
   }
 
-  internal companion object {
+  companion object {
     private const val CHANNEL = "t3_live_calls"
     // The final speech request alone can take 50s. Never hold a wake lock forever on a stalled save.
     private const val SAVE_TIMEOUT_MS = 90_000L
@@ -153,7 +164,37 @@ class LiveCallService : Service() {
     private var nextId = 0
     private var active: Call? = null
 
-    fun start(
+    private var controlListener: ((BackgroundControl?) -> Unit)? = null
+
+    fun observeBackgroundControl(listener: ((BackgroundControl?) -> Unit)?) {
+      controlListener = listener
+      publishControl()
+    }
+
+    private fun publishControl() {
+      controlListener?.invoke(active?.takeIf {
+        it.service != null && it.background && !it.stopping
+      }?.control)
+    }
+
+    private fun canNotify(context: Context): Boolean {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      return manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    internal fun setBackground(owner: () -> Unit, background: Boolean) {
+      val call = active?.takeIf { it.hangUp === owner } ?: return
+      call.background = background
+      val service = call.service
+      if (background && service != null && !canNotify(service)) {
+        service.requestStop(call)
+        return
+      }
+      publishControl()
+    }
+
+    internal fun start(
       activity: Activity,
       title: String,
       text: String,
@@ -167,13 +208,14 @@ class LiveCallService : Service() {
         started(false)
         return
       }
-      if (dictation) {
-        val manager = activity.getSystemService(NotificationManager::class.java)
-        if (active != null || !manager.areNotificationsEnabled() ||
-            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-          started(false)
-          return
-        }
+      if (dictation && active != null) {
+        started(false)
+        return
+      }
+      if (!canNotify(activity)) {
+        Toast.makeText(activity, R.string.t3_voice_needs_notifications, Toast.LENGTH_LONG).show()
+        started(false)
+        return
       }
       active?.let {
         finish(it)
@@ -192,7 +234,7 @@ class LiveCallService : Service() {
       }
     }
 
-    fun saving(hangUp: () -> Unit, label: String) {
+    internal fun saving(hangUp: () -> Unit, label: String) {
       val call = active?.takeIf { it.dictation && it.hangUp === hangUp } ?: return
       if (call.savingLabel != null) return
       call.beginStop()
@@ -206,7 +248,7 @@ class LiveCallService : Service() {
       }
     }
 
-    fun stop(hangUp: () -> Unit) {
+    internal fun stop(hangUp: () -> Unit) {
       if (Looper.myLooper() != Looper.getMainLooper()) {
         main.post { stop(hangUp) }
         return
@@ -217,6 +259,7 @@ class LiveCallService : Service() {
     private fun finish(call: Call) {
       main.removeCallbacks(call.deadline)
       active = null
+      publishControl()
       call.service?.let {
         it.release()
         it.stopSelf()

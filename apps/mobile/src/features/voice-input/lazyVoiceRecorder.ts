@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 type Subscription = { remove(): void };
-type RecordingDestination = "dictation" | "message";
+type RecordingDestination = "dictation" | "message" | "background-dictation";
 
 export interface VoiceRecordingInput {
   readonly uid: string;

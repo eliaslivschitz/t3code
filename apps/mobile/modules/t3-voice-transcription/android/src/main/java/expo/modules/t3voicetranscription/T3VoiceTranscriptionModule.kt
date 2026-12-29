@@ -142,6 +142,14 @@ class T3VoiceTranscriptionModule : Module() {
 
     defineHexPcmRecorder()
 
+    OnActivityEntersBackground {
+      LiveCallService.setBackground(dictationStop ?: hangUp, true)
+    }
+
+    OnActivityEntersForeground {
+      LiveCallService.setBackground(dictationStop ?: hangUp, false)
+    }
+
     OnDestroy {
       WebSocketModule.setCustomClientBuilder(null)
       LiveCallService.stop(hangUp)

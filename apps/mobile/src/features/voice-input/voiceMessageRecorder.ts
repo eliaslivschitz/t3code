@@ -12,8 +12,8 @@ type OpenCaptions = (options: {
 /** The native recorder owns the M4A independently of the best-effort local caption. */
 export function voiceMessageRecorder(
   recorder: HexPcmRecorderHandle,
-  open: OpenCaptions,
-  show: (text: string) => void,
+  open?: OpenCaptions,
+  show?: (text: string) => void,
   unavailable?: () => void,
   preview?: (pcm: Uint8Array) => void,
 ): NativeVoiceRecorder<RecordingStatus, RecorderState> | null {
@@ -36,12 +36,12 @@ export function voiceMessageRecorder(
     };
     let stream: StepsPageStream | undefined;
     try {
-      stream = open({
+      stream = open?.({
         signal,
         onUpdate({ add, tentative }) {
           if (signal.aborted) return;
           text = [text, add.trim()].filter(Boolean).join(" ");
-          show([text, tentative.trim()].filter(Boolean).join(" "));
+          show?.([text, tentative.trim()].filter(Boolean).join(" "));
         },
         onError: failed,
       });
@@ -79,7 +79,7 @@ export function voiceMessageRecorder(
       try {
         const result = await stream.finish();
         if (!signal.aborted && active === controller) {
-          show(result.text);
+          show?.(result.text);
           if (result.previewPcm) preview?.(result.previewPcm);
         }
       } catch {

@@ -187,9 +187,25 @@ export const voiceInputAtom = Atom.make((get) => {
     }
     return preferredMicrophoneInput(inputs, order);
   };
+  let supportsBackgroundRecording = false;
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => (session.getSnapshot().rawAudio ? "message" : "dictation"),
+    getDestination: () => {
+      if (session.getSnapshot().rawAudio) return "message";
+      return Platform.OS === "android" && session.requestsBackgroundRecording
+        ? "background-dictation"
+        : "dictation";
+    },
     create: (destination) => {
+      // Expo pauses its recorder on Home even when our own microphone service is running.
+      supportsBackgroundRecording = false;
+      if (destination === "background-dictation") {
+        const pcm = createHexPcmRecorder();
+        const file = pcm && voiceMessageRecorder(pcm);
+        if (file) {
+          supportsBackgroundRecording = true;
+          return file;
+        }
+      }
       if (destination === "message") {
         const pcm = createHexPcmRecorder();
         const message =
@@ -207,7 +223,10 @@ export const voiceInputAtom = Atom.make((get) => {
             () => session.captionUnavailable(),
             (pcm) => session.keepPreview(pcm),
           );
-        if (message) return message;
+        if (message) {
+          supportsBackgroundRecording = true;
+          return message;
+        }
         session.captionUnavailable();
       }
       return new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS);
@@ -277,7 +296,7 @@ export const voiceInputAtom = Atom.make((get) => {
   const updateNotification = () => {
     const owner = hexLiveSession.notification
       ? hexLiveSession
-      : session.notification
+      : supportsBackgroundRecording && session.notification
         ? session
         : undefined;
     if (!owner && recording) {

@@ -16,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +76,84 @@ class LiveDuplexAudioTest {
       assertFalse(nextLock.isHeld)
     } finally {
       LiveCallService.stop(stop)
+      controller.destroy()
+      activity.pause().stop().destroy()
+    }
+  }
+
+  @Test @Config(sdk = [35])
+  fun onlyTheCurrentBackgroundRecordingOffersStopAndSavingHidesIt() {
+    val app = RuntimeEnvironment.getApplication()
+    shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    val controller = Robolectric.buildService(LiveCallService::class.java).create()
+    val service = controller.get()
+    var control: LiveCallService.BackgroundControl? = null
+    var stops = 0
+    val stop: () -> Unit = { stops++ }
+    LiveCallService.observeBackgroundControl { control = it }
+    try {
+      fun start() {
+        LiveCallService.start(activity.get(), "Dictation", "", "Stop", stop, dictation = true) {
+          assertTrue(it)
+        }
+        service.onStartCommand(shadowOf(app).nextStartedService, 0, 1)
+      }
+      start()
+      assertNull(control)
+      LiveCallService.setBackground(stop, true)
+      val first = requireNotNull(control)
+      assertEquals("Stop", first.label)
+      LiveCallService.setBackground(stop, false)
+      assertNull(control)
+      first.stop()
+      assertEquals(0, stops)
+      LiveCallService.setBackground(stop, true)
+      LiveCallService.saving(stop, "Saving")
+      assertNull(control)
+      LiveCallService.stop(stop)
+      start()
+      LiveCallService.setBackground(stop, true)
+      first.stop()
+      assertEquals(0, stops)
+      val current = requireNotNull(control)
+      current.stop()
+      current.stop()
+      assertNull(control)
+      assertEquals(1, stops)
+      assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+      LiveCallService.stop(stop)
+      assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+    } finally {
+      LiveCallService.observeBackgroundControl(null)
+      LiveCallService.stop(stop)
+      controller.destroy()
+      activity.pause().stop().destroy()
+    }
+  }
+
+  @Test @Config(sdk = [35])
+  fun liveCallCannotContinueWhenNotificationsAreBlockedAtMinimize() {
+    val app = RuntimeEnvironment.getApplication()
+    shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    val controller = Robolectric.buildService(LiveCallService::class.java).create()
+    var stops = 0
+    val hangUp: () -> Unit = { stops++ }
+    val manager = app.getSystemService(android.app.NotificationManager::class.java)
+    try {
+      LiveCallService.start(activity.get(), "Call", "Assistant", "Hang up", hangUp) { assertTrue(it) }
+      controller.get().onStartCommand(shadowOf(app).nextStartedService, 0, 1)
+      val notification = shadowOf(controller.get()).lastForegroundNotification
+      assertNotNull(notification.deleteIntent)
+      assertEquals("Hang up", notification.actions.single().title)
+      shadowOf(manager).setNotificationsEnabled(false)
+      LiveCallService.setBackground(hangUp, true)
+      assertEquals(1, stops)
+      assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+    } finally {
+      shadowOf(manager).setNotificationsEnabled(true)
+      LiveCallService.stop(hangUp)
       controller.destroy()
       activity.pause().stop().destroy()
     }
